@@ -1,0 +1,208 @@
+/* Layout glue for the browser-chrome host (PLAN.md §1.3). The native shell provides the real
+ * chrome in production; the .dev-chrome here is the dev-host stand-in for previewing in a
+ * browser. */
+
+@keyframes cmdr-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes cmdr-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.app-grid {
+  display: grid;
+  grid-template-columns: var(--sidebar-w, 240px) 1fr var(--rail-w, 52px);
+  height: 100vh;
+  width: 100vw;
+  overflow: hidden;
+}
+
+.sidebar {
+  background: var(--bg-panel);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.sidebar.is-native-note {
+  /* visual reminder in dev that this is SwiftUI in production */
+}
+
+.content {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.rail {
+  background: var(--bg-panel);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.tablist {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--space-2);
+}
+.tab-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: 12px;
+  user-select: none;
+}
+.tab-row:hover {
+  background: var(--bg-hover);
+}
+.tab-row.active {
+  background: var(--bg-active);
+  color: var(--text);
+}
+.tab-row .close {
+  margin-left: auto;
+  opacity: 0;
+}
+.tab-row:hover .close {
+  opacity: 0.6;
+}
+
+.spaces {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: var(--space-2);
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.space-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  position: relative;
+  font-size: 15px;
+}
+.space-icon.active {
+  border-color: var(--accent);
+}
+.space-icon .badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+}
+
+.switcher {
+  display: flex;
+  gap: 4px;
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.switcher button {
+  flex: 1;
+  font: inherit;
+  font-size: 11px;
+  padding: 4px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.switcher button.active {
+  background: var(--bg-active);
+  color: var(--text);
+}
+
+.omnibar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+.omnibar input {
+  flex: 1;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  padding: 6px 10px;
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+.omnibar input:focus {
+  border-color: var(--accent);
+}
+
+.dock-host {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+.pane {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg);
+}
+.pane-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.rail-widget {
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: center;
+  font-size: 10px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.rail-widget .count {
+  font-size: 14px;
+  color: var(--text);
+}
+
+.list-row {
+  padding: 5px 10px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  cursor: pointer;
+}
+.list-row:hover {
+  background: var(--bg-hover);
+}
+.mono {
+  font-family: var(--font-mono);
+}
+.muted {
+  color: var(--text-muted);
+}

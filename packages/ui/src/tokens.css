@@ -1,0 +1,68 @@
+/*
+ * Commander design tokens (PLAN.md §4). CSS variables so the community can theme it with
+ * Obsidian-/VS Code-compatible files. Dark default; a light theme can override under
+ * [data-theme="light"]. The native SwiftUI chrome reads matching token values.
+ */
+:root,
+[data-theme="dark"] {
+  --bg: #1a1b1e;
+  --bg-elevated: #222327;
+  --bg-panel: #1e1f23;
+  --bg-hover: #2a2b30;
+  --bg-active: #313238;
+  --border: #34353b;
+  --border-subtle: #2a2b30;
+
+  --text: #e6e7ea;
+  --text-muted: #9a9ba2;
+  --text-faint: #6b6c73;
+
+  --accent: #5b8cff;
+  --accent-hover: #6f9bff;
+
+  --status-running: #d9a441;
+  --status-needs: #e0833b;
+  --status-done: #4caf76;
+  --status-error: #e5534b;
+
+  --radius: 6px;
+  --radius-sm: 4px;
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, "JetBrains Mono", Menlo, monospace;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+}
+
+[data-theme="light"] {
+  --bg: #f6f6f7;
+  --bg-elevated: #ffffff;
+  --bg-panel: #ffffff;
+  --bg-hover: #ececef;
+  --bg-active: #e2e2e6;
+  --border: #d7d7db;
+  --border-subtle: #e6e6ea;
+  --text: #1c1d21;
+  --text-muted: #5c5d65;
+  --text-faint: #8b8c93;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
