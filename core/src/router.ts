@@ -1,0 +1,81 @@
+/**
+ * Router — assembles the independent app modules and dispatches RPC by method name. Modules
+ * don't know about each other (no orchestrator, PLAN.md §2.2); the router is just the merge
+ * point the sync server calls.
+ */
+import type { RpcMethodName, RpcMethods } from "@commander/rpc-protocol";
+import type { CoreContext } from "./ctx.js";
+import { activityModule } from "./modules/activity.js";
+import { agentsModule } from "./modules/agents.js";
+import { fsModule } from "./modules/fs.js";
+import { gitModule } from "./modules/git.js";
+import { mcpModule } from "./modules/mcp.js";
+import type { CoreModule, Handlers } from "./modules/module.js";
+import { notesModule } from "./modules/notes.js";
+import { ptyModule } from "./modules/pty.js";
+import { searchModule } from "./modules/search.js";
+import { spacesModule, profilesModule } from "./modules/spaces.js";
+import { tasksModule } from "./modules/tasks.js";
+
+export function buildModules(ctx: CoreContext): CoreModule[] {
+  // activity first so agents can import its snapshot helper at module-eval time; runtime order
+  // here only affects init()/handler registration.
+  return [
+    spacesModule(ctx),
+    profilesModule(ctx),
+    fsModule(ctx),
+    gitModule(ctx),
+    ptyModule(ctx),
+    agentsModule(ctx),
+    searchModule(ctx),
+    notesModule(ctx),
+    tasksModule(ctx),
+    mcpModule(ctx),
+    activityModule(ctx),
+  ];
+}
+
+export class Router {
+  private handlers: Handlers = {};
+  private streamConsumers: CoreModule[] = [];
+
+  constructor(private modules: CoreModule[]) {
+    for (const mod of modules) {
+      for (const [name, fn] of Object.entries(mod.handlers)) {
+        if (this.handlers[name as RpcMethodName]) {
+          throw new Error(`duplicate handler for ${name} (modules ${mod.name})`);
+        }
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (this.handlers as any)[name] = fn;
+      }
+      if (mod.onStreamData || mod.onStreamClose) this.streamConsumers.push(mod);
+    }
+  }
+
+  async init(): Promise<void> {
+    for (const mod of this.modules) await mod.init?.();
+  }
+
+  has(method: string): boolean {
+    return method in this.handlers;
+  }
+
+  async dispatch<M extends RpcMethodName>(method: M, params: RpcMethods[M]["params"]): Promise<RpcMethods[M]["result"]> {
+    const handler = this.handlers[method];
+    if (!handler) throw new Error(`no handler for method: ${method}`);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return (handler as any)(params);
+  }
+
+  routeStreamData(streamId: string, data: string): void {
+    for (const mod of this.streamConsumers) mod.onStreamData?.(streamId, data);
+  }
+
+  routeStreamClose(streamId: string): void {
+    for (const mod of this.streamConsumers) mod.onStreamClose?.(streamId);
+  }
+
+  async dispose(): Promise<void> {
+    for (const mod of this.modules) await mod.dispose?.();
+  }
+}

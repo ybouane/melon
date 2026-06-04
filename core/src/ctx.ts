@@ -1,0 +1,67 @@
+/**
+ * CoreContext — the shared, privileged handle each app module receives (PLAN.md §2.2).
+ * Modules are independent (no orchestrator); this is just their common host: config, the
+ * event bus, the Space store, an outbound stream channel, and Space/path helpers.
+ */
+import { isAbsolute, resolve } from "node:path";
+import type { StreamFrame } from "@commander/rpc-protocol";
+import type { AgentRun, Space, SpaceId, TerminalSession } from "@commander/types";
+import type { Config } from "./config.js";
+import type { EventBus } from "./bus.js";
+import type { SpaceStore } from "./store/spaceStore.js";
+
+/**
+ * Shared live state for cross-module reads (kept minimal — modules stay independent, the
+ * Activity surface in §13 just needs to *observe* what's running). Producers write; the
+ * activity module reads.
+ */
+export interface CoreRuntime {
+  /** Agent runs, keyed by run id. Written by the agents module. */
+  agentRuns: Map<string, AgentRun>;
+  /** Snapshot of live terminals. Set by the pty module. */
+  listTerminals: () => TerminalSession[];
+}
+
+export interface CoreContext {
+  config: Config;
+  bus: EventBus;
+  store: SpaceStore;
+  runtime: CoreRuntime;
+  /** Push a raw stream frame to connected views (terminal bytes, etc.). Wired by the server. */
+  streamOut(frame: StreamFrame): void;
+  /** Get a Space or throw. */
+  requireSpace(id: SpaceId): Promise<Space>;
+  /** The Space's folder root, or throw if it's a folder-less browse Space. */
+  spaceRoot(space: Space): string;
+  /** Resolve a Space-relative path to an absolute path, refusing escapes outside the root. */
+  resolveInSpace(space: Space, rel: string): string;
+}
+
+export function createContext(config: Config, bus: EventBus, store: SpaceStore): CoreContext {
+  const ctx: CoreContext = {
+    config,
+    bus,
+    store,
+    runtime: { agentRuns: new Map(), listTerminals: () => [] },
+    streamOut: () => {},
+    async requireSpace(id: SpaceId): Promise<Space> {
+      const space = await store.getSpace(id);
+      if (!space) throw new Error(`space not found: ${id}`);
+      return space;
+    },
+    spaceRoot(space: Space): string {
+      if (!space.folder) throw new Error(`space ${space.id} has no folder (browse space)`);
+      return space.folder.path;
+    },
+    resolveInSpace(space: Space, rel: string): string {
+      const root = ctx.spaceRoot(space);
+      const abs = isAbsolute(rel) ? rel : resolve(root, rel);
+      const normalizedRoot = resolve(root);
+      if (abs !== normalizedRoot && !abs.startsWith(normalizedRoot + "/")) {
+        throw new Error(`path escapes Space folder: ${rel}`);
+      }
+      return abs;
+    },
+  };
+  return ctx;
+}

@@ -1,0 +1,153 @@
+/**
+ * Space + Profile persistence — the Tier-1 external store (PLAN.md §1.1). Everything lives
+ * under ~/Library/Application Support/Commander/, keyed by id; repos are referenced by path
+ * and never touched. Layout is kept in its own layout.json next to space.json.
+ */
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  asProfileId,
+  asSpaceId,
+  type Profile,
+  type SavedLayout,
+  type Space,
+  type SpaceId,
+} from "@commander/types";
+import type { Config } from "../config.js";
+
+export class SpaceStore {
+  constructor(private config: Config) {}
+
+  async init(): Promise<void> {
+    await mkdir(this.config.spacesDir, { recursive: true });
+    await mkdir(this.config.profilesDir, { recursive: true });
+    // Ensure a default profile exists.
+    const profiles = await this.listProfiles();
+    if (profiles.length === 0) await this.createProfile("Default");
+  }
+
+  private spaceDir(id: string): string {
+    return join(this.config.spacesDir, id);
+  }
+
+  async listSpaces(): Promise<Space[]> {
+    let ids: string[];
+    try {
+      ids = await readdir(this.config.spacesDir);
+    } catch {
+      return [];
+    }
+    const spaces: Space[] = [];
+    for (const id of ids) {
+      const space = await this.getSpace(asSpaceId(id));
+      if (space) spaces.push(space);
+    }
+    return spaces.sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  async getSpace(id: SpaceId): Promise<Space | null> {
+    try {
+      const raw = await readFile(join(this.spaceDir(id), "space.json"), "utf8");
+      const space = JSON.parse(raw) as Space;
+      const layout = await this.readLayout(id);
+      if (layout) space.layout = layout;
+      return space;
+    } catch {
+      return null;
+    }
+  }
+
+  async createSpace(input: {
+    name: string;
+    folder?: { path: string; remote?: string };
+    profileId?: string;
+    icon?: string;
+    accent?: string;
+  }): Promise<Space> {
+    const id = randomUUID();
+    let profileId = input.profileId;
+    if (!profileId) profileId = (await this.listProfiles())[0]?.id ?? (await this.createProfile("Default")).id;
+    const now = Date.now();
+    const space: Space = {
+      id: asSpaceId(id),
+      name: input.name,
+      icon: input.icon,
+      accent: input.accent,
+      folder: input.folder,
+      profileId: asProfileId(profileId),
+      pinned: [],
+      noteFolders: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    await mkdir(this.spaceDir(id), { recursive: true });
+    await this.writeSpace(space);
+    return space;
+  }
+
+  async updateSpace(id: SpaceId, patch: Partial<Space>): Promise<Space> {
+    const space = await this.getSpace(id);
+    if (!space) throw new Error(`space not found: ${id}`);
+    const next: Space = { ...space, ...patch, id: space.id, updatedAt: Date.now() };
+    const { layout, ...rest } = next;
+    void layout; // layout persisted separately
+    await this.writeSpace(rest as Space);
+    return next;
+  }
+
+  async deleteSpace(id: SpaceId): Promise<void> {
+    await rm(this.spaceDir(id), { recursive: true, force: true });
+  }
+
+  async saveLayout(id: SpaceId, name: string, tree: unknown): Promise<void> {
+    const existing = (await this.readLayout(id)) ?? { active: name, arrangements: [] };
+    const idx = existing.arrangements.findIndex((a) => a.name === name);
+    if (idx >= 0) existing.arrangements[idx] = { name, tree };
+    else existing.arrangements.push({ name, tree });
+    existing.active = name;
+    await writeFile(join(this.spaceDir(id), "layout.json"), JSON.stringify(existing, null, 2));
+  }
+
+  private async readLayout(id: SpaceId): Promise<SavedLayout | null> {
+    try {
+      return JSON.parse(await readFile(join(this.spaceDir(id), "layout.json"), "utf8")) as SavedLayout;
+    } catch {
+      return null;
+    }
+  }
+
+  private async writeSpace(space: Space): Promise<void> {
+    const { layout, ...rest } = space;
+    void layout;
+    await writeFile(join(this.spaceDir(space.id), "space.json"), JSON.stringify(rest, null, 2));
+  }
+
+  // ── profiles ────────────────────────────────────────────────────────────────
+  private profilesIndex(): string {
+    return join(this.config.profilesDir, "profiles.json");
+  }
+
+  async listProfiles(): Promise<Profile[]> {
+    try {
+      return JSON.parse(await readFile(this.profilesIndex(), "utf8")) as Profile[];
+    } catch {
+      return [];
+    }
+  }
+
+  async createProfile(name: string): Promise<Profile> {
+    const id = randomUUID();
+    const profile: Profile = {
+      id: asProfileId(id),
+      name,
+      partitionDir: join(this.config.profilesDir, id),
+      createdAt: Date.now(),
+    };
+    await mkdir(profile.partitionDir, { recursive: true });
+    const all = await this.listProfiles();
+    all.push(profile);
+    await writeFile(this.profilesIndex(), JSON.stringify(all, null, 2));
+    return profile;
+  }
+}

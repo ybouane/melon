@@ -3,7 +3,7 @@
  * orchestrate agents; it integrates existing tools (Claude Code, Codex, OpenCode) and
  * normalizes their status into one event stream so the badges/Activity work uniformly.
  */
-import type { AgentRunId } from "./ids.js";
+import type { AgentRunId, SpaceId } from "./ids.js";
 
 export type AdapterId = "claude" | "codex" | "opencode" | (string & {});
 
@@ -63,6 +63,8 @@ export interface AgentAdapter {
 /** A long-lived agent run as the Core tracks it (a resource, independent of tabs). */
 export interface AgentRun {
   id: AgentRunId;
+  /** The Space (project) this run belongs to. */
+  spaceId: SpaceId;
   adapter: AdapterId;
   cwd: string;
   state: AgentState;
