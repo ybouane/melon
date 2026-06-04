@@ -40,3 +40,6 @@ pnpm-debug.log*
 # Editor
 .idea/
 *.swp
+
+# Swift build
+macos/.build/

@@ -1,0 +1,75 @@
+import Foundation
+
+/// Launches and supervises the Core (PLAN.md §2.1: the shell "launches the app-backend
+/// process"). The Core is a Node/TS process; the shell parents it so it shares the app
+/// lifecycle. In a packaged .app the Core is bundled and launched from Resources.
+final class CoreProcess {
+    private var process: Process?
+
+    /// Locate `core/dist/index.js` by walking up from the executable / CWD looking for the
+    /// monorepo marker, or honoring COMMANDER_CORE_ENTRY.
+    static func resolveCoreEntry() -> String? {
+        if let override = ProcessInfo.processInfo.environment["COMMANDER_CORE_ENTRY"],
+           FileManager.default.fileExists(atPath: override) {
+            return override
+        }
+        var dir = URL(fileURLWithPath: CommandLine.arguments.first ?? ".").deletingLastPathComponent()
+        // Also consider the current working directory.
+        let candidates = [dir, URL(fileURLWithPath: FileManager.default.currentDirectoryPath)]
+        for start in candidates {
+            dir = start
+            for _ in 0..<12 {
+                let entry = dir.appendingPathComponent("core/dist/index.js")
+                if FileManager.default.fileExists(atPath: entry.path) { return entry.path }
+                let marker = dir.appendingPathComponent("pnpm-workspace.yaml")
+                if FileManager.default.fileExists(atPath: marker.path) {
+                    let e = dir.appendingPathComponent("core/dist/index.js")
+                    return FileManager.default.fileExists(atPath: e.path) ? e.path : nil
+                }
+                dir = dir.deletingLastPathComponent()
+            }
+        }
+        return nil
+    }
+
+    private static func resolveNode() -> String {
+        for path in ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"] {
+            if FileManager.default.fileExists(atPath: path) { return path }
+        }
+        return "node"
+    }
+
+    func start() {
+        guard let entry = Self.resolveCoreEntry() else {
+            NSLog("[Commander] Core entry not found — build it with `pnpm build:core`. Shell will keep retrying to connect.")
+            return
+        }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: Self.resolveNode())
+        proc.arguments = [entry]
+        var env = ProcessInfo.processInfo.environment
+        env["COMMANDER_PORT"] = env["COMMANDER_PORT"] ?? "8787"
+        proc.environment = env
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = pipe
+        pipe.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            if !data.isEmpty, let s = String(data: data, encoding: .utf8) {
+                FileHandle.standardError.write(Data("[core] \(s)".utf8))
+            }
+        }
+        do {
+            try proc.run()
+            process = proc
+            NSLog("[Commander] Core launched: node \(entry)")
+        } catch {
+            NSLog("[Commander] Failed to launch Core: \(error.localizedDescription)")
+        }
+    }
+
+    func stop() {
+        process?.terminate()
+        process = nil
+    }
+}
