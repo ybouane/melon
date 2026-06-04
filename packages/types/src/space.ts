@@ -1,0 +1,68 @@
+/**
+ * A Space *is* a project (PLAN.md §1.1). The common case: one bound folder (the
+ * project root) that every app operates on — git, terminal, agents, file tree. A
+ * folder-less Space is a lightweight "browse space" (e.g. YouTube). The Space is a
+ * Commander-level workspace that references its folder by path; its metadata lives
+ * OUTSIDE the repo by default (Tier-1 external store).
+ */
+import type { ProfileId, SpaceId } from "./ids.js";
+import type { SavedLayout } from "./tab.js";
+
+/** A git folder binding: a path, plus the remote so the Space can re-bind if moved/cloned. */
+export interface FolderBinding {
+  /** Absolute path to the project root on disk. */
+  path: string;
+  /** Primary git remote URL, if any (used to re-locate/clone). */
+  remote?: string;
+}
+
+export interface Space {
+  id: SpaceId;
+  name: string;
+  /** Emoji or short glyph shown in the Arc-style Space switcher. */
+  icon?: string;
+  /** Accent color (hex) for per-Space theming. */
+  accent?: string;
+  /**
+   * The project root. Usually present (folder-backed Space). Absent → a pure browse
+   * Space (just tabs). Multi-root is a possible later extension; the model assumes one.
+   */
+  folder?: FolderBinding;
+  /** The web identity this Space's tabs render under (PLAN.md §1.2). */
+  profileId: ProfileId;
+  /** Pinned tab references (URLs / file paths / tool ids), Arc-style. */
+  pinned: string[];
+  /** Attached note folders (vault(s)); wikilinks resolve across all (PLAN.md §1.1 Tier 3). */
+  noteFolders: string[];
+  /** The saved visual arrangement of the content area (PLAN.md §11). */
+  layout?: SavedLayout;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/**
+ * A profile is an isolated web identity — its own cookies/cache/localStorage/extensions
+ * (a Chromium profile / storage partition). A Space binds to a profile; a profile can be
+ * dedicated to one Space or shared by several (PLAN.md §1.2).
+ */
+export interface Profile {
+  id: ProfileId;
+  name: string;
+  /** Path under ~/Library/Application Support/Commander/profiles/<id>/. */
+  partitionDir: string;
+  createdAt: number;
+}
+
+/** Persisted form of a Space (what space.json holds), ids as plain strings on disk. */
+export interface SpaceRecord {
+  id: string;
+  name: string;
+  icon?: string;
+  accent?: string;
+  folder?: FolderBinding;
+  profileId: string;
+  pinned: string[];
+  noteFolders: string[];
+  createdAt: number;
+  updatedAt: number;
+}

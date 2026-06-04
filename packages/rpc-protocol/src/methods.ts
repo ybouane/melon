@@ -1,0 +1,129 @@
+/**
+ * The typed RPC method contract (view → Core intents that return a result).
+ * One source of truth shared by the Core server and the typed client (PLAN.md §2.3).
+ *
+ * Naming: "<module>.<method>". Each entry declares its params and result.
+ */
+import type {
+  ActivitySnapshot,
+  AdapterId,
+  AgentRequest,
+  AgentRun,
+  AgentRunId,
+  Backlink,
+  FsEntry,
+  GitBranch,
+  GitCommitInfo,
+  GitFileDiff,
+  GitStatus,
+  McpServerInfo,
+  Note,
+  PermissionDecision,
+  Profile,
+  SearchHit,
+  Space,
+  SpaceId,
+  Task,
+  TaskStatus,
+  TerminalSession,
+} from "@commander/types";
+
+export interface RpcMethods {
+  // ── spaces ────────────────────────────────────────────────────────────────
+  "spaces.list": { params: Record<string, never>; result: Space[] };
+  "spaces.get": { params: { id: SpaceId }; result: Space | null };
+  "spaces.create": {
+    params: {
+      name: string;
+      folder?: { path: string; remote?: string };
+      profileId?: string;
+      icon?: string;
+      accent?: string;
+    };
+    result: Space;
+  };
+  "spaces.update": { params: { id: SpaceId; patch: Partial<Space> }; result: Space };
+  "spaces.delete": { params: { id: SpaceId }; result: void };
+  "spaces.open": { params: { id: SpaceId }; result: void };
+  "spaces.close": { params: { id: SpaceId }; result: void };
+  "spaces.saveLayout": { params: { id: SpaceId; name: string; tree: unknown }; result: void };
+
+  // ── profiles ──────────────────────────────────────────────────────────────
+  "profiles.list": { params: Record<string, never>; result: Profile[] };
+  "profiles.create": { params: { name: string }; result: Profile };
+
+  // ── fs ────────────────────────────────────────────────────────────────────
+  "fs.tree": { params: { spaceId: SpaceId; dir: string }; result: FsEntry[] };
+  "fs.read": { params: { spaceId: SpaceId; path: string }; result: { content: string } };
+  "fs.write": { params: { spaceId: SpaceId; path: string; content: string }; result: void };
+  "fs.mkdir": { params: { spaceId: SpaceId; path: string }; result: void };
+  "fs.rename": { params: { spaceId: SpaceId; from: string; to: string }; result: void };
+  "fs.delete": { params: { spaceId: SpaceId; path: string }; result: void };
+
+  // ── git (assumes the Space's folder IS the repo — PLAN.md §9.4) ──────────────
+  "git.status": { params: { spaceId: SpaceId }; result: GitStatus };
+  "git.diff": {
+    params: { spaceId: SpaceId; path?: string; staged?: boolean };
+    result: GitFileDiff[];
+  };
+  "git.stage": { params: { spaceId: SpaceId; paths: string[] }; result: void };
+  "git.unstage": { params: { spaceId: SpaceId; paths: string[] }; result: void };
+  "git.commit": { params: { spaceId: SpaceId; message: string }; result: GitCommitInfo };
+  "git.branches": { params: { spaceId: SpaceId }; result: GitBranch[] };
+  "git.checkout": { params: { spaceId: SpaceId; branch: string; create?: boolean }; result: void };
+  "git.log": { params: { spaceId: SpaceId; limit?: number }; result: GitCommitInfo[] };
+  "git.push": { params: { spaceId: SpaceId }; result: void };
+  "git.pull": { params: { spaceId: SpaceId }; result: void };
+
+  // ── pty (I/O flows over streams; these are control ops) ─────────────────────
+  "pty.create": {
+    params: { spaceId: SpaceId; cwd?: string; cols: number; rows: number; shell?: string };
+    result: TerminalSession;
+  };
+  "pty.resize": { params: { id: string; cols: number; rows: number }; result: void };
+  "pty.kill": { params: { id: string }; result: void };
+  "pty.list": { params: { spaceId: SpaceId }; result: TerminalSession[] };
+
+  // ── agents (integration + normalized status — PLAN.md §7) ────────────────────
+  "agents.adapters": { params: Record<string, never>; result: AdapterId[] };
+  "agents.start": {
+    params: { spaceId: SpaceId; adapter: AdapterId; request: AgentRequest };
+    result: AgentRun;
+  };
+  "agents.list": { params: { spaceId?: SpaceId }; result: AgentRun[] };
+  "agents.permission": {
+    params: { runId: AgentRunId; requestId: string; decision: PermissionDecision };
+    result: void;
+  };
+  "agents.interrupt": { params: { runId: AgentRunId }; result: void };
+  "agents.sendMessage": { params: { runId: AgentRunId; text: string }; result: void };
+
+  // ── search ──────────────────────────────────────────────────────────────────
+  "search.query": {
+    params: { spaceId: SpaceId; query: string; kinds?: ("note" | "code" | "transcript")[] };
+    result: SearchHit[];
+  };
+  "search.reindex": { params: { spaceId: SpaceId }; result: void };
+
+  // ── notes ────────────────────────────────────────────────────────────────────
+  "notes.list": { params: { spaceId: SpaceId }; result: Note[] };
+  "notes.backlinks": { params: { spaceId: SpaceId; path: string }; result: Backlink[] };
+
+  // ── tasks ──────────────────────────────────────────────────────────────────
+  "tasks.list": { params: { spaceId: SpaceId }; result: Task[] };
+  "tasks.create": { params: { spaceId: SpaceId; title: string }; result: Task };
+  "tasks.update": {
+    params: { spaceId: SpaceId; id: string; patch: { title?: string; status?: TaskStatus } };
+    result: Task;
+  };
+
+  // ── mcp ──────────────────────────────────────────────────────────────────────
+  "mcp.list": { params: { spaceId: SpaceId }; result: McpServerInfo[] };
+
+  // ── activity (cross-Space status — PLAN.md §13) ──────────────────────────────
+  "activity.snapshot": { params: Record<string, never>; result: ActivitySnapshot };
+}
+
+export type RpcMethodName = keyof RpcMethods;
+export type RpcParams<M extends RpcMethodName> = RpcMethods[M]["params"];
+export type RpcResult<M extends RpcMethodName> = RpcMethods[M]["result"];

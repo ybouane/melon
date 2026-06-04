@@ -1,0 +1,42 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+build/
+out/
+*.tsbuildinfo
+.turbo/
+.vite/
+
+# Engine (Chromium fork) — huge, never committed
+engine/.depot_tools/
+engine/src/
+engine/build/out/
+engine/build/cache/
+*.app
+*.dmg
+*.pkg
+
+# macOS / Xcode
+macos/.build/
+macos/DerivedData/
+macos/**/xcuserdata/
+macos/**/*.xcworkspace/xcuserdata/
+.DS_Store
+
+# Local state / secrets
+.env
+.env.local
+*.local
+core/.commander-dev/
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Editor
+.idea/
+*.swp
