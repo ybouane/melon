@@ -6,6 +6,7 @@
 #
 # NOT cleanly re-runnable after substitutions (they edit in place). If it fails partway, redo
 # from a clean tree: CLEAN=1 ./build/10-sync.sh && ./build/20-apply.sh
+# (gn config is the separate, idempotent ./build/25-configure.sh so you can resume there.)
 set -euxo pipefail
 cd "$(dirname "$0")/.."
 source ./build/_common.sh
@@ -35,18 +36,4 @@ if [ "${COMMANDER_INTEGRATE:-0}" = "1" ]; then
   done
 fi
 
-# Build flags (matches build.sh): ungoogled-chromium base + macOS + cc_wrapper + target_cpu + PGO.
-cat "$MAIN_REPO/flags.gn" "$HM/flags.macos.gn" > "$OUT/args.gn"
-if command -v sccache >/dev/null 2>&1; then
-  echo 'cc_wrapper="sccache"' >> "$OUT/args.gn"
-elif command -v ccache >/dev/null 2>&1; then
-  echo 'cc_wrapper="env CCACHE_COMPILERCHECK=content CCACHE_SLOPPINESS=time_macros ccache"' >> "$OUT/args.gn"
-fi
-if [ "$ARCH" = "arm64" ]; then echo 'target_cpu = "arm64"' >> "$OUT/args.gn"; else echo 'target_cpu = "x64"' >> "$OUT/args.gn"; fi
-echo 'chrome_pgo_phase=2' >> "$OUT/args.gn"
-
-cd "$SRC"
-./tools/gn/bootstrap/bootstrap.py -o out/Default/gn --skip-generate-buildfiles
-./out/Default/gn gen out/Default --fail-on-unused-args
-
-echo "==> Prepared. Next: ./build/30-build.sh"
+echo "==> Tree prepared (pruned, patched, substituted, resourced). Next: ./build/25-configure.sh"

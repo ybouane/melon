@@ -13,22 +13,23 @@ MAIN_REPO="$HM/ungoogled-chromium-chromium"
 DL_CACHE="$HM/build/download_cache"
 ARCH="${ARCH:-$TARGET_CPU}"
 
-_select_python() {
-  local cand
-  for cand in \
-      "$(brew --prefix python@3.13 2>/dev/null)/libexec/bin" \
-      "$(brew --prefix python@3.12 2>/dev/null)/libexec/bin"; do
-    if [ -n "${cand%/libexec/bin}" ] && [ -x "$cand/python3" ]; then
-      PATH="$cand:$PATH"
-      return 0
-    fi
-  done
-  return 1
-}
-_select_python || true
-
-# depot_tools + selected python ahead of everything (incl. pyenv shims).
-export PATH="$ENGINE/$DEPOT_TOOLS_DIR:$PATH"
+# Select the build toolchain and put it ahead of everything (incl. pyenv shims):
+#   • depot_tools           — gclient
+#   • Homebrew python@3.13  — gclient needs Python >= 3.11.4 (tarfile filter=)
+#   • a STANDARD ninja      — pyenv ships a Kitware "jobserver-pipe" ninja that prints
+#                             "Resource temporarily unavailable" and silently no-ops the gn
+#                             bootstrap (build.ninja generated, but `gn` never compiled). We put
+#                             Homebrew's ninja ahead of it.
+_pydir=""
+for cand in "$(brew --prefix python@3.13 2>/dev/null)/libexec/bin" \
+            "$(brew --prefix python@3.12 2>/dev/null)/libexec/bin"; do
+  if [ -x "$cand/python3" ]; then _pydir="$cand"; break; fi
+done
+_brewbin="$(brew --prefix 2>/dev/null)/bin"
+# Order matters: python@3.13 and Homebrew's STANDARD ninja must come BEFORE depot_tools (which
+# ships the same jobserver-pipe ninja that no-ops the gn bootstrap). gclient/gn/cipd/vpython3
+# exist only in depot_tools, so they still resolve.
+export PATH="${_pydir:+$_pydir:}${_brewbin:+$_brewbin:}$ENGINE/$DEPOT_TOOLS_DIR:$PATH"
 
 require_python() {
   local ok
@@ -40,3 +41,19 @@ require_python() {
     exit 1
   fi
 }
+
+# Chromium builds spawn many parallel processes + open many files. Raise the soft limits toward
+# the hard cap — but ONLY ever raise, never lower (some shells already set very high soft limits).
+raise_limits() {
+  local cur hard
+  cur=$(ulimit -Sn); hard=$(ulimit -Hn)
+  if [ "$hard" != "unlimited" ] && [ "${hard:-0}" -gt "${cur:-0}" ] 2>/dev/null; then
+    ulimit -Sn "$hard" 2>/dev/null || true
+  fi
+  cur=$(ulimit -Su); hard=$(ulimit -Hu)
+  if [ "$hard" != "unlimited" ] && [ "${hard:-0}" -gt "${cur:-0}" ] 2>/dev/null; then
+    ulimit -Su "$hard" 2>/dev/null || true
+  fi
+  echo "limits: open-files=$(ulimit -Sn) max-procs=$(ulimit -Su)"
+}
+raise_limits
