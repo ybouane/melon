@@ -32,13 +32,36 @@ if $INSTALL && [ ${#missing_brew[@]} -gt 0 ]; then
   missing_brew=()
 fi
 
-echo "==> Python build deps (httplib2, requests, pillow)"
-if ! python3 -c "import httplib2, requests, PIL" >/dev/null 2>&1; then
+# Python >= 3.11.4 is REQUIRED — gclient uses tarfile.extractall(filter=), added in 3.11.4/3.12.
+# A pyenv 3.11.3 fails the sync. Prefer Homebrew python@3.13 (ungoogled-chromium's recommendation) and put
+# the build's pip deps into THAT interpreter (not whatever python3 is first on PATH).
+echo "==> Python (>= 3.11.4; ungoogled-chromium recommends python@3.13)"
+PYBIN=""
+for c in "$(brew --prefix python@3.13 2>/dev/null)/libexec/bin/python3" \
+         "$(brew --prefix python@3.12 2>/dev/null)/libexec/bin/python3"; do
+  [ -x "$c" ] && { PYBIN="$c"; break; }
+done
+if [ -z "$PYBIN" ]; then
   if $INSTALL; then
-    pip3 install httplib2==0.22.0 requests pillow 2>/dev/null \
-      || pip3 install --break-system-packages httplib2==0.22.0 requests pillow
+    command -v brew >/dev/null || { echo "Homebrew required for --install"; exit 1; }
+    brew install python@3.13
+    PYBIN="$(brew --prefix python@3.13)/libexec/bin/python3"
   else
-    echo "   ! missing — run: pip3 install httplib2==0.22.0 requests pillow"
+    echo "   ! python@3.13 not found — needed for gclient. Install: brew install python@3.13"
+    missing_brew+=("python@3.13")
+  fi
+fi
+
+if [ -n "$PYBIN" ]; then
+  echo "   using $PYBIN ($("$PYBIN" -V 2>&1))"
+  echo "==> Python build deps (httplib2, requests, pillow) into that interpreter"
+  if ! "$PYBIN" -c "import httplib2, requests, PIL" >/dev/null 2>&1; then
+    if $INSTALL; then
+      "$PYBIN" -m pip install httplib2==0.22.0 requests pillow 2>/dev/null \
+        || "$PYBIN" -m pip install --break-system-packages httplib2==0.22.0 requests pillow
+    else
+      echo "   ! missing — run: $PYBIN -m pip install httplib2==0.22.0 requests pillow"
+    fi
   fi
 fi
 
