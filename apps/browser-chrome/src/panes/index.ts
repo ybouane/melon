@@ -8,6 +8,7 @@ import { EditorPane } from "./EditorPane.js";
 import { FilesPane } from "./FilesPane.js";
 import { GitPane } from "./GitPane.js";
 import { NotesPane } from "./NotesPane.js";
+import { SearchPane } from "./SearchPane.js";
 import { TasksPane } from "./TasksPane.js";
 import { TerminalPane } from "./TerminalPane.js";
 import { BrowserPane, DocsPane, LogsPane, PreviewPane } from "./WebPanes.js";
@@ -24,4 +25,5 @@ export const PANE_COMPONENTS: PaneComponents = {
   [PANE.preview]: PreviewPane,
   [PANE.logs]: LogsPane,
   [PANE.docs]: DocsPane,
+  [PANE.search]: SearchPane,
 };

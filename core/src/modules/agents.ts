@@ -8,7 +8,7 @@ import { createWriteStream, type WriteStream } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { availableAdapters, createAdapter } from "@commander/agent-adapters";
+import { availableModels, createAdapter, resolveModel } from "@commander/agent-adapters";
 import { asAgentRunId, type AgentAdapter, type AgentEvent, type AgentRun } from "@commander/types";
 import type { CoreContext } from "../ctx.js";
 import { computeSnapshot } from "./activity.js";
@@ -37,24 +37,27 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   return {
     name: "agents",
     handlers: {
-      "agents.adapters": () => availableAdapters(),
+      "agents.models": () => availableModels(),
 
-      "agents.start": async ({ spaceId, adapter, request }) => {
+      "agents.start": async ({ spaceId, model, request }) => {
         const space = await ctx.requireSpace(spaceId);
         const root = ctx.spaceRoot(space); // agents require a folder (working dir, §7.2)
+        // Route the selected model to its harness (Claude Code / Codex / Cursor / …).
+        const spec = resolveModel(model);
         const runId = randomUUID();
         const dir = join(ctx.config.spacesDir, space.id, "agents", runId);
         await mkdir(dir, { recursive: true });
         const transcriptPath = join(dir, "transcript.jsonl");
         transcripts.set(runId, createWriteStream(transcriptPath, { flags: "a" }));
 
-        const instance = createAdapter(adapter);
+        const instance = createAdapter(spec.harness);
         instances.set(runId, instance);
 
         const run: AgentRun = {
           id: asAgentRunId(runId),
           spaceId: space.id,
-          adapter,
+          adapter: spec.harness,
+          model,
           cwd: root,
           state: "thinking",
           title: request.prompt.slice(0, 60),
@@ -63,10 +66,10 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         };
         update(run);
 
-        // Drive the normalized stream in the background; the working dir is the Space folder.
+        // Drive the normalized stream in the background; cwd = Space folder, model = harness arg.
         void (async () => {
           try {
-            for await (const event of instance.start({ ...request, cwd: root })) {
+            for await (const event of instance.start({ ...request, cwd: root, model: spec.modelArg })) {
               persist(runId, event);
               ctx.bus.emit("agent.event", { runId, event });
               if (event.t === "status") {

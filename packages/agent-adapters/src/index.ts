@@ -1,12 +1,15 @@
 /**
- * @commander/agent-adapters — provider-agnostic adapters that normalize Claude / Codex /
- * OpenCode into one AgentEvent stream (PLAN.md §7.1). Plus a deterministic mock for
- * dev/CI/golden tests.
+ * @commander/agent-adapters — provider-agnostic harnesses normalized to one AgentEvent stream
+ * (PLAN.md §7.1). Models are selected in the UI; the Core routes each to its harness:
+ *   Claude → @ybouane/dash-p · GPT → @openai/codex-sdk · Cursor → cursor-agent · OpenCode → CLI.
+ * Plus a deterministic mock for dev/CI/golden tests.
  */
 export { BaseCliAdapter, type CommandSpec } from "./base.js";
-export { ClaudeAdapter } from "./claude.js";
-export { CodexAdapter } from "./codex.js";
+export { ClaudeAdapter, mapClaudeMessage } from "./claude.js";
+export { CodexAdapter, mapCodexEvent } from "./codex.js";
+export { CursorAdapter } from "./cursor.js";
 export { OpenCodeAdapter } from "./opencode.js";
 export { MockAdapter } from "./mock.js";
-export { createAdapter, availableAdapters } from "./registry.js";
+export { createAdapter } from "./registry.js";
+export { MODELS, resolveModel, availableModels, type ModelSpec } from "./models.js";
 export { AsyncQueue, which, lineSplitter, spawnLines, type SpawnedProc } from "./util.js";

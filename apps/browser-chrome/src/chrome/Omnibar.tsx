@@ -4,6 +4,7 @@
  * production the omnibar is native SwiftUI overlay; this drives the same intents in dev.
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useClient } from "@commander/client";
 import { PANE } from "@commander/layout";
 import { useApp } from "../store.js";
 
@@ -12,7 +13,8 @@ function looksLikeUrl(s: string): boolean {
 }
 
 export function Omnibar(): ReactNode {
-  const { openTab, activeSpace } = useApp();
+  const { openTab, activeSpace, activeSpaceId } = useApp();
+  const client = useClient();
   const [value, setValue] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -32,8 +34,21 @@ export function Omnibar(): ReactNode {
     const q = value.trim();
     if (!q) return;
     if (q.startsWith("@")) {
-      const path = q.slice(1).trim();
-      openTab({ id: `file:${path}`, component: PANE.editor, title: path.split("/").pop() ?? path, params: { path } });
+      // Fuzzy file open (VS Code Quick Open): ripgrep --files + fuzzy in the Core.
+      const term = q.slice(1).trim();
+      if (activeSpaceId) {
+        void client
+          .call("search.files", { spaceId: activeSpaceId, query: term, limit: 1 })
+          .then((files) => {
+            const path = files[0] ?? term;
+            openTab({ id: `file:${path}`, component: PANE.editor, title: path.split("/").pop() ?? path, params: { path } });
+          })
+          .catch(() => {});
+      }
+    } else if (q.startsWith("#") || q.startsWith("find:")) {
+      // Content search → open the Search pane seeded with the query.
+      const term = q.replace(/^find:/, "").replace(/^#/, "").trim();
+      openTab({ id: `tool:${PANE.search}`, component: PANE.search, title: "Search", params: { query: term } });
     } else if (q.startsWith("!")) {
       openTab({ id: `tool:${PANE.terminal}`, component: PANE.terminal, title: "Terminal", params: { command: q.slice(1).trim() } });
     } else if (q.startsWith(">")) {

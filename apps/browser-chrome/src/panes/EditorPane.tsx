@@ -11,7 +11,7 @@ import { languageForPath, paneParams } from "./util.js";
 
 export function EditorPane(props: IDockviewPanelProps): ReactNode {
   const client = useClient();
-  const { spaceId, path } = paneParams(props);
+  const { spaceId, path, line } = paneParams(props);
   const [value, setValue] = useState<string>("");
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -38,6 +38,10 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
 
   const onMount: OnMount = (editor, monaco) => {
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void save());
+    if (line && line > 0) {
+      editor.revealLineInCenter(line);
+      editor.setPosition({ lineNumber: line, column: 1 });
+    }
   };
 
   if (!spaceId || !path) return <div className="pane"><div className="muted" style={{ padding: 12 }}>No file.</div></div>;

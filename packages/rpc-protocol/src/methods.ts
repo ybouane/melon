@@ -6,7 +6,6 @@
  */
 import type {
   ActivitySnapshot,
-  AdapterId,
   AgentRequest,
   AgentRun,
   AgentRunId,
@@ -17,6 +16,7 @@ import type {
   GitFileDiff,
   GitStatus,
   McpServerInfo,
+  ModelInfo,
   Note,
   PermissionDecision,
   Profile,
@@ -85,9 +85,10 @@ export interface RpcMethods {
   "pty.list": { params: { spaceId: SpaceId }; result: TerminalSession[] };
 
   // ── agents (integration + normalized status — PLAN.md §7) ────────────────────
-  "agents.adapters": { params: Record<string, never>; result: AdapterId[] };
+  // The UI picks a MODEL; the Core routes it to the right harness (Claude Code / Codex / Cursor).
+  "agents.models": { params: Record<string, never>; result: ModelInfo[] };
   "agents.start": {
-    params: { spaceId: SpaceId; adapter: AdapterId; request: AgentRequest };
+    params: { spaceId: SpaceId; model: string; request: AgentRequest };
     result: AgentRun;
   };
   "agents.list": { params: { spaceId?: SpaceId }; result: AgentRun[] };
@@ -100,9 +101,11 @@ export interface RpcMethods {
 
   // ── search ──────────────────────────────────────────────────────────────────
   "search.query": {
-    params: { spaceId: SpaceId; query: string; kinds?: ("note" | "code" | "transcript")[] };
+    params: { spaceId: SpaceId; query: string; kinds?: ("note" | "code" | "transcript")[]; regex?: boolean; caseSensitive?: boolean };
     result: SearchHit[];
   };
+  /** Fuzzy file finder (VS Code quick-open style): ripgrep --files + fuzzy match. */
+  "search.files": { params: { spaceId: SpaceId; query: string; limit?: number }; result: string[] };
   "search.reindex": { params: { spaceId: SpaceId }; result: void };
 
   // ── notes ────────────────────────────────────────────────────────────────────

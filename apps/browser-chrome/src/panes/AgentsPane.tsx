@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import type { IDockviewPanelProps } from "dockview";
 import { useClient, useCoreEvent } from "@commander/client";
 import { Button, Spinner, StatusDot, Toolbar, type AmbientKind } from "@commander/ui";
-import type { AdapterId, AgentEvent, AgentRun, AgentRunId } from "@commander/types";
+import type { AgentEvent, AgentRun, AgentRunId, ModelInfo } from "@commander/types";
 import { paneParams } from "./util.js";
 
 const AMBIENT: Record<AgentRun["state"], AmbientKind> = {
@@ -21,8 +21,8 @@ const AMBIENT: Record<AgentRun["state"], AmbientKind> = {
 export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const client = useClient();
   const { spaceId } = paneParams(props);
-  const [adapters, setAdapters] = useState<AdapterId[]>([]);
-  const [adapter, setAdapter] = useState<AdapterId>("mock");
+  const [models, setModels] = useState<ModelInfo[]>([]);
+  const [model, setModel] = useState<string>("mock");
   const [prompt, setPrompt] = useState("");
   const [runs, setRuns] = useState<AgentRun[]>([]);
   const [activeRun, setActiveRun] = useState<AgentRunId | null>(null);
@@ -35,7 +35,14 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   }, [client, spaceId]);
 
   useEffect(() => {
-    client.call("agents.adapters", {}).then((a) => { setAdapters(a); if (a[0]) setAdapter((cur) => (a.includes(cur) ? cur : a[0]!)); }).catch(() => {});
+    client
+      .call("agents.models", {})
+      .then((m) => {
+        setModels(m);
+        const firstAvail = m.find((x) => x.available);
+        if (firstAvail) setModel((cur) => (m.some((x) => x.id === cur && x.available) ? cur : firstAvail.id));
+      })
+      .catch(() => {});
     refresh();
   }, [client, refresh]);
 
@@ -47,7 +54,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
 
   const start = async () => {
     if (!spaceId || !prompt.trim()) return;
-    const run = await client.call("agents.start", { spaceId, adapter, request: { cwd: ".", prompt } });
+    const run = await client.call("agents.start", { spaceId, model, request: { cwd: ".", prompt } });
     setPrompt("");
     setActiveRun(run.id);
     refresh();
@@ -63,8 +70,12 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   return (
     <div className="pane">
       <Toolbar>
-        <select value={adapter} onChange={(e) => setAdapter(e.target.value as AdapterId)} style={{ background: "var(--bg)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 4, padding: 4 }}>
-          {adapters.map((a) => <option key={a} value={a}>{a}</option>)}
+        <select value={model} onChange={(e) => setModel(e.target.value)} title="Model (routed to the right harness behind the scenes)" style={{ background: "var(--bg)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 4, padding: 4, maxWidth: 220 }}>
+          {models.map((m) => (
+            <option key={m.id} value={m.id} disabled={!m.available}>
+              {m.label}{m.available ? "" : " — not installed"}
+            </option>
+          ))}
         </select>
         <input value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={(e) => e.key === "Enter" && start()} placeholder="Describe a task…" style={{ flex: 1, background: "var(--bg)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 4, padding: "5px 8px", font: "inherit", fontSize: 12 }} />
         <Button variant="primary" onClick={start} disabled={!prompt.trim()}>Run</Button>

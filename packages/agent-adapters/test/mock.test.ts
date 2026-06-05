@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AgentEvent } from "@commander/types";
-import { MockAdapter, availableAdapters } from "../src/index.js";
+import { MockAdapter, availableModels, resolveModel } from "../src/index.js";
 
 test("mock adapter emits a normalized terminal stream ending in done", async () => {
   const adapter = new MockAdapter();
@@ -26,7 +26,11 @@ test("interrupt ends the mock stream in error", async () => {
   assert.equal(events.at(-1)?.t, "status");
 });
 
-test("mock is always an available adapter", async () => {
-  const ids = await availableAdapters();
-  assert.ok(ids.includes("mock"));
+test("mock model is always available; registry resolves harnesses", async () => {
+  const models = await availableModels();
+  const mock = models.find((m) => m.id === "mock");
+  assert.ok(mock?.available, "mock model should always be available");
+  assert.equal(resolveModel("claude-opus-4-8").harness, "claude");
+  assert.equal(resolveModel("gpt-5-codex").harness, "codex");
+  assert.equal(resolveModel("cursor-auto").harness, "cursor");
 });

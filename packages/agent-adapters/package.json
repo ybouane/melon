@@ -19,7 +19,9 @@
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
-    "@commander/types": "workspace:*"
+    "@commander/types": "workspace:*",
+    "@openai/codex-sdk": "^0.137.0",
+    "@ybouane/dash-p": "^0.1.1"
   },
   "devDependencies": {
     "@types/node": "^20.14.0",

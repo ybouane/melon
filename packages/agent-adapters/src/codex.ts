@@ -1,61 +1,113 @@
 /**
- * Codex adapter — `codex exec --json "<prompt>"` (JSONL events) per PLAN.md §7.1.
- * Event names verified-loosely; map common shapes, fall back to system messages.
+ * Codex adapter — GPT models via @openai/codex-sdk (PLAN.md §7.1). The SDK wraps the `codex`
+ * CLI, exchanging JSONL events; runStreamed() yields structured items + turn usage. Used for
+ * GPT-5 / o-series models.
  */
-import type { AdapterCaps, AdapterId, AgentEvent, AgentRequest } from "@commander/types";
-import { BaseCliAdapter, type CommandSpec } from "./base.js";
+import type {
+  AdapterCaps,
+  AdapterId,
+  AgentAdapter,
+  AgentEvent,
+  AgentRequest,
+  PermissionDecision,
+} from "@commander/types";
+import { AsyncQueue } from "./util.js";
 
-interface CodexLine {
+interface CodexItem {
   type?: string;
-  msg?: { type?: string; text?: string; [k: string]: unknown };
   text?: string;
-  delta?: string;
-  call_id?: string;
-  name?: string;
-  arguments?: unknown;
+  command?: string;
+  aggregated_output?: string;
   output?: unknown;
+  path?: string;
+  changes?: unknown;
+  message?: string;
+  [k: string]: unknown;
+}
+interface CodexEvent {
+  type?: string;
+  item?: CodexItem;
   usage?: { input_tokens?: number; output_tokens?: number };
-  session_id?: string;
 }
 
-export class CodexAdapter extends BaseCliAdapter {
-  readonly id: AdapterId = "codex";
+/** Map one codex-sdk streamed event to normalized AgentEvents. */
+export function mapCodexEvent(event: CodexEvent): AgentEvent[] {
+  const out: AgentEvent[] = [];
+  if (event.type === "item.completed" && event.item) {
+    const it = event.item;
+    switch (it.type) {
+      case "agent_message":
+      case "assistant_message":
+        if (it.text) out.push({ t: "message", role: "assistant", text: it.text });
+        break;
+      case "reasoning":
+        if (it.text) out.push({ t: "message", role: "system", text: it.text });
+        break;
+      case "command_execution":
+        out.push({ t: "tool_call", tool: "shell", args: { command: it.command }, id: "" });
+        if (it.aggregated_output !== undefined) out.push({ t: "tool_result", id: "", result: it.aggregated_output });
+        break;
+      case "mcp_tool_call":
+        out.push({ t: "tool_call", tool: String(it["server"] ?? "mcp"), args: it["arguments"], id: "" });
+        if (it.output !== undefined) out.push({ t: "tool_result", id: "", result: it.output });
+        break;
+      case "file_change":
+        out.push({ t: "file_changed", path: it.path ?? "(unknown)", kind: "modify" });
+        break;
+      case "error":
+        out.push({ t: "message", role: "system", text: it.message ?? "error" });
+        break;
+      default:
+        break;
+    }
+  } else if (event.type === "turn.completed") {
+    out.push({
+      t: "usage",
+      inputTokens: event.usage?.input_tokens ?? 0,
+      outputTokens: event.usage?.output_tokens ?? 0,
+    });
+  } else if (event.type === "turn.failed") {
+    out.push({ t: "status", state: "error" });
+  }
+  return out;
+}
 
-  override capabilities(): AdapterCaps {
+export class CodexAdapter implements AgentAdapter {
+  readonly id: AdapterId = "codex";
+  private aborted = false;
+
+  capabilities(): AdapterCaps {
     return { mcp: true, subagents: false, streaming: true, permissions: false, resume: true };
   }
 
-  protected command(req: AgentRequest): CommandSpec {
-    const args = ["exec", "--json", req.prompt];
-    if (req.model) args.push("-m", req.model);
-    return { bin: "codex", args };
+  start(req: AgentRequest): AsyncIterable<AgentEvent> {
+    const q = new AsyncQueue<AgentEvent>();
+    void (async () => {
+      try {
+        const { Codex } = await import("@openai/codex-sdk");
+        const codex = new Codex(req.model ? { config: { model: req.model } } : {});
+        const thread = codex.startThread({ workingDirectory: req.cwd, skipGitRepoCheck: true });
+        q.push({ t: "status", state: "thinking" });
+        q.push({ t: "status", state: "running" });
+        const { events } = await thread.runStreamed(req.prompt);
+        for await (const event of events) {
+          if (this.aborted) break;
+          for (const ev of mapCodexEvent(event as CodexEvent)) q.push(ev);
+        }
+        q.push({ t: "status", state: "done" });
+      } catch (err) {
+        q.push({ t: "message", role: "system", text: `codex failed: ${String(err)}` });
+        q.push({ t: "status", state: "error" });
+      } finally {
+        q.close();
+      }
+    })();
+    return q;
   }
 
-  protected parseLine(line: string): AgentEvent[] {
-    const obj = JSON.parse(line) as CodexLine;
-    const out: AgentEvent[] = [];
-    const kind = obj.type ?? obj.msg?.type ?? "";
+  respondToPermission(_id: string, _d: PermissionDecision): void {}
 
-    if (obj.session_id) out.push({ t: "session", sessionId: obj.session_id });
-
-    if (kind.includes("message") || kind.includes("agent_message")) {
-      const text = obj.text ?? obj.delta ?? obj.msg?.text;
-      if (text) out.push({ t: "message", role: "assistant", text });
-    } else if (kind.includes("tool") && kind.includes("call")) {
-      out.push({ t: "tool_call", tool: obj.name ?? "tool", args: obj.arguments, id: obj.call_id ?? "" });
-    } else if (kind.includes("tool") && (kind.includes("output") || kind.includes("result"))) {
-      out.push({ t: "tool_result", id: obj.call_id ?? "", result: obj.output });
-    } else if (kind.includes("usage") || obj.usage) {
-      out.push({
-        t: "usage",
-        inputTokens: obj.usage?.input_tokens ?? 0,
-        outputTokens: obj.usage?.output_tokens ?? 0,
-      });
-    } else if (kind.includes("complete") || kind.includes("done")) {
-      out.push({ t: "status", state: "done" });
-    } else if (obj.text) {
-      out.push({ t: "message", role: "assistant", text: obj.text });
-    }
-    return out;
+  interrupt(): void {
+    this.aborted = true;
   }
 }

@@ -5,7 +5,23 @@
  */
 import type { AgentRunId, SpaceId } from "./ids.js";
 
-export type AdapterId = "claude" | "codex" | "opencode" | (string & {});
+/** A harness that runs a model (its SDK/CLI). One harness can serve several models. */
+export type AdapterId = "claude" | "codex" | "cursor" | "opencode" | "mock" | (string & {});
+
+/**
+ * A selectable model (PLAN.md §7). The UI presents models; the Core routes each to the right
+ * harness behind the scenes (Claude Code for Claude models, Codex for GPT models, …).
+ */
+export interface ModelInfo {
+  /** Stable id selected in the UI (e.g. "claude-opus-4-8", "gpt-5-codex"). */
+  id: string;
+  /** Display name. */
+  label: string;
+  /** Which harness/SDK runs it. */
+  harness: AdapterId;
+  /** True when the harness's CLI/SDK is installed and runnable. */
+  available: boolean;
+}
 
 /** Normalized lifecycle state, drives the ambient badges (PLAN.md §13.3). */
 export type AgentState = "thinking" | "running" | "waiting" | "done" | "error";
@@ -65,7 +81,10 @@ export interface AgentRun {
   id: AgentRunId;
   /** The Space (project) this run belongs to. */
   spaceId: SpaceId;
+  /** The harness running it. */
   adapter: AdapterId;
+  /** The selected model id (UI-facing), if model-routed. */
+  model?: string;
   cwd: string;
   state: AgentState;
   title: string;

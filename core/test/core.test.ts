@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { WebSocket } from "ws";
 import type { ServerFrame } from "@commander/rpc-protocol";
-import type { AgentRun, GitStatus, Space } from "@commander/types";
+import type { AgentRun, GitStatus, SearchHit, Space } from "@commander/types";
 import { boot } from "../src/index.js";
 
 const PORT = 8821;
@@ -111,12 +111,12 @@ test("fs: tree lists files under the Space folder", async () => {
 test("agents: mock run streams normalized events ending done; activity sees it", async () => {
   const c = new TestClient();
   await c.connect(PORT);
-  const adapters = await c.call<string[]>("agents.adapters", {});
-  assert.ok(adapters.includes("mock"));
+  const models = await c.call<{ id: string; available: boolean }[]>("agents.models", {});
+  assert.ok(models.some((m) => m.id === "mock" && m.available));
   const space = await c.call<Space>("spaces.create", { name: "AgentProj", folder: { path: repoDir } });
   const run = await c.call<AgentRun>("agents.start", {
     spaceId: space.id,
-    adapter: "mock",
+    model: "mock",
     request: { cwd: repoDir, prompt: "do the thing" },
   });
   assert.equal(run.spaceId, space.id);
@@ -142,5 +142,16 @@ test("agents: mock run streams normalized events ending done; activity sees it",
 
   const snapshot = await c.call<{ agents: AgentRun[] }>("activity.snapshot", {});
   assert.ok(snapshot.agents.some((a) => a.id === run.id && a.state === "done"));
+  c.close();
+});
+
+test("search: ripgrep content + fuzzy file search over the Space folder", async () => {
+  const c = new TestClient();
+  await c.connect(PORT);
+  const space = await c.call<Space>("spaces.create", { name: "SearchProj", folder: { path: repoDir } });
+  const hits = await c.call<SearchHit[]>("search.query", { spaceId: space.id, query: "Test repo" });
+  assert.ok(hits.some((h) => h.path === "README.md"), "content search should find README.md");
+  const files = await c.call<string[]>("search.files", { spaceId: space.id, query: "readme" });
+  assert.ok(files.some((f) => f.toLowerCase().includes("readme")), "file search should fuzzy-find README");
   c.close();
 });

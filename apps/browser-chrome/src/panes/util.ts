@@ -5,6 +5,7 @@ import type { SpaceId } from "@commander/types";
 export interface PaneParams {
   spaceId?: SpaceId;
   path?: string;
+  line?: number;
   url?: string;
   command?: string;
   resourceId?: string;

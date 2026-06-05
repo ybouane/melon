@@ -18,6 +18,7 @@ export const PANE = {
   preview: "preview",
   logs: "logs",
   docs: "docs",
+  search: "search",
 } as const;
 
 export type PaneKind = (typeof PANE)[keyof typeof PANE];
