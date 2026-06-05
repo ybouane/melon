@@ -1,0 +1,23 @@
+# GN build args for Commander's engine (PLAN.md §15, §16). Copied into the GN out dir by
+# 30-build.sh before `gn gen`. Inherits ungoogled-chromium/ungoogled-chromium's args; these are the
+# Commander-specific overrides. TARGET_CPU is substituted by the build script.
+
+# Release, optimized.
+is_debug = false
+is_official_build = true
+symbol_level = 1
+
+# Apple Silicon by default (overridden via config.env TARGET_CPU).
+target_cpu = "arm64"
+
+# Extensions / Web Store MV3 must be ON (the hard requirement, §15) — ungoogled-chromium enables these.
+enable_extensions = true
+
+# Don't ship Google-tied features (ungoogled posture).
+google_api_key = ""
+google_default_client_id = ""
+google_default_client_secret = ""
+enable_nacl = false
+enable_reporting = false
+
+# Codesigning is handled by the ungoogled-chromium-macos packaging step (40-package.sh), not GN.

@@ -2,13 +2,13 @@
 node_modules/
 .pnpm-store/
 
-# Build output
+# Build output (scoped — do NOT use a generic `build/`, it would swallow engine/build/ scripts)
 dist/
-build/
-out/
+**/dist/
 *.tsbuildinfo
 .turbo/
 .vite/
+apps/*/build/
 
 # Engine (Chromium fork) — huge, never committed
 engine/.depot_tools/
@@ -43,3 +43,8 @@ pnpm-debug.log*
 
 # Swift build
 macos/.build/
+
+# Engine: cloned upstream (do not commit)
+engine/ungoogled-chromium-macos/
+engine/.depot_tools/
+engine/build/download_cache/
