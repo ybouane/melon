@@ -6,7 +6,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { env as processEnv } from "node:process";
-import type { TerminalSession } from "@commander/types";
+import type { TerminalSession } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 

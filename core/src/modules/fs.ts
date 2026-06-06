@@ -6,7 +6,7 @@
 import { readFile, readdir, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { relative } from "node:path";
 import chokidar, { type FSWatcher } from "chokidar";
-import type { FsEntry, Space } from "@commander/types";
+import type { FsEntry, Space } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 

@@ -4,8 +4,8 @@
  * and the right widget rail. Everything in the center is a tab.
  */
 import type { ReactNode } from "react";
-import { useConnected } from "@commander/client";
-import { EmptyState } from "@commander/ui";
+import { useConnected } from "@melon/client";
+import { EmptyState } from "@melon/ui";
 import { ContentArea } from "./content/ContentArea.js";
 import { Omnibar } from "./chrome/Omnibar.js";
 import { RightRail } from "./chrome/RightRail.js";

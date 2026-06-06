@@ -1,5 +1,5 @@
 {
-  "name": "@commander/client",
+  "name": "@melon/client",
   "version": "0.0.1",
   "private": true,
   "type": "module",
@@ -18,8 +18,8 @@
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
-    "@commander/rpc-protocol": "workspace:*",
-    "@commander/types": "workspace:*"
+    "@melon/rpc-protocol": "workspace:*",
+    "@melon/types": "workspace:*"
   },
   "peerDependencies": {
     "react": "^18.3.1"

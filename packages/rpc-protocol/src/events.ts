@@ -10,7 +10,7 @@ import type {
   GitStatus,
   Space,
   Task,
-} from "@commander/types";
+} from "@melon/types";
 
 export interface CoreEvents {
   "space.updated": { space: Space };

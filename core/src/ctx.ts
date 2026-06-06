@@ -4,8 +4,8 @@
  * event bus, the Space store, an outbound stream channel, and Space/path helpers.
  */
 import { isAbsolute, resolve } from "node:path";
-import type { StreamFrame } from "@commander/rpc-protocol";
-import type { AgentRun, Space, SpaceId, TerminalSession } from "@commander/types";
+import type { StreamFrame } from "@melon/rpc-protocol";
+import type { AgentRun, Space, SpaceId, TerminalSession } from "@melon/types";
 import type { Config } from "./config.js";
 import type { EventBus } from "./bus.js";
 import type { SpaceStore } from "./store/spaceStore.js";

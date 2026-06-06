@@ -11,14 +11,14 @@ import AppKit
 final class EngineContentView: NSObject, WebContentHosting {
     private let placeholder = NSView()
 
-    /// True when the built Commander engine framework is available to link against.
+    /// True when the built Melon engine framework is available to link against.
     static func isEngineAvailable() -> Bool {
-        if ProcessInfo.processInfo.environment["COMMANDER_FORCE_ENGINE"] == "1" { return true }
+        if ProcessInfo.processInfo.environment["MELON_FORCE_ENGINE"] == "1" { return true }
         // Look for the engine's embedding framework produced by engine/build/30-build.sh.
         let fm = FileManager.default
         var dir = URL(fileURLWithPath: fm.currentDirectoryPath)
         for _ in 0..<12 {
-            let fw = dir.appendingPathComponent("engine/build/out/Commander.framework")
+            let fw = dir.appendingPathComponent("engine/build/out/Melon.framework")
             if fm.fileExists(atPath: fw.path) { return true }
             dir = dir.deletingLastPathComponent()
         }
@@ -30,6 +30,6 @@ final class EngineContentView: NSObject, WebContentHosting {
     func load(_ url: URL) {
         // Wired to the engine's navigation API once the fork is built. Until then this branch is
         // never taken (factory returns the dev host when isEngineAvailable() is false).
-        NSLog("[Commander] EngineContentView.load(\(url)) — engine embedding stub")
+        NSLog("[Melon] EngineContentView.load(\(url)) — engine embedding stub")
     }
 }

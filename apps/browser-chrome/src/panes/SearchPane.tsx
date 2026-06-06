@@ -5,10 +5,10 @@
  */
 import { useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
-import { useClient } from "@commander/client";
-import { PANE } from "@commander/layout";
-import { Button, Toolbar } from "@commander/ui";
-import type { SearchHit } from "@commander/types";
+import { useClient } from "@melon/client";
+import { PANE } from "@melon/layout";
+import { Button, Toolbar } from "@melon/ui";
+import type { SearchHit } from "@melon/types";
 import { useApp } from "../store.js";
 import { paneParams } from "./util.js";
 

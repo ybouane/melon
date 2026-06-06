@@ -7,9 +7,9 @@ final class CoreProcess {
     private var process: Process?
 
     /// Locate `core/dist/index.js` by walking up from the executable / CWD looking for the
-    /// monorepo marker, or honoring COMMANDER_CORE_ENTRY.
+    /// monorepo marker, or honoring MELON_CORE_ENTRY.
     static func resolveCoreEntry() -> String? {
-        if let override = ProcessInfo.processInfo.environment["COMMANDER_CORE_ENTRY"],
+        if let override = ProcessInfo.processInfo.environment["MELON_CORE_ENTRY"],
            FileManager.default.fileExists(atPath: override) {
             return override
         }
@@ -41,14 +41,14 @@ final class CoreProcess {
 
     func start() {
         guard let entry = Self.resolveCoreEntry() else {
-            NSLog("[Commander] Core entry not found — build it with `pnpm build:core`. Shell will keep retrying to connect.")
+            NSLog("[Melon] Core entry not found — build it with `pnpm build:core`. Shell will keep retrying to connect.")
             return
         }
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: Self.resolveNode())
         proc.arguments = [entry]
         var env = ProcessInfo.processInfo.environment
-        env["COMMANDER_PORT"] = env["COMMANDER_PORT"] ?? "8787"
+        env["MELON_PORT"] = env["MELON_PORT"] ?? "8787"
         proc.environment = env
         let pipe = Pipe()
         proc.standardOutput = pipe
@@ -62,9 +62,9 @@ final class CoreProcess {
         do {
             try proc.run()
             process = proc
-            NSLog("[Commander] Core launched: node \(entry)")
+            NSLog("[Melon] Core launched: node \(entry)")
         } catch {
-            NSLog("[Commander] Failed to launch Core: \(error.localizedDescription)")
+            NSLog("[Melon] Failed to launch Core: \(error.localizedDescription)")
         }
     }
 

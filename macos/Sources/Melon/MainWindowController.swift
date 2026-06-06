@@ -16,11 +16,11 @@ final class MainWindowController: NSWindowController {
             backing: .buffered,
             defer: false
         )
-        window.title = "Commander"
+        window.title = "Melon"
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.center()
-        window.setFrameAutosaveName("CommanderMainWindow")
+        window.setFrameAutosaveName("MelonMainWindow")
         self.init(window: window)
         buildUI()
         model.start()

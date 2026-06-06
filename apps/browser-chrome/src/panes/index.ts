@@ -2,7 +2,7 @@
  * Pane registry — maps each PaneKind (PLAN.md §8 content apps) to its React component. The
  * content area renders these inside the visual Dockview layout.
  */
-import { PANE, type PaneComponents } from "@commander/layout";
+import { PANE, type PaneComponents } from "@melon/layout";
 import { AgentsPane } from "./AgentsPane.js";
 import { EditorPane } from "./EditorPane.js";
 import { FilesPane } from "./FilesPane.js";

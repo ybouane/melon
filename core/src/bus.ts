@@ -2,7 +2,7 @@
  * Typed event bus for Core → view events (PLAN.md §2.3). Modules emit incremental state
  * events; the sync server forwards them to connected views as EventFrames.
  */
-import type { CoreEventName, CoreEventPayload } from "@commander/rpc-protocol";
+import type { CoreEventName, CoreEventPayload } from "@melon/rpc-protocol";
 
 type Listener = (event: CoreEventName, payload: unknown) => void;
 

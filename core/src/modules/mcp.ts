@@ -4,7 +4,7 @@
  */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { McpServerInfo, Space } from "@commander/types";
+import type { McpServerInfo, Space } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 

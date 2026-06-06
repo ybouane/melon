@@ -4,9 +4,9 @@
  * Activity view. Native SwiftUI in production; dev-host stand-in here.
  */
 import { useEffect, useState, type ReactNode } from "react";
-import { useClient, useCoreEvent } from "@commander/client";
-import { PANE } from "@commander/layout";
-import type { ActivitySnapshot } from "@commander/types";
+import { useClient, useCoreEvent } from "@melon/client";
+import { PANE } from "@melon/layout";
+import type { ActivitySnapshot } from "@melon/types";
 import { useApp } from "../store.js";
 
 export function RightRail(): ReactNode {

@@ -1,22 +1,22 @@
-// Copyright 2026 The Commander Authors. GPL-3.0 (engine layer — PLAN.md §15).
+// Copyright 2026 The Melon Authors. GPL-3.0 (engine layer — PLAN.md §15).
 //
-// See commander_ui.h. Sets up the chrome://commander data source that serves the bundled
+// See melon_ui.h. Sets up the chrome://melon data source that serves the bundled
 // browser-chrome web app and configures the CSP / bridge so the trusted page can talk to the
 // Core over the injected MessageChannel/WebSocket (PLAN.md §2.3, §10).
 
-#include "chrome/browser/commander/commander_ui.h"
+#include "chrome/browser/melon/melon_ui.h"
 
 #include "content/public/browser/web_ui.h"
 #include "content/public/browser/web_ui_data_source.h"
 #include "content/public/common/url_constants.h"
 
-namespace commander {
+namespace melon {
 
 namespace {
-constexpr char kHost[] = "commander";  // chrome://commander
+constexpr char kHost[] = "melon";  // chrome://melon
 }  // namespace
 
-CommanderUI::CommanderUI(content::WebUI* web_ui)
+MelonUI::MelonUI(content::WebUI* web_ui)
     : content::WebUIController(web_ui) {
   // Create a data source backed by the compiled-in browser-chrome bundle (added via a
   // generated grit/grd resource pack during the build). Loosen CSP only enough for the
@@ -32,6 +32,6 @@ CommanderUI::CommanderUI(content::WebUI* web_ui)
   // restricted to fs:/git:/agent: capabilities the app declares (§10). Wired at build time.
 }
 
-CommanderUI::~CommanderUI() = default;
+MelonUI::~MelonUI() = default;
 
-}  // namespace commander
+}  // namespace melon

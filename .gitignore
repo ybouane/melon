@@ -30,7 +30,7 @@ macos/**/*.xcworkspace/xcuserdata/
 .env
 .env.local
 *.local
-core/.commander-dev/
+core/.melon-dev/
 
 # Logs
 *.log

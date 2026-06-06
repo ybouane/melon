@@ -108,7 +108,7 @@ Bootstrap complete (deps OK).
 
 Next (each step is resumable; mirrors ungoogled-chromium-macos/build.sh's phases):
   ./build/10-sync.sh      # clone the Chromium source + resources (large; tens of GB)
-  ./build/20-apply.sh     # prune + toolchain + ungoogled-chromium patches (+ optional Commander overlay)
+  ./build/20-apply.sh     # prune + toolchain + ungoogled-chromium patches (+ optional Melon overlay)
   ./build/30-build.sh     # ninja chrome chromedriver (hours)
   ./build/40-package.sh   # sign + package .dmg
 

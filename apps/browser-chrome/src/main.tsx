@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { ClientProvider } from "@commander/client";
-import "@commander/ui/tokens.css";
+import { ClientProvider } from "@melon/client";
+import "@melon/ui/tokens.css";
 import "dockview/dist/styles/dockview.css";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";

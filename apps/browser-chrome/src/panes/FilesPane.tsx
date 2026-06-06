@@ -4,9 +4,9 @@
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
-import { useClient } from "@commander/client";
-import { PANE } from "@commander/layout";
-import type { FsEntry, SpaceId } from "@commander/types";
+import { useClient } from "@melon/client";
+import { PANE } from "@melon/layout";
+import type { FsEntry, SpaceId } from "@melon/types";
 import { useApp } from "../store.js";
 import { paneParams } from "./util.js";
 

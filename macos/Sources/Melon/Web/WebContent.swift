@@ -22,9 +22,9 @@ enum WebContentFactory {
         return DevWebContentView()
     }
 
-    /// Where the web apps are served. Override with COMMANDER_WEB_URL (e.g. the Vite dev server).
+    /// Where the web apps are served. Override with MELON_WEB_URL (e.g. the Vite dev server).
     static func contentURL() -> URL {
-        if let s = ProcessInfo.processInfo.environment["COMMANDER_WEB_URL"], let u = URL(string: s) {
+        if let s = ProcessInfo.processInfo.environment["MELON_WEB_URL"], let u = URL(string: s) {
             return u
         }
         // Try the built static bundle next to the repo; fall back to the dev server.

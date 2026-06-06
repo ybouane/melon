@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AgentEvent } from "@commander/types";
+import type { AgentEvent } from "@melon/types";
 import { MockAdapter, availableModels, resolveModel } from "../src/index.js";
 
 test("mock adapter emits a normalized terminal stream ending in done", async () => {

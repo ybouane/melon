@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prepare the tree: prune + toolchain + ungoogled-chromium patches + substitutions + resources + version +
 # args.gn + gn gen (PLAN.md §15). Mirrors the middle of ungoogled-chromium-macos/build.sh. Optionally injects
-# Commander's overlay/patches (COMMANDER_INTEGRATE=1) AFTER ungoogled-chromium's patches — keep it off for
+# Melon's overlay/patches (MELON_INTEGRATE=1) AFTER ungoogled-chromium's patches — keep it off for
 # the first build so the base engine is verified vanilla first (§20).
 #
 # NOT cleanly re-runnable after substitutions (they edit in place). If it fails partway, redo
@@ -26,9 +26,9 @@ python3 "$MAIN_REPO/utils/generate_resources.py" "$MAIN_REPO/resources/generate_
 python3 "$MAIN_REPO/utils/replace_resources.py" "$HM/resources/platform_resources.txt" "$HM/resources" "$SRC"
 python3 "$MAIN_REPO/utils/replace_resources.py" "$MAIN_REPO/resources/ungoogled-chromium_resources.txt" "$MAIN_REPO/resources" "$SRC"
 
-# Optional Commander integration (chrome://commander WebUI host + embedding seam). EXPERIMENTAL.
-if [ "${COMMANDER_INTEGRATE:-0}" = "1" ]; then
-  echo "==> Injecting Commander overlay + patches"
+# Optional Melon integration (chrome://melon WebUI host + embedding seam). EXPERIMENTAL.
+if [ "${MELON_INTEGRATE:-0}" = "1" ]; then
+  echo "==> Injecting Melon overlay + patches"
   command -v rsync >/dev/null && rsync -a --exclude README.md overlay/ "$SRC/"
   for p in patches/*.patch; do
     [ -e "$p" ] || continue

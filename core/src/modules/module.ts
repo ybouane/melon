@@ -3,7 +3,7 @@
  * §2.2) — each owns its app's logic + domain state and contributes RPC handlers. The router
  * merges them; the sync server dispatches.
  */
-import type { RpcMethodName, RpcMethods } from "@commander/rpc-protocol";
+import type { RpcMethodName, RpcMethods } from "@melon/rpc-protocol";
 import type { CoreContext } from "../ctx.js";
 
 export type RpcHandler<M extends RpcMethodName> = (

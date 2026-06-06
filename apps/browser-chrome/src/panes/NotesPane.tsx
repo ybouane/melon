@@ -4,8 +4,8 @@
  */
 import { useEffect, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
-import { useClient } from "@commander/client";
-import type { Backlink, Note } from "@commander/types";
+import { useClient } from "@melon/client";
+import type { Backlink, Note } from "@melon/types";
 import { paneParams } from "./util.js";
 
 export function NotesPane(props: IDockviewPanelProps): ReactNode {

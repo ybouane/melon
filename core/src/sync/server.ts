@@ -5,7 +5,7 @@
  * privileged web views; in dev the apps connect directly.
  */
 import { WebSocketServer, type WebSocket } from "ws";
-import type { ClientFrame, ServerFrame } from "@commander/rpc-protocol";
+import type { ClientFrame, ServerFrame } from "@melon/rpc-protocol";
 import type { CoreContext } from "../ctx.js";
 import type { Router } from "../router.js";
 

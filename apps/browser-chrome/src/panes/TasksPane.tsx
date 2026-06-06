@@ -3,9 +3,9 @@
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
-import { useClient, useCoreEvent } from "@commander/client";
-import { Button, Toolbar } from "@commander/ui";
-import type { Task, TaskStatus } from "@commander/types";
+import { useClient, useCoreEvent } from "@melon/client";
+import { Button, Toolbar } from "@melon/ui";
+import type { Task, TaskStatus } from "@melon/types";
 import { paneParams } from "./util.js";
 
 const NEXT: Record<TaskStatus, TaskStatus> = { todo: "doing", doing: "done", done: "todo" };

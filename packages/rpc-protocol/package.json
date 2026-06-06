@@ -1,5 +1,5 @@
 {
-  "name": "@commander/rpc-protocol",
+  "name": "@melon/rpc-protocol",
   "version": "0.0.1",
   "private": true,
   "type": "module",
@@ -18,7 +18,7 @@
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
-    "@commander/types": "workspace:*"
+    "@melon/types": "workspace:*"
   },
   "devDependencies": {
     "typescript": "^5.5.4"

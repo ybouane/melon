@@ -1,4 +1,4 @@
-# Commander
+# Melon
 
 An AI-first, project-centric, Chromium-based browser — Arc + VS Code + Obsidian + Claude Code + git client fused into one workspace.
 
@@ -61,7 +61,7 @@ server / a bundled static build) so the native chrome can be developed against r
 cd engine
 ./build/00-bootstrap.sh    # fetch depot_tools + ungoogled-chromium + ungoogled-chromium
 ./build/10-sync.sh         # gclient sync (large download)
-./build/20-apply.sh        # apply Commander patches + overlay
+./build/20-apply.sh        # apply Melon patches + overlay
 ./build/30-build.sh        # gn gen + ninja (hours)
 ./build/40-package.sh      # sign + notarize (Developer ID)
 ```

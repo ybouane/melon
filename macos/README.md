@@ -1,4 +1,4 @@
-# Commander — native macOS shell
+# Melon — native macOS shell
 
 Swift, AppKit-cored + SwiftUI islands (PLAN.md §2.1, §16). Owns the window, the **native
 SwiftUI sidebar + right rail**, launches the Core, and hosts the web content area — with a
@@ -7,14 +7,14 @@ clean seam between the production Chromium (ungoogled-chromium) embedding and th
 ## What's here
 
 ```
-Sources/Commander/
+Sources/Melon/
 ├── main.swift                 # NSApplication entry (AppKit-cored)
 ├── AppDelegate.swift          # lifecycle: launch Core, open window, menu
 ├── MainWindowController.swift  # NSSplitViewController: sidebar | web content | rail
 ├── CoreProcess.swift          # spawns & supervises the Node/TS Core
 ├── RPC/
-│   ├── Protocol.swift          # Codable mirror of @commander/rpc-protocol (Spaces…)
-│   └── CommanderClient.swift   # URLSessionWebSocket client → the Core bridge (§2.3)
+│   ├── Protocol.swift          # Codable mirror of @melon/rpc-protocol (Spaces…)
+│   └── MelonClient.swift   # URLSessionWebSocket client → the Core bridge (§2.3)
 ├── UI/
 │   ├── AppModel.swift          # ObservableObject; native chrome state from the Core
 │   ├── SidebarView.swift       # NATIVE SwiftUI sidebar (§4, §5)
@@ -37,20 +37,20 @@ Sources/Commander/
 
 # 3. Build & run the shell.
 swift build
-COMMANDER_WEB_URL=http://localhost:5173 swift run Commander
+MELON_WEB_URL=http://localhost:5173 swift run Melon
 ```
 
 Environment:
-- `COMMANDER_WEB_URL` — where the content area loads the web apps (default: bundled dist, then
+- `MELON_WEB_URL` — where the content area loads the web apps (default: bundled dist, then
   `http://localhost:5173`).
-- `COMMANDER_CORE_ENTRY` — explicit path to `core/dist/index.js` (else auto-discovered).
-- `COMMANDER_FORCE_ENGINE=1` — pretend the engine is present (for wiring the embedding path).
+- `MELON_CORE_ENTRY` — explicit path to `core/dist/index.js` (else auto-discovered).
+- `MELON_FORCE_ENGINE=1` — pretend the engine is present (for wiring the embedding path).
 
 ## Content surface: dev host vs. engine
 
 `WebContentFactory.make()` returns the **EngineContentView** (embeds the ungoogled-chromium fork's Chromium
 `WebContents` as an `NSView`, full Web-Store MV3) when the built engine framework is present
-(`engine/build/out/Commander.framework`), otherwise the **DevWebContentView** (WKWebView). This
+(`engine/build/out/Melon.framework`), otherwise the **DevWebContentView** (WKWebView). This
 is the §18.2 de-risking spine: the Workspace is host-portable, so swapping the dev view for the
 engine is a swap, not a rewrite. **No Electron** — the dev surface is just a preview WebView.
 

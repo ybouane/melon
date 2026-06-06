@@ -3,7 +3,7 @@
  * don't know about each other (no orchestrator, PLAN.md §2.2); the router is just the merge
  * point the sync server calls.
  */
-import type { RpcMethodName, RpcMethods } from "@commander/rpc-protocol";
+import type { RpcMethodName, RpcMethods } from "@melon/rpc-protocol";
 import type { CoreContext } from "./ctx.js";
 import { activityModule } from "./modules/activity.js";
 import { agentsModule } from "./modules/agents.js";

@@ -10,7 +10,7 @@ import type {
   AgentEvent,
   AgentRequest,
   PermissionDecision,
-} from "@commander/types";
+} from "@melon/types";
 import { AsyncQueue } from "./util.js";
 
 export class MockAdapter implements AgentAdapter {

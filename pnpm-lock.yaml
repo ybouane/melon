@@ -17,19 +17,19 @@ importers:
 
   apps/browser-chrome:
     dependencies:
-      '@commander/client':
+      '@melon/client':
         specifier: workspace:*
         version: link:../../packages/client
-      '@commander/layout':
+      '@melon/layout':
         specifier: workspace:*
         version: link:../../packages/layout
-      '@commander/rpc-protocol':
+      '@melon/rpc-protocol':
         specifier: workspace:*
         version: link:../../packages/rpc-protocol
-      '@commander/types':
+      '@melon/types':
         specifier: workspace:*
         version: link:../../packages/types
-      '@commander/ui':
+      '@melon/ui':
         specifier: workspace:*
         version: link:../../packages/ui
       '@monaco-editor/react':
@@ -72,13 +72,13 @@ importers:
 
   core:
     dependencies:
-      '@commander/agent-adapters':
+      '@melon/agent-adapters':
         specifier: workspace:*
         version: link:../packages/agent-adapters
-      '@commander/rpc-protocol':
+      '@melon/rpc-protocol':
         specifier: workspace:*
         version: link:../packages/rpc-protocol
-      '@commander/types':
+      '@melon/types':
         specifier: workspace:*
         version: link:../packages/types
       '@vscode/ripgrep':
@@ -119,7 +119,7 @@ importers:
 
   packages/agent-adapters:
     dependencies:
-      '@commander/types':
+      '@melon/types':
         specifier: workspace:*
         version: link:../types
       '@openai/codex-sdk':
@@ -141,10 +141,10 @@ importers:
 
   packages/client:
     dependencies:
-      '@commander/rpc-protocol':
+      '@melon/rpc-protocol':
         specifier: workspace:*
         version: link:../rpc-protocol
-      '@commander/types':
+      '@melon/types':
         specifier: workspace:*
         version: link:../types
     devDependencies:
@@ -160,7 +160,7 @@ importers:
 
   packages/layout:
     dependencies:
-      '@commander/types':
+      '@melon/types':
         specifier: workspace:*
         version: link:../types
     devDependencies:
@@ -179,7 +179,7 @@ importers:
 
   packages/rpc-protocol:
     dependencies:
-      '@commander/types':
+      '@melon/types':
         specifier: workspace:*
         version: link:../types
     devDependencies:

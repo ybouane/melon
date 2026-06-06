@@ -1,6 +1,6 @@
 /**
  * Agents module — integrates existing agent tools (Claude/Codex/OpenCode) and normalizes
- * their status (PLAN.md §7). Commander does NOT orchestrate; it runs a tool per-Space with
+ * their status (PLAN.md §7). Melon does NOT orchestrate; it runs a tool per-Space with
  * the working dir pre-set to the Space's folder, persists the transcript as JSONL, and turns
  * the normalized AgentEvent stream into bus events that drive badges + Activity (§13).
  */
@@ -8,8 +8,8 @@ import { createWriteStream, type WriteStream } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { availableModels, createAdapter, resolveModel } from "@commander/agent-adapters";
-import { asAgentRunId, type AgentAdapter, type AgentEvent, type AgentRun } from "@commander/types";
+import { availableModels, createAdapter, resolveModel } from "@melon/agent-adapters";
+import { asAgentRunId, type AgentAdapter, type AgentEvent, type AgentRun } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import { computeSnapshot } from "./activity.js";
 import type { CoreModule, ModuleFactory } from "./module.js";

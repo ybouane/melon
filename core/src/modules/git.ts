@@ -13,7 +13,7 @@ import type {
   GitFileStatus,
   GitStatus,
   Space,
-} from "@commander/types";
+} from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 

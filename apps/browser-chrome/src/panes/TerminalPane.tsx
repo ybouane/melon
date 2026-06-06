@@ -6,8 +6,8 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { useEffect, useRef, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
-import { useClient } from "@commander/client";
-import type { TerminalSession } from "@commander/types";
+import { useClient } from "@melon/client";
+import type { TerminalSession } from "@melon/types";
 import { paneParams } from "./util.js";
 
 export function TerminalPane(props: IDockviewPanelProps): ReactNode {

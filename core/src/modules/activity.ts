@@ -3,7 +3,7 @@
  * orchestration console; it just reports what's running/waiting/done across every Space and
  * rolls per-Space ambient status up for the sidebar badges (§13.3).
  */
-import type { ActivitySnapshot, AgentRun, AmbientStatus } from "@commander/types";
+import type { ActivitySnapshot, AgentRun, AmbientStatus } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 

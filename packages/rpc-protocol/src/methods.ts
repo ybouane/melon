@@ -26,7 +26,7 @@ import type {
   Task,
   TaskStatus,
   TerminalSession,
-} from "@commander/types";
+} from "@melon/types";
 
 export interface RpcMethods {
   // ── spaces ────────────────────────────────────────────────────────────────

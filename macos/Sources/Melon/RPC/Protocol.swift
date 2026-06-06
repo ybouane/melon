@@ -1,6 +1,6 @@
 import Foundation
 
-/// Swift mirror of the @commander/rpc-protocol contract (PLAN.md §2.3). Hand-written here; in
+/// Swift mirror of the @melon/rpc-protocol contract (PLAN.md §2.3). Hand-written here; in
 /// the full build these are generated from the TS schema (the plan's "Swift client codegen").
 /// Only the subset the native chrome needs (Spaces, profiles, activity) is modeled.
 

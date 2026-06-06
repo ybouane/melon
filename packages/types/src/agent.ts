@@ -1,5 +1,5 @@
 /**
- * Provider-agnostic agent integration (PLAN.md §7.1). Commander does NOT build or
+ * Provider-agnostic agent integration (PLAN.md §7.1). Melon does NOT build or
  * orchestrate agents; it integrates existing tools (Claude Code, Codex, OpenCode) and
  * normalizes their status into one event stream so the badges/Activity work uniformly.
  */
@@ -66,7 +66,7 @@ export interface AdapterCaps {
 
 /**
  * The adapter interface implemented per provider (PLAN.md §7.1). Lives in
- * @commander/agent-adapters; the Core's `agents` module owns instances.
+ * @melon/agent-adapters; the Core's `agents` module owns instances.
  */
 export interface AgentAdapter {
   readonly id: AdapterId;

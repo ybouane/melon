@@ -12,9 +12,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useClient, useConnected, useCoreEvent } from "@commander/client";
-import type { PaneKind } from "@commander/layout";
-import type { Space, SpaceId } from "@commander/types";
+import { useClient, useConnected, useCoreEvent } from "@melon/client";
+import type { PaneKind } from "@melon/layout";
+import type { Space, SpaceId } from "@melon/types";
 
 export interface AppTab {
   id: string;

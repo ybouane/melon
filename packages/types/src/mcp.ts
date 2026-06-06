@@ -1,5 +1,5 @@
 /**
- * MCP host (PLAN.md §2.1, §7). Commander places the tool's own MCP config in the Space
+ * MCP host (PLAN.md §2.1, §7). Melon places the tool's own MCP config in the Space
  * (mcp.json) so integrated agents pick it up natively, and can host user MCP servers.
  */
 

@@ -37,11 +37,11 @@ if (isMain) {
   boot()
     .then(({ port }) => {
       // eslint-disable-next-line no-console
-      console.log(`[commander-core] listening on ws://127.0.0.1:${port}`);
+      console.log(`[melon-core] listening on ws://127.0.0.1:${port}`);
     })
     .catch((err) => {
       // eslint-disable-next-line no-console
-      console.error("[commander-core] failed to start:", err);
+      console.error("[melon-core] failed to start:", err);
       process.exit(1);
     });
 }

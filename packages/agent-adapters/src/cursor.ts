@@ -3,7 +3,7 @@
  * `cursor-agent --print --output-format stream-json --model <m> "<prompt>"`. NDJSON events:
  * system/init · assistant · tool_call(started|completed) · result.
  */
-import type { AdapterCaps, AdapterId, AgentEvent, AgentRequest } from "@commander/types";
+import type { AdapterCaps, AdapterId, AgentEvent, AgentRequest } from "@melon/types";
 import { BaseCliAdapter, type CommandSpec } from "./base.js";
 
 interface CursorContentBlock {

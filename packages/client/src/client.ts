@@ -1,5 +1,5 @@
 /**
- * CommanderClient — the browser side of the state-sync/intents bridge (PLAN.md §2.3).
+ * MelonClient — the browser side of the state-sync/intents bridge (PLAN.md §2.3).
  * Typed request/response over the RpcMethods contract, Core→view event subscription, and
  * raw stream helpers (terminal I/O). Auto-reconnects.
  */
@@ -11,7 +11,7 @@ import {
   type RpcMethodName,
   type RpcMethods,
   type ServerFrame,
-} from "@commander/rpc-protocol";
+} from "@melon/rpc-protocol";
 
 type EventHandler<E extends CoreEventName> = (payload: CoreEventPayload<E>) => void;
 type StreamHandler = (data: string) => void;
@@ -21,7 +21,7 @@ export interface ClientOptions {
   onStatusChange?: (connected: boolean) => void;
 }
 
-export class CommanderClient {
+export class MelonClient {
   private ws: WebSocket | null = null;
   private url: string;
   private nextId = 1;

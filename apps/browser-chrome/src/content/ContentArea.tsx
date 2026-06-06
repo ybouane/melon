@@ -6,8 +6,8 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import type { DockviewApi } from "dockview";
-import { DockLayout, openPane, type PaneComponents } from "@commander/layout";
-import { useClient } from "@commander/client";
+import { DockLayout, openPane, type PaneComponents } from "@melon/layout";
+import { useClient } from "@melon/client";
 import { useApp } from "../store.js";
 import { PANE_COMPONENTS } from "../panes/index.js";
 

@@ -5,8 +5,8 @@
 import Editor, { type OnMount } from "@monaco-editor/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
-import { useClient } from "@commander/client";
-import { Button, Toolbar } from "@commander/ui";
+import { useClient } from "@melon/client";
+import { Button, Toolbar } from "@melon/ui";
 import { languageForPath, paneParams } from "./util.js";
 
 export function EditorPane(props: IDockviewPanelProps): ReactNode {

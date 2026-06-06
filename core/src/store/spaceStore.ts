@@ -1,6 +1,6 @@
 /**
  * Space + Profile persistence — the Tier-1 external store (PLAN.md §1.1). Everything lives
- * under ~/Library/Application Support/Commander/, keyed by id; repos are referenced by path
+ * under ~/Library/Application Support/Melon/, keyed by id; repos are referenced by path
  * and never touched. Layout is kept in its own layout.json next to space.json.
  */
 import { randomUUID } from "node:crypto";
@@ -13,7 +13,7 @@ import {
   type SavedLayout,
   type Space,
   type SpaceId,
-} from "@commander/types";
+} from "@melon/types";
 import type { Config } from "../config.js";
 
 export class SpaceStore {

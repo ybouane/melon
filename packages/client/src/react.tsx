@@ -1,5 +1,5 @@
 /**
- * React bindings for the CommanderClient — a context provider and hooks the panes use to
+ * React bindings for the MelonClient — a context provider and hooks the panes use to
  * read Core state and emit intents (PLAN.md §2.3: views are mostly presentational).
  */
 import {
@@ -11,17 +11,17 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { CoreEventName, CoreEventPayload } from "@commander/rpc-protocol";
-import { CommanderClient, type ClientOptions } from "./client.js";
+import type { CoreEventName, CoreEventPayload } from "@melon/rpc-protocol";
+import { MelonClient, type ClientOptions } from "./client.js";
 
-const ClientContext = createContext<CommanderClient | null>(null);
+const ClientContext = createContext<MelonClient | null>(null);
 const ConnectedContext = createContext<boolean>(false);
 
 export function ClientProvider(props: { options?: ClientOptions; children: ReactNode }): ReactNode {
   const [connected, setConnected] = useState(false);
-  const clientRef = useRef<CommanderClient | null>(null);
+  const clientRef = useRef<MelonClient | null>(null);
   if (!clientRef.current) {
-    clientRef.current = new CommanderClient({ ...props.options, onStatusChange: setConnected });
+    clientRef.current = new MelonClient({ ...props.options, onStatusChange: setConnected });
   }
   useEffect(() => {
     const client = clientRef.current!;
@@ -35,7 +35,7 @@ export function ClientProvider(props: { options?: ClientOptions; children: React
   );
 }
 
-export function useClient(): CommanderClient {
+export function useClient(): MelonClient {
   const client = useContext(ClientContext);
   if (!client) throw new Error("useClient must be used within <ClientProvider>");
   return client;

@@ -1,5 +1,5 @@
 {
-  "name": "@commander/agent-adapters",
+  "name": "@melon/agent-adapters",
   "version": "0.0.1",
   "private": true,
   "type": "module",
@@ -19,7 +19,7 @@
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
-    "@commander/types": "workspace:*",
+    "@melon/types": "workspace:*",
     "@openai/codex-sdk": "^0.137.0",
     "@ybouane/dash-p": "^0.1.1"
   },

@@ -4,7 +4,7 @@ import Foundation
 /// rail) reads Space/activity state through this, proving the architecture: chrome is SwiftUI,
 /// logic lives in the Core. Request/response correlation by id; events delivered to a handler.
 @MainActor
-final class CommanderClient: NSObject {
+final class MelonClient: NSObject {
     private let url: URL
     private var task: URLSessionWebSocketTask?
     private var session: URLSession!
@@ -103,7 +103,7 @@ final class CommanderClient: NSObject {
                 cont.resume(returning: resultData)
             } else {
                 let msg = (obj["error"] as? [String: Any])?["message"] as? String ?? "rpc error"
-                cont.resume(throwing: NSError(domain: "Commander", code: -1, userInfo: [NSLocalizedDescriptionKey: msg]))
+                cont.resume(throwing: NSError(domain: "Melon", code: -1, userInfo: [NSLocalizedDescriptionKey: msg]))
             }
         case "evt":
             if let event = obj["event"] as? String {

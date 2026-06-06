@@ -28,6 +28,6 @@ final class DevWebContentView: NSObject, WebContentHosting, WKNavigationDelegate
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        NSLog("[Commander] content load failed: \(error.localizedDescription)")
+        NSLog("[Melon] content load failed: \(error.localizedDescription)")
     }
 }

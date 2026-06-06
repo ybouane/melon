@@ -2,7 +2,7 @@
  * Harness registry — constructs the adapter for a harness id. The Core resolves a selected model
  * to its harness (models.ts) and asks here for the adapter (PLAN.md §7.1).
  */
-import type { AdapterId, AgentAdapter } from "@commander/types";
+import type { AdapterId, AgentAdapter } from "@melon/types";
 import { ClaudeAdapter } from "./claude.js";
 import { CodexAdapter } from "./codex.js";
 import { CursorAdapter } from "./cursor.js";

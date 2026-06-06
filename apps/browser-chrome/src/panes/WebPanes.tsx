@@ -7,8 +7,8 @@
  */
 import { useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
-import { useClient, useCoreEvent } from "@commander/client";
-import { EmptyState, Toolbar } from "@commander/ui";
+import { useClient, useCoreEvent } from "@melon/client";
+import { EmptyState, Toolbar } from "@melon/ui";
 import { paneParams } from "./util.js";
 
 function Frame(props: { url: string }): ReactNode {

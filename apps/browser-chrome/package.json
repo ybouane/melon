@@ -1,5 +1,5 @@
 {
-  "name": "@commander/browser-chrome",
+  "name": "@melon/browser-chrome",
   "version": "0.0.1",
   "private": true,
   "type": "module",
@@ -10,11 +10,11 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@commander/client": "workspace:*",
-    "@commander/layout": "workspace:*",
-    "@commander/rpc-protocol": "workspace:*",
-    "@commander/types": "workspace:*",
-    "@commander/ui": "workspace:*",
+    "@melon/client": "workspace:*",
+    "@melon/layout": "workspace:*",
+    "@melon/rpc-protocol": "workspace:*",
+    "@melon/types": "workspace:*",
+    "@melon/ui": "workspace:*",
     "@monaco-editor/react": "^4.6.0",
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/xterm": "^5.5.0",

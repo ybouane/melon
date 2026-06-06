@@ -4,7 +4,7 @@
  */
 import { readFile, readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { asNoteId, type Backlink, type Note, type Space } from "@commander/types";
+import { asNoteId, type Backlink, type Note, type Space } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 

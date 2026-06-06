@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 
 /// Observable state backing the native chrome (PLAN.md §4: chrome is SwiftUI). Reads Spaces and
-/// activity from the Core via CommanderClient; the web content area renders the panes.
+/// activity from the Core via MelonClient; the web content area renders the panes.
 @MainActor
 final class AppModel: ObservableObject {
     @Published var connected = false
@@ -10,7 +10,7 @@ final class AppModel: ObservableObject {
     @Published var activeSpaceId: String?
     @Published var spaceStatus: [String: AmbientStatus] = [:]
 
-    let client = CommanderClient()
+    let client = MelonClient()
 
     func start() {
         client.onConnected = { [weak self] up in
@@ -31,7 +31,7 @@ final class AppModel: ObservableObject {
             spaces = list
             if activeSpaceId == nil { activeSpaceId = list.first?.id }
         } catch {
-            NSLog("[Commander] spaces.list failed: \(error.localizedDescription)")
+            NSLog("[Melon] spaces.list failed: \(error.localizedDescription)")
         }
     }
 

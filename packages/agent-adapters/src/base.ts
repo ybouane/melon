@@ -9,7 +9,7 @@ import type {
   AgentEvent,
   AgentRequest,
   PermissionDecision,
-} from "@commander/types";
+} from "@melon/types";
 import { AsyncQueue, spawnLines, which, type SpawnedProc } from "./util.js";
 
 export interface CommandSpec {

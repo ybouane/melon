@@ -1,13 +1,13 @@
 /**
  * Agents pane (PLAN.md §7, §13). Pick an adapter, start a run in the Space folder, watch the
- * normalized event stream live, approve permissions. Commander integrates the tool; it doesn't
+ * normalized event stream live, approve permissions. Melon integrates the tool; it doesn't
  * reimplement it.
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
-import { useClient, useCoreEvent } from "@commander/client";
-import { Button, Spinner, StatusDot, Toolbar, type AmbientKind } from "@commander/ui";
-import type { AgentEvent, AgentRun, AgentRunId, ModelInfo } from "@commander/types";
+import { useClient, useCoreEvent } from "@melon/client";
+import { Button, Spinner, StatusDot, Toolbar, type AmbientKind } from "@melon/ui";
+import type { AgentEvent, AgentRun, AgentRunId, ModelInfo } from "@melon/types";
 import { paneParams } from "./util.js";
 
 const AMBIENT: Record<AgentRun["state"], AmbientKind> = {

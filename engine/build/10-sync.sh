@@ -12,7 +12,7 @@ require_python   # gclient needs python >= 3.11.4
 command -v greadlink >/dev/null || { echo "greadlink missing — run ./build/00-bootstrap.sh --install"; exit 1; }
 
 # A complete sync leaves third_party populated; a partial one (failed gclient) leaves a stub.
-if [ -d "$SRC" ] && [ ! -f "$SRC/.commander_synced" ]; then
+if [ -d "$SRC" ] && [ ! -f "$SRC/.melon_synced" ]; then
   if [ "${CLEAN:-0}" = "1" ]; then
     echo "==> Removing partial source tree ($SRC)"
     rm -rf "$SRC"
@@ -28,6 +28,6 @@ fi
 mkdir -p "$DL_CACHE"
 cd "$HM"
 ./retrieve_and_unpack_resource.sh -g "$ARCH"
-touch "$SRC/.commander_synced"
+touch "$SRC/.melon_synced"
 
 echo "==> Source retrieved at $SRC — next: ./build/20-apply.sh"

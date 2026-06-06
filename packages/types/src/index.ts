@@ -1,5 +1,5 @@
 /**
- * @commander/types — shared domain types for the whole Commander codebase.
+ * @melon/types — shared domain types for the whole Melon codebase.
  * Views (apps), the Core, and the Swift client (via codegen) all speak these types.
  */
 export * from "./ids.js";

@@ -10,8 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { WebSocket } from "ws";
-import type { ServerFrame } from "@commander/rpc-protocol";
-import type { AgentRun, GitStatus, SearchHit, Space } from "@commander/types";
+import type { ServerFrame } from "@melon/rpc-protocol";
+import type { AgentRun, GitStatus, SearchHit, Space } from "@melon/types";
 import { boot } from "../src/index.js";
 
 const PORT = 8821;
@@ -58,8 +58,8 @@ class TestClient {
 }
 
 before(async () => {
-  const home = await mkdtemp(join(tmpdir(), "commander-home-"));
-  repoDir = await mkdtemp(join(tmpdir(), "commander-repo-"));
+  const home = await mkdtemp(join(tmpdir(), "melon-home-"));
+  repoDir = await mkdtemp(join(tmpdir(), "melon-repo-"));
   // Make repoDir a real git repo with one commit.
   execFileSync("git", ["init", "-q"], { cwd: repoDir });
   execFileSync("git", ["config", "user.email", "t@t.dev"], { cwd: repoDir });
@@ -68,8 +68,8 @@ before(async () => {
   execFileSync("git", ["add", "."], { cwd: repoDir });
   execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: repoDir });
 
-  process.env.COMMANDER_HOME = home;
-  process.env.COMMANDER_PORT = String(PORT);
+  process.env.MELON_HOME = home;
+  process.env.MELON_PORT = String(PORT);
   ({ stop } = await boot());
 });
 

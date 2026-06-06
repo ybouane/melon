@@ -1,5 +1,5 @@
 /*
- * Commander design tokens (PLAN.md §4). CSS variables so the community can theme it with
+ * Melon design tokens (PLAN.md §4). CSS variables so the community can theme it with
  * Obsidian-/VS Code-compatible files. Dark default; a light theme can override under
  * [data-theme="light"]. The native SwiftUI chrome reads matching token values.
  */

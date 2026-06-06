@@ -6,7 +6,7 @@
  *
  * Model ids/args are best-effort and easy to edit — adjust as providers add/rename models.
  */
-import type { AdapterId, ModelInfo } from "@commander/types";
+import type { AdapterId, ModelInfo } from "@melon/types";
 import { which } from "./util.js";
 
 export interface ModelSpec {

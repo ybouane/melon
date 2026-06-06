@@ -4,8 +4,8 @@
  * production the omnibar is native SwiftUI overlay; this drives the same intents in dev.
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useClient } from "@commander/client";
-import { PANE } from "@commander/layout";
+import { useClient } from "@melon/client";
+import { PANE } from "@melon/layout";
 import { useApp } from "../store.js";
 
 function looksLikeUrl(s: string): boolean {

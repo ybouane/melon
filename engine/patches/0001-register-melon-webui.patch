@@ -1,17 +1,17 @@
 # TEMPLATE PATCH — regenerate context against the pinned Chromium before building (PLAN.md §15).
-# Registers commander::CommanderUI (engine/overlay/chrome/browser/commander/) with the WebUI
-# factory so chrome://commander resolves to the privileged browser-chrome page. The exact file
+# Registers melon::MelonUI (engine/overlay/chrome/browser/melon/) with the WebUI
+# factory so chrome://melon resolves to the privileged browser-chrome page. The exact file
 # path and surrounding lines drift between Chromium milestones; this shows the integration point.
 --- a/chrome/browser/ui/webui/chrome_web_ui_controller_factory.cc
 +++ b/chrome/browser/ui/webui/chrome_web_ui_controller_factory.cc
 @@
  #include "chrome/browser/ui/webui/about/about_ui.h"
-+#include "chrome/browser/commander/commander_ui.h"
++#include "chrome/browser/melon/melon_ui.h"
  #include "chrome/common/url_constants.h"
 @@ NewWebUI factory mapping (host → controller)
    if (url.host_piece() == chrome::kChromeUIVersionHost)
      return &NewWebUI<VersionUI>;
-+  if (url.host_piece() == "commander")
-+    return &NewWebUI<commander::CommanderUI>;
++  if (url.host_piece() == "melon")
++    return &NewWebUI<melon::MelonUI>;
 
    return nullptr;

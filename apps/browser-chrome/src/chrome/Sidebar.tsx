@@ -5,8 +5,8 @@
  * browser.
  */
 import { useState, type ReactNode } from "react";
-import { StatusDot, type AmbientKind } from "@commander/ui";
-import { PANE } from "@commander/layout";
+import { StatusDot, type AmbientKind } from "@melon/ui";
+import { PANE } from "@melon/layout";
 import { useApp, type AppTab } from "../store.js";
 
 type Switcher = "tabs" | "files" | "git" | "agents" | "search";

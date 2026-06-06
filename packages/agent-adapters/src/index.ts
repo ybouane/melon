@@ -1,5 +1,5 @@
 /**
- * @commander/agent-adapters — provider-agnostic harnesses normalized to one AgentEvent stream
+ * @melon/agent-adapters — provider-agnostic harnesses normalized to one AgentEvent stream
  * (PLAN.md §7.1). Models are selected in the UI; the Core routes each to its harness:
  *   Claude → @ybouane/dash-p · GPT → @openai/codex-sdk · Cursor → cursor-agent · OpenCode → CLI.
  * Plus a deterministic mock for dev/CI/golden tests.

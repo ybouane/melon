@@ -4,7 +4,7 @@
  * `opencode serve` + @opencode-ai/sdk (HTTP), which can replace this without changing
  * the normalized AgentEvent stream.
  */
-import type { AdapterCaps, AdapterId, AgentEvent, AgentRequest } from "@commander/types";
+import type { AdapterCaps, AdapterId, AgentEvent, AgentRequest } from "@melon/types";
 import { BaseCliAdapter, type CommandSpec } from "./base.js";
 
 interface OpenCodeLine {

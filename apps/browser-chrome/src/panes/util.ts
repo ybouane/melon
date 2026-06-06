@@ -1,6 +1,6 @@
 /** Helpers shared by panes: pull our params off the Dockview panel props. */
 import type { IDockviewPanelProps } from "dockview";
-import type { SpaceId } from "@commander/types";
+import type { SpaceId } from "@melon/types";
 
 export interface PaneParams {
   spaceId?: SpaceId;

@@ -2,7 +2,7 @@
  * A Space *is* a project (PLAN.md §1.1). The common case: one bound folder (the
  * project root) that every app operates on — git, terminal, agents, file tree. A
  * folder-less Space is a lightweight "browse space" (e.g. YouTube). The Space is a
- * Commander-level workspace that references its folder by path; its metadata lives
+ * Melon-level workspace that references its folder by path; its metadata lives
  * OUTSIDE the repo by default (Tier-1 external store).
  */
 import type { ProfileId, SpaceId } from "./ids.js";
@@ -48,7 +48,7 @@ export interface Space {
 export interface Profile {
   id: ProfileId;
   name: string;
-  /** Path under ~/Library/Application Support/Commander/profiles/<id>/. */
+  /** Path under ~/Library/Application Support/Melon/profiles/<id>/. */
   partitionDir: string;
   createdAt: number;
 }
