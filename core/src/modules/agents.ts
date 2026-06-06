@@ -8,6 +8,7 @@ import { createWriteStream, type WriteStream } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { simpleGit } from "simple-git";
 import { availableModels, createAdapter, resolveModel } from "@melon/agent-adapters";
 import { asAgentRunId, type AgentAdapter, type AgentEvent, type AgentRun } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
@@ -39,7 +40,7 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     handlers: {
       "agents.models": () => availableModels(),
 
-      "agents.start": async ({ spaceId, model, request }) => {
+      "agents.start": async ({ spaceId, model, request, isolation }) => {
         const space = await ctx.requireSpace(spaceId);
         const root = ctx.spaceRoot(space); // agents require a folder (working dir, §7.2)
         // Route the selected model to its harness (Claude Code / Codex / Cursor / …).
@@ -50,6 +51,24 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const transcriptPath = join(dir, "transcript.jsonl");
         transcripts.set(runId, createWriteStream(transcriptPath, { flags: "a" }));
 
+        // Optional worktree isolation so parallel agents never clobber each other (§7.3, §12).
+        // The checkout lives in the external Space store (no pollution of the working tree).
+        let cwd = root;
+        if (isolation === "worktree") {
+          const wtPath = join(ctx.config.spacesDir, space.id, "worktrees", runId);
+          try {
+            await simpleGit(root).raw(["worktree", "add", wtPath, "-b", `melon/${runId}`]);
+            cwd = wtPath;
+          } catch (e) {
+            ctx.bus.emit("notify", {
+              level: "warn",
+              title: "Worktree isolation failed; running in-place",
+              body: String(e),
+              spaceId: space.id,
+            });
+          }
+        }
+
         const instance = createAdapter(spec.harness);
         instances.set(runId, instance);
 
@@ -58,7 +77,7 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           spaceId: space.id,
           adapter: spec.harness,
           model,
-          cwd: root,
+          cwd,
           state: "thinking",
           title: request.prompt.slice(0, 60),
           startedAt: Date.now(),
@@ -66,10 +85,10 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         };
         update(run);
 
-        // Drive the normalized stream in the background; cwd = Space folder, model = harness arg.
+        // Drive the normalized stream in the background; cwd = worktree or Space folder.
         void (async () => {
           try {
-            for await (const event of instance.start({ ...request, cwd: root, model: spec.modelArg })) {
+            for await (const event of instance.start({ ...request, cwd, model: spec.modelArg })) {
               persist(runId, event);
               ctx.bus.emit("agent.event", { runId, event });
               if (event.t === "status") {

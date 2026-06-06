@@ -145,6 +145,27 @@ test("agents: mock run streams normalized events ending done; activity sees it",
   c.close();
 });
 
+test("git worktrees: add, list, agent isolation, prune (§7.3/§12)", async () => {
+  const c = new TestClient();
+  await c.connect(PORT);
+  const space = await c.call<Space>("spaces.create", { name: "WtProj", folder: { path: repoDir } });
+  const wt = await c.call<{ path: string; branch: string }>("git.worktreeAdd", { spaceId: space.id, name: "wt1" });
+  assert.ok(wt.path.includes("/worktrees/wt1"));
+  assert.equal(wt.branch, "melon/wt1");
+  const list = await c.call<{ path: string; branch: string; primary: boolean }[]>("git.worktrees", { spaceId: space.id });
+  assert.ok(list.some((w) => w.branch === "melon/wt1"));
+  assert.ok(list.some((w) => w.primary), "primary worktree present");
+  const run = await c.call<AgentRun>("agents.start", {
+    spaceId: space.id,
+    model: "mock",
+    request: { cwd: ".", prompt: "isolated" },
+    isolation: "worktree",
+  });
+  assert.ok(run.cwd.includes("/worktrees/"), "agent cwd should be an isolated worktree");
+  await c.call("git.worktreePrune", { spaceId: space.id, path: wt.path });
+  c.close();
+});
+
 test("search: ripgrep content + fuzzy file search over the Space folder", async () => {
   const c = new TestClient();
   await c.connect(PORT);

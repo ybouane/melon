@@ -5,12 +5,15 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import { useClient, useCoreEvent } from "@melon/client";
+import { PANE } from "@melon/layout";
 import { Button, Toolbar } from "@melon/ui";
 import type { GitFileDiff, GitStatus } from "@melon/types";
+import { useApp } from "../store.js";
 import { paneParams } from "./util.js";
 
 export function GitPane(props: IDockviewPanelProps): ReactNode {
   const client = useClient();
+  const { openTab } = useApp();
   const { spaceId } = paneParams(props);
   const [status, setStatus] = useState<GitStatus | null>(null);
   const [diff, setDiff] = useState<GitFileDiff[] | null>(null);
@@ -39,6 +42,17 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
     try { await client.call("git.commit", { spaceId, message }); setMessage(""); setDiff(null); refresh(); }
     catch (e) { setError(String(e)); }
   };
+  const createPr = async () => {
+    if (!spaceId) return;
+    const title = window.prompt("Pull request title?");
+    if (!title) return;
+    try {
+      const pr = await client.call("git.prCreate", { spaceId, title });
+      if (pr.url) openTab({ id: `web:${pr.url}`, component: PANE.browser, title: "PR", params: { url: pr.url } });
+    } catch (e) {
+      setError(`gh: ${String(e)} (is the GitHub CLI installed & authed?)`);
+    }
+  };
 
   if (!spaceId) return <div className="pane"><div className="muted" style={{ padding: 12 }}>This Space has no folder/repo.</div></div>;
   const staged = status?.files.filter((f) => f.index !== "clean" && f.index !== "untracked") ?? [];
@@ -49,6 +63,7 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
       <Toolbar>
         <span>⎇ {status?.branch ?? "…"}{status ? ` · ${status.ahead}↑ ${status.behind}↓` : ""}</span>
         <span style={{ marginLeft: "auto" }} />
+        <Button onClick={createPr} title="Create a GitHub PR with gh">Create PR</Button>
         <Button onClick={refresh}>Refresh</Button>
       </Toolbar>
       <div className="pane-body" style={{ display: "grid", gridTemplateColumns: "260px 1fr" }}>

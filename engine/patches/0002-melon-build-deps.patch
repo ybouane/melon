@@ -1,0 +1,12 @@
+# TEMPLATE PATCH — regenerate context against the pinned Chromium before building (PLAN.md §15).
+# Adds the Melon WebUI source_set (engine/overlay/chrome/browser/melon, via its BUILD.gn) to the
+# browser build so chrome://melon is compiled and linked. The exact deps block moves between
+# Chromium milestones; this shows the integration point.
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ static_library("browser") deps
+   deps = [
++    "//chrome/browser/melon",
+     "//chrome/browser/profiles",
+     "//chrome/browser/ui",
+   ]

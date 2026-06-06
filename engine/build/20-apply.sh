@@ -26,10 +26,13 @@ python3 "$MAIN_REPO/utils/generate_resources.py" "$MAIN_REPO/resources/generate_
 python3 "$MAIN_REPO/utils/replace_resources.py" "$HM/resources/platform_resources.txt" "$HM/resources" "$SRC"
 python3 "$MAIN_REPO/utils/replace_resources.py" "$MAIN_REPO/resources/ungoogled-chromium_resources.txt" "$MAIN_REPO/resources" "$SRC"
 
-# Optional Melon integration (chrome://melon WebUI host + embedding seam). EXPERIMENTAL.
+# Optional Melon integration (chrome://melon WebUI host serving the web app). EXPERIMENTAL.
 if [ "${MELON_INTEGRATE:-0}" = "1" ]; then
   echo "==> Injecting Melon overlay + patches"
   command -v rsync >/dev/null && rsync -a --exclude README.md overlay/ "$SRC/"
+  # Build the web app and pack it into the grit bundle chrome://melon serves.
+  ( cd "$ENGINE/.." && pnpm --filter @melon/browser-chrome build )
+  ./build/gen-melon-resources.sh
   for p in patches/*.patch; do
     [ -e "$p" ] || continue
     patch -d "$SRC" -p1 < "$p" || echo "   ! $p did not apply cleanly (refresh context for the pinned Chromium)"

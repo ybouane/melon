@@ -66,3 +66,21 @@ export interface GitDiffLine {
   kind: "context" | "add" | "del";
   content: string;
 }
+
+/** A git worktree — the backbone of safe parallel agent work (PLAN.md §7.3, §12). */
+export interface GitWorktree {
+  path: string;
+  branch: string;
+  /** True for the main working tree (the Space folder itself). */
+  primary: boolean;
+}
+
+/** A GitHub pull request (via Octokit/`gh`, PLAN.md §12). */
+export interface GitPullRequest {
+  number: number;
+  title: string;
+  url: string;
+  state: string;
+  author: string;
+  isDraft?: boolean;
+}

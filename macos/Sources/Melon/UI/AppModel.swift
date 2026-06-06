@@ -35,6 +35,9 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Last ambient state we notified per run, so we ping once per transition (not per event).
+    private var lastAgentState: [String: String] = [:]
+
     private func handleEvent(_ event: String, _ payload: Data) {
         switch event {
         case "space.updated", "space.removed":
@@ -44,6 +47,25 @@ final class AppModel: ObservableObject {
                let snap = obj["snapshot"] as? [String: Any],
                let status = snap["spaceStatus"] as? [String: String] {
                 spaceStatus = status.compactMapValues { AmbientStatus(rawValue: $0) }
+            }
+        case "agent.updated":
+            // Native notification on the ambient transitions (§13.3): needs-you / finished.
+            if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+               let run = obj["run"] as? [String: Any],
+               let id = run["id"] as? String,
+               let state = run["state"] as? String, lastAgentState[id] != state {
+                lastAgentState[id] = state
+                let title = (run["title"] as? String) ?? "Agent"
+                if state == "waiting" || state == "error" {
+                    Notifier.post(title: "Agent needs you", body: title)
+                } else if state == "done" {
+                    Notifier.post(title: "Agent finished", body: title)
+                }
+            }
+        case "notify":
+            if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+               let title = obj["title"] as? String {
+                Notifier.post(title: title, body: (obj["body"] as? String) ?? "")
             }
         default:
             break

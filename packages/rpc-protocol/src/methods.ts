@@ -14,7 +14,9 @@ import type {
   GitBranch,
   GitCommitInfo,
   GitFileDiff,
+  GitPullRequest,
   GitStatus,
+  GitWorktree,
   McpServerInfo,
   ModelInfo,
   Note,
@@ -74,6 +76,16 @@ export interface RpcMethods {
   "git.log": { params: { spaceId: SpaceId; limit?: number }; result: GitCommitInfo[] };
   "git.push": { params: { spaceId: SpaceId }; result: void };
   "git.pull": { params: { spaceId: SpaceId }; result: void };
+  // worktrees — isolation for parallel agents (PLAN.md §7.3, §12)
+  "git.worktrees": { params: { spaceId: SpaceId }; result: GitWorktree[] };
+  "git.worktreeAdd": { params: { spaceId: SpaceId; name: string; branch?: string }; result: GitWorktree };
+  "git.worktreePrune": { params: { spaceId: SpaceId; path: string }; result: void };
+  // GitHub PRs via `gh` (PLAN.md §12)
+  "git.prList": { params: { spaceId: SpaceId }; result: GitPullRequest[] };
+  "git.prCreate": {
+    params: { spaceId: SpaceId; title: string; body?: string; base?: string; draft?: boolean };
+    result: GitPullRequest;
+  };
 
   // ── pty (I/O flows over streams; these are control ops) ─────────────────────
   "pty.create": {
@@ -88,7 +100,13 @@ export interface RpcMethods {
   // The UI picks a MODEL; the Core routes it to the right harness (Claude Code / Codex / Cursor).
   "agents.models": { params: Record<string, never>; result: ModelInfo[] };
   "agents.start": {
-    params: { spaceId: SpaceId; model: string; request: AgentRequest };
+    params: {
+      spaceId: SpaceId;
+      model: string;
+      request: AgentRequest;
+      /** Run in an isolated git worktree so parallel agents never clobber each other (§7.3). */
+      isolation?: "inplace" | "worktree";
+    };
     result: AgentRun;
   };
   "agents.list": { params: { spaceId?: SpaceId }; result: AgentRun[] };

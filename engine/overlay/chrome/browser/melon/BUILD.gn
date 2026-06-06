@@ -1,0 +1,31 @@
+# Melon WebUI host (PLAN.md §2.1, §10). Compiled into chrome when the overlay is applied
+# (MELON_INTEGRATE=1) and referenced from chrome/browser/BUILD.gn's deps via
+# engine/patches/0002-melon-build-deps.patch.
+#
+# This is a Chromium-tree GN target: it only builds inside a synced Chromium checkout.
+
+source_set("melon") {
+  sources = [
+    "melon_ui.cc",
+    "melon_ui.h",
+  ]
+  deps = [
+    "//base",
+    "//content/public/browser",
+    "//ui/webui",
+    # The bundled browser-chrome web app, packed by a grd at build time → kMelonResources.
+    ":melon_resources",
+  ]
+}
+
+# Packs apps/browser-chrome/dist into a resource bundle the WebUI serves. The grd is generated
+# during 20-apply (MELON_INTEGRATE=1) from the built web app; see engine/overlay/README.md.
+grit("melon_resources") {
+  source = "melon_resources.grd"
+  outputs = [
+    "grit/melon_resources.h",
+    "grit/melon_resources_map.cc",
+    "grit/melon_resources_map.h",
+    "melon_resources.pak",
+  ]
+}

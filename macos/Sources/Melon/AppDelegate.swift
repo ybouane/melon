@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMenu()
+        Notifier.requestAuthorization()
         core.start()
         let wc = MainWindowController()
         windowController = wc
