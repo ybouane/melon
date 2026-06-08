@@ -48,7 +48,7 @@ Environment:
 
 ## Content surface: dev host vs. engine
 
-`WebContentFactory.make()` returns the **EngineContentView** (embeds the ungoogled-chromium fork's Chromium
+`WebContentFactory.make()` returns the **EngineContentView** (embeds the ungoogled-chromium fork's
 `WebContents` as an `NSView`, full Web-Store MV3) when the built engine framework is present
 (`engine/build/out/Melon.framework`), otherwise the **DevWebContentView** (WKWebView). This
 is the §18.2 de-risking spine: the Workspace is host-portable, so swapping the dev view for the
