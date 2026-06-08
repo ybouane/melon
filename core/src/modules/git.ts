@@ -3,7 +3,6 @@
  * The folder IS the repo; no picker. Emits git.changed when the working tree moves.
  */
 import { execFile } from "node:child_process";
-import { join } from "node:path";
 import { promisify } from "node:util";
 import { simpleGit, type SimpleGit } from "simple-git";
 import type {
@@ -16,30 +15,12 @@ import type {
   GitFileStatus,
   GitPullRequest,
   GitStatus,
-  GitWorktree,
   Space,
 } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 
 const pexec = promisify(execFile);
-
-/** Parse `git worktree list --porcelain` into structured worktrees. */
-export function parseWorktrees(porcelain: string): GitWorktree[] {
-  const out: GitWorktree[] = [];
-  let cur: Partial<GitWorktree> = {};
-  for (const line of porcelain.split("\n")) {
-    if (line.startsWith("worktree ")) cur = { path: line.slice(9), primary: out.length === 0 };
-    else if (line.startsWith("branch ")) cur.branch = line.slice(7).replace("refs/heads/", "");
-    else if (line === "detached") cur.branch = "(detached)";
-    else if (line.trim() === "") {
-      if (cur.path) out.push({ path: cur.path, branch: cur.branch ?? "(none)", primary: !!cur.primary });
-      cur = {};
-    }
-  }
-  if (cur.path) out.push({ path: cur.path, branch: cur.branch ?? "(none)", primary: !!cur.primary });
-  return out;
-}
 
 function mapState(code: string): GitFileState | "clean" {
   switch (code.trim()) {
@@ -199,27 +180,6 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const space = await ctx.requireSpace(spaceId);
         await git(space).pull();
         await emitStatus(space);
-      },
-
-      // ── worktrees (parallel-agent isolation, §7.3/§12) ──────────────────────
-      "git.worktrees": async ({ spaceId }) => {
-        const space = await ctx.requireSpace(spaceId);
-        return parseWorktrees(await git(space).raw(["worktree", "list", "--porcelain"]));
-      },
-      "git.worktreeAdd": async ({ spaceId, name, branch }) => {
-        const space = await ctx.requireSpace(spaceId);
-        // Checkout lives in the EXTERNAL Space store, not in the working tree → no pollution.
-        const wtPath = join(ctx.config.spacesDir, space.id, "worktrees", name);
-        const br = branch ?? `melon/${name}`;
-        await git(space).raw(["worktree", "add", wtPath, "-b", br]);
-        return { path: wtPath, branch: br, primary: false };
-      },
-      "git.worktreePrune": async ({ spaceId, path }) => {
-        const space = await ctx.requireSpace(spaceId);
-        await git(space)
-          .raw(["worktree", "remove", path, "--force"])
-          .catch(() => {});
-        await git(space).raw(["worktree", "prune"]);
       },
 
       // ── GitHub PRs via `gh` (§12) ───────────────────────────────────────────

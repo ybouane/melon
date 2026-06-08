@@ -12,4 +12,8 @@ export interface McpServerInfo {
   url?: string;
   /** Whether the Core currently has it connected. */
   connected: boolean;
+  /** Tool names exposed by the server (populated once connected). */
+  tools?: string[];
+  /** Connection error, if the last connect attempt failed. */
+  error?: string;
 }

@@ -2,13 +2,23 @@
  * Notes module (PLAN.md §9.5). Markdown files on disk, Obsidian-compatible. [[wikilinks]]
  * and backlinks resolved across all attached note folders. Files are the source of truth.
  */
-import { readFile, readdir } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { readFile, readdir, writeFile } from "node:fs/promises";
+import { basename, join, resolve } from "node:path";
 import { asNoteId, type Backlink, type Note, type Space } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 
 const WIKILINK = /\[\[([^\]]+)\]\]/g;
+
+/** Resolve a note path, refusing anything outside the Space's attached note folders. */
+function resolveInNoteFolders(space: Space, path: string): string {
+  const abs = resolve(path);
+  for (const folder of space.noteFolders) {
+    const root = resolve(folder);
+    if (abs === root || abs.startsWith(root + "/")) return abs;
+  }
+  throw new Error(`path is not inside an attached note folder: ${path}`);
+}
 
 async function* mdFiles(dir: string): AsyncGenerator<string> {
   let entries;
@@ -77,6 +87,15 @@ export const notesModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           out.push({ from: n.id, fromTitle: n.title, context: line.trim().slice(0, 240) });
         }
         return out;
+      },
+      "notes.read": async ({ spaceId, path }) => {
+        const space = await ctx.requireSpace(spaceId);
+        return { content: await readFile(resolveInNoteFolders(space, path), "utf8") };
+      },
+      "notes.write": async ({ spaceId, path, content }) => {
+        const space = await ctx.requireSpace(spaceId);
+        await writeFile(resolveInNoteFolders(space, path), content, "utf8");
+        ctx.bus.emit("notes.changed", { spaceId });
       },
     },
   };

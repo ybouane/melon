@@ -16,7 +16,6 @@ import type {
   GitFileDiff,
   GitPullRequest,
   GitStatus,
-  GitWorktree,
   McpServerInfo,
   ModelInfo,
   Note,
@@ -76,10 +75,6 @@ export interface RpcMethods {
   "git.log": { params: { spaceId: SpaceId; limit?: number }; result: GitCommitInfo[] };
   "git.push": { params: { spaceId: SpaceId }; result: void };
   "git.pull": { params: { spaceId: SpaceId }; result: void };
-  // worktrees — isolation for parallel agents (PLAN.md §7.3, §12)
-  "git.worktrees": { params: { spaceId: SpaceId }; result: GitWorktree[] };
-  "git.worktreeAdd": { params: { spaceId: SpaceId; name: string; branch?: string }; result: GitWorktree };
-  "git.worktreePrune": { params: { spaceId: SpaceId; path: string }; result: void };
   // GitHub PRs via `gh` (PLAN.md §12)
   "git.prList": { params: { spaceId: SpaceId }; result: GitPullRequest[] };
   "git.prCreate": {
@@ -100,13 +95,7 @@ export interface RpcMethods {
   // The UI picks a MODEL; the Core routes it to the right harness (Claude Code / Codex / Cursor).
   "agents.models": { params: Record<string, never>; result: ModelInfo[] };
   "agents.start": {
-    params: {
-      spaceId: SpaceId;
-      model: string;
-      request: AgentRequest;
-      /** Run in an isolated git worktree so parallel agents never clobber each other (§7.3). */
-      isolation?: "inplace" | "worktree";
-    };
+    params: { spaceId: SpaceId; model: string; request: AgentRequest };
     result: AgentRun;
   };
   "agents.list": { params: { spaceId?: SpaceId }; result: AgentRun[] };
@@ -129,6 +118,8 @@ export interface RpcMethods {
   // ── notes ────────────────────────────────────────────────────────────────────
   "notes.list": { params: { spaceId: SpaceId }; result: Note[] };
   "notes.backlinks": { params: { spaceId: SpaceId; path: string }; result: Backlink[] };
+  "notes.read": { params: { spaceId: SpaceId; path: string }; result: { content: string } };
+  "notes.write": { params: { spaceId: SpaceId; path: string; content: string }; result: void };
 
   // ── tasks ──────────────────────────────────────────────────────────────────
   "tasks.list": { params: { spaceId: SpaceId }; result: Task[] };
@@ -140,6 +131,9 @@ export interface RpcMethods {
 
   // ── mcp ──────────────────────────────────────────────────────────────────────
   "mcp.list": { params: { spaceId: SpaceId }; result: McpServerInfo[] };
+  /** Connect to a configured MCP server and return it with its tool list. */
+  "mcp.connect": { params: { spaceId: SpaceId; name: string }; result: McpServerInfo };
+  "mcp.disconnect": { params: { spaceId: SpaceId; name: string }; result: void };
 
   // ── activity (cross-Space status — PLAN.md §13) ──────────────────────────────
   "activity.snapshot": { params: Record<string, never>; result: ActivitySnapshot };

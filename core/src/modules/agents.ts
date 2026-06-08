@@ -8,7 +8,6 @@ import { createWriteStream, type WriteStream } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { simpleGit } from "simple-git";
 import { availableModels, createAdapter, resolveModel } from "@melon/agent-adapters";
 import { asAgentRunId, type AgentAdapter, type AgentEvent, type AgentRun } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
@@ -40,9 +39,10 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     handlers: {
       "agents.models": () => availableModels(),
 
-      "agents.start": async ({ spaceId, model, request, isolation }) => {
+      "agents.start": async ({ spaceId, model, request }) => {
         const space = await ctx.requireSpace(spaceId);
-        const root = ctx.spaceRoot(space); // agents require a folder (working dir, §7.2)
+        // Agents run directly on the Space's folder / current branch (working dir, §7.2).
+        const cwd = ctx.spaceRoot(space);
         // Route the selected model to its harness (Claude Code / Codex / Cursor / …).
         const spec = resolveModel(model);
         const runId = randomUUID();
@@ -50,24 +50,6 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         await mkdir(dir, { recursive: true });
         const transcriptPath = join(dir, "transcript.jsonl");
         transcripts.set(runId, createWriteStream(transcriptPath, { flags: "a" }));
-
-        // Optional worktree isolation so parallel agents never clobber each other (§7.3, §12).
-        // The checkout lives in the external Space store (no pollution of the working tree).
-        let cwd = root;
-        if (isolation === "worktree") {
-          const wtPath = join(ctx.config.spacesDir, space.id, "worktrees", runId);
-          try {
-            await simpleGit(root).raw(["worktree", "add", wtPath, "-b", `melon/${runId}`]);
-            cwd = wtPath;
-          } catch (e) {
-            ctx.bus.emit("notify", {
-              level: "warn",
-              title: "Worktree isolation failed; running in-place",
-              body: String(e),
-              spaceId: space.id,
-            });
-          }
-        }
 
         const instance = createAdapter(spec.harness);
         instances.set(runId, instance);
@@ -85,7 +67,7 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         };
         update(run);
 
-        // Drive the normalized stream in the background; cwd = worktree or Space folder.
+        // Drive the normalized stream in the background; cwd = the Space folder.
         void (async () => {
           try {
             for await (const event of instance.start({ ...request, cwd, model: spec.modelArg })) {
