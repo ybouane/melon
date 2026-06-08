@@ -11,8 +11,10 @@ macos/    Native macOS shell — Swift, AppKit-cored + SwiftUI islands.
           Owns windows, the native sidebar/omnibar/toolbars/controls,
           embeds the engine's Chromium views as NSViews, launches the Core.
 
-engine/   Chromium fork (ungoogled-chromium) — patches + overlay + build automation.
-          Full //extensions MV3 via the Web-Store proxy, macOS notarization.
+engine/   Chromium fork — based on ungoogled-chromium (de-Googled Chromium),
+          + a small set of Melon patches: chrome://melon overlay and keyless
+          Web-Store extension enablement (derived from ungoogled-chromium, GPL-3.0).
+          Patches + overlay + build automation; macOS packaging/notarization.
 
 core/     The Core — Node + TypeScript. One independent module per app
           (spaces · fs · git · pty · agents · search · notes · tasks · mcp),
@@ -41,8 +43,8 @@ pnpm dev:host              # runs the browser-chrome web UI (Vite dev server)
 ```
 
 During development the web apps can be previewed in any Chromium browser pointed at
-the Vite dev server. In production they are rendered by the embedded ungoogled-chromium engine —
-**no Electron, no second runtime** ([PLAN.md §8](PLAN.md)).
+the Vite dev server. In production they are rendered by the embedded engine (the
+ungoogled-chromium fork) — **no Electron, no second runtime** ([PLAN.md §8](PLAN.md)).
 
 ### Native shell (macOS) — requires Xcode 16+
 
@@ -57,16 +59,24 @@ server / a bundled static build) so the native chrome can be developed against r
 
 ### Engine (ungoogled-chromium fork) — long pole: hours of compile, tens of GB
 
+Melon is **based on ungoogled-chromium** (built via ungoogled-chromium-macos), with a small
+Melon patch layer on top. Engines updates are tracked, not hard-forked, so each Chromium bump
+stays cheap (see [docs/adr/0001-engine-base.md](docs/adr/0001-engine-base.md)).
+
 ```bash
 cd engine
-./build/00-bootstrap.sh    # fetch depot_tools + ungoogled-chromium + ungoogled-chromium
-./build/10-sync.sh         # gclient sync (large download)
-./build/20-apply.sh        # apply Melon patches + overlay
-./build/30-build.sh        # gn gen + ninja (hours)
-./build/40-package.sh      # sign + notarize (Developer ID)
+./build/00-bootstrap.sh --install        # deps + clone depot_tools + ungoogled-chromium-macos
+./build/10-sync.sh                       # download Chromium source (tens of GB)
+MELON_INTEGRATE=1 ./build/20-apply.sh    # ungoogled patches + Melon patches (chrome://melon, extensions)
+./build/25-configure.sh                  # args.gn + gn gen
+./build/30-build.sh                      # ninja (hours)
+./build/40-package.sh                    # sign + package
+./branding/apply-branding.sh             # Chromium.app → Melon.app
+./build/update-engine.sh [tag]           # later: bump to a newer ungoogled release
 ```
 
-See [engine/README.md](engine/README.md) for the full fork-and-track workflow.
+See [engine/README.md](engine/README.md) for the full track-upstream workflow and
+[engine/patches/melon/README.md](engine/patches/melon/README.md) for the patch set.
 
 ## Repository layout
 
@@ -79,6 +89,13 @@ for what currently builds, runs, and is verified vs. what is scaffolded.
 
 ## License
 
-The engine layer (ungoogled-chromium-derived) is **GPL-3.0**. The Workspace (Core, apps, packages)
-and the native shell are kept in separate processes so they may carry their own license;
-the IPC boundary is the separation line ([PLAN.md §15, §18.3](PLAN.md)). Pending legal review.
+The engine layer is **GPL-3.0** — Melon is based on **ungoogled-chromium** (BSD-3 + Chromium's
+licenses) and includes a few patches **derived from ungoogled-chromium** (GPL-3.0), so the engine layer is
+GPL-3.0 as a whole. The Workspace (Core, apps, packages) and the native shell run in **separate
+processes** so they may carry their own license; the IPC boundary is the separation line
+([PLAN.md §15, §18.3](PLAN.md)). Pending legal review.
+
+**Credits:** [ungoogled-chromium](https://github.com/ungoogled-software/ungoogled-chromium) (base),
+[ungoogled-chromium-macos](https://github.com/ungoogled-software/ungoogled-chromium-macos) (macOS
+packaging), and [ungoogled-chromium](https://github.com/ungoogled-software/ungoogled-chromium) (the keyless Web-Store enablement
+patches we adapt).
