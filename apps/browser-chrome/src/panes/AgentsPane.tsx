@@ -26,7 +26,6 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const [prompt, setPrompt] = useState("");
   const [runs, setRuns] = useState<AgentRun[]>([]);
   const [activeRun, setActiveRun] = useState<AgentRunId | null>(null);
-  const [isolate, setIsolate] = useState(false);
   const [log, setLog] = useState<Record<string, AgentEvent[]>>({});
   const logEndRef = useRef<HTMLDivElement>(null);
 
@@ -55,12 +54,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
 
   const start = async () => {
     if (!spaceId || !prompt.trim()) return;
-    const run = await client.call("agents.start", {
-      spaceId,
-      model,
-      request: { cwd: ".", prompt },
-      isolation: isolate ? "worktree" : "inplace",
-    });
+    const run = await client.call("agents.start", { spaceId, model, request: { cwd: ".", prompt } });
     setPrompt("");
     setActiveRun(run.id);
     refresh();
@@ -84,9 +78,6 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           ))}
         </select>
         <input value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={(e) => e.key === "Enter" && start()} placeholder="Describe a task…" style={{ flex: 1, background: "var(--bg)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 4, padding: "5px 8px", font: "inherit", fontSize: 12 }} />
-        <label className="muted" style={{ fontSize: 11, display: "flex", alignItems: "center", gap: 4 }} title="Run in an isolated git worktree (§7.3)">
-          <input type="checkbox" checked={isolate} onChange={(e) => setIsolate(e.target.checked)} /> isolate
-        </label>
         <Button variant="primary" onClick={start} disabled={!prompt.trim()}>Run</Button>
       </Toolbar>
       <div className="pane-body" style={{ display: "grid", gridTemplateColumns: "200px 1fr" }}>

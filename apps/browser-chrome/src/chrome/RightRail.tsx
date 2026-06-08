@@ -8,11 +8,14 @@ import { useClient, useCoreEvent } from "@melon/client";
 import { PANE } from "@melon/layout";
 import type { ActivitySnapshot } from "@melon/types";
 import { useApp } from "../store.js";
+import { getTheme, toggleTheme, type Theme } from "../theme.js";
 
 export function RightRail(): ReactNode {
   const client = useClient();
   const { openTab } = useApp();
   const [snap, setSnap] = useState<ActivitySnapshot | null>(null);
+  const [theme, setTheme] = useState<Theme>(getTheme());
+  const openActivity = () => openTab({ id: `tool:${PANE.activity}`, component: PANE.activity, title: "Activity" });
 
   const refresh = () => client.call("activity.snapshot", {}).then(setSnap).catch(() => {});
   useEffect(() => { void refresh(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -24,11 +27,11 @@ export function RightRail(): ReactNode {
 
   return (
     <div className="rail">
-      <div className="rail-widget" title="Agents" onClick={() => openTab({ id: `tool:${PANE.agents}`, component: PANE.agents, title: "Agents" })}>
+      <div className="rail-widget" title="Agents — open Activity" onClick={openActivity}>
         <div className="count">{running}</div>
         Agents
       </div>
-      <div className="rail-widget" title="Needs you">
+      <div className="rail-widget" title="Needs you — open Activity" onClick={openActivity}>
         <div className="count" style={{ color: needs ? "var(--status-needs)" : undefined }}>{needs}</div>
         Needs
       </div>
@@ -41,6 +44,10 @@ export function RightRail(): ReactNode {
       </div>
       <div className="rail-widget" title="Tasks" onClick={() => openTab({ id: `tool:${PANE.tasks}`, component: PANE.tasks, title: "Tasks" })}>
         ☐<br />Tasks
+      </div>
+      <div style={{ flex: 1 }} />
+      <div className="rail-widget" title="Toggle light/dark theme" onClick={() => setTheme(toggleTheme())}>
+        {theme === "dark" ? "☾" : "☀"}
       </div>
     </div>
   );

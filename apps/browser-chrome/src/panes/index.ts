@@ -3,6 +3,7 @@
  * content area renders these inside the visual Dockview layout.
  */
 import { PANE, type PaneComponents } from "@melon/layout";
+import { ActivityPane } from "./ActivityPane.js";
 import { AgentsPane } from "./AgentsPane.js";
 import { EditorPane } from "./EditorPane.js";
 import { FilesPane } from "./FilesPane.js";
@@ -26,4 +27,5 @@ export const PANE_COMPONENTS: PaneComponents = {
   [PANE.logs]: LogsPane,
   [PANE.docs]: DocsPane,
   [PANE.search]: SearchPane,
+  [PANE.activity]: ActivityPane,
 };

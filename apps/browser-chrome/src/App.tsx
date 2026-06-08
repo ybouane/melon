@@ -10,6 +10,7 @@ import { ContentArea } from "./content/ContentArea.js";
 import { Omnibar } from "./chrome/Omnibar.js";
 import { RightRail } from "./chrome/RightRail.js";
 import { Sidebar } from "./chrome/Sidebar.js";
+import { StatusBar } from "./chrome/StatusBar.js";
 import { useApp } from "./store.js";
 
 export function App(): ReactNode {
@@ -28,6 +29,7 @@ export function App(): ReactNode {
         ) : (
           <ContentArea />
         )}
+        <StatusBar />
       </div>
       <RightRail />
     </div>

@@ -5,7 +5,9 @@
  * dev host we stand them in with an <iframe> (many sites set X-Frame-Options and won't frame —
  * that's expected; the engine path renders them natively).
  */
-import { useState, type ReactNode } from "react";
+import DOMPurify from "dompurify";
+import { marked } from "marked";
+import { useEffect, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import { useClient, useCoreEvent } from "@melon/client";
 import { EmptyState, Toolbar } from "@melon/ui";
@@ -64,10 +66,56 @@ export function LogsPane(_props: IDockviewPanelProps): ReactNode {
   );
 }
 
-export function DocsPane(_props: IDockviewPanelProps): ReactNode {
+const DOC_CANDIDATES = ["CLAUDE.md", "AGENTS.md", "README.md", "docs/README.md"];
+
+export function DocsPane(props: IDockviewPanelProps): ReactNode {
+  const client = useClient();
+  const { spaceId } = paneParams(props);
+  const [found, setFound] = useState<string[]>([]);
+  const [active, setActive] = useState<string | null>(null);
+  const [html, setHtml] = useState("");
+
+  // Probe which docs exist in the Space folder.
+  useEffect(() => {
+    if (!spaceId) return;
+    let cancelled = false;
+    (async () => {
+      const present: string[] = [];
+      for (const f of DOC_CANDIDATES) {
+        try {
+          await client.call("fs.read", { spaceId, path: f });
+          present.push(f);
+        } catch {
+          /* not present */
+        }
+      }
+      if (!cancelled) {
+        setFound(present);
+        if (present[0]) void load(present[0]);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [client, spaceId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const load = async (path: string) => {
+    if (!spaceId) return;
+    setActive(path);
+    const { content } = await client.call("fs.read", { spaceId, path });
+    const rendered = await marked.parse(content);
+    setHtml(DOMPurify.sanitize(rendered));
+  };
+
+  if (!spaceId) return <div className="pane"><div className="muted" style={{ padding: 12 }}>Open a folder-backed Space.</div></div>;
+  if (found.length === 0) return <div className="pane"><EmptyState title="No docs found" hint="Add CLAUDE.md / AGENTS.md / README.md to the project." /></div>;
+
   return (
     <div className="pane">
-      <EmptyState title="Docs" hint="Project docs (CLAUDE.md / AGENTS.md / README) render here — wired to fs.read + markdown." />
+      <Toolbar>
+        {found.map((f) => (
+          <span key={f} className={active === f ? "" : "muted"} style={{ cursor: "pointer", fontSize: 12 }} onClick={() => load(f)}>{f}</span>
+        ))}
+      </Toolbar>
+      <div className="pane-body markdown-body" style={{ padding: 16, lineHeight: 1.5 }} dangerouslySetInnerHTML={{ __html: html }} />
     </div>
   );
 }
