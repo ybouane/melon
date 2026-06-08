@@ -33,9 +33,9 @@ if $INSTALL && [ ${#missing_brew[@]} -gt 0 ]; then
 fi
 
 # Python >= 3.11.4 is REQUIRED — gclient uses tarfile.extractall(filter=), added in 3.11.4/3.12.
-# A pyenv 3.11.3 fails the sync. Prefer Homebrew python@3.13 (ungoogled-chromium's recommendation) and put
+# A pyenv 3.11.3 fails the sync. Prefer Homebrew python@3.13 (the recommended setup) and put
 # the build's pip deps into THAT interpreter (not whatever python3 is first on PATH).
-echo "==> Python (>= 3.11.4; ungoogled-chromium recommends python@3.13)"
+echo "==> Python (>= 3.11.4; ungoogled-chromium uses python@3.13)"
 PYBIN=""
 for c in "$(brew --prefix python@3.13 2>/dev/null)/libexec/bin/python3" \
          "$(brew --prefix python@3.12 2>/dev/null)/libexec/bin/python3"; do
@@ -92,15 +92,13 @@ else
   git -C "$DEPOT_TOOLS_DIR" pull --ff-only || true
 fi
 
-echo "==> ungoogled-chromium-macos (the maintained macOS build + notarization pipeline we inherit)"
-if [ ! -d "$UNGOOGLED_MACOS_DIR" ]; then
-  git clone "$UNGOOGLED_MACOS_URL" "$UNGOOGLED_MACOS_DIR"
+echo "==> ungoogled-chromium-macos (+ ungoogled-chromium submodule) — Melon's engine base"
+if [ ! -d "$UC_MACOS_DIR" ]; then
+  git clone "$UC_MACOS_URL" "$UC_MACOS_DIR"
 fi
-git -C "$UNGOOGLED_MACOS_DIR" fetch --all --tags
-git -C "$UNGOOGLED_MACOS_DIR" checkout "$UNGOOGLED_MACOS_REF"
-git -C "$UNGOOGLED_MACOS_DIR" submodule update --init --recursive
-
-mkdir -p "$OUT_DIR"
+# Resolve UC_MACOS_REF (latest tag / default branch / pinned tag) — the default branch is master.
+source ./build/_repo.sh
+checkout_uc
 
 cat <<'NEXT'
 
@@ -108,12 +106,13 @@ Bootstrap complete (deps OK).
 
 Next (each step is resumable; mirrors ungoogled-chromium-macos/build.sh's phases):
   ./build/10-sync.sh      # clone the Chromium source + resources (large; tens of GB)
-  ./build/20-apply.sh     # prune + toolchain + ungoogled-chromium patches (+ optional Melon overlay)
+  ./build/20-apply.sh     # prune + ungoogled patches + domain substitution (+ MELON_INTEGRATE=1 overlay)
+  ./build/25-configure.sh # args.gn + gn gen
   ./build/30-build.sh     # ninja chrome chromedriver (hours)
   ./build/40-package.sh   # sign + package .dmg
+  ./branding/apply-branding.sh   # Chromium.app → Melon.app
 
 Or run ungoogled-chromium-macos's one-shot directly:  (cd ungoogled-chromium-macos && ./build.sh arm64)
 
-Note: PIN UNGOOGLED_MACOS_REF / UNGOOGLED_CHROMIUM_REF in config.env to exact tags before a
-reproducible build (ungoogled-chromium is a fast-moving beta).
+Note: PIN UC_MACOS_REF in config.env to an exact release tag before a reproducible build.
 NEXT

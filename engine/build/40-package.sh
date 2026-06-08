@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sign + package (PLAN.md §16). Delegates to ungoogled-chromium-macos/sign_and_package_app.sh — the
-# notarization pipeline we inherit. It builds an (optionally signed) .dmg in ungoogled-chromium-macos/build.
+# packaging pipeline we inherit. It produces an (optionally signed) app/.dmg.
 #
 # Unsigned local build: just run it (it skips codesign when MACOS_CERTIFICATE_NAME is unset).
 # Signed + notarized release: export the Apple credentials first (see ungoogled-chromium-macos/docs/building.md):
@@ -10,11 +10,15 @@ set -euxo pipefail
 cd "$(dirname "$0")/.."
 source ./build/_common.sh
 
-[ -d "$OUT" ] || { echo "Nothing built — run ./build/30-build.sh first."; exit 1; }
+# The packaging script uses paths relative to the Chromium tree and needs the built app present.
+if ! ls "$OUT/"*.app >/dev/null 2>&1; then
+  echo "No built .app in $OUT — run ./build/30-build.sh (ninja) to completion first."
+  exit 1
+fi
 
-cd "$HM"
-./sign_and_package_app.sh
+# Run from build/src (cwd that sign_and_package_app.sh expects), invoking the script by abs path.
+cd "$SRC"
+"$HM/sign_and_package_app.sh"
 
-echo "==> Done. Look for the .app/.dmg under $HM/build (and $OUT/ungoogled-chromium.app)."
-echo "    The native shell auto-detects a built engine framework and switches the content"
-echo "    surface from the WKWebView dev host to the real engine (macos/.../WebContent.swift)."
+echo "==> Packaged. App/.dmg under $HM/build and $OUT."
+echo "    Run ./branding/apply-branding.sh to produce Melon.app (renamed + ad-hoc signed)."

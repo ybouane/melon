@@ -1,15 +1,17 @@
 # Shared setup for the engine build scripts (PLAN.md §15). Source AFTER `cd engine`.
 # Resolves paths and — critically — selects a Python >= 3.11.4. gclient (depot_tools) calls
 # tarfile.extractall(filter=...), which only exists in 3.11.4+/3.12+. A pyenv 3.11.3 (common
-# default) fails the sync with "unexpected keyword argument 'filter'". ungoogled-chromium recommends
+# default) fails the sync with "unexpected keyword argument 'filter'". ungoogled-chromium uses
 # Homebrew python@3.13; we prepend it so every child `python3` (incl. gclient's) uses it.
 
 source ./config.env
 ENGINE="$PWD"
-HM="$ENGINE/$UNGOOGLED_MACOS_DIR"
+# HM = the macOS packaging repo (ungoogled-chromium-macos); MAIN_REPO = the ungoogled-chromium
+# submodule inside it (carries the de-Google patch series + utils we drive).
+HM="$ENGINE/$UC_MACOS_DIR"
 SRC="$HM/build/src"
 OUT="$SRC/out/Default"
-MAIN_REPO="$HM/ungoogled-chromium-chromium"
+MAIN_REPO="$HM/ungoogled-chromium"
 DL_CACHE="$HM/build/download_cache"
 ARCH="${ARCH:-$TARGET_CPU}"
 

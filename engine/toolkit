@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# 🍉 Melon Toolkit — fetch, patch, build, package and update the ungoogled-chromium-based Melon
+# browser, A → Z (PLAN.md §15, §16).
+#
+#   ./toolkit            # friendly interactive menu (with a build chart + progress)
+#   ./toolkit <command>  # e.g. ./toolkit all  ·  ./toolkit build  ·  ./toolkit map
+#
+# Commands: map doctor bootstrap version sync apply build configure package brand all update clean
+set -euo pipefail
+cd "$(dirname "$0")"
+source ./config.env
+source ./build/_repo.sh
+
+BOLD=$'\033[1m'; DIM=$'\033[2m'; GRN=$'\033[32m'; YEL=$'\033[33m'; CYN=$'\033[36m'; RST=$'\033[0m'
+say() { printf '%s%s%s\n' "$BOLD" "$*" "$RST"; }
+SRC_DIR="$UC_MACOS_DIR/build/src"
+
+# ── progress detection ───────────────────────────────────────────────────────────────────────
+st_cloned()     { [ -d "$UC_MACOS_DIR/.git" ]; }
+st_synced()     { [ -f "$SRC_DIR/.melon_synced" ]; }
+st_applied()    { [ -f "$SRC_DIR/.melon_applied" ]; }
+st_configured() { [ -f "$SRC_DIR/out/Default/build.ninja" ]; }
+st_built()      { ls "$SRC_DIR/out/Default/"*.app >/dev/null 2>&1; }
+st_branded()    { [ -d "$SRC_DIR/out/Default/Melon.app" ]; }
+cur_version()   { st_cloned && ( cd "$UC_MACOS_DIR" && (git describe --tags --exact-match 2>/dev/null || git rev-parse --short HEAD) ) || echo "—"; }
+mark()          { if "$@"; then printf '%s✓%s' "$GRN" "$RST"; else printf '%s○%s' "$DIM" "$RST"; fi; }
+
+next_hint() {
+  if   ! st_cloned;     then echo "2) bootstrap";
+  elif ! st_synced;     then echo "4) sync source";
+  elif ! st_applied;    then echo "5 or 6) apply patches";
+  elif ! st_configured; then echo "7) configure";
+  elif ! st_built;      then echo "8) build (hours)";
+  elif ! st_branded;    then echo "9) package  ·  10) brand";
+  else echo "all done — launch Melon.app"; fi
+}
+
+chart() {
+  cat <<EOF
+${BOLD}  BUILD PIPELINE — Melon from A → Z${RST}
+${DIM}  ──────────────────────────────────────────────────────────────────${RST}
+   stage                 option(s)      what happens
+   ① set up toolchain     2 bootstrap    install deps + clone the engine repo
+   ② pick a version       3 version      pin a tag · ${CYN}latest${RST} (auto-update) · dev branch
+   ③ get Chromium         4 sync         download the source tree (tens of GB)
+   ④ apply patches        5 or 6         ${CYN}5${RST}=ungoogled only · ${CYN}6${RST}=+Melon (chrome://melon, extensions)
+   ⑤ configure            7 configure    gn gen → build.ninja
+   ⑥ compile              8 build        ninja  (HOURS)
+   ⑦ package              9 package      assemble the app / .dmg
+   ⑧ brand               10 brand        → Melon.app
+${DIM}  ──────────────────────────────────────────────────────────────────${RST}
+   ${BOLD}do it all:${RST}  11 = ①→⑧ vanilla ungoogled   ·   12 = ①→⑧ with Melon
+   ${BOLD}upkeep:${RST}      1 doctor   ·   13 update (newer release)   ·   14 clean
+EOF
+}
+
+progress() {
+  printf '   progress:  %s clone(%s)  %s sync  %s patch  %s configure  %s build  %s brand\n' \
+    "$(mark st_cloned)" "$(cur_version)" "$(mark st_synced)" "$(mark st_applied)" \
+    "$(mark st_configured)" "$(mark st_built)" "$(mark st_branded)"
+  printf '   %s▸ next:%s %s\n' "$YEL" "$RST" "$(next_hint)"
+}
+
+set_ref() {
+  perl -pi -e "s/^UC_MACOS_REF=.*/UC_MACOS_REF=\"$1\"/" config.env
+  UC_MACOS_REF="$1"
+  printf '%s→ version policy set to %s%s\n' "$GRN" "$1" "$RST"
+}
+
+# ── steps (wrap the staged build/* scripts so the tested logic is single-sourced) ─────────────
+cmd_map()       { chart; echo; progress; }
+cmd_doctor()    { ./build/00-bootstrap.sh; }
+cmd_bootstrap() { ./build/00-bootstrap.sh --install; }
+cmd_sync()      { CLEAN="${CLEAN:-0}" ./build/10-sync.sh; }
+cmd_apply()     { MELON_INTEGRATE="${MELON_INTEGRATE:-0}" ./build/20-apply.sh; }
+cmd_configure() { ./build/25-configure.sh; }
+cmd_build()     { ./build/30-build.sh; }
+cmd_package()   { ./build/40-package.sh; }
+cmd_brand()     { ./branding/apply-branding.sh; }
+cmd_update()    { ./build/update-engine.sh "$@"; }
+
+cmd_clean() {
+  printf '%sRemove the Chromium source tree (%s)?%s [y/N] ' "$YEL" "$SRC_DIR" "$RST"; read -r a
+  [ "$a" = "y" ] || { echo "cancelled"; return 0; }
+  rm -rf "$SRC_DIR"
+  printf 'Also remove the download cache (re-downloads everything)? [y/N] '; read -r a
+  [ "$a" = "y" ] && rm -rf "$UC_MACOS_DIR/build/download_cache"
+  say "Cleaned."
+}
+
+# Revert the working tree back to vanilla Chromium (undo ungoogled + Melon patches/substitution)
+# WITHOUT re-downloading — then re-run apply→configure→build. Fixes a half-applied patch state.
+cmd_reset() {
+  [ -d "$SRC_DIR/.git" ] || { echo "No source tree to reset (sync first)."; return 0; }
+  printf '%sRevert source to vanilla Chromium (undo all patches, keep the multi-GB download)?%s [y/N] ' "$YEL" "$RST"; read -r a
+  [ "$a" = "y" ] || { echo "cancelled"; return 0; }
+  say "Reverting tracked files… (local, no download)"
+  ( cd "$SRC_DIR" && git checkout -- . )
+  # Remove Melon-added files (safe, specific paths — never a blanket clean that would nuke deps).
+  ( cd "$SRC_DIR" && git clean -fdq chrome/browser/melon extensions/common/manifest_url_patcher.cc extensions/common/manifest_url_patcher.h 2>/dev/null || true )
+  find "$SRC_DIR" -name '*.rej' -delete 2>/dev/null || true
+  rm -f "$SRC_DIR/.melon_applied"
+  say "Source reset to vanilla Chromium. Next: 5) apply → 7) configure → 8) build."
+}
+
+cmd_all() {
+  local integrate="${1:-1}"
+  cmd_bootstrap
+  CLEAN=1 cmd_sync
+  MELON_INTEGRATE="$integrate" cmd_apply
+  cmd_configure
+  cmd_build
+  # Sign/package only makes sense with Apple credentials; for local builds just brand the .app.
+  if [ -n "${MACOS_CERTIFICATE_NAME:-}" ]; then cmd_package; fi
+  cmd_brand
+  say "🍉 Done — $( [ "$integrate" = 1 ] && echo 'Melon (chrome://melon + extensions)' || echo 'vanilla ungoogled' ) at $SRC_DIR/out/Default/Melon.app"
+}
+
+cmd_version() {
+  if [ -n "${1:-}" ]; then set_ref "$1"; st_cloned && checkout_uc; return; fi
+  st_cloned || { echo "Run bootstrap first (option 2)."; return 1; }
+  ( cd "$UC_MACOS_DIR" && git fetch --all --tags --quiet ) || true
+  say "Recent ungoogled-chromium releases:"
+  ( cd "$UC_MACOS_DIR" && git tag --sort=-creatordate | head -12 | sed 's/^/   /' )
+  cat <<EOF
+
+  Enter one of:
+    a ${CYN}<tag>${RST} from the list   → pinned, reproducible
+    ${CYN}latest${RST}                  → always build the newest release (auto-update)
+    ${CYN}default${RST}                 → track the dev branch
+EOF
+  printf '  version> '; read -r v
+  [ -n "$v" ] && { set_ref "$v"; checkout_uc; }
+}
+
+menu() {
+  while true; do
+    printf '\n%s  🍉  MELON TOOLKIT%s   %sbase: ungoogled-chromium · policy: %s%s\n' "$BOLD" "$RST" "$DIM" "$UC_MACOS_REF" "$RST"
+    chart
+    echo; progress; echo
+    cat <<'EOF'
+   1) Doctor (check toolchain)        8) Build (ninja — hours)
+   2) Bootstrap (deps + clone)        9) Package
+   3) Choose version                 10) Brand → Melon.app
+   4) Sync source (tens of GB)       11) FULL build — vanilla ungoogled
+   5) Apply — ungoogled only         12) FULL build — with Melon
+   6) Apply — + Melon                13) Update to newer release
+   7) Configure (gn)                 14) Clean (remove source)
+                                     15) Reset source (undo patches, keep download)
+                                      q) Quit
+EOF
+    printf '  > '; read -r c || exit 0
+    case "$c" in
+      1) cmd_doctor ;;  2) cmd_bootstrap ;;  3) cmd_version ;;  4) CLEAN=1 cmd_sync ;;
+      5) MELON_INTEGRATE=0 cmd_apply ;;  6) MELON_INTEGRATE=1 cmd_apply ;;  7) cmd_configure ;;
+      8) cmd_build ;;  9) cmd_package ;;  10) cmd_brand ;;  11) cmd_all 0 ;;  12) cmd_all 1 ;;
+      13) cmd_update ;;  14) cmd_clean ;;  15) cmd_reset ;;  q|Q) exit 0 ;;
+      *) printf '%s  unknown choice — pick a number from the chart%s\n' "$YEL" "$RST" ;;
+    esac
+  done
+}
+
+case "${1:-menu}" in
+  menu) menu ;;
+  map|help|chart) cmd_map ;;
+  doctor) cmd_doctor ;;
+  bootstrap) cmd_bootstrap ;;
+  version) shift; cmd_version "${1:-}" ;;
+  sync) CLEAN=1 cmd_sync ;;
+  apply) shift; cmd_apply "$@" ;;
+  configure) cmd_configure ;;
+  build) cmd_build ;;
+  package) cmd_package ;;
+  brand) cmd_brand ;;
+  all) shift; cmd_all "${1:-1}" ;;
+  update) shift; cmd_update "$@" ;;
+  clean) cmd_clean ;;
+  reset) cmd_reset ;;
+  *) echo "usage: ./toolkit [menu|map|doctor|bootstrap|version|sync|apply|configure|build|package|brand|all|update|clean|reset]"; exit 1 ;;
+esac

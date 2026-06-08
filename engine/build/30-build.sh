@@ -12,4 +12,4 @@ command -v ninja >/dev/null || { echo "ninja missing — run ./build/00-bootstra
 cd "$SRC"
 ninja -C out/Default chrome chromedriver
 
-echo "==> Built ungoogled-chromium.app under $OUT — next: ./build/40-package.sh"
+echo "==> Built Chromium.app under $OUT — next: ./build/40-package.sh"
