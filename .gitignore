@@ -46,5 +46,6 @@ macos/.build/
 
 # Engine: cloned upstream (do not commit)
 engine/ungoogled-chromium-macos/
+engine/ungoogled-chromium-macos/
 engine/.depot_tools/
 engine/build/download_cache/
