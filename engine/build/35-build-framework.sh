@@ -130,10 +130,29 @@ if [ "$RENDER_TEST" = "1" ]; then
   echo "==> Running $APP …"
   # MELON_CTXMENU_AUTOCANCEL: the harness synthesizes a right-click to exercise the live context
   # menu; this makes the engine auto-dismiss the modal popup so the harness doesn't hang.
-  MELON_CTXMENU_AUTOCANCEL=1 "$APP/Contents/MacOS/melon_render_test" "$URL" "$OUTPNG" 2>&1 | grep -ivE "shared_memory_switch|mach_port_rendezvous" || true
+  # MELON_USER_DATA_DIR: give the harness an ISOLATED profile dir so it never collides (Chromium
+  # ProcessSingleton hands off + exits) with a running production Melon.app on the default dir, and
+  # so the persisted-unpacked-extensions list doesn't leak into the user's real profile.
+  HARNESS_UDD="${MELON_USER_DATA_DIR:-/tmp/melon-render-test-profile}"
+  rm -rf "$HARNESS_UDD"
+  # The harness loads a real MV3 unpacked extension (/tmp/melon-test-ext: a <all_urls> content script
+  # that injects a green "Melon extension is running" banner), navigates the page, and snapshots it —
+  # so this run also PROVES extension content scripts execute in the engine.
+  EXT_OUT="${MELON_EXT_OUT:-/tmp/melon-ext-engine-test.png}"
+  RT_LOG="$(mktemp -t melon-render-test.XXXXXX.log)"
+  MELON_CTXMENU_AUTOCANCEL=1 MELON_USER_DATA_DIR="$HARNESS_UDD" MELON_EXT_OUT="$EXT_OUT" \
+    "$APP/Contents/MacOS/melon_render_test" "$URL" "$OUTPNG" 2>&1 \
+    | tee "$RT_LOG" | grep -ivE "shared_memory_switch|mach_port_rendezvous" || true
   if [ -f "$OUTPNG" ]; then
     echo "==> RENDER TEST: screenshot at $OUTPNG ($(wc -c < "$OUTPNG") bytes)"
   else
     echo "==> RENDER TEST: NO screenshot produced — see logs above."
   fi
+  # Assert the extension content script actually RAN (DOM-level check from the harness) + the proof PNG.
+  if grep -q "EXT_BANNER_PRESENT" "$RT_LOG"; then
+    echo "==> EXTENSION TEST: ✅ content script RAN on the page (EXT_BANNER_PRESENT). Proof PNG: $EXT_OUT"
+  else
+    echo "==> EXTENSION TEST: ⚠️  content script did NOT run (no EXT_BANNER_PRESENT) — see logs above + $EXT_OUT"
+  fi
+  rm -f "$RT_LOG"
 fi

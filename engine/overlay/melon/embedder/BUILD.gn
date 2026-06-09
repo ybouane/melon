@@ -56,9 +56,16 @@ source_set("melon_embedder") {
     # //extensions registration). chrome_dll carries it; visibility widened by patches/0004.
     "//chrome:chrome_dll",
 
-    # //extensions MV3: registry, registrar, manifest handlers (PLAN.md §10, §15).
+    # //extensions MV3: registry, registrar, manifest handlers, unpacked/crx installers,
+    # action manager (PLAN.md §10, §15).
     "//extensions/browser",
     "//extensions/common",
+
+    # network::SimpleURLLoader + ResourceRequest for the CRX download (Web Store install).
+    "//services/network/public/cpp",
+
+    # net traffic annotation tag for the CRX download request.
+    "//net/traffic_annotation",
 
     # WebContents helpers the engine uses: zoom + find-in-page.
     "//components/zoom",

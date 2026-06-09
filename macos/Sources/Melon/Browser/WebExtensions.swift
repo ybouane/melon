@@ -28,7 +28,13 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
         controller = WKWebExtensionController(configuration: .default())
         super.init()
         controller.delegate = self
-        loadPersisted()
+        if onEngine {
+            // The engine owns extension persistence (reloaded on bring-up); just mirror its list.
+            EngineBridge.shared.engine?.observeExtensions { [weak self] in Task { @MainActor in self?.refresh() } }
+            refresh()
+        } else {
+            loadPersisted()
+        }
     }
 
     /// Wire the manager to the active browser/window and announce existing tabs to extensions.
@@ -62,7 +68,14 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
 
     // MARK: - Install / load
 
+    /// True when extensions should run on the Chromium engine (its //extensions) rather than WKWebExtension.
+    private var onEngine: Bool { EngineBridge.shared.isAvailable }
+
     func installFromFolder(_ url: URL) {
+        if onEngine {
+            _ = EngineBridge.shared.engine?.loadExtension?(fromPath: url.path)
+            refresh(); browser?.reloadAllTabs(); return
+        }
         Task { await load(path: url.path, persist: true) }
     }
 
@@ -72,6 +85,12 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
     func installFromWebStore(_ idOrURL: String) {
         guard let id = Self.extensionID(from: idOrURL) else {
             NSLog("[Melon] web store install: couldn't find an extension id in '\(idOrURL)'"); return
+        }
+        if onEngine {
+            // The engine downloads the CRX and installs via CrxInstaller into its Profile.
+            EngineBridge.shared.engine?.installExtension(fromWebStoreId: id)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.refresh(); self?.browser?.reloadAllTabs() }
+            return
         }
         let endpoint = "https://clients2.google.com/service/update2/crx?response=redirect&acceptformat=crx2,crx3&prodversion=120.0.6099.0&x=id%3D\(id)%26installsource%3Dondemand%26uc"
         guard let url = URL(string: endpoint) else { return }
@@ -138,18 +157,21 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
     }
 
     func setEnabled(_ item: ExtItem, _ enabled: Bool) {
+        if onEngine { EngineBridge.shared.engine?.setExtension(item.id, enabled: enabled); refresh(); browser?.reloadAllTabs(); return }
         guard let ctx = contexts[item.id] else { return }
         if enabled { try? controller.load(ctx) } else { try? controller.unload(ctx) }
         refresh()
     }
 
     func remove(_ item: ExtItem) {
+        if onEngine { EngineBridge.shared.engine?.removeExtension(item.id); refresh(); return }
         if let ctx = contexts[item.id] { try? controller.unload(ctx) }
         contexts[item.id] = nil
         persistPaths(); refresh()
     }
 
     func openOptions(_ item: ExtItem) {
+        if onEngine { EngineBridge.shared.engine?.openExtensionOptions(item.id); return }
         guard let ctx = contexts[item.id], let url = ctx.webExtension.hasOptionsPage ? ctx.optionsPageURL : nil else { return }
         browser?.newTab(url: url)
     }
@@ -159,6 +181,19 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
     }
 
     private func refresh() {
+        if onEngine, let engine = EngineBridge.shared.engine {
+            items = engine.listExtensions().compactMap { d in
+                guard let id = d["id"] as? String, let name = d["name"] as? String else { return nil }
+                var icon: NSImage? = nil
+                if let data = engine.extensionActionIconPNG?(id, size: 32) ?? nil { icon = NSImage(data: data) }
+                return ExtItem(id: id, name: name,
+                               version: d["version"] as? String ?? "",
+                               enabled: d["enabled"] as? Bool ?? true,
+                               icon: icon,
+                               hasOptions: (d["optionsURL"] as? String)?.isEmpty == false)
+            }.sorted { $0.name < $1.name }
+            return
+        }
         items = contexts.map { (path, ctx) in
             ExtItem(id: path,
                     name: ctx.webExtension.displayName ?? "Extension",

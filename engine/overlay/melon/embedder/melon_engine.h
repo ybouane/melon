@@ -112,15 +112,37 @@ NS_ASSUME_NONNULL_BEGIN
 
 #pragma mark - Web Store extensions (full MV3, PLAN.md §10, §15)
 
+// Load an UNPACKED extension from a folder (its top directory, where manifest.json lives) into the
+// engine's Profile via extensions::UnpackedInstaller. The extension is granted its declared
+// permissions and enabled, so its content scripts / background / action run immediately. The loaded
+// path is persisted (under the user-data dir) and re-loaded on the next initializeBrowserProcess so
+// it survives relaunch. Returns the loaded extension id once known (this method kicks off an async
+// load and waits briefly for completion), or nil on failure.
+- (nullable NSString*)loadExtensionFromPath:(NSString*)path;
+
 // Installed extensions as dicts: id, name, version, iconURL, enabled, optionsURL.
 - (NSArray<NSDictionary<NSString*, id>*>*)listExtensions;
 - (void)setExtension:(NSString*)extId enabled:(BOOL)enabled;
 - (void)removeExtension:(NSString*)extId;
 - (void)openExtensionOptions:(NSString*)extId;
-// Trigger a keyless Web-Store install for an extension id (routes via the engine, §15).
+// Trigger a keyless Web-Store install for an extension id (routes via the engine, §15). Downloads
+// the .crx from the Google CRX endpoint (prodversion=120.0.6099.0) and installs it via
+// extensions::CrxInstaller into the engine's Profile. The selector matches the Swift shell's
+// `installExtension(fromWebStoreId:)` (ObjC name installExtensionFromWebStoreId:).
 - (void)installExtensionFromWebStoreId:(NSString*)extId;
 // Register a callback fired when the installed-extension set changes.
 - (void)observeExtensions:(void (^)(void))onChange;
+
+// The PNG bytes of an extension's toolbar action (browser_action/action) default icon at the given
+// pixel size, read from the extension's declared default_icon set (nil if the extension has no
+// action icon). Lets the Swift shell draw real toolbar action buttons. No chrome Browser required.
+- (nullable NSData*)extensionActionIconPNG:(NSString*)extId size:(double)px;
+
+// Perform an extension's toolbar action (the click a user makes on the toolbar button). If the
+// action declares a default_popup, the popup page is loaded into the WebContents hosted by `view`
+// (Melon owns no popup window/Browser, so the shell decides where to host it); otherwise this
+// dispatches the chrome.action.onClicked event to the extension. No chrome Browser required.
+- (void)performExtensionAction:(NSString*)extId inView:(NSView*)view;
 
 @end
 

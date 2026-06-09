@@ -82,14 +82,33 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/common/referrer.h"
 #include "extensions/browser/disable_reason.h"
+#include "extensions/browser/crx_installer.h"
+#include "extensions/browser/extensions_browser_client.h"
+#include "extensions/browser/extension_system.h"
+#include "extensions/browser/install/crx_install_error.h"
+#include "extensions/browser/extension_action.h"
+#include "extensions/browser/extension_action_manager.h"
 #include "extensions/browser/extension_registrar.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/browser/extension_registry_observer.h"
 #include "extensions/browser/uninstall_reason.h"
+#include "extensions/browser/unpacked_installer.h"
+#include "extensions/common/api/extension_action/action_info.h"
 #include "extensions/common/extension.h"
 #include "extensions/common/extension_set.h"
+#include "extensions/common/icons/extension_icon_set.h"
+#include "extensions/common/manifest_handlers/content_scripts_handler.h"
 #include "extensions/common/manifest_handlers/icons_handler.h"
 #include "extensions/common/manifest_handlers/options_page_info.h"
+#include "services/network/public/cpp/resource_request.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
+#include "services/network/public/cpp/simple_url_loader.h"
+#include "content/public/browser/storage_partition.h"
+#include "base/files/file_util.h"
+#include "base/files/scoped_temp_dir.h"
+#include "base/strings/escape.h"
+#include "base/task/thread_pool.h"
+#include "net/traffic_annotation/network_traffic_annotation.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "ui/gfx/geometry/size.h"
 #include "url/gurl.h"
@@ -101,6 +120,10 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/common/pref_names.h"
+#include "components/prefs/pref_service.h"
+#include "extensions/browser/extension_util.h"
+#include "extensions/common/features/feature_developer_mode_only.h"
 // chrome's DevTools window manager — opens a real (chrome-managed) DevTools window for an
 // inspected WebContents. Reachable because Melon.framework links //chrome:chrome_dll. Used by the
 // context menu's "Inspect Element" (via melon::OpenInspectorForFrame).
@@ -555,9 +578,14 @@ MelonArgv& GetMelonArgv() {
   static base::NoDestructor<MelonArgv> a;
   if (a->store.empty()) {
     a->store.push_back("melon");  // argv[0]
-    NSString* userData =
-        [NSString stringWithFormat:@"%@/Library/Application Support/Melon",
-                                   NSHomeDirectory()];
+    // Default user-data dir; MELON_USER_DATA_DIR overrides it (used by the render harness so it gets
+    // an isolated profile and never collides with a running production Melon.app on the same dir —
+    // Chromium's ProcessSingleton would otherwise hand off to the running instance and exit).
+    NSString* userData = [[NSProcessInfo processInfo] environment][@"MELON_USER_DATA_DIR"];
+    if (!userData.length) {
+      userData = [NSString stringWithFormat:@"%@/Library/Application Support/Melon",
+                                            NSHomeDirectory()];
+    }
     a->store.push_back(std::string("--user-data-dir=") + base::SysNSStringToUTF8(userData));
     a->store.push_back("--no-first-run");
     a->store.push_back("--no-default-browser-check");
@@ -657,6 +685,58 @@ NSData* EncodeSkBitmapToPNG(const SkBitmap& bmp) {
     }
   }
   return [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+}
+
+// ── Persistence of loaded UNPACKED extension paths ───────────────────────────────────────────
+// A real Profile persists CRX/packed installs across relaunch in its Preferences, but extensions
+// loaded from a developer folder via UnpackedInstaller are NOT remembered by the profile (chrome
+// only re-loads unpacked extensions if something asks it to — normally chrome://extensions in
+// developer mode). Melon must re-load them itself, so we keep a tiny JSON list of folder paths in
+// the user-data dir and replay it on bring-up.
+NSString* MelonUserDataDir() {
+  // Mirror the --user-data-dir the argv builders use (incl. the MELON_USER_DATA_DIR override) so the
+  // persisted-unpacked-extensions list lives alongside the profile it belongs to.
+  NSString* dir = [[NSProcessInfo processInfo] environment][@"MELON_USER_DATA_DIR"];
+  if (dir.length) {
+    return dir;
+  }
+  return [NSString stringWithFormat:@"%@/Library/Application Support/Melon", NSHomeDirectory()];
+}
+NSString* MelonUnpackedListPath() {
+  return [MelonUserDataDir() stringByAppendingPathComponent:@"melon_unpacked_extensions.json"];
+}
+// Read the persisted set of unpacked-extension folder paths (an array of strings). Empty on absence.
+NSMutableArray<NSString*>* MelonLoadPersistedUnpackedPaths() {
+  NSData* data = [NSData dataWithContentsOfFile:MelonUnpackedListPath()];
+  if (!data.length) {
+    return [NSMutableArray array];
+  }
+  id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+  if (![obj isKindOfClass:[NSArray class]]) {
+    return [NSMutableArray array];
+  }
+  NSMutableArray<NSString*>* out = [NSMutableArray array];
+  for (id s in (NSArray*)obj) {
+    if ([s isKindOfClass:[NSString class]]) {
+      [out addObject:s];
+    }
+  }
+  return out;
+}
+// Add `path` to the persisted set (deduped) and write it back.
+void MelonPersistUnpackedPath(NSString* path) {
+  NSMutableArray<NSString*>* paths = MelonLoadPersistedUnpackedPaths();
+  if (![paths containsObject:path]) {
+    [paths addObject:path];
+  }
+  NSData* data = [NSJSONSerialization dataWithJSONObject:paths
+                                                options:NSJSONWritingPrettyPrinted
+                                                  error:nil];
+  [[NSFileManager defaultManager] createDirectoryAtPath:MelonUserDataDir()
+                            withIntermediateDirectories:YES
+                                             attributes:nil
+                                                  error:nil];
+  [data writeToFile:MelonUnpackedListPath() atomically:YES];
 }
 }  // namespace
 
@@ -786,6 +866,14 @@ struct MelonTab {
 };
 
 }  // namespace melon
+
+// Private helpers used across the @implementation (declared so call sites that precede the
+// definition compile without an implicit-declaration warning).
+@interface MelonEngine ()
+- (nullable NSString*)loadExtensionFromPath:(NSString*)path persist:(BOOL)persist;
+- (void)reloadPersistedUnpackedExtensions;
+- (void)notifyExtensionObservers;
+@end
 
 @implementation MelonEngine {
   // Maps the NSView handed to the shell -> the owning tab. Keyed by the raw NSView pointer
@@ -918,6 +1006,9 @@ struct MelonTab {
     // returns immediately — non-blocking. Any UI tasks queued while delegateless are re-signaled.
     melon::MelonExternalMessagePump::AttachOnce();
 
+    // Re-load developer-loaded UNPACKED extensions persisted from a previous run (browser is up).
+    [self reloadPersistedUnpackedExtensions];
+
     NSLog(@"[MelonEngine] initializeBrowserProcess (Mode B): returning to Swift; engine live.");
   }
 }
@@ -949,10 +1040,13 @@ struct MelonTab {
     arg_store->clear();
     arg_store->push_back("melon");  // argv[0]
     // A stable user-data dir for the engine. (PLAN.md §1.2 maps Spaces -> profiles; this is the
-    // root under which named profiles live.)
-    NSString* userData =
-        [NSString stringWithFormat:@"%@/Library/Application Support/Melon",
-                                   NSHomeDirectory()];
+    // root under which named profiles live.) MELON_USER_DATA_DIR overrides it so the render harness
+    // gets an isolated profile and never collides (ProcessSingleton) with a running Melon.app.
+    NSString* userData = [[NSProcessInfo processInfo] environment][@"MELON_USER_DATA_DIR"];
+    if (!userData.length) {
+      userData = [NSString stringWithFormat:@"%@/Library/Application Support/Melon",
+                                            NSHomeDirectory()];
+    }
     arg_store->push_back(std::string("--user-data-dir=") + base::SysNSStringToUTF8(userData));
     // Make the first-run / default-browser machinery quiet for a headless-ish harness.
     arg_store->push_back("--no-first-run");
@@ -982,6 +1076,21 @@ struct MelonTab {
     // Surface Chromium's own logging to stderr so bring-up failures are diagnosable.
     arg_store->push_back("--enable-logging=stderr");
     arg_store->push_back("--log-level=0");
+    // Diagnostic: verbose logging for the content-script injection path (harness only) so we can
+    // confirm scripts reach the renderer + inject. Set MELON_EXT_VMODULE=1 for a default pattern, or
+    // MELON_EXT_VMODULE=<pattern> for a custom --vmodule value.
+    NSString* vmod = [[NSProcessInfo processInfo] environment][@"MELON_EXT_VMODULE"];
+    if (vmod.length) {
+      static base::NoDestructor<std::string> vmodStore;
+      if ([vmod isEqualToString:@"1"]) {
+        *vmodStore =
+            "--vmodule=*user_script*=3,*script_injection*=3,dispatcher=3,*content_script*=3,"
+            "renderer_startup_helper=3,extension_service=2";
+      } else {
+        *vmodStore = std::string("--vmodule=") + base::SysNSStringToUTF8(vmod);
+      }
+      arg_store->push_back(vmodStore->c_str());
+    }
 
     static base::NoDestructor<std::vector<const char*>> argv;
     argv->clear();
@@ -1001,10 +1110,16 @@ struct MelonTab {
     // point the browser is FULLY brought up (PreMainMessageLoopRun has run: g_browser_process,
     // ProfileManager, the //extensions stack, etc. are live).
     void (^readyCopy)(void) = [ready copy];
+    __weak MelonEngine* weakSelf = self;
     params.ui_task = base::BindOnce(^{
       // We're on the browser UI thread (the main thread) with the browser fully initialized.
       base::RunLoop run_loop(base::RunLoop::Type::kNestableTasksAllowed);
       *melon::g_quit_closure = run_loop.QuitClosure();
+
+      // Re-load any developer-loaded UNPACKED extensions persisted from a previous run, now that the
+      // Profile + //extensions stack are live, so they survive relaunch (and run their content
+      // scripts on the pages the host will show).
+      [weakSelf reloadPersistedUnpackedExtensions];
 
       // Let the host create WebContents / navigate / screenshot. Posted (not called inline) so the
       // RunLoop is already pumping when host code spins nested loops to await navigation.
@@ -1198,6 +1313,18 @@ struct MelonTab {
   content::WebContents::CreateParams params(profile);
   std::unique_ptr<content::WebContents> contents = content::WebContents::Create(params);
   content::WebContents* raw = contents.get();
+
+  // CRITICAL for extensions: attach the (Chrome) ExtensionWebContentsObserver to this WebContents.
+  // chrome normally does this via TabHelpers::AttachTabHelpers for every tab; Melon hosts a BARE
+  // WebContents with no TabHelpers, so without this the renderer is never set up as an
+  // extensions-capable frame and CONTENT SCRIPTS DO NOT INJECT (the extension loads + is enabled,
+  // but its <all_urls> content script never runs on the page). CreateExtensionWebContentsObserver
+  // wires the per-WebContents extension state (frame registration, script injection plumbing) so
+  // loaded extensions' content scripts run on the pages this view shows.
+  if (extensions::ExtensionsBrowserClient* ext_client =
+          extensions::ExtensionsBrowserClient::Get()) {
+    ext_client->CreateExtensionWebContentsObserver(raw);
+  }
 
   // The NSView that hosts the renderer — exactly what content_shell adds as a subview
   // (shell_platform_delegate_mac.mm: web_contents()->GetNativeView().GetNativeNSView()).
@@ -1423,16 +1550,172 @@ struct MelonTab {
 
 #pragma mark - Extensions (MV3, PLAN.md §10/§15)
 
+// The Profile the //extensions stack is hosted on. We use the SAME profile the WebContents use
+// (last-used) so a loaded extension's content scripts/background/action run on the pages the shell
+// shows. Returns nullptr before the browser process is up.
+- (Profile*)extensionProfile {
+  if (!g_browser_process || !g_browser_process->profile_manager()) {
+    return nullptr;
+  }
+  Profile* profile = ProfileManager::GetLastUsedProfileIfLoaded();
+  if (!profile) {
+    profile = ProfileManager::GetLastUsedProfile();
+  }
+  if (profile) {
+    // CRITICAL: fully initialize the //extensions stack for this profile. chrome normally does this
+    // from ProfileManager::DoFinalInitForServices during browser startup, but Melon launches with
+    // --silent-launch/--no-startup-window, which takes StartupBrowserCreator's early-return BEFORE
+    // that runs — so the ExtensionSystem is only lazily half-built (registry/registrar exist, but
+    // the UserScriptManager + ExtensionService are NOT created and the "ready" signal never fires).
+    // Without UserScriptManager, an extension's content scripts are never loaded into renderers, so
+    // they never inject. InitForRegularProfile is idempotent (early-returns if already initialized),
+    // so calling it here guarantees content scripts work regardless of the startup path.
+    extensions::ExtensionSystem::Get(profile)->InitForRegularProfile(
+        /*extensions_enabled=*/true);
+
+    // Enable "developer mode" for this profile. Since Chrome ~137, an UNPACKED extension is loaded
+    // but immediately DISABLED with DISABLE_UNSUPPORTED_DEVELOPER_EXTENSION unless developer mode is
+    // on (chrome gates this on the kExtensionsUIDeveloperMode pref, normally toggled in the
+    // chrome://extensions UI). A disabled extension's content scripts never inject. Melon loads
+    // unpacked extensions programmatically, so it turns developer mode on itself. We set both the
+    // pref (what ExtensionManagement / the disable check reads) and the process-global developer-mode
+    // flag (what the renderer + feature system read), keyed by this browser context.
+    PrefService* prefs = profile->GetPrefs();
+    if (prefs && !prefs->GetBoolean(prefs::kExtensionsUIDeveloperMode)) {
+      prefs->SetBoolean(prefs::kExtensionsUIDeveloperMode, true);
+    }
+    extensions::SetCurrentDeveloperMode(
+        extensions::util::GetBrowserContextId(profile), true);
+  }
+  return profile;
+}
+
 // Resolve the ExtensionRegistry for the active (default) profile. All MV3 extensions live as
 // KeyedServices on the Profile; the registry is the canonical list.
 - (extensions::ExtensionRegistry*)extensionRegistry {
-  Profile* profile = ProfileManager::GetLastUsedProfileIfLoaded();
+  Profile* profile = [self extensionProfile];
   return profile ? extensions::ExtensionRegistry::Get(profile) : nullptr;
 }
 
 - (extensions::ExtensionRegistrar*)extensionRegistrar {
-  Profile* profile = ProfileManager::GetLastUsedProfileIfLoaded();
+  Profile* profile = [self extensionProfile];
   return profile ? extensions::ExtensionRegistrar::Get(profile) : nullptr;
+}
+
+#pragma mark - Load an UNPACKED extension folder
+
+- (nullable NSString*)loadExtensionFromPath:(NSString*)path {
+  return [self loadExtensionFromPath:path persist:YES];
+}
+
+// Internal: `persist` is NO when replaying the persisted list on bring-up (so we don't rewrite it).
+- (nullable NSString*)loadExtensionFromPath:(NSString*)path persist:(BOOL)persist {
+  Profile* profile = [self extensionProfile];
+  if (!profile) {
+    NSLog(@"[MelonEngine] loadExtensionFromPath: no Profile (browser not up) for '%@'", path);
+    return nil;
+  }
+  BOOL isDir = NO;
+  if (![[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDir] || !isDir) {
+    NSLog(@"[MelonEngine] loadExtensionFromPath: '%@' is not a directory", path);
+    return nil;
+  }
+  base::FilePath extPath(base::SysNSStringToUTF8(path));
+
+  // UnpackedInstaller::Load reads the manifest off a worker sequence, runs install checks, then on
+  // the UI thread calls InstallExtension(), which grants the declared permissions (PermissionsUpdater
+  // InitializePermissions + GrantActivePermissions) and OnExtensionInstalled() — i.e. it ENABLES the
+  // extension and runs its content scripts / background / action. We block briefly on the host
+  // CFRunLoop until the completion callback fires so we can return the resolved id (the load itself
+  // is async; the extension keeps running after we return either way).
+  __block NSString* loadedId = nil;
+  __block bool done = false;
+  scoped_refptr<extensions::UnpackedInstaller> installer =
+      extensions::UnpackedInstaller::Create(profile);
+  // Don't pop a modal failure dialog in the embedded engine; we log instead.
+  installer->set_be_noisy_on_failure(false);
+  // Allow file:// access so content scripts work on local pages too (developer-mode default).
+  installer->set_allow_file_access(true);
+  installer->set_completion_callback(base::BindOnce(
+      ^(const extensions::Extension* extension, const base::FilePath& fp,
+        const std::u16string& error) {
+        if (extension) {
+          loadedId = base::SysUTF8ToNSString(extension->id());
+          NSLog(@"[MelonEngine] loadExtensionFromPath: LOADED id=%@ name=%s ver=%s from %s",
+                loadedId, extension->name().c_str(), extension->VersionString().c_str(),
+                fp.value().c_str());
+          // DIAGNOSTIC: confirm the //extensions content-script plumbing is live for this profile.
+          const size_t n_scripts =
+              extensions::ContentScriptsInfo::GetContentScripts(extension).size();
+          extensions::ExtensionSystem* sys = extensions::ExtensionSystem::Get(profile);
+          extensions::ExtensionRegistry* reg = extensions::ExtensionRegistry::Get(profile);
+          NSLog(@"[MelonEngine] loadExtensionFromPath: content_scripts=%zu user_script_manager=%s "
+                @"extension_service=%s enabled=%s",
+                n_scripts, sys && sys->user_script_manager() ? "yes" : "NO",
+                sys && sys->extension_service() ? "yes" : "NO",
+                reg && reg->enabled_extensions().Contains(extension->id()) ? "yes" : "NO");
+        } else {
+          NSLog(@"[MelonEngine] loadExtensionFromPath: FAILED (%s): %s",
+                fp.value().c_str(), base::UTF16ToUTF8(error).c_str());
+        }
+        done = true;
+      }));
+  installer->Load(extPath);
+
+  // Pump the host run loop until the load completes (or a deadline). Same CFRunLoop-pumping pattern
+  // snapshotPNGForView: uses — safe to call re-entrantly inside [NSApp run] (Mode B) or the harness
+  // ui_task loop (Mode A). The install checks + worker IO complete well within the deadline.
+  const NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + 15.0;
+  while (!done && [NSDate timeIntervalSinceReferenceDate] < deadline) {
+    @autoreleasepool {
+      CFRunLoopRunInMode(kCFRunLoopDefaultMode, /*seconds=*/0.02, /*returnAfterSourceHandled=*/false);
+    }
+  }
+  if (!done) {
+    NSLog(@"[MelonEngine] loadExtensionFromPath: timed out waiting for load of '%@'", path);
+  }
+
+  // Safety net: if the extension still landed DISABLED (e.g. the install's developer-mode check ran
+  // before the pref we just set took effect), enable it now. Developer mode is on for this profile,
+  // so GrantPermissionsAndEnableExtension will keep it enabled and its content scripts will load.
+  if (loadedId) {
+    extensions::ExtensionRegistry* registry = extensions::ExtensionRegistry::Get(profile);
+    std::string id = base::SysNSStringToUTF8(loadedId);
+    if (registry && registry->disabled_extensions().Contains(id)) {
+      if (const extensions::Extension* ext =
+              registry->disabled_extensions().GetByID(id)) {
+        NSLog(@"[MelonEngine] loadExtensionFromPath: %@ landed disabled; enabling", loadedId);
+        extensions::ExtensionRegistrar::Get(profile)
+            ->GrantPermissionsAndEnableExtension(*ext);
+      }
+    }
+  }
+
+  if (loadedId && persist) {
+    melon::MelonPersistUnpackedPath(path);
+  }
+  if (loadedId) {
+    [self notifyExtensionObservers];
+  }
+  return loadedId;
+}
+
+// Replay the persisted set of unpacked-extension folders. Called once after the browser process is
+// up so developer-loaded extensions survive relaunch.
+- (void)reloadPersistedUnpackedExtensions {
+  NSArray<NSString*>* paths = melon::MelonLoadPersistedUnpackedPaths();
+  if (!paths.count) {
+    return;
+  }
+  NSLog(@"[MelonEngine] reloadPersistedUnpackedExtensions: replaying %lu path(s)",
+        (unsigned long)paths.count);
+  for (NSString* p in paths) {
+    if ([[NSFileManager defaultManager] fileExistsAtPath:p]) {
+      [self loadExtensionFromPath:p persist:NO];
+    } else {
+      NSLog(@"[MelonEngine] reloadPersistedUnpackedExtensions: '%@' no longer exists; skipping", p);
+    }
+  }
 }
 
 - (NSArray<NSDictionary<NSString*, id>*>*)listExtensions {
@@ -1517,12 +1800,104 @@ struct MelonTab {
 }
 
 - (void)installExtensionFromWebStoreId:(NSString*)extId {
-  // MELON_TODO(webstore-install): trigger the keyless Web-Store install flow (PLAN.md §15). The
-  // Melon patch set (engine/patches/melon/*) re-enables the Web Store download path that
-  // ungoogled removes; the install itself goes through WebstoreInstallWithPrompt /
-  // WebstoreStandaloneInstaller against the spoofed download URL. Wired after browser bring-up.
-  NSLog(@"[MelonEngine] installExtensionFromWebStoreId %@ — pending Web Store install wiring "
-        @"(see patches/melon/README.md)", extId);
+  Profile* profile = [self extensionProfile];
+  if (!profile) {
+    NSLog(@"[MelonEngine] installExtensionFromWebStoreId: no Profile (browser not up) for %@", extId);
+    return;
+  }
+  std::string id = ToStd(extId);
+  if (id.empty()) {
+    return;
+  }
+
+  // Build the Google CRX download URL. This is the same endpoint chrome's WebstoreInstaller uses;
+  // the Melon webstore patches (patches/melon/*) re-enable the download path. We request a redirect
+  // to the actual signed .crx for `id`. prodversion is pinned per the task (120.0.6099.0) so the
+  // endpoint serves a crx3 the CrxInstaller can verify; acceptformat advertises crx3.
+  // Format: .../crx?response=redirect&prodversion=120.0.6099.0&acceptformat=crx2,crx3&x=id%3D<ID>%26uc
+  std::string x = "id=" + id + "&uc";
+  std::string url =
+      "https://clients2.google.com/service/update2/crx?response=redirect"
+      "&prodversion=120.0.6099.0&acceptformat=crx2,crx3&x=" +
+      base::EscapeQueryParamValue(x, true);
+  NSLog(@"[MelonEngine] installExtensionFromWebStoreId %@: downloading CRX from %s", extId,
+        url.c_str());
+
+  auto request = std::make_unique<network::ResourceRequest>();
+  request->url = GURL(url);
+  request->method = "GET";
+  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
+
+  // Static traffic annotation (required by SimpleURLLoader). Describes a user-triggered Web Store
+  // extension download.
+  net::NetworkTrafficAnnotationTag annotation =
+      net::DefineNetworkTrafficAnnotation("melon_crx_download", R"(
+        semantics {
+          sender: "Melon Web Store"
+          description: "Downloads a Chrome extension package (.crx) the user chose to install."
+          trigger: "User installs an extension from the Web Store in Melon."
+          data: "The extension id."
+          destination: GOOGLE_OWNED_SERVICE
+        }
+        policy {
+          cookies_allowed: NO
+          setting: "No setting; triggered only by an explicit user install action."
+        })");
+
+  scoped_refptr<network::SharedURLLoaderFactory> factory =
+      profile->GetDefaultStoragePartition()->GetURLLoaderFactoryForBrowserProcess();
+  if (!factory) {
+    NSLog(@"[MelonEngine] installExtensionFromWebStoreId: no URLLoaderFactory");
+    return;
+  }
+
+  // SimpleURLLoader owns itself for the duration via the bound unique_ptr in the callback. Download
+  // to a temp file (a .crx can be large), then hand the file to CrxInstaller on the UI thread.
+  std::unique_ptr<network::SimpleURLLoader> loader =
+      network::SimpleURLLoader::Create(std::move(request), annotation);
+  loader->SetAllowHttpErrorResults(false);
+  network::SimpleURLLoader* loader_ptr = loader.get();
+  Profile* profile_for_install = profile;
+  NSString* extIdCopy = [extId copy];
+  loader_ptr->DownloadToTempFile(
+      factory.get(),
+      base::BindOnce(
+          [](std::unique_ptr<network::SimpleURLLoader> owned_loader,
+             Profile* install_profile, NSString* installExtId, base::FilePath crx_path) {
+            if (crx_path.empty()) {
+              NSLog(@"[MelonEngine] installExtensionFromWebStoreId %@: CRX download FAILED "
+                    @"(net error %d)", installExtId, owned_loader->NetError());
+              return;
+            }
+            NSLog(@"[MelonEngine] installExtensionFromWebStoreId %@: CRX downloaded -> %s; installing",
+                  installExtId, crx_path.value().c_str());
+            // Silent CRX install into the same Profile. Off-store install must be explicitly
+            // allowed (this CRX did not come through the normal in-browser webstore flow) and
+            // gallery-install marks it FROM_WEBSTORE so permissions are granted without a prompt.
+            scoped_refptr<extensions::CrxInstaller> installer =
+                extensions::CrxInstaller::CreateSilent(install_profile);
+            installer->set_allow_silent_install(true);
+            installer->set_grant_permissions(true);
+            installer->set_is_gallery_install(true);
+            installer->set_off_store_install_allow_reason(
+                extensions::CrxInstaller::OffStoreInstallAllowedInTest);
+            installer->set_delete_source(true);
+            installer->set_expected_id(base::SysNSStringToUTF8(installExtId));
+            installer->AddInstallerCallback(base::BindOnce(
+                [](NSString* cbExtId,
+                   const std::optional<extensions::CrxInstallError>& error) {
+                  if (error.has_value()) {
+                    NSLog(@"[MelonEngine] installExtensionFromWebStoreId %@: CRX install FAILED",
+                          cbExtId);
+                  } else {
+                    NSLog(@"[MelonEngine] installExtensionFromWebStoreId %@: CRX install OK",
+                          cbExtId);
+                  }
+                },
+                installExtId));
+            installer->InstallCrx(crx_path);
+          },
+          std::move(loader), profile_for_install, extIdCopy));
 }
 
 - (void)observeExtensions:(void (^)(void))onChange {
@@ -1538,6 +1913,89 @@ struct MelonTab {
   for (void (^block)(void) in _extObservers) {
     block();
   }
+}
+
+#pragma mark - Extension toolbar action (icon + click)
+
+- (nullable NSData*)extensionActionIconPNG:(NSString*)extId size:(double)px {
+  extensions::ExtensionRegistry* registry = [self extensionRegistry];
+  if (!registry) {
+    return nil;
+  }
+  const extensions::Extension* ext = registry->GetInstalledExtension(ToStd(extId));
+  if (!ext) {
+    return nil;
+  }
+  // Resolve the action's declared default_icon set (manifest "action"/"browser_action"/"page_action"
+  // -> default_icon). We read the PNG straight off disk from the extension's own directory, which
+  // needs NO chrome Browser/Views and no async IconImage loading. This is the icon the toolbar
+  // button shows. (chrome's ExtensionActionManager::GetExtensionAction also exposes this action, but
+  // its GetDefaultIconImage() requires the chrome UI's ExtensionActionIconFactory to have populated
+  // the IconImage first — not available in a bare embed; the manifest icon set is the robust path.)
+  const extensions::ActionInfo* action_info =
+      extensions::ActionInfo::GetExtensionActionInfo(ext);
+  if (!action_info || action_info->default_icon.empty()) {
+    NSLog(@"[MelonEngine] extensionActionIconPNG %@: no action default_icon declared", extId);
+    return nil;
+  }
+  int want = px > 0 ? static_cast<int>(px) : extension_misc::EXTENSION_ICON_BITTY;
+  const std::string rel =
+      action_info->default_icon.Get(want, ExtensionIconSet::Match::kBigger);
+  if (rel.empty()) {
+    return nil;
+  }
+  base::FilePath icon_path =
+      ext->path().Append(base::FilePath::FromUTF8Unsafe(rel));
+  NSString* nsPath = base::SysUTF8ToNSString(icon_path.value());
+  NSData* data = [NSData dataWithContentsOfFile:nsPath];
+  if (!data.length) {
+    NSLog(@"[MelonEngine] extensionActionIconPNG %@: could not read %@", extId, nsPath);
+    return nil;
+  }
+  return data;  // The on-disk asset is already PNG (MV3 action icons are PNG).
+}
+
+- (void)performExtensionAction:(NSString*)extId inView:(NSView*)view {
+  extensions::ExtensionRegistry* registry = [self extensionRegistry];
+  if (!registry) {
+    return;
+  }
+  const extensions::Extension* ext =
+      registry->enabled_extensions().GetByID(ToStd(extId));
+  if (!ext) {
+    NSLog(@"[MelonEngine] performExtensionAction %@: extension not enabled/installed", extId);
+    return;
+  }
+  const extensions::ActionInfo* action_info =
+      extensions::ActionInfo::GetExtensionActionInfo(ext);
+  if (!action_info) {
+    NSLog(@"[MelonEngine] performExtensionAction %@: extension declares no action", extId);
+    return;
+  }
+  // If the action declares a default_popup, that page is what a click shows. Melon owns no popup
+  // window / chrome Browser, so we load the popup page into the WebContents the shell handed us
+  // (the shell decides where to host it — e.g. a small panel). This is the functional, no-Browser
+  // path. If there is no popup, the click dispatches chrome.action.onClicked to the extension; that
+  // event-routing requires the extension's event page and is left to the shell to trigger via the
+  // extension's own UI for now (logged so it's explicit, not silently dropped).
+  if (!action_info->default_popup_url.is_empty()) {
+    content::WebContents* wc = [self contentsForView:view];
+    if (wc) {
+      content::NavigationController::LoadURLParams load(action_info->default_popup_url);
+      load.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
+      wc->GetController().LoadURLWithParams(load);
+      NSLog(@"[MelonEngine] performExtensionAction %@: loaded popup %s into view",
+            extId, action_info->default_popup_url.spec().c_str());
+    } else {
+      NSLog(@"[MelonEngine] performExtensionAction %@: no WebContents for view to host popup %s",
+            extId, action_info->default_popup_url.spec().c_str());
+    }
+    return;
+  }
+  // MELON_TODO(action-onclicked): dispatch chrome.action.onClicked via the EventRouter (needs the
+  // active tab's ExtensionTabUtil id, which Melon's bare WebContents has no SessionTabHelper for).
+  NSLog(@"[MelonEngine] performExtensionAction %@: no default popup; onClicked dispatch pending",
+        extId);
 }
 
 @end

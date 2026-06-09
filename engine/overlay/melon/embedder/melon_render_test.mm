@@ -35,6 +35,9 @@
 - (void)runJavaScript:(NSString*)js
                inView:(NSView*)view
     completionHandler:(void (^)(NSString* result))handler;
+- (NSString*)loadExtensionFromPath:(NSString*)path;
+- (NSArray<NSDictionary<NSString*, id>*>*)listExtensions;
+- (NSData*)extensionActionIconPNG:(NSString*)extId size:(double)px;
 @end
 
 namespace {
@@ -101,25 +104,25 @@ void CaptureAndQuit(const char* reason) {
           NSLog(@"[render_test] runJavaScript result = %@", result);
         }];
 
-  // Trigger the right-click context menu (logs the built menu items as evidence it pops up).
-  SynthesizeRightClick();
+  // EXTENSION PROOF (DOM check): ask the page whether the content script's injected banner is in the
+  // DOM. The cs.js banner contains the marker text "Melon extension is running". If the content
+  // script ran, this returns true. This is the engine-side confirmation independent of the pixels.
+  // The content script appends its banner to document.documentElement (not body), so check the
+  // documentElement text (innerText/textContent) for the marker — this is the DOM-level confirmation
+  // alongside the pixel proof in the screenshot.
+  [g_engine runJavaScript:@"(function(){var e=document.documentElement;"
+                          @"var t=(e&&(e.innerText||e.textContent))||'';"
+                          @"return (t.indexOf('Melon extension is running')>=0)?'EXT_BANNER_PRESENT':'EXT_BANNER_ABSENT';})()"
+                   inView:g_web_view
+        completionHandler:^(NSString* result) {
+          NSLog(@"[render_test] EXTENSION CONTENT-SCRIPT CHECK = %@", result);
+        }];
 
-  // BUG 1 regression check: invoke "Inspect Element" directly (the exact action the context-menu
-  // item fires). The embedded WebContents has NO chrome Browser, which used to crash the old
-  // DevToolsWindow::InspectElement path. If this returns and the harness keeps running, the crash is
-  // gone. (We do NOT assert a DevTools window appears in the unattended harness — only that it does
-  // not crash; the "returned without crashing" log + the harness reaching capture is the evidence.)
-  if ([g_engine respondsToSelector:@selector(inspectElementForTestInView:x:y:)]) {
-    NSRect ib = g_web_view.bounds;
-    NSLog(@"[render_test] invoking Inspect Element (crash check)…");
-    [g_engine inspectElementForTestInView:g_web_view x:(int)NSMidX(ib) y:(int)NSMidY(ib)];
-    NSLog(@"[render_test] Inspect Element returned — no crash.");
-  }
-
-  // Also exercise the SYNCHRONOUS snapshot API (-snapshotPNGForView:) the Swift shell calls. This
-  // proves snapshotPNGForView: returns valid PNG NSData for the same rendered page, written to
-  // /tmp/melon-snap-test.png (override with MELON_SNAP_OUT). Verified separately from the async
-  // capturePNG: path below.
+  // Take the SCREENSHOTS FIRST, while the page surface is clean — BEFORE opening DevTools / the
+  // context menu (those occlude or steal the surface, blanking CopyFromSurface). The synchronous
+  // snapshot API (-snapshotPNGForView:, the one the Swift shell calls) writes both the snap-test PNG
+  // and the extension-proof PNG. This is where the green banner must be visible if the content
+  // script ran under the engine.
   NSString* snapOut = [[NSProcessInfo processInfo] environment][@"MELON_SNAP_OUT"];
   if (!snapOut.length) {
     snapOut = @"/tmp/melon-snap-test.png";
@@ -129,15 +132,47 @@ void CaptureAndQuit(const char* reason) {
     BOOL wrote = [snap writeToFile:snapOut atomically:YES];
     NSLog(@"[render_test] snapshotPNGForView: returned %lu bytes -> %@ : %@",
           (unsigned long)snap.length, snapOut, wrote ? @"OK" : @"WRITE FAILED");
+    // EXTENSION PROOF (pixels): write the same rendered frame to the extension-test path. This PNG
+    // is the visual proof the content script's green banner actually painted on the page under the
+    // engine — inspect /tmp/melon-ext-engine-test.png.
+    NSString* extOut = [[NSProcessInfo processInfo] environment][@"MELON_EXT_OUT"];
+    if (!extOut.length) {
+      extOut = @"/tmp/melon-ext-engine-test.png";
+    }
+    BOOL wroteExt = [snap writeToFile:extOut atomically:YES];
+    NSLog(@"[render_test] EXTENSION SCREENSHOT -> %@ : %@", extOut,
+          wroteExt ? @"OK" : @"WRITE FAILED");
+    // Write the build script's asserted artifact (g_out) from this same clean frame too, so it is
+    // captured BEFORE the Inspect-Element step below can occlude/blank the surface.
+    [snap writeToFile:g_out atomically:YES];
   } else {
     NSLog(@"[render_test] snapshotPNGForView: returned nil/empty — SNAPSHOT API FAILED");
   }
 
+  // Trigger the right-click context menu (logs the built menu items as evidence it pops up).
+  SynthesizeRightClick();
+
+  // BUG 1 regression check: invoke "Inspect Element" directly (the exact action the context-menu
+  // item fires). The embedded WebContents has NO chrome Browser, which used to crash the old
+  // DevToolsWindow::InspectElement path. If this returns and the harness keeps running, the crash is
+  // gone. (We do NOT assert a DevTools window appears in the unattended harness — only that it does
+  // not crash; the "returned without crashing" log + the harness reaching capture is the evidence.)
+  // Done AFTER the screenshots so opening DevTools can't blank the captured surface.
+  if ([g_engine respondsToSelector:@selector(inspectElementForTestInView:x:y:)]) {
+    NSRect ib = g_web_view.bounds;
+    NSLog(@"[render_test] invoking Inspect Element (crash check)…");
+    [g_engine inspectElementForTestInView:g_web_view x:(int)NSMidX(ib) y:(int)NSMidY(ib)];
+    NSLog(@"[render_test] Inspect Element returned — no crash.");
+  }
+
+  // Also exercise the async capturePNG: API (to a SEPARATE path so it can't clobber the clean g_out
+  // already written from the snapshot — opening DevTools above may have occluded the surface).
   [g_engine capturePNG:g_web_view
-                toPath:g_out
+                toPath:@"/tmp/melon-capture-async.png"
                   done:^(BOOL ok) {
-                    NSLog(@"[render_test] capture %@", ok ? @"OK" : @"FAILED");
-                    // The screenshot (our sole deliverable) is now on disk. Exit immediately with a
+                    NSLog(@"[render_test] async capturePNG: %@ (separate file)",
+                          ok ? @"OK" : @"FAILED (surface likely occluded by DevTools)");
+                    // The screenshot (g_out, written from the clean snapshot) is on disk. Exit with a
                     // status reflecting success. We deliberately _exit() rather than unwinding
                     // Chromium's browser-shutdown (tearing down a live WebContents + the browser
                     // process from inside a ui_task nested RunLoop is fragile and not what this
@@ -152,7 +187,9 @@ void CaptureAndQuit(const char* reason) {
                     }
                     fflush(stdout);
                     fflush(stderr);
-                    _exit((ok && onDisk) ? 0 : 2);
+                    // Success is gated on g_out (written from the clean pre-DevTools snapshot), not
+                    // the async capture (which can legitimately fail if DevTools occluded the view).
+                    _exit(onDisk ? 0 : 2);
                   }];
 }
 
@@ -219,6 +256,10 @@ int main(int argc, const char* argv[]) {
                         defer:NO];
       [g_window setTitle:@"Melon Render Test"];
 
+      // Create the WebContents view + on-screen window FIRST so the child processes (renderer/GPU/
+      // network) connect and the compositor pipeline is up before we do anything heavy. (Loading an
+      // extension synchronously during the very first moments of bring-up — before children connect —
+      // starves that connection.)
       g_web_view = [g_engine makeWebContentsViewWithProfileId:@"default"];
       [g_web_view setFrame:frame];
       [g_window setContentView:g_web_view];
@@ -249,11 +290,49 @@ int main(int argc, const char* argv[]) {
                  }
                }];
 
-      [g_engine load:[NSURL URLWithString:g_url] in:g_web_view];
+      // ── EXTENSION VERIFICATION ──────────────────────────────────────────────────────────────
+      // Load a real MV3 unpacked extension whose content script injects a visible green banner on
+      // every page (<all_urls>). We do this AFTER the children are connected but BEFORE navigating,
+      // so the content script is registered when the page loads — then the banner appears in the
+      // rendered page (proven below by the DOM JS check + the screenshot). We defer the load + the
+      // navigation by a short delay (let the network service finish connecting) and navigate only
+      // once the extension load has resolved, so there's no race. MELON_TEST_EXT_PATH overrides it.
+      NSString* extPath = [[NSProcessInfo processInfo] environment][@"MELON_TEST_EXT_PATH"];
+      if (!extPath.length) {
+        extPath = @"/tmp/melon-test-ext";
+      }
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+                     dispatch_get_main_queue(), ^{
+        if ([[NSFileManager defaultManager] fileExistsAtPath:extPath] &&
+            [g_engine respondsToSelector:@selector(loadExtensionFromPath:)]) {
+          NSString* extId = [g_engine loadExtensionFromPath:extPath];
+          NSLog(@"[render_test] loadExtensionFromPath:%@ -> id=%@", extPath, extId);
+          NSArray* list = [g_engine listExtensions];
+          NSLog(@"[render_test] listExtensions (%lu): %@", (unsigned long)list.count, list);
+          if (extId.length) {
+            NSData* icon = [g_engine extensionActionIconPNG:extId size:32];
+            NSLog(@"[render_test] extensionActionIconPNG: %@",
+                  icon.length ? [NSString stringWithFormat:@"%lu bytes", (unsigned long)icon.length]
+                              : @"none (no action default_icon)");
+          }
+        } else {
+          NSLog(@"[render_test] no test extension at %@ (or loadExtensionFromPath: unsupported)",
+                extPath);
+        }
+        // Navigate AFTER the extension is loaded AND after a short settle so the extensions system
+        // has pushed the content-script set to the (already-created) renderer process via IPC.
+        // Without this settle, a navigation that commits before the UserScriptLoader update reaches
+        // the renderer will not run the content script on this page load.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+          NSLog(@"[render_test] navigating to %@ (extension loaded + scripts pushed)", g_url);
+          [g_engine load:[NSURL URLWithString:g_url] in:g_web_view];
+        });
+      });
 
-      // Safety net: capture no later than 25s in even if the load events misbehave, so the
+      // Safety net: capture no later than 30s in even if the load events misbehave, so the
       // harness always terminates with an artifact (or a clear failure).
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * NSEC_PER_SEC)),
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)),
                      dispatch_get_main_queue(), ^{
                        CaptureAndQuit("safety-timeout");
                      });

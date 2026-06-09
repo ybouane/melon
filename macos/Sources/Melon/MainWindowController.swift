@@ -69,6 +69,12 @@ final class MainWindowController: NSWindowController {
                 }
             }
         }
+        // Dev: --melon-loadext <folder> installs an unpacked extension (routes to the engine).
+        if let extPath = Self.argValue("--melon-loadext"), #available(macOS 15.4, *) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
+                WebExtensionsManager.shared.installFromFolder(URL(fileURLWithPath: extPath))
+            }
+        }
         // Dev: --melon-split opens a second tab and splits, to screenshot split view.
         if CommandLine.arguments.contains("--melon-split") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
