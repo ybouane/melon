@@ -27,18 +27,19 @@ final class CommandBarController: NSObject, NSWindowDelegate {
             onPick: { [weak self] run in self?.dismiss(); run() },
             onCancel: { [weak self] in self?.dismiss() }
         )
+        // Full-window panel: a dimming backdrop over the page (Arc) with the command box floating in
+        // the upper third. The backdrop catches clicks-outside to dismiss.
+        let pf = parent.frame
         let hosting = NSHostingView(rootView: root)
-        let width: CGFloat = 640
-        hosting.frame = NSRect(x: 0, y: 0, width: width, height: 360)
+        hosting.frame = NSRect(origin: .zero, size: pf.size)
 
         let panel = KeyPanel(contentRect: hosting.frame,
                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isFloatingPanel = true; panel.level = .modalPanel
-        panel.backgroundColor = .clear; panel.isOpaque = false; panel.hasShadow = true
+        panel.backgroundColor = .clear; panel.isOpaque = false; panel.hasShadow = false
         panel.contentView = hosting; panel.delegate = self
 
-        let pf = parent.frame
-        panel.setFrameOrigin(NSPoint(x: pf.minX + (pf.width - width) / 2, y: pf.minY + pf.height * 0.52))
+        panel.setFrameOrigin(pf.origin)
         parent.addChildWindow(panel, ordered: .above)
         panel.makeKeyAndOrderFront(nil)
         self.panel = panel
@@ -68,6 +69,22 @@ private struct CommandBarView: View {
     @FocusState private var focused: Bool
 
     var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .top) {
+                // Dimming backdrop over the page (Arc) — click outside the box to dismiss.
+                Color.black.opacity(0.30).ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onCancel)
+                commandBox
+                    .frame(width: 680)
+                    .padding(.top, max(80, geo.size.height * 0.16))
+            }
+        }
+        .onAppear { text = initialText; DispatchQueue.main.async { focused = true } }
+        .onExitCommand(perform: onCancel)
+    }
+
+    private var commandBox: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundStyle(Theme.textMuted)
@@ -86,16 +103,14 @@ private struct CommandBarView: View {
                             Row(candidate: r, highlighted: idx == 0) { activate(r) }
                         }
                     }.padding(6)
-                }.frame(maxHeight: 300)
+                }.frame(maxHeight: 320)
             }
         }
         .background(VisualEffect(material: .hudWindow))
-        .background(Theme.sidebarTop.opacity(0.55))
+        .background(Theme.sidebarTop.opacity(0.6))
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.separator, lineWidth: 1))
-        .frame(width: 640)
-        .onAppear { text = initialText; DispatchQueue.main.async { focused = true } }
-        .onExitCommand(perform: onCancel)
+        .shadow(color: .black.opacity(0.35), radius: 24, y: 8)
     }
 
     /// Order: a literal URL first; then matching open-tabs/history; then a web-search action.
@@ -131,6 +146,11 @@ private struct Row: View {
     var run: () -> Void
     @State private var hover = false
 
+    private var isTabSwitch: Bool { candidate.subtitle == "Switch to tab" }
+    private var isCommand: Bool { candidate.subtitle == "Command" }
+    private var titleColor: Color { highlighted ? .white : Theme.text }
+    private var subColor: Color { highlighted ? Color.white.opacity(0.8) : Theme.textFaint }
+
     var body: some View {
         Button(action: run) {
             HStack(spacing: 11) {
@@ -138,20 +158,37 @@ private struct Row: View {
                     AsyncImage(url: url) { $0.resizable().scaledToFit() } placeholder: { icon }
                         .frame(width: 16, height: 16).clipShape(RoundedRectangle(cornerRadius: 3))
                 } else { icon.frame(width: 18) }
-                Text(candidate.title).font(.system(size: 13)).foregroundStyle(Theme.text).lineLimit(1)
-                if !candidate.subtitle.isEmpty {
-                    Text(candidate.subtitle).font(.system(size: 12)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                Text(candidate.title).font(.system(size: 13)).foregroundStyle(titleColor).lineLimit(1)
+                // Inline subtitle only for "— url" style rows (history / go-to), not action hints.
+                if !candidate.subtitle.isEmpty && !isTabSwitch && !isCommand {
+                    Text("— \(candidate.subtitle)").font(.system(size: 12)).foregroundStyle(subColor).lineLimit(1)
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: 8)
+                // Right-aligned action hint, Arc-style.
+                if isTabSwitch {
+                    HStack(spacing: 4) {
+                        Text("Switch to Tab"); Image(systemName: "arrow.right")
+                    }.font(.system(size: 11)).foregroundStyle(subColor)
+                } else if isCommand {
+                    Image(systemName: "return").font(.system(size: 10)).foregroundStyle(subColor)
+                }
             }
             .padding(.horizontal, 10).padding(.vertical, 9)
-            .background((highlighted || hover) ? Theme.elevatedHover : .clear, in: RoundedRectangle(cornerRadius: 8))
+            .background(highlightFill, in: RoundedRectangle(cornerRadius: 8))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hover = $0 }
     }
 
+    // Arc highlights the selected row with the Space accent (a translucent colored pill).
+    private var highlightFill: Color {
+        if highlighted { return Theme.accent(nil).opacity(0.85) }
+        if hover { return Theme.elevatedHover }
+        return .clear
+    }
+
     private var icon: some View {
-        Image(systemName: candidate.icon).font(.system(size: 12)).foregroundStyle(Theme.textMuted)
+        Image(systemName: candidate.icon).font(.system(size: 12))
+            .foregroundStyle(highlighted ? Color.white : Theme.textMuted)
     }
 }
