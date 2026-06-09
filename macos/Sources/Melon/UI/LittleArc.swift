@@ -9,6 +9,7 @@ import SwiftUI
 @MainActor
 final class LittleArcController: NSObject, NSWindowDelegate {
     private var panel: KeyPeekPanel?
+    private var dim: NSPanel?
     private var host: WebTabHosting?
     private var url: URL = URL(string: "about:blank")!
     private var onPromote: ((URL) -> Void)?
@@ -29,6 +30,18 @@ final class LittleArcController: NSObject, NSWindowDelegate {
         host.load(url)
 
         let pf = parent.frame
+
+        // Dimming backdrop behind the peek (Arc) — click it to dismiss.
+        let dim = NSPanel(contentRect: NSRect(origin: .zero, size: pf.size),
+                          styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        dim.isFloatingPanel = true; dim.level = .modalPanel
+        dim.backgroundColor = NSColor.black.withAlphaComponent(0.30); dim.isOpaque = false; dim.hasShadow = false
+        let dimClick = NSClickGestureRecognizer(target: self, action: #selector(closeTapped))
+        dim.contentView?.addGestureRecognizer(dimClick)
+        dim.setFrameOrigin(pf.origin)
+        parent.addChildWindow(dim, ordered: .above)
+        self.dim = dim
+
         let w = (pf.width * 0.72).rounded(), h = (pf.height * 0.78).rounded()
         let container = PeekContainer(toolbar: makeToolbar(), content: host.view)
         container.frame = NSRect(x: 0, y: 0, width: w, height: h)
@@ -64,9 +77,8 @@ final class LittleArcController: NSObject, NSWindowDelegate {
     @objc private func closeTapped() { dismiss() }
 
     func dismiss() {
-        guard let panel else { return }
-        panel.parent?.removeChildWindow(panel); panel.orderOut(nil)
-        self.panel = nil
+        if let panel { panel.parent?.removeChildWindow(panel); panel.orderOut(nil); self.panel = nil }
+        if let dim { dim.parent?.removeChildWindow(dim); dim.orderOut(nil); self.dim = nil }
         host = nil   // release the peek's WebContents
     }
     func windowDidResignKey(_ notification: Notification) { dismiss() }
