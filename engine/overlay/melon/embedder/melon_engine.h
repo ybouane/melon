@@ -97,6 +97,13 @@ NS_ASSUME_NONNULL_BEGIN
 // for the caller. MUST be called on the macOS main thread (the browser UI thread).
 - (nullable NSData*)snapshotPNGForView:(NSView*)view;
 
+// VERIFICATION ONLY: resolve `profileId` to its Chromium Profile and report the profile's on-disk
+// path and off-the-record flag as a dictionary (@{ @"path": NSString, @"isOffTheRecord": NSNumber },
+// or nil if no Profile resolves). Lets the render harness PROVE per-Space isolation: two distinct
+// profileIds must resolve to two DIFFERENT profile paths, "default" must keep working, and an
+// "incognito"-style id must report isOffTheRecord == YES. Not part of MelonEngineProtocol.
+- (nullable NSDictionary<NSString*, id>*)profileInfoForIdForTest:(NSString*)profileId;
+
 // Create a Chromium WebContents bound to `profileId` (PLAN.md §1.2) and return its host
 // NSView. The returned view is owned by the engine; the shell adds it to its view hierarchy.
 // NOTE: the selector is `makeWebContentsViewWithProfileId:` to match Swift's @objc mapping of

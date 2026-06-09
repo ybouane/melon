@@ -987,6 +987,31 @@ void MelonPersistUnpackedPath(NSString* path) {
                                                   error:nil];
   [data writeToFile:MelonUnpackedListPath() atomically:YES];
 }
+
+// Sanitize a Melon profileId into a single, safe profile-directory base name (used by
+// -[MelonEngine profileForId:]). Chromium's ProfileManager::IsAllowedProfilePath REQUIRES a profile
+// path to be a DIRECT child of the user-data dir (path.DirName() == user_data_dir()), so the
+// directory must be a flat base name — it CANNOT live under a nested "Melon Profiles/" subdir or
+// ProfileManager::GetProfile() rejects it. We map any id to "melon-<safe>" so Melon's profile dirs
+// never collide with Chromium's own "Default" / "Profile N" / "System Profile" / "Guest Profile"
+// dirs. Allowed chars: [A-Za-z0-9_-]; everything else (incl. path separators, spaces, dots) becomes
+// '_'. Empty -> a stable fallback.
+std::string MelonSanitizeProfileDirName(const std::string& profile_id) {
+  std::string safe;
+  safe.reserve(profile_id.size());
+  for (char c : profile_id) {
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' ||
+        c == '_') {
+      safe.push_back(c);
+    } else {
+      safe.push_back('_');
+    }
+  }
+  if (safe.empty()) {
+    safe = "unnamed";
+  }
+  return std::string("melon-") + safe;
+}
 }  // namespace
 
 // Observes one WebContents and pushes chrome-state snapshots up to the Swift shell's block. Also
@@ -1188,6 +1213,12 @@ struct MelonTab {
   // Extension-registry change observers (one block per registered listener).
   NSMutableArray<void (^)(void)>* _extObservers;
   BOOL _browserStarted;
+  // Per-Melon-profileId -> resolved Chromium Profile* (PLAN.md §1.2: Space -> web identity).
+  // Created once per id by -profileForId: so each Space resolves to the SAME isolated Profile on
+  // every WebContents-creation call. Profile* lifetimes are owned by the ProfileManager (regular)
+  // or by their original profile (OTR), so we hold raw observing pointers and re-validate via
+  // ProfileManager::IsValidProfile before reuse.
+  std::map<std::string, Profile*> _profilesById;
 }
 
 - (instancetype)init {
@@ -1762,16 +1793,101 @@ struct MelonTab {
 
 // Resolve a Chromium Profile for a Melon profileId (PLAN.md §1.2: Space -> profile). Each Melon
 // profile maps to a Chromium profile directory under the user-data dir, which is exactly how
-// per-profile cookies/extensions isolation works.
+// per-profile cookies/extensions isolation works. The id->dir mapping lives in
+// melon::MelonSanitizeProfileDirName (melon's anonymous namespace, above).
 - (Profile*)profileForId:(NSString*)profileId {
-  ProfileManager* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  // Guard: the browser process must be up and NOT tearing down, or there is no ProfileManager and
+  // a synchronous profile load would be unsafe.
+  if (!g_browser_process || g_browser_process->IsShuttingDown()) {
+    NSLog(@"[MelonEngine] profileForId:'%@' — browser process not ready / shutting down; nil",
+          profileId);
+    return nullptr;
+  }
+  ProfileManager* manager = g_browser_process->profile_manager();
   if (!manager) {
     return nullptr;
   }
-  // MELON_TODO(profiles): map profileId -> a named profile dir via
-  // manager->GetProfileByPath(user_data_dir.Append(profileId)) / CreateProfileAsync. For the
-  // first bring-up we use the last-used (default) profile so a single WebContents renders.
-  return ProfileManager::GetLastUsedProfile();
+
+  std::string idStr = profileId ? base::SysNSStringToUTF8(profileId) : std::string();
+
+  // "default" (or unscoped/empty) keeps the EXISTING behavior: the last-used (Default) profile.
+  // This is the profile the rest of the engine (loadExtensionFromPath:, listExtensions, …) already
+  // resolves to, so unscoped Spaces and the persisted-extensions replay stay on one identity.
+  if (idStr.empty() || idStr == "default") {
+    Profile* profile = ProfileManager::GetLastUsedProfile();
+    NSLog(@"[MelonEngine] profileForId:'%@' -> DEFAULT profile path='%s' otr=%d", profileId,
+          profile ? profile->GetPath().AsUTF8Unsafe().c_str() : "(null)",
+          profile ? profile->IsOffTheRecord() : 0);
+    return profile;
+  }
+
+  // Incognito / private convention: "incognito" (the default OTR over the Default profile) or
+  // "incognito:<baseProfileId>" (an OTR layered over a specific Space's regular profile). The
+  // Swift shell can open private windows/tabs by passing one of these ids. OTR profiles are NOT
+  // owned by the ProfileManager (they live on their original profile), so we resolve them fresh
+  // each time via the (cheap, idempotent) GetPrimaryOTRProfile rather than caching the pointer.
+  const std::string kIncognitoPrefix = "incognito:";
+  if (idStr == "incognito" ||
+      idStr.compare(0, kIncognitoPrefix.size(), kIncognitoPrefix) == 0) {
+    NSString* baseId = @"default";
+    if (idStr.size() > kIncognitoPrefix.size() &&
+        idStr.compare(0, kIncognitoPrefix.size(), kIncognitoPrefix) == 0) {
+      baseId = base::SysUTF8ToNSString(idStr.substr(kIncognitoPrefix.size()));
+    }
+    Profile* base_profile = [self profileForId:baseId];
+    if (!base_profile) {
+      return nullptr;
+    }
+    // OTR off the base profile's ORIGINAL (a base resolved to an OTR would assert); be defensive.
+    Profile* original = base_profile->GetOriginalProfile();
+    Profile* otr = (original ? original : base_profile)
+                       ->GetPrimaryOTRProfile(/*create_if_needed=*/true);
+    NSLog(@"[MelonEngine] profileForId:'%@' -> INCOGNITO (OTR) path='%s' otr=%d base='%@'",
+          profileId, otr ? otr->GetPath().AsUTF8Unsafe().c_str() : "(null)",
+          otr ? otr->IsOffTheRecord() : 0, baseId);
+    return otr;
+  }
+
+  // Per-Space persistent profile. Return the cached Profile* if it is still valid.
+  auto it = _profilesById.find(idStr);
+  if (it != _profilesById.end() && manager->IsValidProfile(it->second)) {
+    NSLog(@"[MelonEngine] profileForId:'%@' -> CACHED profile path='%s' otr=%d", profileId,
+          it->second->GetPath().AsUTF8Unsafe().c_str(), it->second->IsOffTheRecord());
+    return it->second;
+  }
+
+  // Map the id to a flat profile directory under the user-data dir and create-or-load it. We use
+  // the synchronous ProfileManager::GetProfile(profile_dir): in Chromium 148 this is the supported
+  // synchronous create-or-load (its own comment scopes it to "the initial profile or in tests,
+  // where blocking is acceptable"). It runs CreateProfileHelper + DoFinalInit (which sets up the
+  // per-Profile KeyedServices, incl. the extensions stack) inline, so when it returns the Profile
+  // is FULLY initialized — exactly what we need at WebContents-creation time. The alternative,
+  // CreateProfileAsync, would require pumping a nested RunLoop here for the same end result; since
+  // we are already on the UI thread at WebContents-creation time and a one-time brief block per
+  // new Space is acceptable, the synchronous call is simpler and avoids reentrancy surprises.
+  base::FilePath profile_dir =
+      manager->user_data_dir().AppendASCII(melon::MelonSanitizeProfileDirName(idStr));
+  Profile* profile = manager->GetProfile(profile_dir);
+  if (!profile) {
+    NSLog(@"[MelonEngine] profileForId:'%@' -> GetProfile FAILED for dir='%s'", profileId,
+          profile_dir.AsUTF8Unsafe().c_str());
+    return nullptr;
+  }
+  _profilesById[idStr] = profile;
+  NSLog(@"[MelonEngine] profileForId:'%@' -> SPACE profile path='%s' otr=%d (created/loaded)",
+        profileId, profile->GetPath().AsUTF8Unsafe().c_str(), profile->IsOffTheRecord());
+  return profile;
+}
+
+- (NSDictionary<NSString*, id>*)profileInfoForIdForTest:(NSString*)profileId {
+  Profile* profile = [self profileForId:profileId];
+  if (!profile) {
+    return nil;
+  }
+  return @{
+    @"path" : base::SysUTF8ToNSString(profile->GetPath().AsUTF8Unsafe()),
+    @"isOffTheRecord" : @(profile->IsOffTheRecord()),
+  };
 }
 
 #pragma mark - WebContents creation + native view

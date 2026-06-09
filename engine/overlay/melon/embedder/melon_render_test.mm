@@ -27,6 +27,7 @@
 @protocol MelonEngineHarness <NSObject>
 - (int)runBrowserProcessWithReadyBlock:(void (^)(void))ready;
 - (NSView*)makeWebContentsViewWithProfileId:(NSString*)profileId;
+- (NSDictionary<NSString*, id>*)profileInfoForIdForTest:(NSString*)profileId;
 - (void)load:(NSURL*)url in:(NSView*)view;
 - (void)observe:(NSView*)view onChange:(void (^)(NSDictionary<NSString*, id>*))onChange;
 - (void)capturePNG:(NSView*)view toPath:(NSString*)path done:(void (^)(BOOL))done;
@@ -331,6 +332,50 @@ int main(int argc, const char* argv[]) {
       [g_window setContentView:g_web_view];
       [g_window makeKeyAndOrderFront:nil];
       [NSApp activateIgnoringOtherApps:YES];
+
+      // ── PER-SPACE PROFILE ISOLATION PROOF (PLAN.md §1.2) ────────────────────────────────────
+      // Create WebContents in TWO different profileIds ("spaceA" vs "spaceB") and confirm they
+      // resolve to DIFFERENT Chromium Profiles with DIFFERENT on-disk paths, that "default" still
+      // resolves, and that an "incognito" id is off-the-record. We assert via the verification-only
+      // -profileInfoForIdForTest: (path + OTR flag) AND actually build WebContents views for each
+      // id so the full WebContents-creation path runs against the per-Space profiles (not just the
+      // resolver). The PROFILE_ISOLATION_* lines are machine-checkable by the build script.
+      if ([g_engine respondsToSelector:@selector(profileInfoForIdForTest:)]) {
+        NSDictionary* defInfo = [g_engine profileInfoForIdForTest:@"default"];
+        NSDictionary* aInfo = [g_engine profileInfoForIdForTest:@"spaceA"];
+        NSDictionary* bInfo = [g_engine profileInfoForIdForTest:@"spaceB"];
+        NSDictionary* incInfo = [g_engine profileInfoForIdForTest:@"incognito"];
+        NSString* defPath = defInfo[@"path"];
+        NSString* aPath = aInfo[@"path"];
+        NSString* bPath = bInfo[@"path"];
+        NSString* incPath = incInfo[@"path"];
+        NSLog(@"[render_test] PROFILE_ISOLATION default=%@ spaceA=%@ spaceB=%@ incognito=%@(otr=%@)",
+              defPath, aPath, bPath, incPath, incInfo[@"isOffTheRecord"]);
+
+        // Exercise the real WebContents-creation path for each Space profile (off-screen views).
+        NSView* viewA = [g_engine makeWebContentsViewWithProfileId:@"spaceA"];
+        NSView* viewB = [g_engine makeWebContentsViewWithProfileId:@"spaceB"];
+        NSLog(@"[render_test] PROFILE_ISOLATION created WebContents views: spaceA=%@ spaceB=%@",
+              viewA ? @"ok" : @"nil", viewB ? @"ok" : @"nil");
+
+        BOOL defOk = defPath.length > 0;
+        BOOL distinctAB = aPath.length > 0 && bPath.length > 0 && ![aPath isEqualToString:bPath];
+        BOOL aDistinctFromDefault = aPath.length > 0 && ![aPath isEqualToString:defPath];
+        BOOL incOtr = [incInfo[@"isOffTheRecord"] boolValue];
+        // Re-resolving spaceA must return the SAME path (cache stability / one profile per id).
+        NSDictionary* aInfo2 = [g_engine profileInfoForIdForTest:@"spaceA"];
+        BOOL aStable = [aInfo2[@"path"] isEqualToString:aPath];
+        if (defOk && distinctAB && aDistinctFromDefault && incOtr && aStable) {
+          NSLog(@"[render_test] PROFILE_ISOLATION_OK: default resolves, spaceA!=spaceB!=default, "
+                @"incognito is OTR, spaceA stable across calls.");
+        } else {
+          NSLog(@"[render_test] PROFILE_ISOLATION_FAIL: defOk=%d distinctAB=%d aVsDefault=%d "
+                @"incOtr=%d aStable=%d",
+                defOk, distinctAB, aDistinctFromDefault, incOtr, aStable);
+        }
+      } else {
+        NSLog(@"[render_test] PROFILE_ISOLATION_SKIP: profileInfoForIdForTest: unsupported");
+      }
 
       // Observe chrome-state; capture when loading finishes (isLoading flips to false after a
       // committed navigation).

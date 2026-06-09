@@ -230,5 +230,18 @@ if [ "$RENDER_TEST" = "1" ]; then
   else
     echo "==> ACTION-CLICK TEST: ⚠️  onClicked was not dispatched — see performExtensionAction logs."
   fi
+
+  # ── PER-SPACE PROFILE ISOLATION (PLAN.md §1.2): two Spaces -> two distinct Chromium profiles ──
+  # The harness resolves "default", "spaceA", "spaceB" and "incognito" via -profileInfoForIdForTest:
+  # and logs PROFILE_ISOLATION (the four paths + OTR flag) + PROFILE_ISOLATION_OK when spaceA/spaceB
+  # are DISTINCT from each other and from default, default resolves, incognito is OTR, and re-resolving
+  # spaceA is stable. The two distinct profile paths are the evidence of cookie/storage isolation.
+  if grep -q 'PROFILE_ISOLATION_OK' "$RT_LOG"; then
+    echo "==> PROFILE ISOLATION TEST: ✅ per-Space profiles isolate (spaceA≠spaceB≠default, incognito OTR):"
+    grep 'PROFILE_ISOLATION ' "$RT_LOG" | head -1 | sed 's/^/      /'
+  else
+    echo "==> PROFILE ISOLATION TEST: ⚠️  isolation not proven — see PROFILE_ISOLATION logs:"
+    grep 'PROFILE_ISOLATION' "$RT_LOG" | head -4 | sed 's/^/      /' || true
+  fi
   rm -f "$RT_LOG"
 fi
