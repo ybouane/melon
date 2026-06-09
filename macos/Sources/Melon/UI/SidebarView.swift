@@ -189,6 +189,8 @@ private struct TabRow: View {
             RoundedRectangle(cornerRadius: 8)
                 .fill(active ? Theme.activePill : (hover ? Theme.elevatedHover : .clear))
         )
+        .animation(.easeOut(duration: 0.18), value: active)   // Arc's smooth tab transitions
+        .animation(.easeOut(duration: 0.12), value: hover)
         // Insertion indicator at the top edge while a tab is dragged over this row.
         .overlay(alignment: .top) {
             if dropTargeted {

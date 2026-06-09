@@ -170,7 +170,7 @@ final class MainWindowController: NSWindowController {
     /// Called after the window is shown (frame restored), so the sidebar width isn't clobbered by
     /// the autosaved frame restore.
     func applyInitialLayout() {
-        splitVC.splitView.setPosition(248, ofDividerAt: 0)
+        splitVC.splitView.setPosition(240, ofDividerAt: 0)   // Arc's default sidebar width
         // Connect the Web Extension controller to this window's tabs (announces existing tabs).
         if #available(macOS 15.4, *) { WebExtensionsManager.shared.attach(browser: browser) }
     }

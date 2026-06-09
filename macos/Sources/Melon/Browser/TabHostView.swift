@@ -113,9 +113,11 @@ final class PaneView: NSView {
     }
 
     private func updateBorder() {
+        // Arc's content card is borderless — it floats on a soft drop shadow alone. Only the split
+        // focus ring draws a (accent) border, to disambiguate which pane is active.
         let accent = Theme.nsAccent(nil)
-        card.layer?.borderColor = (ringShown ? accent.withAlphaComponent(0.7) : NSColor(white: 1, alpha: 0.07)).cgColor
-        card.layer?.borderWidth = ringShown ? 1.5 : 1
+        card.layer?.borderColor = (ringShown ? accent.withAlphaComponent(0.7) : NSColor.clear).cgColor
+        card.layer?.borderWidth = ringShown ? 2 : 0
     }
 
     override func layout() {
