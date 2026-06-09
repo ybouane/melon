@@ -16,7 +16,9 @@ cd "$(dirname "$0")/.."
 ROOT="$PWD"
 
 CONFIG="release"; [ "${1:-}" = "--debug" ] && CONFIG="debug"
-APP="$ROOT/dist/Melon.app"
+# Output bundle (override with MELON_APP_PATH so WebKit-fallback dev builds don't clobber the
+# real engine app at dist/Melon.app).
+APP="${MELON_APP_PATH:-$ROOT/dist/Melon.app}"
 ENGINE_FW="$ROOT/engine/build/out/Melon.framework"
 # Base bundle id — MUST match the engine's helper bundle ids (com.melon.browser.helper*) and the
 # value MelonMainDelegate pins via SetBaseBundleIDOverride(NSBundle.mainBundle.bundleIdentifier),
