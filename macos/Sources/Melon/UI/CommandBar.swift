@@ -69,6 +69,7 @@ private struct CommandBarView: View {
     var onCancel: () -> Void
 
     @State private var text = ""
+    @State private var sel = 0
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -78,13 +79,22 @@ private struct CommandBarView: View {
                 Color.black.opacity(0.30).ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture(perform: onCancel)
-                commandBox
+                arrowKeys(commandBox)
                     .frame(width: 680)
                     .padding(.top, max(80, geo.size.height * 0.16))
             }
         }
         .onAppear { text = initialText; DispatchQueue.main.async { focused = true } }
+        .onChange(of: text) { _ in sel = 0 }
         .onExitCommand(perform: onCancel)
+    }
+
+    /// ↑/↓ to move the selection, ⏎ to activate it (macOS 14+); otherwise ⏎ runs the first row.
+    @ViewBuilder private func arrowKeys<V: View>(_ v: V) -> some View {
+        if #available(macOS 14, *) {
+            v.onKeyPress(.downArrow) { sel = min(sel + 1, max(0, allRows.count - 1)); return .handled }
+             .onKeyPress(.upArrow) { sel = max(sel - 1, 0); return .handled }
+        } else { v }
     }
 
     private var commandBox: some View {
@@ -93,7 +103,7 @@ private struct CommandBarView: View {
                 Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundStyle(Theme.textMuted)
                 TextField(mode == .newTab ? "Search or enter address…" : "Edit address…", text: $text)
                     .textFieldStyle(.plain).font(.system(size: 16)).foregroundStyle(Theme.text)
-                    .focused($focused).onSubmit(runFirst)
+                    .focused($focused).onSubmit(runSelected)
             }
             .padding(.horizontal, 16).padding(.vertical, 14)
 
@@ -103,7 +113,7 @@ private struct CommandBarView: View {
                 ScrollView {
                     VStack(spacing: 0) {
                         ForEach(Array(rows.enumerated()), id: \.element.id) { idx, r in
-                            Row(candidate: r, highlighted: idx == 0) { activate(r) }
+                            Row(candidate: r, highlighted: idx == min(sel, rows.count - 1)) { activate(r) }
                         }
                     }.padding(6)
                 }.frame(maxHeight: 320)
@@ -136,7 +146,11 @@ private struct CommandBarView: View {
         return rows
     }
 
-    private func runFirst() { allRows.first.map(activate) }
+    private func runSelected() {
+        let rows = allRows
+        guard !rows.isEmpty else { return }
+        activate(rows[min(max(sel, 0), rows.count - 1)])
+    }
     private func activate(_ r: CommandCandidate) { onPick(r.run) }
 
     private func looksLikeURL(_ q: String) -> Bool {
