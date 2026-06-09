@@ -70,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // File
         let file = sub(main, "File")
         add(file, "New Tab", #selector(MainWindowController.newTabCommand(_:)), "t", target: wc)
+        add(file, "New Private Tab", #selector(MainWindowController.newPrivateTabCommand(_:)), "p", [.command, .shift], target: wc)
         add(file, "New Window", #selector(MainWindowController.newWindowCommand(_:)), "n", target: wc)
         add(file, "New Space", #selector(MainWindowController.newSpaceCommand(_:)), "n", [.command, .shift], target: wc)
         file.addItem(.separator())

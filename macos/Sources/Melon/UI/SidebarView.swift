@@ -244,7 +244,12 @@ private struct TabRow: View {
     var body: some View {
         // A plain tappable row (not a Button) so right-click reliably surfaces the context menu.
         HStack(spacing: 9) {
-            Favicon(tab: tab, size: 16)
+            if tab.incognito {
+                Image(systemName: "eyeglasses").font(.system(size: 12))
+                    .foregroundStyle(Theme.textMuted).frame(width: 16).help("Private tab")
+            } else {
+                Favicon(tab: tab, size: 16)
+            }
             Text(tab.title.isEmpty ? "New Tab" : tab.title)
                 .font(.system(size: 13))
                 .foregroundStyle(active ? Theme.text : Theme.textMuted)

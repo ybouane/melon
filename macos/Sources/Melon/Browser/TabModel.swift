@@ -25,6 +25,8 @@ struct TabInfo: Identifiable, Equatable {
     var pinned: Bool = false
     /// The Space this tab belongs to (tabs are scoped per Space, §1.1). nil = the default Space.
     var spaceId: String?
+    /// Private/incognito tab — uses an off-the-record profile (no history/cookies persisted).
+    var incognito: Bool = false
 }
 
 /// One rendered tab. Behind this protocol sit two backends, chosen at runtime by `TabFactory`:
@@ -64,11 +66,11 @@ protocol WebTabHosting: AnyObject {
 /// Builds the right tab backend for the current build (engine when available, else WKWebView).
 @MainActor
 enum TabFactory {
-    static func make(id: UUID = UUID(), spaceId: String?, kind: TabKind = .web) -> WebTabHosting {
+    static func make(id: UUID = UUID(), spaceId: String?, kind: TabKind = .web, incognito: Bool = false) -> WebTabHosting {
         if EngineBridge.shared.isAvailable {
-            return EngineWebTab(id: id, spaceId: spaceId, kind: kind)
+            return EngineWebTab(id: id, spaceId: spaceId, kind: kind, incognito: incognito)
         }
-        return WKWebTab(id: id, spaceId: spaceId, kind: kind)
+        return WKWebTab(id: id, spaceId: spaceId, kind: kind, incognito: incognito)
     }
 }
 
@@ -136,9 +138,9 @@ final class BrowserModel: ObservableObject {
     // MARK: - Tab lifecycle
 
     @discardableResult
-    func newTab(url: URL? = nil, kind: TabKind = .web, activate: Bool = true) -> UUID {
+    func newTab(url: URL? = nil, kind: TabKind = .web, activate: Bool = true, incognito: Bool = false) -> UUID {
         let id = UUID()
-        let host = TabFactory.make(id: id, spaceId: currentSpaceId, kind: kind)
+        let host = TabFactory.make(id: id, spaceId: currentSpaceId, kind: kind, incognito: incognito)
         host.onChange = { [weak self] info in self?.apply(info) }
         host.onHover = { [weak self] href in self?.hoveredLink = href }
         hosts[id] = host
@@ -335,7 +337,8 @@ final class BrowserModel: ObservableObject {
 
     func persistSession() {
         let saved = tabs.compactMap { t -> SavedTab? in
-            guard let u = URL(string: t.url), u.scheme == "http" || u.scheme == "https" else { return nil }
+            guard !t.incognito,   // private tabs are never persisted
+                  let u = URL(string: t.url), u.scheme == "http" || u.scheme == "https" else { return nil }
             return SavedTab(url: t.url, pinned: t.pinned)
         }
         session?.save(saved)

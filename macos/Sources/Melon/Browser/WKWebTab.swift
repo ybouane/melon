@@ -17,16 +17,16 @@ final class WKWebTab: NSObject, WebTabHosting, WKNavigationDelegate, WKUIDelegat
     var view: NSView { webView }
     var underlyingWebView: WKWebView? { webView }
 
-    init(id: UUID, spaceId: String?, kind: TabKind) {
-        self.info = TabInfo(id: id, kind: kind, spaceId: spaceId)
+    init(id: UUID, spaceId: String?, kind: TabKind, incognito: Bool = false) {
+        self.info = TabInfo(id: id, kind: kind, spaceId: spaceId, incognito: incognito)
 
         let config = WKWebViewConfiguration()
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
         config.preferences.javaScriptCanOpenWindowsAutomatically = true
         config.preferences.isElementFullscreenEnabled = true   // HTML5 fullscreen (YouTube etc.)
         config.defaultWebpagePreferences.allowsContentJavaScript = true
-        // A per-Space data store would map to the Space's profile (§1.2); default store for now.
-        config.websiteDataStore = .default()
+        // Incognito → an ephemeral (non-persistent) data store; else the default store (§1.2).
+        config.websiteDataStore = incognito ? .nonPersistent() : .default()
 
         // Hover-link preview bridge (Arc): report the href under the cursor.
         let hoverJS = """

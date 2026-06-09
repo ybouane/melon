@@ -17,11 +17,15 @@ final class EngineWebTab: NSObject, WebTabHosting {
     var view: NSView { contentsView }
     var underlyingWebView: WKWebView? { nil }
 
-    init(id: UUID, spaceId: String?, kind: TabKind) {
-        self.info = TabInfo(id: id, kind: kind, spaceId: spaceId)
+    init(id: UUID, spaceId: String?, kind: TabKind, incognito: Bool = false) {
+        self.info = TabInfo(id: id, kind: kind, spaceId: spaceId, incognito: incognito)
         // Guaranteed non-nil by the factory's `isAvailable` check.
         self.engine = EngineBridge.shared.engine!
-        self.contentsView = engine.makeWebContentsView(profileId: spaceId ?? "default")
+        // Incognito → an off-the-record profile layered over this Space's regular profile (the engine
+        // resolves "incognito:<id>" to base.GetPrimaryOTRProfile); else the Space's persistent profile.
+        let base = spaceId ?? "default"
+        let profileId = incognito ? "incognito:\(base)" : base
+        self.contentsView = engine.makeWebContentsView(profileId: profileId)
         super.init()
         engine.observe(contentsView) { [weak self] state in
             Task { @MainActor in self?.applyEngineState(state) }

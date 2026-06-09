@@ -234,6 +234,7 @@ final class MainWindowController: NSWindowController {
         switch (shift, key) {
         case (false, "t"): showCommandBar(.newTab)
         case (true,  "t"): browser.reopenClosedTab()
+        case (true,  "p"): newPrivateTabCommand(nil)
         case (false, "n"): newWindowCommand(nil)
         case (true,  "n"): promptNewSpace()
         case (false, "l"): showCommandBar(.editURL)
@@ -305,6 +306,13 @@ final class MainWindowController: NSWindowController {
 
     @objc func newTabCommand(_ sender: Any?)      { showCommandBar(.newTab) }
     @objc func focusAddressCommand(_ sender: Any?) { showCommandBar(.editURL) }
+
+    /// File ▸ New Private Tab (⇧⌘P) — an incognito (off-the-record) tab in the current Space, then
+    /// focus the address bar to type a URL into it. Private tabs aren't saved to the session.
+    @objc func newPrivateTabCommand(_ sender: Any?) {
+        browser.newTab(incognito: true)
+        showCommandBar(.editURL)
+    }
 
     /// File ▸ Open File… — pick a local file and open it in a new tab (file:// — works on both the
     /// Chromium engine and the WKWebView fallback).
