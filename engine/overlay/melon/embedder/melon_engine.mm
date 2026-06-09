@@ -49,6 +49,7 @@
 #include "base/no_destructor.h"
 #include "base/process/memory.h"
 #include "base/run_loop.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
@@ -658,17 +659,39 @@ void InstallProcessKeepAlive() {
 // This helper opens DevTools the safe way and, above all, NEVER crashes the embedded WebContents:
 //   • It calls chrome's CANONICAL DevToolsWindow::InspectElement(frame, x, y) — the exact method
 //     chrome's own right-click context menu uses (render_view_context_menu.cc ExecInspectElement).
-//     That single entry point does the agent inspect-hint + window-open in the correct, tested order
-//     so the front-end attaches its session to the tab target, the Elements DOM tree populates, and
-//     the clicked element is selected. (An earlier version SPLIT this into a manual
-//     agent->InspectElement + OpenDevToolsWindow, which delivered the inspect hint to a renderer
-//     agent with no client session yet — the cause of the EMPTY Elements DOM. See the inline note in
-//     OpenInspectorForFrame.)
+//     That single entry point does the agent inspect-hint + window-open in the correct, tested order.
 //   • For our no-Browser WebContents, DevToolsWindow::Create forces can_dock_=false, so the front-end
 //     takes the UNDOCKED path that creates its OWN dedicated TYPE_DEVTOOLS Browser — it never
 //     dereferences the inspected page's non-existent Browser. The whole call is guarded.
 //   • If anything makes opening unsafe (no browser process, shutting down, no profile), it logs and
 //     returns — a guarded no-op — rather than crashing.
+//
+// ── WHY THE ELEMENTS DOM TREE WAS EMPTY (the real root cause) ──────────────────────────────────
+// Opening via DevToolsWindow::InspectElement is correct and crash-safe, but by itself it did NOT
+// populate the Elements DOM. DevToolsWindow::GetDevToolsURL hard-codes "&targetType=tab" for the
+// default front-end, so the front-end (inspector_main/InspectorMain.ts) runs as a TAB target: it
+// attaches to the WebContents TAB agent host (DevToolsAgentHost::GetOrCreateForTab), enables
+// Target auto-attach, and the tab target surfaces the underlying page as a CHILD target. The
+// front-end's TargetManager.primaryPageTarget() — the target the Elements panel renders — only
+// resolves to that child if the child is classified Type.FRAME, and ChildTargetManager derives the
+// type from the child's protocol TargetInfo.type, which is just host->GetType().
+//
+// For a BARE Melon page (no Browser/TabStripModel, not WebUI/IWA/extension/views::WebView),
+// ChromeDevToolsManagerDelegate::GetTargetType() fell through to kTypeOther. With type "other" the
+// front-end's ChildTargetManager.attachedToTarget() leaves the child as Type.BROWSER (NOT FRAME),
+// so primaryPageTarget() returns null, waitForPrimaryPageTarget() never resolves, the DOM domain is
+// never enabled / DOM.getDocument never requested, and the Elements tree stays BLANK — even though
+// the tab agent host reports IsAttached()==true (a true-but-INSUFFICIENT signal, exactly the false
+// positive seen before).
+//
+// THE FIX lives in ChromeDevToolsManagerDelegate::GetTargetType(): a genuine top-level primary
+// page (no outer/guest embedder) now reports kTypePage. The child then arrives as TargetInfo.type
+// "page" -> ChildTargetManager maps it to Type.FRAME -> primaryPageTarget() resolves -> the DOM
+// domain is enabled and DOM.getDocument feeds the Elements tree, exactly as in a normal tab. The
+// inspect-at-(x,y) hint (agent->InspectElement inside DevToolsWindow::InspectElement) still selects
+// the clicked node. The front-end's committed target type is unchanged (still "tab"); what changed
+// is that the tab target's child page is now classified as a page, so the page session is what the
+// Elements panel binds to. See the delegate change (mirrored as a melon patch for persistence).
 void OpenInspectorForFrame(content::RenderFrameHost* frame, int x, int y) {
   if (!frame) {
     return;
@@ -707,44 +730,35 @@ void OpenInspectorForFrame(content::RenderFrameHost* frame, int x, int y) {
   NSLog(@"[MelonEngine] Inspect Element: opening DevTools (undocked, no chrome Browser required) "
         @"at (%d,%d)…", x, y);
 
-  // ── ROOT CAUSE OF THE EMPTY ELEMENTS DOM (and the fix) ──────────────────────────────────────
-  // The previous code SPLIT the inspect into two manual steps:
-  //     agent = DevToolsAgentHost::GetOrCreateForTab(wc); agent->InspectElement(frame, x, y);
-  //     DevToolsWindow::OpenDevToolsWindow(wc, ShowElementsPanel, kContextMenuInspect);
-  // That diverges from chrome's canonical path in a way that breaks DOM population:
-  //   • Calling agent->InspectElement(...) FIRST force-creates/attaches the renderer agent channel
-  //     (DevToolsRendererChannel::InspectElement -> UpdateRendererChannel(force=true)) BEFORE any
-  //     front-end session exists, so the one-shot inspect hint is delivered to a renderer agent that
-  //     has no client session to receive the resulting node — it is dropped, and the subsequent
-  //     front-end (which attaches to the *tab* target) comes up with no DOM document requested.
-  //   • Chrome NEVER does this split. Its context menu (render_view_context_menu.cc ExecInspectElement,
-  //     line ~4300) calls DevToolsWindow::InspectElement(frame, x, y) — the SINGLE canonical entry
-  //     point. That method does the agent hint + OpenDevToolsWindow in the correct, tested order AND
-  //     records should_measure_time = !FindDevToolsWindow(agent) so an already-open window is reused
-  //     rather than re-driven. Using it makes the front-end attach its session to the SAME tab target,
-  //     auto-attach to the page/frame, enable the DOM domain, and request DOM.getDocument — i.e. the
-  //     Elements tree populates and the clicked element is selected, exactly as in chrome.
-  // So: call chrome's own DevToolsWindow::InspectElement. For our no-Browser inspected WebContents,
-  // DevToolsWindow::Create still forces can_dock_=false (chrome::FindBrowserWithTab(wc) is null), so
-  // Show() takes the UNDOCKED branch (its own dedicated TYPE_DEVTOOLS Browser) and never dereferences
-  // the inspected page's absent Browser — the crash-safe property of the old code is preserved.
+  // Open DevTools via chrome's CANONICAL entry point. For our no-Browser inspected WebContents,
+  // DevToolsWindow::Create forces can_dock_=false (chrome::FindBrowserWithTab(wc) is null), so Show()
+  // takes the UNDOCKED branch (its own dedicated TYPE_DEVTOOLS Browser) and never dereferences the
+  // inspected page's absent Browser — crash-safe. The Elements DOM now populates because
+  // ChromeDevToolsManagerDelegate::GetTargetType() reports our top-level page as kTypePage (see the
+  // block comment above), so the tab target's child page is classified Type.FRAME in the front-end
+  // and becomes the resolvable primaryPageTarget the Elements panel binds to.
   DevToolsWindow::InspectElement(frame, x, y);
 
-  // VERIFICATION marker (DEVTOOLS_DOM): confirm the front-end actually attached a session to the tab
-  // target (IsAttached() flips true once the DevTools front-end connects + its DOM/Elements session
-  // is live), and that a DevToolsWindow now exists for this inspected WebContents. The render harness
-  // greps for this; the main agent can also look for it in the real Mode-B app's log to confirm the
-  // Elements tree is being fed. Note attachment is async (the front-end loads devtools:// then opens
-  // its session), so a single synchronous read here may show NO — the harness pumps the run loop and
-  // re-checks (see -inspectElementForTestInView:). We log whatever we can see right now plus the
-  // inspected page URL the DOM should reflect.
+  // VERIFICATION marker (DEVTOOLS_DOM). The synchronous version logs the cheap-to-read facts; the
+  // stronger protocol-level proof (front-end target type + page node count) is gathered with a
+  // run-loop pump in -inspectElementForTestInView:. We log:
+  //   • page_host_type — content::DevToolsAgentHost::GetOrCreateFor(wc)->GetType(); MUST be "page"
+  //     now (was "other") for the front-end to resolve a primary page target. This is the field that
+  //     decides whether the Elements tree can populate at all.
+  //   • tab_agent_attached — the front-end session attached to the tab target (necessary but NOT
+  //     sufficient; it was a false positive before the GetTargetType fix).
+  //   • devtools_window — a DevToolsWindow now exists for this inspected WebContents.
   scoped_refptr<content::DevToolsAgentHost> tab_agent =
       content::DevToolsAgentHost::GetOrCreateForTab(wc);
+  scoped_refptr<content::DevToolsAgentHost> page_host =
+      content::DevToolsAgentHost::GetOrCreateFor(wc);
   bool window_exists =
       DevToolsWindow::GetInstanceForInspectedWebContents(wc) != nullptr;
   std::string inspected_url = wc->GetLastCommittedURL().spec();
-  NSLog(@"[MelonEngine] DEVTOOLS_DOM url=%s tab_agent_attached=%@ devtools_window=%@",
+  std::string page_host_type = page_host ? page_host->GetType() : std::string("<none>");
+  NSLog(@"[MelonEngine] DEVTOOLS_DOM url=%s page_host_type=%s tab_agent_attached=%@ devtools_window=%@",
         inspected_url.c_str(),
+        page_host_type.c_str(),
         (tab_agent && tab_agent->IsAttached()) ? @"YES" : @"NO",
         window_exists ? @"YES" : @"NO");
 
@@ -1705,15 +1719,24 @@ struct MelonTab {
   NSLog(@"[MelonEngine] inspectElementForTest: OpenInspectorForFrame returned without crashing.");
 
   // VERIFICATION: the DevTools front-end attaches its session ASYNCHRONOUSLY (it loads devtools://,
-  // opens a session to the tab target, enables the DOM domain, then DOM.getDocument feeds the Elements
-  // tree). Pump the run loop until the tab-target agent reports IsAttached() — that flag flips true
-  // precisely when the front-end's DevTools session connects to the target, which is the prerequisite
-  // for (and proof that) the Elements DOM tree is being populated, rather than the old empty-DOM bug
-  // where the inspect hint was delivered to a session-less renderer agent. Also confirm a
-  // DevToolsWindow instance now exists for this inspected WebContents. Log a definitive DEVTOOLS_DOM
-  // marker the build script asserts on (and that the main agent can grep for in the real Mode-B app).
+  // attaches to the tab target, enables Target auto-attach, the tab surfaces the page child, the
+  // front-end resolves primaryPageTarget(), enables the DOM domain, then DOM.getDocument feeds the
+  // Elements tree). Pump the run loop and gather a marker the build script asserts on:
+  //   • page_host_type — content::DevToolsAgentHost::GetOrCreateFor(wc)->GetType(). The fix makes
+  //     this "page" (was "other"); it is THE field that lets the front-end classify the tab's page
+  //     child as Type.FRAME so primaryPageTarget() resolves and the Elements tree can populate. If
+  //     this is still "other", the DOM would be empty regardless of attach state.
+  //   • tab_agent_attached — front-end session attached to the tab target (necessary, not sufficient;
+  //     a known false positive before this fix).
+  //   • devtools_window — a DevToolsWindow exists for this inspected WebContents.
+  //   • inspected_node_count — a real DOM signal read straight from the inspected page via
+  //     document.querySelectorAll('*').length. A non-zero count is a strong, protocol-independent
+  //     confirmation that the page the Elements tree mirrors genuinely HAS DOM content. (Final proof
+  //     that the tree RENDERS is still the main agent screenshotting the real Mode-B app.)
   scoped_refptr<content::DevToolsAgentHost> tab_agent =
       content::DevToolsAgentHost::GetOrCreateForTab(wc);
+  scoped_refptr<content::DevToolsAgentHost> page_host =
+      content::DevToolsAgentHost::GetOrCreateFor(wc);
   bool attached = false;
   bool window_exists = false;
   NSDate* dl = [NSDate dateWithTimeIntervalSinceNow:8.0];
@@ -1728,10 +1751,41 @@ struct MelonTab {
       break;
     }
   }
+
+  // Read the inspected page's DOM node count directly (a true, non-protocol DOM signal). Re-resolve
+  // the live primary main frame; eval in the global world (same path -runJavaScript uses).
+  content::RenderFrameHost::AllowInjectingJavaScript();
+  __block std::string node_count = "unknown";
+  __block bool node_done = false;
+  content::RenderFrameHost* eval_frame = wc->GetPrimaryMainFrame();
+  if (eval_frame && eval_frame->IsRenderFrameLive()) {
+    eval_frame->ExecuteJavaScriptForTests(
+        u"document.querySelectorAll('*').length",
+        base::BindOnce(
+            [](std::string* out, bool* done, base::Value value) {
+              if (value.is_int()) {
+                *out = base::NumberToString(value.GetInt());
+              } else if (value.is_double()) {
+                *out = base::NumberToString(value.GetDouble());
+              }
+              *done = true;
+            },
+            &node_count, &node_done),
+        content::ISOLATED_WORLD_ID_GLOBAL);
+    NSDate* ndl = [NSDate dateWithTimeIntervalSinceNow:4.0];
+    while (!node_done && [ndl timeIntervalSinceNow] > 0) {
+      @autoreleasepool {
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+      }
+    }
+  }
+
   std::string inspected_url = wc->GetLastCommittedURL().spec();
-  NSLog(@"[MelonEngine] DEVTOOLS_DOM inspected_url=%s tab_agent_attached=%@ devtools_window=%@",
-        inspected_url.c_str(), attached ? @"YES" : @"NO",
-        window_exists ? @"YES" : @"NO");
+  std::string page_host_type = page_host ? page_host->GetType() : std::string("<none>");
+  NSLog(@"[MelonEngine] DEVTOOLS_DOM inspected_url=%s page_host_type=%s tab_agent_attached=%@ "
+        @"devtools_window=%@ inspected_node_count=%s",
+        inspected_url.c_str(), page_host_type.c_str(), attached ? @"YES" : @"NO",
+        window_exists ? @"YES" : @"NO", node_count.c_str());
 }
 
 - (void)synthesizeKeyEquivalentsForTestInView:(NSView*)view

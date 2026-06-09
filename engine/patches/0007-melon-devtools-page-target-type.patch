@@ -1,0 +1,60 @@
+# Report a bare top-level Melon page as a DevTools "page" target so Inspect Element populates the
+# Elements DOM tree (PLAN.md §15, §16).
+#
+# Melon embeds a top-level content::WebContents WITHOUT a chrome Browser / TabStripModel, so it is
+# not a tabs::TabInterface, WebUI, Isolated Web App, extension, or views::WebView — every branch in
+# ChromeDevToolsManagerDelegate::GetTargetType() falls through to kTypeOther.
+#
+# That broke right-click → Inspect Element: DevToolsWindow::GetDevToolsURL hard-codes
+# "&targetType=tab", so the front-end (inspector_main/InspectorMain.ts) runs as a TAB target,
+# attaches to the WebContents tab agent host, enables Target auto-attach, and the tab surfaces the
+# underlying page as a CHILD target. The front-end's TargetManager.primaryPageTarget() — the target
+# the Elements panel renders — only resolves to that child when the child is classified Type.FRAME,
+# and ChildTargetManager derives the type from the child's protocol TargetInfo.type == host->GetType().
+# With "other", the child stays Type.BROWSER, primaryPageTarget() never resolves,
+# waitForPrimaryPageTarget() hangs, the DOM domain is never enabled / DOM.getDocument never sent, and
+# the Elements tree is BLANK — even though the tab agent host reports IsAttached()==true (a true but
+# INSUFFICIENT signal).
+#
+# Fix: a genuine top-level primary page (no outer/guest embedder) now reports kTypePage. The child
+# arrives as TargetInfo.type "page" → ChildTargetManager maps it to Type.FRAME → primaryPageTarget()
+# resolves → the DOM domain is enabled and DOM.getDocument feeds the Elements tree, exactly as in a
+# normal tab. Scoped tightly to a top-level primary main frame so real "other" targets (guests,
+# portals, embedded contents — handled by the branches above) are unaffected. (Melon-local change.)
+diff --git a/chrome/browser/devtools/chrome_devtools_manager_delegate.cc b/chrome/browser/devtools/chrome_devtools_manager_delegate.cc
+index af831528b7..25808e2528 100644
+--- a/chrome/browser/devtools/chrome_devtools_manager_delegate.cc
++++ b/chrome/browser/devtools/chrome_devtools_manager_delegate.cc
+@@ -315,6 +315,32 @@ std::string ChromeDevToolsManagerDelegate::GetTargetType(
+     return DevToolsAgentHost::kTypePage;
+   }
+ 
++  // ── Melon embed fix: report a bare top-level page as kTypePage ──────────────
++  // Melon embeds a top-level content::WebContents WITHOUT a chrome Browser /
++  // TabStripModel, so it is not a tabs::TabInterface, WebUI, IWA, extension, or
++  // views::WebView — all the cases above fall through to kTypeOther here.
++  //
++  // That broke "Inspect Element": the DevTools front-end opens against the TAB
++  // target (targetType=tab), enables auto-attach, and the tab target surfaces
++  // this page as a child. But the child's protocol TargetInfo.type comes from
++  // this host's GetType(): when it is "other", the front-end's ChildTargetManager
++  // classifies the child as Type.BROWSER (not Type.FRAME), so
++  // TargetManager.primaryPageTarget() never resolves and the Elements DOM tree
++  // stays EMPTY (even though the tab target reports IsAttached()==true — a true
++  // but insufficient signal). Reporting a genuine top-level page as kTypePage
++  // makes the front-end classify it as Type.FRAME, resolve the primary page
++  // target, enable the DOM domain and request DOM.getDocument — so the Elements
++  // tree populates, exactly as in a normal tab. Scope this tightly to a top-level
++  // primary main frame with no outer/guest embedder so we don't reclassify real
++  // "other" targets (guests, portals, embedded contents are handled above/below).
++  if (web_contents && !web_contents->GetOuterWebContents()) {
++    content::RenderFrameHost* main_frame = web_contents->GetPrimaryMainFrame();
++    if (main_frame && main_frame->IsInPrimaryMainFrame() &&
++        !main_frame->GetParentOrOuterDocument()) {
++      return DevToolsAgentHost::kTypePage;
++    }
++  }
++
+   return DevToolsAgentHost::kTypeOther;
+ }
+ 
