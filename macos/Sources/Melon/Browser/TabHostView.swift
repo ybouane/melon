@@ -76,6 +76,12 @@ final class PaneView: NSView {
             browser: browser, tabId: tabId, openCommandBar: openCommandBar, toggleSplit: toggleSplit))
         super.init(frame: .zero)
         wantsLayer = true
+        // Soft drop shadow so the card floats (Arc). The shadow lives on the pane layer (not the
+        // masked card) and its path is set in layout(); the rounded card sits on top.
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowOpacity = 0.30
+        layer?.shadowRadius = 14
+        layer?.shadowOffset = NSSize(width: 0, height: -3)
         card.wantsLayer = true
         card.layer?.cornerRadius = Theme.cardRadius
         card.layer?.masksToBounds = true
@@ -110,6 +116,8 @@ final class PaneView: NSView {
         toolbarHost.frame = NSRect(x: 0, y: h - toolbarHeight, width: w, height: toolbarHeight)
         card.frame = NSRect(x: inset, y: inset, width: max(0, w - inset * 2), height: max(0, h - toolbarHeight - inset))
         content?.frame = card.bounds
+        layer?.shadowPath = CGPath(roundedRect: card.frame, cornerWidth: Theme.cardRadius,
+                                   cornerHeight: Theme.cardRadius, transform: nil)
     }
 
     override func mouseDown(with event: NSEvent) {
