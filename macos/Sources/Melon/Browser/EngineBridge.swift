@@ -106,4 +106,12 @@ final class EngineBridge {
     func installExtension(fromWebStoreId id: String)
     /// Register a callback fired when the installed-extension set changes.
     func observeExtensions(_ onChange: @escaping () -> Void)
-}
+
+    // Engine-side extension loading (Chromium //extensions) — used when running on the engine
+    // instead of WKWebExtension (which is WebKit-only). Optional: present once the framework adds them.
+    /// Load an unpacked extension folder; returns its id (selector loadExtensionFromPath:).
+    @objc optional func loadExtension(fromPath path: String) -> String?
+    /// Toolbar action icon PNG for an extension (selector extensionActionIconPNG:size:).
+    @objc optional func extensionActionIconPNG(_ id: String, size: Double) -> Data?
+    /// Trigger an extension's toolbar action/popup (selector performExtensionAction:inView:).
+    @objc optional func performExtensionAction(_ id: String, in view: NSView)
