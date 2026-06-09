@@ -115,3 +115,4 @@ final class EngineBridge {
     @objc optional func extensionActionIconPNG(_ id: String, size: Double) -> Data?
     /// Trigger an extension's toolbar action/popup (selector performExtensionAction:inView:).
     @objc optional func performExtensionAction(_ id: String, in view: NSView)
+}
