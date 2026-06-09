@@ -3,6 +3,7 @@ node_modules/
 .pnpm-store/
 
 # Build output (scoped — do NOT use a generic `build/`, it would swallow engine/build/ scripts)
+/build/
 dist/
 **/dist/
 *.tsbuildinfo
