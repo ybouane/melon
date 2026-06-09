@@ -82,9 +82,9 @@ final class MainWindowController: NSWindowController {
                 self?.browser.toggleSplit()
             }
         }
-        // Dev: auto-open an overlay for screenshotting (MELON_DEBUG_UI=commandbar|find).
-        if let dbg = ProcessInfo.processInfo.environment["MELON_DEBUG_UI"] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+        // Dev: auto-open an overlay for screenshotting (--melon-debug commandbar|find, or env).
+        if let dbg = Self.argValue("--melon-debug") ?? ProcessInfo.processInfo.environment["MELON_DEBUG_UI"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
                 switch dbg {
                 case "commandbar": self?.showCommandBar(.newTab)
                 case "find": self?.findCommand(nil)
