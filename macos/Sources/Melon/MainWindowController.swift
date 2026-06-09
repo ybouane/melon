@@ -98,6 +98,22 @@ final class MainWindowController: NSWindowController {
                 }
             }
         }
+        // Dev: --melon-test-folder opens a 2nd tab, creates a folder, and nests the 2nd tab in it
+        // (verifies the folder model + sidebar grouping render; the context-menu/drag triggers are
+        // standard and can't be driven by synthetic events).
+        if CommandLine.arguments.contains("--melon-test-folder") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
+                self?.browser.newTab(url: URL(string: "https://example.com"))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
+                    guard let self else { return }
+                    let open = self.browser.visibleTabs.filter { !$0.pinned }
+                    if let last = open.last {
+                        self.browser.newFolder(named: "Work Stuff", containing: last.id)
+                        NSLog("[Melon] folder-test: created 'Work Stuff' with \(last.title.prefix(16)); folders=\(self.browser.visibleFolders.count)")
+                    }
+                }
+            }
+        }
         // Dev: --melon-split opens a second tab and splits, to screenshot split view.
         if CommandLine.arguments.contains("--melon-split") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
@@ -300,6 +316,7 @@ final class MainWindowController: NSWindowController {
             }
             action("rectangle.split.2x1", "New Split View") { [weak self] in self?.browser.toggleSplit() }
             action("square.grid.2x2", "New Space") { [weak self] in self?.promptNewSpace() }
+            action("folder.badge.plus", "New Folder") { [weak self] in self?.browser.newFolder() }
             action("eyeglasses", "New Private Tab") { [weak self] in self?.newPrivateTabCommand(nil) }
             action("sidebar.left", "Toggle Sidebar") { [weak self] in self?.toggleSidebarCommand(nil) }
             action("doc.on.doc", "Copy Current URL") { [weak self] in self?.copyURLCommand(nil) }

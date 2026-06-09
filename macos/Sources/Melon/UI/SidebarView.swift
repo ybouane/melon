@@ -171,32 +171,63 @@ struct SidebarView: View {
 
     // MARK: - Tab list
 
+    private var ungrouped: [TabInfo] { open.filter { $0.folderId == nil } }
+
     private var tabList: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
                 newTabButton
-                ForEach(open) { tab in
-                    TabRow(tab: tab, active: tab.id == browser.activeTabId,
-                           canMoveUp: browser.canMoveTab(tab.id, by: -1),
-                           canMoveDown: browser.canMoveTab(tab.id, by: 1),
-                           select: { browser.select(tab.id) },
-                           close: { browser.closeTab(tab.id) },
-                           pin: { browser.togglePin(tab.id) },
-                           duplicate: { browser.duplicate(tab.id) },
-                           copyLink: { browser.copyLink(tab.id) },
-                           closeOthers: { browser.closeOthers(tab.id) },
-                           moveUp: { browser.moveTab(tab.id, by: -1) },
-                           moveDown: { browser.moveTab(tab.id, by: 1) },
-                           move: { dragged in browser.moveTab(dragged, before: tab.id) })
+                // Folders (Arc-style groups) first, each collapsible with its tabs nested.
+                ForEach(browser.visibleFolders) { folder in
+                    let folderTabs = open.filter { $0.folderId == folder.id }
+                    FolderRow(folder: folder, count: folderTabs.count,
+                              toggle: { browser.toggleFolder(folder.id) },
+                              rename: { promptRenameFolder(folder) },
+                              delete: { browser.deleteFolder(folder.id) },
+                              newTabInside: { let id = browser.newTab(); browser.setFolder(id, folder.id) },
+                              dropTab: { browser.setFolder($0, folder.id) })
+                    if !folder.collapsed {
+                        ForEach(folderTabs) { tab in tabRow(tab, indented: true) }
+                    }
                 }
-                // Drop past the last row → move to the end.
+                // Ungrouped tabs.
+                ForEach(ungrouped) { tab in tabRow(tab, indented: false) }
+                // Drop past the last row → move to the end (and ungroup).
                 Color.clear.frame(height: 8)
                     .onDrop(of: [.text], isTargeted: nil) { providers in
-                        TabRow.loadDraggedID(providers) { browser.moveTab($0, before: nil) }
+                        TabRow.loadDraggedID(providers) { browser.setFolder($0, nil); browser.moveTab($0, before: nil) }
                     }
             }
             .padding(.horizontal, 8)
         }
+    }
+
+    @ViewBuilder private func tabRow(_ tab: TabInfo, indented: Bool) -> some View {
+        TabRow(tab: tab, active: tab.id == browser.activeTabId, indented: indented,
+               canMoveUp: browser.canMoveTab(tab.id, by: -1),
+               canMoveDown: browser.canMoveTab(tab.id, by: 1),
+               folders: browser.visibleFolders,
+               select: { browser.select(tab.id) },
+               close: { browser.closeTab(tab.id) },
+               pin: { browser.togglePin(tab.id) },
+               duplicate: { browser.duplicate(tab.id) },
+               copyLink: { browser.copyLink(tab.id) },
+               closeOthers: { browser.closeOthers(tab.id) },
+               moveUp: { browser.moveTab(tab.id, by: -1) },
+               moveDown: { browser.moveTab(tab.id, by: 1) },
+               move: { dragged in browser.moveTab(dragged, before: tab.id) },
+               addToNewFolder: { browser.newFolder(containing: tab.id) },
+               moveToFolder: { browser.setFolder(tab.id, $0) })
+    }
+
+    private func promptRenameFolder(_ folder: TabFolder) {
+        let alert = NSAlert()
+        alert.messageText = "Rename Folder"
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 22))
+        field.stringValue = folder.name
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Rename"); alert.addButton(withTitle: "Cancel")
+        if alert.runModal() == .alertFirstButtonReturn { browser.renameFolder(folder.id, to: field.stringValue) }
     }
 
     private var newTabButton: some View {
@@ -249,8 +280,10 @@ struct SidebarView: View {
 private struct TabRow: View {
     let tab: TabInfo
     let active: Bool
+    var indented: Bool = false
     var canMoveUp: Bool
     var canMoveDown: Bool
+    var folders: [TabFolder] = []
     var select: () -> Void
     var close: () -> Void
     var pin: () -> Void
@@ -260,6 +293,8 @@ private struct TabRow: View {
     var moveUp: () -> Void
     var moveDown: () -> Void
     var move: (UUID) -> Void
+    var addToNewFolder: () -> Void = {}
+    var moveToFolder: (UUID?) -> Void = { _ in }
     @State private var hover = false
     @State private var dropTargeted = false
 
@@ -290,9 +325,11 @@ private struct TabRow: View {
             }
         }
         .padding(.horizontal, 8).padding(.vertical, 7)
+        .padding(.leading, indented ? 14 : 0)                 // nested under a folder (Arc)
         .background(
             RoundedRectangle(cornerRadius: 8)
                 .fill(active ? Theme.activePill : (hover ? Theme.elevatedHover : .clear))
+                .padding(.leading, indented ? 14 : 0)
         )
         .animation(.easeOut(duration: 0.18), value: active)   // Arc's smooth tab transitions
         .animation(.easeOut(duration: 0.12), value: hover)
@@ -316,6 +353,17 @@ private struct TabRow: View {
             Divider()
             Button("Move Up", action: moveUp).disabled(!canMoveUp)
             Button("Move Down", action: moveDown).disabled(!canMoveDown)
+            Menu("Move to Folder") {
+                Button("New Folder…", action: addToNewFolder)
+                if !folders.isEmpty { Divider() }
+                ForEach(folders) { f in
+                    Button(f.name) { moveToFolder(f.id) }.disabled(f.id == tab.folderId)
+                }
+                if tab.folderId != nil {
+                    Divider()
+                    Button("Remove from Folder") { moveToFolder(nil) }
+                }
+            }
             Divider()
             Button("Close Tab", action: close)
             Button("Close Other Tabs", action: closeOthers)
@@ -332,6 +380,46 @@ private struct TabRow: View {
             DispatchQueue.main.async { apply(id) }
         }
         return true
+    }
+}
+
+/// A collapsible Arc-style tab folder header. Click to expand/collapse; drop a tab onto it to add it.
+private struct FolderRow: View {
+    let folder: TabFolder
+    let count: Int
+    var toggle: () -> Void
+    var rename: () -> Void
+    var delete: () -> Void
+    var newTabInside: () -> Void
+    var dropTab: (UUID) -> Void
+    @State private var hover = false
+    @State private var dropTargeted = false
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: folder.collapsed ? "chevron.right" : "chevron.down")
+                .font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textFaint).frame(width: 10)
+            Image(systemName: "folder").font(.system(size: 11)).foregroundStyle(Theme.textMuted)
+            Text(folder.name).font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.textMuted).lineLimit(1)
+            Spacer(minLength: 0)
+            Text("\(count)").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 8)
+            .fill(dropTargeted ? Theme.elevatedHover : (hover ? Theme.elevated : .clear)))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: toggle)
+        .onHover { hover = $0 }
+        .onDrop(of: [.text], isTargeted: $dropTargeted) { providers in
+            TabRow.loadDraggedID(providers, dropTab)
+        }
+        .contextMenu {
+            Button("New Tab in Folder", action: newTabInside)
+            Button("Rename…", action: rename)
+            Divider()
+            Button("Delete Folder", action: delete)
+        }
     }
 }
 

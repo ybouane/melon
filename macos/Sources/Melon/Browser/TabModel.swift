@@ -27,6 +27,16 @@ struct TabInfo: Identifiable, Equatable {
     var spaceId: String?
     /// Private/incognito tab — uses an off-the-record profile (no history/cookies persisted).
     var incognito: Bool = false
+    /// The sidebar folder this tab is grouped under (Arc-style), or nil if ungrouped.
+    var folderId: UUID?
+}
+
+/// An Arc-style sidebar folder: a named, collapsible group of tabs within a Space.
+struct TabFolder: Identifiable, Equatable {
+    let id: UUID
+    var name: String
+    var spaceId: String?
+    var collapsed: Bool = false
 }
 
 /// One rendered tab. Behind this protocol sit two backends, chosen at runtime by `TabFactory`:
@@ -87,6 +97,8 @@ final class BrowserModel: ObservableObject {
 
     /// The Space whose tabs are currently shown. Changing it re-filters the visible tab list.
     @Published var currentSpaceId: String?
+    /// Arc-style sidebar folders (named, collapsible tab groups), scoped per Space.
+    @Published var folders: [TabFolder] = []
     /// URL under the cursor in the active page (Arc-style hover preview); "" when none.
     @Published var hoveredLink: String = ""
 
@@ -268,6 +280,42 @@ final class BrowserModel: ObservableObject {
         return (gi + dir) >= 0 && (gi + dir) < group.count
     }
 
+    // MARK: - Tab folders (Arc-style sidebar groups)
+
+    /// Folders in the current Space (the order the sidebar shows them).
+    var visibleFolders: [TabFolder] { folders.filter { $0.spaceId == currentSpaceId } }
+
+    /// Create a folder in the current Space and optionally move a tab into it. Returns the folder id.
+    @discardableResult
+    func newFolder(named name: String = "New Folder", containing tabId: UUID? = nil) -> UUID {
+        let f = TabFolder(id: UUID(), name: name, spaceId: currentSpaceId)
+        folders.append(f)
+        if let tabId { setFolder(tabId, f.id) }
+        persistSession()
+        return f.id
+    }
+    /// Put a tab into a folder (or nil to ungroup it).
+    func setFolder(_ tabId: UUID, _ folderId: UUID?) {
+        guard let i = tabs.firstIndex(where: { $0.id == tabId }) else { return }
+        tabs[i].folderId = folderId
+        persistSession()
+    }
+    func toggleFolder(_ id: UUID) {
+        guard let i = folders.firstIndex(where: { $0.id == id }) else { return }
+        folders[i].collapsed.toggle()
+    }
+    func renameFolder(_ id: UUID, to name: String) {
+        guard let i = folders.firstIndex(where: { $0.id == id }), !name.isEmpty else { return }
+        folders[i].name = name
+        persistSession()
+    }
+    /// Delete a folder; its tabs become ungrouped (not closed).
+    func deleteFolder(_ id: UUID) {
+        for i in tabs.indices where tabs[i].folderId == id { tabs[i].folderId = nil }
+        folders.removeAll { $0.id == id }
+        persistSession()
+    }
+
     func toggleSplit() {
         guard let active = activeTabId else { return }
         if paneOrder.count >= 2 {
@@ -339,14 +387,22 @@ final class BrowserModel: ObservableObject {
         let saved = tabs.compactMap { t -> SavedTab? in
             guard !t.incognito,   // private tabs are never persisted
                   let u = URL(string: t.url), u.scheme == "http" || u.scheme == "https" else { return nil }
-            return SavedTab(url: t.url, pinned: t.pinned)
+            return SavedTab(url: t.url, pinned: t.pinned, folderId: t.folderId?.uuidString, spaceId: t.spaceId)
         }
         session?.save(saved)
+        session?.saveFolders(folders.map {
+            SavedFolder(id: $0.id.uuidString, name: $0.name, spaceId: $0.spaceId, collapsed: $0.collapsed)
+        })
     }
 
-    /// Restore the previous session's tabs. Returns true if any were reopened.
+    /// Restore the previous session's tabs + folders. Returns true if any tabs were reopened.
     @discardableResult
     func restoreSession() -> Bool {
+        // Folders first, so restored tabs can be re-assigned into them.
+        folders = (session?.loadFolders() ?? []).compactMap { sf in
+            guard let id = UUID(uuidString: sf.id) else { return nil }
+            return TabFolder(id: id, name: sf.name, spaceId: sf.spaceId, collapsed: sf.collapsed)
+        }
         let saved = session?.load() ?? []
         guard !saved.isEmpty else { return false }
         var firstId: UUID?
@@ -354,7 +410,13 @@ final class BrowserModel: ObservableObject {
             guard let u = URL(string: s.url) else { continue }
             let id = newTab(url: u, activate: false)
             if firstId == nil { firstId = id }
-            if s.pinned, let i = tabs.firstIndex(where: { $0.id == id }) { tabs[i].pinned = true }
+            if let i = tabs.firstIndex(where: { $0.id == id }) {
+                if s.pinned { tabs[i].pinned = true }
+                if let fid = s.folderId, let fuid = UUID(uuidString: fid),
+                   folders.contains(where: { $0.id == fuid }) {
+                    tabs[i].folderId = fuid
+                }
+            }
         }
         if let firstId { select(firstId) }
         return firstId != nil

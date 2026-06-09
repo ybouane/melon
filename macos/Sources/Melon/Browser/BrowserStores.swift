@@ -47,13 +47,18 @@ final class BookmarksStore: ObservableObject {
 }
 
 /// A persisted open tab for session restore.
-struct SavedTab: Codable { var url: String; var pinned: Bool }
+// `folderId`/`spaceId` are optional → older session files (without them) still decode (missing
+// optional keys decode to nil).
+struct SavedTab: Codable { var url: String; var pinned: Bool; var folderId: String?; var spaceId: String? }
+/// A persisted tab folder (Arc-style sidebar grouping).
+struct SavedFolder: Codable { var id: String; var name: String; var spaceId: String?; var collapsed: Bool }
 
-/// Session restore (PLAN.md §6C "session restore"): remembers the open tabs so relaunching reopens
-/// exactly where you left off, like a real browser.
+/// Session restore (PLAN.md §6C "session restore"): remembers the open tabs + folders so relaunching
+/// reopens exactly where you left off, like a real browser.
 @MainActor
 final class SessionStore: ObservableObject {
     private let file = AppPaths.support.appendingPathComponent("session.json")
+    private let foldersFile = AppPaths.support.appendingPathComponent("folders.json")
 
     func save(_ tabs: [SavedTab]) {
         try? JSONEncoder().encode(tabs).write(to: file)
@@ -61,6 +66,14 @@ final class SessionStore: ObservableObject {
     func load() -> [SavedTab] {
         guard let data = try? Data(contentsOf: file),
               let list = try? JSONDecoder().decode([SavedTab].self, from: data) else { return [] }
+        return list
+    }
+    func saveFolders(_ folders: [SavedFolder]) {
+        try? JSONEncoder().encode(folders).write(to: foldersFile)
+    }
+    func loadFolders() -> [SavedFolder] {
+        guard let data = try? Data(contentsOf: foldersFile),
+              let list = try? JSONDecoder().decode([SavedFolder].self, from: data) else { return [] }
         return list
     }
 }
