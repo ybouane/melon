@@ -109,6 +109,12 @@ final class WKWebTab: NSObject, WebTabHosting, WKNavigationDelegate, WKUIDelegat
         webView.evaluateJavaScript("window.getSelection && window.getSelection().removeAllRanges()", completionHandler: nil)
     }
 
+    func evaluateJS(_ js: String, _ completion: @escaping (String?) -> Void) {
+        webView.evaluateJavaScript(js) { result, _ in
+            completion(result.map { String(describing: $0) })
+        }
+    }
+
     // MARK: - KVO → chrome state
 
     private func wireObservations() {

@@ -92,6 +92,9 @@ final class EngineBridge {
     /// to screenshot real engine pages (cacheDisplay can't grab the GPU surface). ObjC selector
     /// `snapshotPNGForView:`.
     @objc optional func snapshotPNG(for view: NSView) -> Data?
+    /// Run JS in the view's WebContents; stringified result on the main thread (automation/testing).
+    /// ObjC selector `runJavaScript:inView:completionHandler:`.
+    @objc optional func runJavaScript(_ js: String, in view: NSView, completionHandler: @escaping (String?) -> Void)
 
     // MARK: - Web Store extensions (full MV3, §10, §15)
     /// Installed extensions as dicts: id, name, version, iconURL, enabled, optionsURL.

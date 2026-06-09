@@ -58,6 +58,17 @@ final class MainWindowController: NSWindowController {
         if let inst = Self.argValue("--melon-install"), #available(macOS 15.4, *) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { WebExtensionsManager.shared.installFromWebStore(inst) }
         }
+        // Dev: --melon-eval "<js>" runs JS in the active tab and writes the result to
+        // --melon-eval-out (default /tmp/melon-eval.txt) — lets the agent drive/test pages.
+        if let js = Self.argValue("--melon-eval") {
+            let out = Self.argValue("--melon-eval-out") ?? "/tmp/melon-eval.txt"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5.5) { [weak self] in
+                self?.browser.evalActive(js) { result in
+                    try? (result ?? "<nil>").write(toFile: out, atomically: true, encoding: .utf8)
+                    NSLog("[Melon] eval → \(out): \(result ?? "nil")")
+                }
+            }
+        }
         // Dev: --melon-split opens a second tab and splits, to screenshot split view.
         if CommandLine.arguments.contains("--melon-split") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in

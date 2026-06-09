@@ -41,6 +41,12 @@ final class EngineWebTab: NSObject, WebTabHosting {
     func find(_ text: String, forward: Bool) { engine.find(text, forward: forward, in: contentsView) }
     func clearFind() { engine.clearFind(in: contentsView) }
 
+    func evaluateJS(_ js: String, _ completion: @escaping (String?) -> Void) {
+        if engine.runJavaScript?(js, in: contentsView, completionHandler: completion) == nil {
+            completion(nil)   // method not present in this framework build
+        }
+    }
+
     private func applyEngineState(_ s: [String: Any]) {
         if let t = s["title"] as? String { info.title = t }
         if let u = s["url"] as? String { info.url = u }

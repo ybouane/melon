@@ -57,6 +57,8 @@ protocol WebTabHosting: AnyObject {
     func setZoom(_ z: Double)
     func find(_ text: String, forward: Bool)
     func clearFind()
+    /// Run JS in the page and return the stringified result (for automation/testing).
+    func evaluateJS(_ js: String, _ completion: @escaping (String?) -> Void)
 }
 
 /// Builds the right tab backend for the current build (engine when available, else WKWebView).
@@ -263,6 +265,17 @@ final class BrowserModel: ObservableObject {
 
     private func apply(_ info: TabInfo) {
         guard let idx = tabs.firstIndex(where: { $0.id == info.id }) else { return }
+        var info = info
+        // Friendly display for internal pages (the engine reports the melon:// baseURL).
+        if let u = URL(string: info.url), u.scheme == "melon" {
+            switch u.host {
+            case "start":     info.url = ""; info.title = "New Tab"
+            case "history":   info.title = "History"
+            case "bookmarks": info.title = "Bookmarks"
+            case "settings":  info.title = "Settings"
+            default: break
+            }
+        }
         let urlChanged = tabs[idx].url != info.url
         tabs[idx] = info
         // Record a history visit once per committed page load.
@@ -342,6 +355,11 @@ final class BrowserModel: ObservableObject {
 
     func find(_ text: String, forward: Bool = true) { activeHost?.find(text, forward: forward) }
     func clearFind() { activeHost?.clearFind() }
+
+    /// Run JS in the active tab (automation/testing). completion gets the stringified result.
+    func evalActive(_ js: String, _ completion: @escaping (String?) -> Void) {
+        if let h = activeHost { h.evaluateJS(js, completion) } else { completion(nil) }
+    }
 
     private var activeHost: WebTabHosting? { activeTabId.flatMap { hosts[$0] } }
 
