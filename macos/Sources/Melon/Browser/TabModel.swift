@@ -278,9 +278,11 @@ final class BrowserModel: ObservableObject {
         }
         let urlChanged = tabs[idx].url != info.url
         tabs[idx] = info
-        // Record a history visit once per committed page load.
-        if !info.isLoading, !info.url.isEmpty, recordedURL[info.id] != info.url {
-            recordedURL[info.id] = info.url
+        // Record a history visit; re-record when the title finally resolves (so entries don't get
+        // stuck on the placeholder "New Tab"). history.record upserts by URL.
+        let key = info.url + "\u{1}" + info.title
+        if !info.isLoading, !info.url.isEmpty, !info.url.hasPrefix("melon://"), recordedURL[info.id] != key {
+            recordedURL[info.id] = key
             history?.record(url: info.url, title: info.title, favicon: info.faviconURL, now: now)
         }
         if urlChanged { persistSession() }
