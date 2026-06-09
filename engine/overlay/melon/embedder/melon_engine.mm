@@ -158,6 +158,18 @@
 #include "components/keep_alive_registry/keep_alive_types.h"
 #include "components/keep_alive_registry/scoped_keep_alive.h"
 #include "components/keep_alive_registry/keep_alive_registry.h"
+// Print-to-PDF (⌘P, PLAN.md §16): Melon hosts a bare WebContents with no print-preview UI, so we use
+// the same minimal print-to-PDF path headless Chrome + the DevTools `Page.printToPDF` command use:
+// HeadlessPrintManager (a WebContentsUserData that shortcuts everything except PrintToPdf) + the PDF
+// compositor client, then HeadlessPrintManager::PrintToPdf -> print_to_pdf::PdfPrintJob::StartJob,
+// which renders the WebContents to PDF via the renderer's PrintRenderFrame + the print compositor.
+// GetPrintPagesParams builds default A4/portrait params (all options nullopt = chrome defaults).
+#include "components/printing/browser/headless/headless_print_manager.h"
+#include "components/printing/browser/print_manager_utils.h"
+#include "components/printing/browser/print_to_pdf/pdf_print_job.h"
+#include "components/printing/browser/print_to_pdf/pdf_print_result.h"
+#include "components/printing/browser/print_to_pdf/pdf_print_utils.h"
+#include "components/printing/common/print.mojom.h"
 
 namespace {
 
@@ -644,11 +656,17 @@ void InstallProcessKeepAlive() {
 // realistic crash the user hit.
 //
 // This helper opens DevTools the safe way and, above all, NEVER crashes the embedded WebContents:
-//   • It attaches a content::DevToolsAgentHost to the inspected WebContents and forwards the
-//     InspectElement(x, y) hint (this part is pure //content and needs no Browser).
-//   • It then opens the DevTools front-end via chrome's DevToolsWindow, which for our no-Browser
-//     WebContents takes the UNDOCKED path that creates its OWN DevTools Browser (so it does NOT
-//     dereference the inspected page's non-existent Browser). The whole call is guarded.
+//   • It calls chrome's CANONICAL DevToolsWindow::InspectElement(frame, x, y) — the exact method
+//     chrome's own right-click context menu uses (render_view_context_menu.cc ExecInspectElement).
+//     That single entry point does the agent inspect-hint + window-open in the correct, tested order
+//     so the front-end attaches its session to the tab target, the Elements DOM tree populates, and
+//     the clicked element is selected. (An earlier version SPLIT this into a manual
+//     agent->InspectElement + OpenDevToolsWindow, which delivered the inspect hint to a renderer
+//     agent with no client session yet — the cause of the EMPTY Elements DOM. See the inline note in
+//     OpenInspectorForFrame.)
+//   • For our no-Browser WebContents, DevToolsWindow::Create forces can_dock_=false, so the front-end
+//     takes the UNDOCKED path that creates its OWN dedicated TYPE_DEVTOOLS Browser — it never
+//     dereferences the inspected page's non-existent Browser. The whole call is guarded.
 //   • If anything makes opening unsafe (no browser process, shutting down, no profile), it logs and
 //     returns — a guarded no-op — rather than crashing.
 void OpenInspectorForFrame(content::RenderFrameHost* frame, int x, int y) {
@@ -689,21 +707,46 @@ void OpenInspectorForFrame(content::RenderFrameHost* frame, int x, int y) {
   NSLog(@"[MelonEngine] Inspect Element: opening DevTools (undocked, no chrome Browser required) "
         @"at (%d,%d)…", x, y);
 
-  // Forward the inspect hint to the agent (pure //content; no Browser needed). This selects the
-  // clicked element in the Elements panel once the front-end attaches.
-  scoped_refptr<content::DevToolsAgentHost> agent =
-      content::DevToolsAgentHost::GetOrCreateForTab(wc);
-  if (agent) {
-    agent->InspectElement(frame, x, y);
-  }
+  // ── ROOT CAUSE OF THE EMPTY ELEMENTS DOM (and the fix) ──────────────────────────────────────
+  // The previous code SPLIT the inspect into two manual steps:
+  //     agent = DevToolsAgentHost::GetOrCreateForTab(wc); agent->InspectElement(frame, x, y);
+  //     DevToolsWindow::OpenDevToolsWindow(wc, ShowElementsPanel, kContextMenuInspect);
+  // That diverges from chrome's canonical path in a way that breaks DOM population:
+  //   • Calling agent->InspectElement(...) FIRST force-creates/attaches the renderer agent channel
+  //     (DevToolsRendererChannel::InspectElement -> UpdateRendererChannel(force=true)) BEFORE any
+  //     front-end session exists, so the one-shot inspect hint is delivered to a renderer agent that
+  //     has no client session to receive the resulting node — it is dropped, and the subsequent
+  //     front-end (which attaches to the *tab* target) comes up with no DOM document requested.
+  //   • Chrome NEVER does this split. Its context menu (render_view_context_menu.cc ExecInspectElement,
+  //     line ~4300) calls DevToolsWindow::InspectElement(frame, x, y) — the SINGLE canonical entry
+  //     point. That method does the agent hint + OpenDevToolsWindow in the correct, tested order AND
+  //     records should_measure_time = !FindDevToolsWindow(agent) so an already-open window is reused
+  //     rather than re-driven. Using it makes the front-end attach its session to the SAME tab target,
+  //     auto-attach to the page/frame, enable the DOM domain, and request DOM.getDocument — i.e. the
+  //     Elements tree populates and the clicked element is selected, exactly as in chrome.
+  // So: call chrome's own DevToolsWindow::InspectElement. For our no-Browser inspected WebContents,
+  // DevToolsWindow::Create still forces can_dock_=false (chrome::FindBrowserWithTab(wc) is null), so
+  // Show() takes the UNDOCKED branch (its own dedicated TYPE_DEVTOOLS Browser) and never dereferences
+  // the inspected page's absent Browser — the crash-safe property of the old code is preserved.
+  DevToolsWindow::InspectElement(frame, x, y);
 
-  // Open the DevTools front-end. For our no-Browser inspected WebContents, DevToolsWindow::Create
-  // sets can_dock_=false (chrome::FindBrowserWithTab(wc) is null), so DevToolsWindow::Show() takes
-  // the UNDOCKED branch, which builds its own dedicated TYPE_DEVTOOLS Browser to host the front-end
-  // — it never touches the inspected page's (absent) Browser, so the previous null-deref crash path
-  // is not reached. The ShowElementsPanel action lands on the element the agent hint selected.
-  DevToolsWindow::OpenDevToolsWindow(wc, DevToolsToggleAction::ShowElementsPanel(),
-                                     DevToolsOpenedByAction::kContextMenuInspect);
+  // VERIFICATION marker (DEVTOOLS_DOM): confirm the front-end actually attached a session to the tab
+  // target (IsAttached() flips true once the DevTools front-end connects + its DOM/Elements session
+  // is live), and that a DevToolsWindow now exists for this inspected WebContents. The render harness
+  // greps for this; the main agent can also look for it in the real Mode-B app's log to confirm the
+  // Elements tree is being fed. Note attachment is async (the front-end loads devtools:// then opens
+  // its session), so a single synchronous read here may show NO — the harness pumps the run loop and
+  // re-checks (see -inspectElementForTestInView:). We log whatever we can see right now plus the
+  // inspected page URL the DOM should reflect.
+  scoped_refptr<content::DevToolsAgentHost> tab_agent =
+      content::DevToolsAgentHost::GetOrCreateForTab(wc);
+  bool window_exists =
+      DevToolsWindow::GetInstanceForInspectedWebContents(wc) != nullptr;
+  std::string inspected_url = wc->GetLastCommittedURL().spec();
+  NSLog(@"[MelonEngine] DEVTOOLS_DOM url=%s tab_agent_attached=%@ devtools_window=%@",
+        inspected_url.c_str(),
+        (tab_agent && tab_agent->IsAttached()) ? @"YES" : @"NO",
+        window_exists ? @"YES" : @"NO");
 
   g_inspector_open_in_progress = false;
 }
@@ -1660,6 +1703,35 @@ struct MelonTab {
   // Same call path the right-click "Inspect Element" item uses — must NOT crash.
   melon::OpenInspectorForFrame(frame, x, y);
   NSLog(@"[MelonEngine] inspectElementForTest: OpenInspectorForFrame returned without crashing.");
+
+  // VERIFICATION: the DevTools front-end attaches its session ASYNCHRONOUSLY (it loads devtools://,
+  // opens a session to the tab target, enables the DOM domain, then DOM.getDocument feeds the Elements
+  // tree). Pump the run loop until the tab-target agent reports IsAttached() — that flag flips true
+  // precisely when the front-end's DevTools session connects to the target, which is the prerequisite
+  // for (and proof that) the Elements DOM tree is being populated, rather than the old empty-DOM bug
+  // where the inspect hint was delivered to a session-less renderer agent. Also confirm a
+  // DevToolsWindow instance now exists for this inspected WebContents. Log a definitive DEVTOOLS_DOM
+  // marker the build script asserts on (and that the main agent can grep for in the real Mode-B app).
+  scoped_refptr<content::DevToolsAgentHost> tab_agent =
+      content::DevToolsAgentHost::GetOrCreateForTab(wc);
+  bool attached = false;
+  bool window_exists = false;
+  NSDate* dl = [NSDate dateWithTimeIntervalSinceNow:8.0];
+  while ([dl timeIntervalSinceNow] > 0) {
+    @autoreleasepool {
+      CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+    }
+    attached = tab_agent && tab_agent->IsAttached();
+    window_exists =
+        DevToolsWindow::GetInstanceForInspectedWebContents(wc) != nullptr;
+    if (attached && window_exists) {
+      break;
+    }
+  }
+  std::string inspected_url = wc->GetLastCommittedURL().spec();
+  NSLog(@"[MelonEngine] DEVTOOLS_DOM inspected_url=%s tab_agent_attached=%@ devtools_window=%@",
+        inspected_url.c_str(), attached ? @"YES" : @"NO",
+        window_exists ? @"YES" : @"NO");
 }
 
 - (void)synthesizeKeyEquivalentsForTestInView:(NSView*)view
@@ -2227,6 +2299,138 @@ struct MelonTab {
                             deliver(nil);
                           }),
                           base::Seconds(10));
+}
+
+#pragma mark - Print to PDF (⌘P, PLAN.md §16)
+
+// Render the WebContents hosted by `view` to a PDF and hand the bytes to `handler` on the MAIN
+// thread (nil on failure). Melon embeds a bare WebContents with NO chrome print-preview UI, so
+// window.print() is a silent no-op and there is no print path. This provides one.
+//
+// APPROACH (why HeadlessPrintManager): this is exactly the path headless Chrome and the DevTools
+// `Page.printToPDF` command use (chrome/browser/devtools/protocol/page_handler.cc PrintToPDF):
+//   1. printing::GetPrintPagesParams(url, all-nullopt) builds default page params (chrome's default
+//      Letter/portrait/default-margins; the renderer applies @page CSS).
+//   2. Attach a headless::HeadlessPrintManager (a WebContentsUserData that shortcuts every
+//      PrintManager call EXCEPT PrintToPdf) + the PDF compositor client
+//      (printing::CreateCompositeClientIfNeeded) — chrome attaches these via
+//      InitializePrintingForWebContents for every tab; our bare WebContents has neither, so we attach
+//      them on demand here. Both are no-ops if already present.
+//   3. HeadlessPrintManager::PrintToPdf -> print_to_pdf::PdfPrintJob::StartJob, which asks the
+//      renderer (PrintRenderFrame::PrintWithParams) to print the document, then composites it to PDF
+//      via the print compositor service. The job is self-owned and invokes our callback with the PDF
+//      bytes (a RefCountedMemory) on success.
+// We chose this over the full PrintViewManager (print-preview) path because it needs no preview UI /
+// no chrome Browser — ideal for Melon's embed. No physical printer is involved (PDF only).
+- (void)printToPDF:(NSView*)view completionHandler:(void (^)(NSData*))handler {
+  void (^handlerCopy)(NSData*) = [handler copy];
+  __block bool delivered = false;
+  auto deliver = ^(NSData* pdf) {
+    if (delivered) {
+      return;
+    }
+    delivered = true;
+    NSLog(@"[MelonEngine] PRINT_PDF %lu", (unsigned long)pdf.length);
+    if (!handlerCopy) {
+      return;
+    }
+    if (NSThread.isMainThread) {
+      handlerCopy(pdf.length ? pdf : nil);
+    } else {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        handlerCopy(pdf.length ? pdf : nil);
+      });
+    }
+  };
+
+  content::WebContents* wc = [self contentsForView:view];
+  if (!wc) {
+    NSLog(@"[MelonEngine] printToPDF: no WebContents for view %p", view);
+    deliver(nil);
+    return;
+  }
+  content::RenderFrameHost* rfh = wc->GetPrimaryMainFrame();
+  if (!rfh || !rfh->IsRenderFrameLive()) {
+    NSLog(@"[MelonEngine] printToPDF: no live primary main frame; cannot print.");
+    deliver(nil);
+    return;
+  }
+
+  // Build default print-pages params for the current page (Letter/portrait, chrome default margins;
+  // all options nullopt). The url is the inspected page's last-committed URL (used for
+  // header/footer/url substitution only).
+  GURL page_url = rfh->GetLastCommittedURL();
+  std::variant<printing::mojom::PrintPagesParamsPtr, std::string> params =
+      print_to_pdf::GetPrintPagesParams(
+          page_url,
+          /*landscape=*/std::nullopt,
+          /*display_header_footer=*/std::nullopt,
+          /*print_background=*/true,  // include CSS backgrounds — matches user "print this page".
+          /*scale=*/std::nullopt,
+          /*paper_width=*/std::nullopt, /*paper_height=*/std::nullopt,
+          /*margin_top=*/std::nullopt, /*margin_bottom=*/std::nullopt,
+          /*margin_left=*/std::nullopt, /*margin_right=*/std::nullopt,
+          /*header_template=*/std::nullopt, /*footer_template=*/std::nullopt,
+          /*prefer_css_page_size=*/std::nullopt,
+          /*generate_tagged_pdf=*/std::nullopt,
+          /*generate_document_outline=*/std::nullopt);
+  if (std::holds_alternative<std::string>(params)) {
+    NSLog(@"[MelonEngine] printToPDF: bad print params: %s",
+          std::get<std::string>(params).c_str());
+    deliver(nil);
+    return;
+  }
+
+  // Attach the minimal print manager + compositor client on demand (chrome attaches these via
+  // InitializePrintingForWebContents for every tab; our bare WebContents has neither). Both are
+  // idempotent: CreateForWebContents is a no-op if the user-data already exists, and
+  // CreateCompositeClientIfNeeded checks before creating.
+  headless::HeadlessPrintManager::CreateForWebContents(wc);
+  printing::CreateCompositeClientIfNeeded(wc, /*user_agent=*/std::string());
+  headless::HeadlessPrintManager* print_manager =
+      headless::HeadlessPrintManager::FromWebContents(wc);
+  if (!print_manager) {
+    NSLog(@"[MelonEngine] printToPDF: could not attach HeadlessPrintManager.");
+    deliver(nil);
+    return;
+  }
+
+  NSLog(@"[MelonEngine] printToPDF: starting print-to-PDF for %s …",
+        page_url.spec().c_str());
+
+  // Kick off the job. The callback fires on the UI thread (= main thread) with the result + PDF
+  // bytes; PdfPrintJob deletes itself when done.
+  print_manager->PrintToPdf(
+      rfh, /*page_ranges=*/std::string(),
+      std::move(std::get<printing::mojom::PrintPagesParamsPtr>(params)),
+      base::BindOnce(
+          [](void (^deliverBlock)(NSData*), print_to_pdf::PdfPrintResult result,
+             scoped_refptr<base::RefCountedMemory> data) {
+            if (result != print_to_pdf::PdfPrintResult::kPrintSuccess || !data ||
+                data->size() == 0) {
+              NSLog(@"[MelonEngine] printToPDF: print failed (result=%d, %zu bytes).",
+                    static_cast<int>(result), data ? data->size() : 0u);
+              deliverBlock(nil);
+              return;
+            }
+            NSData* pdf = [NSData dataWithBytes:data->data()
+                                        length:data->size()];
+            deliverBlock(pdf);
+          },
+          deliver));
+
+  // Watchdog: guarantee the completion fires even if the job never reports back (e.g. the renderer
+  // dies mid-print), so a Mode-B caller never hangs. The one-shot guard drops this if the real
+  // result already arrived.
+  if (auto* runner = base::SingleThreadTaskRunner::GetCurrentDefault().get()) {
+    runner->PostDelayedTask(FROM_HERE, base::BindOnce(^{
+                              if (!delivered) {
+                                NSLog(@"[MelonEngine] printToPDF: watchdog fired (no PDF in time).");
+                                deliver(nil);
+                              }
+                            }),
+                            base::Seconds(30));
+  }
 }
 
 #pragma mark - Extensions (MV3, PLAN.md §10/§15)

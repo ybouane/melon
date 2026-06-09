@@ -67,6 +67,16 @@ source_set("melon_embedder") {
     # depends on this but not publicly, so declare it for the include.
     "//components/keep_alive_registry",
 
+    # Print to PDF (⌘P): HeadlessPrintManager + the PDF compositor client + PdfPrintJob/GetPrintPagesParams
+    # (the same minimal print-to-PDF path headless Chrome / DevTools Page.printToPDF use). Symbols are
+    # already linked via //chrome:chrome_dll; these deps are for the headers in the source_set.
+    "//components/printing/browser",
+    "//components/printing/browser/headless",
+    "//components/printing/browser/print_to_pdf",
+    "//components/printing/common:mojo_interfaces",
+    "//printing",
+    "//printing/mojom",
+
     # MelonMainDelegate subclasses ChromeMainDelegate (the chrome ContentBrowserClient +
     # //extensions registration). chrome_dll carries it; visibility widened by patches/0004.
     "//chrome:chrome_dll",

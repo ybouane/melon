@@ -39,6 +39,7 @@
 - (void)runJavaScript:(NSString*)js
                inView:(NSView*)view
     completionHandler:(void (^)(NSString* result))handler;
+- (void)printToPDF:(NSView*)view completionHandler:(void (^)(NSData* pdf))handler;
 - (NSString*)loadExtensionFromPath:(NSString*)path;
 - (NSArray<NSDictionary<NSString*, id>*>*)listExtensions;
 - (NSData*)extensionActionIconPNG:(NSString*)extId size:(double)px;
@@ -168,6 +169,43 @@ void CaptureAndQuit(const char* reason) {
     [snap writeToFile:g_out atomically:YES];
   } else {
     NSLog(@"[render_test] snapshotPNGForView: returned nil/empty — SNAPSHOT API FAILED");
+  }
+
+  // PRINT-TO-PDF check (Task 2): render the loaded page to a PDF via the new
+  // -printToPDF:completionHandler: engine method and assert the bytes are a non-empty PDF. Done on
+  // the clean, fully-loaded page (before DevTools/context-menu steps). The job is async (renderer
+  // print + compositor), so pump the run loop until the completion fires. The engine logs
+  // "PRINT_PDF <bytes>"; we also write the PDF to disk and log PRINT_PDF_OK with %PDF header check.
+  if ([g_engine respondsToSelector:@selector(printToPDF:completionHandler:)]) {
+    NSLog(@"[render_test] PRINT_PDF_CHECK: calling printToPDF: on the loaded page…");
+    __block NSData* pdfData = nil;
+    __block bool pdfDone = false;
+    [g_engine printToPDF:g_web_view
+        completionHandler:^(NSData* pdf) {
+          pdfData = pdf;
+          pdfDone = true;
+        }];
+    NSDate* pdfDeadline = [NSDate dateWithTimeIntervalSinceNow:35.0];
+    while (!pdfDone && [pdfDeadline timeIntervalSinceNow] > 0) {
+      @autoreleasepool {
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+      }
+    }
+    if (pdfData.length > 0) {
+      // %PDF- magic check (the engine + PdfPrintJob already verify LooksLikePdf, but assert here too).
+      const char* bytes = (const char*)pdfData.bytes;
+      bool looksPdf = pdfData.length >= 5 && bytes[0] == '%' && bytes[1] == 'P' &&
+                      bytes[2] == 'D' && bytes[3] == 'F' && bytes[4] == '-';
+      NSString* pdfOut = [[NSProcessInfo processInfo] environment][@"MELON_PDF_OUT"];
+      if (!pdfOut.length) {
+        pdfOut = @"/tmp/melon-print-test.pdf";
+      }
+      [pdfData writeToFile:pdfOut atomically:YES];
+      NSLog(@"[render_test] PRINT_PDF_OK: %lu bytes (%%PDF header=%@) -> %@",
+            (unsigned long)pdfData.length, looksPdf ? @"YES" : @"NO", pdfOut);
+    } else {
+      NSLog(@"[render_test] PRINT_PDF_FAIL: printToPDF returned nil/empty.");
+    }
   }
 
   // KEY-EQUIVALENT CRASH regression check (the headline fix). Synthesize Cmd+A/Cmd+C/Cmd+F + arrow

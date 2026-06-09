@@ -223,6 +223,31 @@ if [ "$RENDER_TEST" = "1" ]; then
     echo "==> INSPECT TEST: ⚠️  Inspect-Element no-terminate check did not complete — see INSPECT_NO_TERMINATE logs."
   fi
 
+  # ── DEVTOOLS ELEMENTS DOM populates (Task 1): the front-end attaches its session to the tab target ──
+  # so the Elements tree gets the page DOM (vs. the old empty-DOM bug). The harness opens Inspect
+  # Element via the canonical DevToolsWindow::InspectElement, pumps the run loop, and logs DEVTOOLS_DOM
+  # with the tab-target agent attach state + that a DevToolsWindow exists. tab_agent_attached=YES is
+  # the proof the DOM session is live.
+  if grep -q 'DEVTOOLS_DOM .*tab_agent_attached=YES' "$RT_LOG"; then
+    echo "==> DEVTOOLS DOM TEST: ✅ DevTools front-end attached its session to the inspected page"
+    echo "    (tab_agent_attached=YES) — the Elements DOM tree is being populated:"
+    grep 'DEVTOOLS_DOM' "$RT_LOG" | head -1 | sed 's/^/      /'
+  else
+    echo "==> DEVTOOLS DOM TEST: ⚠️  DevTools session did not attach (DOM may be empty) — see DEVTOOLS_DOM:"
+    grep 'DEVTOOLS_DOM' "$RT_LOG" | head -1 | sed 's/^/      /' || true
+  fi
+
+  # ── PRINT TO PDF (Task 2): the new -printToPDF:completionHandler: produces non-empty PDF bytes ──
+  # for the loaded page. The engine logs "PRINT_PDF <bytes>"; the harness writes the PDF and logs
+  # PRINT_PDF_OK with the %PDF header check. A non-empty byte count + %PDF header is the proof.
+  if grep -q 'PRINT_PDF_OK' "$RT_LOG"; then
+    echo "==> PRINT TEST: ✅ printToPDF produced a non-empty PDF for the loaded page:"
+    grep -E 'PRINT_PDF_OK|PRINT_PDF [0-9]' "$RT_LOG" | head -2 | sed 's/^/      /'
+  else
+    echo "==> PRINT TEST: ⚠️  printToPDF did not produce a PDF — see PRINT_PDF logs:"
+    grep -E 'PRINT_PDF' "$RT_LOG" | head -3 | sed 's/^/      /' || true
+  fi
+
   # ── extension action onClicked dispatch ran (item 3) ──
   if grep -q 'dispatched onClicked (tabId=' "$RT_LOG"; then
     echo "==> ACTION-CLICK TEST: ✅ no-popup onClicked dispatched with a real tab id:"

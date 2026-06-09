@@ -137,6 +137,19 @@ NS_ASSUME_NONNULL_BEGIN
                inView:(NSView*)view
     completionHandler:(void (^)(NSString* _Nullable result))handler;
 
+#pragma mark - Print to PDF (⌘P, PLAN.md §16)
+
+// Render the WebContents hosted by `view` to a PDF document and call `handler` on the MAIN thread
+// with the PDF bytes (nil on failure / empty page). Melon hosts a bare WebContents with no
+// print-preview UI, so window.print() / ⌘P had no path; this gives the Swift shell a real print
+// capability (it wires the Print menu item to write/open the returned PDF). Implemented via the same
+// headless print-to-PDF path the DevTools `Page.printToPDF` command uses (HeadlessPrintManager +
+// the PDF compositor → print_to_pdf::PdfPrintJob); no chrome Browser / no physical printer required.
+// Defaults: Letter/portrait, chrome default margins, CSS backgrounds included. The handler may fire
+// after this returns (the render+composite is async). Selector: printToPDF:completionHandler:.
+- (void)printToPDF:(NSView*)view
+    completionHandler:(void (^)(NSData* _Nullable pdf))handler;
+
 #pragma mark - Web Store extensions (full MV3, PLAN.md §10, §15)
 
 // Load an UNPACKED extension from a folder (its top directory, where manifest.json lives) into the
