@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// What the command bar should open as (PLAN.md §6B).
 enum CommandBarMode { case newTab, editURL }
@@ -76,13 +77,23 @@ struct SidebarView: View {
                 newTabButton
                 ForEach(open) { tab in
                     TabRow(tab: tab, active: tab.id == browser.activeTabId,
+                           canMoveUp: browser.canMoveTab(tab.id, by: -1),
+                           canMoveDown: browser.canMoveTab(tab.id, by: 1),
                            select: { browser.select(tab.id) },
                            close: { browser.closeTab(tab.id) },
                            pin: { browser.togglePin(tab.id) },
                            duplicate: { browser.duplicate(tab.id) },
                            copyLink: { browser.copyLink(tab.id) },
-                           closeOthers: { browser.closeOthers(tab.id) })
+                           closeOthers: { browser.closeOthers(tab.id) },
+                           moveUp: { browser.moveTab(tab.id, by: -1) },
+                           moveDown: { browser.moveTab(tab.id, by: 1) },
+                           move: { dragged in browser.moveTab(dragged, before: tab.id) })
                 }
+                // Drop past the last row → move to the end.
+                Color.clear.frame(height: 8)
+                    .onDrop(of: [.text], isTargeted: nil) { providers in
+                        TabRow.loadDraggedID(providers) { browser.moveTab($0, before: nil) }
+                    }
             }
             .padding(.horizontal, 8)
         }
@@ -138,13 +149,19 @@ struct SidebarView: View {
 private struct TabRow: View {
     let tab: TabInfo
     let active: Bool
+    var canMoveUp: Bool
+    var canMoveDown: Bool
     var select: () -> Void
     var close: () -> Void
     var pin: () -> Void
     var duplicate: () -> Void
     var copyLink: () -> Void
     var closeOthers: () -> Void
+    var moveUp: () -> Void
+    var moveDown: () -> Void
+    var move: (UUID) -> Void
     @State private var hover = false
+    @State private var dropTargeted = false
 
     var body: some View {
         // A plain tappable row (not a Button) so right-click reliably surfaces the context menu.
@@ -172,17 +189,42 @@ private struct TabRow: View {
             RoundedRectangle(cornerRadius: 8)
                 .fill(active ? Theme.activePill : (hover ? Theme.elevatedHover : .clear))
         )
+        // Insertion indicator at the top edge while a tab is dragged over this row.
+        .overlay(alignment: .top) {
+            if dropTargeted {
+                Capsule().fill(Theme.accent(nil)).frame(height: 2).padding(.horizontal, 6).offset(y: -1)
+            }
+        }
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
         .onHover { hover = $0 }
+        .onDrag { NSItemProvider(object: tab.id.uuidString as NSString) }
+        .onDrop(of: [.text], isTargeted: $dropTargeted) { providers in
+            Self.loadDraggedID(providers, move)
+        }
         .contextMenu {
             Button(tab.pinned ? "Unpin" : "Pin", action: pin)
             Button("Duplicate", action: duplicate)
             Button("Copy Link", action: copyLink)
             Divider()
+            Button("Move Up", action: moveUp).disabled(!canMoveUp)
+            Button("Move Down", action: moveDown).disabled(!canMoveDown)
+            Divider()
             Button("Close Tab", action: close)
             Button("Close Other Tabs", action: closeOthers)
         }
+    }
+
+    /// Pull the dragged tab's UUID out of the drop providers and hand it to `apply` on the main
+    /// thread. Returns true synchronously so SwiftUI accepts the drop.
+    @discardableResult
+    static func loadDraggedID(_ providers: [NSItemProvider], _ apply: @escaping (UUID) -> Void) -> Bool {
+        guard let p = providers.first else { return false }
+        _ = p.loadObject(ofClass: NSString.self) { obj, _ in
+            guard let s = obj as? String, let id = UUID(uuidString: s) else { return }
+            DispatchQueue.main.async { apply(id) }
+        }
+        return true
     }
 }
 

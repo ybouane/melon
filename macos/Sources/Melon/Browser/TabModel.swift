@@ -230,6 +230,42 @@ final class BrowserModel: ObservableObject {
         tabs[idx].pinned.toggle()
     }
 
+    /// Reorder the sidebar tabs (drag-to-reorder): move `id` to just before `target`, or to the end
+    /// of its group when `target` is nil. Operates on the master `tabs` array — since `visibleTabs`
+    /// preserves insertion order, this is exactly the order the sidebar shows — and persists it.
+    func moveTab(_ id: UUID, before target: UUID?) {
+        guard id != target, let from = tabs.firstIndex(where: { $0.id == id }) else { return }
+        let moved = tabs.remove(at: from)
+        if let target, let to = tabs.firstIndex(where: { $0.id == target }) {
+            tabs.insert(moved, at: to)
+        } else {
+            tabs.append(moved)
+        }
+        persistSession()
+    }
+
+    /// Move a tab one slot up/down within its visible group (sidebar context menu — a guaranteed,
+    /// click-driven reorder that complements drag-and-drop). `dir` is -1 (up) or +1 (down).
+    func moveTab(_ id: UUID, by dir: Int) {
+        let group = visibleTabs.filter { $0.pinned == (info(id)?.pinned ?? false) }
+        guard let gi = group.firstIndex(where: { $0.id == id }) else { return }
+        let target = gi + dir
+        guard target >= 0, target < group.count else { return }   // already at an edge
+        if dir < 0 {
+            moveTab(id, before: group[target].id)                  // before the upper neighbour
+        } else if target + 1 < group.count {
+            moveTab(id, before: group[target + 1].id)              // before the one past the lower neighbour
+        } else {
+            moveTab(id, before: nil)                               // to the end
+        }
+    }
+    /// Can this tab move up / down within its visible group? (for enabling the menu items)
+    func canMoveTab(_ id: UUID, by dir: Int) -> Bool {
+        let group = visibleTabs.filter { $0.pinned == (info(id)?.pinned ?? false) }
+        guard let gi = group.firstIndex(where: { $0.id == id }) else { return false }
+        return (gi + dir) >= 0 && (gi + dir) < group.count
+    }
+
     func toggleSplit() {
         guard let active = activeTabId else { return }
         if paneOrder.count >= 2 {
