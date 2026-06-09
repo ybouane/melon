@@ -31,6 +31,9 @@
 - (void)observe:(NSView*)view onChange:(void (^)(NSDictionary<NSString*, id>*))onChange;
 - (void)capturePNG:(NSView*)view toPath:(NSString*)path done:(void (^)(BOOL))done;
 - (NSData*)snapshotPNGForView:(NSView*)view;
+- (void)runJavaScript:(NSString*)js
+               inView:(NSView*)view
+    completionHandler:(void (^)(NSString* result))handler;
 @end
 
 namespace {
@@ -43,6 +46,41 @@ NSWindow* g_window = nil;
 NSView* g_web_view = nil;
 bool g_captured = false;
 
+// Synthesize a real right-mouse-down/up on the web view so Chromium's renderer round-trips a
+// context-menu request back to the browser, exercising the live HandleContextMenu -> NSMenu path
+// (the same path a user's right-click hits). We set MELON_CTXMENU_AUTOCANCEL so the engine auto-
+// dismisses the modal popup; the engine logs the menu items it built, which is the evidence the
+// context menu actually pops up.
+void SynthesizeRightClick() {
+  if (!g_window || !g_web_view) {
+    return;
+  }
+  NSRect b = g_web_view.bounds;
+  NSPoint inView = NSMakePoint(NSMidX(b), NSMidY(b));
+  NSPoint inWindow = [g_web_view convertPoint:inView toView:nil];
+  NSLog(@"[render_test] synthesizing right-click at view(%.0f,%.0f)", inView.x, inView.y);
+  NSEvent* down = [NSEvent mouseEventWithType:NSEventTypeRightMouseDown
+                                     location:inWindow
+                                modifierFlags:0
+                                    timestamp:[NSProcessInfo processInfo].systemUptime
+                                 windowNumber:g_window.windowNumber
+                                      context:nil
+                                  eventNumber:0
+                                   clickCount:1
+                                     pressure:1.0];
+  NSEvent* up = [NSEvent mouseEventWithType:NSEventTypeRightMouseUp
+                                   location:inWindow
+                              modifierFlags:0
+                                  timestamp:[NSProcessInfo processInfo].systemUptime
+                               windowNumber:g_window.windowNumber
+                                    context:nil
+                                eventNumber:0
+                                 clickCount:1
+                                   pressure:0.0];
+  [g_window sendEvent:down];
+  [g_window sendEvent:up];
+}
+
 // Capture the page and quit. Guarded so the multiple triggers (load-finished + safety timer) only
 // fire once.
 void CaptureAndQuit(const char* reason) {
@@ -51,6 +89,19 @@ void CaptureAndQuit(const char* reason) {
   }
   g_captured = true;
   NSLog(@"[render_test] capturing (%s) -> %@", reason, g_out);
+
+  // Exercise -runJavaScript:inView:completionHandler: (the test-automation API the Swift shell calls
+  // as runJavaScript(_:inView:completionHandler:)). We eval a small expression and log the result;
+  // this proves JS eval is wired against the live page (not chrome://). Synchronous-enough for the
+  // harness because the renderer responds within the run loop we are already pumping.
+  [g_engine runJavaScript:@"document.title + ' | ' + (document.body ? document.body.innerText.slice(0,60) : '')"
+                   inView:g_web_view
+        completionHandler:^(NSString* result) {
+          NSLog(@"[render_test] runJavaScript result = %@", result);
+        }];
+
+  // Trigger the right-click context menu (logs the built menu items as evidence it pops up).
+  SynthesizeRightClick();
 
   // Also exercise the SYNCHRONOUS snapshot API (-snapshotPNGForView:) the Swift shell calls. This
   // proves snapshotPNGForView: returns valid PNG NSData for the same rendered page, written to

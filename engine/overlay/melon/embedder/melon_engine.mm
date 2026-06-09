@@ -49,15 +49,25 @@
 #include "base/strings/sys_string_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/values.h"
+#include "base/json/json_writer.h"
 #include "ui/base/ui_base_paths.h"
 #include "components/viz/common/frame_sinks/copy_output_result.h"
 #include "content/public/app/content_main.h"
 #include "content/public/app/content_main_runner.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
+#include "content/public/browser/context_menu_params.h"
+#include "content/public/browser/devtools_agent_host.h"
+#include "content/public/browser/page_navigator.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/visibility.h"
+#include "content/public/browser/web_contents_delegate.h"
+#include "content/public/common/isolated_world_ids.h"
 #include "content/public/common/main_function_params.h"
+#include "third_party/blink/public/common/context_menu_data/edit_flags.h"
+#include "ui/base/window_open_disposition.h"
 #include "melon/embedder/melon_main_delegate.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/skia/include/core/SkPixmap.h"
@@ -90,6 +100,10 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/browser_process.h"
+// chrome's DevTools window manager — opens a real (chrome-managed) DevTools window for an
+// inspected WebContents. Reachable because Melon.framework links //chrome:chrome_dll. Used by the
+// context menu's "Inspect Element".
+#include "chrome/browser/devtools/devtools_window.h"
 
 namespace {
 
@@ -107,6 +121,212 @@ std::string ToStd(NSString* s) {
 }
 
 }  // namespace
+
+#pragma mark - Native right-click context menu
+
+// Tags identifying each context-menu command. The NSMenuItem for a command carries this as its
+// `tag`; -melonContextMenuAction: dispatches on it. (Kept simple/explicit rather than a target per
+// item — Chromium's embedded WebContents has no chrome Browser/RenderViewContextMenu to drive.)
+typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
+  kMelonCtxBack = 1,
+  kMelonCtxForward,
+  kMelonCtxReload,
+  kMelonCtxCopy,
+  kMelonCtxPaste,
+  kMelonCtxSelectAll,
+  kMelonCtxCopyLinkAddress,
+  kMelonCtxOpenLinkInNewTab,
+  kMelonCtxInspectElement,
+};
+
+// Builds + shows a native NSMenu for a right-click on the embedded WebContents, driven entirely by
+// content::ContextMenuParams (Melon hosts a bare WebContents with no chrome Browser/BrowserView, so
+// nothing else handles the context menu). The controller captures the small amount of state each
+// action needs (the WebContents, the link URL, the click point + frame, the page profile) at the
+// time the menu is shown; it is retained for the lifetime of the popup via an associated reference
+// in -showForWebContents:... and released when the menu closes.
+@interface MelonContextMenuController : NSObject <NSMenuDelegate>
+@end
+
+@implementation MelonContextMenuController {
+  content::WebContents* _webContents;  // not owned; valid while the menu is up (synchronous popup).
+  content::RenderFrameHost* _frame;    // the frame the menu was invoked on (for Inspect Element).
+  std::string _linkURL;                // unfiltered link url, for "Copy Link Address" / open.
+  int _x;                              // click x, in the frame's view coords (for Inspect Element).
+  int _y;                              // click y.
+}
+
+- (NSMenuItem*)itemWithTitle:(NSString*)title
+                         tag:(MelonContextMenuTag)tag
+                     enabled:(BOOL)enabled {
+  NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:title
+                                                action:@selector(melonContextMenuAction:)
+                                         keyEquivalent:@""];
+  item.target = self;
+  item.tag = tag;
+  item.enabled = enabled;
+  return item;
+}
+
+// Build the menu from params and pop it up at the click location inside `nsview`. Returns YES if a
+// menu was shown. The popup is synchronous (popUpMenuPositioningItem:…) so `_webContents` etc. stay
+// valid for the duration; the menu item action runs before this returns.
+- (BOOL)showForWebContents:(content::WebContents*)wc
+                     frame:(content::RenderFrameHost*)frame
+                    params:(const content::ContextMenuParams&)params
+                    inView:(NSView*)nsview {
+  _webContents = wc;
+  _frame = frame;
+  _linkURL = params.unfiltered_link_url.is_valid()
+                 ? params.unfiltered_link_url.spec()
+                 : params.link_url.spec();
+  _x = params.x;
+  _y = params.y;
+
+  const bool hasLink = !_linkURL.empty();
+  const int edit = params.edit_flags;
+  const bool canCopy = (edit & blink::kCanCopy) != 0 || !params.selection_text.empty();
+  const bool canPaste = (edit & blink::kCanPaste) != 0 && params.is_editable;
+  const bool canSelectAll = (edit & blink::kCanSelectAll) != 0;
+
+  NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Melon"];
+  menu.autoenablesItems = NO;  // we set -enabled explicitly from the edit flags / nav state.
+  menu.delegate = self;
+
+  content::NavigationController& nav = wc->GetController();
+  [menu addItem:[self itemWithTitle:@"Back" tag:kMelonCtxBack enabled:nav.CanGoBack()]];
+  [menu addItem:[self itemWithTitle:@"Forward" tag:kMelonCtxForward enabled:nav.CanGoForward()]];
+  [menu addItem:[self itemWithTitle:@"Reload" tag:kMelonCtxReload enabled:YES]];
+  [menu addItem:[NSMenuItem separatorItem]];
+
+  if (hasLink) {
+    [menu addItem:[self itemWithTitle:@"Open Link in New Tab"
+                                  tag:kMelonCtxOpenLinkInNewTab
+                              enabled:YES]];
+    [menu addItem:[self itemWithTitle:@"Copy Link Address"
+                                  tag:kMelonCtxCopyLinkAddress
+                              enabled:YES]];
+    [menu addItem:[NSMenuItem separatorItem]];
+  }
+
+  [menu addItem:[self itemWithTitle:@"Copy" tag:kMelonCtxCopy enabled:canCopy]];
+  [menu addItem:[self itemWithTitle:@"Paste" tag:kMelonCtxPaste enabled:canPaste]];
+  [menu addItem:[self itemWithTitle:@"Select All" tag:kMelonCtxSelectAll enabled:canSelectAll]];
+  [menu addItem:[NSMenuItem separatorItem]];
+  [menu addItem:[self itemWithTitle:@"Inspect Element"
+                                tag:kMelonCtxInspectElement
+                            enabled:YES]];
+
+  // params.x/params.y are in the frame-view's coordinate space, origin top-left (web coords). Convert
+  // to the NSView's (origin bottom-left) and pop up there. If conversion is unavailable, fall back to
+  // the current mouse location (popUpMenuPositioningItem with a zero point + nil view uses the mouse).
+  NSPoint where = NSZeroPoint;
+  NSView* anchor = nsview;
+  if (nsview && nsview.window) {
+    where = NSMakePoint(_x, nsview.bounds.size.height - _y);
+  } else {
+    // No on-screen window to anchor in: positioning in a view without a window throws. Pop up at
+    // the current mouse location instead (nil view).
+    anchor = nil;
+  }
+
+  // Log the menu we built (item titles + enablement) so verification can confirm the right-click
+  // path produced a real, populated menu — independent of the modal popup.
+  NSMutableArray<NSString*>* titles = [NSMutableArray array];
+  for (NSMenuItem* it in menu.itemArray) {
+    if (it.isSeparatorItem) {
+      [titles addObject:@"---"];
+    } else {
+      [titles addObject:[NSString stringWithFormat:@"%@%@", it.title,
+                                                   it.isEnabled ? @"" : @"(disabled)"]];
+    }
+  }
+  NSLog(@"[MelonEngine] context menu (link=%s editable=%@): %@",
+        hasLink ? "yes" : "no", params.is_editable ? @"yes" : @"no",
+        [titles componentsJoinedByString:@" | "]);
+
+  // Verification hook: popUpMenuPositioningItem: is modal (it runs its own event-tracking loop until
+  // the user picks/dismisses). For an automated harness with no user, set MELON_CTXMENU_AUTOCANCEL=1
+  // to schedule an auto-dismiss so the harness can prove the menu popped up without hanging. The
+  // timer is added to the tracking run-loop mode (NSEventTrackingRunLoopMode) so it fires while the
+  // menu is up. In the real app the env var is unset and the menu behaves normally.
+  if ([[NSProcessInfo processInfo] environment][@"MELON_CTXMENU_AUTOCANCEL"]) {
+    NSTimer* t = [NSTimer timerWithTimeInterval:0.4
+                                        repeats:NO
+                                          block:^(NSTimer* _Nonnull timer) {
+                                            NSLog(@"[MelonEngine] context menu auto-cancel (harness)");
+                                            [menu cancelTrackingWithoutAnimation];
+                                          }];
+    [[NSRunLoop currentRunLoop] addTimer:t forMode:NSEventTrackingRunLoopMode];
+  }
+
+  BOOL shown = [menu popUpMenuPositioningItem:nil atLocation:where inView:anchor];
+  NSLog(@"[MelonEngine] context menu popUp returned %@", shown ? @"YES" : @"NO");
+  return shown;
+}
+
+- (void)melonContextMenuAction:(NSMenuItem*)sender {
+  if (!_webContents) {
+    return;
+  }
+  content::WebContents* wc = _webContents;
+  switch (static_cast<MelonContextMenuTag>(sender.tag)) {
+    case kMelonCtxBack:
+      if (wc->GetController().CanGoBack()) {
+        wc->GetController().GoBack();
+      }
+      break;
+    case kMelonCtxForward:
+      if (wc->GetController().CanGoForward()) {
+        wc->GetController().GoForward();
+      }
+      break;
+    case kMelonCtxReload:
+      wc->GetController().Reload(content::ReloadType::NORMAL, /*check_for_repost=*/true);
+      break;
+    case kMelonCtxCopy:
+      wc->Copy();
+      break;
+    case kMelonCtxPaste:
+      wc->Paste();
+      break;
+    case kMelonCtxSelectAll:
+      wc->SelectAll();
+      break;
+    case kMelonCtxCopyLinkAddress: {
+      NSPasteboard* pb = [NSPasteboard generalPasteboard];
+      [pb clearContents];
+      [pb setString:base::SysUTF8ToNSString(_linkURL) forType:NSPasteboardTypeString];
+      break;
+    }
+    case kMelonCtxOpenLinkInNewTab: {
+      // Melon hosts a bare WebContents and owns tabs in the Swift shell, so there is no engine-side
+      // tab manager to spawn into. We route the link through WebContents::OpenURL with a
+      // NEW_FOREGROUND_TAB disposition: the WebContentsDelegate (MelonWebContentsDelegate) handles
+      // it — it currently navigates the current WebContents (a functional default) and is the single
+      // seam where the shell can later hook real new-tab creation. Either way the click does
+      // something real and verifiable.
+      GURL link(_linkURL);
+      if (link.is_valid()) {
+        content::OpenURLParams open(link, content::Referrer(),
+                                    WindowOpenDisposition::NEW_FOREGROUND_TAB,
+                                    ui::PAGE_TRANSITION_LINK,
+                                    /*is_renderer_initiated=*/false);
+        wc->OpenURL(open, /*navigation_handle_callback=*/{});
+      }
+      break;
+    }
+    case kMelonCtxInspectElement:
+      // Open chrome's DevTools window for this frame at the click point. DevToolsWindow manages the
+      // window itself (reachable because we link //chrome:chrome_dll).
+      if (_frame) {
+        DevToolsWindow::InspectElement(_frame, _x, _y);
+      }
+      break;
+  }
+}
+
+@end
 
 namespace melon {
 
@@ -374,11 +594,68 @@ class MelonWebContentsObserver : public content::WebContentsObserver {
   StateCallback callback_;
 };
 
-// One hosted tab: owns the WebContents and its observer. The NSView returned to the shell is
-// the WebContents' own native view (Chromium owns it; it lives as long as the WebContents).
+// The WebContentsDelegate for an embedded WebContents. Melon embeds a bare WebContents with no
+// chrome Browser/BrowserView, so without a delegate nothing handles the context menu (right-click
+// did nothing) or renderer-initiated OpenURL. This minimal delegate:
+//   • HandleContextMenu -> builds + shows a native NSMenu (MelonContextMenuController);
+//   • OpenURL/OpenURLFromTab -> navigates the same WebContents (the engine owns no tab manager; the
+//     Swift shell owns tabs — this is the seam a future shell hook would replace).
+// One instance per hosted WebContents; owned by MelonTab.
+class MelonWebContentsDelegate : public content::WebContentsDelegate {
+ public:
+  MelonWebContentsDelegate() : controller_([[MelonContextMenuController alloc] init]) {}
+  ~MelonWebContentsDelegate() override = default;
+
+  // content::WebContentsDelegate:
+  bool HandleContextMenu(content::RenderFrameHost& render_frame_host,
+                         const content::ContextMenuParams& params) override {
+    content::WebContents* wc =
+        content::WebContents::FromRenderFrameHost(&render_frame_host);
+    if (!wc) {
+      return false;
+    }
+    NSView* view = wc->GetNativeView().GetNativeNSView();
+    [controller_ showForWebContents:wc
+                              frame:&render_frame_host
+                             params:params
+                             inView:view];
+    return true;  // We handled (showed) the menu.
+  }
+
+  // Renderer-asked navigation (e.g. our "Open Link in New Tab" routes here, or a target=_blank).
+  // With no engine-side tab manager we navigate the current WebContents — a real, functional
+  // default. Returns the WebContents the navigation happened in (nullptr if it couldn't start).
+  content::WebContents* OpenURLFromTab(
+      content::WebContents* source,
+      const content::OpenURLParams& params,
+      base::OnceCallback<void(content::NavigationHandle&)> navigation_handle_callback)
+      override {
+    if (!source || !params.url.is_valid()) {
+      return nullptr;
+    }
+    content::NavigationController::LoadURLParams load(params.url);
+    load.transition_type = params.transition;
+    load.referrer = params.referrer;
+    base::WeakPtr<content::NavigationHandle> handle =
+        source->GetController().LoadURLWithParams(load);
+    if (navigation_handle_callback && handle) {
+      std::move(navigation_handle_callback).Run(*handle);
+    }
+    return source;
+  }
+
+ private:
+  MelonContextMenuController* __strong controller_;
+};
+
+// One hosted tab: owns the WebContents, its observer, and its delegate. The NSView returned to the
+// shell is the WebContents' own native view (Chromium owns it; it lives as long as the WebContents).
+// DECLARATION ORDER MATTERS: members are destroyed in reverse, so web_contents (which holds raw
+// pointers to delegate_ + observer_) must be declared LAST so it is destroyed FIRST.
 struct MelonTab {
-  std::unique_ptr<content::WebContents> web_contents;
+  std::unique_ptr<MelonWebContentsDelegate> delegate;
   std::unique_ptr<MelonWebContentsObserver> observer;
+  std::unique_ptr<content::WebContents> web_contents;
 };
 
 }  // namespace melon
@@ -692,21 +969,23 @@ struct MelonTab {
 
   __block NSData* result_png = nil;
   __block bool done = false;
-  // Nestable so it can run inside the host's already-running run loop (the Swift-owned [NSApp run]
-  // in Mode B, or the harness ui_task RunLoop in Mode A).
-  base::RunLoop run_loop(base::RunLoop::Type::kNestableTasksAllowed);
-  base::OnceClosure quit = run_loop.QuitClosure();
 
-  // CopyFromSurface's callback runs on the UI thread (same thread we're nesting on). It encodes the
-  // bitmap, stashes the NSData, and quits the nested loop. A timeout on CopyFromSurface itself
-  // guarantees the callback always fires (success OR error), so the nested RunLoop always quits.
-  __block base::OnceClosure quit_holder = std::move(quit);
+  // IMPORTANT (Mode B fix): we must NOT block on base::RunLoop::Run() here. Under Mode B the UI
+  // pump is the Melon external pump attached to the HOST's CFRunLoop; a nested base::RunLoop::Run()
+  // does not reliably drive the CoreAnimation/compositor commit + GPU read-back that CopyFromSurface
+  // depends on, so the callback either never fires or returns only the page background (no painted
+  // frame). Instead we pump the macOS run loop DIRECTLY with CFRunLoopRunInMode in a tight loop
+  // until the CopyFromSurface callback sets `done`, with an overall timeout. Pumping the real
+  // CFRunLoop processes the AppKit/CoreAnimation display-link + GPU IPC that actually delivers a
+  // fully painted frame — this is what makes the in-app (Mode B) snapshot contain text, not just the
+  // background. (The 10s CopyFromSurface timeout still guarantees the callback fires eventually, so
+  // this also terminates if the surface never arrives.)
   rwhv->CopyFromSurface(
       gfx::Rect(),  // entire surface
       gfx::Size(),  // no rescale
       base::Seconds(10),
       base::BindOnce(
-          [](NSData* __strong* out_png, bool* out_done, base::OnceClosure* quit_holder_ptr,
+          [](NSData* __strong* out_png, bool* out_done,
              const content::CopyFromSurfaceResult& result) {
             if (result.has_value()) {
               *out_png = melon::EncodeSkBitmapToPNG(result->bitmap);
@@ -714,16 +993,21 @@ struct MelonTab {
               NSLog(@"[MelonEngine] snapshotPNGForView: CopyFromSurface returned no bitmap");
             }
             *out_done = true;
-            if (*quit_holder_ptr) {
-              std::move(*quit_holder_ptr).Run();
-            }
           },
-          &result_png, &done, &quit_holder));
+          &result_png, &done));
 
-  // Block (pumping the UI thread) until the callback fires. If CopyFromSurface ever returned
-  // without invoking the callback, this would hang — but the 10s timeout above guarantees it fires.
+  // Drive the host CFRunLoop until the read-back completes (or we hit the wall-clock deadline). Each
+  // CFRunLoopRunInMode pass runs the loop for up to 50ms (returning early when a source fires), which
+  // pumps AppKit + Chromium's posted UI tasks + the compositor frame delivery. This is the canonical
+  // "pump while waiting" pattern and is safe to call re-entrantly inside the host's [NSApp run].
+  const NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + 12.0;
+  while (!done && [NSDate timeIntervalSinceReferenceDate] < deadline) {
+    @autoreleasepool {
+      CFRunLoopRunInMode(kCFRunLoopDefaultMode, /*seconds=*/0.05, /*returnAfterSourceHandled=*/false);
+    }
+  }
   if (!done) {
-    run_loop.Run();
+    NSLog(@"[MelonEngine] snapshotPNGForView: timed out waiting for CopyFromSurface read-back");
   }
 
   NSLog(@"[MelonEngine] snapshotPNGForView: %@ (%lu bytes)",
@@ -774,6 +1058,11 @@ struct MelonTab {
   raw->UpdateWebContentsVisibility(content::Visibility::VISIBLE);
 
   auto tab = std::make_unique<melon::MelonTab>();
+  // Install the WebContentsDelegate so right-click context menus + renderer OpenURL are handled
+  // (a bare embedded WebContents has no chrome Browser to provide these). The delegate is owned by
+  // the tab and outlives the WebContents-delegate pointer relationship for the tab's lifetime.
+  tab->delegate = std::make_unique<melon::MelonWebContentsDelegate>();
+  raw->SetDelegate(tab->delegate.get());
   tab->web_contents = std::move(contents);
   _tabs[view] = std::move(tab);
   return view;
@@ -901,6 +1190,68 @@ struct MelonTab {
   }
   tab->observer = std::make_unique<melon::MelonWebContentsObserver>(
       tab->web_contents.get(), onChange);
+}
+
+#pragma mark - JavaScript evaluation (test automation)
+
+- (void)runJavaScript:(NSString*)js
+               inView:(NSView*)view
+    completionHandler:(void (^)(NSString*))handler {
+  void (^handlerCopy)(NSString*) = [handler copy];
+  // Helper to deliver the result on the main thread, regardless of which thread we end up on.
+  auto deliver = ^(NSString* result) {
+    if (!handlerCopy) {
+      return;
+    }
+    if (NSThread.isMainThread) {
+      handlerCopy(result);
+    } else {
+      dispatch_async(dispatch_get_main_queue(), ^{ handlerCopy(result); });
+    }
+  };
+
+  content::WebContents* wc = [self contentsForView:view];
+  if (!wc) {
+    deliver(nil);
+    return;
+  }
+  content::RenderFrameHost* frame = wc->GetPrimaryMainFrame();
+  if (!frame) {
+    deliver(nil);
+    return;
+  }
+
+  // ExecuteJavaScriptForTests CHECK()s RenderFrameHostImpl::CanExecuteJavaScript(), which is false
+  // for ordinary http(s) pages unless injection is globally allowed. Opt in (idempotent global
+  // flag, set only when this automation entry point is actually used) so eval works on real pages.
+  content::RenderFrameHost::AllowInjectingJavaScript();
+
+  // ExecuteJavaScriptForTests in the GLOBAL world: plain ExecuteJavaScript is restricted to
+  // chrome:// / devtools:// URLs, but automation needs to run on arbitrary http(s) pages. The
+  // global world (ISOLATED_WORLD_ID_GLOBAL == the page's main world) is what page automation
+  // expects (same world as the page's own scripts). The result arrives as a base::Value on the UI
+  // thread; we stringify it as JSON (so strings -> "\"x\"", numbers/bools/objects -> their JSON
+  // form, undefined/no-result -> "null"), matching WKWebView-style automation semantics closely.
+  std::u16string script = base::SysNSStringToUTF16(js);
+  frame->ExecuteJavaScriptForTests(
+      script,
+      base::BindOnce(
+          [](void (^deliverBlock)(NSString*), base::Value value) {
+            NSString* out = nil;
+            if (value.is_none()) {
+              out = @"null";
+            } else {
+              std::string json;
+              if (base::JSONWriter::Write(value, &json)) {
+                out = base::SysUTF8ToNSString(json);
+              } else {
+                out = @"null";
+              }
+            }
+            deliverBlock(out);
+          },
+          deliver),
+      content::ISOLATED_WORLD_ID_GLOBAL);
 }
 
 #pragma mark - Extensions (MV3, PLAN.md §10/§15)

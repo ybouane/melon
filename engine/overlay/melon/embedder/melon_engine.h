@@ -93,6 +93,17 @@ NS_ASSUME_NONNULL_BEGIN
 // The dictionary keys are documented in melon_engine.mm (kMelonState* constants).
 - (void)observe:(NSView*)view onChange:(void (^)(NSDictionary<NSString*, id>*))onChange;
 
+#pragma mark - JavaScript evaluation (test automation, PLAN.md §16)
+
+// Execute `js` in the WebContents hosted by `view` (the page's main frame, global world) and call
+// `handler` on the MAIN thread with the result stringified as JSON (e.g. `"\"hello\""` for a string,
+// `42` for a number, `null` for undefined/no-result/failure). Uses ExecuteJavaScriptForTests in the
+// global world so it works on arbitrary http(s) pages (plain ExecuteJavaScript is restricted to
+// chrome://). The Swift shell calls this as `runJavaScript(_:inView:completionHandler:)`.
+- (void)runJavaScript:(NSString*)js
+               inView:(NSView*)view
+    completionHandler:(void (^)(NSString* _Nullable result))handler;
+
 #pragma mark - Web Store extensions (full MV3, PLAN.md §10, §15)
 
 // Installed extensions as dicts: id, name, version, iconURL, enabled, optionsURL.

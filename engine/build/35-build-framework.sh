@@ -128,7 +128,9 @@ if [ "$RENDER_TEST" = "1" ]; then
   codesign --force --sign - "$APP" 2>/dev/null || true
 
   echo "==> Running $APP …"
-  "$APP/Contents/MacOS/melon_render_test" "$URL" "$OUTPNG" 2>&1 | grep -ivE "shared_memory_switch|mach_port_rendezvous" || true
+  # MELON_CTXMENU_AUTOCANCEL: the harness synthesizes a right-click to exercise the live context
+  # menu; this makes the engine auto-dismiss the modal popup so the harness doesn't hang.
+  MELON_CTXMENU_AUTOCANCEL=1 "$APP/Contents/MacOS/melon_render_test" "$URL" "$OUTPNG" 2>&1 | grep -ivE "shared_memory_switch|mach_port_rendezvous" || true
   if [ -f "$OUTPNG" ]; then
     echo "==> RENDER TEST: screenshot at $OUTPNG ($(wc -c < "$OUTPNG") bytes)"
   else
