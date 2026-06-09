@@ -87,9 +87,9 @@ struct PaneToolbar: View {
     private func navButton(_ icon: String, _ enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 14, weight: .medium))
                 .frame(width: 30, height: 30)
-                .foregroundStyle(enabled ? Theme.textMuted : Theme.textFaint.opacity(0.5))
+                .foregroundStyle(enabled ? Theme.text.opacity(0.78) : Theme.textFaint.opacity(0.4))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(!enabled)

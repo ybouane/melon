@@ -16,8 +16,8 @@ enum Theme {
     static let separator = Color.white.opacity(0.06)
 
     // URL capsule (top bar)
-    static let capsule = Color.white.opacity(0.06)
-    static let capsuleHover = Color.white.opacity(0.09)
+    static let capsule = Color.white.opacity(0.08)
+    static let capsuleHover = Color.white.opacity(0.11)
 
     // Text — low contrast like Arc
     static let text = Color(hex: 0xECECEF)
