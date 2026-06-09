@@ -34,7 +34,7 @@ final class TabHostView: NSView {
                 panes[id] = p; addSubview(p, positioned: .below, relativeTo: divider); return p
             }()
             pv.setContent(content)
-            pv.setFocused(id == focused)
+            pv.setFocused(id == focused, split: ids.count == 2)
         }
         order = ids
         if ids.count == 2 { if divider.superview == nil { addSubview(divider) } }
@@ -66,7 +66,7 @@ final class PaneView: NSView {
     private let toolbarHost: NSView
     private let card = NSView()
     private var content: NSView?
-    private var focused = false
+    private var ringShown = false
     private let toolbarHeight: CGFloat = 42
 
     init(browser: BrowserModel, tabId: UUID, openCommandBar: @escaping () -> Void, toggleSplit: @escaping () -> Void) {
@@ -101,12 +101,17 @@ final class PaneView: NSView {
         card.addSubview(view)
     }
 
-    func setFocused(_ f: Bool) { guard focused != f else { return }; focused = f; updateBorder() }
+    // Show the accent focus ring only when split (with one pane there's nothing to disambiguate).
+    func setFocused(_ f: Bool, split: Bool) {
+        let ring = f && split
+        guard ringShown != ring else { return }
+        ringShown = ring; updateBorder()
+    }
 
     private func updateBorder() {
         let accent = Theme.nsAccent(nil)
-        card.layer?.borderColor = (focused ? accent.withAlphaComponent(0.65) : NSColor(white: 1, alpha: 0.06)).cgColor
-        card.layer?.borderWidth = focused ? 1.5 : 1
+        card.layer?.borderColor = (ringShown ? accent.withAlphaComponent(0.7) : NSColor(white: 1, alpha: 0.07)).cgColor
+        card.layer?.borderWidth = ringShown ? 1.5 : 1
     }
 
     override func layout() {

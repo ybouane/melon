@@ -111,6 +111,17 @@ final class BrowserModel: ObservableObject {
     }
 
     func host(for id: UUID) -> WebTabHosting? { hosts[id] }
+
+    /// Navigate a host, routing melon:// internal pages to generated HTML (works on BOTH the
+    /// WKWebView fallback and the Chromium engine — the WK URL-scheme handler doesn't apply to
+    /// Chromium's WebContents, so we serve the HTML directly via loadHTML).
+    private func navigate(_ host: WebTabHosting, to url: URL) {
+        if url.scheme == "melon" {
+            host.loadHTML(MelonScheme.html(for: url), baseURL: url)
+        } else {
+            host.load(url)
+        }
+    }
     func info(_ id: UUID) -> TabInfo? { tabs.first { $0.id == id } }
     func underlyingWebView(_ id: UUID) -> WKWebView? { hosts[id]?.underlyingWebView }
 
@@ -135,11 +146,7 @@ final class BrowserModel: ObservableObject {
         } else {
             tabs.append(host.info)
         }
-        if let url {
-            host.load(url)   // http(s) + melon:// (internal pages served by MelonSchemeHandler)
-        } else {
-            host.loadStartPage()
-        }
+        navigate(host, to: url ?? Self.startPage)
         extOpened(id)
         if activate { select(id) }
         persistSession()
@@ -188,7 +195,7 @@ final class BrowserModel: ObservableObject {
     func forward(_ id: UUID) { hosts[id]?.goForward() }
     func reload(_ id: UUID)  { hosts[id]?.reload() }
     func stop(_ id: UUID)    { hosts[id]?.stop() }
-    func load(_ id: UUID, _ url: URL) { hosts[id]?.load(url) }
+    func load(_ id: UUID, _ url: URL) { if let h = hosts[id] { navigate(h, to: url) } }
 
     func closeTab(_ id: UUID) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
@@ -242,8 +249,8 @@ final class BrowserModel: ObservableObject {
         let url = Self.resolve(entry)
         if newTab || activeTabId == nil {
             self.newTab(url: url)
-        } else if let id = activeTabId {
-            hosts[id]?.load(url)
+        } else if let id = activeTabId, let h = hosts[id] {
+            navigate(h, to: url)
         }
     }
 

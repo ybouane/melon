@@ -36,9 +36,10 @@ final class MainWindowController: NSWindowController {
         window.toolbar = nil
         window.isMovableByWindowBackground = true
         window.backgroundColor = NSColor(srgbRed: 0x17/255, green: 0x17/255, blue: 0x19/255, alpha: 1)
+        window.minSize = NSSize(width: 960, height: 640)
         window.setContentSize(NSSize(width: 1380, height: 900))
         window.center()
-        window.setFrameAutosaveName("MelonMainWindowV3")
+        window.setFrameAutosaveName("MelonMainWindowV4")
         self.init(window: window)
         browser.history = history
         browser.bookmarks = bookmarks
