@@ -82,6 +82,22 @@ final class MainWindowController: NSWindowController {
                 WebExtensionsManager.shared.installFromFolder(URL(fileURLWithPath: extPath))
             }
         }
+        // Dev: --melon-test-reorder opens a 2nd tab then programmatically reorders (verifies the
+        // moveTab model + sidebar re-render end-to-end; the drag/context-menu gestures that trigger
+        // it in normal use are standard SwiftUI and can't be driven by synthetic events).
+        if CommandLine.arguments.contains("--melon-test-reorder") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
+                self?.browser.newTab(url: URL(string: "https://example.com"))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
+                    guard let self else { return }
+                    let before = self.browser.visibleTabs.filter { !$0.pinned }
+                    NSLog("[Melon] reorder-test BEFORE: \(before.map { $0.title.prefix(16) })")
+                    if before.count >= 2 { self.browser.moveTab(before.last!.id, before: before.first!.id) }
+                    let after = self.browser.visibleTabs.filter { !$0.pinned }
+                    NSLog("[Melon] reorder-test AFTER:  \(after.map { $0.title.prefix(16) })")
+                }
+            }
+        }
         // Dev: --melon-split opens a second tab and splits, to screenshot split view.
         if CommandLine.arguments.contains("--melon-split") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
@@ -183,15 +199,71 @@ final class MainWindowController: NSWindowController {
             .sink { [weak self] url in self?.browser.newTab(url: url) }
             .store(in: &cancellables)
 
-        // ⌘1…⌘9 → jump to tab N (9 = last), like Safari/Arc.
+        // Browser keyboard shortcuts. Melon's NSApplication is Chromium's `BrowserCrApplication`,
+        // whose event loop does NOT dispatch NSMenu key-equivalents (menu items fire on click only,
+        // verified in-app). So every browser-chrome shortcut is driven from this local key monitor —
+        // which DOES fire — returning nil to consume the event so the focused web view doesn't also
+        // see it. Text-editing shortcuts (⌘C/V/X/A/Z) are deliberately left to the web view / field.
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.modifierFlags.contains(.command),
-                  self.window?.isKeyWindow == true,
-                  let chars = event.charactersIgnoringModifiers, let n = Int(chars), n >= 1, n <= 9
-            else { return event }
-            self.browser.selectTab(number: n)
-            return nil
+            guard let self, self.window?.isKeyWindow == true else { return event }
+            return self.handleShortcut(event) ? nil : event
         }
+    }
+
+    /// Map a key event to a browser command. Returns true if handled (event should be consumed).
+    private func handleShortcut(_ event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let cmd = mods.contains(.command), shift = mods.contains(.shift)
+        let ctrl = mods.contains(.control), opt = mods.contains(.option)
+        let key = (event.charactersIgnoringModifiers ?? "").lowercased()
+
+        // ⌃Tab / ⌃⇧Tab — next / previous tab (keyCode 48 = Tab).
+        if ctrl && !cmd && event.keyCode == 48 {
+            shift ? browser.selectPrevTab() : browser.selectNextTab(); return true
+        }
+        guard cmd else { return false }
+
+        // ⌘⌥ shortcuts.
+        if opt {
+            if key == "b" { browser.newTab(url: URL(string: "melon://bookmarks")); return true }
+            if key == "u" { viewSourceCommand(nil); return true }   // ⌥⌘U — View Source
+            return false
+        }
+        if ctrl { return false }
+
+        switch (shift, key) {
+        case (false, "t"): showCommandBar(.newTab)
+        case (true,  "t"): browser.reopenClosedTab()
+        case (false, "n"): newWindowCommand(nil)
+        case (true,  "n"): promptNewSpace()
+        case (false, "l"): showCommandBar(.editURL)
+        case (false, "o"): openFileCommand(nil)
+        case (false, "w"): closeTabCommand(nil)
+        case (false, "r"), (true, "r"): browser.reload()
+        case (false, "."): browser.stop()
+        case (false, "f"): findCommand(nil)
+        case (false, "g"): findNextCommand(nil)
+        case (true,  "g"): findPrevCommand(nil)
+        case (false, "["): browser.goBack()
+        case (false, "]"): browser.goForward()
+        case (false, "d"): browser.toggleBookmarkActive()
+        case (true,  "h"): browser.go("melon://start")
+        case (false, "y"): browser.newTab(url: URL(string: "melon://history"))
+        case (false, "s"): toggleSidebarCommand(nil)
+        case (false, "\\"): browser.toggleSplit()
+        case (false, ","): showSettingsCommand(nil)
+        case (false, "0"): browser.zoomReset()
+        case (false, "="), (false, "+"), (true, "="): browser.zoomIn()
+        case (false, "-"): browser.zoomOut()
+        case (false, "m"): window?.performMiniaturize(nil)
+        case (false, "q"): NSApplication.shared.terminate(nil)
+        case (false, "1"), (false, "2"), (false, "3"), (false, "4"), (false, "5"),
+             (false, "6"), (false, "7"), (false, "8"), (false, "9"):
+            if let n = Int(key) { browser.selectTab(number: n) }
+        default:
+            return false
+        }
+        return true
     }
 
     // MARK: - Command bar
@@ -233,6 +305,25 @@ final class MainWindowController: NSWindowController {
 
     @objc func newTabCommand(_ sender: Any?)      { showCommandBar(.newTab) }
     @objc func focusAddressCommand(_ sender: Any?) { showCommandBar(.editURL) }
+
+    /// File ▸ Open File… — pick a local file and open it in a new tab (file:// — works on both the
+    /// Chromium engine and the WKWebView fallback).
+    @objc func openFileCommand(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        let open: ([URL]) -> Void = { [weak self] urls in
+            for u in urls { self?.browser.newTab(url: u) }
+        }
+        if let window {
+            panel.beginSheetModal(for: window) { resp in
+                if resp == .OK { open(panel.urls) }
+            }
+        } else if panel.runModal() == .OK {
+            open(panel.urls)
+        }
+    }
     @objc func reloadCommand(_ sender: Any?)      { browser.reload() }
     @objc func goBackCommand(_ sender: Any?)      { browser.goBack() }
     @objc func goForwardCommand(_ sender: Any?)   { browser.goForward() }
@@ -253,6 +344,15 @@ final class MainWindowController: NSWindowController {
     @objc func zoomOutCommand(_ sender: Any?) { browser.zoomOut() }
     @objc func zoomResetCommand(_ sender: Any?) { browser.zoomReset() }
     @objc func homeCommand(_ sender: Any?) { browser.go("melon://start") }
+
+    /// Develop ▸ View Source — open `view-source:<url>` of the active tab in a new tab (Chromium
+    /// renders view-source natively). No-op for internal/melon pages and already-source views.
+    @objc func viewSourceCommand(_ sender: Any?) {
+        guard let u = browser.activeURLString, !u.isEmpty,
+              !u.hasPrefix("view-source:"), !u.hasPrefix("melon:"),
+              let url = URL(string: "view-source:\(u)") else { return }
+        browser.newTab(url: url)
+    }
 
     @objc func copyURLCommand(_ sender: Any?) {
         guard let u = browser.activeURLString else { return }

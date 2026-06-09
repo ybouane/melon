@@ -74,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(file, "New Space", #selector(MainWindowController.newSpaceCommand(_:)), "n", [.command, .shift], target: wc)
         file.addItem(.separator())
         add(file, "Open Location…", #selector(MainWindowController.focusAddressCommand(_:)), "l", target: wc)
+        add(file, "Open File…", #selector(MainWindowController.openFileCommand(_:)), "o", target: wc)
         file.addItem(.separator())
         add(file, "Reopen Closed Tab", #selector(MainWindowController.reopenClosedTabCommand(_:)), "t", [.command, .shift], target: wc)
         add(file, "Close Tab", #selector(MainWindowController.closeTabCommand(_:)), "w", target: wc)
@@ -109,6 +110,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(view, "Toggle Sidebar", #selector(MainWindowController.toggleSidebarCommand(_:)), "s", target: wc)
         add(view, "Toggle Split View", #selector(MainWindowController.toggleSplitCommand(_:)), "\\", target: wc)
         add(view, "Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])
+
+        // Develop
+        let develop = sub(main, "Develop")
+        add(develop, "View Source", #selector(MainWindowController.viewSourceCommand(_:)), "u", [.command, .option], target: wc)
+        develop.addItem(.separator())
+        let inspectNote = NSMenuItem(title: "Inspect Element — right-click any page", action: nil, keyEquivalent: "")
+        inspectNote.isEnabled = false
+        develop.addItem(inspectNote)
 
         // History (dynamic tail)
         let history = sub(main, "History")
