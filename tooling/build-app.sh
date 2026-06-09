@@ -16,9 +16,15 @@ cd "$(dirname "$0")/.."
 ROOT="$PWD"
 
 CONFIG="release"; [ "${1:-}" = "--debug" ] && CONFIG="debug"
-# Output bundle (override with MELON_APP_PATH so WebKit-fallback dev builds don't clobber the
-# real engine app at dist/Melon.app).
-APP="${MELON_APP_PATH:-$ROOT/dist/Melon.app}"
+# Output bundle. A WebKit-fallback build (MELON_NO_ENGINE=1) ALWAYS goes to dist/Melon-dev.app so
+# it can never clobber the real engine app at dist/Melon.app. Override explicitly with MELON_APP_PATH.
+if [ -n "${MELON_APP_PATH:-}" ]; then
+  APP="$MELON_APP_PATH"
+elif [ "${MELON_NO_ENGINE:-0}" = "1" ]; then
+  APP="$ROOT/dist/Melon-dev.app"
+else
+  APP="$ROOT/dist/Melon.app"
+fi
 ENGINE_FW="$ROOT/engine/build/out/Melon.framework"
 # Base bundle id — MUST match the engine's helper bundle ids (com.melon.browser.helper*) and the
 # value MelonMainDelegate pins via SetBaseBundleIDOverride(NSBundle.mainBundle.bundleIdentifier),
@@ -76,25 +82,30 @@ else
 fi
 
 # ── Code-sign ─────────────────────────────────────────────────────────────────────────────────
+# Prefer a STABLE self-signed identity ("Melon Dev", from tooling/setup-signing.sh) so the app's
+# designated requirement is constant across rebuilds → macOS/TCC keeps granted permissions (you
+# accept disk access etc. ONCE). Falls back to ad-hoc ("-") if the identity isn't set up.
 # The Mach-port rendezvous between the browser process and its renderer/GPU/utility children is
-# gated by macOS on code signing; everything must be ad-hoc signed inside-out with the same
-# authority. Sign the framework's inner Mach-Os first (helpers, dylibs), then the framework, then
-# the app. We do NOT use --deep on the app (it skips nested .app helpers' own signing order); we
-# sign each component explicitly.
+# gated on code signing; sign inside-out (helpers, dylibs, framework, then the app) with one identity.
+SIGN_ID="-"
+if security find-certificate -c "Melon Dev" >/dev/null 2>&1; then
+  SIGN_ID="Melon Dev"; echo "==> signing with stable identity: $SIGN_ID"
+else
+  echo "==> signing ad-hoc (run ./tooling/setup-signing.sh once for stable permissions)"
+fi
 if [ "$EMBEDDED_ENGINE" = "1" ]; then
   FW="$APP/Contents/Frameworks/Melon.framework"
   V="$FW/Versions/C"
   echo "==> signing engine helpers + libraries + framework"
   for h in "Melon Helper" "Melon Helper (Renderer)" "Melon Helper (GPU)"; do
-    [ -d "$V/Helpers/$h.app" ] && codesign --force --sign - --timestamp=none "$V/Helpers/$h.app" 2>/dev/null || true
+    [ -d "$V/Helpers/$h.app" ] && codesign --force --sign "$SIGN_ID" --timestamp=none "$V/Helpers/$h.app" 2>/dev/null || true
   done
-  [ -f "$V/Helpers/chrome_crashpad_handler" ] && codesign --force --sign - "$V/Helpers/chrome_crashpad_handler" 2>/dev/null || true
-  for lib in "$V/Libraries/"*.dylib; do [ -f "$lib" ] && codesign --force --sign - "$lib" 2>/dev/null || true; done
-  codesign --force --sign - "$FW" 2>/dev/null || true
+  [ -f "$V/Helpers/chrome_crashpad_handler" ] && codesign --force --sign "$SIGN_ID" "$V/Helpers/chrome_crashpad_handler" 2>/dev/null || true
+  for lib in "$V/Libraries/"*.dylib; do [ -f "$lib" ] && codesign --force --sign "$SIGN_ID" "$lib" 2>/dev/null || true; done
+  codesign --force --sign "$SIGN_ID" "$FW" 2>/dev/null || true
 fi
-# Finally sign the whole app (ad-hoc). --deep here re-signs the SwiftPM binary + nested resources;
-# the engine framework's nested .app helpers were already signed above (codesign tolerates re-sign).
-codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || echo "   (codesign skipped)"
+# Finally sign the whole app. --deep re-signs the SwiftPM binary + nested resources with the same id.
+codesign --force --deep --sign "$SIGN_ID" "$APP" >/dev/null 2>&1 || echo "   (codesign skipped)"
 
 echo "==> built $APP  (engine embedded: $EMBEDDED_ENGINE)"
 echo "    Launch:  open \"$APP\"   (or ./tooling/run-melon.sh to also start the Core)"
