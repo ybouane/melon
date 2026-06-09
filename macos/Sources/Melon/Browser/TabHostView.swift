@@ -67,7 +67,11 @@ final class PaneView: NSView {
     private let card = NSView()
     private var content: NSView?
     private var ringShown = false
-    private let toolbarHeight: CGFloat = 42
+    private let toolbarHeight: CGFloat = 40
+    /// Clears the (transparent, full-size) title bar so the toolbar isn't jammed against the window
+    /// top / swallowed by the window-drag region — and aligns the toolbar with the sidebar's first
+    /// row below the traffic lights (Arc).
+    private let topSafeArea: CGFloat = 28
 
     init(browser: BrowserModel, tabId: UUID, openCommandBar: @escaping () -> Void, toggleSplit: @escaping () -> Void) {
         self.tabId = tabId
@@ -118,8 +122,13 @@ final class PaneView: NSView {
         super.layout()
         let w = bounds.width, h = bounds.height
         let inset = Theme.cardInset
-        toolbarHost.frame = NSRect(x: 0, y: h - toolbarHeight, width: w, height: toolbarHeight)
-        card.frame = NSRect(x: inset, y: inset, width: max(0, w - inset * 2), height: max(0, h - toolbarHeight - inset))
+        // Toolbar sits below the title-bar safe area, inset from the sides like the card.
+        let tbY = h - topSafeArea - toolbarHeight
+        toolbarHost.frame = NSRect(x: inset, y: tbY, width: max(0, w - inset * 2), height: toolbarHeight)
+        // The card floats below the toolbar with an even gap matching the side/bottom insets (Arc):
+        // the toolbar and the web view never share pixels, so they can't overlap.
+        let cardTop = tbY - inset
+        card.frame = NSRect(x: inset, y: inset, width: max(0, w - inset * 2), height: max(0, cardTop - inset))
         content?.frame = card.bounds
         layer?.shadowPath = CGPath(roundedRect: card.frame, cornerWidth: Theme.cardRadius,
                                    cornerHeight: Theme.cardRadius, transform: nil)
