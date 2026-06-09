@@ -1,4 +1,5 @@
 import AppKit
+import WebKit
 
 /// A tab's kind (PLAN.md §1.3): everything is a tab — a web page, a file (code editor), or a
 /// programmer tool. This first pass makes `.web` first-class (browser experience first); `.file`
@@ -37,15 +38,25 @@ protocol WebTabHosting: AnyObject {
     var info: TabInfo { get }
     /// The NSView that renders this tab's content; placed into the content area by `TabHostView`.
     var view: NSView { get }
+    /// The underlying WKWebView (for the Web Extension controller to target), or nil for engine tabs.
+    var underlyingWebView: WKWebView? { get }
     /// Pushed whenever the tab's chrome state (title/url/favicon/loading/back-forward) changes.
     var onChange: ((TabInfo) -> Void)? { get set }
+    /// Pushed with the href of the link under the cursor ("" when none) — Arc hover preview.
+    var onHover: ((String) -> Void)? { get set }
 
     func load(_ url: URL)
+    func loadHTML(_ html: String, baseURL: URL?)
     func loadStartPage()
     func goBack()
     func goForward()
     func reload()
     func stop()
+
+    var zoom: Double { get }
+    func setZoom(_ z: Double)
+    func find(_ text: String, forward: Bool)
+    func clearFind()
 }
 
 /// Builds the right tab backend for the current build (engine when available, else WKWebView).
@@ -66,20 +77,33 @@ enum TabFactory {
 final class BrowserModel: ObservableObject {
     @Published private(set) var tabs: [TabInfo] = []
     @Published var activeTabId: UUID?
-    /// When set, the content area shows `activeTabId` beside `splitTabId` (PLAN.md §11 split view).
-    @Published var splitTabId: UUID?
+    /// The tabs shown in the content area, left→right (1 or 2 — PLAN.md §11 split view). The
+    /// focused pane is `activeTabId` (always one of these). Each pane has its own toolbar.
+    @Published var paneOrder: [UUID] = []
 
     /// The Space whose tabs are currently shown. Changing it re-filters the visible tab list.
     @Published var currentSpaceId: String?
+    /// URL under the cursor in the active page (Arc-style hover preview); "" when none.
+    @Published var hoveredLink: String = ""
 
     private var hosts: [UUID: WebTabHosting] = [:]
     weak var hostView: TabHostView?
 
+    /// Stores (set by the window controller) so navigation feeds history and ⌘D toggles bookmarks.
+    var history: HistoryStore?
+    var bookmarks: BookmarksStore?
+    var session: SessionStore?
+
+    /// Recently closed tabs (url) for reopen (⇧⌘T), most-recent last.
+    private var closed: [URL] = []
+    private var recordedURL: [UUID: String] = [:]
+
     /// A Melon start page shown for empty new tabs.
     static let startPage = URL(string: "melon://start")!
 
+    private var now: Double { Date().timeIntervalSince1970 }
+
     var activeTab: TabInfo? { tabs.first { $0.id == activeTabId } }
-    var splitTab: TabInfo? { splitTabId.flatMap { id in tabs.first { $0.id == id } } }
 
     /// Tabs belonging to the current Space (or unscoped), pinned first then by insertion order.
     var visibleTabs: [TabInfo] {
@@ -87,6 +111,14 @@ final class BrowserModel: ObservableObject {
     }
 
     func host(for id: UUID) -> WebTabHosting? { hosts[id] }
+    func info(_ id: UUID) -> TabInfo? { tabs.first { $0.id == id } }
+    func underlyingWebView(_ id: UUID) -> WKWebView? { hosts[id]?.underlyingWebView }
+
+    /// Notify the Web Extension controller of tab events (no-op pre-15.4).
+    private func extOpened(_ id: UUID)  { if #available(macOS 15.4, *) { WebExtensionsManager.shared.tabOpened(id) } }
+    private func extClosed(_ id: UUID)  { if #available(macOS 15.4, *) { WebExtensionsManager.shared.tabClosed(id) } }
+    private func extActivated(_ id: UUID, _ prev: UUID?) { if #available(macOS 15.4, *) { WebExtensionsManager.shared.tabActivated(id, previous: prev) } }
+    private func extChanged(_ id: UUID) { if #available(macOS 15.4, *) { WebExtensionsManager.shared.tabChanged(id) } }
 
     // MARK: - Tab lifecycle
 
@@ -95,35 +127,93 @@ final class BrowserModel: ObservableObject {
         let id = UUID()
         let host = TabFactory.make(id: id, spaceId: currentSpaceId, kind: kind)
         host.onChange = { [weak self] info in self?.apply(info) }
+        host.onHover = { [weak self] href in self?.hoveredLink = href }
         hosts[id] = host
-        tabs.append(host.info)
+        // Insert just after the active tab (Arc/Chrome behavior), else append.
+        if activate, let aid = activeTabId, let ai = tabs.firstIndex(where: { $0.id == aid }) {
+            tabs.insert(host.info, at: ai + 1)
+        } else {
+            tabs.append(host.info)
+        }
         if let url {
-            host.load(url)
+            host.load(url)   // http(s) + melon:// (internal pages served by MelonSchemeHandler)
         } else {
             host.loadStartPage()
         }
+        extOpened(id)
         if activate { select(id) }
+        persistSession()
         return id
     }
 
+    func duplicate(_ id: UUID) {
+        guard let t = tabs.first(where: { $0.id == id }), let u = URL(string: t.url) else { return }
+        newTab(url: u)
+    }
+    func copyLink(_ id: UUID) {
+        guard let t = tabs.first(where: { $0.id == id }), !t.url.isEmpty else { return }
+        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(t.url, forType: .string)
+    }
+    func closeOthers(_ id: UUID) {
+        for t in tabs where t.id != id { closeTab(t.id) }
+    }
+
+    /// Select a tab from the sidebar: it shows in the focused pane (replacing it), or just focuses
+    /// it if it's already a visible pane.
     func select(_ id: UUID) {
         guard hosts[id] != nil else { return }
-        activeTabId = id
-        if splitTabId == id { splitTabId = nil }
+        let prev = activeTabId
+        if paneOrder.contains(id) {
+            activeTabId = id
+        } else if let prev, let i = paneOrder.firstIndex(of: prev) {
+            paneOrder[i] = id; activeTabId = id
+        } else {
+            paneOrder = [id]; activeTabId = id
+        }
         refreshContent()
+        if prev != id { extActivated(id, prev) }
     }
+
+    /// Click a pane to focus it (keeps the split; just moves focus).
+    func focusPane(_ id: UUID) {
+        guard paneOrder.contains(id), activeTabId != id else { return }
+        let prev = activeTabId
+        activeTabId = id
+        refreshContent()
+        extActivated(id, prev)
+    }
+
+    // Per-pane navigation (each pane's toolbar acts on its own tab).
+    func back(_ id: UUID)    { hosts[id]?.goBack() }
+    func forward(_ id: UUID) { hosts[id]?.goForward() }
+    func reload(_ id: UUID)  { hosts[id]?.reload() }
+    func stop(_ id: UUID)    { hosts[id]?.stop() }
+    func load(_ id: UUID, _ url: URL) { hosts[id]?.load(url) }
 
     func closeTab(_ id: UUID) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
+        if let u = URL(string: tabs[idx].url), !tabs[idx].url.isEmpty { closed.append(u) }
         tabs.remove(at: idx)
         hosts[id] = nil
-        if splitTabId == id { splitTabId = nil }
+        recordedURL[id] = nil
+        extClosed(id)
+        paneOrder.removeAll { $0 == id }
         if activeTabId == id {
-            // Activate the neighbor (Arc behavior: nearest remaining tab in this Space).
+            // Focus the other pane if split, else the nearest remaining tab.
             let pool = visibleTabs
-            activeTabId = pool.last?.id ?? tabs.last?.id
+            activeTabId = paneOrder.first ?? pool.last?.id ?? tabs.last?.id
         }
+        if paneOrder.isEmpty, let a = activeTabId { paneOrder = [a] }
         refreshContent()
+        persistSession()
+    }
+
+    /// Select the nth visible tab (1-based; 9 = last) — ⌘1…⌘9.
+    func selectTab(number n: Int) {
+        let pool = visibleTabs
+        guard !pool.isEmpty else { return }
+        let idx = (n >= 9) ? pool.count - 1 : min(n - 1, pool.count - 1)
+        select(pool[idx].id)
     }
 
     func togglePin(_ id: UUID) {
@@ -133,11 +223,14 @@ final class BrowserModel: ObservableObject {
 
     func toggleSplit() {
         guard let active = activeTabId else { return }
-        if splitTabId != nil {
-            splitTabId = nil
+        if paneOrder.count >= 2 {
+            paneOrder = [active]
+        } else if let other = visibleTabs.last(where: { $0.id != active }) {
+            paneOrder = [active, other.id]
         } else {
-            // Split with the most recent other visible tab.
-            splitTabId = visibleTabs.last(where: { $0.id != active })?.id
+            // Nothing else to split with → open a new tab beside this one.
+            let id = newTab(activate: false)
+            paneOrder = [active, id]
         }
         refreshContent()
     }
@@ -163,13 +256,92 @@ final class BrowserModel: ObservableObject {
 
     private func apply(_ info: TabInfo) {
         guard let idx = tabs.firstIndex(where: { $0.id == info.id }) else { return }
+        let urlChanged = tabs[idx].url != info.url
         tabs[idx] = info
+        // Record a history visit once per committed page load.
+        if !info.isLoading, !info.url.isEmpty, recordedURL[info.id] != info.url {
+            recordedURL[info.id] = info.url
+            history?.record(url: info.url, title: info.title, favicon: info.faviconURL, now: now)
+        }
+        if urlChanged { persistSession() }
+        extChanged(info.id)
     }
 
+    // MARK: - Session restore
+
+    func persistSession() {
+        let saved = tabs.compactMap { t -> SavedTab? in
+            guard let u = URL(string: t.url), u.scheme == "http" || u.scheme == "https" else { return nil }
+            return SavedTab(url: t.url, pinned: t.pinned)
+        }
+        session?.save(saved)
+    }
+
+    /// Restore the previous session's tabs. Returns true if any were reopened.
+    @discardableResult
+    func restoreSession() -> Bool {
+        let saved = session?.load() ?? []
+        guard !saved.isEmpty else { return false }
+        var firstId: UUID?
+        for s in saved {
+            guard let u = URL(string: s.url) else { continue }
+            let id = newTab(url: u, activate: false)
+            if firstId == nil { firstId = id }
+            if s.pinned, let i = tabs.firstIndex(where: { $0.id == id }) { tabs[i].pinned = true }
+        }
+        if let firstId { select(firstId) }
+        return firstId != nil
+    }
+
+    // MARK: - Extended browser actions
+
+    /// Reload every live tab — used after an extension loads so content scripts inject.
+    func reloadAllTabs() { for (_, host) in hosts { host.reload() } }
+
+    func reopenClosedTab() {
+        guard let u = closed.popLast() else { return }
+        newTab(url: u)
+    }
+
+    func selectNextTab() { cycle(+1) }
+    func selectPrevTab() { cycle(-1) }
+    private func cycle(_ dir: Int) {
+        let pool = visibleTabs
+        guard !pool.isEmpty, let cur = activeTabId,
+              let i = pool.firstIndex(where: { $0.id == cur }) else {
+            if let first = pool.first { select(first.id) }; return
+        }
+        let n = (i + dir + pool.count) % pool.count
+        select(pool[n].id)
+    }
+
+    var activeURLString: String? {
+        guard let u = activeTab?.url, !u.isEmpty else { return nil }
+        return u
+    }
+
+    func toggleBookmarkActive() {
+        guard let tab = activeTab, !tab.url.isEmpty else { return }
+        bookmarks?.toggle(url: tab.url, title: tab.title, favicon: tab.faviconURL, now: now)
+    }
+    var activeIsBookmarked: Bool {
+        guard let u = activeTab?.url else { return false }
+        return bookmarks?.contains(u) ?? false
+    }
+
+    func zoomIn()    { activeHost.map { $0.setZoom(min(3.0, $0.zoom + 0.1)) } }
+    func zoomOut()   { activeHost.map { $0.setZoom(max(0.4, $0.zoom - 0.1)) } }
+    func zoomReset() { activeHost?.setZoom(1.0) }
+
+    func find(_ text: String, forward: Bool = true) { activeHost?.find(text, forward: forward) }
+    func clearFind() { activeHost?.clearFind() }
+
+    private var activeHost: WebTabHosting? { activeTabId.flatMap { hosts[$0] } }
+
     private func refreshContent() {
-        let primary = activeTabId.flatMap { hosts[$0]?.view }
-        let secondary = splitTabId.flatMap { hosts[$0]?.view }
-        hostView?.show(primary: primary, secondary: secondary)
+        if paneOrder.isEmpty, let a = activeTabId { paneOrder = [a] }
+        let panes: [(UUID, NSView)] = paneOrder.compactMap { id in hosts[id].map { (id, $0.view) } }
+        hostView?.show(panes: panes, focused: activeTabId)
     }
 
     /// Turn an omnibar string into a URL: explicit scheme → as-is; looks like a host → https://;
@@ -184,7 +356,6 @@ final class BrowserModel: ObservableObject {
         if !q.contains(" "), q.contains("."), let u = URL(string: "https://\(q)") {
             return u
         }
-        let encoded = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q
-        return URL(string: "https://www.google.com/search?q=\(encoded)")!
+        return Prefs.shared.searchURL(q)
     }
 }

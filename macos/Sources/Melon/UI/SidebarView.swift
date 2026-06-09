@@ -3,9 +3,9 @@ import SwiftUI
 /// What the command bar should open as (PLAN.md §6B).
 enum CommandBarMode { case newTab, editURL }
 
-/// The sidebar — NATIVE SwiftUI (PLAN.md §4, §5), Arc-style. Top: window-control inset + nav
-/// controls + the address/search pill. Middle: the vertical tab list (pinned grid + open rows),
-/// scoped to the active Space. Bottom: the Space switcher (the project switcher, §1.1) + new tab.
+/// The sidebar — NATIVE SwiftUI (PLAN.md §4, §5), styled to match Arc exactly. Top: traffic-light
+/// inset + pinned favicon tiles. Middle: the space header + the vertical tab list (soft translucent
+/// active pill, no accent bar). Bottom: the Space switcher (the project switcher, §1.1).
 struct SidebarView: View {
     @ObservedObject var browser: BrowserModel
     @ObservedObject var model: AppModel
@@ -13,157 +13,122 @@ struct SidebarView: View {
     var openCommandBar: (CommandBarMode) -> Void
     var onNewSpace: () -> Void
 
-    private var accent: Color {
-        Theme.accent(model.spaces.first(where: { $0.id == model.activeSpaceId })?.accent)
-    }
+    private var activeSpace: Space? { model.spaces.first { $0.id == model.activeSpaceId } }
+    private var accent: Color { Theme.accent(activeSpace?.accent) }
 
     var body: some View {
         VStack(spacing: 0) {
-            navBar
-            Divider().overlay(Theme.separator)
+            Color.clear.frame(height: 30)          // inset for the traffic lights
+            pinnedTiles
+            spaceHeader
             tabList
-            Divider().overlay(Theme.separator)
+            Spacer(minLength: 0)
             spaceBar
         }
         .background(
-            LinearGradient(colors: [Theme.sidebarTop, Theme.sidebarBottom],
-                           startPoint: .top, endPoint: .bottom)
+            ZStack {
+                LinearGradient(colors: [Theme.sidebarTop, Theme.sidebarBottom],
+                               startPoint: .top, endPoint: .bottom)
+                // Per-space accent tint (Arc's gradient spaces) — subtle, like Arc's near-neutral spaces.
+                LinearGradient(colors: [accent.opacity(0.12), accent.opacity(0.0)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+            .ignoresSafeArea()   // paint behind the title-bar / traffic-light area too
         )
-        .frame(minWidth: 220)
+        .frame(minWidth: 230)
     }
 
-    // MARK: - Top: nav + address pill
-
-    private var navBar: some View {
-        VStack(spacing: 8) {
-            Color.clear.frame(height: 22) // inset for the traffic lights (fullSizeContentView)
-            HStack(spacing: 6) {
-                navButton("chevron.backward", enabled: browser.activeTab?.canGoBack ?? false) { browser.goBack() }
-                navButton("chevron.forward", enabled: browser.activeTab?.canGoForward ?? false) { browser.goForward() }
-                navButton(reloadIcon, enabled: browser.activeTab != nil) {
-                    if browser.activeTab?.isLoading == true { browser.stop() } else { browser.reload() }
-                }
-                addressPill
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.bottom, 10)
-    }
-
-    private var reloadIcon: String { browser.activeTab?.isLoading == true ? "xmark" : "arrow.clockwise" }
-
-    private var addressPill: some View {
-        Button { openCommandBar(.editURL) } label: {
-            HStack(spacing: 6) {
-                Image(systemName: secure ? "lock.fill" : "magnifyingglass")
-                    .font(.system(size: 9))
-                    .foregroundStyle(secure ? Theme.textMuted : Theme.textFaint)
-                Text(addressText)
-                    .font(.system(size: 12))
-                    .foregroundStyle(browser.activeTab?.url.isEmpty == false ? Theme.text : Theme.textFaint)
-                    .lineLimit(1).truncationMode(.tail)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 9).padding(.vertical, 6)
-            .background(Theme.elevated, in: RoundedRectangle(cornerRadius: Theme.radius))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.separator, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var secure: Bool { browser.activeTab?.url.hasPrefix("https://") ?? false }
-
-    private var addressText: String {
-        guard let raw = browser.activeTab?.url, !raw.isEmpty else { return "Search or enter address" }
-        if let host = URL(string: raw)?.host { return host }
-        return raw
-    }
-
-    private func navButton(_ icon: String, enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 12, weight: .medium))
-                .frame(width: 26, height: 26)
-                .foregroundStyle(enabled ? Theme.textMuted : Theme.textFaint.opacity(0.5))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-    }
-
-    // MARK: - Middle: tab list
+    // MARK: - Pinned favicon tiles (Arc top grid)
 
     private var pinned: [TabInfo] { browser.visibleTabs.filter { $0.pinned } }
     private var open: [TabInfo] { browser.visibleTabs.filter { !$0.pinned } }
 
+    @ViewBuilder private var pinnedTiles: some View {
+        if !pinned.isEmpty {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+                ForEach(pinned) { tab in
+                    PinnedTile(tab: tab, active: tab.id == browser.activeTabId, accent: accent) {
+                        browser.select(tab.id)
+                    }
+                }
+            }
+            .padding(.horizontal, 12).padding(.bottom, 6)
+        }
+    }
+
+    // MARK: - Space header
+
+    private var spaceHeader: some View {
+        HStack(spacing: 7) {
+            Text(activeSpace?.icon ?? "🍉").font(.system(size: 13))
+            Text(activeSpace?.name ?? "Melon")
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textMuted)
+            Spacer()
+        }
+        .padding(.horizontal, 14).padding(.vertical, 6)
+    }
+
+    // MARK: - Tab list
+
     private var tabList: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
-                if !pinned.isEmpty {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
-                        ForEach(pinned) { tab in
-                            PinnedTile(tab: tab, active: tab.id == browser.activeTabId, accent: accent) {
-                                browser.select(tab.id)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 10).padding(.vertical, 8)
-                    Divider().overlay(Theme.separator).padding(.horizontal, 10)
-                }
-
                 newTabButton
-
                 ForEach(open) { tab in
-                    TabRow(tab: tab, active: tab.id == browser.activeTabId, accent: accent,
+                    TabRow(tab: tab, active: tab.id == browser.activeTabId,
                            select: { browser.select(tab.id) },
                            close: { browser.closeTab(tab.id) },
-                           pin: { browser.togglePin(tab.id) })
+                           pin: { browser.togglePin(tab.id) },
+                           duplicate: { browser.duplicate(tab.id) },
+                           copyLink: { browser.copyLink(tab.id) },
+                           closeOthers: { browser.closeOthers(tab.id) })
                 }
-                Spacer(minLength: 8)
             }
-            .padding(.horizontal, 6)
-            .padding(.top, 6)
+            .padding(.horizontal, 8)
         }
     }
 
     private var newTabButton: some View {
         Button { openCommandBar(.newTab) } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "plus").font(.system(size: 11, weight: .semibold))
-                Text("New Tab").font(.system(size: 12))
+            HStack(spacing: 9) {
+                Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).frame(width: 16)
+                Text("New Tab").font(.system(size: 13))
                 Spacer()
             }
-            .foregroundStyle(Theme.textMuted)
+            .foregroundStyle(Theme.textFaint)
             .padding(.horizontal, 8).padding(.vertical, 7)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
-    // MARK: - Bottom: spaces
+    // MARK: - Bottom spaces bar
 
     private var spaceBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(model.spaces) { space in
-                    SpaceIcon(space: space,
-                              active: space.id == model.activeSpaceId,
-                              status: model.spaceStatus[space.id] ?? .idle,
-                              accent: Theme.accent(space.accent)) {
-                        model.activeSpaceId = space.id
-                        browser.currentSpaceId = space.id
+        VStack(spacing: 0) {
+            Divider().overlay(Theme.separator)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(model.spaces) { space in
+                        SpaceIcon(space: space,
+                                  active: space.id == model.activeSpaceId,
+                                  status: model.spaceStatus[space.id] ?? .idle,
+                                  accent: Theme.accent(space.accent)) {
+                            model.activeSpaceId = space.id
+                            browser.currentSpaceId = space.id
+                        }
                     }
+                    Button(action: onNewSpace) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.textMuted)
+                            .frame(width: 28, height: 28)
+                            .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 7))
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
                 }
-                Button(action: onNewSpace) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Theme.textMuted)
-                        .frame(width: 30, height: 30)
-                        .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 8))
-                }
-                .buttonStyle(.plain)
+                .padding(.horizontal, 12).padding(.vertical, 9)
             }
-            .padding(.horizontal, 10).padding(.vertical, 10)
         }
     }
 }
@@ -173,54 +138,51 @@ struct SidebarView: View {
 private struct TabRow: View {
     let tab: TabInfo
     let active: Bool
-    let accent: Color
     var select: () -> Void
     var close: () -> Void
     var pin: () -> Void
+    var duplicate: () -> Void
+    var copyLink: () -> Void
+    var closeOthers: () -> Void
     @State private var hover = false
 
     var body: some View {
-        Button(action: select) {
-            HStack(spacing: 8) {
-                Favicon(tab: tab, size: 15)
-                Text(tab.title.isEmpty ? "New Tab" : tab.title)
-                    .font(.system(size: 12))
-                    .foregroundStyle(active ? Theme.text : Theme.textMuted)
-                    .lineLimit(1).truncationMode(.tail)
-                Spacer(minLength: 0)
-                if hover {
-                    Button(action: close) {
-                        Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(Theme.textMuted)
-                            .frame(width: 18, height: 18)
-                            .background(Theme.elevatedHover, in: RoundedRectangle(cornerRadius: 5))
-                    }
-                    .buttonStyle(.plain)
-                } else if tab.isLoading {
-                    ProgressView().controlSize(.small).scaleEffect(0.6).frame(width: 18, height: 18)
+        // A plain tappable row (not a Button) so right-click reliably surfaces the context menu.
+        HStack(spacing: 9) {
+            Favicon(tab: tab, size: 16)
+            Text(tab.title.isEmpty ? "New Tab" : tab.title)
+                .font(.system(size: 13))
+                .foregroundStyle(active ? Theme.text : Theme.textMuted)
+                .lineLimit(1).truncationMode(.tail)
+            Spacer(minLength: 0)
+            if hover {
+                Button(action: close) {
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Theme.textMuted)
+                        .frame(width: 18, height: 18)
+                        .background(Theme.elevatedHover, in: RoundedRectangle(cornerRadius: 5))
                 }
+                .buttonStyle(.plain)
+            } else if tab.isLoading {
+                ProgressView().controlSize(.small).scaleEffect(0.55).frame(width: 18, height: 18)
             }
-            .padding(.horizontal, 8).padding(.vertical, 6)
-            .background(rowBackground)
-            .overlay(alignment: .leading) {
-                if active {
-                    RoundedRectangle(cornerRadius: 2).fill(accent)
-                        .frame(width: 3).padding(.vertical, 6)
-                }
-            }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 8).padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 8)
+                .fill(active ? Theme.activePill : (hover ? Theme.elevatedHover : .clear))
+        )
+        .contentShape(Rectangle())
+        .onTapGesture(perform: select)
         .onHover { hover = $0 }
         .contextMenu {
             Button(tab.pinned ? "Unpin" : "Pin", action: pin)
+            Button("Duplicate", action: duplicate)
+            Button("Copy Link", action: copyLink)
+            Divider()
             Button("Close Tab", action: close)
+            Button("Close Other Tabs", action: closeOthers)
         }
-    }
-
-    private var rowBackground: some View {
-        RoundedRectangle(cornerRadius: Theme.radiusSmall)
-            .fill(active ? accent.opacity(0.16) : (hover ? Theme.elevatedHover : .clear))
     }
 }
 
@@ -232,10 +194,9 @@ private struct PinnedTile: View {
 
     var body: some View {
         Button(action: select) {
-            Favicon(tab: tab, size: 17)
-                .frame(width: 38, height: 38)
-                .background(active ? accent.opacity(0.18) : Theme.elevated, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(active ? accent.opacity(0.6) : .clear, lineWidth: 1.5))
+            Favicon(tab: tab, size: 18)
+                .frame(maxWidth: .infinity).frame(height: 42)
+                .background(active ? Theme.activePill : Theme.elevated, in: RoundedRectangle(cornerRadius: 9))
         }
         .buttonStyle(.plain)
         .help(tab.title)
@@ -250,21 +211,17 @@ private struct Favicon: View {
         Group {
             if let s = tab.faviconURL, let url = URL(string: s) {
                 AsyncImage(url: url) { phase in
-                    if let img = phase.image { img.resizable().scaledToFit() }
-                    else { placeholder }
+                    if let img = phase.image { img.resizable().scaledToFit() } else { placeholder }
                 }
-            } else {
-                placeholder
-            }
+            } else { placeholder }
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: 3))
+        .clipShape(RoundedRectangle(cornerRadius: 4))
     }
 
     private var placeholder: some View {
         Image(systemName: tab.kind == .web ? "globe" : (tab.kind == .file ? "doc.text" : "wrench.and.screwdriver"))
-            .font(.system(size: size * 0.8))
-            .foregroundStyle(Theme.textFaint)
+            .font(.system(size: size * 0.78)).foregroundStyle(Theme.textFaint)
     }
 }
 
@@ -279,19 +236,17 @@ private struct SpaceIcon: View {
         Button(action: action) {
             ZStack(alignment: .topTrailing) {
                 Text(space.icon ?? String(space.name.prefix(1)).uppercased())
-                    .font(.system(size: 14))
-                    .frame(width: 30, height: 30)
-                    .background(active ? accent.opacity(0.22) : Theme.elevated, in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(active ? accent : .clear, lineWidth: 2))
+                    .font(.system(size: 13))
+                    .frame(width: 28, height: 28)
+                    .background(active ? accent.opacity(0.25) : Theme.elevated, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(active ? accent : .clear, lineWidth: 1.5))
                 if status != .idle {
-                    Circle().fill(statusColor).frame(width: 8, height: 8)
-                        .overlay(Circle().stroke(Theme.sidebarBottom, lineWidth: 1.5))
-                        .offset(x: 3, y: -3)
+                    Circle().fill(statusColor).frame(width: 7, height: 7)
+                        .overlay(Circle().stroke(Theme.sidebarBottom, lineWidth: 1.5)).offset(x: 2, y: -2)
                 }
             }
         }
-        .buttonStyle(.plain)
-        .help(space.name)
+        .buttonStyle(.plain).help(space.name)
     }
 
     private var statusColor: Color {

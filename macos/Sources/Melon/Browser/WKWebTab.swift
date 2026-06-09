@@ -6,14 +6,16 @@ import WebKit
 /// top-level pages (no X-Frame-Options blocking), so the entire Arc chrome — tabs, navigation,
 /// favicons, loading state — is exercised against live sites. Swaps for `EngineWebTab` 1:1.
 @MainActor
-final class WKWebTab: NSObject, WebTabHosting, WKNavigationDelegate, WKUIDelegate {
+final class WKWebTab: NSObject, WebTabHosting, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     private(set) var info: TabInfo
     var onChange: ((TabInfo) -> Void)?
+    var onHover: ((String) -> Void)?
 
     private let webView: WKWebView
     private var observations: [NSKeyValueObservation] = []
 
     var view: NSView { webView }
+    var underlyingWebView: WKWebView? { webView }
 
     init(id: UUID, spaceId: String?, kind: TabKind) {
         self.info = TabInfo(id: id, kind: kind, spaceId: spaceId)
@@ -21,12 +23,35 @@ final class WKWebTab: NSObject, WebTabHosting, WKNavigationDelegate, WKUIDelegat
         let config = WKWebViewConfiguration()
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
         config.preferences.javaScriptCanOpenWindowsAutomatically = true
+        config.preferences.isElementFullscreenEnabled = true   // HTML5 fullscreen (YouTube etc.)
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         // A per-Space data store would map to the Space's profile (§1.2); default store for now.
         config.websiteDataStore = .default()
+
+        // Hover-link preview bridge (Arc): report the href under the cursor.
+        let hoverJS = """
+        (function(){
+          function send(h){ try{ window.webkit.messageHandlers.melonHover.postMessage(h||''); }catch(e){} }
+          document.addEventListener('mouseover', function(e){ var a=e.target.closest && e.target.closest('a[href]'); if(a) send(a.href); }, true);
+          document.addEventListener('mouseout', function(e){ if(e.target.closest && e.target.closest('a[href]')) send(''); }, true);
+        })();
+        """
+        config.userContentController.addUserScript(
+            WKUserScript(source: hoverJS, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
+
+        // Serve melon:// internal pages (start/history/bookmarks/settings) via WebKit, not the OS.
+        config.setURLSchemeHandler(MelonSchemeHandler(), forURLScheme: "melon")
+
+        // Attach the Web Extension controller so content scripts / background / APIs run (15.4+).
+        if #available(macOS 15.4, *) {
+            config.webExtensionController = WebExtensionsManager.shared.controller
+        }
+
         self.webView = WKWebView(frame: .zero, configuration: config)
 
         super.init()
+        // Weak handler to avoid a retain cycle (ucc → handler → self → webView → config → ucc).
+        config.userContentController.add(WeakScriptHandler(self), name: "melonHover")
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
@@ -38,22 +63,28 @@ final class WKWebTab: NSObject, WebTabHosting, WKNavigationDelegate, WKUIDelegat
 
     deinit { observations.forEach { $0.invalidate() } }
 
+    func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "melonHover", let href = message.body as? String { onHover?(href) }
+    }
+
     // MARK: - Loading
 
     func load(_ url: URL) {
-        if url.scheme == "melon" { loadStartPage(); return }
         if url.isFileURL {
             webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         } else {
-            webView.load(URLRequest(url: url))
+            webView.load(URLRequest(url: url))   // http(s) + melon:// (served by the scheme handler)
         }
         info.url = url.absoluteString
         push()
     }
 
+    func loadHTML(_ html: String, baseURL: URL?) {
+        webView.loadHTMLString(html, baseURL: baseURL)
+    }
+
     func loadStartPage() {
-        webView.loadHTMLString(StartPage.html, baseURL: nil)
-        info.url = ""
+        webView.load(URLRequest(url: BrowserModel.startPage))
         info.title = "New Tab"
         push()
     }
@@ -62,6 +93,21 @@ final class WKWebTab: NSObject, WebTabHosting, WKNavigationDelegate, WKUIDelegat
     func goForward() { webView.goForward() }
     func reload()    { webView.reload() }
     func stop()      { webView.stopLoading() }
+
+    var zoom: Double { Double(webView.pageZoom) }
+    func setZoom(_ z: Double) { webView.pageZoom = CGFloat(z) }
+
+    func find(_ text: String, forward: Bool) {
+        guard !text.isEmpty else { clearFind(); return }
+        let cfg = WKFindConfiguration()
+        cfg.backwards = !forward
+        cfg.caseSensitive = false
+        cfg.wraps = true
+        webView.find(text, configuration: cfg) { _ in }
+    }
+    func clearFind() {
+        webView.evaluateJavaScript("window.getSelection && window.getSelection().removeAllRanges()", completionHandler: nil)
+    }
 
     // MARK: - KVO → chrome state
 
@@ -76,7 +122,12 @@ final class WKWebTab: NSObject, WebTabHosting, WKNavigationDelegate, WKUIDelegat
             webView.observe(\.url, options: [.new]) { [weak self] wv, _ in
                 Task { @MainActor in
                     guard let self else { return }
-                    if let u = wv.url, u.scheme != nil { self.info.url = u.absoluteString; self.push() }
+                    if let u = wv.url, u.scheme != nil {
+                        let s = u.absoluteString
+                        let blank = (s == "about:blank" || s.hasPrefix("melon://start"))
+                        self.info.url = blank ? "" : s
+                        self.push()
+                    }
                 }
             },
             webView.observe(\.isLoading, options: [.new]) { [weak self] wv, _ in
@@ -113,6 +164,18 @@ final class WKWebTab: NSObject, WebTabHosting, WKNavigationDelegate, WKUIDelegat
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         info.isLoading = false
         push()
+    }
+
+    // Downloads: hand off responses Melon can't display, and explicit downloads.
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        decisionHandler(navigationResponse.canShowMIMEType ? .allow : .download)
+    }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        DownloadsManager.shared.attach(download)
+    }
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        DownloadsManager.shared.attach(download)
     }
 
     /// Open target=_blank / window.open in a new Melon tab instead of a detached WKWebView.
@@ -154,4 +217,13 @@ final class WKWebTab: NSObject, WebTabHosting, WKNavigationDelegate, WKUIDelegat
 extension Notification.Name {
     /// Posted when web content asks to open a URL in a new tab (target=_blank / window.open).
     static let melonOpenInNewTab = Notification.Name("melon.openInNewTab")
+}
+
+/// Weak bridge so the WKUserContentController doesn't retain the tab (avoids a leak).
+final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    init(_ target: WKScriptMessageHandler) { self.target = target }
+    func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(ucc, didReceive: message)
+    }
 }

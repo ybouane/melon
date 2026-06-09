@@ -1,83 +1,202 @@
 import AppKit
 
-/// App lifecycle (PLAN.md §2.1): launch the Core, open the main window, tear the Core down on
-/// quit. The Core is parented to the shell so a running agent/PTY shares the app lifecycle.
+/// App lifecycle (PLAN.md §2.1) + the full browser menu bar. The Core is launched as a child so a
+/// running agent/PTY shares the app lifecycle.
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let core = CoreProcess()
     private var windowController: MainWindowController?
+    private var signalSource: DispatchSourceSignal?
+    /// Retains windows opened via File ▸ New Window.
+    static var extraWindows: [MainWindowController] = []
+
+    private let dynamicTag = 4242
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Load the Chromium engine framework (if embedded) BEFORE anything touches EngineBridge.
+        // The shell links against NOTHING from the framework — it looks the principal class up via
+        // NSClassFromString("MelonEngine") — so the dylib must be loaded into the process first.
+        // This is what flips EngineBridge.shared.isAvailable on (which makes TabFactory build
+        // Chromium-backed EngineWebTabs instead of the WKWebView fallback). Must run before the
+        // window is built (window setup creates the first tab, which lazily inits EngineBridge and
+        // calls initializeBrowserProcess — the Mode B non-blocking Chromium bring-up).
+        EngineLoader.loadIfPresent()
         Notifier.requestAuthorization()
         core.start()
         let wc = MainWindowController()
         windowController = wc
         installMenu(target: wc)
         wc.showWindow(nil)
+        wc.window?.makeKeyAndOrderFront(nil)
+        wc.applyInitialLayout()
         NSApp.activate(ignoringOtherApps: true)
+        installCaptureSignal()
+        // Dev: --melon-shot <path> captures the window a few seconds after launch (deterministic).
+        let shotArg = MainWindowController.argValue("--melon-shot")
+        NSLog("[Melon] --melon-shot = \(shotArg ?? "nil")")
+        if let shot = shotArg {
+            // Force a consistent large frame for dev screenshots (ignore the autosaved size).
+            wc.window?.setContentSize(NSSize(width: 1440, height: 900))
+            wc.window?.center()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { WindowCapture.capture(to: shot) }
+        }
     }
 
-    func applicationWillTerminate(_ notification: Notification) {
-        core.stop()
-    }
-
+    func applicationWillTerminate(_ notification: Notification) { core.stop() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
-    /// Main menu with the browser keyboard map (PLAN.md §3.1 keyboard-first). Browser commands
-    /// target the window controller; text-editing commands use the responder chain.
-    private func installMenu(target wc: MainWindowController) {
-        let mainMenu = NSMenu()
-
-        // App menu
-        let appItem = NSMenuItem(); mainMenu.addItem(appItem)
-        let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About Melon", action: nil, keyEquivalent: "")
-        appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Hide Melon", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        appMenu.addItem(withTitle: "Quit Melon", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        appItem.submenu = appMenu
-
-        // File menu
-        let fileItem = NSMenuItem(); mainMenu.addItem(fileItem)
-        let fileMenu = NSMenu(title: "File")
-        add(fileMenu, "New Tab", #selector(MainWindowController.newTabCommand(_:)), "t", target: wc)
-        add(fileMenu, "New Space", #selector(MainWindowController.newSpaceCommand(_:)), "n", [.command, .shift], target: wc)
-        fileMenu.addItem(.separator())
-        add(fileMenu, "Close Tab", #selector(MainWindowController.closeTabCommand(_:)), "w", target: wc)
-        fileItem.submenu = fileMenu
-
-        // Edit menu (responder chain)
-        let editItem = NSMenuItem(); mainMenu.addItem(editItem)
-        let editMenu = NSMenu(title: "Edit")
-        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-        editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
-        editMenu.addItem(.separator())
-        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        editItem.submenu = editMenu
-
-        // View / navigation menu
-        let viewItem = NSMenuItem(); mainMenu.addItem(viewItem)
-        let viewMenu = NSMenu(title: "View")
-        add(viewMenu, "Open Location…", #selector(MainWindowController.focusAddressCommand(_:)), "l", target: wc)
-        add(viewMenu, "Reload Page", #selector(MainWindowController.reloadCommand(_:)), "r", target: wc)
-        viewMenu.addItem(.separator())
-        add(viewMenu, "Back", #selector(MainWindowController.goBackCommand(_:)), "[", target: wc)
-        add(viewMenu, "Forward", #selector(MainWindowController.goForwardCommand(_:)), "]", target: wc)
-        viewMenu.addItem(.separator())
-        add(viewMenu, "Toggle Split View", #selector(MainWindowController.toggleSplitCommand(_:)), "\\", target: wc)
-        viewItem.submenu = viewMenu
-
-        NSApp.mainMenu = mainMenu
+    /// Returns the controller for the key window (for multi-window correctness).
+    private var active: MainWindowController? {
+        (NSApp.keyWindow?.windowController as? MainWindowController) ?? windowController
     }
 
-    private func add(_ menu: NSMenu, _ title: String, _ action: Selector, _ key: String,
-                     _ mods: NSEvent.ModifierFlags = [.command], target: AnyObject) {
+    // MARK: - Menu
+
+    private func installMenu(target wc: MainWindowController) {
+        let main = NSMenu()
+
+        // App
+        let appMenu = sub(main, "Melon")
+        add(appMenu, "About Melon", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+        appMenu.addItem(.separator())
+        add(appMenu, "Settings…", #selector(MainWindowController.showSettingsCommand(_:)), ",", target: wc)
+        appMenu.addItem(.separator())
+        add(appMenu, "Hide Melon", #selector(NSApplication.hide(_:)), "h")
+        add(appMenu, "Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option])
+        add(appMenu, "Show All", #selector(NSApplication.unhideAllApplications(_:)))
+        appMenu.addItem(.separator())
+        add(appMenu, "Quit Melon", #selector(NSApplication.terminate(_:)), "q")
+
+        // File
+        let file = sub(main, "File")
+        add(file, "New Tab", #selector(MainWindowController.newTabCommand(_:)), "t", target: wc)
+        add(file, "New Window", #selector(MainWindowController.newWindowCommand(_:)), "n", target: wc)
+        add(file, "New Space", #selector(MainWindowController.newSpaceCommand(_:)), "n", [.command, .shift], target: wc)
+        file.addItem(.separator())
+        add(file, "Open Location…", #selector(MainWindowController.focusAddressCommand(_:)), "l", target: wc)
+        file.addItem(.separator())
+        add(file, "Reopen Closed Tab", #selector(MainWindowController.reopenClosedTabCommand(_:)), "t", [.command, .shift], target: wc)
+        add(file, "Close Tab", #selector(MainWindowController.closeTabCommand(_:)), "w", target: wc)
+        add(file, "Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift])
+
+        // Edit
+        let edit = sub(main, "Edit")
+        add(edit, "Undo", Selector(("undo:")), "z")
+        add(edit, "Redo", Selector(("redo:")), "z", [.command, .shift])
+        edit.addItem(.separator())
+        add(edit, "Cut", #selector(NSText.cut(_:)), "x")
+        add(edit, "Copy", #selector(NSText.copy(_:)), "c")
+        add(edit, "Paste", #selector(NSText.paste(_:)), "v")
+        add(edit, "Select All", #selector(NSText.selectAll(_:)), "a")
+        edit.addItem(.separator())
+        let find = NSMenu(title: "Find")
+        let findItem = NSMenuItem(title: "Find", action: nil, keyEquivalent: ""); findItem.submenu = find
+        edit.addItem(findItem)
+        add(find, "Find…", #selector(MainWindowController.findCommand(_:)), "f", target: wc)
+        add(find, "Find Next", #selector(MainWindowController.findNextCommand(_:)), "g", target: wc)
+        add(find, "Find Previous", #selector(MainWindowController.findPrevCommand(_:)), "g", [.command, .shift], target: wc)
+
+        // View
+        let view = sub(main, "View")
+        add(view, "Reload Page", #selector(MainWindowController.reloadCommand(_:)), "r", target: wc)
+        add(view, "Force Reload", #selector(MainWindowController.forceReloadCommand(_:)), "r", [.command, .shift], target: wc)
+        add(view, "Stop", #selector(MainWindowController.stopLoadingCommand(_:)), ".", target: wc)
+        view.addItem(.separator())
+        add(view, "Actual Size", #selector(MainWindowController.zoomResetCommand(_:)), "0", target: wc)
+        add(view, "Zoom In", #selector(MainWindowController.zoomInCommand(_:)), "+", target: wc)
+        add(view, "Zoom Out", #selector(MainWindowController.zoomOutCommand(_:)), "-", target: wc)
+        view.addItem(.separator())
+        add(view, "Toggle Sidebar", #selector(MainWindowController.toggleSidebarCommand(_:)), "s", target: wc)
+        add(view, "Toggle Split View", #selector(MainWindowController.toggleSplitCommand(_:)), "\\", target: wc)
+        add(view, "Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])
+
+        // History (dynamic tail)
+        let history = sub(main, "History")
+        history.delegate = self
+        add(history, "Back", #selector(MainWindowController.goBackCommand(_:)), "[", target: wc)
+        add(history, "Forward", #selector(MainWindowController.goForwardCommand(_:)), "]", target: wc)
+        add(history, "Home", #selector(MainWindowController.homeCommand(_:)), "H", [.command, .shift], target: wc)
+        history.addItem(.separator())
+        add(history, "Show All History", #selector(MainWindowController.showAllHistoryCommand(_:)), "y", target: wc)
+        add(history, "Clear History…", #selector(MainWindowController.clearHistoryCommand(_:)))
+        history.addItem(.separator())  // dynamic items appended below this
+
+        // Bookmarks (dynamic tail)
+        let bookmarks = sub(main, "Bookmarks")
+        bookmarks.delegate = self
+        add(bookmarks, "Add Bookmark", #selector(MainWindowController.addBookmarkCommand(_:)), "d", target: wc)
+        add(bookmarks, "Show All Bookmarks", #selector(MainWindowController.showBookmarksCommand(_:)), "b", [.command, .option], target: wc)
+        bookmarks.addItem(.separator())
+
+        // Window
+        let window = sub(main, "Window")
+        add(window, "Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")
+        add(window, "Zoom", #selector(NSWindow.performZoom(_:)))
+        window.addItem(.separator())
+        add(window, "Show Next Tab", #selector(MainWindowController.selectNextTabCommand(_:)), "\t", [.control], target: wc)
+        add(window, "Show Previous Tab", #selector(MainWindowController.selectPrevTabCommand(_:)), "\t", [.control, .shift], target: wc)
+        window.addItem(.separator())
+        add(window, "Bring All to Front", #selector(NSApplication.arrangeInFront(_:)))
+        NSApp.windowsMenu = window
+
+        // Help
+        let help = sub(main, "Help")
+        add(help, "Melon Help", #selector(MainWindowController.helpCommand(_:)), "?", target: wc)
+        NSApp.helpMenu = help
+
+        NSApp.mainMenu = main
+    }
+
+    /// Rebuild the dynamic tails of History / Bookmarks when opened.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard let wc = active else { return }
+        menu.items.filter { $0.tag == dynamicTag }.forEach { menu.removeItem($0) }
+        let rows: [LinkEntry]
+        switch menu.title {
+        case "History":   rows = wc.history.recent(15)
+        case "Bookmarks": rows = wc.bookmarks.items
+        default: return
+        }
+        if rows.isEmpty {
+            let none = NSMenuItem(title: menu.title == "History" ? "No history yet" : "No bookmarks yet", action: nil, keyEquivalent: "")
+            none.isEnabled = false; none.tag = dynamicTag; menu.addItem(none)
+            return
+        }
+        for e in rows {
+            let it = NSMenuItem(title: e.title.isEmpty ? e.url : e.title,
+                                action: #selector(MainWindowController.openHistoryItem(_:)), keyEquivalent: "")
+            it.representedObject = e.url; it.target = wc; it.tag = dynamicTag
+            menu.addItem(it)
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func sub(_ main: NSMenu, _ title: String) -> NSMenu {
+        let item = NSMenuItem(); main.addItem(item)
+        let menu = NSMenu(title: title); item.submenu = menu
+        return menu
+    }
+
+    @discardableResult
+    private func add(_ menu: NSMenu, _ title: String, _ action: Selector?, _ key: String = "",
+                     _ mods: NSEvent.ModifierFlags = [.command], target: AnyObject? = nil) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
-        item.keyEquivalentModifierMask = mods
+        if !key.isEmpty { item.keyEquivalentModifierMask = mods }
         item.target = target
         menu.addItem(item)
+        return item
+    }
+
+    // MARK: - Self-capture (dev)
+
+    private func installCaptureSignal() {
+        signal(SIGUSR1, SIG_IGN)
+        let src = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
+        src.setEventHandler {
+            WindowCapture.capture(to: ProcessInfo.processInfo.environment["MELON_SHOT_PATH"] ?? "/tmp/melon-shot.png")
+        }
+        src.resume()
+        signalSource = src
     }
 }

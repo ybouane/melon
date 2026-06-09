@@ -1,21 +1,28 @@
 import SwiftUI
 import AppKit
 
-/// Shared visual language for the native chrome (PLAN.md §4 design system). Tuned to read as a
-/// refined, Arc-class browser: deep neutral surfaces, a per-Space accent, soft separators.
+/// Shared visual language for the native chrome (PLAN.md §4) — tuned to match the Arc browser:
+/// a neutral near-black sidebar, very low-contrast text, soft translucent active pills, and a
+/// floating rounded content card.
 enum Theme {
-    // Surfaces
-    static let sidebarTop = Color(hex: 0x1A1C24)
-    static let sidebarBottom = Color(hex: 0x14151C)
-    static let elevated = Color.white.opacity(0.06)
-    static let elevatedHover = Color.white.opacity(0.10)
-    static let elevatedActive = Color.white.opacity(0.14)
-    static let separator = Color.white.opacity(0.07)
+    // Surfaces — neutral near-black, barely-there gradient (Arc's "Entertainment" space look).
+    static let sidebarTop = Color(hex: 0x1C1C20)
+    static let sidebarBottom = Color(hex: 0x171719)
+    static let cardBackground = Color(hex: 0x121214)   // dark backing behind the inset web card
 
-    // Text
-    static let text = Color(hex: 0xE7E9F0)
-    static let textMuted = Color(hex: 0x9CA1B4)
-    static let textFaint = Color(hex: 0x6B7080)
+    static let elevated = Color.white.opacity(0.05)
+    static let elevatedHover = Color.white.opacity(0.06)
+    static let activePill = Color.white.opacity(0.10)   // Arc's active-tab pill (no accent bar)
+    static let separator = Color.white.opacity(0.06)
+
+    // URL capsule (top bar)
+    static let capsule = Color.white.opacity(0.06)
+    static let capsuleHover = Color.white.opacity(0.09)
+
+    // Text — low contrast like Arc
+    static let text = Color(hex: 0xECECEF)
+    static let textMuted = Color(hex: 0x9B9BA3)
+    static let textFaint = Color(hex: 0x6C6C75)
 
     // Status (ambient badges, §13.3)
     static let running = Color(hex: 0xE7B85B)
@@ -23,14 +30,22 @@ enum Theme {
     static let doneUnseen = Color(hex: 0x6FCF7F)
 
     static let radius: CGFloat = 9
-    static let radiusSmall: CGFloat = 6
+    static let radiusSmall: CGFloat = 7
+    static let cardRadius: CGFloat = 10
+    static let cardInset: CGFloat = 10
 
-    /// Resolve a Space's accent (hex string like "#7AC74F") into a Color, with a default melon green.
-    static func accent(_ hex: String?) -> Color {
-        guard let hex, let v = UInt32(hex.replacingOccurrences(of: "#", with: ""), radix: 16) else {
-            return Color(hex: 0x7AC74F)
-        }
-        return Color(hex: v)
+    /// Resolve a Space's accent (hex like "#7AC74F") into a Color, default melon green.
+    static func accent(_ hex: String?) -> Color { Color(hex: accentHex(hex)) }
+
+    /// AppKit NSColor variant of `accent` (for layer tinting).
+    static func nsAccent(_ hex: String?) -> NSColor {
+        let v = accentHex(hex)
+        return NSColor(srgbRed: Double((v >> 16) & 0xFF)/255, green: Double((v >> 8) & 0xFF)/255,
+                       blue: Double(v & 0xFF)/255, alpha: 1)
+    }
+    private static func accentHex(_ hex: String?) -> UInt32 {
+        guard let hex, let v = UInt32(hex.replacingOccurrences(of: "#", with: ""), radix: 16) else { return 0x7AC74F }
+        return v
     }
 }
 
