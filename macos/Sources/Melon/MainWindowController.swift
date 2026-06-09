@@ -239,6 +239,7 @@ final class MainWindowController: NSWindowController {
         case (true,  "n"): promptNewSpace()
         case (false, "l"): showCommandBar(.editURL)
         case (false, "o"): openFileCommand(nil)
+        case (false, "p"): printCommand(nil)
         case (false, "w"): closeTabCommand(nil)
         case (false, "r"), (true, "r"): browser.reload()
         case (false, "."): browser.stop()
@@ -352,6 +353,22 @@ final class MainWindowController: NSWindowController {
     @objc func zoomOutCommand(_ sender: Any?) { browser.zoomOut() }
     @objc func zoomResetCommand(_ sender: Any?) { browser.zoomReset() }
     @objc func homeCommand(_ sender: Any?) { browser.go("melon://start") }
+
+    /// File ▸ Print (⌘P) — render the active tab to a PDF via the engine (headless print) and open
+    /// it (Preview gives the user print-on-paper / save). No-op without the engine or a page.
+    @objc func printCommand(_ sender: Any?) {
+        guard let id = browser.activeTabId, let host = browser.host(for: id),
+              let engine = EngineBridge.shared.engine, engine.printToPDF != nil,
+              browser.activeURLString?.isEmpty == false else { return }
+        let title = browser.info(id)?.title ?? "Page"
+        engine.printToPDF!(host.view) { data in
+            guard let data, !data.isEmpty else { NSLog("[Melon] print: empty PDF"); return }
+            let safe = title.replacingOccurrences(of: "/", with: "-").prefix(60)
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(safe).pdf")
+            do { try data.write(to: url); NSWorkspace.shared.open(url) }
+            catch { NSLog("[Melon] print: write failed \(error)") }
+        }
+    }
 
     /// Develop ▸ View Source — open `view-source:<url>` of the active tab in a new tab (Chromium
     /// renders view-source natively). No-op for internal/melon pages and already-source views.

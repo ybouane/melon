@@ -77,6 +77,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(file, "Open Location…", #selector(MainWindowController.focusAddressCommand(_:)), "l", target: wc)
         add(file, "Open File…", #selector(MainWindowController.openFileCommand(_:)), "o", target: wc)
         file.addItem(.separator())
+        add(file, "Print…", #selector(MainWindowController.printCommand(_:)), "p", target: wc)
+        file.addItem(.separator())
         add(file, "Reopen Closed Tab", #selector(MainWindowController.reopenClosedTabCommand(_:)), "t", [.command, .shift], target: wc)
         add(file, "Close Tab", #selector(MainWindowController.closeTabCommand(_:)), "w", target: wc)
         add(file, "Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift])

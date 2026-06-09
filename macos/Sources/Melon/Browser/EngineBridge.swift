@@ -95,6 +95,9 @@ final class EngineBridge {
     /// Run JS in the view's WebContents; stringified result on the main thread (automation/testing).
     /// ObjC selector `runJavaScript:inView:completionHandler:`.
     @objc optional func runJavaScript(_ js: String, in view: NSView, completionHandler: @escaping (String?) -> Void)
+    /// Render the view's WebContents to a PDF (headless print path) — Print (⌘P). PDF bytes (or nil)
+    /// on the main thread. ObjC selector `printToPDF:completionHandler:`.
+    @objc optional func printToPDF(_ view: NSView, completionHandler: @escaping (Data?) -> Void)
 
     // MARK: - Web Store extensions (full MV3, §10, §15)
     /// Installed extensions as dicts: id, name, version, iconURL, enabled, optionsURL.
