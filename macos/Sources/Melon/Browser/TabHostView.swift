@@ -35,7 +35,9 @@ final class TabHostView: NSView {
             }()
             pv.setContent(content)
             pv.setFocused(id == focused, split: ids.count == 2)
-            pv.setChrome(ids.count == 2)   // per-pane toolbar only when split; else chrome-free (Arc)
+            // Arc keeps ALL panes chrome-free (even in split) — the sidebar address bar drives the
+            // focused pane; click a pane to focus it (accent ring shows which). No per-pane toolbars.
+            pv.setChrome(false)
         }
         order = ids
         if ids.count == 2 { if divider.superview == nil { addSubview(divider) } }

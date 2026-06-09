@@ -292,6 +292,25 @@ final class MainWindowController: NSWindowController {
                 run: { [weak self] in self?.browser.go(u, newTab: true) }))
         }
 
+        // Arc-style command actions — surfaced when you type their name (e.g. "split", "space",
+        // "private", "source", "print"). Only in ⌘T mode (not when editing the current URL).
+        if mode == .newTab {
+            func action(_ icon: String, _ title: String, _ run: @escaping () -> Void) {
+                cands.append(CommandCandidate(icon: icon, title: title, subtitle: "Command", run: run))
+            }
+            action("rectangle.split.2x1", "New Split View") { [weak self] in self?.browser.toggleSplit() }
+            action("square.grid.2x2", "New Space") { [weak self] in self?.promptNewSpace() }
+            action("eyeglasses", "New Private Tab") { [weak self] in self?.newPrivateTabCommand(nil) }
+            action("sidebar.left", "Toggle Sidebar") { [weak self] in self?.toggleSidebarCommand(nil) }
+            action("doc.on.doc", "Copy Current URL") { [weak self] in self?.copyURLCommand(nil) }
+            action("chevron.left.forwardslash.chevron.right", "View Source") { [weak self] in self?.viewSourceCommand(nil) }
+            action("printer", "Print Page") { [weak self] in self?.printCommand(nil) }
+            action("clock.arrow.circlepath", "Show History") { [weak self] in self?.browser.newTab(url: URL(string: "melon://history")) }
+            action("book", "Show Bookmarks") { [weak self] in self?.browser.newTab(url: URL(string: "melon://bookmarks")) }
+            action("gearshape", "Open Settings") { [weak self] in self?.showSettingsCommand(nil) }
+            action("arrow.clockwise", "Reload Page") { [weak self] in self?.browser.reload() }
+        }
+
         commandBar.present(mode: mode, initialText: initial, candidates: cands, over: window) { [weak self] url in
             guard let self else { return }
             switch mode {
