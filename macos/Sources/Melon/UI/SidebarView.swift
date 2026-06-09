@@ -146,7 +146,7 @@ struct SidebarView: View {
 
     @ViewBuilder private var pinnedTiles: some View {
         if !pinned.isEmpty {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 5), spacing: 7) {
                 ForEach(pinned) { tab in
                     PinnedTile(tab: tab, active: tab.id == browser.activeTabId, accent: accent) {
                         browser.select(tab.id)

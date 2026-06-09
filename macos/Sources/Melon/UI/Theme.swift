@@ -12,7 +12,7 @@ enum Theme {
 
     static let elevated = Color.white.opacity(0.05)
     static let elevatedHover = Color.white.opacity(0.06)
-    static let activePill = Color.white.opacity(0.10)   // Arc's active-tab pill (no accent bar)
+    static let activePill = Color.white.opacity(0.16)   // Arc's active-tab pill — prominent, no accent bar
     static let separator = Color.white.opacity(0.06)
 
     // URL capsule (top bar)
