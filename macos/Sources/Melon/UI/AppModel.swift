@@ -80,4 +80,30 @@ final class AppModel: ObservableObject {
             await refresh()
         }
     }
+
+    /// Update a Space's fields (name / accent / icon) — Arc-style space customization.
+    func updateSpace(_ id: String, _ patch: [String: Any]) {
+        Task {
+            _ = try? await client.call("spaces.update", params: ["id": id, "patch": patch], as: Space?.self)
+            await refresh()
+        }
+    }
+    func renameSpace(_ id: String, to name: String) { guard !name.isEmpty else { return }; updateSpace(id, ["name": name]) }
+    func setSpaceAccent(_ id: String, _ hex: String) { updateSpace(id, ["accent": hex]) }
+    func setSpaceIcon(_ id: String, _ icon: String) { updateSpace(id, ["icon": icon]) }
+
+    /// Delete a Space; switches the active Space if the deleted one was active.
+    func deleteSpace(_ id: String) {
+        Task {
+            _ = try? await client.call("spaces.delete", params: ["id": id], as: Space?.self)
+            await refresh()
+            if !spaces.contains(where: { $0.id == activeSpaceId }) { activeSpaceId = spaces.first?.id }
+        }
+    }
+
+    /// Arc-like accent palette for the Space color picker.
+    static let accentPalette: [(name: String, hex: String)] = [
+        ("Green", "7AC74F"), ("Blue", "4F8FF7"), ("Purple", "9B6DF3"), ("Pink", "F36DAE"),
+        ("Orange", "F2994A"), ("Red", "EB5757"), ("Teal", "2FC4B2"), ("Gray", "8A8A92"),
+    ]
 }

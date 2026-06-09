@@ -230,6 +230,26 @@ struct SidebarView: View {
         if alert.runModal() == .alertFirstButtonReturn { browser.renameFolder(folder.id, to: field.stringValue) }
     }
 
+    private func textPrompt(_ title: String, _ info: String, _ initial: String) -> String? {
+        let alert = NSAlert(); alert.messageText = title; alert.informativeText = info
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 22)); field.stringValue = initial
+        alert.accessoryView = field
+        alert.addButton(withTitle: "OK"); alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
+    }
+    private func promptRenameSpace(_ space: Space) {
+        if let n = textPrompt("Rename Space", "", space.name) { model.renameSpace(space.id, to: n) }
+    }
+    private func promptSpaceIcon(_ space: Space) {
+        if let i = textPrompt("Set Space Icon", "Enter an emoji.", space.icon ?? "") { model.setSpaceIcon(space.id, i) }
+    }
+    private func confirmDeleteSpace(_ space: Space) {
+        let alert = NSAlert(); alert.messageText = "Delete “\(space.name)”?"
+        alert.informativeText = "This removes the Space and its tabs from the sidebar."
+        alert.addButton(withTitle: "Delete"); alert.addButton(withTitle: "Cancel")
+        if alert.runModal() == .alertFirstButtonReturn { model.deleteSpace(space.id) }
+    }
+
     private var newTabButton: some View {
         Button { openCommandBar(.newTab) } label: {
             HStack(spacing: 9) {
@@ -258,6 +278,18 @@ struct SidebarView: View {
                                   accent: Theme.accent(space.accent)) {
                             model.activeSpaceId = space.id
                             browser.currentSpaceId = space.id
+                        }
+                        .contextMenu {
+                            Button("Rename…") { promptRenameSpace(space) }
+                            Button("Set Icon…") { promptSpaceIcon(space) }
+                            Menu("Color") {
+                                ForEach(AppModel.accentPalette, id: \.hex) { c in
+                                    Button(c.name) { model.setSpaceAccent(space.id, c.hex) }
+                                }
+                            }
+                            Divider()
+                            Button("Delete Space", role: .destructive) { confirmDeleteSpace(space) }
+                                .disabled(model.spaces.count <= 1)
                         }
                     }
                     Button(action: onNewSpace) {
