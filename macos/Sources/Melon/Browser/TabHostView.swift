@@ -35,6 +35,7 @@ final class TabHostView: NSView {
             }()
             pv.setContent(content)
             pv.setFocused(id == focused, split: ids.count == 2)
+            pv.setChrome(ids.count == 2)   // per-pane toolbar only when split; else chrome-free (Arc)
         }
         order = ids
         if ids.count == 2 { if divider.superview == nil { addSubview(divider) } }
@@ -67,6 +68,9 @@ final class PaneView: NSView {
     private let card = NSView()
     private var content: NSView?
     private var ringShown = false
+    /// Arc shows the URL/nav in the sidebar and keeps the content card chrome-free; we only draw a
+    /// per-pane toolbar when SPLIT (two panes can't share the sidebar's single address bar).
+    private var showsToolbar = false
     private let toolbarHeight: CGFloat = 40
     /// Clears the (transparent, full-size) title bar so the toolbar isn't jammed against the window
     /// top / swallowed by the window-drag region — and aligns the toolbar with the sidebar's first
@@ -112,6 +116,14 @@ final class PaneView: NSView {
         ringShown = ring; updateBorder()
     }
 
+    /// Per-pane toolbar is shown only when split; single-pane content is chrome-free (Arc).
+    func setChrome(_ on: Bool) {
+        guard showsToolbar != on else { return }
+        showsToolbar = on
+        toolbarHost.isHidden = !on
+        needsLayout = true
+    }
+
     private func updateBorder() {
         // Arc's content card is borderless — it floats on a soft drop shadow alone. Only the split
         // focus ring draws a (accent) border, to disambiguate which pane is active.
@@ -124,13 +136,18 @@ final class PaneView: NSView {
         super.layout()
         let w = bounds.width, h = bounds.height
         let inset = Theme.cardInset
-        // Toolbar sits below the title-bar safe area, inset from the sides like the card.
-        let tbY = h - topSafeArea - toolbarHeight
-        toolbarHost.frame = NSRect(x: inset, y: tbY, width: max(0, w - inset * 2), height: toolbarHeight)
-        // The card floats below the toolbar with an even gap matching the side/bottom insets (Arc):
-        // the toolbar and the web view never share pixels, so they can't overlap.
-        let cardTop = tbY - inset
-        card.frame = NSRect(x: inset, y: inset, width: max(0, w - inset * 2), height: max(0, cardTop - inset))
+        if showsToolbar {
+            // Split view: per-pane toolbar below the title-bar safe area, card floating beneath it.
+            let tbY = h - topSafeArea - toolbarHeight
+            toolbarHost.frame = NSRect(x: inset, y: tbY, width: max(0, w - inset * 2), height: toolbarHeight)
+            let cardTop = tbY - inset
+            card.frame = NSRect(x: inset, y: inset, width: max(0, w - inset * 2), height: max(0, cardTop - inset))
+        } else {
+            // Arc single-pane: chrome-free card filling the pane (URL/nav are in the sidebar). The top
+            // inset clears the transparent title bar; sides/bottom use the standard card inset.
+            card.frame = NSRect(x: inset, y: inset, width: max(0, w - inset * 2),
+                                height: max(0, h - topSafeArea - inset))
+        }
         content?.frame = card.bounds
         layer?.shadowPath = CGPath(roundedRect: card.frame, cornerWidth: Theme.cardRadius,
                                    cornerHeight: Theme.cardRadius, transform: nil)
