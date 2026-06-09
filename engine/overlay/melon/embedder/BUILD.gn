@@ -1,0 +1,206 @@
+# Copyright 2026 The Melon Authors. GPL-3.0 (engine layer — PLAN.md §15, §16).
+#
+# Melon.framework — the embeddable Chromium engine the native Swift/AppKit shell loads.
+# This declares two targets:
+#
+#   * source_set("melon_embedder")  — compiles the ObjC++ MelonEngine class against the Chromium
+#                                     browser/content/extensions headers. Fast to iterate:
+#                                     `ninja -C out/Default melon/embedder:melon_embedder`
+#                                     surfaces compile errors WITHOUT the multi-hour full link.
+#
+#   * mac_framework_bundle("Melon") — the loadable framework that links the whole browser layer
+#                                     (//chrome:dependencies pulls in //chrome/browser, which
+#                                     carries the full //extensions MV3 stack — the §15 hard
+#                                     requirement). This is the multi-hour link step. Output:
+#                                     out/Default/Melon.framework, copied to
+#                                     engine/build/out/Melon.framework by 40-package.sh.
+#
+# This GN file is part of the Melon overlay; 20-apply.sh rsyncs overlay/melon/ into src/melon/
+# and patches/0003 adds melon/embedder:Melon to the root build group (BUILD.gn `group("gn_all")`).
+# It only builds inside a synced Chromium checkout.
+
+import("//build/config/mac/rules.gni")
+import("//content/public/app/mac_helpers.gni")
+
+# ── The embedding code: ObjC++ MelonEngine against Chromium public APIs ───────────────────────
+# Compiles standalone so we can validate the embedding surface before the full framework link.
+source_set("melon_embedder") {
+  sources = [
+    "melon_engine.h",
+    "melon_engine.mm",
+    "melon_main_delegate.h",
+    "melon_main_delegate.mm",
+  ]
+
+  # AppKit for NSView/NSWindow; the rest are the Chromium layers the engine drives.
+  frameworks = [
+    "AppKit.framework",
+    "Foundation.framework",
+  ]
+
+  deps = [
+    "//base",
+    "//url",
+
+    # content:: WebContents, NavigationController, WebContentsObserver, ContentMainRunner.
+    "//content/public/app",
+    "//content/public/browser",
+    "//content/public/common",
+
+    # chrome:: Profile / ProfileManager / BrowserProcess — the host for the //extensions stack.
+    "//chrome/browser",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/profiles:profile",
+
+    # MelonMainDelegate subclasses ChromeMainDelegate (the chrome ContentBrowserClient +
+    # //extensions registration). chrome_dll carries it; visibility widened by patches/0004.
+    "//chrome:chrome_dll",
+
+    # //extensions MV3: registry, registrar, manifest handlers (PLAN.md §10, §15).
+    "//extensions/browser",
+    "//extensions/common",
+
+    # WebContents helpers the engine uses: zoom + find-in-page.
+    "//components/zoom",
+    "//components/find_in_page",
+
+    # CopyFromSurface read-back result type (viz::CopyOutputBitmapWithMetadata).
+    "//components/viz/common",
+
+    # blink::ZoomFactorToZoomLevel.
+    "//third_party/blink/public/common",
+
+    # SkBitmap / SkPngEncoder for the verification screenshot path.
+    "//skia",
+
+    # gfx::Rect / gfx::Size.
+    "//ui/gfx/geometry",
+  ]
+
+  # ARC is already in default_compiler_configs for ObjC++ in this tree; no need to add it.
+}
+
+if (is_mac) {
+  # ── Child-process helper apps (renderer / GPU / utility) ────────────────────────────────────
+  # Chromium runs renderers/GPU/utility in separate processes spawned from a helper executable.
+  # We mirror chrome/BUILD.gn's chrome_helper_app template: a tiny bootstrap (melon_helper_main.cc)
+  # that dlopen()s Melon.framework and jumps to its exported ChromeMain (which dispatches on the
+  # --type= switch). The variants differ only by code-signing entitlements (JIT for the renderer,
+  # writable-execute for the GPU/SwiftShader); the executable is the same. The set of variants
+  # comes from //content (content_mac_helpers): default / renderer / gpu.
+  template("melon_helper_app") {
+    mac_app_bundle(target_name) {
+      assert(defined(invoker.helper_name_suffix))
+      assert(defined(invoker.helper_bundle_id_suffix))
+
+      output_name = "Melon Helper" + invoker.helper_name_suffix
+      info_plist = "helper-Info.plist"
+
+      extra_substitutions = [
+        "MELON_BUNDLE_ID=com.melon.browser",
+        "MELON_HELPER_SUFFIX=${invoker.helper_name_suffix}",
+        "MELON_HELPER_BUNDLE_ID_SUFFIX=${invoker.helper_bundle_id_suffix}",
+      ]
+
+      sources = [ "melon_helper_main.cc" ]
+      defines = [ "HELPER_EXECUTABLE" ]
+
+      deps = [
+        "//base/allocator:early_zone_registration_apple",
+        "//sandbox/mac:seatbelt",
+      ]
+    }
+  }
+
+  # Create one helper app per content variant (default/renderer/gpu).
+  foreach(helper_params, content_mac_helpers) {
+    melon_helper_app("melon_helper_app_${helper_params[0]}") {
+      helper_name_suffix = helper_params[2]
+      helper_bundle_id_suffix = helper_params[1]
+    }
+  }
+
+  # Stage the helper apps under Melon.framework/Versions/C/Helpers/.
+  bundle_data("melon_framework_helpers") {
+    sources = []
+    public_deps = []
+    foreach(helper_params, content_mac_helpers) {
+      sources += [ "$root_out_dir/Melon Helper${helper_params[2]}.app" ]
+      public_deps += [ ":melon_helper_app_${helper_params[0]}" ]
+    }
+    outputs = [ "{{bundle_contents_dir}}/Helpers/{{source_file_part}}" ]
+  }
+
+  # ── The loadable framework: links the full browser + extensions stack ──────────────────────
+  # Modeled on chrome/BUILD.gn's mac_framework_bundle("chrome_framework").
+  mac_framework_bundle("Melon") {
+    output_name = "Melon"
+    framework_version = "C"
+    framework_contents = [
+      "Helpers",
+      "Libraries",
+      "Resources",
+    ]
+
+    # Minimal dev Info.plist (notarization-grade plist with versioning comes later, §16).
+    info_plist = "framework-Info.plist"
+
+    deps = [
+      ":melon_embedder",
+
+      # Link the SAME source_set the real chrome_framework links (chrome/BUILD.gn:
+      # mac_framework_bundle("chrome_framework") -> public_deps = [ ":chrome_dll" ]). On a
+      # non-component build chrome_dll is a source_set that bundles //chrome:dependencies +
+      # //content/public/app PLUS the macOS entry glue (chrome_main_delegate.cc,
+      # chrome_crash_reporter_client*.{cc,mm}, chrome_main_mac.mm). Depending on the raw
+      # :dependencies group instead left ChromeCrashReporterClient::Create() (and the rest of the
+      # mac delegate glue) undefined at link. chrome_dll's visibility is widened to //melon via
+      # patches/0004. This gives Melon.framework the exact symbol closure of a working Chromium
+      # framework — incl. the full //chrome/browser + //extensions MV3 stack.
+      "//chrome:chrome_dll",
+    ]
+
+    # Bundle the child-process helper apps under Versions/C/Helpers/ (renderer/gpu/utility).
+    bundle_deps = [ ":melon_framework_helpers" ]
+
+    # NOTE on Resources/Libraries: the generic Chromium runtime artifacts the browser process
+    # needs at startup — chrome_100_percent.pak / chrome_200_percent.pak / resources.pak / the
+    # per-locale locale.pak files / icudtl.dat / the v8 snapshot / ANGLE + SwiftShader dylibs —
+    # are byte-identical to the ones the prior full Chromium build already produced. Rather than
+    # re-plumb chrome's restricted-visibility bundle_data targets (chrome_framework_resources /
+    # *_binaries) into this overlay, 35-build-framework.sh copies them from the already-built
+    # "Chromium Framework.framework" Resources/ + Libraries/ into Melon.framework after the link.
+    # The framework path is resolved at runtime by MelonMainDelegate (dladdr), so base::apple's
+    # ResourceBundle finds them under Versions/C/Resources.
+
+    # The framework is dlopen()ed by the Swift shell; @rpath install_name so the shell can load it
+    # from its app bundle's Frameworks dir (matches chrome_framework's static-build install_name).
+    ldflags = [
+      "-Wl,-install_name,@rpath/Melon.framework/Versions/C/Melon",
+      "-Wl,-rpath,@loader_path/../../../../../..",
+    ]
+
+    # MELON_TODO(info-plist): add info_plist_target once a Melon framework-Info.plist exists
+    # (model on chrome/app/framework-Info.plist via tweak_info_plist). The bundle builds without
+    # one for dev; a real plist is needed for notarization (§16).
+  }
+
+  # ── Verification harness: a standalone AppKit executable that PROVES rendering ───────────────
+  # Links Melon.framework and drives the browser-owns-the-loop bring-up, navigates a real page,
+  # and screenshots the rendered surface. NOT shipped — used by 35-build-framework.sh --render-test
+  # to assert that a page actually paints. See melon_render_test.mm.
+  executable("melon_render_test") {
+    testonly = true
+    sources = [ "melon_render_test.mm" ]
+    frameworks = [
+      "AppKit.framework",
+      "Foundation.framework",
+    ]
+    # Build the framework bundle (Helpers/Resources) first, but do NOT statically link it: the
+    # harness dlopen()s Melon.framework and resolves MelonEngine via NSClassFromString — EXACTLY
+    # how the Swift shell loads it (the framework's symbol-exports config doesn't export the ObjC
+    # class symbol, only the ObjC runtime registration, which NSClassFromString uses). data_deps
+    # (not deps) so we don't pull -framework Melon onto the link line.
+    data_deps = [ ":Melon" ]
+  }
+}

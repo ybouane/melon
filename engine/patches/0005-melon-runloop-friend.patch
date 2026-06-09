@@ -1,0 +1,41 @@
+# Befriend Melon's external (host-driven) UI message pump in base::RunLoop so it can call the
+# private RunLoop::BeforeRun()/AfterRun() — exactly as the iOS MessagePumpUIApplication does
+# (PLAN.md §2.1, §15, §16; Mode B "external message pump" in engine/EMBEDDING_STATUS.md).
+#
+# Why: in Melon's embed the Swift shell owns `[NSApp run]` and the Chromium browser process is
+# brought up non-blocking (BrowserMainRunner::Initialize only — never the blocking Run()). The UI
+# thread therefore runs OUTSIDE any base::RunLoop::Run, so base::RunLoop's active_run_loops_ stack
+# is empty. The CFRunLoop idle observer (MessagePumpCFRunLoopBase::RunIdleWork ->
+# delegate_->DoIdleWork() -> RunLoop::Delegate::ShouldQuitWhenIdle) dereferences
+# active_run_loops_.top() and crashes on the empty stack. iOS solves the identical problem in
+# MessagePumpUIApplication::Attach() by calling run_loop_->BeforeRun() (pushing a RunLoop onto the
+# stack) without ever calling Run(). Melon's MelonExternalMessagePump (melon/embedder/
+# melon_engine.mm) does the same, so it needs the same friend access.
+#
+# Surgical + additive: forward-declares melon::MelonExternalMessagePump and adds one friend line.
+# 20-apply.sh dry-runs this and skips on context drift.
+--- a/base/run_loop.h
++++ b/base/run_loop.h
+@@ -22,6 +22,10 @@
+ #include "base/time/time.h"
+ #include "build/build_config.h"
+ 
++namespace melon {
++class MelonExternalMessagePump;
++}  // namespace melon
++
+ namespace base {
+ 
+ namespace test {
+@@ -276,6 +280,11 @@ class BASE_EXPORT RunLoop {
+   friend class MessagePumpUIApplication;
+ #endif
+ 
++  // Melon's external (host-driven) UI message pump: the Swift shell owns [NSApp run] and the
++  // browser is brought up non-blocking, so the UI thread runs outside RunLoop::Run. Like iOS's
++  // pump, it keeps a RunLoop on the stack via BeforeRun()/AfterRun() (see melon/embedder).
++  friend class ::melon::MelonExternalMessagePump;
++
+   // Support for //base/test/scoped_run_loop_timeout.h.
+   friend class test::ScopedRunLoopTimeout;
+   friend class test::ScopedDisableRunLoopTimeout;

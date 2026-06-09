@@ -1,0 +1,112 @@
+// Copyright 2026 The Melon Authors. GPL-3.0 (engine layer — PLAN.md §15, §16).
+//
+// MelonEngine — the ObjC++ principal class of Melon.framework. This is the C/ObjC++
+// embedding API the native Swift/AppKit shell loads via NSClassFromString("MelonEngine")
+// and drives through the MelonEngineProtocol contract (see
+// macos/Sources/Melon/Browser/EngineBridge.swift). It creates a Chromium content::WebContents
+// hosted inside an NSView, exposes navigation + chrome-state observation, and wires the
+// //extensions (MV3 Web Store) stack to ExtensionRegistry / ExtensionRegistrar.
+//
+// Compiles only inside a synced Chromium checkout (the gn/ninja build). The overlay copies
+// this tree into src/melon/embedder and BUILD.gn declares the Melon.framework target.
+//
+// THREADING: every method below must be called on the macOS main thread (AppKit thread),
+// which is also Chromium's browser UI thread once the browser process is initialized.
+
+#ifndef MELON_EMBEDDER_MELON_ENGINE_H_
+#define MELON_EMBEDDER_MELON_ENGINE_H_
+
+#import <AppKit/AppKit.h>
+#import <Foundation/Foundation.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+// Mirrors macos/Sources/Melon/Browser/EngineBridge.swift's MelonEngineProtocol. We do NOT
+// import the Swift-generated header here; the shell looks this class up dynamically and the
+// selectors must match by ObjC name. Keep these signatures in sync with that protocol.
+@interface MelonEngine : NSObject
+
+// Spin up the Chromium browser process (content main runner + browser main parts) on the
+// app's already-running AppKit/CFRunLoop. Idempotent. See melon_engine.mm for the
+// external-message-pump integration that lets Chromium share the Swift-owned NSApplication
+// run loop instead of taking it over.
+- (void)initializeBrowserProcess;
+
+// MUST be called by the host BEFORE it creates NSApp as Chromium's BrowserCrApplication (the
+// engine requires NSApp to be that subclass — see EngineLoader.makeApplication). +[NSApplication
+// sharedApplication] triggers +[BrowserCrApplication initialize], which reads the global
+// base::CommandLine; so the command line must be initialized first. This idempotent class method
+// does that minimal early process setup (base::CommandLine::Init with Melon's argv). Safe to call
+// once, on the main thread, at the very start of the host's main().
++ (void)preInitializeForHostApp;
+
+#pragma mark - Verification / browser-owned run loop (render harness)
+
+// Boot the Chromium browser process and run its main loop on THIS thread (the main thread),
+// taking ownership of NSApplication via Chromium's BrowserCrApplication. `ready` is invoked once,
+// on the browser UI thread, after the browser process is fully up (ProfileManager etc. live) —
+// this is where a host can create WebContents, navigate, and screenshot. The call BLOCKS in the
+// Chromium/AppKit run loop until `+[MelonEngine quitBrowser]` (or NSApp termination) is called.
+//
+// This is the proven Chromium-embedding model where Chromium owns the run loop (the browser-test
+// seam: ContentMain with a ui_task). It is used by the standalone render test to PROVE a page
+// paints. The non-blocking, Swift-shell-owns-the-loop variant (external message pump) is
+// `initializeBrowserProcess`; see EMBEDDING_STATUS.md.
+- (int)runBrowserProcessWithReadyBlock:(void (^)(void))ready;
+
+// Quit the run loop started by runBrowserProcessWithReadyBlock:. Posts a quit to the UI thread.
++ (void)quitBrowser;
+
+// Asynchronously capture the rendered surface of the WebContents hosted by `view` and write it as
+// a PNG to `path`. `done` is called on the UI thread with YES on success. Uses
+// RenderWidgetHostView::CopyFromSurface (the canonical compositor read-back, works for the GPU and
+// software paths alike). For verification/harness use.
+- (void)capturePNG:(NSView*)view toPath:(NSString*)path done:(void (^)(BOOL))done;
+
+// SYNCHRONOUS snapshot of the Chromium-rendered surface of the WebContents hosted by `view`,
+// returned as PNG-encoded NSData (nil on failure). The Swift shell calls this as
+// `snapshotPNG(for:)` to grab Chromium's GPU surface — cacheDisplay/WKWebView snapshots cannot
+// read it. Uses the SAME compositor read-back as capturePNG: (RenderWidgetHostView::CopyFromSurface),
+// blocking briefly on a nested run-loop until the async callback fires so the call is synchronous
+// for the caller. MUST be called on the macOS main thread (the browser UI thread).
+- (nullable NSData*)snapshotPNGForView:(NSView*)view;
+
+// Create a Chromium WebContents bound to `profileId` (PLAN.md §1.2) and return its host
+// NSView. The returned view is owned by the engine; the shell adds it to its view hierarchy.
+// NOTE: the selector is `makeWebContentsViewWithProfileId:` to match Swift's @objc mapping of
+// `func makeWebContentsView(profileId:)` in MelonEngineProtocol.
+- (NSView*)makeWebContentsViewWithProfileId:(NSString*)profileId
+    NS_SWIFT_NAME(makeWebContentsView(profileId:));
+
+// Navigation + lifecycle, addressed by the view returned above.
+- (void)load:(NSURL*)url in:(NSView*)view;
+- (void)loadHTML:(NSString*)html baseURL:(nullable NSURL*)baseURL in:(NSView*)view;
+- (void)goBackIn:(NSView*)view;
+- (void)goForwardIn:(NSView*)view;
+- (void)reloadIn:(NSView*)view;
+- (void)stopIn:(NSView*)view;
+- (void)setZoom:(double)z in:(NSView*)view;
+- (void)find:(NSString*)text forward:(BOOL)forward in:(NSView*)view;
+- (void)clearFindIn:(NSView*)view;
+
+// Register a callback for chrome-state changes (title/url/favicon/loading/back-forward).
+// The dictionary keys are documented in melon_engine.mm (kMelonState* constants).
+- (void)observe:(NSView*)view onChange:(void (^)(NSDictionary<NSString*, id>*))onChange;
+
+#pragma mark - Web Store extensions (full MV3, PLAN.md §10, §15)
+
+// Installed extensions as dicts: id, name, version, iconURL, enabled, optionsURL.
+- (NSArray<NSDictionary<NSString*, id>*>*)listExtensions;
+- (void)setExtension:(NSString*)extId enabled:(BOOL)enabled;
+- (void)removeExtension:(NSString*)extId;
+- (void)openExtensionOptions:(NSString*)extId;
+// Trigger a keyless Web-Store install for an extension id (routes via the engine, §15).
+- (void)installExtensionFromWebStoreId:(NSString*)extId;
+// Register a callback fired when the installed-extension set changes.
+- (void)observeExtensions:(void (^)(void))onChange;
+
+@end
+
+NS_ASSUME_NONNULL_END
+
+#endif  // MELON_EMBEDDER_MELON_ENGINE_H_

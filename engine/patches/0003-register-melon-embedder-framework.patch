@@ -1,0 +1,20 @@
+# Registers the Melon embedding framework (//melon/embedder:Melon) in the root build graph so
+# `gn gen` + ninja can build it (PLAN.md §15, §16). The overlay (engine/overlay/melon/) supplies
+# melon/embedder/{melon_engine.h,melon_engine.mm,BUILD.gn,framework-Info.plist}; this patch adds
+# the two targets to the gn_all group's is_mac branch.
+#
+# Verified to apply cleanly against ungoogled-chromium / Chromium 148.0.7778.x. If the context
+# drifts on a Chromium bump, the only requirement is that //melon/embedder:Melon and
+# :melon_embedder be referenced from SOME target reachable by `gn gen` (the gn_all is_mac branch
+# is just a stable, always-present home). 20-apply.sh dry-runs this and skips on mismatch.
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -367,6 +367,8 @@ group("gn_all") {
+     if (is_mac) {
+       deps += [
+         "//chrome/installer/gcapi_mac:gcapi_example",
++        "//melon/embedder:Melon",
++        "//melon/embedder:melon_embedder",
+         "//tools/mac",
+       ]
+     }

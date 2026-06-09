@@ -1,0 +1,209 @@
+// Copyright 2026 The Melon Authors. GPL-3.0 (engine layer — PLAN.md §15, §16).
+//
+// melon_render_test — a standalone AppKit executable that PROVES Melon.framework renders a real
+// web page. It links Melon.framework directly (the principal class MelonEngine), brings up the
+// Chromium browser process (browser-owns-the-loop variant), creates a WebContents NSView, puts it
+// in an on-screen window, navigates to a URL, waits for the page to finish loading, then writes a
+// PNG screenshot of the rendered surface to /tmp/melon-engine-render.png and exits.
+//
+// Usage:  melon_render_test [URL] [OUTPUT.png]
+// Default URL: https://example.com   Default output: /tmp/melon-engine-render.png
+//
+// This deliberately does NOT use the macos/ Swift app — it is the minimal harness that converges
+// the engine bring-up against real compile/link/run behavior, and the artifact that demonstrates
+// "renders a real page".
+
+#import <AppKit/AppKit.h>
+#import <Foundation/Foundation.h>
+#import <objc/message.h>
+#include <dlfcn.h>
+
+// The Melon.framework principal class is loaded EXACTLY the way the Swift shell loads it: dlopen
+// the framework, then NSClassFromString("MelonEngine"). We declare a protocol matching the
+// MelonEngine selectors and cast the dynamically-obtained instance to it, so we never need the
+// OBJC_CLASS_$_MelonEngine static symbol (which the framework's restricted symbol-exports config
+// doesn't export — but the ObjC runtime registers the class at load time, so NSClassFromString
+// finds it). Signatures must match melon_engine.h exactly.
+@protocol MelonEngineHarness <NSObject>
+- (int)runBrowserProcessWithReadyBlock:(void (^)(void))ready;
+- (NSView*)makeWebContentsViewWithProfileId:(NSString*)profileId;
+- (void)load:(NSURL*)url in:(NSView*)view;
+- (void)observe:(NSView*)view onChange:(void (^)(NSDictionary<NSString*, id>*))onChange;
+- (void)capturePNG:(NSView*)view toPath:(NSString*)path done:(void (^)(BOOL))done;
+- (NSData*)snapshotPNGForView:(NSView*)view;
+@end
+
+namespace {
+
+NSString* g_url = @"https://example.com";
+NSString* g_out = @"/tmp/melon-engine-render.png";
+id<MelonEngineHarness> g_engine = nil;
+Class g_engine_class = nil;  // MelonEngine class, for +quitBrowser.
+NSWindow* g_window = nil;
+NSView* g_web_view = nil;
+bool g_captured = false;
+
+// Capture the page and quit. Guarded so the multiple triggers (load-finished + safety timer) only
+// fire once.
+void CaptureAndQuit(const char* reason) {
+  if (g_captured) {
+    return;
+  }
+  g_captured = true;
+  NSLog(@"[render_test] capturing (%s) -> %@", reason, g_out);
+
+  // Also exercise the SYNCHRONOUS snapshot API (-snapshotPNGForView:) the Swift shell calls. This
+  // proves snapshotPNGForView: returns valid PNG NSData for the same rendered page, written to
+  // /tmp/melon-snap-test.png (override with MELON_SNAP_OUT). Verified separately from the async
+  // capturePNG: path below.
+  NSString* snapOut = [[NSProcessInfo processInfo] environment][@"MELON_SNAP_OUT"];
+  if (!snapOut.length) {
+    snapOut = @"/tmp/melon-snap-test.png";
+  }
+  NSData* snap = [g_engine snapshotPNGForView:g_web_view];
+  if (snap.length > 0) {
+    BOOL wrote = [snap writeToFile:snapOut atomically:YES];
+    NSLog(@"[render_test] snapshotPNGForView: returned %lu bytes -> %@ : %@",
+          (unsigned long)snap.length, snapOut, wrote ? @"OK" : @"WRITE FAILED");
+  } else {
+    NSLog(@"[render_test] snapshotPNGForView: returned nil/empty — SNAPSHOT API FAILED");
+  }
+
+  [g_engine capturePNG:g_web_view
+                toPath:g_out
+                  done:^(BOOL ok) {
+                    NSLog(@"[render_test] capture %@", ok ? @"OK" : @"FAILED");
+                    // The screenshot (our sole deliverable) is now on disk. Exit immediately with a
+                    // status reflecting success. We deliberately _exit() rather than unwinding
+                    // Chromium's browser-shutdown (tearing down a live WebContents + the browser
+                    // process from inside a ui_task nested RunLoop is fragile and not what this
+                    // verification harness is testing). Flush stdio first so the log is complete.
+                    NSFileManager* fm = [NSFileManager defaultManager];
+                    BOOL onDisk = [fm fileExistsAtPath:g_out];
+                    if (onDisk) {
+                      NSDictionary* a = [fm attributesOfItemAtPath:g_out error:nil];
+                      NSLog(@"[render_test] RESULT: wrote %@ (%@ bytes)", g_out, a[NSFileSize]);
+                    } else {
+                      NSLog(@"[render_test] RESULT: NO screenshot produced at %@", g_out);
+                    }
+                    fflush(stdout);
+                    fflush(stderr);
+                    _exit((ok && onDisk) ? 0 : 2);
+                  }];
+}
+
+}  // namespace
+
+int main(int argc, const char* argv[]) {
+  @autoreleasepool {
+    if (argc > 1) {
+      g_url = [NSString stringWithUTF8String:argv[1]];
+    }
+    if (argc > 2) {
+      g_out = [NSString stringWithUTF8String:argv[2]];
+    }
+
+    // dlopen Melon.framework and obtain MelonEngine exactly as the Swift shell does. Resolve the
+    // framework relative to THIS executable's location so it works both as a bare binary in
+    // out/Default and bundled inside Melon Render Test.app/Contents/MacOS.
+    NSString* exeDir =
+        [[[NSBundle mainBundle] executablePath] stringByDeletingLastPathComponent];
+    if (!exeDir.length) {
+      // Unbundled: derive from argv[0].
+      exeDir = [[NSString stringWithUTF8String:argv[0]] stringByDeletingLastPathComponent];
+    }
+    NSArray<NSString*>* rels = @[
+      @"../Frameworks/Melon.framework/Versions/C/Melon",  // inside a .app bundle
+      @"Melon.framework/Versions/C/Melon",                 // next to the binary (out/Default)
+    ];
+    void* lib = nullptr;
+    for (NSString* rel in rels) {
+      NSString* path = [exeDir stringByAppendingPathComponent:rel];
+      path = [path stringByStandardizingPath];
+      lib = dlopen(path.fileSystemRepresentation, RTLD_LAZY | RTLD_LOCAL | RTLD_FIRST);
+      if (lib) {
+        NSLog(@"[render_test] dlopen OK: %@", path);
+        break;
+      }
+      NSLog(@"[render_test] dlopen %@: %s", path, dlerror());
+    }
+    if (!lib) {
+      NSLog(@"[render_test] FATAL: could not dlopen Melon.framework");
+      return 3;
+    }
+
+    g_engine_class = NSClassFromString(@"MelonEngine");
+    if (!g_engine_class) {
+      NSLog(@"[render_test] FATAL: NSClassFromString(MelonEngine) returned nil");
+      return 3;
+    }
+    g_engine = [[g_engine_class alloc] init];
+    NSLog(@"[render_test] bringing up Chromium browser process; will load %@", g_url);
+
+    // Browser owns the run loop. The ready block runs on the UI/main thread once the browser is
+    // fully up (NSApp is Chromium's BrowserCrApplication by now).
+    int rc = [g_engine runBrowserProcessWithReadyBlock:^{
+      NSLog(@"[render_test] browser ready — creating window + WebContents view");
+
+      // An on-screen window so the renderer has a real surface to paint into.
+      NSRect frame = NSMakeRect(0, 0, 1024, 768);
+      g_window = [[NSWindow alloc]
+          initWithContentRect:frame
+                    styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                               NSWindowStyleMaskResizable)
+                      backing:NSBackingStoreBuffered
+                        defer:NO];
+      [g_window setTitle:@"Melon Render Test"];
+
+      g_web_view = [g_engine makeWebContentsViewWithProfileId:@"default"];
+      [g_web_view setFrame:frame];
+      [g_window setContentView:g_web_view];
+      [g_window makeKeyAndOrderFront:nil];
+      [NSApp activateIgnoringOtherApps:YES];
+
+      // Observe chrome-state; capture when loading finishes (isLoading flips to false after a
+      // committed navigation).
+      __block bool sawLoad = false;
+      [g_engine observe:g_web_view
+               onChange:^(NSDictionary<NSString*, id>* state) {
+                 NSNumber* loading = state[@"isLoading"];
+                 NSString* url = state[@"url"];
+                 NSLog(@"[render_test] state: url=%@ loading=%@ title=%@", url, loading,
+                       state[@"title"]);
+                 if (loading && ![loading boolValue] && url.length > 0 &&
+                     ![url isEqualToString:@"about:blank"]) {
+                   if (sawLoad) {
+                     return;
+                   }
+                   sawLoad = true;
+                   // Give the compositor a moment to actually paint the loaded frame.
+                   dispatch_after(
+                       dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+                         CaptureAndQuit("load-finished");
+                       });
+                 }
+               }];
+
+      [g_engine load:[NSURL URLWithString:g_url] in:g_web_view];
+
+      // Safety net: capture no later than 25s in even if the load events misbehave, so the
+      // harness always terminates with an artifact (or a clear failure).
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * NSEC_PER_SEC)),
+                     dispatch_get_main_queue(), ^{
+                       CaptureAndQuit("safety-timeout");
+                     });
+    }];
+
+    NSLog(@"[render_test] browser process exited rc=%d", rc);
+    // Report whether the artifact exists + its size so the build script can assert on it.
+    NSFileManager* fm = [NSFileManager defaultManager];
+    if ([fm fileExistsAtPath:g_out]) {
+      NSDictionary* attrs = [fm attributesOfItemAtPath:g_out error:nil];
+      NSLog(@"[render_test] RESULT: wrote %@ (%@ bytes)", g_out, attrs[NSFileSize]);
+      return 0;
+    }
+    NSLog(@"[render_test] RESULT: NO screenshot produced at %@", g_out);
+    return 2;
+  }
+}

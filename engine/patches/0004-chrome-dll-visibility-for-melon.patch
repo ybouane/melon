@@ -1,0 +1,22 @@
+# Widen chrome_dll's GN visibility so Melon.framework can link it (PLAN.md §15, §16).
+#
+# On macOS, chrome/BUILD.gn's mac_framework_bundle("chrome_framework") links the `chrome_dll`
+# source_set, which (on a non-component build) bundles //chrome:dependencies + //content/public/app
+# PLUS the macOS entry glue: chrome_main_delegate.cc, chrome_crash_reporter_client{,_mac}.{cc,mm},
+# chrome_main_mac.mm. Melon's embedding framework (//melon/embedder:Melon) needs that exact symbol
+# closure (depending on the raw :dependencies group leaves ChromeCrashReporterClient::Create() and
+# the rest of the delegate glue undefined at link). chrome_dll restricts visibility to the chrome
+# framework targets; this adds //melon/embedder:* so the Melon framework may depend on it.
+#
+# Verified to apply against ungoogled-chromium / Chromium 148.0.7778.x.
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -1103,6 +1103,9 @@
+     visibility = [
+       ":chrome_framework",
+       ":chrome_framework_create_bundle",
+       ":chrome_framework_shared_library",
++      # Melon links the same chrome_dll source_set its embedding framework needs
++      # (carries the chrome main delegate + crash reporter client glue).
++      "//melon/embedder:*",
+     ]
