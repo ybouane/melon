@@ -63,6 +63,12 @@ NS_ASSUME_NONNULL_BEGIN
 // software paths alike). For verification/harness use.
 - (void)capturePNG:(NSView*)view toPath:(NSString*)path done:(void (^)(BOOL))done;
 
+// VERIFICATION ONLY: synthesize the "Inspect Element" context-menu action on the WebContents hosted
+// by `view` (open DevTools at the given web-coords). Exercises the exact crash-prone path the
+// right-click "Inspect Element" item triggers, so the render harness can confirm it does NOT crash a
+// bare embedded WebContents (which has no chrome Browser). Not part of MelonEngineProtocol.
+- (void)inspectElementForTestInView:(NSView*)view x:(int)x y:(int)y;
+
 // SYNCHRONOUS snapshot of the Chromium-rendered surface of the WebContents hosted by `view`,
 // returned as PNG-encoded NSData (nil on failure). The Swift shell calls this as
 // `snapshotPNG(for:)` to grab Chromium's GPU surface — cacheDisplay/WKWebView snapshots cannot

@@ -16,7 +16,7 @@ lsof -ti tcp:8787 2>/dev/null | xargs kill -9 2>/dev/null || true
 for i in $(seq 1 25); do pgrep -x Melon >/dev/null || break; osascript -e 'delay 0.2' >/dev/null 2>&1; done
 ./tooling/build-app.sh >/dev/null 2>&1     # engine app (Chromium) — never MELON_NO_ENGINE here
 open -n dist/Melon.app --args --melon-open "$URL"
-osascript -e 'delay 6' >/dev/null 2>&1     # Chromium bring-up + page load
-osascript -e 'tell application "Melon" to activate' >/dev/null 2>&1 || true   # un-occlude so it paints
-osascript -e 'delay 2.5' >/dev/null 2>&1
+# Occlusion throttling is disabled in the engine (IncrementCapturerCount), so the window keeps
+# painting even off-Space — no need to activate/steal focus before capturing.
+osascript -e 'delay 8' >/dev/null 2>&1     # Chromium bring-up + page load
 ./tooling/screenshot.sh "$OUT"

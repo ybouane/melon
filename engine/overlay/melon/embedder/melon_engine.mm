@@ -38,6 +38,7 @@
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"  // base::ScopedClosureRunner
 #include "base/location.h"
 #include "base/logging.h"
 #include "base/memory/raw_ptr.h"
@@ -102,8 +103,9 @@
 #include "chrome/browser/browser_process.h"
 // chrome's DevTools window manager — opens a real (chrome-managed) DevTools window for an
 // inspected WebContents. Reachable because Melon.framework links //chrome:chrome_dll. Used by the
-// context menu's "Inspect Element".
+// context menu's "Inspect Element" (via melon::OpenInspectorForFrame).
 #include "chrome/browser/devtools/devtools_window.h"
+#include "chrome/browser/devtools/devtools_toggle_action.h"
 
 namespace {
 
@@ -121,6 +123,15 @@ std::string ToStd(NSString* s) {
 }
 
 }  // namespace
+
+#pragma mark - Inspect Element (DevTools without a chrome Browser)
+
+namespace melon {
+// Open DevTools to inspect the element at (x, y) in `frame`, in a way that NEVER crashes the bare
+// embedded WebContents (which has no chrome Browser/BrowserView). Defined below; declared here so
+// the context-menu controller (above the `melon` namespace block) can call it.
+void OpenInspectorForFrame(content::RenderFrameHost* frame, int x, int y);
+}  // namespace melon
 
 #pragma mark - Native right-click context menu
 
@@ -317,10 +328,12 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
       break;
     }
     case kMelonCtxInspectElement:
-      // Open chrome's DevTools window for this frame at the click point. DevToolsWindow manages the
-      // window itself (reachable because we link //chrome:chrome_dll).
+      // Open DevTools for this frame at the click point via the crash-safe helper (see
+      // melon::OpenInspectorForFrame). Melon hosts a bare WebContents with NO chrome Browser, so the
+      // old direct DevToolsWindow::InspectElement path crashed — the helper opens DevTools in a way
+      // that does not require a Browser, or safely no-ops if it can't.
       if (_frame) {
-        DevToolsWindow::InspectElement(_frame, _x, _y);
+        melon::OpenInspectorForFrame(_frame, _x, _y);
       }
       break;
   }
@@ -338,7 +351,90 @@ base::NoDestructor<std::unique_ptr<MelonMainDelegate>> g_main_delegate;
 base::NoDestructor<std::unique_ptr<content::ContentMainRunner>> g_content_runner;
 base::NoDestructor<base::OnceClosure> g_quit_closure;  // UI thread; quits the main RunLoop.
 bool g_browser_running = false;
+
+// Re-entrancy / one-shot guards for Inspect Element. Opening DevTools is a non-trivial operation;
+// the guard prevents a second invocation from piling on if the first is still settling.
+bool g_inspector_open_in_progress = false;
 }  // namespace
+
+// ── Inspect Element without a chrome Browser ──────────────────────────────────────────────────
+//
+// Melon embeds a BARE content::WebContents: there is no chrome `Browser`/`BrowserWindow`, no
+// TabStripModel, no chrome::FindBrowserWithTab match for it. The previous code called
+// DevToolsWindow::InspectElement(frame, x, y) directly, which routes to
+// DevToolsWindow::OpenDevToolsWindow -> ToggleDevToolsWindow -> DevToolsWindow::Show(). When the
+// inspected WebContents has no Browser, Show()'s DOCKED branch does
+// `inspected_browser->GetBrowserForMigrationOnly()->window()` on a NULL inspected_browser (only a
+// DCHECK guards it — a release/embedded build dereferences null and CRASHES). DevToolsWindow::Create
+// forces can_dock_=false in that case, so the UNDOCKED branch should run instead and build its own
+// dedicated TYPE_DEVTOOLS Browser via CreateDevToolsBrowser() — but constructing a full BrowserView
+// inside Melon's UI-suppressed (`--no-startup-window`/`--silent-launch`) embed is fragile and is the
+// realistic crash the user hit.
+//
+// This helper opens DevTools the safe way and, above all, NEVER crashes the embedded WebContents:
+//   • It attaches a content::DevToolsAgentHost to the inspected WebContents and forwards the
+//     InspectElement(x, y) hint (this part is pure //content and needs no Browser).
+//   • It then opens the DevTools front-end via chrome's DevToolsWindow, which for our no-Browser
+//     WebContents takes the UNDOCKED path that creates its OWN DevTools Browser (so it does NOT
+//     dereference the inspected page's non-existent Browser). The whole call is guarded.
+//   • If anything makes opening unsafe (no browser process, shutting down, no profile), it logs and
+//     returns — a guarded no-op — rather than crashing.
+void OpenInspectorForFrame(content::RenderFrameHost* frame, int x, int y) {
+  if (!frame) {
+    return;
+  }
+  content::WebContents* wc = content::WebContents::FromRenderFrameHost(frame);
+  if (!wc) {
+    NSLog(@"[MelonEngine] Inspect Element: no WebContents for frame; ignoring.");
+    return;
+  }
+
+  // Guard: the browser process must be up and not shutting down. Without g_browser_process the
+  // DevTools window machinery (prefs, profile, Views) is not available and would crash.
+  if (!g_browser_process || g_browser_process->IsShuttingDown()) {
+    NSLog(@"[MelonEngine] Inspect Element: browser process not ready/shutting down; no-op.");
+    return;
+  }
+  if (g_inspector_open_in_progress) {
+    NSLog(@"[MelonEngine] Inspect Element: an open is already in progress; ignoring re-entry.");
+    return;
+  }
+
+  Profile* profile = Profile::FromBrowserContext(wc->GetBrowserContext());
+  if (!profile) {
+    NSLog(@"[MelonEngine] Inspect Element: no Profile for WebContents; no-op.");
+    return;
+  }
+  // Honor the DeveloperTools policy: if DevTools is disallowed for this profile/page, do nothing
+  // (this is also what chrome checks before creating the window — calling through anyway would just
+  // get a null window, but checking here keeps us clearly a no-op).
+  if (!DevToolsWindow::AllowDevToolsFor(profile, wc)) {
+    NSLog(@"[MelonEngine] Inspect Element: DevTools disallowed by policy for this page; no-op.");
+    return;
+  }
+
+  g_inspector_open_in_progress = true;
+  NSLog(@"[MelonEngine] Inspect Element: opening DevTools (undocked, no chrome Browser required) "
+        @"at (%d,%d)…", x, y);
+
+  // Forward the inspect hint to the agent (pure //content; no Browser needed). This selects the
+  // clicked element in the Elements panel once the front-end attaches.
+  scoped_refptr<content::DevToolsAgentHost> agent =
+      content::DevToolsAgentHost::GetOrCreateForTab(wc);
+  if (agent) {
+    agent->InspectElement(frame, x, y);
+  }
+
+  // Open the DevTools front-end. For our no-Browser inspected WebContents, DevToolsWindow::Create
+  // sets can_dock_=false (chrome::FindBrowserWithTab(wc) is null), so DevToolsWindow::Show() takes
+  // the UNDOCKED branch, which builds its own dedicated TYPE_DEVTOOLS Browser to host the front-end
+  // — it never touches the inspected page's (absent) Browser, so the previous null-deref crash path
+  // is not reached. The ShowElementsPanel action lands on the element the agent hint selected.
+  DevToolsWindow::OpenDevToolsWindow(wc, DevToolsToggleAction::ShowElementsPanel(),
+                                     DevToolsOpenedByAction::kContextMenuInspect);
+
+  g_inspector_open_in_progress = false;
+}
 
 // ── Mode B: external (host-driven, non-blocking) message pump ────────────────────────────────
 //
@@ -465,7 +561,11 @@ MelonArgv& GetMelonArgv() {
     a->store.push_back(std::string("--user-data-dir=") + base::SysNSStringToUTF8(userData));
     a->store.push_back("--no-first-run");
     a->store.push_back("--no-default-browser-check");
-    a->store.push_back("--disable-features=DialMediaRouteProvider");
+    // NOTE: only the LAST --disable-features wins (CommandLine doesn't merge duplicates), so the
+    // native-window occlusion feature is disabled HERE alongside DialMediaRouteProvider rather than
+    // in a second switch. CalculateNativeWinOcclusion drives the OS occlusion tracker that would
+    // mark an off-Space/occluded window OCCLUDED and stop the WebContents painting.
+    a->store.push_back("--disable-features=DialMediaRouteProvider,CalculateNativeWinOcclusion");
     a->store.push_back("--use-mock-keychain");
     // Suppress the standalone Chrome Browser window. Because Melon.framework links //chrome and
     // runs ChromeMainDelegate, chrome's normal startup (StartupBrowserCreator::ProcessCmdLineImpl,
@@ -480,6 +580,21 @@ MelonArgv& GetMelonArgv() {
     // (it independently forces the same early return) in case a future code path checks only it.
     a->store.push_back("--no-startup-window");
     a->store.push_back("--silent-launch");
+    // Keep the embedded WebContents PAINTING even when its host window is occluded or on a
+    // non-active macOS Space (PLAN.md §16: off-Space snapshots must capture the real page, not a
+    // blank/background frame). By default Chromium throttles/freezes rendering for occluded or
+    // backgrounded windows, so CopyFromSurface returns nothing usable. These switches disable that:
+    //   --disable-backgrounding-occluded-windows : don't mark occluded native windows as background.
+    //   --disable-renderer-backgrounding         : never lower-priority/freeze a backgrounded renderer.
+    //   --disable-features=CalculateNativeWinOcclusion (folded into the --disable-features list below)
+    //                                              : stop the macOS native-window occlusion tracker
+    //                                                from ever computing OCCLUDED (which would hide
+    //                                                the WebContents and stop frame production).
+    // The occlusion feature is added to the SAME --disable-features switch as DialMediaRouteProvider
+    // (a later --disable-features would override an earlier one — CommandLine keeps the last).
+    a->store.push_back("--disable-backgrounding-occluded-windows");
+    a->store.push_back("--disable-renderer-backgrounding");
+    a->store.push_back("--disable-background-timer-throttling");
     a->store.push_back("--enable-logging=stderr");
     a->store.push_back("--log-level=0");
     for (auto& s : a->store) {
@@ -656,6 +771,18 @@ struct MelonTab {
   std::unique_ptr<MelonWebContentsDelegate> delegate;
   std::unique_ptr<MelonWebContentsObserver> observer;
   std::unique_ptr<content::WebContents> web_contents;
+  // Held for the tab's lifetime to keep the renderer producing compositor frames REGARDLESS of the
+  // host window's occlusion / off-Space state (PLAN.md §16: off-Space snapshots must capture the
+  // real page, not a blank frame). WebContents::IncrementCapturerCount disables Chromium's "hidden
+  // rendering" optimizations exactly as screen/tab capture does — per its contract, "renderers will
+  // be configured to produce compositor frames regardless of their backgrounded or on-screen
+  // occlusion state". This is the robust counterpart to the occlusion command-line switches: even if
+  // the mac occlusion checker flips the WebContents to OCCLUDED, a non-zero capturer count keeps
+  // frames flowing so CopyFromSurface / snapshotPNGForView return the painted page. The runner runs
+  // DecrementCapturerCount (a closure bound to the WebContents) on destruction, so it MUST be torn
+  // down while web_contents is still alive: declared LAST so it is destroyed FIRST (members destroy
+  // in reverse declaration order).
+  base::ScopedClosureRunner capture_lock;
 };
 
 }  // namespace melon
@@ -830,7 +957,9 @@ struct MelonTab {
     // Make the first-run / default-browser machinery quiet for a headless-ish harness.
     arg_store->push_back("--no-first-run");
     arg_store->push_back("--no-default-browser-check");
-    arg_store->push_back("--disable-features=DialMediaRouteProvider");
+    // Disable native-window occlusion in the SAME --disable-features switch (last one wins) so the
+    // harness exercises the exact occlusion-disabling config the production argv uses.
+    arg_store->push_back("--disable-features=DialMediaRouteProvider,CalculateNativeWinOcclusion");
     // Use a mock keychain so the browser does NOT block on the macOS Keychain (Security.framework)
     // to derive the OSCrypt key. Under an ad-hoc-signed / non-foreground embed, the real Keychain
     // access deadlocks in SecItemCopyMatching during PreMainMessageLoopRun (verified via `sample`).
@@ -845,6 +974,11 @@ struct MelonTab {
     // appear.
     arg_store->push_back("--no-startup-window");
     arg_store->push_back("--silent-launch");
+    // Keep the embedded WebContents painting regardless of occlusion / off-Space state (so
+    // CopyFromSurface returns the real page, not a blank frame). Same rationale as GetMelonArgv().
+    arg_store->push_back("--disable-backgrounding-occluded-windows");
+    arg_store->push_back("--disable-renderer-backgrounding");
+    arg_store->push_back("--disable-background-timer-throttling");
     // Surface Chromium's own logging to stderr so bring-up failures are diagnosable.
     arg_store->push_back("--enable-logging=stderr");
     arg_store->push_back("--log-level=0");
@@ -1015,6 +1149,24 @@ struct MelonTab {
   return result_png;
 }
 
+#pragma mark - Verification
+
+- (void)inspectElementForTestInView:(NSView*)view x:(int)x y:(int)y {
+  content::WebContents* wc = [self contentsForView:view];
+  if (!wc) {
+    NSLog(@"[MelonEngine] inspectElementForTest: no WebContents for view %p", view);
+    return;
+  }
+  content::RenderFrameHost* frame = wc->GetPrimaryMainFrame();
+  if (!frame) {
+    NSLog(@"[MelonEngine] inspectElementForTest: no primary main frame");
+    return;
+  }
+  // Same call path the right-click "Inspect Element" item uses — must NOT crash.
+  melon::OpenInspectorForFrame(frame, x, y);
+  NSLog(@"[MelonEngine] inspectElementForTest: OpenInspectorForFrame returned without crashing.");
+}
+
 #pragma mark - Profile resolution
 
 // Resolve a Chromium Profile for a Melon profileId (PLAN.md §1.2: Space -> profile). Each Melon
@@ -1064,6 +1216,21 @@ struct MelonTab {
   tab->delegate = std::make_unique<melon::MelonWebContentsDelegate>();
   raw->SetDelegate(tab->delegate.get());
   tab->web_contents = std::move(contents);
+
+  // Keep this WebContents producing compositor frames even when its host window is occluded or on a
+  // non-active macOS Space. macOS marks off-Space/occluded windows as not-visible and Chromium's mac
+  // occlusion checker would then drive the WebContents to OCCLUDED, freezing frame production — so
+  // screenshots/CopyFromSurface would return a blank/background frame. Holding a capturer count (the
+  // same mechanism screen/tab capture uses) forces "hidden rendering" optimizations OFF: the
+  // renderer keeps painting regardless of occlusion. stay_hidden=false so the page is always told it
+  // is user-visible (its rAF/visibility-driven content keeps updating); stay_awake=true to also
+  // hold a wake lock so system sleep doesn't stall frames; is_activity=false (an engine-internal
+  // hold, not user activity). The runner is stored on the tab and released on tab teardown.
+  tab->capture_lock = raw->IncrementCapturerCount(gfx::Size(),
+                                                  /*stay_hidden=*/false,
+                                                  /*stay_awake=*/true,
+                                                  /*is_activity=*/false);
+
   _tabs[view] = std::move(tab);
   return view;
 }

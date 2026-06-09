@@ -31,6 +31,7 @@
 - (void)observe:(NSView*)view onChange:(void (^)(NSDictionary<NSString*, id>*))onChange;
 - (void)capturePNG:(NSView*)view toPath:(NSString*)path done:(void (^)(BOOL))done;
 - (NSData*)snapshotPNGForView:(NSView*)view;
+- (void)inspectElementForTestInView:(NSView*)view x:(int)x y:(int)y;
 - (void)runJavaScript:(NSString*)js
                inView:(NSView*)view
     completionHandler:(void (^)(NSString* result))handler;
@@ -102,6 +103,18 @@ void CaptureAndQuit(const char* reason) {
 
   // Trigger the right-click context menu (logs the built menu items as evidence it pops up).
   SynthesizeRightClick();
+
+  // BUG 1 regression check: invoke "Inspect Element" directly (the exact action the context-menu
+  // item fires). The embedded WebContents has NO chrome Browser, which used to crash the old
+  // DevToolsWindow::InspectElement path. If this returns and the harness keeps running, the crash is
+  // gone. (We do NOT assert a DevTools window appears in the unattended harness — only that it does
+  // not crash; the "returned without crashing" log + the harness reaching capture is the evidence.)
+  if ([g_engine respondsToSelector:@selector(inspectElementForTestInView:x:y:)]) {
+    NSRect ib = g_web_view.bounds;
+    NSLog(@"[render_test] invoking Inspect Element (crash check)…");
+    [g_engine inspectElementForTestInView:g_web_view x:(int)NSMidX(ib) y:(int)NSMidY(ib)];
+    NSLog(@"[render_test] Inspect Element returned — no crash.");
+  }
 
   // Also exercise the SYNCHRONOUS snapshot API (-snapshotPNGForView:) the Swift shell calls. This
   // proves snapshotPNGForView: returns valid PNG NSData for the same rendered page, written to
