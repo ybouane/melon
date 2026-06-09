@@ -6,7 +6,7 @@ import PackageDescription
 // entitlements, Sparkle, notarization) is produced by tooling for distribution (§16).
 let package = Package(
     name: "Melon",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v13)],   // base 13+; real Web Extensions light up on 15.4+ (guarded)
     targets: [
         .executableTarget(
             name: "Melon",

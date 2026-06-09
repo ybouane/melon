@@ -1,4 +1,5 @@
 import AppKit
+import ObjectiveC.runtime
 
 /// The seam to the Chromium engine (PLAN.md §2.1, §15, §16). The engine is built separately (see
 /// `engine/`) into a `Melon.framework` that exposes a C/ObjC++ API for creating Chromium
@@ -22,19 +23,48 @@ final class EngineBridge {
 
     private init() {
         // The framework's principal class, looked up dynamically so the shell links without it.
-        if let cls = NSClassFromString("MelonEngine") as? NSObject.Type,
-           let instance = cls.init() as? MelonEngineProtocol {
+        // The ObjC `MelonEngine` implements every MelonEngineProtocol selector but cannot formally
+        // declare the (Swift-defined) protocol — so we register the conformance on the class at
+        // runtime (objc class_addProtocol) before the `as?` existential cast, which otherwise fails
+        // even though the instance responds to every method.
+        guard let cls = NSClassFromString("MelonEngine") as? NSObject.Type else {
+            engine = nil
+            if forced {
+                NSLog("[Melon] MELON_FORCE_ENGINE=1 but Melon.framework (MelonEngine) is not loaded — build/embed the engine first.")
+            }
+            return
+        }
+        let proto = objc_getProtocol("MelonEngineProtocol") ?? NSProtocolFromString("MelonEngineProtocol")
+        if let proto { class_addProtocol(cls, proto) }
+
+        if let instance = cls.init() as? MelonEngineProtocol {
             instance.initializeBrowserProcess()
             engine = instance
         } else {
-            engine = nil
-            if forced {
-                NSLog("[Melon] MELON_FORCE_ENGINE=1 but Melon.framework (MelonEngine) is not linked — build engine first.")
+            // Conformance registration didn't take (shouldn't happen) — bridge via unsafe cast since
+            // the instance demonstrably responds to the protocol selectors.
+            let raw = cls.init()
+            if raw.responds(to: #selector(MelonEngineProtocol.initializeBrowserProcess)) {
+                let bridged = unsafeBitCast(raw, to: MelonEngineProtocol.self)
+                bridged.initializeBrowserProcess()
+                engine = bridged
+                NSLog("[Melon] engine bound via unsafe protocol bridge (conformance not declared).")
+            } else {
+                engine = nil
+                NSLog("[Melon] MelonEngine loaded but does not respond to MelonEngineProtocol — version mismatch?")
             }
         }
     }
 
     var isAvailable: Bool { engine != nil }
+
+    /// Force the (lazy) shared bridge to initialize NOW. The Chromium browser process MUST be
+    /// brought up BEFORE `NSApplication.run()`: `[BrowserCrApplication finishLaunching]` (invoked by
+    /// `[NSApp run]` before `applicationDidFinishLaunching`) reads `base::FeatureList`, which only
+    /// exists once the browser process is up. So `main.swift` calls this right after creating the
+    /// BrowserCrApplication NSApp and before `app.run()`. Returns whether the engine is available.
+    @discardableResult
+    static func boot() -> Bool { shared.isAvailable }
 }
 
 /// The ObjC++ contract the engine framework implements (mirrors what a Chromium `Browser` +
@@ -48,10 +78,29 @@ final class EngineBridge {
     func makeWebContentsView(profileId: String) -> NSView
     /// Navigation + lifecycle, addressed by the view returned above.
     func load(_ url: URL, in view: NSView)
+    func loadHTML(_ html: String, baseURL: URL?, in view: NSView)
     func goBack(in view: NSView)
     func goForward(in view: NSView)
     func reload(in view: NSView)
     func stop(in view: NSView)
+    func setZoom(_ z: Double, in view: NSView)
+    func find(_ text: String, forward: Bool, in view: NSView)
+    func clearFind(in view: NSView)
     /// Register a callback for chrome-state changes (title/url/favicon/loading/back-forward).
     func observe(_ view: NSView, onChange: @escaping ([String: Any]) -> Void)
+    /// PNG snapshot of the Chromium-rendered content (compositor read-back) — used by dev capture
+    /// to screenshot real engine pages (cacheDisplay can't grab the GPU surface). ObjC selector
+    /// `snapshotPNGForView:`.
+    @objc optional func snapshotPNG(for view: NSView) -> Data?
+
+    // MARK: - Web Store extensions (full MV3, §10, §15)
+    /// Installed extensions as dicts: id, name, version, iconURL, enabled, optionsURL.
+    func listExtensions() -> [[String: Any]]
+    func setExtension(_ id: String, enabled: Bool)
+    func removeExtension(_ id: String)
+    func openExtensionOptions(_ id: String)
+    /// Trigger a keyless Web-Store install for a CRX/extension id (routes via the engine, §15).
+    func installExtension(fromWebStoreId id: String)
+    /// Register a callback fired when the installed-extension set changes.
+    func observeExtensions(_ onChange: @escaping () -> Void)
 }

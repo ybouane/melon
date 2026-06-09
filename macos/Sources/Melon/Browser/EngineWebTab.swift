@@ -1,4 +1,5 @@
 import AppKit
+import WebKit
 
 /// A tab rendered by the Chromium engine framework (PLAN.md §2.1) — full `//extensions` MV3.
 /// Selected by `TabFactory` only when `EngineBridge.shared.isAvailable`. It drives the engine's
@@ -8,11 +9,13 @@ import AppKit
 final class EngineWebTab: NSObject, WebTabHosting {
     private(set) var info: TabInfo
     var onChange: ((TabInfo) -> Void)?
+    var onHover: ((String) -> Void)?
 
     private let engine: MelonEngineProtocol
     private let contentsView: NSView
 
     var view: NSView { contentsView }
+    var underlyingWebView: WKWebView? { nil }
 
     init(id: UUID, spaceId: String?, kind: TabKind) {
         self.info = TabInfo(id: id, kind: kind, spaceId: spaceId)
@@ -26,11 +29,17 @@ final class EngineWebTab: NSObject, WebTabHosting {
     }
 
     func load(_ url: URL)   { engine.load(url, in: contentsView); info.url = url.absoluteString; onChange?(info) }
+    func loadHTML(_ html: String, baseURL: URL?) { engine.loadHTML(html, baseURL: baseURL, in: contentsView) }
     func loadStartPage()    { engine.load(BrowserModel.startPage, in: contentsView) }
     func goBack()           { engine.goBack(in: contentsView) }
     func goForward()        { engine.goForward(in: contentsView) }
     func reload()           { engine.reload(in: contentsView) }
     func stop()             { engine.stop(in: contentsView) }
+
+    private(set) var zoom: Double = 1.0
+    func setZoom(_ z: Double) { zoom = z; engine.setZoom(z, in: contentsView) }
+    func find(_ text: String, forward: Bool) { engine.find(text, forward: forward, in: contentsView) }
+    func clearFind() { engine.clearFind(in: contentsView) }
 
     private func applyEngineState(_ s: [String: Any]) {
         if let t = s["title"] as? String { info.title = t }

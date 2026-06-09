@@ -4,9 +4,28 @@ import AppKit
 // loop and embed SwiftUI islands via NSHostingController. Top-level code runs on the main
 // thread at launch, so we assume main-actor isolation to construct the (main-actor) delegate.
 MainActor.assumeIsolated {
-    let app = NSApplication.shared
+    // Load the Chromium engine framework FIRST — before NSApp is created. Chromium's browser
+    // process requires NSApp to be its `BrowserCrApplication` subclass (it CHECKs this in
+    // RegisterBrowserCrApp during bring-up; a plain NSApplication created first would crash it).
+    // EngineLoader.makeApplication() dlopens the framework and, if present, returns a shared
+    // BrowserCrApplication; otherwise it returns the plain NSApplication.shared (WKWebView path).
+    let app = EngineLoader.makeApplication()
+    app.setActivationPolicy(.regular)
+
+    // Bring the Chromium browser process up BEFORE we install our own NSApp delegate AND before
+    // app.run(). Ordering matters for two Chromium invariants:
+    //   • [BrowserCrApplication finishLaunching] (run by [NSApp run] before our
+    //     applicationDidFinishLaunching) reads base::FeatureList, which only exists once the browser
+    //     process is up — so bring-up must precede app.run().
+    //   • ChromeBrowserMainPartsMac::PreCreateThreads (during bring-up) CHECKs that NSApp.delegate
+    //     is nil, then installs Chrome's own AppController as the delegate — so we must NOT set our
+    //     delegate until AFTER bring-up.
+    // EngineBridge.boot() runs the Mode B non-blocking bring-up (it returns; the browser is then
+    // driven by this app.run() loop). No-op when the engine framework isn't embedded.
+    EngineBridge.boot()
+
+    // Now install Melon's AppDelegate (overriding Chrome's AppController) and run the shared loop.
     let delegate = AppDelegate()
     app.delegate = delegate
-    app.setActivationPolicy(.regular)
     app.run()
 }
