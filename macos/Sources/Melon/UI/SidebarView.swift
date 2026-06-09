@@ -71,25 +71,36 @@ struct SidebarView: View {
 
     private var addressBar: some View {
       VStack(spacing: 0) {
-        Button { openCommandBar(.editURL) } label: {
-            HStack(spacing: 6) {
-                Image(systemName: addrSecure ? "lock.fill" : "magnifyingglass")
-                    .font(.system(size: 10)).foregroundStyle(Theme.textMuted)
-                Text(addrText)
-                    .font(.system(size: 12.5)).foregroundStyle(addrHasURL ? Theme.text : Theme.textFaint)
-                    .lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 0)
-                if addrHasURL {
-                    Image(systemName: "doc.on.doc").font(.system(size: 10)).foregroundStyle(Theme.textFaint)
-                        .onTapGesture { if let u = browser.activeURLString { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(u, forType: .string) } }
+        HStack(spacing: 6) {
+            // The URL text area opens the command bar to edit the address (Arc ⌘L).
+            Button { openCommandBar(.editURL) } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: addrSecure ? "lock.fill" : "magnifyingglass")
+                        .font(.system(size: 10)).foregroundStyle(Theme.textMuted)
+                    Text(addrText)
+                        .font(.system(size: 12.5)).foregroundStyle(addrHasURL ? Theme.text : Theme.textFaint)
+                        .lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
                 }
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 9).padding(.vertical, 6)
-            .background(Theme.capsule, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.separator, lineWidth: 1))
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            // Separate copy button so it copies (instead of triggering the edit button).
+            if addrHasURL {
+                Button {
+                    if let u = browser.activeURLString {
+                        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(u, forType: .string)
+                    }
+                } label: {
+                    Image(systemName: "doc.on.doc").font(.system(size: 10)).foregroundStyle(Theme.textFaint)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).help("Copy URL")
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 9).padding(.vertical, 6)
+        .background(Theme.capsule, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.separator, lineWidth: 1))
         .padding(.horizontal, 10).padding(.bottom, 8)
         // Extensions + downloads (re-homed from the old per-pane toolbar) — only when present.
         if hasToolbarExtras {
