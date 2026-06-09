@@ -22,8 +22,8 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Color.clear.frame(height: 30)          // inset for the traffic lights
-            addressBar                             // Arc: the URL/nav live at the top of the sidebar
+            topNavRow                              // traffic-light row: nav arrows on the right (Arc)
+            addressBar                             // Arc: full-width URL bar at the top of the sidebar
             pinnedTiles
             spaceHeader
             tabList
@@ -55,30 +55,41 @@ struct SidebarView: View {
         return URL(string: raw)?.host ?? raw
     }
 
-    private var addressBar: some View {
-      VStack(spacing: 0) {
-        HStack(spacing: 4) {
+    /// Traffic-light row: the window's traffic lights float top-left; nav (back/forward/reload) sit
+    /// at the right, matching Arc's top bar. The URL bar is a separate full-width row below.
+    private var topNavRow: some View {
+        HStack(spacing: 1) {
+            Spacer(minLength: 0)
             sidebarNav("chevron.backward", active?.canGoBack ?? false) { browser.goBack() }
             sidebarNav("chevron.forward", active?.canGoForward ?? false) { browser.goForward() }
-            Button { openCommandBar(.editURL) } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: addrSecure ? "lock.fill" : "magnifyingglass")
-                        .font(.system(size: 9)).foregroundStyle(Theme.textMuted)
-                    Text(addrText)
-                        .font(.system(size: 12)).foregroundStyle(addrHasURL ? Theme.text : Theme.textFaint)
-                        .lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 8).padding(.vertical, 5)
-                .background(Theme.capsule, in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.separator, lineWidth: 1))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
             sidebarNav(reloadIcon, active != nil) {
                 if active?.isLoading == true { browser.stop() } else { browser.reload() }
             }
         }
+        .frame(height: 30).padding(.horizontal, 8).padding(.top, 4)
+    }
+
+    private var addressBar: some View {
+      VStack(spacing: 0) {
+        Button { openCommandBar(.editURL) } label: {
+            HStack(spacing: 6) {
+                Image(systemName: addrSecure ? "lock.fill" : "magnifyingglass")
+                    .font(.system(size: 10)).foregroundStyle(Theme.textMuted)
+                Text(addrText)
+                    .font(.system(size: 12.5)).foregroundStyle(addrHasURL ? Theme.text : Theme.textFaint)
+                    .lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                if addrHasURL {
+                    Image(systemName: "doc.on.doc").font(.system(size: 10)).foregroundStyle(Theme.textFaint)
+                        .onTapGesture { if let u = browser.activeURLString { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(u, forType: .string) } }
+                }
+            }
+            .padding(.horizontal, 9).padding(.vertical, 6)
+            .background(Theme.capsule, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.separator, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
         .padding(.horizontal, 10).padding(.bottom, 8)
         // Extensions + downloads (re-homed from the old per-pane toolbar) — only when present.
         if hasToolbarExtras {
