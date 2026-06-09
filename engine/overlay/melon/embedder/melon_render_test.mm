@@ -38,6 +38,7 @@
 - (NSString*)loadExtensionFromPath:(NSString*)path;
 - (NSArray<NSDictionary<NSString*, id>*>*)listExtensions;
 - (NSData*)extensionActionIconPNG:(NSString*)extId size:(double)px;
+- (void)performExtensionAction:(NSString*)extId inView:(NSView*)view;
 @end
 
 namespace {
@@ -102,6 +103,22 @@ void CaptureAndQuit(const char* reason) {
                    inView:g_web_view
         completionHandler:^(NSString* result) {
           NSLog(@"[render_test] runJavaScript result = %@", result);
+        }];
+
+  // VERIFY runJavaScript RETURNS REAL VALUES (not nil): eval `2+3` (expect "5") and `document.title`
+  // (expect the loaded page's title as a JSON string). The handlers log a machine-checkable line the
+  // build script asserts on. These prove the JS result actually comes back from the live http(s)
+  // page — the in-app (Mode B) "returned nil" symptom is exactly what this guards against.
+  [g_engine runJavaScript:@"2+3"
+                   inView:g_web_view
+        completionHandler:^(NSString* result) {
+          NSLog(@"[render_test] JS_EVAL_ARITHMETIC = %@ (expect 5)", result);
+        }];
+  [g_engine runJavaScript:@"document.title"
+                   inView:g_web_view
+        completionHandler:^(NSString* result) {
+          NSLog(@"[render_test] JS_EVAL_TITLE = %@ (expect the page title as a JSON string)",
+                result);
         }];
 
   // EXTENSION PROOF (DOM check): ask the page whether the content script's injected banner is in the
@@ -273,8 +290,21 @@ int main(int argc, const char* argv[]) {
                onChange:^(NSDictionary<NSString*, id>* state) {
                  NSNumber* loading = state[@"isLoading"];
                  NSString* url = state[@"url"];
-                 NSLog(@"[render_test] state: url=%@ loading=%@ title=%@", url, loading,
-                       state[@"title"]);
+                 // Evidence the favicon now rides in the state dict: log a one-line marker the first
+                 // time a non-empty favicon arrives (a data:image/png;base64 URL or an icon URL).
+                 id fav = state[@"favicon"];
+                 if ([fav isKindOfClass:[NSString class]] && [fav length] > 0) {
+                   static BOOL loggedFavicon = NO;
+                   if (!loggedFavicon) {
+                     loggedFavicon = YES;
+                     NSString* kind = [fav hasPrefix:@"data:image"] ? @"data-url-png" : @"icon-url";
+                     NSLog(@"[render_test] FAVICON_IN_STATE = YES (%@, %lu chars)", kind,
+                           (unsigned long)[fav length]);
+                   }
+                 }
+                 NSLog(@"[render_test] state: url=%@ loading=%@ title=%@ favicon=%@", url, loading,
+                       state[@"title"],
+                       ([fav isKindOfClass:[NSString class]] && [fav length] > 0) ? @"yes" : @"no");
                  if (loading && ![loading boolValue] && url.length > 0 &&
                      ![url isEqualToString:@"about:blank"]) {
                    if (sawLoad) {
@@ -314,6 +344,38 @@ int main(int argc, const char* argv[]) {
             NSLog(@"[render_test] extensionActionIconPNG: %@",
                   icon.length ? [NSString stringWithFormat:@"%lu bytes", (unsigned long)icon.length]
                               : @"none (no action default_icon)");
+          }
+
+          // ── EXTENSION ACTION CLICK (no-popup onClicked dispatch) ────────────────────────────
+          // The primary test extension declares a default_popup, so performExtensionAction takes the
+          // popup path. To exercise the NO-popup chrome.action.onClicked dispatch (the path wired in
+          // this change), write a tiny popup-less MV3 action extension, load it, and click its
+          // action. The engine logs "dispatched onClicked (tabId=N)" with the WebContents' stable tab
+          // id (now backed by a SessionTabHelper) — evidence the dispatch ran with a real tab id and
+          // did not crash the bare WebContents. A background service worker registers the listener so
+          // the EventRouter has a target.
+          NSString* clickExt = @"/tmp/melon-test-ext-click";
+          NSFileManager* fm = [NSFileManager defaultManager];
+          [fm removeItemAtPath:clickExt error:nil];
+          [fm createDirectoryAtPath:clickExt withIntermediateDirectories:YES
+                         attributes:nil error:nil];
+          NSString* manifest =
+              @"{\"manifest_version\":3,\"name\":\"Melon Action Click Test\",\"version\":\"1.0\","
+              @"\"action\":{\"default_title\":\"Click\"},"
+              @"\"background\":{\"service_worker\":\"bg.js\"}}";
+          [manifest writeToFile:[clickExt stringByAppendingPathComponent:@"manifest.json"]
+                     atomically:YES encoding:NSUTF8StringEncoding error:nil];
+          [@"chrome.action.onClicked.addListener((tab)=>{console.log('MELON onClicked tab='+(tab&&tab.id));});"
+              writeToFile:[clickExt stringByAppendingPathComponent:@"bg.js"]
+               atomically:YES encoding:NSUTF8StringEncoding error:nil];
+          NSString* clickId = [g_engine loadExtensionFromPath:clickExt];
+          NSLog(@"[render_test] loadExtensionFromPath:%@ (popup-less action) -> id=%@", clickExt,
+                clickId);
+          if (clickId.length &&
+              [g_engine respondsToSelector:@selector(performExtensionAction:inView:)]) {
+            NSLog(@"[render_test] invoking performExtensionAction (no-popup onClicked dispatch)…");
+            [g_engine performExtensionAction:clickId inView:g_web_view];
+            NSLog(@"[render_test] performExtensionAction returned — no crash.");
           }
         } else {
           NSLog(@"[render_test] no test extension at %@ (or loadExtensionFromPath: unsupported)",

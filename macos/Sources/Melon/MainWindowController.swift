@@ -69,6 +69,13 @@ final class MainWindowController: NSWindowController {
                 }
             }
         }
+        // Dev: --melon-clearexts removes loaded extensions (cleans up test installs).
+        if CommandLine.arguments.contains("--melon-clearexts"), #available(macOS 15.4, *) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
+                let m = WebExtensionsManager.shared
+                for item in m.items { m.remove(item) }
+            }
+        }
         // Dev: --melon-loadext <folder> installs an unpacked extension (routes to the engine).
         if let extPath = Self.argValue("--melon-loadext"), #available(macOS 15.4, *) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {

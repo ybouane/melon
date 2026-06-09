@@ -154,5 +154,34 @@ if [ "$RENDER_TEST" = "1" ]; then
   else
     echo "==> EXTENSION TEST: ⚠️  content script did NOT run (no EXT_BANNER_PRESENT) — see logs above + $EXT_OUT"
   fi
+
+  # ── runJavaScript returns REAL values (not nil) — Mode-B fix verification (item 2) ──
+  if grep -q 'JS_EVAL_ARITHMETIC = 5' "$RT_LOG"; then
+    echo "==> RUNJS TEST: ✅ runJavaScript(2+3) returned 5 (real value, not nil)."
+  else
+    echo "==> RUNJS TEST: ⚠️  runJavaScript(2+3) did NOT return 5 — see JS_EVAL_ARITHMETIC above."
+  fi
+  if grep -qE 'JS_EVAL_TITLE = "[^"]+"' "$RT_LOG"; then
+    echo "==> RUNJS TEST: ✅ runJavaScript(document.title) returned the page title (not nil):"
+    grep 'JS_EVAL_TITLE' "$RT_LOG" | head -1 | sed 's/^/      /'
+  else
+    echo "==> RUNJS TEST: ⚠️  runJavaScript(document.title) returned nil/empty — see JS_EVAL_TITLE above."
+  fi
+
+  # ── favicon now rides in the chrome-state dict (item 1) ──
+  if grep -q 'FAVICON_IN_STATE = YES' "$RT_LOG"; then
+    echo "==> FAVICON TEST: ✅ favicon present in the state dict:"
+    grep 'FAVICON_IN_STATE' "$RT_LOG" | head -1 | sed 's/^/      /'
+  else
+    echo "==> FAVICON TEST: ⚠️  no favicon arrived in the state dict (FAVICON_IN_STATE) — see logs."
+  fi
+
+  # ── extension action onClicked dispatch ran (item 3) ──
+  if grep -q 'dispatched onClicked (tabId=' "$RT_LOG"; then
+    echo "==> ACTION-CLICK TEST: ✅ no-popup onClicked dispatched with a real tab id:"
+    grep 'dispatched onClicked' "$RT_LOG" | head -1 | sed 's/^/      /'
+  else
+    echo "==> ACTION-CLICK TEST: ⚠️  onClicked was not dispatched — see performExtensionAction logs."
+  fi
   rm -f "$RT_LOG"
 fi

@@ -124,6 +124,25 @@
 #include "components/prefs/pref_service.h"
 #include "extensions/browser/extension_util.h"
 #include "extensions/common/features/feature_developer_mode_only.h"
+// Favicon: ContentFaviconDriver is a per-WebContents KeyedService that watches navigation +
+// <link rel=icon> and decodes the page favicon; CreateContentFaviconDriverForWebContents wires it
+// up with the Profile's FaviconService (favicon_utils, part of //chrome/browser). We observe the
+// driver (FaviconDriverObserver) to push the decoded favicon up to the Swift shell.
+#include "chrome/browser/favicon/favicon_utils.h"
+#include "components/favicon/content/content_favicon_driver.h"
+#include "components/favicon/core/favicon_driver.h"
+#include "components/favicon/core/favicon_driver_observer.h"
+#include "base/base64.h"
+#include "base/memory/ref_counted_memory.h"
+#include "ui/gfx/image/image.h"
+// Extension toolbar action click (chrome.action.onClicked) + a stable tab id for the bare embedded
+// WebContents (ExtensionActionDispatcher needs ExtensionTabUtil::CreateTabObject, which reads the
+// tab id from a SessionTabHelper). Both are part of //chrome/browser.
+#include "chrome/browser/extensions/extension_action_dispatcher.h"
+#include "chrome/browser/extensions/extension_tab_util.h"
+#include "chrome/browser/sessions/session_tab_helper_factory.h"
+#include "components/sessions/content/session_tab_helper.h"
+#include "extensions/browser/extension_action_manager.h"
 // chrome's DevTools window manager — opens a real (chrome-managed) DevTools window for an
 // inspected WebContents. Reachable because Melon.framework links //chrome:chrome_dll. Used by the
 // context menu's "Inspect Element" (via melon::OpenInspectorForFrame).
@@ -740,20 +759,41 @@ void MelonPersistUnpackedPath(NSString* path) {
 }
 }  // namespace
 
-// Observes one WebContents and pushes chrome-state snapshots up to the Swift shell's block.
-// One instance per hosted WebContents; owned by MelonTab below.
-class MelonWebContentsObserver : public content::WebContentsObserver {
+// Observes one WebContents and pushes chrome-state snapshots up to the Swift shell's block. Also
+// observes the WebContents' favicon::ContentFaviconDriver (as a FaviconDriverObserver) so the page
+// favicon is included in the state dict. One instance per hosted WebContents; owned by MelonTab.
+class MelonWebContentsObserver : public content::WebContentsObserver,
+                                 public favicon::FaviconDriverObserver {
  public:
   using StateCallback = void (^)(NSDictionary<NSString*, id>*);
 
   MelonWebContentsObserver(content::WebContents* contents, StateCallback callback)
-      : content::WebContentsObserver(contents), callback_([callback copy]) {}
+      : content::WebContentsObserver(contents), callback_([callback copy]) {
+    // Register with the per-WebContents favicon driver (created in makeWebContentsView). If for any
+    // reason it isn't present, favicon updates simply won't arrive — the rest of the state dict is
+    // unaffected.
+    if (auto* driver =
+            favicon::ContentFaviconDriver::FromWebContents(contents)) {
+      driver->AddObserver(this);
+      favicon_driver_ = driver;
+    }
+  }
 
-  ~MelonWebContentsObserver() override = default;
+  ~MelonWebContentsObserver() override {
+    if (favicon_driver_) {
+      favicon_driver_->RemoveObserver(this);
+    }
+  }
 
   // content::WebContentsObserver:
   void TitleWasSet(content::NavigationEntry* entry) override { Emit(); }
-  void PrimaryPageChanged(content::Page& page) override { Emit(); }
+  void PrimaryPageChanged(content::Page& page) override {
+    // A new primary page committed: the old favicon no longer applies. Clear it so the shell drops
+    // the previous tab's icon immediately; OnFaviconUpdated will repopulate it once the new page's
+    // favicon is decoded.
+    favicon_data_url_ = nil;
+    Emit();
+  }
   void DidStartLoading() override { Emit(); }
   void DidStopLoading() override { Emit(); }
   void LoadProgressChanged(double progress) override { Emit(progress); }
@@ -762,7 +802,38 @@ class MelonWebContentsObserver : public content::WebContentsObserver {
     Emit();
   }
 
+  // favicon::FaviconDriverObserver: fired when chrome has determined/decoded the best favicon for
+  // the page (or the page changed it via JS). We cache it as a data: URL and re-emit so the Swift
+  // shell (which renders state["favicon"] via AsyncImage) shows the real icon.
+  void OnFaviconUpdated(favicon::FaviconDriver* favicon_driver,
+                        NotificationIconType notification_icon_type,
+                        const GURL& icon_url,
+                        bool icon_url_changed,
+                        const gfx::Image& image) override {
+    favicon_data_url_ = EncodeFaviconDataURL(image);
+    if (!favicon_data_url_ && icon_url.is_valid()) {
+      // Decoded image unavailable (rare) — fall back to the icon URL string, which the Swift
+      // AsyncImage path also accepts.
+      favicon_data_url_ = base::SysUTF8ToNSString(icon_url.spec());
+    }
+    Emit();
+  }
+
  private:
+  // Encode a decoded favicon gfx::Image as a `data:image/png;base64,...` URL (the Swift shell's
+  // AsyncImage renders a data: URL directly). Returns nil if the image is empty/unencodable.
+  static NSString* EncodeFaviconDataURL(const gfx::Image& image) {
+    if (image.IsEmpty()) {
+      return nil;
+    }
+    scoped_refptr<base::RefCountedMemory> png = image.As1xPNGBytes();
+    if (!png || png->size() == 0) {
+      return nil;
+    }
+    std::string b64 = base::Base64Encode(*png);
+    return base::SysUTF8ToNSString("data:image/png;base64," + b64);
+  }
+
   void Emit(double progress = -1.0) {
     if (!callback_ || !web_contents()) {
       return;
@@ -779,14 +850,19 @@ class MelonWebContentsObserver : public content::WebContentsObserver {
     if (progress >= 0.0) {
       state[kMelonStateProgress] = @(progress);
     }
-    // MELON_TODO(favicon): wire favicon via favicon::ContentFaviconDriver once the chrome
-    // favicon service is linked; the key is intentionally omitted until then rather than faked.
-    (void)kMelonStateFavicon;
+    // Favicon (PLAN.md §16): a data:image/png;base64 URL of the decoded page favicon, refreshed on
+    // OnFaviconUpdated and cleared on a new primary page. Included only once known so the shell can
+    // show its generic globe until the real icon arrives.
+    if (favicon_data_url_.length) {
+      state[kMelonStateFavicon] = favicon_data_url_;
+    }
 
     callback_(state);
   }
 
   StateCallback callback_;
+  raw_ptr<favicon::FaviconDriver> favicon_driver_ = nullptr;  // not owned; removed in dtor.
+  NSString* __strong favicon_data_url_ = nil;  // cached data: URL of the latest favicon.
 };
 
 // The WebContentsDelegate for an embedded WebContents. Melon embeds a bare WebContents with no
@@ -1326,6 +1402,20 @@ struct MelonTab {
     ext_client->CreateExtensionWebContentsObserver(raw);
   }
 
+  // Favicon: attach the per-WebContents ContentFaviconDriver (chrome normally does this via
+  // TabHelpers::AttachTabHelpers; our bare WebContents has none). It listens for the page's
+  // <link rel="icon"> + manifest icons, fetches/decodes them via the Profile's FaviconService, and
+  // notifies FaviconDriverObservers — which is how MelonWebContentsObserver picks up the favicon to
+  // put in the state dict pushed to Swift. Safe no-op if the driver already exists.
+  favicon::CreateContentFaviconDriverForWebContents(raw);
+
+  // Give the WebContents a stable tab id (SessionID). chrome attaches this via TabHelpers for every
+  // tab; a bare embedded WebContents has none, so ExtensionTabUtil::CreateTabObject would report tab
+  // id -1 and the extension action onClicked dispatch (performExtensionAction:) would have no tab to
+  // hand the extension. CreateSessionServiceTabHelper assigns the SessionTabHelper that backs
+  // ExtensionTabUtil::GetTabId. It is also harmless for pages that never touch extensions.
+  CreateSessionServiceTabHelper(raw);
+
   // The NSView that hosts the renderer — exactly what content_shell adds as a subview
   // (shell_platform_delegate_mac.mm: web_contents()->GetNativeView().GetNativeNSView()).
   NSView* view = raw->GetNativeView().GetNativeNSView();
@@ -1492,11 +1582,17 @@ struct MelonTab {
                inView:(NSView*)view
     completionHandler:(void (^)(NSString*))handler {
   void (^handlerCopy)(NSString*) = [handler copy];
-  // Helper to deliver the result on the main thread, regardless of which thread we end up on.
+
+  // Deliver the result on the main thread EXACTLY ONCE. Under Mode B the host owns [NSApp run] and
+  // the JS reply (a mojo associated-interface reply) is posted back to the browser UI thread, then
+  // hopped to the main queue here. The __block one-shot guard means the watchdog (below) and the
+  // real reply can't both fire the handler — whichever wins delivers, the other is dropped.
+  __block bool delivered = false;
   auto deliver = ^(NSString* result) {
-    if (!handlerCopy) {
+    if (!handlerCopy || delivered) {
       return;
     }
+    delivered = true;
     if (NSThread.isMainThread) {
       handlerCopy(result);
     } else {
@@ -1509,43 +1605,112 @@ struct MelonTab {
     deliver(nil);
     return;
   }
-  content::RenderFrameHost* frame = wc->GetPrimaryMainFrame();
-  if (!frame) {
-    deliver(nil);
-    return;
-  }
 
   // ExecuteJavaScriptForTests CHECK()s RenderFrameHostImpl::CanExecuteJavaScript(), which is false
   // for ordinary http(s) pages unless injection is globally allowed. Opt in (idempotent global
   // flag, set only when this automation entry point is actually used) so eval works on real pages.
   content::RenderFrameHost::AllowInjectingJavaScript();
 
-  // ExecuteJavaScriptForTests in the GLOBAL world: plain ExecuteJavaScript is restricted to
-  // chrome:// / devtools:// URLs, but automation needs to run on arbitrary http(s) pages. The
-  // global world (ISOLATED_WORLD_ID_GLOBAL == the page's main world) is what page automation
-  // expects (same world as the page's own scripts). The result arrives as a base::Value on the UI
-  // thread; we stringify it as JSON (so strings -> "\"x\"", numbers/bools/objects -> their JSON
-  // form, undefined/no-result -> "null"), matching WKWebView-style automation semantics closely.
   std::u16string script = base::SysNSStringToUTF16(js);
-  frame->ExecuteJavaScriptForTests(
-      script,
-      base::BindOnce(
-          [](void (^deliverBlock)(NSString*), base::Value value) {
-            NSString* out = nil;
-            if (value.is_none()) {
-              out = @"null";
-            } else {
-              std::string json;
-              if (base::JSONWriter::Write(value, &json)) {
-                out = base::SysUTF8ToNSString(json);
-              } else {
+
+  // Issues the eval against the CURRENT primary main frame. Re-resolves the frame each attempt
+  // because it can change across navigations. Returns YES if the eval was dispatched (the frame was
+  // a live, committed primary main frame), NO if not yet ready (caller retries).
+  //
+  // WHY THIS MATTERS UNDER MODE B: the Mode-A render harness only calls runJavaScript AFTER it has
+  // observed the page finish loading, so the main frame is always live + committed and the mojo
+  // reply flows normally. In-app (Mode B) the Swift shell may call runJavaScript before the renderer
+  // frame is live/committed — and ExecuteJavaScriptForTests on a not-yet-committed frame
+  // (AssertFrameWasCommitted) sends a request to a frame the renderer can't answer, so the reply
+  // callback is never delivered and the completion looked like it "returned nil". We therefore wait
+  // for a live, committed primary main frame before dispatching, and (belt-and-braces) arm a
+  // watchdog so the handler is ALWAYS called once even if a reply is ever genuinely dropped.
+  __weak MelonEngine* weakSelf = self;
+  NSView* viewCopy = view;
+  auto tryRun = ^bool {
+    MelonEngine* strongSelf = weakSelf;
+    if (!strongSelf) {
+      return false;
+    }
+    content::WebContents* contents = [strongSelf contentsForView:viewCopy];
+    if (!contents) {
+      return false;
+    }
+    content::RenderFrameHost* frame = contents->GetPrimaryMainFrame();
+    // Need a LIVE renderer frame (its renderer process exists and the frame is set up in it).
+    // Without this the ExecuteJavaScriptForTests request goes to a frame the renderer can't answer
+    // and the reply callback is never delivered — the in-app (Mode B) "returned nil" symptom. We do
+    // NOT require full onload completion (a caller may legitimately eval mid-load); a live frame is
+    // sufficient for the mojo reply to flow.
+    if (!frame || !frame->IsRenderFrameLive()) {
+      return false;
+    }
+    // ExecuteJavaScriptForTests in the GLOBAL world: plain ExecuteJavaScript is restricted to
+    // chrome:// / devtools:// URLs, but automation needs to run on arbitrary http(s) pages. The
+    // global world (ISOLATED_WORLD_ID_GLOBAL == the page's main world) is what page automation
+    // expects. The result arrives as a base::Value on the UI thread; we stringify it as JSON (so
+    // strings -> "\"x\"", numbers/bools/objects -> their JSON form, undefined/no-result -> "null").
+    frame->ExecuteJavaScriptForTests(
+        script,
+        base::BindOnce(
+            [](void (^deliverBlock)(NSString*), base::Value value) {
+              NSString* out = nil;
+              if (value.is_none()) {
                 out = @"null";
+              } else {
+                std::string json;
+                if (base::JSONWriter::Write(value, &json)) {
+                  out = base::SysUTF8ToNSString(json);
+                } else {
+                  out = @"null";
+                }
               }
-            }
-            deliverBlock(out);
-          },
-          deliver),
-      content::ISOLATED_WORLD_ID_GLOBAL);
+              deliverBlock(out);
+            },
+            deliver),
+        content::ISOLATED_WORLD_ID_GLOBAL);
+    return true;
+  };
+
+  // Fast path: frame already live + committed (Mode A, or an already-loaded page in Mode B).
+  if (tryRun()) {
+    return;
+  }
+
+  // Slow path: poll the host run loop for a live main frame (Mode B, called early). We post delayed
+  // UI-thread tasks (driven by the host CFRunLoop) rather than busy-pumping, so this never blocks
+  // the Swift caller. Up to ~5s of 100ms retries; if the frame never goes live we deliver nil so the
+  // caller's completion still fires deterministically.
+  auto* runner = base::SingleThreadTaskRunner::GetCurrentDefault().get();
+  if (!runner) {
+    deliver(nil);
+    return;
+  }
+  __block int attempts = 0;
+  __block base::RepeatingClosure poll;
+  poll = base::BindRepeating(^{
+    if (delivered) {
+      return;
+    }
+    if (tryRun()) {
+      return;  // dispatched; the eval's own reply (or the watchdog) delivers.
+    }
+    if (++attempts >= 50) {
+      deliver(nil);  // gave up waiting for a live frame.
+      return;
+    }
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, poll, base::Milliseconds(100));
+  });
+  runner->PostDelayedTask(FROM_HERE, poll, base::Milliseconds(100));
+
+  // Watchdog: guarantee the completion handler fires within a bounded time even if a reply is ever
+  // dropped (so a Mode-B caller never hangs). The one-shot `deliver` guard ensures this is ignored
+  // if the real result already arrived.
+  runner->PostDelayedTask(FROM_HERE, base::BindOnce(^{
+                            deliver(nil);
+                          }),
+                          base::Seconds(10));
 }
 
 #pragma mark - Extensions (MV3, PLAN.md §10/§15)
@@ -1992,10 +2157,36 @@ struct MelonTab {
     }
     return;
   }
-  // MELON_TODO(action-onclicked): dispatch chrome.action.onClicked via the EventRouter (needs the
-  // active tab's ExtensionTabUtil id, which Melon's bare WebContents has no SessionTabHelper for).
-  NSLog(@"[MelonEngine] performExtensionAction %@: no default popup; onClicked dispatch pending",
-        extId);
+
+  // No default_popup: a click dispatches chrome.action.onClicked (or browserAction/pageAction
+  // onClicked) to the extension. ExtensionActionDispatcher::DispatchExtensionActionClicked builds the
+  // tabs.Tab argument from the given WebContents (via ExtensionTabUtil::CreateTabObject) and routes
+  // the event through the EventRouter. CreateTabObject reads the tab id from the WebContents'
+  // SessionTabHelper, which makeWebContentsView now attaches (CreateSessionServiceTabHelper) — so the
+  // event carries a valid tab id rather than -1. We use the view's own WebContents as the "active
+  // tab" for the event. Everything below is guarded so an unavailable service is a logged no-op, not
+  // a crash.
+  Profile* profile = [self extensionProfile];
+  content::WebContents* wc = [self contentsForView:view];
+  if (!profile || !wc) {
+    NSLog(@"[MelonEngine] performExtensionAction %@: no profile/WebContents for onClicked dispatch",
+          extId);
+    return;
+  }
+  extensions::ExtensionActionManager* action_manager =
+      extensions::ExtensionActionManager::Get(profile);
+  extensions::ExtensionAction* action =
+      action_manager ? action_manager->GetExtensionAction(*ext) : nullptr;
+  extensions::ExtensionActionDispatcher* dispatcher =
+      extensions::ExtensionActionDispatcher::Get(profile);
+  if (!action || !dispatcher) {
+    NSLog(@"[MelonEngine] performExtensionAction %@: ExtensionAction/Dispatcher unavailable; "
+          @"onClicked not dispatched", extId);
+    return;
+  }
+  int tab_id = extensions::ExtensionTabUtil::GetTabId(wc);
+  dispatcher->DispatchExtensionActionClicked(*action, wc, ext);
+  NSLog(@"[MelonEngine] performExtensionAction %@: dispatched onClicked (tabId=%d)", extId, tab_id);
 }
 
 @end

@@ -52,6 +52,16 @@ source_set("melon_embedder") {
     "//chrome/browser:browser_process",
     "//chrome/browser/profiles:profile",
 
+    # Favicon: ContentFaviconDriver wiring (CreateContentFaviconDriverForWebContents) + the
+    # FaviconDriver/FaviconDriverObserver headers, to put the page favicon in the state dict.
+    "//chrome/browser/favicon",
+    "//components/favicon/content",
+    "//components/favicon/core",
+
+    # A stable tab id for the bare WebContents (SessionTabHelper) so the extension action onClicked
+    # dispatch can build a tabs.Tab with a real tab id.
+    "//components/sessions",
+
     # MelonMainDelegate subclasses ChromeMainDelegate (the chrome ContentBrowserClient +
     # //extensions registration). chrome_dll carries it; visibility widened by patches/0004.
     "//chrome:chrome_dll",
