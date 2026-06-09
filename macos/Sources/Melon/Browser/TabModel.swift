@@ -276,6 +276,12 @@ final class BrowserModel: ObservableObject {
             default: break
             }
         }
+        // Favicon: the engine doesn't push favicons under Mode B, so derive one from the host
+        // (Google's favicon service) — gives tabs real site icons regardless of backend.
+        if (info.faviconURL?.isEmpty ?? true), let u = URL(string: info.url),
+           let host = u.host, u.scheme == "http" || u.scheme == "https" {
+            info.faviconURL = "https://www.google.com/s2/favicons?sz=64&domain=\(host)"
+        }
         let urlChanged = tabs[idx].url != info.url
         tabs[idx] = info
         // Record a history visit; re-record when the title finally resolves (so entries don't get
