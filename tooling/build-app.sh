@@ -1,19 +1,27 @@
 #!/usr/bin/env bash
 # Build the native Melon shell into a real, launchable Melon.app bundle (PLAN.md §16).
 #
-# This is the ACTUAL Melon application — the native AppKit/SwiftUI browser shell. It is NOT the
-# engine: the Chromium fork is embedded later via Melon.framework (engine/), at which point web
-# tabs render through Chromium with Web-Store extensions. Until then the shell renders real pages
-# through its WebKit fallback, so the whole Arc UI is usable.
+# This is the ACTUAL Melon application — the native AppKit/SwiftUI browser shell. When the Chromium
+# engine has been built (engine/build/out/Melon.framework exists), this script EMBEDS it into
+# Contents/Frameworks/ and deep-signs the whole bundle, so web tabs render through Chromium with
+# the full //chrome + //extensions MV3 stack (the engine is loaded at launch — see AppDelegate +
+# EngineBridge). If the framework is absent, the app still builds and renders pages through its
+# WKWebView fallback, so the whole Arc UI stays usable.
 #
-#   ./tooling/build-app.sh           # release build → dist/Melon.app
-#   ./tooling/build-app.sh --debug   # faster debug build
+#   ./tooling/build-app.sh             # release build → dist/Melon.app (embeds engine if present)
+#   ./tooling/build-app.sh --debug     # faster debug build
+#   MELON_NO_ENGINE=1 ./tooling/...    # force the WKWebView fallback even if the framework exists
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 
 CONFIG="release"; [ "${1:-}" = "--debug" ] && CONFIG="debug"
 APP="$ROOT/dist/Melon.app"
+ENGINE_FW="$ROOT/engine/build/out/Melon.framework"
+# Base bundle id — MUST match the engine's helper bundle ids (com.melon.browser.helper*) and the
+# value MelonMainDelegate pins via SetBaseBundleIDOverride(NSBundle.mainBundle.bundleIdentifier),
+# or the browser↔child Mach-port rendezvous fails (bootstrap_look_up Permission denied).
+BUNDLE_ID="com.melon.browser"
 
 echo "==> swift build ($CONFIG)"
 ( cd macos && swift build -c "$CONFIG" )
@@ -22,16 +30,22 @@ BIN="$(cd macos && swift build -c "$CONFIG" --show-bin-path)/Melon"
 
 echo "==> assembling $APP"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$BIN" "$APP/Contents/MacOS/Melon"
 
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+# Add an LC_RPATH to the embedded Frameworks dir so @rpath-linked dylibs (the engine framework's
+# install_name is @rpath/Melon.framework/Versions/C/Melon) resolve from the app bundle. The shell
+# dlopens the framework by absolute path too, but this keeps @rpath references inside the framework
+# and its helpers resolvable. (install_name_tool may warn if it already exists — harmless.)
+install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/Melon" 2>/dev/null || true
+
+cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>CFBundleName</key><string>Melon</string>
   <key>CFBundleDisplayName</key><string>Melon</string>
-  <key>CFBundleIdentifier</key><string>com.melon.browser</string>
+  <key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
   <key>CFBundleExecutable</key><string>Melon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
@@ -44,8 +58,42 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 
-# Ad-hoc sign so macOS lets the bundle run (WKWebView XPC, notifications, panels need a valid bundle).
+# ── Embed the Chromium engine framework (if built) ────────────────────────────────────────────
+# The framework carries Helpers/ (renderer/gpu/utility child apps + crashpad), Libraries/ (ANGLE +
+# SwiftShader), and Resources/ (paks, locales, icudtl.dat, v8 snapshot). It MUST live in
+# Contents/Frameworks/ so the child processes resolve OuterAppBundle() (-> a consistent base bundle
+# id for the Mach-port rendezvous — the same reason the render harness needed a real .app).
+EMBEDDED_ENGINE=0
+if [ -d "$ENGINE_FW" ] && [ "${MELON_NO_ENGINE:-0}" != "1" ]; then
+  echo "==> embedding engine: $ENGINE_FW -> $APP/Contents/Frameworks/Melon.framework"
+  # -R preserves the framework's Versions/Current symlink structure (and Helpers/Libraries/Resources).
+  cp -R "$ENGINE_FW" "$APP/Contents/Frameworks/Melon.framework"
+  EMBEDDED_ENGINE=1
+else
+  echo "==> engine framework not embedded (missing $ENGINE_FW or MELON_NO_ENGINE=1) — WKWebView fallback."
+fi
+
+# ── Code-sign ─────────────────────────────────────────────────────────────────────────────────
+# The Mach-port rendezvous between the browser process and its renderer/GPU/utility children is
+# gated by macOS on code signing; everything must be ad-hoc signed inside-out with the same
+# authority. Sign the framework's inner Mach-Os first (helpers, dylibs), then the framework, then
+# the app. We do NOT use --deep on the app (it skips nested .app helpers' own signing order); we
+# sign each component explicitly.
+if [ "$EMBEDDED_ENGINE" = "1" ]; then
+  FW="$APP/Contents/Frameworks/Melon.framework"
+  V="$FW/Versions/C"
+  echo "==> signing engine helpers + libraries + framework"
+  for h in "Melon Helper" "Melon Helper (Renderer)" "Melon Helper (GPU)"; do
+    [ -d "$V/Helpers/$h.app" ] && codesign --force --sign - --timestamp=none "$V/Helpers/$h.app" 2>/dev/null || true
+  done
+  [ -f "$V/Helpers/chrome_crashpad_handler" ] && codesign --force --sign - "$V/Helpers/chrome_crashpad_handler" 2>/dev/null || true
+  for lib in "$V/Libraries/"*.dylib; do [ -f "$lib" ] && codesign --force --sign - "$lib" 2>/dev/null || true; done
+  codesign --force --sign - "$FW" 2>/dev/null || true
+fi
+# Finally sign the whole app (ad-hoc). --deep here re-signs the SwiftPM binary + nested resources;
+# the engine framework's nested .app helpers were already signed above (codesign tolerates re-sign).
 codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || echo "   (codesign skipped)"
 
-echo "==> built $APP"
+echo "==> built $APP  (engine embedded: $EMBEDDED_ENGINE)"
 echo "    Launch:  open \"$APP\"   (or ./tooling/run-melon.sh to also start the Core)"
+echo "    Engine:  set MELON_FORCE_ENGINE=1 to REQUIRE the Chromium engine (fail loudly if absent)."
