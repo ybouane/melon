@@ -14,6 +14,7 @@ final class MainWindowController: NSWindowController {
     let session = SessionStore()
     private var keyMonitor: Any?
     private let commandBar = CommandBarController()
+    private let littleArc = LittleArcController()
     private let findBar = FindController()
     private var container: ContentContainerView!
     private var sidebarItem: NSSplitViewItem!
@@ -112,6 +113,12 @@ final class MainWindowController: NSWindowController {
                         NSLog("[Melon] folder-test: created 'Work Stuff' with \(last.title.prefix(16)); folders=\(self.browser.visibleFolders.count)")
                     }
                 }
+            }
+        }
+        // Dev: --melon-test-littlearc opens a Little Arc peek window (to screenshot it).
+        if let peek = Self.argValue("--melon-test-littlearc") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5.5) { [weak self] in
+                if let u = URL(string: peek) { self?.openLittleArc(u) }
             }
         }
         // Dev: --melon-split opens a second tab and splits, to screenshot split view.
@@ -328,7 +335,7 @@ final class MainWindowController: NSWindowController {
             action("arrow.clockwise", "Reload Page") { [weak self] in self?.browser.reload() }
         }
 
-        commandBar.present(mode: mode, initialText: initial, candidates: cands, over: window) { [weak self] url in
+        commandBar.present(mode: mode, initialText: initial, candidates: cands, over: window, onRun: { [weak self] url in
             guard let self else { return }
             switch mode {
             case .newTab: self.browser.newTab(url: url)
@@ -336,6 +343,14 @@ final class MainWindowController: NSWindowController {
                 if let id = targetId { self.browser.load(id, url) }
                 else { self.browser.newTab(url: url) }
             }
+        }, onPeek: { [weak self] url in self?.openLittleArc(url) })
+    }
+
+    /// Open a URL in a Little Arc peek window (promote → a real tab).
+    func openLittleArc(_ url: URL) {
+        guard let window else { return }
+        littleArc.present(url: url, over: window, spaceId: browser.currentSpaceId) { [weak self] u in
+            self?.browser.newTab(url: u)
         }
     }
 

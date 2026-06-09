@@ -1,0 +1,113 @@
+import AppKit
+import SwiftUI
+
+/// "Little Arc" (PLAN.md §UX / Arc parity): a lightweight floating peek window for a single URL —
+/// opened from the command bar ("Open in Little Arc") or for external/target=_blank links — that you
+/// can dismiss with ⎋ or promote into a real tab. It hosts its own Chromium `WebContents` (via the
+/// same `TabFactory` as a tab), independent of the main tab strip, so peeking never clutters the
+/// sidebar. Centered, rounded, ~72% of the parent window, on a dimmed backdrop.
+@MainActor
+final class LittleArcController: NSObject, NSWindowDelegate {
+    private var panel: KeyPeekPanel?
+    private var host: WebTabHosting?
+    private var url: URL = URL(string: "about:blank")!
+    private var onPromote: ((URL) -> Void)?
+    private let titleLabel = NSTextField(labelWithString: "")
+
+    func present(url: URL, over parent: NSWindow, spaceId: String?, onPromote: @escaping (URL) -> Void) {
+        dismiss()
+        self.url = url
+        self.onPromote = onPromote
+
+        // Its own WebContents (same backend as a tab) — not added to the BrowserModel tab strip.
+        let host = TabFactory.make(spaceId: spaceId)
+        self.host = host
+        host.onChange = { [weak self] info in
+            self?.url = URL(string: info.url) ?? (self?.url ?? url)
+            self?.titleLabel.stringValue = info.title.isEmpty ? info.url : info.title
+        }
+        host.load(url)
+
+        let pf = parent.frame
+        let w = (pf.width * 0.72).rounded(), h = (pf.height * 0.78).rounded()
+        let container = PeekContainer(toolbar: makeToolbar(), content: host.view)
+        container.frame = NSRect(x: 0, y: 0, width: w, height: h)
+
+        let panel = KeyPeekPanel(contentRect: container.frame,
+                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isFloatingPanel = true; panel.level = .modalPanel
+        panel.backgroundColor = .clear; panel.isOpaque = false; panel.hasShadow = true
+        panel.contentView = container; panel.delegate = self
+        panel.onCancel = { [weak self] in self?.dismiss() }
+        panel.setFrameOrigin(NSPoint(x: pf.minX + (pf.width - w) / 2, y: pf.minY + (pf.height - h) / 2))
+        parent.addChildWindow(panel, ordered: .above)
+        panel.makeKeyAndOrderFront(nil)
+        self.panel = panel
+    }
+
+    private func makeToolbar() -> NSView {
+        titleLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        titleLabel.textColor = .labelColor
+        titleLabel.lineBreakMode = .byTruncatingMiddle
+        let promote = NSButton(title: "Open as Tab", target: self, action: #selector(promoteTapped))
+        promote.bezelStyle = .rounded; promote.controlSize = .small
+        let close = NSButton(title: "✕", target: self, action: #selector(closeTapped))
+        close.bezelStyle = .circular; close.controlSize = .small
+        let stack = NSStackView(views: [close, titleLabel, NSView(), promote])
+        stack.orientation = .horizontal; stack.spacing = 10
+        stack.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
+        stack.setHuggingPriority(.defaultLow, for: .horizontal)
+        return stack
+    }
+
+    @objc private func promoteTapped() { let u = url; dismiss(); onPromote?(u) }
+    @objc private func closeTapped() { dismiss() }
+
+    func dismiss() {
+        guard let panel else { return }
+        panel.parent?.removeChildWindow(panel); panel.orderOut(nil)
+        self.panel = nil
+        host = nil   // release the peek's WebContents
+    }
+    func windowDidResignKey(_ notification: Notification) { dismiss() }
+}
+
+/// Borderless panel that closes on ⎋.
+private final class KeyPeekPanel: NSPanel {
+    var onCancel: (() -> Void)?
+    override var canBecomeKey: Bool { true }
+    override func cancelOperation(_ sender: Any?) { onCancel?() }
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { onCancel?() } else { super.keyDown(with: event) }
+    }
+}
+
+/// A rounded card: a thin toolbar on top, the peeked web view filling the rest.
+private final class PeekContainer: NSView {
+    private let toolbar: NSView
+    private let card = NSView()
+    private let content: NSView
+    private let toolbarH: CGFloat = 34
+
+    init(toolbar: NSView, content: NSView) {
+        self.toolbar = toolbar; self.content = content
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = Theme.nsCardBackground.cgColor
+        layer?.cornerRadius = 12; layer?.masksToBounds = true
+        layer?.borderWidth = 1; layer?.borderColor = NSColor(white: 1, alpha: 0.08).cgColor
+        addSubview(toolbar); addSubview(card)
+        card.wantsLayer = true; card.layer?.cornerRadius = 10; card.layer?.masksToBounds = true
+        content.frame = card.bounds; content.autoresizingMask = [.width, .height]
+        card.addSubview(content)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        let w = bounds.width, h = bounds.height
+        toolbar.frame = NSRect(x: 0, y: h - toolbarH, width: w, height: toolbarH)
+        card.frame = NSRect(x: 8, y: 8, width: max(0, w - 16), height: max(0, h - toolbarH - 12))
+        content.frame = card.bounds
+    }
+}

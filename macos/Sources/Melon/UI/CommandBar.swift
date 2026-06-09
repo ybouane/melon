@@ -19,11 +19,13 @@ final class CommandBarController: NSObject, NSWindowDelegate {
     private var panel: KeyPanel?
 
     func present(mode: CommandBarMode, initialText: String, candidates: [CommandCandidate],
-                 over parent: NSWindow, onRun: @escaping (URL) -> Void) {
+                 over parent: NSWindow, onRun: @escaping (URL) -> Void,
+                 onPeek: ((URL) -> Void)? = nil) {
         dismiss()
         let root = CommandBarView(
             mode: mode, initialText: initialText, candidates: candidates,
             onRun: { [weak self] url in self?.dismiss(); onRun(url) },
+            onPeek: { [weak self] url in self?.dismiss(); onPeek?(url) },
             onPick: { [weak self] run in self?.dismiss(); run() },
             onCancel: { [weak self] in self?.dismiss() }
         )
@@ -62,6 +64,7 @@ private struct CommandBarView: View {
     let initialText: String
     let candidates: [CommandCandidate]
     var onRun: (URL) -> Void
+    var onPeek: (URL) -> Void
     var onPick: (@escaping () -> Void) -> Void
     var onCancel: () -> Void
 
@@ -122,6 +125,8 @@ private struct CommandBarView: View {
             let url = BrowserModel.resolve(q)
             rows.append(CommandCandidate(icon: "arrow.up.right", title: "Go to \(q)", subtitle: url.host ?? "",
                                          run: { onRun(url) }))
+            rows.append(CommandCandidate(icon: "macwindow.on.rectangle", title: "Peek “\(q)” in Little Arc",
+                                         subtitle: "Command", run: { onPeek(url) }))
         }
         let lc = q.lowercased()
         let matches = candidates.filter { $0.title.lowercased().contains(lc) || $0.subtitle.lowercased().contains(lc) }
