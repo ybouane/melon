@@ -1,0 +1,26 @@
+diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controller_mac.mm
+index 210308ebaa..a710ed71f6 100644
+--- a/chrome/browser/app_controller_mac.mm
++++ b/chrome/browser/app_controller_mac.mm
+@@ -754,7 +754,20 @@ + (AppController*)sharedController {
+   }();
+ 
+   CHECK_NE(nil, sharedController);
+-  CHECK_EQ(NSApp.delegate, sharedController);
++  // Melon (Mode B embedder): the native Swift shell legitimately owns `NSApp.delegate` — chrome's
++  // AppController is created (so its menu/key bookkeeping exists) but is intentionally NOT the app
++  // delegate. The upstream `CHECK_EQ(NSApp.delegate, sharedController)` therefore SIGTRAPs on every
++  // caller (key-equivalent menu search, `keyWindowIsModal`, `-[BrowserCrApplication terminate:]` on
++  // Quit / a posted AttemptExit from opening DevTools). Relax it to a non-fatal log so those
++  // read-only callers get the singleton instead of crashing the browser. (Melon-local change.)
++  if (NSApp.delegate != sharedController) {
++    static bool logged_once = false;
++    if (!logged_once) {
++      logged_once = true;
++      LOG(WARNING) << "[Melon] +[AppController sharedController]: NSApp.delegate is the Melon shell, "
++                      "not the AppController (Mode B embed) — returning the singleton without CHECK.";
++    }
++  }
+   return sharedController;
+ }
+ 

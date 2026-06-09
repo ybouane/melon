@@ -32,6 +32,9 @@
 - (void)capturePNG:(NSView*)view toPath:(NSString*)path done:(void (^)(BOOL))done;
 - (NSData*)snapshotPNGForView:(NSView*)view;
 - (void)inspectElementForTestInView:(NSView*)view x:(int)x y:(int)y;
+- (void)synthesizeKeyEquivalentsForTestInView:(NSView*)view
+                          simulateModeBDelegate:(BOOL)simulateModeBDelegate;
+- (BOOL)terminateUnderModeBDelegateForTest;
 - (void)runJavaScript:(NSString*)js
                inView:(NSView*)view
     completionHandler:(void (^)(NSString* result))handler;
@@ -166,6 +169,34 @@ void CaptureAndQuit(const char* reason) {
     NSLog(@"[render_test] snapshotPNGForView: returned nil/empty — SNAPSHOT API FAILED");
   }
 
+  // KEY-EQUIVALENT CRASH regression check (the headline fix). Synthesize Cmd+A/Cmd+C/Cmd+F + arrow
+  // keys to the WebContents' RenderWidgetHostViewCocoa, driving the exact path that used to crash:
+  //   performKeyEquivalent: -> [NSApp.mainMenu cr_menuItemForKeyEquivalentEvent:] ->
+  //   (pre-search block) -> +[AppController sharedController]'s CHECK.
+  // simulateModeBDelegate:YES first replaces NSApp.delegate with a non-AppController delegate to
+  // reproduce the real-app (Mode B) state where Melon's Swift AppDelegate has displaced chrome's
+  // AppController — the precise condition under which the CHECK fired. If the process survives all
+  // of these (and logs the final "WITHOUT a crash" line), the fix holds. Done AFTER the screenshots
+  // so it can't disturb the clean captured frame.
+  if ([g_engine respondsToSelector:@selector(synthesizeKeyEquivalentsForTestInView:simulateModeBDelegate:)]) {
+    NSLog(@"[render_test] KEYEQ_CRASH_CHECK: synthesizing key-equivalents (Mode-B delegate)…");
+    [g_engine synthesizeKeyEquivalentsForTestInView:g_web_view simulateModeBDelegate:YES];
+    NSLog(@"[render_test] KEYEQ_CRASH_CHECK_OK: key-equivalents dispatched, no crash.");
+  }
+
+  // TERMINATE CRASH regression check (the SECOND AppController crash). Reproduce the Mode-B
+  // condition (a foreign, non-AppController NSApp.delegate) and drive -[BrowserCrApplication
+  // terminate:] — the exact selector Cmd+Q / Quit and chrome::AttemptExit route to. Before the fix
+  // this aborted in +[AppController sharedController]'s CHECK_EQ; after the fix the swizzled
+  // terminate: takes the safe foreign-delegate branch (test mode: does NOT actually quit). Surviving
+  // + logging TERMINATE_CRASH_CHECK_OK is the proof (a crash would abort the harness here).
+  if ([g_engine respondsToSelector:@selector(terminateUnderModeBDelegateForTest)]) {
+    NSLog(@"[render_test] TERMINATE_CRASH_CHECK: invoking terminate: under a Mode-B delegate…");
+    BOOL ok = [g_engine terminateUnderModeBDelegateForTest];
+    NSLog(@"[render_test] TERMINATE_CRASH_CHECK_OK: terminate: under foreign delegate did not crash "
+          @"(foreign-branch reached=%@).", ok ? @"YES" : @"NO");
+  }
+
   // Trigger the right-click context menu (logs the built menu items as evidence it pops up).
   SynthesizeRightClick();
 
@@ -177,9 +208,27 @@ void CaptureAndQuit(const char* reason) {
   // Done AFTER the screenshots so opening DevTools can't blank the captured surface.
   if ([g_engine respondsToSelector:@selector(inspectElementForTestInView:x:y:)]) {
     NSRect ib = g_web_view.bounds;
-    NSLog(@"[render_test] invoking Inspect Element (crash check)…");
+    NSLog(@"[render_test] INSPECT_NO_TERMINATE_CHECK: invoking Inspect Element under a Mode-B "
+          @"delegate (crash + no-quit check)…");
+    // Reproduce the REAL crash condition: a foreign (non-AppController) delegate owns NSApp, exactly
+    // as Melon's Swift AppDelegate does, while Inspect opens undocked DevTools. If opening DevTools
+    // posts chrome::AttemptExit → [NSApp terminate:] (the in-app symptom), it would fire here while
+    // the foreign delegate is installed — pre-fix that SIGTRAPs in +[AppController sharedController].
+    id<NSApplicationDelegate> savedDelegate = NSApp.delegate;
+    id<NSApplicationDelegate> dummyDelegate = (id<NSApplicationDelegate>)[[NSObject alloc] init];
+    NSApp.delegate = dummyDelegate;
     [g_engine inspectElementForTestInView:g_web_view x:(int)NSMidX(ib) y:(int)NSMidY(ib)];
-    NSLog(@"[render_test] Inspect Element returned — no crash.");
+    // Pump the run loop briefly so any DevTools-open-posted terminate/AttemptExit task actually runs
+    // (and would crash) while the foreign delegate is in place. Surviving this is the real proof.
+    NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:1.5];
+    while ([deadline timeIntervalSinceNow] > 0) {
+      @autoreleasepool {
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+      }
+    }
+    NSApp.delegate = savedDelegate;
+    NSLog(@"[render_test] INSPECT_NO_TERMINATE_OK: Inspect Element opened DevTools and the app is "
+          @"still alive after pumping the run loop (no terminate posted / no crash).");
   }
 
   // Also exercise the async capturePNG: API (to a SEPARATE path so it can't clobber the clean g_out

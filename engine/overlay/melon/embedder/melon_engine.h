@@ -69,6 +69,26 @@ NS_ASSUME_NONNULL_BEGIN
 // bare embedded WebContents (which has no chrome Browser). Not part of MelonEngineProtocol.
 - (void)inspectElementForTestInView:(NSView*)view x:(int)x y:(int)y;
 
+// VERIFICATION ONLY: reproduce the exact key-equivalent crash path. Synthesizes key-equivalent
+// NSEvents (Cmd+A/Cmd+C/Cmd+F + arrow keys) to the WebContents' RenderWidgetHostViewCocoa hosted by
+// `view`, driving -performKeyEquivalent: -> [NSApp.mainMenu cr_menuItemForKeyEquivalentEvent:] (the
+// path that used to call +[AppController sharedController] and crash once a non-AppController owns
+// NSApp.delegate). If `simulateModeBDelegate` is YES, NSApp.delegate is first replaced with a dummy
+// (foreign) delegate to reproduce the Mode-B condition where Melon's Swift AppDelegate has displaced
+// chrome's AppController. Returns after dispatching; the harness asserts the process kept running
+// (no AppController CHECK fired). Not part of MelonEngineProtocol.
+- (void)synthesizeKeyEquivalentsForTestInView:(NSView*)view
+                          simulateModeBDelegate:(BOOL)simulateModeBDelegate;
+
+// VERIFICATION ONLY: reproduce the second AppController crash — the termination path. With a foreign
+// (non-AppController) NSApp.delegate installed to mimic Mode B, invoke -[BrowserCrApplication
+// terminate:] (the exact selector Cmd+Q / Quit and chrome::AttemptExit drive). Before the fix this
+// routed through +[AppController sharedController]'s CHECK_EQ(NSApp.delegate, sharedController) and
+// SIGTRAPped. After the fix the swizzled terminate: takes the foreign-delegate branch and never
+// touches the AppController. Runs in a TEST mode so it does NOT actually terminate the harness;
+// returns YES if the no-crash foreign branch was reached. Not part of MelonEngineProtocol.
+- (BOOL)terminateUnderModeBDelegateForTest;
+
 // SYNCHRONOUS snapshot of the Chromium-rendered surface of the WebContents hosted by `view`,
 // returned as PNG-encoded NSData (nil on failure). The Swift shell calls this as
 // `snapshotPNG(for:)` to grab Chromium's GPU surface — cacheDisplay/WKWebView snapshots cannot

@@ -23,6 +23,8 @@
 #import "melon/embedder/melon_engine.h"
 
 #import <AppKit/AppKit.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
 
 #include <map>
 #include <memory>
@@ -68,6 +70,7 @@
 #include "content/public/common/isolated_world_ids.h"
 #include "content/public/common/main_function_params.h"
 #include "third_party/blink/public/common/context_menu_data/edit_flags.h"
+#include "ui/base/cocoa/nsmenu_additions.h"
 #include "ui/base/window_open_disposition.h"
 #include "melon/embedder/melon_main_delegate.h"
 #include "third_party/skia/include/core/SkBitmap.h"
@@ -148,6 +151,13 @@
 // context menu's "Inspect Element" (via melon::OpenInspectorForFrame).
 #include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/devtools/devtools_toggle_action.h"
+// Keep-alive registry: a process-lifetime ScopedKeepAlive prevents chrome's "no browsers / no
+// keep-alives left → quit" accounting from firing chrome::AttemptExit (which on mac routes to
+// [NSApp terminate:]) when Melon opens/closes a transient window like undocked DevTools. Melon's
+// Swift shell owns the app lifetime, so the engine must never let chrome auto-quit.
+#include "components/keep_alive_registry/keep_alive_types.h"
+#include "components/keep_alive_registry/scoped_keep_alive.h"
+#include "components/keep_alive_registry/keep_alive_registry.h"
 
 namespace {
 
@@ -397,7 +407,227 @@ bool g_browser_running = false;
 // Re-entrancy / one-shot guards for Inspect Element. Opening DevTools is a non-trivial operation;
 // the guard prevents a second invocation from piling on if the first is still settling.
 bool g_inspector_open_in_progress = false;
+
+// Set once we've neutralized chrome's AppController-dependent NSMenu key-equivalent hook (see
+// NeutralizeAppControllerKeyEquivalentHook below). Idempotent guard.
+bool g_appcontroller_keyhook_neutralized = false;
+
+// Set once we've swizzled -[BrowserCrApplication terminate:] so termination never routes through the
+// orphaned AppController (see NeutralizeBrowserCrApplicationTerminate below). Idempotent guard.
+bool g_terminate_swizzled = false;
+// Saved original -[BrowserCrApplication terminate:] IMP (chrome's path through the AppController).
+IMP g_orig_browsercrapp_terminate = nullptr;
+
+// A process-lifetime keep-alive so chrome's keep-alive accounting never drops to zero and fires
+// chrome::AttemptExit (→ [NSApp terminate:]) on its own. Melon's Swift shell owns the app lifetime;
+// see InstallProcessKeepAlive. Leaked-on-purpose for the process life (NoDestructor).
+base::NoDestructor<std::unique_ptr<ScopedKeepAlive>> g_process_keep_alive;
+bool g_process_keep_alive_installed = false;
+
+// VERIFICATION ONLY. When set, the swizzled -[BrowserCrApplication terminate:] takes its routing
+// decision and logs a marker, but does NOT actually drive NSApplication's terminate: (which would
+// quit the test harness). This lets the render test PROVE that terminate: under a foreign (Mode-B)
+// delegate does not reach +[AppController sharedController]'s CHECK_EQ, without killing the process.
+bool g_terminate_test_mode = false;
+// Set by the test hook to YES once the swizzled terminate: ran its foreign-delegate branch (proving
+// it bypassed the AppController). Read back by the test method.
+bool g_terminate_test_took_foreign_branch = false;
 }  // namespace
+
+// ── The key-equivalent crash: neutralize chrome's AppController NSMenu hook ───────────────────
+//
+// ROOT CAUSE (confirmed against the pinned tree). Every key-equivalent routed through the embedded
+// web view reaches RenderWidgetHostViewCocoa::performKeyEquivalent: ->
+//   [[NSApp mainMenu] cr_menuItemForKeyEquivalentEvent:event]   (render_widget_host_view_cocoa.mm)
+// which (ui/base/cocoa/nsmenu_additions.mm) calls a process-global "pre-search block" if one is set:
+//   g_pre_search_block()  ->  [AppController.sharedController updateMenuItemKeyEquivalents]
+// chrome installs that block from -[AppController init] (app_controller_mac.mm). +[AppController
+// sharedController] does `CHECK_EQ(NSApp.delegate, sharedController)`. chrome creates its AppController
+// during ChromeBrowserMainPartsMac::PreCreateThreads (so the block IS installed in Melon's embed),
+// setting NSApp.delegate = AppController — but Melon's Swift shell then REPLACES NSApp.delegate with
+// its own AppDelegate (macos/Sources/Melon/main.swift). After that, the CHECK_EQ in +sharedController
+// fails, so EVERY key-equivalent over the web view crashes (this is also why right-click → Inspect
+// Element, which involves the same menu/key machinery, "crashes very often").
+//
+// FIX (Option B — neutralize the hook, no pinned-chrome edit). Melon does NOT use chrome's main-menu
+// key-equivalent shuffling at all (it owns its own Swift NSMenu and Close Tab/Close Window items), so
+// chrome's pre-search block is pure dead weight that only serves to crash the embed. We CLEAR it:
+//   [NSMenu cr_setMenuItemForKeyEquivalentEventPreSearchBlock:nil]
+// After this, cr_menuItemForKeyEquivalentEvent: skips the AppController call entirely and falls
+// through to normal AppKit handling (searching NSApp.mainMenu directly) — no +sharedController, no
+// CHECK, regardless of which delegate owns NSApp. This is safe (the setter only CHECKs on a non-nil
+// set; clearing to nil is explicitly allowed) and cannot regress rendering/extensions (it touches
+// only chrome's main-menu key shuffling, which Melon never relies on). Must run AFTER bring-up, since
+// chrome installs the block during PreCreateThreads.
+void NeutralizeAppControllerKeyEquivalentHook() {
+  if (g_appcontroller_keyhook_neutralized) {
+    return;
+  }
+  g_appcontroller_keyhook_neutralized = true;
+  // Clear chrome's pre-search block so the key-equivalent path never touches AppController.
+  [NSMenu cr_setMenuItemForKeyEquivalentEventPreSearchBlock:nil];
+  NSLog(@"[MelonEngine] neutralized AppController NSMenu key-equivalent hook "
+        @"(cr_setMenuItemForKeyEquivalentEventPreSearchBlock:nil) — key events over the web view "
+        @"no longer route through +[AppController sharedController].");
+}
+
+// ── The termination crash: make -[BrowserCrApplication terminate:] safe under a foreign delegate ─
+//
+// ROOT CAUSE (confirmed against the pinned tree). chrome overrides termination:
+//   -[BrowserCrApplication terminate:]  (chrome/browser/chrome_browser_application_mac.mm:317)
+//       -> [AppController.sharedController tryToTerminateApplication:self]
+//   +[AppController sharedController]    (chrome/browser/app_controller_mac.mm:748)
+//       -> CHECK_EQ(NSApp.delegate, sharedController);   // ABORTS
+// chrome creates its AppController during ChromeBrowserMainPartsMac bring-up and sets
+// NSApp.delegate = AppController. Melon's Swift shell then REPLACES NSApp.delegate with its own
+// AppDelegate (macos/.../main.swift), so the CHECK_EQ fires on ANY call to terminate: — i.e. on
+// Cmd+Q / the Quit menu, AND on the chrome::AttemptExit → [NSApp terminate:] that the keep-alive
+// accounting fires (e.g. when undocked DevTools opens/closes — the trigger for the Inspect crash).
+//
+// FIX (method-swizzle terminate: on BrowserCrApplication). We replace -[BrowserCrApplication
+// terminate:] with a Melon implementation that:
+//   • if NSApp.delegate IS chrome's AppController (Mode A / harness, where chrome still owns the
+//     delegate), calls the ORIGINAL chrome terminate: (normal chrome shutdown), so we never
+//     regress the render-test path;
+//   • otherwise (Mode B — Melon's Swift AppDelegate owns NSApp) drives NSApplication's OWN standard
+//     terminate: (the inherited NSApplication IMP), which runs the delegate's
+//     applicationShouldTerminate:/willTerminate: and quits cleanly — NEVER touching +[AppController
+//     sharedController]. This makes Quit work and converts the Inspect-posted AttemptExit from a
+//     CRASH into (at worst) a clean quit; combined with InstallProcessKeepAlive (below) the
+//     AttemptExit doesn't fire at all, so Inspect just opens DevTools.
+// Idempotent. Logs a one-line marker like the key-hook neutralization does.
+void NeutralizeBrowserCrApplicationTerminate() {
+  if (g_terminate_swizzled) {
+    return;
+  }
+  Class browserCrApp = NSClassFromString(@"BrowserCrApplication");
+  if (!browserCrApp) {
+    NSLog(@"[MelonEngine] terminate: swizzle skipped — BrowserCrApplication class not found.");
+    return;
+  }
+  SEL sel = @selector(terminate:);
+  Method m = class_getInstanceMethod(browserCrApp, sel);
+  if (!m) {
+    NSLog(@"[MelonEngine] terminate: swizzle skipped — no -[BrowserCrApplication terminate:].");
+    return;
+  }
+  g_terminate_swizzled = true;
+
+  // Capture NSApplication's OWN terminate: IMP (the standard AppKit termination, NOT chrome's
+  // AppController-routed override) so the Mode-B branch can drive a clean, AppController-free quit.
+  Method nsAppTerminate =
+      class_getInstanceMethod([NSApplication class], @selector(terminate:));
+  IMP nsapp_terminate_imp =
+      nsAppTerminate ? method_getImplementation(nsAppTerminate) : nullptr;
+
+  // The replacement: route to chrome's original ONLY while its AppController owns NSApp; otherwise
+  // do the standard NSApplication terminate (no AppController, no CHECK).
+  IMP replacement = imp_implementationWithBlock(^(id self_app, id sender) {
+    Class appControllerClass = NSClassFromString(@"AppController");
+    if (appControllerClass && [NSApp.delegate isKindOfClass:appControllerClass]) {
+      // chrome still owns the delegate (Mode A / harness): use chrome's normal terminate path.
+      if (g_orig_browsercrapp_terminate) {
+        ((void (*)(id, SEL, id))g_orig_browsercrapp_terminate)(self_app, sel, sender);
+      }
+      return;
+    }
+    // Mode B: a foreign (Melon Swift) delegate owns NSApp. Drive NSApplication's STANDARD
+    // terminate: so applicationShouldTerminate:/willTerminate: run and the app quits cleanly —
+    // this never calls +[AppController sharedController], so the CHECK_EQ can't fire.
+    NSLog(@"[MelonEngine] terminate: foreign NSApp.delegate (%@) — using standard NSApplication "
+          @"terminate (bypassing orphaned AppController).", NSApp.delegate);
+    if (g_terminate_test_mode) {
+      // VERIFICATION: we took the foreign-delegate branch WITHOUT touching +[AppController
+      // sharedController]. Record it and return instead of actually quitting the test harness.
+      g_terminate_test_took_foreign_branch = true;
+      NSLog(@"[MelonEngine] terminate: TEST MODE — foreign branch reached, AppController bypassed, "
+            @"NOT terminating (harness keeps running).");
+      return;
+    }
+    if (nsapp_terminate_imp) {
+      ((void (*)(id, SEL, id))nsapp_terminate_imp)(self_app, sel, sender);
+    } else {
+      // Last resort: exit cleanly rather than crash through the orphaned AppController.
+      exit(0);
+    }
+  });
+
+  g_orig_browsercrapp_terminate = method_setImplementation(m, replacement);
+  NSLog(@"[MelonEngine] swizzled -[BrowserCrApplication terminate:] — termination under a non-"
+        @"AppController NSApp.delegate (Mode B) no longer routes through +[AppController "
+        @"sharedController] (Quit works; Inspect-posted AttemptExit can no longer crash).");
+}
+
+// ── Neutralize the orphaned AppController's notification observers ───────────────────────────────
+//
+// chrome creates its AppController during PreCreateThreads and registers it as an NSNotificationCenter
+// observer (NSWindowDidBecomeMainNotification, NSApplicationDidBecomeActive, etc.). Melon's Swift
+// shell owns NSApp.delegate, so this AppController is ORPHANED — but its observers still fire when a
+// chrome-owned window becomes main (e.g. the undocked DevTools window from Inspect Element):
+//   -[AppController windowDidBecomeMain:] -> -[AppController setLastProfile:] ->
+//   BookmarkMenuBridge(Profile*, NSMenu*)  -> CHECK abort  (Melon has no chrome main-menu bookmark /
+// profile-menu structure the bridge requires). FIX: unregister the orphaned AppController from the
+// notification centers so its handlers can never run; Melon drives all window/app behavior itself.
+// Idempotent and safe (the AppController does nothing useful in Melon's embed). Must run after
+// bring-up (the AppController exists by then).
+void NeutralizeAppControllerObservers() {
+  static bool done = false;
+  if (done) {
+    return;
+  }
+  Class cls = NSClassFromString(@"AppController");
+  if (!cls || ![cls respondsToSelector:@selector(sharedController)]) {
+    NSLog(@"[MelonEngine] AppController observer-neutralization skipped — class not found.");
+    return;
+  }
+  // sharedController returns the existing singleton (created in PreCreateThreads); the CHECK_EQ in
+  // it is relaxed in Melon's app_controller_mac.mm, so this is safe under a foreign delegate.
+  id appController = ((id (*)(Class, SEL))objc_msgSend)(cls, @selector(sharedController));
+  if (!appController) {
+    return;
+  }
+  done = true;
+  [[NSNotificationCenter defaultCenter] removeObserver:appController];
+  [[[NSWorkspace sharedWorkspace] notificationCenter] removeObserver:appController];
+  NSLog(@"[MelonEngine] removed orphaned chrome AppController from NSNotificationCenter/NSWorkspace — "
+        @"its window/app handlers (windowDidBecomeMain → setLastProfile → BookmarkMenuBridge, etc.) "
+        @"can no longer fire/crash in Melon's embed.");
+}
+
+// ── Keep the browser process alive: Melon's shell owns the app lifetime ────────────────────────
+//
+// chrome's lifetime accounting (KeepAliveRegistry + BrowserList) auto-quits when the last browser
+// closes AND no ScopedKeepAlive remains: BrowserList::RemoveBrowser / chrome::CloseAllBrowsers ->
+// chrome::OnAppExiting / chrome::AttemptExit -> (mac) chrome_browser_application_mac::Terminate() ->
+// [NSApp terminate:]. In Melon's embed there is normally NO persistent keep-alive (chrome's
+// AppController never gets -applicationDidFinishLaunching to create its APP_CONTROLLER keep-alive,
+// because Melon's Swift AppDelegate is the real delegate). So when Inspect Element opens an undocked
+// DevTools window, that window's transient DEVTOOLS_WINDOW keep-alive is the ONLY one; as it settles
+// / the TYPE_DEVTOOLS browser churns, the keep-alive count touches zero and chrome fires AttemptExit
+// → [NSApp terminate:] → the crash above.
+//
+// FIX: register ONE process-lifetime ScopedKeepAlive(KeepAliveOrigin::BROWSER, DISABLED). With it,
+// KeepAliveRegistry::IsKeepingAlive() is always true, so the "no browsers left → quit" paths
+// early-return and chrome never fires AttemptExit on its own. Melon quits only when its Swift shell
+// asks NSApplication to terminate (now safe via the swizzle above). Must run AFTER bring-up (the
+// registry CHECKs if registered during shutdown — never our case here) and is idempotent.
+void InstallProcessKeepAlive() {
+  if (g_process_keep_alive_installed) {
+    return;
+  }
+  // Registering a keep-alive during shutdown trips a CHECK; guard against the (shouldn't-happen)
+  // case where bring-up already started teardown.
+  if (KeepAliveRegistry::GetInstance()->IsShuttingDown()) {
+    NSLog(@"[MelonEngine] process keep-alive skipped — registry already shutting down.");
+    return;
+  }
+  g_process_keep_alive_installed = true;
+  *g_process_keep_alive = std::make_unique<ScopedKeepAlive>(
+      KeepAliveOrigin::BROWSER, KeepAliveRestartOption::DISABLED);
+  NSLog(@"[MelonEngine] installed process-lifetime ScopedKeepAlive(BROWSER) — chrome will not "
+        @"auto-quit when the last (e.g. DevTools) window closes; Melon's Swift shell owns the app "
+        @"lifetime.");
+}
 
 // ── Inspect Element without a chrome Browser ──────────────────────────────────────────────────
 //
@@ -1082,6 +1312,33 @@ struct MelonTab {
     // returns immediately — non-blocking. Any UI tasks queued while delegateless are re-signaled.
     melon::MelonExternalMessagePump::AttachOnce();
 
+    // The browser is fully up (chrome installed its AppController + NSMenu key-equivalent pre-search
+    // block during PreCreateThreads). Neutralize that block BEFORE the Swift shell installs its own
+    // NSApp delegate: in Mode B, main.swift replaces NSApp.delegate with Melon's AppDelegate right
+    // after this call returns, which would make +[AppController sharedController]'s
+    // CHECK_EQ(NSApp.delegate, sharedController) fire on the next key-equivalent over the web view.
+    // Clearing the block removes that AppController dependency from the key path entirely. See
+    // NeutralizeAppControllerKeyEquivalentHook.
+    melon::NeutralizeAppControllerKeyEquivalentHook();
+
+    // Make termination safe under Melon's foreign NSApp.delegate (Mode B): the Swift shell replaces
+    // NSApp.delegate with its own AppDelegate right after this returns, so -[BrowserCrApplication
+    // terminate:] must NOT route through the now-orphaned +[AppController sharedController] (its
+    // CHECK_EQ would abort on Cmd+Q AND on the keep-alive-driven AttemptExit). See
+    // NeutralizeBrowserCrApplicationTerminate.
+    melon::NeutralizeBrowserCrApplicationTerminate();
+
+    // Hold a process-lifetime keep-alive so chrome never auto-quits when a transient window (e.g.
+    // undocked DevTools opened by Inspect Element) closes — Melon's Swift shell owns the app
+    // lifetime. See InstallProcessKeepAlive. (This is what makes Inspect Element OPEN DevTools
+    // rather than fire chrome::AttemptExit → [NSApp terminate:].)
+    melon::InstallProcessKeepAlive();
+
+    // Unregister chrome's orphaned AppController from the notification centers so its window/app
+    // handlers (windowDidBecomeMain → setLastProfile → BookmarkMenuBridge, etc.) can't fire/crash
+    // when a chrome window — e.g. the undocked DevTools window from Inspect Element — becomes main.
+    melon::NeutralizeAppControllerObservers();
+
     // Re-load developer-loaded UNPACKED extensions persisted from a previous run (browser is up).
     [self reloadPersistedUnpackedExtensions];
 
@@ -1191,6 +1448,22 @@ struct MelonTab {
       // We're on the browser UI thread (the main thread) with the browser fully initialized.
       base::RunLoop run_loop(base::RunLoop::Type::kNestableTasksAllowed);
       *melon::g_quit_closure = run_loop.QuitClosure();
+
+      // The browser is fully up — chrome has installed its AppController + the NSMenu
+      // key-equivalent pre-search block (during PreCreateThreads). Neutralize that block now so key
+      // events over the embedded web view never route through +[AppController sharedController] (its
+      // CHECK_EQ(NSApp.delegate, sharedController) crashes once a foreign delegate owns NSApp — the
+      // Mode-B case). See NeutralizeAppControllerKeyEquivalentHook.
+      melon::NeutralizeAppControllerKeyEquivalentHook();
+
+      // Make termination safe (Quit + the Inspect-posted AttemptExit) and hold a process-lifetime
+      // keep-alive so chrome doesn't auto-quit when the undocked DevTools window opens/closes. The
+      // render-test harness simulates the Mode-B foreign delegate (synthesizeKeyEquivalentsForTest /
+      // terminateUnderModeBDelegateForTest), so the terminate swizzle must be installed here too.
+      // See NeutralizeBrowserCrApplicationTerminate / InstallProcessKeepAlive.
+      melon::NeutralizeBrowserCrApplicationTerminate();
+      melon::InstallProcessKeepAlive();
+      melon::NeutralizeAppControllerObservers();
 
       // Re-load any developer-loaded UNPACKED extensions persisted from a previous run, now that the
       // Profile + //extensions stack are live, so they survive relaunch (and run their content
@@ -1356,6 +1629,133 @@ struct MelonTab {
   // Same call path the right-click "Inspect Element" item uses — must NOT crash.
   melon::OpenInspectorForFrame(frame, x, y);
   NSLog(@"[MelonEngine] inspectElementForTest: OpenInspectorForFrame returned without crashing.");
+}
+
+- (void)synthesizeKeyEquivalentsForTestInView:(NSView*)view
+                          simulateModeBDelegate:(BOOL)simulateModeBDelegate {
+  content::WebContents* wc = [self contentsForView:view];
+  if (!wc) {
+    NSLog(@"[MelonEngine] synthesizeKeyEquivalentsForTest: no WebContents for view %p", view);
+    return;
+  }
+  // The view we host IS the RenderWidgetHostViewCocoa (web_contents->GetNativeView()), the exact NSView
+  // whose -performKeyEquivalent: routes through [NSApp.mainMenu cr_menuItemForKeyEquivalentEvent:].
+  NSView* rwhvCocoa = wc->GetNativeView().GetNativeNSView();
+  NSWindow* window = rwhvCocoa.window ?: view.window;
+
+  // Reproduce the Mode-B condition: in the real app, main.swift sets NSApp.delegate to Melon's own
+  // Swift AppDelegate AFTER bring-up, displacing chrome's AppController. If that displacement plus the
+  // (un-neutralized) pre-search block were both present, +[AppController sharedController]'s
+  // CHECK_EQ(NSApp.delegate, sharedController) would fire on the first key-equivalent. We install a
+  // dummy foreign delegate to recreate exactly that NSApp.delegate state, proving the fix holds even
+  // when the AppController is no longer the delegate. (The harness/Mode A would otherwise keep
+  // chrome's AppController as the delegate and never exercise the failing CHECK.)
+  static id<NSApplicationDelegate> dummyDelegate = nil;
+  id<NSApplicationDelegate> savedDelegate = NSApp.delegate;
+  if (simulateModeBDelegate) {
+    if (!dummyDelegate) {
+      // A bare object that is a valid NSApplicationDelegate but is NOT chrome's AppController — the
+      // same situation as Melon's Swift AppDelegate owning NSApp.
+      dummyDelegate = (id<NSApplicationDelegate>)[[NSObject alloc] init];
+    }
+    NSApp.delegate = dummyDelegate;
+    NSLog(@"[MelonEngine] synthesizeKeyEquivalentsForTest: NSApp.delegate replaced with a non-"
+          @"AppController delegate (Mode-B reproduction). delegate=%@", NSApp.delegate);
+  }
+
+  // The key-equivalents to synthesize: Cmd+A, Cmd+C, Cmd+F (classic menu shortcuts that WOULD match
+  // chrome's main-menu items and trigger the pre-search block), plus arrow keys (no modifier). Each
+  // is delivered to the RenderWidgetHostViewCocoa via -performKeyEquivalent: AND through the window's
+  // sendEvent:, the same way AppKit delivers a real keystroke.
+  struct KeyEq {
+    NSString* chars;
+    unsigned short keyCode;
+    NSEventModifierFlags flags;
+    const char* label;
+  };
+  const NSEventModifierFlags kCmd = NSEventModifierFlagCommand;
+  KeyEq keys[] = {
+      {@"a", 0x00, kCmd, "Cmd+A"},
+      {@"c", 0x08, kCmd, "Cmd+C"},
+      {@"f", 0x03, kCmd, "Cmd+F"},
+      {@"", 0x7B, 0, "Left Arrow"},
+      {@"", 0x7C, 0, "Right Arrow"},
+      {@"", 0x7E, 0, "Up Arrow"},
+      {@"", 0x7D, 0, "Down Arrow"},
+  };
+
+  for (const auto& k : keys) {
+    @autoreleasepool {
+      NSEvent* keyDown = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                          location:NSZeroPoint
+                                     modifierFlags:k.flags
+                                         timestamp:[NSProcessInfo processInfo].systemUptime
+                                      windowNumber:window ? window.windowNumber : 0
+                                           context:nil
+                                        characters:k.chars
+                       charactersIgnoringModifiers:k.chars
+                                         isARepeat:NO
+                                           keyCode:k.keyCode];
+      NSLog(@"[MelonEngine] synthesizeKeyEquivalentsForTest: sending %s", k.label);
+      // 1) Direct -performKeyEquivalent: on the RWHV cocoa view (the exact crashing entry point).
+      BOOL handled = [rwhvCocoa performKeyEquivalent:keyDown];
+      // 2) And through the menu's cr_menuItemForKeyEquivalentEvent: directly — this is the swizzled
+      //    method that called +[AppController sharedController]. After the fix it must NOT crash.
+      NSMenuItem* match = [NSApp.mainMenu cr_menuItemForKeyEquivalentEvent:keyDown];
+      NSLog(@"[MelonEngine] synthesizeKeyEquivalentsForTest: %s performKeyEquivalent=%@ "
+            @"cr_menuItemForKeyEquivalentEvent=%@ (no crash)",
+            k.label, handled ? @"YES" : @"NO", match ? match.title : @"nil");
+    }
+  }
+
+  // Restore the original delegate so the rest of the harness is unaffected.
+  if (simulateModeBDelegate) {
+    NSApp.delegate = savedDelegate;
+  }
+  NSLog(@"[MelonEngine] synthesizeKeyEquivalentsForTest: all key-equivalents dispatched WITHOUT a "
+        @"crash (no AppController CHECK fired).");
+}
+
+- (BOOL)terminateUnderModeBDelegateForTest {
+  // Reproduce the Mode-B condition: a non-AppController delegate owns NSApp (as Melon's Swift
+  // AppDelegate does in the real app). Then drive -[BrowserCrApplication terminate:] — the exact
+  // selector Cmd+Q / Quit and chrome::AttemptExit route to — and prove it does NOT reach
+  // +[AppController sharedController]'s CHECK_EQ. We run in TEST mode so the swizzled terminate:
+  // records that it took the safe foreign-delegate branch and returns WITHOUT actually quitting.
+  if (![NSApp isKindOfClass:NSClassFromString(@"BrowserCrApplication")]) {
+    NSLog(@"[MelonEngine] terminateUnderModeBDelegateForTest: NSApp is not BrowserCrApplication; "
+          @"cannot exercise the terminate path.");
+    return NO;
+  }
+
+  // Make sure the swizzle is in place (it is installed at bring-up; this is belt-and-braces so the
+  // test is self-contained even if the bring-up order changes).
+  melon::NeutralizeBrowserCrApplicationTerminate();
+
+  id<NSApplicationDelegate> savedDelegate = NSApp.delegate;
+  // A bare object that is a valid delegate but is NOT chrome's AppController — exactly Melon's
+  // Swift AppDelegate situation that displaces chrome's AppController and breaks +sharedController.
+  id<NSApplicationDelegate> dummyDelegate = (id<NSApplicationDelegate>)[[NSObject alloc] init];
+  NSApp.delegate = dummyDelegate;
+  NSLog(@"[MelonEngine] terminateUnderModeBDelegateForTest: NSApp.delegate replaced with a non-"
+        @"AppController delegate (Mode-B reproduction). delegate=%@", NSApp.delegate);
+
+  melon::g_terminate_test_took_foreign_branch = false;
+  melon::g_terminate_test_mode = true;
+  // Drive the EXACT crashing selector. Pre-fix this aborted in +[AppController sharedController].
+  NSLog(@"[MelonEngine] terminateUnderModeBDelegateForTest: invoking -[BrowserCrApplication "
+        @"terminate:] under the foreign delegate…");
+  [NSApp terminate:nil];
+  melon::g_terminate_test_mode = false;
+
+  BOOL ok = melon::g_terminate_test_took_foreign_branch;
+
+  // Restore the real delegate so the rest of the harness is unaffected.
+  NSApp.delegate = savedDelegate;
+
+  NSLog(@"[MelonEngine] terminateUnderModeBDelegateForTest: terminate: returned WITHOUT a crash "
+        @"(foreign branch reached=%@, no AppController CHECK fired).", ok ? @"YES" : @"NO");
+  return ok;
 }
 
 #pragma mark - Profile resolution

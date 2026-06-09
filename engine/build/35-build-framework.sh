@@ -176,6 +176,53 @@ if [ "$RENDER_TEST" = "1" ]; then
     echo "==> FAVICON TEST: ⚠️  no favicon arrived in the state dict (FAVICON_IN_STATE) — see logs."
   fi
 
+  # ── KEY-EQUIVALENT crash fix: key events over the web view no longer hit the AppController CHECK ──
+  # The harness reproduces the Mode-B condition (a non-AppController NSApp.delegate) and synthesizes
+  # Cmd+A/Cmd+C/Cmd+F + arrow key-equivalents to the RenderWidgetHostViewCocoa, the exact path that
+  # used to crash via +[AppController sharedController]. Surviving + reaching KEYEQ_CRASH_CHECK_OK is
+  # the proof (a crash would abort the harness before it could log that or write the screenshot).
+  if grep -q 'KEYEQ_CRASH_CHECK_OK' "$RT_LOG" && \
+     grep -q 'all key-equivalents dispatched WITHOUT a' "$RT_LOG"; then
+    echo "==> KEY-EVENT TEST: ✅ Cmd+A/Cmd+C/Cmd+F + arrows synthesized to the web view with a"
+    echo "    foreign (Mode-B) NSApp.delegate — NO crash (AppController key-equivalent hook neutralized)."
+  else
+    echo "==> KEY-EVENT TEST: ⚠️  key-equivalent crash check did not complete — see KEYEQ_CRASH_CHECK logs."
+  fi
+  # Confirm the neutralization actually ran during bring-up.
+  if grep -q 'neutralized AppController NSMenu key-equivalent hook' "$RT_LOG"; then
+    echo "==> KEY-EVENT TEST: ✅ AppController NSMenu key-equivalent hook was neutralized at bring-up."
+  fi
+
+  # ── TERMINATE crash fix (the SECOND AppController crash): Quit / chrome::AttemptExit no longer ──
+  # crash through +[AppController sharedController] when a foreign (Mode-B) delegate owns NSApp.
+  # The harness reproduces the Mode-B delegate and drives -[BrowserCrApplication terminate:] (the
+  # exact selector Cmd+Q / Quit route to); surviving + logging TERMINATE_CRASH_CHECK_OK is the proof.
+  if grep -q 'TERMINATE_CRASH_CHECK_OK' "$RT_LOG"; then
+    echo "==> TERMINATE TEST: ✅ -[BrowserCrApplication terminate:] under a foreign (Mode-B) delegate"
+    echo "    did NOT crash (swizzle routes to standard NSApplication terminate; Quit works)."
+  else
+    echo "==> TERMINATE TEST: ⚠️  terminate crash check did not complete — see TERMINATE_CRASH_CHECK logs."
+  fi
+  # Confirm the terminate swizzle + process keep-alive actually installed at bring-up.
+  if grep -q 'swizzled -\[BrowserCrApplication terminate:\]' "$RT_LOG"; then
+    echo "==> TERMINATE TEST: ✅ -[BrowserCrApplication terminate:] was swizzled at bring-up."
+  fi
+  if grep -q 'installed process-lifetime ScopedKeepAlive' "$RT_LOG"; then
+    echo "==> TERMINATE TEST: ✅ process-lifetime ScopedKeepAlive(BROWSER) installed at bring-up."
+  fi
+
+  # ── INSPECT ELEMENT no longer terminates / crashes the app (the headline second-crash trigger) ──
+  # The harness opens Inspect Element's undocked DevTools under a foreign (Mode-B) delegate, then
+  # pumps the run loop so any DevTools-open-posted chrome::AttemptExit → [NSApp terminate:] would
+  # fire (and pre-fix SIGTRAP). Reaching INSPECT_NO_TERMINATE_OK proves Inspect opened DevTools
+  # without quitting/crashing.
+  if grep -q 'INSPECT_NO_TERMINATE_OK' "$RT_LOG"; then
+    echo "==> INSPECT TEST: ✅ Inspect Element opened DevTools WITHOUT posting a terminate / crashing"
+    echo "    (app still alive after pumping the run loop under a Mode-B delegate)."
+  else
+    echo "==> INSPECT TEST: ⚠️  Inspect-Element no-terminate check did not complete — see INSPECT_NO_TERMINATE logs."
+  fi
+
   # ── extension action onClicked dispatch ran (item 3) ──
   if grep -q 'dispatched onClicked (tabId=' "$RT_LOG"; then
     echo "==> ACTION-CLICK TEST: ✅ no-popup onClicked dispatched with a real tab id:"

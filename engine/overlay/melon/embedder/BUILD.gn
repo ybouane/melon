@@ -62,6 +62,11 @@ source_set("melon_embedder") {
     # dispatch can build a tabs.Tab with a real tab id.
     "//components/sessions",
 
+    # ScopedKeepAlive / KeepAliveRegistry: a process-lifetime keep-alive so chrome doesn't auto-quit
+    # (→ [NSApp terminate:]) when a transient window (e.g. undocked DevTools) closes. //chrome/browser
+    # depends on this but not publicly, so declare it for the include.
+    "//components/keep_alive_registry",
+
     # MelonMainDelegate subclasses ChromeMainDelegate (the chrome ContentBrowserClient +
     # //extensions registration). chrome_dll carries it; visibility widened by patches/0004.
     "//chrome:chrome_dll",
