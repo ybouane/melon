@@ -76,7 +76,7 @@ final class PaneView: NSView {
     private let toolbarHeight: CGFloat = 40
     /// Top gap above the content card: clears the title-bar drag strip AND drops the card BELOW the
     /// sidebar's address bar, so the address bar reads as "above the browser frame" (Arc).
-    private let topSafeArea: CGFloat = 52
+    private let topSafeArea: CGFloat = 72
 
     init(browser: BrowserModel, tabId: UUID, openCommandBar: @escaping () -> Void, toggleSplit: @escaping () -> Void) {
         self.tabId = tabId
