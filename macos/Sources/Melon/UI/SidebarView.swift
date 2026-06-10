@@ -35,11 +35,18 @@ struct SidebarView: View {
                 LinearGradient(colors: [Theme.sidebarTop, Theme.sidebarBottom],
                                startPoint: .top, endPoint: .bottom)
                 // Per-space accent tint (Arc's gradient spaces) — subtle, like Arc's near-neutral spaces.
-                LinearGradient(colors: [accent.opacity(0.12), accent.opacity(0.0)],
+                LinearGradient(colors: [accent.opacity(0.14), accent.opacity(0.02)],
                                startPoint: .top, endPoint: .bottom)
+                // Subtle film grain — Arc's sidebar has a noisy texture, not a flat gradient.
+                Image(nsImage: Theme.grain).resizable(resizingMode: .tile)
+                    .opacity(0.045).blendMode(.plusLighter).allowsHitTesting(false)
             }
             .ignoresSafeArea()   // paint behind the title-bar / traffic-light area too
         )
+        // A hairline separates the sidebar from the (darker) content area (Arc).
+        .overlay(alignment: .trailing) {
+            Rectangle().fill(Color.white.opacity(0.07)).frame(width: 1).ignoresSafeArea()
+        }
         .frame(minWidth: 230)
     }
 

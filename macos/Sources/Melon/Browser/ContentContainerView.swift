@@ -41,9 +41,9 @@ final class ContentContainerView: NSView {
 }
 
 extension Theme {
-    /// Backing canvas behind the floating pane cards — matches the sidebar so the window reads as one
-    /// dark surface (Arc).
-    static var nsCardBackground: NSColor { NSColor(srgbRed: 0x17/255, green: 0x17/255, blue: 0x19/255, alpha: 1) }
+    /// Backing canvas behind the floating pane cards — slightly DARKER than the sidebar so the
+    /// sidebar reads as a distinct surface (Arc separates them; they're not one flat tone).
+    static var nsCardBackground: NSColor { NSColor(srgbRed: 0x10/255, green: 0x10/255, blue: 0x12/255, alpha: 1) }
 }
 
 /// Bottom-left hovered-link pill (Arc/Chrome). Hidden when nothing is hovered.

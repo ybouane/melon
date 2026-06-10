@@ -35,7 +35,10 @@ final class MainWindowController: NSWindowController {
         window.titleVisibility = .hidden
         window.styleMask.insert(.fullSizeContentView)
         window.toolbar = nil
-        window.isMovableByWindowBackground = true
+        // Drag the window ONLY from the top title-bar strip (added in buildUI), NOT from anywhere in
+        // the body — otherwise dragging a sidebar tab (or any click-drag) moves the whole window.
+        window.isMovableByWindowBackground = false
+        window.isMovable = true
         window.backgroundColor = NSColor(srgbRed: 0x17/255, green: 0x17/255, blue: 0x19/255, alpha: 1)
         window.minSize = NSSize(width: 960, height: 640)
         window.setContentSize(NSSize(width: 1380, height: 900))

@@ -1,5 +1,7 @@
 import SwiftUI
 import AppKit
+import CoreImage
+import CoreImage.CIFilterBuiltins
 
 /// Shared visual language for the native chrome (PLAN.md §4) — tuned to match the Arc browser:
 /// a neutral near-black sidebar, very low-contrast text, soft translucent active pills, and a
@@ -46,6 +48,20 @@ enum Theme {
     private static func accentHex(_ hex: String?) -> UInt32 {
         guard let hex, let v = UInt32(hex.replacingOccurrences(of: "#", with: ""), radix: 16) else { return 0x7AC74F }
         return v
+    }
+
+    /// A cached monochrome film-grain tile — Arc's sidebar isn't a clean gradient; it has a subtle
+    /// noisy texture. Overlaid at low opacity over the sidebar gradient. Generated once.
+    static let grain: NSImage = makeGrain()
+    private static func makeGrain(_ side: CGFloat = 140) -> NSImage {
+        let ctx = CIContext(options: nil)
+        let rect = CGRect(x: 0, y: 0, width: side, height: side)
+        guard let noise = CIFilter(name: "CIRandomGenerator")?.outputImage else { return NSImage(size: rect.size) }
+        // Desaturate to grayscale grain.
+        let mono = noise.applyingFilter("CIColorControls",
+            parameters: [kCIInputSaturationKey: 0.0, kCIInputBrightnessKey: 0.0, kCIInputContrastKey: 1.0])
+        guard let cg = ctx.createCGImage(mono, from: rect) else { return NSImage(size: rect.size) }
+        return NSImage(cgImage: cg, size: rect.size)
     }
 }
 
