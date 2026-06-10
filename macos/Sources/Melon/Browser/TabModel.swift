@@ -95,8 +95,24 @@ final class BrowserModel: ObservableObject {
     /// focused pane is `activeTabId` (always one of these). Each pane has its own toolbar.
     @Published var paneOrder: [UUID] = []
 
-    /// The Space whose tabs are currently shown. Changing it re-filters the visible tab list.
-    @Published var currentSpaceId: String?
+    /// The Space whose tabs are currently shown. Changing it re-filters the visible tab list AND
+    /// re-points the content to a tab in the new Space — the content must follow the sidebar, else
+    /// switching Spaces appears to "do nothing" (the sidebar list changes but the page stays put).
+    @Published var currentSpaceId: String? {
+        didSet {
+            // Skip during startup (before session restore populates tabs) — the launch flow opens the
+            // initial tab; acting here would spawn a spurious empty tab.
+            guard oldValue != currentSpaceId, !tabs.isEmpty else { return }
+            let pool = visibleTabs
+            if let keep = pool.first(where: { $0.id == activeTabId }) {
+                paneOrder = [keep.id]; refreshContent()      // active tab is in this Space — collapse split, show it
+            } else if let first = pool.first {
+                paneOrder = []; select(first.id)             // switch content to this Space's first tab
+            } else {
+                paneOrder = []; activeTabId = nil; newTab()  // empty Space → open a fresh tab in it
+            }
+        }
+    }
     /// Arc-style sidebar folders (named, collapsible tab groups), scoped per Space.
     @Published var folders: [TabFolder] = []
     /// URL under the cursor in the active page (Arc-style hover preview); "" when none.
