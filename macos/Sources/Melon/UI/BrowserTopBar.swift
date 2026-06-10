@@ -96,10 +96,23 @@ private struct TopCluster: View {
     @ObservedObject var downloads = DownloadsManager.shared
     var toggleSplit: () -> Void
     @State private var showDownloads = false
+    @State private var installedId: String?
     private var t: TabInfo? { browser.activeTab }
     var body: some View {
         HStack(spacing: 2) {
             Spacer(minLength: 0)
+            // On a Chrome Web Store detail page, offer a Melon-native install — the store hides its own
+            // "Add to Chrome" button for non-Chrome browsers, so we drive the engine's CRX install
+            // directly from the extension id in the URL (PLAN.md §15). The in-page injection still hooks
+            // the store's button when it IS shown; this is the reliable path when it isn't.
+            if let extId = webStoreExtId {
+                let done = installedId == extId
+                Button { install(extId) } label: {
+                    Image(systemName: done ? "checkmark.circle.fill" : "puzzlepiece.extension.fill")
+                        .font(.system(size: 13)).frame(width: 28, height: 28)
+                        .foregroundStyle(done ? Theme.running : Theme.text.opacity(0.85)).contentShape(Rectangle())
+                }.buttonStyle(.plain).help(done ? "Added to Melon" : "Add this extension to Melon")
+            }
             if !downloads.items.isEmpty {
                 Button { showDownloads.toggle() } label: {
                     Image(systemName: downloads.hasActive ? "arrow.down.circle.fill" : "arrow.down.circle")
@@ -116,5 +129,26 @@ private struct TopCluster: View {
                     .frame(width: 28, height: 28).foregroundStyle(Theme.text.opacity(0.7)).contentShape(Rectangle())
             }.buttonStyle(.plain).help("Split View")
         }
+    }
+
+    /// The 32-char [a-p] extension id if the active tab is a Chrome Web Store detail page, else nil.
+    private var webStoreExtId: String? {
+        guard let url = t?.url, url.contains("chromewebstore.google.com") else { return nil }
+        for part in url.split(whereSeparator: { "/?#&".contains($0) }) {
+            let s = String(part)
+            if s.count == 32 && s.allSatisfy({ ("a"..."p").contains($0) }) { return s }
+        }
+        return nil
+    }
+
+    private func install(_ id: String) {
+        // Canonical install path: refreshes the extension list + reloads tabs on the engine; falls back
+        // to a direct engine CRX install on older systems where WKWebExtension isn't available.
+        if #available(macOS 15.4, *) {
+            WebExtensionsManager.shared.installFromWebStore(id)
+        } else {
+            EngineBridge.shared.engine?.installExtension(fromWebStoreId: id)
+        }
+        installedId = id
     }
 }

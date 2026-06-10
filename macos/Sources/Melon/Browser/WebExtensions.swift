@@ -92,7 +92,10 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.refresh(); self?.browser?.reloadAllTabs() }
             return
         }
-        let endpoint = "https://clients2.google.com/service/update2/crx?response=redirect&acceptformat=crx2,crx3&prodversion=120.0.6099.0&x=id%3D\(id)%26installsource%3Dondemand%26uc"
+        // prodversion must be reasonably current — the update server returns HTTP 204 (empty) for a
+        // stale version (e.g. 120.x), which would download a 0-byte "CRX". Keep this within ~1 major
+        // of the engine tree (Chromium 148).
+        let endpoint = "https://clients2.google.com/service/update2/crx?response=redirect&acceptformat=crx2,crx3&prodversion=148.0.0.0&x=id%3D\(id)%26installsource%3Dondemand%26uc"
         guard let url = URL(string: endpoint) else { return }
         Task {
             do {
