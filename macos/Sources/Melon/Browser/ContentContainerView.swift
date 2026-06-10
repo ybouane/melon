@@ -21,7 +21,9 @@ final class ContentContainerView: NSView {
                                         toggleSidebar: toggleSidebar, toggleSplit: toggleSplit)
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = Theme.nsCardBackground.cgColor
+        // The margin around the web card is the SAME space-color frame as the sidebar (Arc) — the page
+        // reads as a card floating in the space's color. Updated per active Space via setAccent.
+        layer?.backgroundColor = Theme.nsFrame(nil).cgColor
 
         tabHost.browser = browser
         tabHost.openCommandBar = openCommandBar
@@ -35,8 +37,7 @@ final class ContentContainerView: NSView {
 
     /// Tint the backing canvas with the active Space's accent (Arc per-space color).
     func setAccent(_ accent: NSColor) {
-        let base = Theme.nsCardBackground
-        layer?.backgroundColor = (base.blended(withFraction: 0.03, of: accent) ?? base).cgColor
+        layer?.backgroundColor = Theme.nsFrame(accent).cgColor
     }
 
     override func layout() {

@@ -12,15 +12,17 @@ struct RightRailView: View {
         model.spaceStatus.values.filter { $0 == .needsYou }.count
     }
 
+    private var accentHex: String? { model.spaces.first { $0.id == model.activeSpaceId }?.accent }
+
     var body: some View {
         VStack(spacing: 0) {
-            widget(title: "Agents", value: "\(runningCount)", color: .primary)
-            Divider()
-            widget(title: "Needs", value: "\(needsCount)", color: needsCount > 0 ? .orange : .primary)
-            Divider()
-            widget(title: "Git", value: "⎇", color: .secondary)
-            Divider()
-            widget(title: "Tasks", value: "☐", color: .secondary)
+            widget(title: "Agents", value: "\(runningCount)", color: Theme.text)
+            Divider().overlay(Color.white.opacity(0.08))
+            widget(title: "Needs", value: "\(needsCount)", color: needsCount > 0 ? Theme.needsYou : Theme.text)
+            Divider().overlay(Color.white.opacity(0.08))
+            widget(title: "Git", value: "⎇", color: Theme.textMuted)
+            Divider().overlay(Color.white.opacity(0.08))
+            widget(title: "Tasks", value: "☐", color: Theme.textMuted)
             Spacer()
             Circle()
                 .fill(model.connected ? Color.green : Color.red)
@@ -29,13 +31,14 @@ struct RightRailView: View {
                 .help(model.connected ? "Core connected" : "Core offline")
         }
         .frame(width: 52)
-        .background(Color(nsColor: .underPageBackgroundColor))
+        // Same space-color frame as the sidebar + card margin (Arc: the whole window is the color).
+        .background(Theme.frame(accentHex).ignoresSafeArea())
     }
 
     private func widget(title: String, value: String, color: Color) -> some View {
         VStack(spacing: 2) {
             Text(value).font(.system(size: 14)).foregroundStyle(color)
-            Text(title).font(.system(size: 9)).foregroundStyle(.secondary)
+            Text(title).font(.system(size: 9)).foregroundStyle(Theme.textFaint)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 8)

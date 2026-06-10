@@ -45,6 +45,22 @@ enum Theme {
         return NSColor(srgbRed: Double((v >> 16) & 0xFF)/255, green: Double((v >> 8) & 0xFF)/255,
                        blue: Double(v & 0xFF)/255, alpha: 1)
     }
+    /// The Arc "whole window is the space color" frame tone: the accent laid over a dark base, so the
+    /// sidebar AND the margin around the web card share ONE continuous color and the page reads as a
+    /// card floating inside the space's color. Dark-base blend keeps light text/icons legible.
+    static func nsFrame(_ accent: NSColor) -> NSColor {
+        let base = NSColor(srgbRed: 0x12/255, green: 0x12/255, blue: 0x14/255, alpha: 1)
+        return base.blended(withFraction: 0.66, of: accent) ?? accent
+    }
+    static func nsFrame(_ hex: String?) -> NSColor { nsFrame(nsAccent(hex)) }
+    static func frame(_ hex: String?) -> Color { Color(nsColor: nsFrame(hex)) }
+    /// A slightly darker shade of the frame for the bottom of the sidebar gradient (subtle depth).
+    static func frameDark(_ hex: String?) -> Color {
+        let f = nsFrame(hex)
+        return Color(nsColor: (NSColor.black.blended(withFraction: 0.0, of: f) ?? f)
+            .blended(withFraction: 0.14, of: .black) ?? f)
+    }
+
     private static func accentHex(_ hex: String?) -> UInt32 {
         // Default to a NEUTRAL slate (not a saturated green) — Arc's default space reads near-neutral.
         // Per-Space colors still override via the picker.

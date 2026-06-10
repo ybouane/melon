@@ -22,7 +22,9 @@ final class TabHostView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.backgroundColor = Theme.nsCardBackground.cgColor
+        // Transparent: the space-color frame (from ContentContainerView) shows in the margin around the
+        // floating web card (Arc).
+        layer?.backgroundColor = NSColor.clear.cgColor
         divider.wantsLayer = true
         divider.layer?.backgroundColor = NSColor(white: 1, alpha: 0.06).cgColor
         splitHint.wantsLayer = true

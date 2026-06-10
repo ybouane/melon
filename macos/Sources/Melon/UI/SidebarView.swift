@@ -54,21 +54,14 @@ struct SidebarView: View {
         }
         .background(
             ZStack {
-                LinearGradient(colors: [Theme.sidebarTop, Theme.sidebarBottom],
-                               startPoint: .top, endPoint: .bottom)
-                // Per-space accent tint (Arc's gradient spaces) — subtle, like Arc's near-neutral spaces.
-                LinearGradient(colors: [accent.opacity(0.14), accent.opacity(0.02)],
-                               startPoint: .top, endPoint: .bottom)
-                // Subtle film grain — Arc's sidebar has a noisy texture, not a flat gradient.
+                // The space's color fills the WHOLE window (Arc) — the sidebar and the margin around
+                // the web card share this ONE flat frame tone; the page floats as a card inside it.
+                Theme.frame(activeSpace?.accent)
                 Image(nsImage: Theme.grain).resizable(resizingMode: .tile)
-                    .opacity(0.045).blendMode(.plusLighter).allowsHitTesting(false)
+                    .opacity(0.05).blendMode(.plusLighter).allowsHitTesting(false)
             }
             .ignoresSafeArea()   // paint behind the title-bar / traffic-light area too
         )
-        // A hairline separates the sidebar from the (darker) content area (Arc).
-        .overlay(alignment: .trailing) {
-            Rectangle().fill(Color.white.opacity(0.07)).frame(width: 1).ignoresSafeArea()
-        }
         .frame(minWidth: 230)
     }
 
@@ -508,14 +501,16 @@ private struct SpaceIcon: View {
     var body: some View {
         Button(action: action) {
             ZStack(alignment: .topTrailing) {
+                // On the colored window frame the active space reads as a light raised pill; inactive
+                // spaces are dimmed glyphs (Arc's bottom space switcher).
                 Text(space.icon ?? String(space.name.prefix(1)).uppercased())
-                    .font(.system(size: 13))
-                    .frame(width: 28, height: 28)
-                    .background(active ? accent.opacity(0.25) : Theme.elevated, in: RoundedRectangle(cornerRadius: 7))
-                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(active ? accent : .clear, lineWidth: 1.5))
+                    .font(.system(size: 14))
+                    .frame(width: 30, height: 30)
+                    .background(active ? Color.white.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                    .opacity(active ? 1 : 0.5)
                 if status != .idle {
                     Circle().fill(statusColor).frame(width: 7, height: 7)
-                        .overlay(Circle().stroke(Theme.sidebarBottom, lineWidth: 1.5)).offset(x: 2, y: -2)
+                        .overlay(Circle().stroke(Theme.frame(nil), lineWidth: 1.5)).offset(x: 2, y: -2)
                 }
             }
         }
