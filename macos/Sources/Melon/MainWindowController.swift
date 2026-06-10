@@ -154,11 +154,7 @@ final class MainWindowController: NSWindowController {
         let split = NSSplitViewController()
         self.splitVC = split
 
-        let sidebar = NSHostingController(rootView: SidebarView(
-            browser: browser, model: model,
-            openCommandBar: { [weak self] mode in self?.showCommandBar(mode) },
-            onNewSpace: { [weak self] in self?.promptNewSpace() }
-        ))
+        let sidebar = NSHostingController(rootView: makeSidebarRoot())
         // Plain item (not `sidebarWithViewController`): the SwiftUI view paints its own opaque
         // Arc-dark background — no system vibrancy (which also wouldn't snapshot for dev capture).
         let sidebarItem = NSSplitViewItem(viewController: sidebar)
@@ -201,8 +197,85 @@ final class MainWindowController: NSWindowController {
         if #available(macOS 15.4, *) { WebExtensionsManager.shared.attach(browser: browser) }
     }
 
-    @objc func toggleSidebarCommand(_ sender: Any?) {
-        sidebarItem.animator().isCollapsed.toggle()
+    @objc func toggleSidebarCommand(_ sender: Any?) { toggleSidebarHidden() }
+
+    // MARK: - Sidebar hide / floating (Arc auto-hide)
+
+    private var sidebarHidden = false
+    private var floatOverlay: NSView?
+    private var edgeReveal: NSView?
+    private var showSidebarBtn: NSButton?
+
+    private func makeSidebarRoot() -> SidebarView {
+        SidebarView(
+            browser: browser, model: model,
+            openCommandBar: { [weak self] mode in self?.showCommandBar(mode) },
+            onNewSpace: { [weak self] in self?.promptNewSpace() },
+            onToggleSidebar: { [weak self] in self?.toggleSidebarHidden() }
+        )
+    }
+
+    private func toggleSidebarHidden() { sidebarHidden ? showSidebarPinned() : hideSidebarToFloat() }
+
+    /// Hide the sidebar; it becomes floating — reveal it by moving the cursor to the left edge.
+    private func hideSidebarToFloat() {
+        guard !sidebarHidden, let cv = window?.contentView else { return }
+        sidebarHidden = true
+        sidebarItem.animator().isCollapsed = true
+
+        let edge = EdgeHoverView(frame: NSRect(x: 0, y: 0, width: 6, height: cv.bounds.height))
+        edge.autoresizingMask = [.height]
+        edge.onEnter = { [weak self] in self?.revealFloatingSidebar() }
+        cv.addSubview(edge)
+        edgeReveal = edge
+
+        let btn = NSButton(image: NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Show Sidebar") ?? NSImage(),
+                           target: self, action: #selector(showSidebarTapped))
+        btn.isBordered = false; btn.bezelStyle = .regularSquare; btn.contentTintColor = .secondaryLabelColor
+        btn.frame = NSRect(x: 80, y: cv.bounds.height - 32, width: 26, height: 26)
+        btn.autoresizingMask = [.minYMargin]
+        btn.toolTip = "Show Sidebar"
+        cv.addSubview(btn)
+        showSidebarBtn = btn
+    }
+
+    /// Pin the sidebar back open (stop floating).
+    private func showSidebarPinned() {
+        sidebarHidden = false
+        hideFloatingSidebar()
+        edgeReveal?.removeFromSuperview(); edgeReveal = nil
+        showSidebarBtn?.removeFromSuperview(); showSidebarBtn = nil
+        sidebarItem.animator().isCollapsed = false
+    }
+    @objc private func showSidebarTapped() { showSidebarPinned() }
+
+    private func revealFloatingSidebar() {
+        guard sidebarHidden, floatOverlay == nil, let cv = window?.contentView else { return }
+        let width: CGFloat = 248
+        let container = FloatHoverView(frame: NSRect(x: -width, y: 0, width: width, height: cv.bounds.height))
+        container.autoresizingMask = [.height]
+        container.wantsLayer = true
+        container.layer?.shadowColor = NSColor.black.cgColor
+        container.layer?.shadowOpacity = 0.45; container.layer?.shadowRadius = 18
+        container.layer?.shadowOffset = NSSize(width: 6, height: 0)
+        let host = NSHostingView(rootView: makeSidebarRoot())
+        host.frame = container.bounds; host.autoresizingMask = [.width, .height]
+        container.addSubview(host)
+        container.onExit = { [weak self] in self?.hideFloatingSidebar() }
+        cv.addSubview(container, positioned: .above, relativeTo: edgeReveal)
+        floatOverlay = container
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.18; ctx.allowsImplicitAnimation = true
+            container.animator().setFrameOrigin(NSPoint(x: 0, y: 0))
+        }
+    }
+    private func hideFloatingSidebar() {
+        guard let c = floatOverlay else { return }
+        floatOverlay = nil
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.15
+            c.animator().setFrameOrigin(NSPoint(x: -c.frame.width, y: 0))
+        }, completionHandler: { c.removeFromSuperview() })
     }
 
     private func bind() {
@@ -514,4 +587,30 @@ final class MainWindowController: NSWindowController {
             }
         }
     }
+}
+
+/// Thin left-edge hover detector — while the sidebar is hidden, entering it reveals the floating
+/// sidebar. `hitTest` returns nil so it never blocks clicks to the content (tracking still fires).
+final class EdgeHoverView: NSView {
+    var onEnter: (() -> Void)?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+    override func mouseEntered(with event: NSEvent) { onEnter?() }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// The floating sidebar overlay — leaving it slides it back out.
+final class FloatHoverView: NSView {
+    var onExit: (() -> Void)?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+    override func mouseExited(with event: NSEvent) { onExit?() }
 }

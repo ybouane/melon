@@ -14,6 +14,7 @@ struct SidebarView: View {
 
     var openCommandBar: (CommandBarMode) -> Void
     var onNewSpace: () -> Void
+    var onToggleSidebar: () -> Void = {}
 
     @State private var showDownloads = false
 
@@ -72,6 +73,7 @@ struct SidebarView: View {
             sidebarNav(reloadIcon, active != nil) {
                 if active?.isLoading == true { browser.stop() } else { browser.reload() }
             }
+            sidebarNav("sidebar.left", true, action: onToggleSidebar)   // hide → floating (Arc)
         }
         .frame(height: 30).padding(.horizontal, 8).padding(.top, 4)
     }
