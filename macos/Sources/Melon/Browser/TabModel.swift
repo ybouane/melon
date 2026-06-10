@@ -250,9 +250,15 @@ final class BrowserModel: ObservableObject {
         extClosed(id)
         paneOrder.removeAll { $0 == id }
         if activeTabId == id {
-            // Focus the other pane if split, else the nearest remaining tab.
+            // Focus the other pane if split, else the nearest remaining tab IN THIS SPACE. Don't fall
+            // back to tabs from other Spaces (strict scoping) — if the Space is now empty, open a
+            // fresh tab in it so the content stays within the current Space.
             let pool = visibleTabs
-            activeTabId = paneOrder.first ?? pool.last?.id ?? tabs.last?.id
+            if let next = paneOrder.first ?? pool.last?.id {
+                activeTabId = next
+            } else {
+                paneOrder = []; activeTabId = nil; refreshContent(); newTab(); persistSession(); return
+            }
         }
         if paneOrder.isEmpty, let a = activeTabId { paneOrder = [a] }
         refreshContent()
@@ -542,7 +548,8 @@ final class BrowserModel: ObservableObject {
     static func resolve(_ entry: String) -> URL {
         let q = entry.trimmingCharacters(in: .whitespacesAndNewlines)
         if let u = URL(string: q), let scheme = u.scheme, !scheme.isEmpty,
-           scheme == "http" || scheme == "https" || scheme == "melon" || scheme == "file" {
+           scheme == "http" || scheme == "https" || scheme == "melon" || scheme == "file" ||
+           scheme == "data" || scheme == "view-source" || scheme == "chrome" || scheme == "about" {
             return u
         }
         // host.tld or host.tld/path with no spaces → treat as a URL.

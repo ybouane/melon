@@ -95,6 +95,13 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setDevToolsDockObserver:(nullable void (^)(NSString* action))handler
     NS_SWIFT_NAME(setDevToolsDockObserver(_:));
 
+// Context-menu / renderer actions the Swift shell must perform (it owns tabs/windows + the print
+// path). Fired on the main thread with (action, url): action ∈ {open-tab, open-bg-tab, open-window,
+// view-source, print}. Covers Open Link/Image in New Tab, Search the web, target=_blank, window.open,
+// View Page Source, and Print. Pass nil to clear. Selector: setContextMenuObserver:.
+- (void)setContextMenuObserver:(nullable void (^)(NSString* action, NSString* url))handler
+    NS_SWIFT_NAME(setContextMenuObserver(_:));
+
 // VERIFICATION ONLY: synthesize the "Inspect Element" context-menu action on the WebContents hosted
 // by `view` (open DevTools at the given web-coords). Exercises the exact crash-prone path the
 // right-click "Inspect Element" item triggers, so the render harness can confirm it does NOT crash a

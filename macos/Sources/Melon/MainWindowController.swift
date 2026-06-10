@@ -203,6 +203,24 @@ final class MainWindowController: NSWindowController {
         EngineBridge.shared.engine?.setDevToolsDockObserver? { [weak self] action in
             DispatchQueue.main.async { self?.browser.hostView?.applyDevToolsDockAction(action) }
         }
+        // Context-menu / renderer actions the engine can't do itself (Melon owns tabs + the print
+        // path): Open Link/Image in New Tab, Search the web, target=_blank, window.open, View Page
+        // Source, Print. The engine relays them here.
+        EngineBridge.shared.engine?.setContextMenuObserver? { [weak self] action, url in
+            DispatchQueue.main.async { self?.handleContextAction(action, url) }
+        }
+    }
+
+    /// Perform an engine-relayed context-menu/renderer action (see setContextMenuObserver).
+    private func handleContextAction(_ action: String, _ url: String) {
+        switch action {
+        case "open-tab":      if let u = URL(string: url) { browser.newTab(url: u) }
+        case "open-bg-tab":   if let u = URL(string: url) { browser.newTab(url: u, activate: false) }
+        case "open-window":   if let u = URL(string: url) { browser.newTab(url: u) }  // (new window TODO; tab for now)
+        case "view-source":   if let u = URL(string: "view-source:" + url) { browser.newTab(url: u) }
+        case "print":         printCommand(nil)
+        default: break
+        }
     }
 
     @objc func toggleSidebarCommand(_ sender: Any?) { toggleSidebarHidden() }

@@ -107,6 +107,10 @@ final class EngineBridge {
     /// dock-left, undock, close}; the shell re-lays the DevTools view (or closes it) accordingly.
     /// ObjC selector `setDevToolsDockObserver:`.
     @objc optional func setDevToolsDockObserver(_ handler: @escaping (String) -> Void)
+    /// Register the context-menu/renderer action observer: `(action, url)` where action ∈
+    /// {open-tab, open-bg-tab, open-window, view-source, print}. The shell opens tabs/windows + prints.
+    /// ObjC selector `setContextMenuObserver:`.
+    @objc optional func setContextMenuObserver(_ handler: @escaping (String, String) -> Void)
 
     // MARK: - Web Store extensions (full MV3, §10, §15)
     /// Installed extensions as dicts: id, name, version, iconURL, enabled, optionsURL.

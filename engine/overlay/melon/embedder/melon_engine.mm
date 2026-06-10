@@ -222,6 +222,17 @@ namespace melon {
 // embedded WebContents (which has no chrome Browser/BrowserView). Defined below; declared here so
 // the context-menu controller (above the `melon` namespace block) can call it.
 void OpenInspectorForFrame(content::RenderFrameHost* frame, int x, int y);
+
+// Context-menu / renderer actions the Swift shell must perform (it owns tabs/windows + the print
+// path). Fired with (action, url); action ∈ {open-tab, open-bg-tab, open-window, view-source, print}.
+// Installed via -setContextMenuObserver:. Defined here (before the context-menu controller + the
+// WebContents delegate that both call it) so neither is a forward reference.
+inline void (^g_contextMenuObserver)(NSString* action, NSString* url) = nil;
+inline void MelonFireContextAction(NSString* action, NSString* url) {
+  if (g_contextMenuObserver) {
+    g_contextMenuObserver(action, url ?: @"");
+  }
+}
 }  // namespace melon
 
 #pragma mark - Native right-click context menu
@@ -772,10 +783,11 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
     }
     case kMelonCtxPrint:
       NSLog(@"[MelonEngine] context menu: Print");
-      // Melon hosts a bare WebContents with no print-preview UI; trigger the page's own print path
-      // (window.print()) in the main frame. The Swift shell additionally wires ⌘P to the engine's
-      // printToPDF: for a real PDF. Defensive: a no-op if the frame is gone.
-      if (_frame) {
+      // Mode B has no print-preview UI and window.print() is a no-op; route to the Swift shell, which
+      // runs the same ⌘P path (engine printToPDF → open the PDF). Falls back to window.print().
+      if (melon::g_contextMenuObserver) {
+        melon::MelonFireContextAction(@"print", @"");
+      } else if (_frame) {
         _frame->ExecuteJavaScriptForTests(u"window.print && window.print();", base::NullCallback(),
                                           /*world_id=*/content::ISOLATED_WORLD_ID_GLOBAL);
       }
@@ -789,9 +801,11 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
       break;
     case kMelonCtxViewSource:
       NSLog(@"[MelonEngine] context menu: View Page Source");
-      // ViewSource opens a view-source: navigation of the frame (the same path chrome uses). For the
-      // top-level page, use the primary main frame.
-      if (content::RenderFrameHost* main = wc->GetPrimaryMainFrame()) {
+      // Melon owns tabs in Swift, so open `view-source:<url>` as a NEW Melon tab via the shell. (A
+      // bare WebContents' RenderFrameHost::ViewSource needs a chrome tab strip and is a no-op here.)
+      if (melon::g_contextMenuObserver) {
+        melon::MelonFireContextAction(@"view-source", base::SysUTF8ToNSString(wc->GetLastCommittedURL().spec()));
+      } else if (content::RenderFrameHost* main = wc->GetPrimaryMainFrame()) {
         main->ViewSource();
       }
       break;
@@ -1865,6 +1879,22 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
       override {
     if (!source || !params.url.is_valid()) {
       return nullptr;
+    }
+    // A NEW-tab/window navigation (our "Open Link in New Tab", "Open Image in New Tab", "Search the
+    // web", a target=_blank link, window.open) must create a REAL Melon tab — Melon owns the tab
+    // strip in Swift. Route it to the shell; only a CURRENT_TAB navigation stays in `source`.
+    using Disp = WindowOpenDisposition;
+    if (g_contextMenuObserver &&
+        (params.disposition == Disp::NEW_FOREGROUND_TAB ||
+         params.disposition == Disp::NEW_BACKGROUND_TAB ||
+         params.disposition == Disp::NEW_WINDOW ||
+         params.disposition == Disp::NEW_POPUP)) {
+      NSString* action = (params.disposition == Disp::NEW_BACKGROUND_TAB) ? @"open-bg-tab"
+                       : (params.disposition == Disp::NEW_WINDOW ||
+                          params.disposition == Disp::NEW_POPUP)        ? @"open-window"
+                                                                       : @"open-tab";
+      MelonFireContextAction(action, base::SysUTF8ToNSString(params.url.spec()));
+      return nullptr;  // the Swift shell opens it
     }
     content::NavigationController::LoadURLParams load(params.url);
     load.transition_type = params.transition;
@@ -3077,6 +3107,15 @@ struct MelonDevToolsHost {
 - (void)setDevToolsDockObserver:(void (^)(NSString* action))handler {
   _devToolsDockObserver = [handler copy];
   NSLog(@"[MelonEngine] DEVTOOLS_DOCKCTL observer %@", handler ? @"installed" : @"cleared");
+}
+
+// Register the context-menu/renderer action observer. Fired (on the main thread) with (action, url):
+// action ∈ {open-tab, open-bg-tab, open-window, view-source, print}. The Swift shell owns tabs and the
+// print path, so these actions (Open Link/Image in New Tab, Search the web, target=_blank, window.open,
+// View Page Source, Print) are routed to it. Pass nil to clear.
+- (void)setContextMenuObserver:(void (^)(NSString* action, NSString* url))handler {
+  melon::g_contextMenuObserver = [handler copy];
+  NSLog(@"[MelonEngine] CONTEXT_OBSERVER %@", handler ? @"installed" : @"cleared");
 }
 
 #pragma mark - WebContents creation + native view
