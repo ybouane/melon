@@ -401,6 +401,11 @@ final class MainWindowController: NSWindowController {
         if ctrl && !cmd && event.keyCode == 48 {
             shift ? browser.selectPrevTab() : browser.selectNextTab(); return true
         }
+        // ⌃⌘↑ / ⌃⌘↓ — move the active tab up / down the list (repeat ↓ to send it to the end). A
+        // keyboard path for reordering that complements drag-to-reorder (keyCode 126=up, 125=down).
+        if cmd && ctrl && (event.keyCode == 126 || event.keyCode == 125), let a = browser.activeTabId {
+            browser.moveTab(a, by: event.keyCode == 126 ? -1 : 1); return true
+        }
         guard cmd else { return false }
 
         // ⌘⌥ shortcuts.
