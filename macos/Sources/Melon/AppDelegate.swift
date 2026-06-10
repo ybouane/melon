@@ -116,9 +116,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // Develop
         let develop = sub(main, "Develop")
+        add(develop, "Toggle Developer Tools", #selector(MainWindowController.toggleDevToolsCommand(_:)), "i", [.command, .option], target: wc)
         add(develop, "View Source", #selector(MainWindowController.viewSourceCommand(_:)), "u", [.command, .option], target: wc)
         develop.addItem(.separator())
-        let inspectNote = NSMenuItem(title: "Inspect Element — right-click any page", action: nil, keyEquivalent: "")
+        let inspectNote = NSMenuItem(title: "Inspect Element — right-click any page (opens DevTools)", action: nil, keyEquivalent: "")
         inspectNote.isEnabled = false
         develop.addItem(inspectNote)
 

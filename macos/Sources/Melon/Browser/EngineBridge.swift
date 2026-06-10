@@ -98,6 +98,10 @@ final class EngineBridge {
     /// Render the view's WebContents to a PDF (headless print path) — Print (⌘P). PDF bytes (or nil)
     /// on the main thread. ObjC selector `printToPDF:completionHandler:`.
     @objc optional func printToPDF(_ view: NSView, completionHandler: @escaping (Data?) -> Void)
+    /// Create a docked DevTools front-end NSView for the inspected view's WebContents (the shell
+    /// places it in a split beside/below the page). `dockSide` ∈ {bottom,right,left,undocked}.
+    /// ObjC selector `makeDevToolsViewForInspectedView:dockSide:`.
+    @objc optional func makeDevToolsView(forInspectedView view: NSView, dockSide: String) -> NSView?
 
     // MARK: - Web Store extensions (full MV3, §10, §15)
     /// Installed extensions as dicts: id, name, version, iconURL, enabled, optionsURL.

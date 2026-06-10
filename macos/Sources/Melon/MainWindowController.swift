@@ -326,6 +326,7 @@ final class MainWindowController: NSWindowController {
         if opt {
             if key == "b" { browser.newTab(url: URL(string: "melon://bookmarks")); return true }
             if key == "u" { viewSourceCommand(nil); return true }   // ⌥⌘U — View Source
+            if key == "i" { toggleDevToolsCommand(nil); return true }   // ⌥⌘I — Toggle DevTools
             return false
         }
         if ctrl { return false }
@@ -495,6 +496,12 @@ final class MainWindowController: NSWindowController {
             do { try data.write(to: url); NSWorkspace.shared.open(url) }
             catch { NSLog("[Melon] print: write failed \(error)") }
         }
+    }
+
+    /// Develop ▸ Toggle Developer Tools (⌥⌘I) — dock/undock DevTools (bottom split) for the active tab.
+    @objc func toggleDevToolsCommand(_ sender: Any?) {
+        guard let id = browser.activeTabId else { return }
+        browser.hostView?.toggleDevTools(for: id)
     }
 
     /// Develop ▸ View Source — open `view-source:<url>` of the active tab in a new tab (Chromium

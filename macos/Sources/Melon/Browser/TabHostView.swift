@@ -47,6 +47,18 @@ final class TabHostView: NSView {
 
     override func layout() { super.layout(); layoutPanes() }
 
+    /// Dock/undock DevTools (bottom split) for a tab's pane — Develop ▸ Toggle Developer Tools (⌥⌘I).
+    func toggleDevTools(for id: UUID) {
+        guard let pv = panes[id] else { return }
+        if pv.hasDevTools { pv.setDevTools(nil); return }
+        guard let engine = EngineBridge.shared.engine, let inspected = pv.inspectedContentView,
+              let dt = engine.makeDevToolsView?(forInspectedView: inspected, dockSide: "bottom") ?? nil else {
+            NSLog("[Melon] toggleDevTools: engine returned no docked DevTools view")
+            return
+        }
+        pv.setDevTools(dt)
+    }
+
     private func layoutPanes() {
         let w = bounds.width, h = bounds.height
         if order.count == 2, let a = panes[order[0]], let b = panes[order[1]] {
@@ -69,6 +81,7 @@ final class PaneView: NSView {
     private let toolbarHost: NSView
     private let card = NSView()
     private var content: NSView?
+    private var devToolsView: NSView?
     private var ringShown = false
     /// Arc shows the URL/nav in the sidebar and keeps the content card chrome-free; we only draw a
     /// per-pane toolbar when SPLIT (two panes can't share the sidebar's single address bar).
@@ -127,6 +140,16 @@ final class PaneView: NSView {
         needsLayout = true
     }
 
+    // Docked DevTools: the page renders on top, DevTools fills the bottom of the card.
+    var hasDevTools: Bool { devToolsView != nil }
+    var inspectedContentView: NSView? { content }
+    func setDevTools(_ v: NSView?) {
+        if let old = devToolsView, old !== v { old.removeFromSuperview() }
+        devToolsView = v
+        if let v { v.autoresizingMask = []; card.addSubview(v) }
+        needsLayout = true
+    }
+
     private func updateBorder() {
         // Arc's content card is borderless — it floats on a soft drop shadow alone. Only the split
         // focus ring draws a (accent) border, to disambiguate which pane is active.
@@ -151,7 +174,15 @@ final class PaneView: NSView {
             card.frame = NSRect(x: inset, y: inset, width: max(0, w - inset * 2),
                                 height: max(0, h - topSafeArea - inset))
         }
-        content?.frame = card.bounds
+        if let dt = devToolsView {
+            // Docked DevTools: page on top, DevTools the bottom ~40% of the card (with a divider).
+            let cb = card.bounds, div: CGFloat = 1
+            let dtH = (cb.height * 0.40).rounded()
+            dt.frame = NSRect(x: 0, y: 0, width: cb.width, height: dtH)
+            content?.frame = NSRect(x: 0, y: dtH + div, width: cb.width, height: cb.height - dtH - div)
+        } else {
+            content?.frame = card.bounds
+        }
         layer?.shadowPath = CGPath(roundedRect: card.frame, cornerWidth: Theme.cardRadius,
                                    cornerHeight: Theme.cardRadius, transform: nil)
     }
