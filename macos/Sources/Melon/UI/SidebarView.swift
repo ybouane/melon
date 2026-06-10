@@ -27,6 +27,10 @@ struct SidebarView: View {
                                                    // content top bar now, Arc-style)
             pinnedTiles
             spaceHeader
+            // Solid separator: everything above the line is pinned/favorites; the open tabs sit below
+            // it (Arc's "tabs above the solid line separator").
+            Rectangle().fill(Color.white.opacity(0.10)).frame(height: 1)
+                .padding(.horizontal, 12).padding(.bottom, 4)
             tabList
             Spacer(minLength: 0)
             spaceBar
@@ -49,103 +53,6 @@ struct SidebarView: View {
             Rectangle().fill(Color.white.opacity(0.07)).frame(width: 1).ignoresSafeArea()
         }
         .frame(minWidth: 230)
-    }
-
-    // MARK: - Address bar (Arc puts it at the top of the sidebar, not over the content)
-
-    private var active: TabInfo? { browser.activeTab }
-    private var addrHasURL: Bool { !(active?.url.isEmpty ?? true) }
-    private var addrSecure: Bool { active?.url.hasPrefix("https://") ?? false }
-    private var reloadIcon: String { active?.isLoading == true ? "xmark" : "arrow.clockwise" }
-    private var addrText: String {
-        guard let raw = active?.url, !raw.isEmpty else { return "Search or enter address" }
-        if raw.hasPrefix("melon://") { return raw }
-        return URL(string: raw)?.host ?? raw
-    }
-
-    /// Traffic-light row: the window's traffic lights float top-left; nav (back/forward/reload) sit
-    /// at the right, matching Arc's top bar. The URL bar is a separate full-width row below.
-    private var topNavRow: some View {
-        HStack(spacing: 1) {
-            Spacer(minLength: 0)
-            sidebarNav("chevron.backward", active?.canGoBack ?? false) { browser.goBack() }
-            sidebarNav("chevron.forward", active?.canGoForward ?? false) { browser.goForward() }
-            sidebarNav(reloadIcon, active != nil) {
-                if active?.isLoading == true { browser.stop() } else { browser.reload() }
-            }
-            sidebarNav("sidebar.left", true, action: onToggleSidebar)   // hide → floating (Arc)
-        }
-        .frame(height: 30).padding(.horizontal, 8).padding(.top, 4)
-    }
-
-    private var addressBar: some View {
-      VStack(spacing: 0) {
-        HStack(spacing: 6) {
-            // The URL text area opens the command bar to edit the address (Arc ⌘L).
-            Button { openCommandBar(.editURL) } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: addrSecure ? "lock.fill" : "magnifyingglass")
-                        .font(.system(size: 10)).foregroundStyle(Theme.textMuted)
-                    Text(addrText)
-                        .font(.system(size: 12.5)).foregroundStyle(addrHasURL ? Theme.text : Theme.textFaint)
-                        .lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            // Separate copy button so it copies (instead of triggering the edit button).
-            if addrHasURL {
-                Button {
-                    if let u = browser.activeURLString {
-                        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(u, forType: .string)
-                    }
-                } label: {
-                    Image(systemName: "doc.on.doc").font(.system(size: 10)).foregroundStyle(Theme.textFaint)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).help("Copy URL")
-            }
-        }
-        .padding(.horizontal, 9).padding(.vertical, 6)
-        .background(Theme.capsule, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.separator, lineWidth: 1))
-        .padding(.horizontal, 10).padding(.bottom, 8)
-        // Extensions + downloads (re-homed from the old per-pane toolbar) — only when present.
-        if hasToolbarExtras {
-            HStack(spacing: 4) {
-                if #available(macOS 15.4, *) { ExtensionsBar(refreshKey: (active?.url.hashValue ?? 0) ^ browser.tabs.count) }
-                Spacer(minLength: 0)
-                if !downloads.items.isEmpty {
-                    Button { showDownloads.toggle() } label: {
-                        Image(systemName: downloads.hasActive ? "arrow.down.circle.fill" : "arrow.down.circle")
-                            .font(.system(size: 13)).frame(width: 24, height: 22)
-                            .foregroundStyle(downloads.hasActive ? Theme.text : Theme.textMuted).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .popover(isPresented: $showDownloads, arrowEdge: .bottom) { DownloadsPopover(model: downloads) }
-                }
-            }
-            .padding(.horizontal, 12).padding(.bottom, 6)
-        }
-      }
-    }
-
-    private var hasToolbarExtras: Bool {
-        if !downloads.items.isEmpty { return true }
-        if #available(macOS 15.4, *) { return !WebExtensionsManager.shared.items.isEmpty }
-        return false
-    }
-
-    private func sidebarNav(_ icon: String, _ enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 12, weight: .medium))
-                .frame(width: 22, height: 24)
-                .foregroundStyle(enabled ? Theme.text.opacity(0.75) : Theme.textFaint.opacity(0.4))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).disabled(!enabled)
     }
 
     // MARK: - Pinned favicon tiles (Arc top grid)
