@@ -23,8 +23,18 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Color.clear.frame(height: 38)          // room for the traffic lights (URL/nav live in the
-                                                   // content top bar now, Arc-style)
+            // Traffic-light reserve row; the show/hide-sidebar toggle lives here at top-right (Arc),
+            // NOT in the content address bar.
+            HStack(spacing: 0) {
+                Spacer()
+                Button(action: onToggleSidebar) {
+                    Image(systemName: "sidebar.left").font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.textMuted).frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).help("Hide Sidebar")
+            }
+            .frame(height: 38).padding(.horizontal, 8)
             pinnedTiles
             spaceHeader
             // Solid separator: everything above the line is pinned/favorites; the open tabs sit below
@@ -261,17 +271,24 @@ private struct TabRow: View {
                 .foregroundStyle(active ? Theme.text : Theme.textMuted)
                 .lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 0)
-            if hover {
+            // Fixed-size trailing slot: hovering reveals the close button WITHOUT shifting the row
+            // (the slot is always 18×18). Spinner shows while loading & not hovered.
+            ZStack {
+                if tab.isLoading && !hover {
+                    ProgressView().controlSize(.small).scaleEffect(0.55)
+                }
                 Button(action: close) {
                     Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
                         .foregroundStyle(Theme.textMuted)
                         .frame(width: 18, height: 18)
                         .background(Theme.elevatedHover, in: RoundedRectangle(cornerRadius: 5))
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-            } else if tab.isLoading {
-                ProgressView().controlSize(.small).scaleEffect(0.55).frame(width: 18, height: 18)
+                .opacity(hover ? 1 : 0)
+                .allowsHitTesting(hover)
             }
+            .frame(width: 18, height: 18)
         }
         .padding(.horizontal, 8).padding(.vertical, 7)
         .padding(.leading, indented ? 14 : 0)                 // nested under a folder (Arc)
