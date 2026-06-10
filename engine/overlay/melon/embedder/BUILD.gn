@@ -67,6 +67,12 @@ source_set("melon_embedder") {
     # depends on this but not publicly, so declare it for the include.
     "//components/keep_alive_registry",
 
+    # Docked DevTools (TASK 2): the front-end Delegate returns an infobars::ContentInfoBarManager* (we
+    # return null, but the header is needed for the type). Symbols link via //chrome:chrome_dll; this
+    # dep is for the header in the source_set. (DevToolsUIBindings / DevToolsUI headers come in via
+    # //chrome/browser, same as the already-used devtools_window.h.)
+    "//components/infobars/content",
+
     # Print to PDF (⌘P): HeadlessPrintManager + the PDF compositor client + PdfPrintJob/GetPrintPagesParams
     # (the same minimal print-to-PDF path headless Chrome / DevTools Page.printToPDF use). Symbols are
     # already linked via //chrome:chrome_dll; these deps are for the headers in the source_set.

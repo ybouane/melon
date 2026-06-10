@@ -237,6 +237,20 @@ if [ "$RENDER_TEST" = "1" ]; then
     grep 'DEVTOOLS_DOM' "$RT_LOG" | head -1 | sed 's/^/      /' || true
   fi
 
+  # ── DOCKED DEVTOOLS (TASK 2): a Melon-hosted DevTools front-end NSView, no chrome Browser ──
+  # makeDevToolsViewForInspectedView:dockSide: creates a self-owned devtools:// front-end WebContents
+  # wired (via DevToolsUIBindings) to the inspected page's tab agent host and returns its NSView for
+  # the Swift split. The engine logs "DEVTOOLS_DOCK created … tab_agent_attached=YES" when the
+  # front-end's session attaches. tab_agent_attached=YES is the proof the docked front-end is live.
+  if grep -q 'DEVTOOLS_DOCK created .*tab_agent_attached=YES' "$RT_LOG"; then
+    echo "==> DEVTOOLS DOCK TEST: ✅ docked DevTools front-end created + attached to the inspected page"
+    echo "    (Mode B, no chrome Browser — Melon hosts the front-end NSView in its split):"
+    grep 'DEVTOOLS_DOCK created' "$RT_LOG" | head -1 | sed 's/^/      /'
+  else
+    echo "==> DEVTOOLS DOCK TEST: ⚠️  docked DevTools front-end not proven — see DEVTOOLS_DOCK logs:"
+    grep -E 'DEVTOOLS_DOCK' "$RT_LOG" | head -4 | sed 's/^/      /' || true
+  fi
+
   # ── PRINT TO PDF (Task 2): the new -printToPDF:completionHandler: produces non-empty PDF bytes ──
   # for the loaded page. The engine logs "PRINT_PDF <bytes>"; the harness writes the PDF and logs
   # PRINT_PDF_OK with the %PDF header check. A non-empty byte count + %PDF header is the proof.
@@ -267,6 +281,20 @@ if [ "$RENDER_TEST" = "1" ]; then
   else
     echo "==> PROFILE ISOLATION TEST: ⚠️  isolation not proven — see PROFILE_ISOLATION logs:"
     grep 'PROFILE_ISOLATION' "$RT_LOG" | head -4 | sed 's/^/      /' || true
+  fi
+
+  # ── PROFILE-DESTRUCTION CRASH GUARD (TASK 1): ScopedProfileKeepAlive prevents the destroyer ──
+  # The harness creates + destroys WebContents across spaceA/spaceB/incognito and pumps PAST
+  # ProfileDestroyer's 1s timeout. With the per-profile ScopedProfileKeepAlive held in profileForId:,
+  # the profiles survive and the process does NOT abort via ~WebContentsOfBrowserContext (the
+  # EXC_BREAKPOINT crash). PROFILE_KEEPALIVE markers prove the keep-alives were actually acquired.
+  if grep -q 'PROFILE_DESTROYER_CHURN_OK' "$RT_LOG"; then
+    echo "==> PROFILE KEEPALIVE TEST: ✅ profiles survived create/destroy + destroyer-timeout churn"
+    echo "    (ScopedProfileKeepAlive held; no ~WebContentsOfBrowserContext abort):"
+    grep 'PROFILE_KEEPALIVE ' "$RT_LOG" | head -4 | sed 's/^/      /' || true
+  else
+    echo "==> PROFILE KEEPALIVE TEST: ⚠️  profile-destruction guard not proven — see logs:"
+    grep -E 'PROFILE_DESTROYER_CHURN|PROFILE_KEEPALIVE' "$RT_LOG" | head -8 | sed 's/^/      /' || true
   fi
   rm -f "$RT_LOG"
 fi

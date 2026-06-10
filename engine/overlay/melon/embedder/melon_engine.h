@@ -63,6 +63,23 @@ NS_ASSUME_NONNULL_BEGIN
 // software paths alike). For verification/harness use.
 - (void)capturePNG:(NSView*)view toPath:(NSString*)path done:(void (^)(BOOL))done;
 
+#pragma mark - Docked DevTools (Mode B, TASK 2)
+
+// Create a DEVTOOLS front-end NSView for the page hosted by `inspectedView` and return it so the
+// Swift shell can place it in a split BESIDE/BELOW the page (Melon already has split-pane plumbing).
+// `dockSide` is one of @"bottom" / @"right" / @"left" / @"undocked" (case-insensitive); it is passed
+// to the front-end as its initial dock side. The returned NSView hosts a self-owned DevTools
+// front-end WebContents (a devtools:// WebUI page) wired — via chrome's DevToolsUIBindings — to the
+// inspected page's tab DevToolsAgentHost. This needs NO chrome Browser/BrowserView (the docking in
+// chrome's DevToolsWindow does), so it works for Melon's bare embedded WebContents: Melon hosts the
+// front-end itself and owns its layout. Returns nil if DevTools can't be opened (no browser process,
+// shutting down, no profile, policy-disallowed, or the inspected view has no WebContents). The
+// returned view is owned by the engine and torn down when the inspected view's tab is destroyed.
+// Selector: makeDevToolsViewForInspectedView:dockSide:.
+- (nullable NSView*)makeDevToolsViewForInspectedView:(NSView*)inspectedView
+                                            dockSide:(NSString*)dockSide
+    NS_SWIFT_NAME(makeDevToolsView(forInspectedView:dockSide:));
+
 // VERIFICATION ONLY: synthesize the "Inspect Element" context-menu action on the WebContents hosted
 // by `view` (open DevTools at the given web-coords). Exercises the exact crash-prone path the
 // right-click "Inspect Element" item triggers, so the render harness can confirm it does NOT crash a
@@ -103,6 +120,16 @@ NS_ASSUME_NONNULL_BEGIN
 // profileIds must resolve to two DIFFERENT profile paths, "default" must keep working, and an
 // "incognito"-style id must report isOffTheRecord == YES. Not part of MelonEngineProtocol.
 - (nullable NSDictionary<NSString*, id>*)profileInfoForIdForTest:(NSString*)profileId;
+
+// VERIFICATION ONLY (TASK 1 — profile-destruction crash): exercise the exact ProfileDestroyer churn
+// that crashed the real app. Resolves spaceA/spaceB/incognito profiles (holding the per-profile
+// ScopedProfileKeepAlive added in profileForId:), creates + then DESTROYS WebContents bound to each,
+// then pumps the run loop PAST ProfileDestroyer's destruction timeout (1s on macOS) so the destroyer
+// would fire if a profile's keep-alive count had reached zero. Returns YES iff every resolved
+// profile is STILL valid + stable afterwards (i.e. the keep-alive prevented destruction and no
+// ~WebContentsOfBrowserContext NOTREACHED / abort occurred). The render harness asserts the
+// PROFILE_DESTROYER_CHURN_OK marker this logs. Not part of MelonEngineProtocol.
+- (BOOL)churnProfilesForTest;
 
 // Create a Chromium WebContents bound to `profileId` (PLAN.md §1.2) and return its host
 // NSView. The returned view is owned by the engine; the shell adds it to its view hierarchy.

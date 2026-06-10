@@ -123,6 +123,14 @@
 // "genuine Web Store MV3" requirement.
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
+// Per-profile keep-alive: ScopedProfileKeepAlive prevents Chromium's ProfileDestroyer from
+// destroying a Profile while Melon still has live WebContents bound to it (TASK 1 crash fix). On
+// macOS kDestroyProfileOnBrowserClose is ENABLED by default, so a Profile whose keep-alive refcount
+// reaches zero is force-destroyed on a timer — which would tear down a BrowserContext out from under
+// Melon's still-alive WebContents (~WebContentsOfBrowserContext NOTREACHED). We hold one process-
+// lifetime keep-alive per resolved Profile so this can never happen.
+#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
+#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
@@ -152,6 +160,15 @@
 // context menu's "Inspect Element" (via melon::OpenInspectorForFrame).
 #include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/devtools/devtools_toggle_action.h"
+// Docked DevTools in Mode B (TASK 2): host a self-owned DevTools front-end WebContents (a devtools://
+// WebUI page) wired to the inspected page's agent host via chrome's DevToolsUIBindings, with NO chrome
+// Browser/BrowserView (chrome's DevToolsWindow docking hard-requires one). We reuse DevToolsUIBindings
+// (the same front-end binding DevToolsWindow uses) and supply a minimal Delegate; Melon owns the
+// front-end WebContents' NSView + its layout in the Swift split.
+#include "chrome/browser/devtools/devtools_ui_bindings.h"
+#include "chrome/browser/ui/webui/devtools/devtools_ui.h"  // DevToolsUI::GetRemoteBaseURL
+#include "chrome/common/webui_url_constants.h"               // chrome::kChromeUIDevToolsURL
+#include "components/infobars/content/content_infobar_manager.h"
 // Keep-alive registry: a process-lifetime ScopedKeepAlive prevents chrome's "no browsers / no
 // keep-alives left → quit" accounting from firing chrome::AttemptExit (which on mac routes to
 // [NSApp terminate:]) when Melon opens/closes a transient window like undocked DevTools. Melon's
@@ -437,6 +454,31 @@ IMP g_orig_browsercrapp_terminate = nullptr;
 base::NoDestructor<std::unique_ptr<ScopedKeepAlive>> g_process_keep_alive;
 bool g_process_keep_alive_installed = false;
 
+// ── Per-PROFILE process-lifetime keep-alives (TASK 1 crash fix) ────────────────────────────────
+//
+// Distinct from g_process_keep_alive (which is the PROCESS-level ScopedKeepAlive that stops chrome
+// auto-quitting). These are PROFILE-level ScopedProfileKeepAlives: one per non-OTR Profile Melon
+// resolves, keyed by the profile's on-disk path so each profile is kept exactly ONCE for the app's
+// life. Leaked-on-purpose for the process lifetime (NoDestructor) — Melon owns its profiles'
+// lifetimes (like the per-process ScopedKeepAlive), and entries are never removed while the app runs.
+//
+// WHY (root cause): on macOS kDestroyProfileOnBrowserClose is FEATURE_ENABLED_BY_DEFAULT
+// (chrome/browser/browser_features.cc). A Profile created via ProfileManager::GetProfile starts with
+// a single kWaitingForFirstBrowserWindow keep-alive. Melon never opens a chrome Browser window, and
+// transient keep-alives churn (an OTR profile holds a kOffTheRecordProfile keep-alive on its
+// original; CrxInstaller / DevTools windows add+remove keep-alives, etc.). When a profile's total
+// keep-alive refcount reaches 0, ProfileManager::UnloadProfileIfNoKeepAlive → UnloadProfile →
+// StartProfileDestruction → ProfileDestroyer::DestroyOriginalProfileWhenAppropriate schedules the
+// profile for destruction; on timeout it force-destroys it. But Melon keeps the WebContents of ALL
+// tabs (incl. non-active Spaces) alive in its Swift hosts map, so ~ProfileImpl tears down the
+// BrowserContext under a still-live WebContents → ~WebContentsOfBrowserContext NOTREACHED (the
+// EXC_BREAKPOINT crash). Holding a kBrowserWindow ScopedProfileKeepAlive pins the refcount ≥ 1
+// forever (and, since kBrowserWindow is an origin that clears kWaitingForFirstBrowserWindow, it
+// becomes the authoritative reason the profile stays loaded), so the destroyer never fires for a
+// Melon profile. See -[MelonEngine profileForId:] for where these are registered.
+base::NoDestructor<std::map<base::FilePath, std::unique_ptr<ScopedProfileKeepAlive>>>
+    g_profile_keep_alives;
+
 // VERIFICATION ONLY. When set, the swizzled -[BrowserCrApplication terminate:] takes its routing
 // decision and logs a marker, but does NOT actually drive NSApplication's terminate: (which would
 // quit the test harness). This lets the render test PROVE that terminate: under a foreign (Mode-B)
@@ -640,6 +682,60 @@ void InstallProcessKeepAlive() {
   NSLog(@"[MelonEngine] installed process-lifetime ScopedKeepAlive(BROWSER) — chrome will not "
         @"auto-quit when the last (e.g. DevTools) window closes; Melon's Swift shell owns the app "
         @"lifetime.");
+}
+
+// ── Keep a single Melon-owned Profile alive for the process lifetime (TASK 1 crash fix) ─────────
+//
+// Registers a process-lifetime ScopedProfileKeepAlive(kBrowserWindow) for `profile`, keyed by its
+// on-disk path so each profile is kept EXACTLY ONCE for the app's life. Called from
+// -[MelonEngine profileForId:] for every non-OTR Profile Melon resolves. With this, the profile's
+// keep-alive refcount can never reach 0 while the app runs, so ProfileDestroyer never schedules /
+// force-destroys it out from under Melon's still-live WebContents (the ~WebContentsOfBrowserContext
+// NOTREACHED — see the g_profile_keep_alives comment above).
+//
+// Guards:
+//   • g_browser_process up + not shutting down (no ProfileManager otherwise; AddKeepAlive would be
+//     "too late in the Profile's lifecycle").
+//   • OTR profiles are rejected here (ScopedProfileKeepAlive DCHECKs on an OTR Profile — OTRs are
+//     owned by their original; callers keep-alive the ORIGINAL instead).
+//   • Idempotent per profile path (already-kept → no-op).
+// We use ScopedProfileKeepAlive::TryAcquire (not the bare ctor) so that if the keepalive count
+// could not be incremented (e.g. the profile is already mid-destruction) we get nullptr and log,
+// rather than a hard failure. kBrowserWindow is the chosen origin because (a) it's the canonical
+// "this profile has UI keeping it alive" reason — which is exactly Melon's case (its NSView hosts
+// the profile's WebContents) — and (b) it clears the initial kWaitingForFirstBrowserWindow keep-
+// alive, so the profile's authoritative reason-to-stay becomes our keep-alive rather than the
+// transient bootstrap one.
+void KeepProfileAlive(Profile* profile) {
+  if (!profile) {
+    return;
+  }
+  if (!g_browser_process || g_browser_process->IsShuttingDown()) {
+    return;
+  }
+  // ScopedProfileKeepAlive is only valid for non-OTR profiles (it DCHECKs otherwise). OTR profiles
+  // are kept alive via their original profile by the caller.
+  if (profile->IsOffTheRecord()) {
+    return;
+  }
+  const base::FilePath path = profile->GetPath();
+  if (g_profile_keep_alives->count(path)) {
+    return;  // already kept — exactly once per profile path.
+  }
+  std::unique_ptr<ScopedProfileKeepAlive> keep_alive =
+      ScopedProfileKeepAlive::TryAcquire(profile,
+                                         ProfileKeepAliveOrigin::kBrowserWindow);
+  if (!keep_alive) {
+    NSLog(@"[MelonEngine] PROFILE_KEEPALIVE FAILED path=%s (keepalive count could not be "
+          @"incremented — profile may be mid-destruction)",
+          path.AsUTF8Unsafe().c_str());
+    return;
+  }
+  (*g_profile_keep_alives)[path] = std::move(keep_alive);
+  NSLog(@"[MelonEngine] PROFILE_KEEPALIVE %s — held a process-lifetime "
+        @"ScopedProfileKeepAlive(kBrowserWindow) so Chromium's ProfileDestroyer never tears down "
+        @"this Profile while Melon has live WebContents bound to it.",
+        path.AsUTF8Unsafe().c_str());
 }
 
 // ── Inspect Element without a chrome Browser ──────────────────────────────────────────────────
@@ -1253,6 +1349,79 @@ struct MelonTab {
   base::ScopedClosureRunner capture_lock;
 };
 
+// ── Docked DevTools front-end delegate (Mode B, TASK 2) ─────────────────────────────────────────
+//
+// Minimal DevToolsUIBindings::Delegate for a Melon-hosted DevTools front-end. chrome's DevToolsWindow
+// is the production Delegate, but it drives a chrome Browser/BrowserView for layout + docking — which
+// Melon's bare embedded page has none of. Melon instead hosts the front-end WebContents itself and
+// lays it out in the Swift split, so most Delegate hooks are no-ops here:
+//   • GetInspectedWebContents() — the one method that MUST work: returns the page being inspected, so
+//     the front-end's Inspect/agent wiring resolves the right target (and policy checks pass).
+//   • SetInspectedPageBounds()/SetIsDocked()/ActivateWindow()/CloseWindow() — Melon's split owns the
+//     geometry + the front-end's visibility/lifetime, so these are deliberately ignored (logged once
+//     for SetIsDocked so the dock toggle is observable).
+//   • the rest (OpenInNewTab, eyedropper, infobars, certificate viewer, logging ints) are safe stubs;
+//     they only affect optional front-end affordances, never the core inspect/Elements/Console flow.
+// The Delegate is owned by the DevToolsUIBindings (SetDelegate takes ownership). It holds a WeakPtr-
+// like raw pointer to the inspected WebContents that is cleared if that WebContents goes away, so
+// GetInspectedWebContents() never returns a dangling pointer.
+class MelonDevToolsDelegate : public DevToolsUIBindings::Delegate,
+                              public content::WebContentsObserver {
+ public:
+  explicit MelonDevToolsDelegate(content::WebContents* inspected)
+      : content::WebContentsObserver(inspected), inspected_(inspected) {}
+  ~MelonDevToolsDelegate() override = default;
+
+  // content::WebContentsObserver: drop the inspected pointer if the page is destroyed first.
+  void WebContentsDestroyed() override {
+    inspected_ = nullptr;
+    Observe(nullptr);
+  }
+
+  // DevToolsUIBindings::Delegate — the only load-bearing override for Mode B.
+  content::WebContents* GetInspectedWebContents() override { return inspected_; }
+
+  void ActivateWindow() override {}
+  void CloseWindow() override {}
+  void Inspect(scoped_refptr<content::DevToolsAgentHost> host) override {}
+  void SetInspectedPageBounds(const gfx::Rect& rect) override {}
+  void InspectElementCompleted() override {}
+  void SetIsDocked(bool is_docked) override {
+    NSLog(@"[MelonEngine] DEVTOOLS_DOCK front-end SetIsDocked(%@) — Melon's split owns the layout; "
+          @"front-end stays where Melon placed it.",
+          is_docked ? @"YES" : @"NO");
+  }
+  void OpenInNewTab(const std::string& url) override {}
+  void OpenSearchResultsInNewTab(const std::string& query) override {}
+  void SetWhitelistedShortcuts(const std::string& message) override {}
+  void SetEyeDropperActive(bool active) override {}
+  void OpenNodeFrontend() override {}
+  void InspectedContentsClosing() override {}
+  void OnLoadCompleted() override {}
+  void ReadyForTest() override {}
+  void ConnectionReady() override {}
+  void SetOpenNewWindowForPopups(bool value) override {}
+  infobars::ContentInfoBarManager* GetInfoBarManager() override { return nullptr; }
+  void RenderProcessGone(bool crashed) override {}
+  void ShowCertificateViewer(const std::string& cert_chain) override {}
+  int GetDockStateForLogging() override { return 0; }
+  int GetOpenedByForLogging() override { return 0; }
+  int GetClosedByForLogging() override { return 0; }
+
+ private:
+  raw_ptr<content::WebContents> inspected_;  // cleared in WebContentsDestroyed().
+};
+
+// Owns one Melon-hosted DevTools front-end: the front-end WebContents (a devtools:// WebUI page) and
+// a capturer hold so it keeps painting in Melon's (possibly off-Space) window — same reasoning as
+// MelonTab::capture_lock. The DevToolsUIBindings::Delegate is OWNED BY the bindings (SetDelegate), so
+// it is NOT stored here. Destroyed when the inspected tab is torn down (engine
+// _devToolsByInspectedView), so the front-end never outlives its inspected page.
+struct MelonDevToolsHost {
+  std::unique_ptr<content::WebContents> front_end;  // the devtools:// front-end WebContents.
+  base::ScopedClosureRunner capture_lock;           // declared LAST → destroyed FIRST (see MelonTab).
+};
+
 }  // namespace melon
 
 // Private helpers used across the @implementation (declared so call sites that precede the
@@ -1276,6 +1445,10 @@ struct MelonTab {
   // or by their original profile (OTR), so we hold raw observing pointers and re-validate via
   // ProfileManager::IsValidProfile before reuse.
   std::map<std::string, Profile*> _profilesById;
+  // Docked DevTools (TASK 2): inspected page's NSView -> its hosted DevTools front-end (the front-end
+  // WebContents + its DevToolsUIBindings::Delegate). One per inspected view; torn down when the
+  // inspected tab is destroyed (so the front-end never outlives the page it inspects).
+  std::map<NSView*, std::unique_ptr<melon::MelonDevToolsHost>> _devToolsByInspectedView;
 }
 
 - (instancetype)init {
@@ -1941,6 +2114,9 @@ struct MelonTab {
   // resolves to, so unscoped Spaces and the persisted-extensions replay stay on one identity.
   if (idStr.empty() || idStr == "default") {
     Profile* profile = ProfileManager::GetLastUsedProfile();
+    // Pin this profile alive for the app's life so ProfileDestroyer can't tear it down under a live
+    // WebContents (TASK 1). GetLastUsedProfile returns a regular (non-OTR) profile.
+    melon::KeepProfileAlive(profile);
     NSLog(@"[MelonEngine] profileForId:'%@' -> DEFAULT profile path='%s' otr=%d", profileId,
           profile ? profile->GetPath().AsUTF8Unsafe().c_str() : "(null)",
           profile ? profile->IsOffTheRecord() : 0);
@@ -1966,6 +2142,13 @@ struct MelonTab {
     }
     // OTR off the base profile's ORIGINAL (a base resolved to an OTR would assert); be defensive.
     Profile* original = base_profile->GetOriginalProfile();
+    // TASK 1: you can't ScopedProfileKeepAlive an OTR (it DCHECKs), and an OTR is owned by its
+    // original — so keep the ORIGINAL alive. The original holds the OTR via its own
+    // kOffTheRecordProfile keep-alive, so pinning the original keeps the whole OTR chain from being
+    // destroyed under Melon's still-live private-tab WebContents. (The recursive [self
+    // profileForId:baseId] above already pins the original via the default/cached/space paths; this
+    // is the explicit, defensive belt-and-braces in case the base resolves through a different path.)
+    melon::KeepProfileAlive(original ? original : base_profile);
     Profile* otr = (original ? original : base_profile)
                        ->GetPrimaryOTRProfile(/*create_if_needed=*/true);
     NSLog(@"[MelonEngine] profileForId:'%@' -> INCOGNITO (OTR) path='%s' otr=%d base='%@'",
@@ -1977,6 +2160,8 @@ struct MelonTab {
   // Per-Space persistent profile. Return the cached Profile* if it is still valid.
   auto it = _profilesById.find(idStr);
   if (it != _profilesById.end() && manager->IsValidProfile(it->second)) {
+    // Re-assert the keep-alive (idempotent) so even a cached Space profile is always pinned (TASK 1).
+    melon::KeepProfileAlive(it->second);
     NSLog(@"[MelonEngine] profileForId:'%@' -> CACHED profile path='%s' otr=%d", profileId,
           it->second->GetPath().AsUTF8Unsafe().c_str(), it->second->IsOffTheRecord());
     return it->second;
@@ -2000,6 +2185,11 @@ struct MelonTab {
     return nullptr;
   }
   _profilesById[idStr] = profile;
+  // TASK 1: pin this per-Space profile alive for the app's life. Without this, once its transient
+  // keep-alives churn to zero (e.g. an OTR layered over it is destroyed on private-tab close, or a
+  // Space is switched away from), ProfileDestroyer would force-destroy it on a timer and crash via
+  // ~WebContentsOfBrowserContext (Melon still holds this Space's tab WebContents alive).
+  melon::KeepProfileAlive(profile);
   NSLog(@"[MelonEngine] profileForId:'%@' -> SPACE profile path='%s' otr=%d (created/loaded)",
         profileId, profile->GetPath().AsUTF8Unsafe().c_str(), profile->IsOffTheRecord());
   return profile;
@@ -2014,6 +2204,207 @@ struct MelonTab {
     @"path" : base::SysUTF8ToNSString(profile->GetPath().AsUTF8Unsafe()),
     @"isOffTheRecord" : @(profile->IsOffTheRecord()),
   };
+}
+
+- (BOOL)churnProfilesForTest {
+  // TASK 1 verification. Reproduce the ProfileDestroyer churn that crashed the real app and prove the
+  // per-profile ScopedProfileKeepAlive (added in profileForId:) prevents destruction.
+  if (!g_browser_process || g_browser_process->IsShuttingDown()) {
+    NSLog(@"[render_test] PROFILE_DESTROYER_CHURN_SKIP: browser not ready.");
+    return NO;
+  }
+  ProfileManager* manager = g_browser_process->profile_manager();
+  if (!manager) {
+    NSLog(@"[render_test] PROFILE_DESTROYER_CHURN_SKIP: no ProfileManager.");
+    return NO;
+  }
+
+  // Resolve the regular Space profiles (each held alive by KeepProfileAlive in profileForId:) and
+  // remember their original-profile paths so we can re-validate them after the churn. We validate the
+  // ORIGINAL of each (the incognito id resolves to an OTR, whose original is the keep-alive'd profile;
+  // ProfileManager::IsValidProfile only tracks regular profiles).
+  NSArray<NSString*>* ids = @[ @"spaceA", @"spaceB", @"incognito:spaceA" ];
+  std::vector<base::FilePath> original_paths;
+  for (NSString* pid in ids) {
+    Profile* p = [self profileForId:pid];
+    if (!p) {
+      NSLog(@"[render_test] PROFILE_DESTROYER_CHURN_FAIL: id '%@' did not resolve.", pid);
+      return NO;
+    }
+    original_paths.push_back(p->GetOriginalProfile()->GetPath());
+  }
+
+  // Create + then DESTROY WebContents bound to each Space, so the only thing keeping each profile
+  // loaded is our ScopedProfileKeepAlive — NOT a live WebContents / RPH. This is what actually drives
+  // the destroyer toward its zero-refcount path. We create through the real makeWebContentsView path
+  // (so an RPH spins up + the profile's transient references churn) then erase the tab (destroying the
+  // WebContents) to mimic closing the last tab of a non-active Space / a private tab.
+  NSMutableArray<NSValue*>* createdViews = [NSMutableArray array];
+  for (NSString* pid in ids) {
+    NSView* v = [self makeWebContentsViewWithProfileId:pid];
+    if (v) {
+      [createdViews addObject:[NSValue valueWithNonretainedObject:v]];
+    }
+  }
+  NSLog(@"[render_test] PROFILE_DESTROYER_CHURN: created %lu WebContents across spaceA/spaceB/"
+        @"incognito; now destroying them and pumping past the destroyer timeout…",
+        (unsigned long)createdViews.count);
+  for (NSValue* val in createdViews) {
+    NSView* v = (NSView*)[val nonretainedObjectValue];
+    // Tear down any DevTools front-end hosted for this view FIRST (it observes the inspected
+    // WebContents), then the tab itself.
+    _devToolsByInspectedView.erase(v);
+    auto it = _tabs.find(v);
+    if (it != _tabs.end()) {
+      _tabs.erase(it);  // destroys the MelonTab → its WebContents (capturer count released first).
+    }
+  }
+
+  // Pump the run loop well past ProfileDestroyer's destruction timeout (1s on macOS, see
+  // profile_destroyer.cc kTimerDelaySeconds) so the destroyer's Timeout() would fire if any profile's
+  // keep-alive count had reached zero. If the keep-alive were missing, this is exactly where the
+  // ~WebContentsOfBrowserContext NOTREACHED / abort happened in the real app. Same proven pumping
+  // mechanism the other test methods use (CFRunLoopRunInMode in a tight loop).
+  NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:3.0];
+  while ([deadline timeIntervalSinceNow] > 0) {
+    @autoreleasepool {
+      CFRunLoopRunInMode(kCFRunLoopDefaultMode, /*seconds=*/0.05,
+                         /*returnAfterSourceHandled=*/false);
+    }
+  }
+
+  // Survival check: every original profile must STILL be valid (not unloaded/destroyed) and must
+  // re-resolve to the SAME path. If the destroyer had run, IsValidProfile would be false (or we'd
+  // have already crashed during the pump above).
+  BOOL allValid = YES;
+  for (const base::FilePath& path : original_paths) {
+    Profile* still = manager->GetProfileByPath(path);
+    bool valid = still && manager->IsValidProfile(still);
+    NSLog(@"[render_test] PROFILE_DESTROYER_CHURN survive path=%s valid=%d",
+          path.AsUTF8Unsafe().c_str(), valid);
+    if (!valid) {
+      allValid = NO;
+    }
+  }
+  // Re-resolving the same ids must still return the same original paths (cache + keep-alive stable).
+  for (NSUInteger i = 0; i < ids.count; ++i) {
+    Profile* p = [self profileForId:ids[i]];
+    if (!p || p->GetOriginalProfile()->GetPath() != original_paths[i]) {
+      NSLog(@"[render_test] PROFILE_DESTROYER_CHURN_FAIL: id '%@' no longer resolves stably.",
+            ids[i]);
+      allValid = NO;
+    }
+  }
+
+  if (allValid) {
+    NSLog(@"[render_test] PROFILE_DESTROYER_CHURN_OK: created+destroyed WebContents across "
+          @"spaceA/spaceB/incognito and pumped past the destroyer timeout; all profiles survived "
+          @"(ScopedProfileKeepAlive prevented destruction, no ~WebContentsOfBrowserContext abort).");
+  } else {
+    NSLog(@"[render_test] PROFILE_DESTROYER_CHURN_FAIL: a profile was destroyed/unloaded under churn "
+          @"(keep-alive did not hold).");
+  }
+  return allValid;
+}
+
+#pragma mark - Docked DevTools (Mode B, TASK 2)
+
+- (NSView*)makeDevToolsViewForInspectedView:(NSView*)inspectedView
+                                   dockSide:(NSString*)dockSide {
+  // Resolve the inspected page from its NSView (the one Melon handed the shell for the page).
+  content::WebContents* inspected = [self contentsForView:inspectedView];
+  if (!inspected) {
+    NSLog(@"[MelonEngine] DEVTOOLS_DOCK: no inspected WebContents for view; nil.");
+    return nil;
+  }
+
+  // Crash-safety guards (mirror OpenInspectorForFrame): browser process up, profile present, DevTools
+  // allowed by policy. Any failure is a logged nil, never a crash.
+  if (!g_browser_process || g_browser_process->IsShuttingDown()) {
+    NSLog(@"[MelonEngine] DEVTOOLS_DOCK: browser not ready / shutting down; nil.");
+    return nil;
+  }
+  Profile* profile = Profile::FromBrowserContext(inspected->GetBrowserContext());
+  if (!profile) {
+    NSLog(@"[MelonEngine] DEVTOOLS_DOCK: no Profile for inspected WebContents; nil.");
+    return nil;
+  }
+  if (!DevToolsWindow::AllowDevToolsFor(profile, inspected)) {
+    NSLog(@"[MelonEngine] DEVTOOLS_DOCK: DevTools disallowed by policy; nil.");
+    return nil;
+  }
+
+  // Already have a front-end for this inspected page? Re-reveal it (return its existing NSView).
+  auto existing = _devToolsByInspectedView.find(inspectedView);
+  if (existing != _devToolsByInspectedView.end() && existing->second->front_end) {
+    NSView* v = existing->second->front_end->GetNativeView().GetNativeNSView();
+    NSLog(@"[MelonEngine] DEVTOOLS_DOCK: reusing existing front-end view for inspected page.");
+    return v;
+  }
+
+  // Normalize dock side for the front-end query param. The front-end accepts bottom/right/left/
+  // undocked; default to bottom. (Melon's split owns the actual placement; this just sets the
+  // front-end's initial dock-side UI state.)
+  NSString* side = [dockSide.lowercaseString ?: @"bottom" stringByTrimmingCharactersInSet:
+                        [NSCharacterSet whitespaceCharacterSet]];
+  if (![@[ @"bottom", @"right", @"left", @"undocked" ] containsObject:side]) {
+    side = @"bottom";
+  }
+
+  // Build the bundled DevTools front-end URL the same way DevToolsWindow::GetDevToolsURL does for the
+  // default front-end: devtools_app.html + remoteBase + targetType=tab + can_dock=true + the elements
+  // panel + the dock side. targetType=tab (with the kTypePage classification from patch 0007) is what
+  // makes the Elements DOM tree populate for a bare embedded page.
+  std::string remote_base = "?remoteBase=" + DevToolsUI::GetRemoteBaseURL().spec();
+  std::string url_str = std::string("devtools://devtools/bundled/devtools_app.html") + remote_base +
+                        "&targetType=tab&can_dock=true&panel=elements&dockSide=" +
+                        base::SysNSStringToUTF8(side);
+  GURL frontend_url = DevToolsUIBindings::SanitizeFrontendURL(GURL(url_str));
+
+  // Create the front-end WebContents on the inspected page's profile and navigate it to the devtools://
+  // URL. For a WebUI (devtools://) URL, the DevToolsUI WebUIController — which owns a DevToolsUIBindings
+  // bound to this WebContents — is created during LoadURL, so DevToolsUIBindings::ForWebContents
+  // resolves synchronously right after (this is exactly the order DevToolsWindow::Create uses).
+  std::unique_ptr<content::WebContents> front_end =
+      content::WebContents::Create(content::WebContents::CreateParams(profile));
+  content::WebContents* raw_front_end = front_end.get();
+  front_end->GetController().LoadURL(frontend_url, content::Referrer(),
+                                     ui::PAGE_TRANSITION_AUTO_TOPLEVEL, std::string());
+
+  DevToolsUIBindings* bindings = DevToolsUIBindings::ForWebContents(raw_front_end);
+  if (!bindings) {
+    NSLog(@"[MelonEngine] DEVTOOLS_DOCK: DevToolsUIBindings not available for the front-end "
+          @"WebContents (devtools:// WebUI not created); nil.");
+    return nil;  // front_end destroyed here — nothing leaked.
+  }
+
+  // Wire the front-end to the inspected page: a minimal Melon delegate (owned by the bindings) + the
+  // inspected page's TAB agent host (the same target DevToolsWindow attaches to; the kTypePage child
+  // it surfaces is what the Elements panel binds to — see patch 0007).
+  bindings->SetDelegate(new melon::MelonDevToolsDelegate(inspected));
+  scoped_refptr<content::DevToolsAgentHost> tab_agent =
+      content::DevToolsAgentHost::GetOrCreateForTab(inspected);
+  bindings->AttachTo(tab_agent);
+
+  // Make the front-end visible + keep it painting even in an occluded / off-Space window (same hold as
+  // MelonTab::capture_lock). Then extract its NSView for the Swift split.
+  raw_front_end->UpdateWebContentsVisibility(content::Visibility::VISIBLE);
+  auto host = std::make_unique<melon::MelonDevToolsHost>();
+  host->capture_lock = raw_front_end->IncrementCapturerCount(gfx::Size(),
+                                                             /*stay_hidden=*/false,
+                                                             /*stay_awake=*/true,
+                                                             /*is_activity=*/false);
+  host->front_end = std::move(front_end);
+  _devToolsByInspectedView[inspectedView] = std::move(host);
+
+  NSView* view = raw_front_end->GetNativeView().GetNativeNSView();
+  view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  NSLog(@"[MelonEngine] DEVTOOLS_DOCK created docked DevTools front-end (dockSide=%@) for inspected "
+        @"url=%s tab_agent_attached=%@ — Swift shell hosts this NSView in its split; no chrome "
+        @"Browser required.",
+        side, inspected->GetLastCommittedURL().spec().c_str(),
+        (tab_agent && tab_agent->IsAttached()) ? @"YES" : @"NO");
+  return view;
 }
 
 #pragma mark - WebContents creation + native view

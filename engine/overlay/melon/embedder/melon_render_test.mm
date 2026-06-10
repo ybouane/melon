@@ -28,11 +28,13 @@
 - (int)runBrowserProcessWithReadyBlock:(void (^)(void))ready;
 - (NSView*)makeWebContentsViewWithProfileId:(NSString*)profileId;
 - (NSDictionary<NSString*, id>*)profileInfoForIdForTest:(NSString*)profileId;
+- (BOOL)churnProfilesForTest;
 - (void)load:(NSURL*)url in:(NSView*)view;
 - (void)observe:(NSView*)view onChange:(void (^)(NSDictionary<NSString*, id>*))onChange;
 - (void)capturePNG:(NSView*)view toPath:(NSString*)path done:(void (^)(BOOL))done;
 - (NSData*)snapshotPNGForView:(NSView*)view;
 - (void)inspectElementForTestInView:(NSView*)view x:(int)x y:(int)y;
+- (NSView*)makeDevToolsViewForInspectedView:(NSView*)inspectedView dockSide:(NSString*)dockSide;
 - (void)synthesizeKeyEquivalentsForTestInView:(NSView*)view
                           simulateModeBDelegate:(BOOL)simulateModeBDelegate;
 - (BOOL)terminateUnderModeBDelegateForTest;
@@ -270,6 +272,44 @@ void CaptureAndQuit(const char* reason) {
           @"still alive after pumping the run loop (no terminate posted / no crash).");
   }
 
+  // ── DOCKED DEVTOOLS (TASK 2) ────────────────────────────────────────────────────────────────────
+  // Create a Melon-hosted DevTools front-end NSView for the loaded page and place it BELOW the page in
+  // the window (what the Swift split does), proving the front-end renders + attaches to the inspected
+  // page's agent host WITHOUT a chrome Browser. Pump the loop so the devtools:// front-end loads + the
+  // session attaches. We assert: a non-nil NSView came back, and the inspected page's tab agent host
+  // is attached (the front-end's DevTools session is live). The DEVTOOLS_DOCK marker (logged by the
+  // engine) is what the build script greps.
+  if ([g_engine respondsToSelector:@selector(makeDevToolsViewForInspectedView:dockSide:)]) {
+    NSLog(@"[render_test] DEVTOOLS_DOCK_CHECK: creating a docked DevTools front-end (dockSide=bottom)…");
+    NSView* dt = [g_engine makeDevToolsViewForInspectedView:g_web_view dockSide:@"bottom"];
+    if (dt) {
+      // Split the content area: page on top, DevTools on the bottom half — exactly the "docked below"
+      // layout. This puts the front-end in the on-screen window so its renderer connects + paints.
+      NSRect cb = g_window.contentView.bounds;
+      NSView* container = [[NSView alloc] initWithFrame:cb];
+      container.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+      [g_web_view setFrame:NSMakeRect(0, cb.size.height / 2, cb.size.width, cb.size.height / 2)];
+      [dt setFrame:NSMakeRect(0, 0, cb.size.width, cb.size.height / 2)];
+      [container addSubview:g_web_view];
+      [container addSubview:dt];
+      [g_window setContentView:container];
+      // Pump so the front-end devtools:// page loads and the session attaches.
+      NSDate* dtDeadline = [NSDate dateWithTimeIntervalSinceNow:4.0];
+      while ([dtDeadline timeIntervalSinceNow] > 0) {
+        @autoreleasepool {
+          CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+        }
+      }
+      NSLog(@"[render_test] DEVTOOLS_DOCK_OK: docked DevTools front-end NSView created + placed in the "
+            @"window split (frame=%@) — see the DEVTOOLS_DOCK engine marker for attach state.",
+            NSStringFromRect(dt.frame));
+    } else {
+      NSLog(@"[render_test] DEVTOOLS_DOCK_FAIL: makeDevToolsViewForInspectedView: returned nil.");
+    }
+  } else {
+    NSLog(@"[render_test] DEVTOOLS_DOCK_SKIP: makeDevToolsViewForInspectedView:dockSide: unsupported");
+  }
+
   // Also exercise the async capturePNG: API (to a SEPARATE path so it can't clobber the clean g_out
   // already written from the snapshot — opening DevTools above may have occluded the surface).
   [g_engine capturePNG:g_web_view
@@ -413,6 +453,19 @@ int main(int argc, const char* argv[]) {
         }
       } else {
         NSLog(@"[render_test] PROFILE_ISOLATION_SKIP: profileInfoForIdForTest: unsupported");
+      }
+
+      // ── PROFILE-DESTRUCTION CRASH GUARD (TASK 1) ────────────────────────────────────────────────
+      // Reproduce the ProfileDestroyer churn that crashed the real Mode-B app (space-switching +
+      // private-tab-close): create + destroy WebContents across spaceA/spaceB/incognito, then pump
+      // PAST the destroyer's 1s timeout. With the per-profile ScopedProfileKeepAlive (profileForId:)
+      // the profiles survive and the process does NOT abort via ~WebContentsOfBrowserContext. This
+      // runs entirely inside the engine where it can actually create+destroy WebContents and pump.
+      if ([g_engine respondsToSelector:@selector(churnProfilesForTest)]) {
+        BOOL churnOk = [g_engine churnProfilesForTest];
+        NSLog(@"[render_test] PROFILE_DESTROYER_CHURN result=%@", churnOk ? @"OK" : @"FAIL");
+      } else {
+        NSLog(@"[render_test] PROFILE_DESTROYER_CHURN_SKIP: churnProfilesForTest unsupported");
       }
 
       // Observe chrome-state; capture when loading finishes (isLoading flips to false after a
