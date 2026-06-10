@@ -35,6 +35,7 @@
 
 #include "base/at_exit.h"
 #include "base/apple/scoped_nsautorelease_pool.h"
+#include "build/build_config.h"  // ARCH_CPU_ARM64 for the spoofed UA client-hint architecture
 #include "base/command_line.h"
 #include "base/feature_list.h"
 #include "base/files/file_path.h"
@@ -82,6 +83,7 @@
 #include "components/find_in_page/find_types.h"
 #include "components/zoom/zoom_controller.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -115,6 +117,7 @@
 #include "base/task/thread_pool.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
+#include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
 #include "ui/gfx/geometry/size.h"
 #include "url/gurl.h"
 // Richer right-click context menu (TASK 2): the media-type enum (image/video/...), downloads for
@@ -1714,6 +1717,30 @@ class MelonWebStoreInstallObserver : public content::WebContentsObserver {
     MaybeInject();
   }
 
+  // The modern store (chromewebstore.google.com) gates the install control on the browser brand: a
+  // non-"Google Chrome" brand (this build reports "Chromium") gets the "Switch to Chrome to install"
+  // upsell and a disabled/absent Add button — so there'd be nothing for the injected script to rename.
+  // Before each store navigation commits, override the UA *for this WebContents only* to advertise the
+  // "Google Chrome" brand (UA string + Sec-CH-UA client hints / navigator.userAgentData), which is
+  // what the store's brand check reads. Scoped to store navigations; other sites keep the real UA.
+  void DidStartNavigation(content::NavigationHandle* handle) override {
+    if (!handle || !handle->IsInPrimaryMainFrame() || handle->IsSameDocument()) {
+      return;
+    }
+    content::WebContents* wc = web_contents();
+    if (!wc) {
+      return;
+    }
+    if (IsWebStoreURL(handle->GetURL())) {
+      wc->SetUserAgentOverride(ChromeBrandUserAgentOverride(),
+                               /*override_in_new_tabs=*/false);
+      handle->SetIsOverridingUserAgent(true);
+    } else if (!wc->GetUserAgentOverride().ua_string_override.empty()) {
+      // Left the store (e.g. clicked an external link): stop spoofing for the new origin.
+      handle->SetIsOverridingUserAgent(false);
+    }
+  }
+
   void DidFinishNavigation(content::NavigationHandle* handle) override {
     // The store is an SPA: same-document navigations between detail pages don't reload the document,
     // so re-inject on every committed primary-main-frame navigation (the script is idempotent).
@@ -1750,6 +1777,42 @@ class MelonWebStoreInstallObserver : public content::WebContentsObserver {
   }
 
  private:
+  // A UA override that advertises the "Google Chrome" brand so the Web Store renders the install
+  // control. Uses the (UA-reduced) frozen desktop UA string + matching low-entropy client-hint brand
+  // lists, keyed off the pinned Chromium version so it tracks rebuilds. CWS reads navigator.userAgentData
+  // .brands (and the Sec-CH-UA request header) — both must contain "Google Chrome".
+  static const blink::UserAgentOverride& ChromeBrandUserAgentOverride() {
+    static const base::NoDestructor<blink::UserAgentOverride> kOverride([] {
+      const std::string major(version_info::GetMajorVersionNumber());
+      const std::string full(version_info::GetVersionNumber());
+      blink::UserAgentOverride ov;
+      // Post-UA-reduction desktop string: frozen OS token + "Chrome/<major>.0.0.0". This is exactly
+      // what shipping Chrome sends, so any UA-string brand sniff also sees Chrome.
+      ov.ua_string_override =
+          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+          "(KHTML, like Gecko) Chrome/" + major + ".0.0.0 Safari/537.36";
+      blink::UserAgentMetadata md;
+      // GREASE + the two real brands. The store checks for the literal "Google Chrome" brand.
+      md.brand_version_list = {
+          {"Not(A:Brand", "24"}, {"Chromium", major}, {"Google Chrome", major}};
+      md.brand_full_version_list = {
+          {"Not(A:Brand", "24.0.0.0"}, {"Chromium", full}, {"Google Chrome", full}};
+      md.full_version = full;
+      md.platform = "macOS";
+      md.platform_version = "10.15.7";  // frozen, like Chrome's reduced CH-UA-Platform-Version
+#if defined(ARCH_CPU_ARM64)
+      md.architecture = "arm";
+#else
+      md.architecture = "x86";
+#endif
+      md.bitness = "64";
+      md.mobile = false;
+      ov.ua_metadata_override = std::move(md);
+      return ov;
+    }());
+    return *kOverride;
+  }
+
   static bool IsValidExtensionId(const std::string& id) {
     if (id.size() != 32) {
       return false;
@@ -1792,7 +1855,6 @@ class MelonWebStoreInstallObserver : public content::WebContentsObserver {
   if (window.__melonWebStoreHooked) return;
   window.__melonWebStoreHooked = true;
   function extId(){
-    // …/detail/<name>/<id> — the id is the last 32-char [a-p] path segment.
     var m = location.pathname.match(/\/detail\/[^\/]+\/([a-p]{32})/);
     if (m) return m[1];
     var m2 = location.pathname.match(/([a-p]{32})/);
@@ -1802,16 +1864,49 @@ class MelonWebStoreInstallObserver : public content::WebContentsObserver {
     if (!id) return;
     var prev = document.title;
     document.title = "__MELON_INSTALL__" + id;
-    // Restore shortly after so the browser-side TitleWasSet sees the sentinel then the real title.
     setTimeout(function(){ try { document.title = prev; } catch(e){} }, 50);
   }
   function looksLikeInstall(el){
     if (!el) return false;
     var t = ((el.getAttribute && (el.getAttribute('aria-label')||'')) + ' ' +
              (el.textContent||'')).toLowerCase();
-    // English + a few common verbs; cheap and locale-tolerant enough for the common case.
     return /add to chrome|add to melon|install|añadir|ajouter|hinzufügen|追加|添加|추가/.test(t);
   }
+  // (1) Rename "Add to Chrome" -> "Add to Melon" and (2) hide the "Switch to Chrome" upsell. Runs on
+  // load + every DOM mutation (CWS is an SPA), debounced via rAF. Leaf-only text edits so we don't
+  // clobber containers.
+  var pending = false;
+  function rewrite(){
+    pending = false;
+    var btns = document.querySelectorAll('button, a, [role=button]');
+    for (var i=0;i<btns.length;i++){
+      var el = btns[i];
+      var leaf = el.querySelectorAll('*').length === 0;
+      var txt = (el.textContent||'').trim();
+      if (leaf && /^add to chrome$/i.test(txt)) el.textContent = 'Add to Melon';
+      else if (!leaf) {
+        // text may sit in a child span — rewrite the matching descendant text node
+        var sp = el.querySelectorAll('span,div');
+        for (var k=0;k<sp.length;k++){ if (sp[k].children.length===0 && /^add to chrome$/i.test((sp[k].textContent||'').trim())) sp[k].textContent='Add to Melon'; }
+      }
+      var al = el.getAttribute && el.getAttribute('aria-label');
+      if (al && /add to chrome/i.test(al)) el.setAttribute('aria-label', al.replace(/add to chrome/ig,'Add to Melon'));
+    }
+    // Hide the "Switch to Chrome to install extensions and themes" banner/dialog (small elements only).
+    var cand = document.querySelectorAll('div,section,span,p,a');
+    for (var j=0;j<cand.length;j++){
+      var e = cand[j];
+      if (e.__melonHidden) continue;
+      if (e.childElementCount > 4) continue;
+      var lt = (e.textContent||'').toLowerCase();
+      if (/switch to chrome/.test(lt) || /to install extensions and themes/.test(lt)) {
+        e.style.setProperty('display','none','important'); e.__melonHidden = true;
+      }
+    }
+  }
+  function schedule(){ if (!pending){ pending=true; requestAnimationFrame(rewrite); } }
+  rewrite();
+  try { new MutationObserver(schedule).observe(document.documentElement, {childList:true, subtree:true, characterData:true}); } catch(e){}
   document.addEventListener('click', function(ev){
     var el = ev.target;
     for (var i=0; i<6 && el; i++, el = el.parentElement) {
@@ -3290,6 +3385,45 @@ struct MelonDevToolsHost {
   content::WebContents* wc = [self contentsForView:view];
   if (wc && wc->GetController().CanGoForward()) {
     wc->GetController().GoForward();
+  }
+}
+
+- (NSArray<NSDictionary<NSString*, id>*>*)historyEntriesIn:(NSView*)view {
+  content::WebContents* wc = [self contentsForView:view];
+  if (!wc) {
+    return @[];
+  }
+  content::NavigationController& nav = wc->GetController();
+  const int count = nav.GetEntryCount();
+  const int current = nav.GetLastCommittedEntryIndex();
+  NSMutableArray<NSDictionary<NSString*, id>*>* out =
+      [NSMutableArray arrayWithCapacity:count > 0 ? count : 0];
+  for (int i = 0; i < count; ++i) {
+    content::NavigationEntry* e = nav.GetEntryAtIndex(i);
+    if (!e) {
+      continue;
+    }
+    const GURL& url = e->GetVirtualURL();
+    std::u16string title = e->GetTitleForDisplay();
+    NSString* titleStr = title.empty() ? base::SysUTF8ToNSString(url.spec())
+                                        : base::SysUTF16ToNSString(title);
+    [out addObject:@{
+      @"title" : titleStr ?: @"",
+      @"url" : base::SysUTF8ToNSString(url.spec()) ?: @"",
+      @"offset" : @(i - current),
+    }];
+  }
+  return out;
+}
+
+- (void)goToHistoryOffset:(NSInteger)offset in:(NSView*)view {
+  content::WebContents* wc = [self contentsForView:view];
+  if (!wc) {
+    return;
+  }
+  const int off = static_cast<int>(offset);
+  if (off != 0 && wc->GetController().CanGoToOffset(off)) {
+    wc->GetController().GoToOffset(off);
   }
 }
 

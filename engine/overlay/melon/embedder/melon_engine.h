@@ -165,6 +165,13 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)loadHTML:(NSString*)html baseURL:(nullable NSURL*)baseURL in:(NSView*)view;
 - (void)goBackIn:(NSView*)view;
 - (void)goForwardIn:(NSView*)view;
+// The session history for `view`, oldest→newest. Each entry: @{ @"title": NSString, @"url": NSString,
+// @"offset": NSNumber } where offset is relative to the current entry (negative = back, 0 = current,
+// positive = forward). Drives the back/forward long-press history menu. Empty if no view/contents.
+- (NSArray<NSDictionary<NSString*, id>*>*)historyEntriesIn:(NSView*)view;
+// Navigate `view` to a history entry `offset` steps from the current one (negative back / positive
+// forward), as returned by -historyEntriesIn:. No-op if the offset isn't reachable.
+- (void)goToHistoryOffset:(NSInteger)offset in:(NSView*)view;
 - (void)reloadIn:(NSView*)view;
 - (void)stopIn:(NSView*)view;
 - (void)setZoom:(double)z in:(NSView*)view;
