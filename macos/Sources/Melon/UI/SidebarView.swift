@@ -4,6 +4,13 @@ import UniformTypeIdentifiers
 /// What the command bar should open as (PLAN.md §6B).
 enum CommandBarMode { case newTab, editURL }
 
+extension UTType {
+    /// A Melon tab drag carries the tab's UUID under this OWN type — distinct from plain text — so a
+    /// tab dropped on the web content goes to Melon's split target (not the page's text-drop handler),
+    /// and page text drags never look like tab drags.
+    static let melonTab = UTType(exportedAs: "com.melon.tab")
+}
+
 /// The sidebar — NATIVE SwiftUI (PLAN.md §4, §5), styled to match Arc exactly. Top: traffic-light
 /// inset + pinned favicon tiles. Middle: the space header + the vertical tab list (soft translucent
 /// active pill, no accent bar). Bottom: the Space switcher (the project switcher, §1.1).
@@ -99,33 +106,48 @@ struct SidebarView: View {
 
     private var ungrouped: [TabInfo] { open.filter { $0.folderId == nil } }
 
+    @State private var endDropTargeted = false
+
     private var tabList: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 2) {
-                newTabButton
-                // Folders (Arc-style groups) first, each collapsible with its tabs nested.
-                ForEach(browser.visibleFolders) { folder in
-                    let folderTabs = open.filter { $0.folderId == folder.id }
-                    FolderRow(folder: folder, count: folderTabs.count,
-                              toggle: { browser.toggleFolder(folder.id) },
-                              rename: { promptRenameFolder(folder) },
-                              delete: { browser.deleteFolder(folder.id) },
-                              newTabInside: { let id = browser.newTab(); browser.setFolder(id, folder.id) },
-                              dropTab: { browser.setFolder($0, folder.id) })
-                    if !folder.collapsed {
-                        ForEach(folderTabs) { tab in tabRow(tab, indented: true) }
+        GeometryReader { geo in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    newTabButton
+                    // Folders (Arc-style groups) first, each collapsible with its tabs nested.
+                    ForEach(browser.visibleFolders) { folder in
+                        let folderTabs = open.filter { $0.folderId == folder.id }
+                        FolderRow(folder: folder, count: folderTabs.count,
+                                  toggle: { browser.toggleFolder(folder.id) },
+                                  rename: { promptRenameFolder(folder) },
+                                  delete: { browser.deleteFolder(folder.id) },
+                                  newTabInside: { let id = browser.newTab(); browser.setFolder(id, folder.id) },
+                                  dropTab: { browser.setFolder($0, folder.id) })
+                        if !folder.collapsed {
+                            ForEach(folderTabs) { tab in tabRow(tab, indented: true) }
+                        }
                     }
+                    // Ungrouped tabs.
+                    ForEach(ungrouped) { tab in tabRow(tab, indented: false) }
+                    // The whole empty area below the last tab is a "move to the end" drop target — not a
+                    // thin sliver — so dropping anywhere under the list reliably reorders to the end.
+                    Color.clear
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(minHeight: 40)
+                        .contentShape(Rectangle())
+                        .overlay(alignment: .top) {
+                            if endDropTargeted {
+                                Capsule().fill(Theme.accent(nil)).frame(height: 2.5)
+                                    .padding(.horizontal, 6).shadow(color: Theme.accent(nil).opacity(0.55), radius: 3)
+                            }
+                        }
+                        .onDrop(of: [.melonTab], isTargeted: $endDropTargeted) { providers in
+                            TabRow.loadDraggedID(providers) { browser.setFolder($0, nil); browser.moveTab($0, before: nil) }
+                        }
                 }
-                // Ungrouped tabs.
-                ForEach(ungrouped) { tab in tabRow(tab, indented: false) }
-                // Drop past the last row → move to the end (and ungroup).
-                Color.clear.frame(height: 8)
-                    .onDrop(of: [.text], isTargeted: nil) { providers in
-                        TabRow.loadDraggedID(providers) { browser.setFolder($0, nil); browser.moveTab($0, before: nil) }
-                    }
+                .frame(minHeight: geo.size.height, alignment: .top)
+                .animation(.spring(response: 0.32, dampingFraction: 0.82), value: open.map(\.id))  // smooth reorder
+                .padding(.horizontal, 8)
             }
-            .animation(.spring(response: 0.32, dampingFraction: 0.82), value: open.map(\.id))  // smooth reorder
-            .padding(.horizontal, 8)
         }
     }
 
@@ -315,8 +337,15 @@ private struct TabRow: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
         .onHover { hover = $0 }
-        .onDrag { NSItemProvider(object: tab.id.uuidString as NSString) }
-        .onDrop(of: [.text], isTargeted: $dropTargeted) { providers in
+        .onDrag {
+            let p = NSItemProvider()
+            let id = tab.id.uuidString
+            p.registerDataRepresentation(forTypeIdentifier: UTType.melonTab.identifier, visibility: .all) { done in
+                done(Data(id.utf8), nil); return nil
+            }
+            return p
+        }
+        .onDrop(of: [.melonTab], isTargeted: $dropTargeted) { providers in
             Self.loadDraggedID(providers, move)
         }
         .contextMenu {
@@ -347,9 +376,9 @@ private struct TabRow: View {
     /// thread. Returns true synchronously so SwiftUI accepts the drop.
     @discardableResult
     static func loadDraggedID(_ providers: [NSItemProvider], _ apply: @escaping (UUID) -> Void) -> Bool {
-        guard let p = providers.first else { return false }
-        _ = p.loadObject(ofClass: NSString.self) { obj, _ in
-            guard let s = obj as? String, let id = UUID(uuidString: s) else { return }
+        guard let p = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.melonTab.identifier) }) else { return false }
+        _ = p.loadDataRepresentation(forTypeIdentifier: UTType.melonTab.identifier) { data, _ in
+            guard let data, let s = String(data: data, encoding: .utf8), let id = UUID(uuidString: s) else { return }
             DispatchQueue.main.async { apply(id) }
         }
         return true
@@ -384,7 +413,7 @@ private struct FolderRow: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: toggle)
         .onHover { hover = $0 }
-        .onDrop(of: [.text], isTargeted: $dropTargeted) { providers in
+        .onDrop(of: [.melonTab], isTargeted: $dropTargeted) { providers in
             TabRow.loadDraggedID(providers, dropTab)
         }
         .contextMenu {

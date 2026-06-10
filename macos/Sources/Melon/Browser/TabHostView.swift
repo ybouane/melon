@@ -12,6 +12,12 @@ final class TabHostView: NSView {
     private var panes: [UUID: PaneView] = [:]
     private var order: [UUID] = []
     private let divider = NSView()
+    /// Translucent overlay highlighting the half a dragged tab will drop into (Arc drag-to-split).
+    private let splitHint = NSView()
+
+    /// The pasteboard type a sidebar tab drag carries (matches `UTType.melonTab`); only Melon tab
+    /// drags reach this destination, so page text/file drops pass through to the web view untouched.
+    static let tabDragType = NSPasteboard.PasteboardType("com.melon.tab")
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -19,8 +25,43 @@ final class TabHostView: NSView {
         layer?.backgroundColor = Theme.nsCardBackground.cgColor
         divider.wantsLayer = true
         divider.layer?.backgroundColor = NSColor(white: 1, alpha: 0.06).cgColor
+        splitHint.wantsLayer = true
+        splitHint.layer?.backgroundColor = Theme.nsAccent(nil).withAlphaComponent(0.22).cgColor
+        splitHint.layer?.borderColor = Theme.nsAccent(nil).withAlphaComponent(0.8).cgColor
+        splitHint.layer?.borderWidth = 2
+        splitHint.layer?.cornerRadius = Theme.cardRadius
+        splitHint.isHidden = true
+        // Receive sidebar-tab drags (only this custom type) so dropping a tab onto the page splits.
+        registerForDraggedTypes([Self.tabDragType])
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    // MARK: - Drag-to-split (drop a sidebar tab onto the content)
+
+    private func dropIsLeft(_ sender: NSDraggingInfo) -> Bool {
+        convert(sender.draggingLocation, from: nil).x < bounds.midX
+    }
+    private func showSplitHint(left: Bool) {
+        if splitHint.superview == nil { addSubview(splitHint, positioned: .above, relativeTo: divider) }
+        let half = (bounds.width / 2).rounded()
+        splitHint.frame = NSRect(x: left ? 0 : bounds.width - half, y: 0, width: half, height: bounds.height)
+        splitHint.isHidden = false
+    }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        showSplitHint(left: dropIsLeft(sender)); return .copy
+    }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        showSplitHint(left: dropIsLeft(sender)); return .copy
+    }
+    override func draggingExited(_ sender: NSDraggingInfo?) { splitHint.isHidden = true }
+    override func draggingEnded(_ sender: NSDraggingInfo) { splitHint.isHidden = true }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        splitHint.isHidden = true
+        guard let data = sender.draggingPasteboard.data(forType: Self.tabDragType),
+              let s = String(data: data, encoding: .utf8), let id = UUID(uuidString: s) else { return false }
+        browser?.splitWithTab(id, onLeft: dropIsLeft(sender))
+        return true
+    }
 
     func show(panes newPanes: [(UUID, NSView)], focused: UUID?) {
         guard let browser else { return }

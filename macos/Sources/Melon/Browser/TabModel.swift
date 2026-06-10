@@ -100,16 +100,25 @@ final class BrowserModel: ObservableObject {
     /// switching Spaces appears to "do nothing" (the sidebar list changes but the page stays put).
     @Published var currentSpaceId: String? {
         didSet {
-            // Skip during startup (before session restore populates tabs) — the launch flow opens the
-            // initial tab; acting here would spawn a spurious empty tab.
-            guard oldValue != currentSpaceId, !tabs.isEmpty else { return }
+            guard oldValue != currentSpaceId else { return }
+            // The active Space arrives ASYNC from the Core, after the launch flow already opened the
+            // initial tab(s) with spaceId == nil. The first time we learn a real Space, ADOPT those
+            // unscoped tabs/folders into it — otherwise they have no Space and `visibleTabs` (now
+            // strict) would hide them, and Spaces would never partition the list.
+            if let sid = currentSpaceId {
+                for i in tabs.indices where tabs[i].spaceId == nil { tabs[i].spaceId = sid }
+                for i in folders.indices where folders[i].spaceId == nil { folders[i].spaceId = sid }
+            }
+            guard !tabs.isEmpty else { return }
+            // Content follows the Space: keep the active tab if it lives here, else show this Space's
+            // first tab, else open a fresh one.
             let pool = visibleTabs
             if let keep = pool.first(where: { $0.id == activeTabId }) {
-                paneOrder = [keep.id]; refreshContent()      // active tab is in this Space — collapse split, show it
+                paneOrder = [keep.id]; refreshContent()
             } else if let first = pool.first {
-                paneOrder = []; select(first.id)             // switch content to this Space's first tab
+                paneOrder = []; select(first.id)
             } else {
-                paneOrder = []; activeTabId = nil; newTab()  // empty Space → open a fresh tab in it
+                paneOrder = []; activeTabId = nil; newTab()
             }
         }
     }
@@ -137,9 +146,12 @@ final class BrowserModel: ObservableObject {
 
     var activeTab: TabInfo? { tabs.first { $0.id == activeTabId } }
 
-    /// Tabs belonging to the current Space (or unscoped), pinned first then by insertion order.
+    /// Tabs belonging to the current Space — STRICT per-Space partition (Arc). Before the Space loads
+    /// from the Core (currentSpaceId == nil), show everything (only the startup tab exists then); once
+    /// a Space is active, the didSet has adopted any unscoped tabs so this cleanly partitions.
     var visibleTabs: [TabInfo] {
-        tabs.filter { $0.spaceId == currentSpaceId || $0.spaceId == nil }
+        guard let sid = currentSpaceId else { return tabs }
+        return tabs.filter { $0.spaceId == sid }
     }
 
     func host(for id: UUID) -> WebTabHosting? { hosts[id] }
@@ -346,6 +358,24 @@ final class BrowserModel: ObservableObject {
         refreshContent()
     }
 
+    /// Split the content by dropping a sidebar tab onto the page (Arc): show the dragged tab beside the
+    /// current one. `onLeft` places the dropped tab in the left pane (drop landed on the left half).
+    func splitWithTab(_ id: UUID, onLeft: Bool) {
+        guard hosts[id] != nil else { return }
+        let other = activeTabId ?? visibleTabs.first(where: { $0.id != id })?.id
+        guard let other, other != id else {
+            // Dropped the only/active tab onto itself → split with another visible tab if one exists.
+            if let partner = visibleTabs.first(where: { $0.id != id }) {
+                paneOrder = onLeft ? [id, partner.id] : [partner.id, id]
+                activeTabId = id; refreshContent()
+            }
+            return
+        }
+        paneOrder = onLeft ? [id, other] : [other, id]
+        activeTabId = id
+        refreshContent()
+    }
+
     // MARK: - Navigation (acts on the active tab)
 
     /// Route an omnibar entry: a URL navigates, anything else becomes a web search (PLAN.md §6B).
@@ -385,7 +415,20 @@ final class BrowserModel: ObservableObject {
             info.faviconURL = "https://www.google.com/s2/favicons?sz=64&domain=\(host)"
         }
         let urlChanged = tabs[idx].url != info.url
-        tabs[idx] = info
+        // MERGE, don't overwrite: the engine owns url/title/favicon/loading/nav; the MODEL owns
+        // spaceId / pinned / folderId / incognito (sidebar-managed). A wholesale `tabs[idx] = info`
+        // reset those on every navigation+title update — which silently un-scoped tabs (so Spaces
+        // never partitioned the list) and un-pinned them. Keep the model fields, take the rest.
+        var merged = tabs[idx]
+        merged.kind = info.kind
+        merged.url = info.url
+        merged.title = info.title
+        merged.faviconURL = info.faviconURL
+        merged.isLoading = info.isLoading
+        merged.progress = info.progress
+        merged.canGoBack = info.canGoBack
+        merged.canGoForward = info.canGoForward
+        tabs[idx] = merged
         // Record a history visit; re-record when the title finally resolves (so entries don't get
         // stuck on the placeholder "New Tab"). history.record upserts by URL.
         let key = info.url + "\u{1}" + info.title
