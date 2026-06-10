@@ -27,7 +27,7 @@ struct PaneToolbar: View {
                 Spacer()
                 if focused {
                     downloadsButton
-                    if #available(macOS 15.4, *) { ExtensionsBar(refreshKey: extKey) }
+                    if #available(macOS 15.4, *) { ExtensionsBar(browser: browser, refreshKey: extKey) }
                     navButton("rectangle.split.2x1", info != nil, action: toggleSplit)
                 }
             }

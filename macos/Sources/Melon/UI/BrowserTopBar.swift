@@ -41,7 +41,7 @@ private struct TopNav: View {
     private var t: TabInfo? { browser.activeTab }
     var body: some View {
         HStack(spacing: 1) {
-            btn("sidebar.left", true, action: toggleSidebar)
+            // (Sidebar show/hide toggle now lives IN the sidebar, not here.)
             btn("chevron.backward", t?.canGoBack ?? false) { browser.goBack() }
             btn("chevron.forward", t?.canGoForward ?? false) { browser.goForward() }
             btn(t?.isLoading == true ? "xmark" : "arrow.clockwise", t != nil) {
@@ -107,11 +107,19 @@ private struct TopCluster: View {
             // the store's button when it IS shown; this is the reliable path when it isn't.
             if let extId = webStoreExtId {
                 let done = installedId == extId
+                // A clearly-labeled install pill — NOT a puzzle icon (the puzzle is the manage button),
+                // so the two are never confused. Shows on Chrome Web Store detail pages.
                 Button { install(extId) } label: {
-                    Image(systemName: done ? "checkmark.circle.fill" : "puzzlepiece.extension.fill")
-                        .font(.system(size: 13)).frame(width: 28, height: 28)
-                        .foregroundStyle(done ? Theme.running : Theme.text.opacity(0.85)).contentShape(Rectangle())
-                }.buttonStyle(.plain).help(done ? "Added to Melon" : "Add this extension to Melon")
+                    HStack(spacing: 4) {
+                        Image(systemName: done ? "checkmark" : "plus").font(.system(size: 10, weight: .bold))
+                        Text(done ? "Added" : "Add").font(.system(size: 11, weight: .semibold))
+                    }
+                    .padding(.horizontal, 9).padding(.vertical, 5)
+                    .foregroundStyle(done ? Theme.running : .white)
+                    .background(done ? Theme.running.opacity(0.18) : Theme.accent(nil).opacity(0.9), in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain).help(done ? "Added to Melon" : "Add this extension to Melon")
             }
             if !downloads.items.isEmpty {
                 Button { showDownloads.toggle() } label: {
@@ -122,7 +130,7 @@ private struct TopCluster: View {
                 .popover(isPresented: $showDownloads, arrowEdge: .bottom) { DownloadsPopover(model: downloads) }
             }
             if #available(macOS 15.4, *) {
-                ExtensionsBar(refreshKey: (t?.url.hashValue ?? 0) ^ browser.tabs.count)
+                ExtensionsBar(browser: browser, refreshKey: (t?.url.hashValue ?? 0) ^ browser.tabs.count)
             }
             Button(action: toggleSplit) {
                 Image(systemName: "rectangle.split.2x1").font(.system(size: 13))

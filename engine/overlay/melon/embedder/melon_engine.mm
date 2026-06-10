@@ -2096,6 +2096,9 @@ struct MelonDevToolsHost {
   // "undock"} when the IN-DEVTOOLS dock/close controls are used. Installed by the Swift shell via
   // -setDevToolsDockObserver:; relayed from each front-end's MelonDevToolsDelegate.
   void (^_devToolsDockObserver)(NSString*);
+  // Extension action popup (one at a time): the WebContents hosting the current popup, retained so it
+  // outlives the shell's NSPopover. Replaced on each open; released by -dismissExtensionPopup.
+  std::unique_ptr<content::WebContents> _extPopupContents;
 }
 
 - (instancetype)init {
@@ -4036,6 +4039,77 @@ struct MelonDevToolsHost {
   int tab_id = extensions::ExtensionTabUtil::GetTabId(wc);
   dispatcher->DispatchExtensionActionClicked(*action, wc, ext);
   NSLog(@"[MelonEngine] performExtensionAction %@: dispatched onClicked (tabId=%d)", extId, tab_id);
+}
+
+// Click an extension's toolbar action and, if it has a popup, return an NSView the shell hosts in an
+// NSPopover (so the popup does NOT hijack the active tab — the bug in performExtensionAction). If the
+// action has no popup, this dispatches chrome.action.onClicked against the REAL active tab and returns
+// nil. `activeView` is the active tab's content view (used to resolve the current tab_id so per-tab
+// setPopup/onClicked carry the right tab).
+- (NSView*)makeExtensionPopupViewForId:(NSString*)extId inActiveView:(NSView*)activeView {
+  Profile* profile = [self extensionProfile];
+  extensions::ExtensionRegistry* registry = [self extensionRegistry];
+  if (!profile || !registry) {
+    return nil;
+  }
+  const extensions::Extension* ext = registry->enabled_extensions().GetByID(ToStd(extId));
+  if (!ext) {
+    NSLog(@"[MelonEngine] EXT_POPUP %@: not enabled/installed", extId);
+    return nil;
+  }
+  extensions::ExtensionActionManager* action_manager =
+      extensions::ExtensionActionManager::Get(profile);
+  extensions::ExtensionAction* action =
+      action_manager ? action_manager->GetExtensionAction(*ext) : nullptr;
+  content::WebContents* active = [self contentsForView:activeView];
+  int tab_id = active ? extensions::ExtensionTabUtil::GetTabId(active)
+                      : extensions::ExtensionAction::kDefaultTabId;
+
+  // Resolve the popup URL honoring per-tab chrome.action.setPopup, falling back to the manifest.
+  GURL popup_url;
+  if (action) {
+    popup_url = action->GetPopupUrl(tab_id);
+  }
+  if (popup_url.is_empty()) {
+    const extensions::ActionInfo* ai = extensions::ActionInfo::GetExtensionActionInfo(ext);
+    if (ai) {
+      popup_url = ai->default_popup_url;
+    }
+  }
+
+  if (popup_url.is_empty()) {
+    // No popup → dispatch onClicked against the REAL active tab; nothing to host.
+    extensions::ExtensionActionDispatcher* dispatcher =
+        extensions::ExtensionActionDispatcher::Get(profile);
+    if (action && dispatcher && active) {
+      dispatcher->DispatchExtensionActionClicked(*action, active, ext);
+      NSLog(@"[MelonEngine] EXT_POPUP %@: no popup; dispatched onClicked (tabId=%d)", extId, tab_id);
+    } else {
+      NSLog(@"[MelonEngine] EXT_POPUP %@: no popup and onClicked unavailable", extId);
+    }
+    return nil;
+  }
+
+  // Has a popup: host it in its OWN WebContents (a chrome-extension:// page is fully navigable) and
+  // hand the NSView to the shell for an NSPopover. Retain it so it outlives the popover.
+  std::unique_ptr<content::WebContents> popup =
+      content::WebContents::Create(content::WebContents::CreateParams(profile));
+  content::WebContents* raw = popup.get();
+  raw->GetController().LoadURL(popup_url, content::Referrer(),
+                              ui::PAGE_TRANSITION_AUTO_TOPLEVEL, std::string());
+  NSView* v = raw->GetNativeView().GetNativeNSView();
+  _extPopupContents = std::move(popup);   // single popup at a time; replaces/destroys the previous
+  NSLog(@"[MelonEngine] EXT_POPUP %@: hosting popup %s (tabId=%d)", extId,
+        popup_url.spec().c_str(), tab_id);
+  return v;
+}
+
+// Release the retained popup WebContents (the shell calls this when its NSPopover closes).
+- (void)dismissExtensionPopup {
+  if (_extPopupContents) {
+    _extPopupContents.reset();
+    NSLog(@"[MelonEngine] EXT_POPUP: dismissed");
+  }
 }
 
 @end

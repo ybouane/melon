@@ -174,7 +174,13 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
     }
 
     func openOptions(_ item: ExtItem) {
-        if onEngine { EngineBridge.shared.engine?.openExtensionOptions(item.id); return }
+        if onEngine {
+            // The engine's openExtensionOptions only logs; open the options page (from listExtensions'
+            // optionsURL) as a normal Melon tab — that's exactly how chrome surfaces an options page.
+            if let s = item.optionsURL, let u = URL(string: s) { browser?.newTab(url: u) }
+            else { EngineBridge.shared.engine?.openExtensionOptions(item.id) }
+            return
+        }
         guard let ctx = contexts[item.id], let url = ctx.webExtension.hasOptionsPage ? ctx.optionsPageURL : nil else { return }
         browser?.newTab(url: url)
     }
@@ -189,11 +195,13 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
                 guard let id = d["id"] as? String, let name = d["name"] as? String else { return nil }
                 var icon: NSImage? = nil
                 if let data = engine.extensionActionIconPNG?(id, size: 32) ?? nil { icon = NSImage(data: data) }
+                let opts = d["optionsURL"] as? String
                 return ExtItem(id: id, name: name,
                                version: d["version"] as? String ?? "",
                                enabled: d["enabled"] as? Bool ?? true,
                                icon: icon,
-                               hasOptions: (d["optionsURL"] as? String)?.isEmpty == false)
+                               hasOptions: opts?.isEmpty == false,
+                               optionsURL: opts)
             }.sorted { $0.name < $1.name }
             return
         }
@@ -267,6 +275,7 @@ struct ExtItem: Identifiable, Equatable {
     var enabled: Bool
     var icon: NSImage?
     var hasOptions: Bool = false
+    var optionsURL: String?
     static func == (l: ExtItem, r: ExtItem) -> Bool { l.id == r.id && l.enabled == r.enabled }
 }
 

@@ -3,19 +3,32 @@ import SwiftUI
 import WebKit
 
 /// The extensions area in the top bar (macOS 15.4+): per-extension action buttons (with popups)
-/// plus a puzzle "manage" button. Gated by availability; on older systems nothing shows.
+/// plus a puzzle "manage" button. On the Chromium engine the actions come from the engine's
+/// //extensions (clicking shows the real popup or dispatches onClicked); on the WKWebExtension
+/// fallback they come from WebKit.
 @available(macOS 15.4, *)
 struct ExtensionsBar: View {
     @ObservedObject var manager = WebExtensionsManager.shared
+    @ObservedObject var browser: BrowserModel
     @State private var showManage = false
     @State private var popupAction: WKWebExtension.Action?
     /// Bumped on tab/extension changes so action buttons re-query.
     var refreshKey: Int
 
+    private var onEngine: Bool { EngineBridge.shared.isAvailable }
+
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(Array(manager.actions().enumerated()), id: \.offset) { _, pair in
-                ActionButton(item: pair.0, action: pair.1)
+            if onEngine {
+                // Real Chromium extensions: one clickable icon each. The bar mirrors the engine's
+                // installed set (manager.items); clicking drives the engine action (popup/onClicked).
+                ForEach(manager.items.filter { $0.enabled }) { item in
+                    EngineActionButton(item: item, browser: browser)
+                }
+            } else {
+                ForEach(Array(manager.actions().enumerated()), id: \.offset) { _, pair in
+                    ActionButton(item: pair.0, action: pair.1)
+                }
             }
             Button { showManage.toggle() } label: {
                 Image(systemName: "puzzlepiece.extension")
@@ -33,7 +46,7 @@ struct ExtensionsBar: View {
             popupAction = note.object as? WKWebExtension.Action
         }
         .background(
-            // Anchor for an extension-requested popup (browserAction.openPopup()).
+            // Anchor for a WK extension-requested popup (browserAction.openPopup()).
             Group {
                 if let a = popupAction {
                     Color.clear.popover(isPresented: .constant(true), arrowEdge: .bottom) {
@@ -43,6 +56,64 @@ struct ExtensionsBar: View {
             }
         )
     }
+}
+
+/// A clickable engine-extension toolbar icon. Clicking asks the engine for the action's popup view
+/// (hosted in an NSPopover, no tab hijack); if the action has no popup, the engine dispatches
+/// chrome.action.onClicked and we show nothing. Right-click → Options / Remove.
+@available(macOS 15.4, *)
+private struct EngineActionButton: View {
+    let item: ExtItem
+    @ObservedObject var browser: BrowserModel
+    @State private var popupView: NSView?
+    @State private var showPopup = false
+
+    var body: some View {
+        Button {
+            guard let activeView = browser.activeTabId.flatMap({ browser.host(for: $0)?.view }) else { return }
+            if let v = EngineBridge.shared.engine?.makeExtensionPopupView?(forId: item.id, inActiveView: activeView) ?? nil {
+                popupView = v; showPopup = true
+            }
+            // else: onClicked was dispatched engine-side; nothing to present.
+        } label: {
+            icon.frame(width: 30, height: 30).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(item.name)
+        .popover(isPresented: $showPopup, arrowEdge: .bottom) {
+            if let v = popupView { EnginePopupHost(view: v) }
+        }
+        .onChange(of: showPopup) { _, shown in
+            if !shown { EngineBridge.shared.engine?.dismissExtensionPopup?(); popupView = nil }
+        }
+        .contextMenu {
+            if item.hasOptions { Button("Options") { WebExtensionsManager.shared.openOptions(item) } }
+            Button("Remove", role: .destructive) { WebExtensionsManager.shared.remove(item) }
+        }
+    }
+
+    private var icon: some View {
+        Group {
+            if let img = item.icon {
+                Image(nsImage: img).resizable().scaledToFit().frame(width: 17, height: 17)
+            } else {
+                Image(systemName: "puzzlepiece.extension").font(.system(size: 13)).foregroundStyle(Theme.textMuted)
+            }
+        }
+    }
+}
+
+/// Hosts an engine extension popup's WebContents NSView in a popover.
+@available(macOS 15.4, *)
+private struct EnginePopupHost: NSViewRepresentable {
+    let view: NSView
+    func makeNSView(context: Context) -> NSView {
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 380, height: 480))
+        view.frame = container.bounds; view.autoresizingMask = [.width, .height]
+        container.addSubview(view)
+        return container
+    }
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
 @available(macOS 15.4, *)

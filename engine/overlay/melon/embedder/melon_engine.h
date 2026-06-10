@@ -226,6 +226,18 @@ NS_ASSUME_NONNULL_BEGIN
 // dispatches the chrome.action.onClicked event to the extension. No chrome Browser required.
 - (void)performExtensionAction:(NSString*)extId inView:(NSView*)view;
 
+// Click an extension's toolbar action. If it has a popup, returns an NSView (the popup's own
+// WebContents) for the shell to host in an NSPopover — it does NOT navigate the active tab. If there
+// is no popup, dispatches chrome.action.onClicked against `activeView`'s tab and returns nil.
+// `activeView` is the active tab's content view (resolves the current tab id). Selector
+// makeExtensionPopupViewForId:inActiveView:.
+- (nullable NSView*)makeExtensionPopupViewForId:(NSString*)extId
+                                   inActiveView:(NSView*)activeView
+    NS_SWIFT_NAME(makeExtensionPopupView(forId:inActiveView:));
+
+// Release the popup WebContents created above (call when the NSPopover closes).
+- (void)dismissExtensionPopup;
+
 @end
 
 NS_ASSUME_NONNULL_END

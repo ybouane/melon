@@ -127,4 +127,10 @@ final class EngineBridge {
     @objc optional func extensionActionIconPNG(_ id: String, size: Double) -> Data?
     /// Trigger an extension's toolbar action/popup (selector performExtensionAction:inView:).
     @objc optional func performExtensionAction(_ id: String, in view: NSView)
+    /// Click an extension action: returns the popup's NSView to host in an NSPopover (no tab hijack),
+    /// or nil after dispatching chrome.action.onClicked against `activeView`'s tab. `activeView` is the
+    /// active tab's content view. Selector makeExtensionPopupViewForId:inActiveView:.
+    @objc optional func makeExtensionPopupView(forId id: String, inActiveView activeView: NSView) -> NSView?
+    /// Release the popup WebContents created by makeExtensionPopupView (call on popover close).
+    @objc optional func dismissExtensionPopup()
 }
