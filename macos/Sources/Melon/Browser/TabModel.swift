@@ -31,6 +31,17 @@ struct TabInfo: Identifiable, Equatable {
     var folderId: UUID?
 }
 
+/// The axis a split view is divided along (PLAN.md §11): side-by-side columns or stacked rows.
+enum SplitAxis { case horizontal, vertical }
+
+/// One entry in a tab's back/forward session history (PLAN.md §6) — drives the long-press history menu.
+/// `offset` is relative to the current entry: negative = back, 0 = current, positive = forward.
+struct HistoryNavEntry: Equatable {
+    let title: String
+    let url: String
+    let offset: Int
+}
+
 /// An Arc-style sidebar folder: a named, collapsible group of tabs within a Space.
 struct TabFolder: Identifiable, Equatable {
     let id: UUID
@@ -64,6 +75,10 @@ protocol WebTabHosting: AnyObject {
     func goForward()
     func reload()
     func stop()
+    /// The tab's back/forward session history (oldest→newest), for the long-press history menu.
+    func historyEntries() -> [HistoryNavEntry]
+    /// Navigate to a history entry `offset` steps from the current one (negative back / positive fwd).
+    func goToHistoryOffset(_ offset: Int)
 
     var zoom: Double { get }
     func setZoom(_ z: Double)
@@ -91,9 +106,21 @@ enum TabFactory {
 final class BrowserModel: ObservableObject {
     @Published private(set) var tabs: [TabInfo] = []
     @Published var activeTabId: UUID?
-    /// The tabs shown in the content area, left→right (1 or 2 — PLAN.md §11 split view). The
-    /// focused pane is `activeTabId` (always one of these). Each pane has its own toolbar.
+    /// The tabs shown in the content area, in pane order (1…N — PLAN.md §11 split view). The focused
+    /// pane is `activeTabId` (always one of these). Each pane has its OWN integrated header/address bar.
     @Published var paneOrder: [UUID] = []
+    /// Which way the panes are split: horizontal = side-by-side columns, vertical = stacked rows (Arc
+    /// supports both, plus 3+ panes). Only meaningful when `paneOrder.count >= 2`.
+    @Published var splitAxis: SplitAxis = .horizontal
+    /// Relative pane sizes along the split axis (parallel to `paneOrder`, summing to 1). Empty = equal.
+    /// Updated live by dragging the dividers between panes (resizable splits, §11).
+    @Published var splitFractions: [CGFloat] = []
+    /// The active Space's accent hex (e.g. "#7AC74F"), pushed from the window controller. Drives the
+    /// per-pane header tint so the address bar reads as integrated chrome matching the space frame.
+    @Published var accentHex: String?
+
+    /// True when the content is split into 2+ panes.
+    var isSplit: Bool { paneOrder.count >= 2 }
 
     /// The Space whose tabs are currently shown. Changing it re-filters the visible tab list AND
     /// re-points the content to a tab in the new Space — the content must follow the sidebar, else
@@ -234,12 +261,15 @@ final class BrowserModel: ObservableObject {
         extActivated(id, prev)
     }
 
-    // Per-pane navigation (each pane's toolbar acts on its own tab).
+    // Per-pane navigation (each pane's header acts on its own tab).
     func back(_ id: UUID)    { hosts[id]?.goBack() }
     func forward(_ id: UUID) { hosts[id]?.goForward() }
     func reload(_ id: UUID)  { hosts[id]?.reload() }
     func stop(_ id: UUID)    { hosts[id]?.stop() }
     func load(_ id: UUID, _ url: URL) { if let h = hosts[id] { navigate(h, to: url) } }
+    /// A pane's back/forward history (for its header's long-press history menu).
+    func historyEntries(_ id: UUID) -> [HistoryNavEntry] { hosts[id]?.historyEntries() ?? [] }
+    func goToHistoryOffset(_ id: UUID, _ offset: Int) { hosts[id]?.goToHistoryOffset(offset) }
 
     func closeTab(_ id: UUID) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
@@ -354,34 +384,72 @@ final class BrowserModel: ObservableObject {
         guard let active = activeTabId else { return }
         if paneOrder.count >= 2 {
             paneOrder = [active]   // un-split → back to the focused pane only
+            splitFractions = []
         } else {
             // Split ALWAYS opens a fresh blank tab beside the active one (Arc) — it must NOT pull an
             // existing tab into the split. newTab inserts right after the active tab, so the new pane
             // is adjacent to it in the sidebar.
             let id = newTab(activate: false)
             paneOrder = [active, id]
+            splitFractions = []
             activeTabId = active
         }
         refreshContent()
     }
 
-    /// Split the content by dropping a sidebar tab onto the page (Arc): show the dragged tab beside the
-    /// current one. `onLeft` places the dropped tab in the left pane (drop landed on the left half).
-    func splitWithTab(_ id: UUID, onLeft: Bool) {
+    /// Add another pane to the current split (Arc 3+ panes): a fresh blank tab beside the others. If
+    /// not currently split, this just splits with a new blank tab (same as toggleSplit's split branch).
+    func addPane() {
+        guard let active = activeTabId else { return }
+        let id = newTab(activate: false)
+        if paneOrder.contains(active) { paneOrder.append(id) } else { paneOrder = [active, id] }
+        splitFractions = []   // re-equalize when the pane count changes
+        activeTabId = active
+        refreshContent()
+    }
+
+    /// Close one pane of a split (Arc: each pane has a close control). The pane's TAB stays open in the
+    /// sidebar — only the split slot is removed. Collapses back to a single pane when one is left.
+    func closePane(_ id: UUID) {
+        guard let i = paneOrder.firstIndex(of: id), paneOrder.count >= 2 else { return }
+        paneOrder.remove(at: i)
+        splitFractions = []
+        if activeTabId == id { activeTabId = paneOrder.first }
+        refreshContent()
+    }
+
+    /// Switch the split orientation (columns ⇄ rows) — Arc lets you flip a split between left/right and
+    /// top/bottom.
+    func setSplitAxis(_ axis: SplitAxis) {
+        guard splitAxis != axis else { return }
+        splitAxis = axis
+        refreshContent()
+    }
+
+    /// Live divider drag: set the relative pane sizes (parallel to paneOrder, summing to ~1).
+    func setSplitFractions(_ fracs: [CGFloat]) {
+        guard fracs.count == paneOrder.count else { return }
+        splitFractions = fracs
+        // No refreshContent(): the host view re-lays itself; we only persist the sizes for re-layout.
+    }
+
+    /// Split the content by dropping a sidebar tab onto the page (Arc): add the dragged tab as a NEW
+    /// pane. `at` is the insertion index among the existing panes (so you can drop left/right/between).
+    func splitWithTab(_ id: UUID, at index: Int? = nil) {
         guard hosts[id] != nil else { return }
-        let other = activeTabId ?? visibleTabs.first(where: { $0.id != id })?.id
-        guard let other, other != id else {
-            // Dropped the only/active tab onto itself → split with another visible tab if one exists.
-            if let partner = visibleTabs.first(where: { $0.id != id }) {
-                paneOrder = onLeft ? [id, partner.id] : [partner.id, id]
-                activeTabId = id; refreshContent()
-            }
-            return
-        }
-        paneOrder = onLeft ? [id, other] : [other, id]
+        // Start from the current panes (or the active tab if not yet split), excluding the dragged tab.
+        var panes = (paneOrder.isEmpty ? [activeTabId].compactMap { $0 } : paneOrder).filter { $0 != id }
+        if panes.isEmpty, let other = visibleTabs.first(where: { $0.id != id })?.id { panes = [other] }
+        let at = max(0, min(index ?? panes.count, panes.count))
+        panes.insert(id, at: at)
+        paneOrder = panes
+        splitFractions = []
         activeTabId = id
         refreshContent()
     }
+
+    /// Back-compat shim for the older two-pane drop API (left/right half).
+    func splitWithTab(_ id: UUID, onLeft: Bool) { splitWithTab(id, at: onLeft ? 0 : nil) }
 
     // MARK: - Navigation (acts on the active tab)
 
@@ -541,7 +609,7 @@ final class BrowserModel: ObservableObject {
     private func refreshContent() {
         if paneOrder.isEmpty, let a = activeTabId { paneOrder = [a] }
         let panes: [(UUID, NSView)] = paneOrder.compactMap { id in hosts[id].map { (id, $0.view) } }
-        hostView?.show(panes: panes, focused: activeTabId)
+        hostView?.show(panes: panes, focused: activeTabId, axis: splitAxis, fractions: splitFractions)
     }
 
     /// Turn an omnibar string into a URL: explicit scheme → as-is; looks like a host → https://;

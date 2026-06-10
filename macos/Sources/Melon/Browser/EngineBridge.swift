@@ -81,6 +81,13 @@ final class EngineBridge {
     func loadHTML(_ html: String, baseURL: URL?, in view: NSView)
     func goBack(in view: NSView)
     func goForward(in view: NSView)
+    /// The session history for `view`, oldest→newest. Each entry: @{ "title", "url", "offset" } where
+    /// offset is relative to the current entry (negative = back, 0 = current, positive = forward).
+    /// Drives the back/forward long-press history menu. ObjC selector `historyEntriesIn:`.
+    @objc optional func historyEntries(in view: NSView) -> [[String: Any]]
+    /// Navigate `view` to a history entry `offset` steps from the current one (selector
+    /// `goToHistoryOffset:in:`).
+    @objc optional func goToHistoryOffset(_ offset: Int, in view: NSView)
     func reload(in view: NSView)
     func stop(in view: NSView)
     func setZoom(_ z: Double, in view: NSView)

@@ -40,6 +40,16 @@ final class EngineWebTab: NSObject, WebTabHosting {
     func reload()           { engine.reload(in: contentsView) }
     func stop()             { engine.stop(in: contentsView) }
 
+    func historyEntries() -> [HistoryNavEntry] {
+        guard let raw = engine.historyEntries?(in: contentsView) else { return [] }
+        return raw.compactMap { d in
+            guard let title = d["title"] as? String, let url = d["url"] as? String,
+                  let offset = d["offset"] as? Int else { return nil }
+            return HistoryNavEntry(title: title, url: url, offset: offset)
+        }
+    }
+    func goToHistoryOffset(_ offset: Int) { engine.goToHistoryOffset?(offset, in: contentsView) }
+
     private(set) var zoom: Double = 1.0
     func setZoom(_ z: Double) { zoom = z; engine.setZoom(z, in: contentsView) }
     func find(_ text: String, forward: Bool) { engine.find(text, forward: forward, in: contentsView) }

@@ -94,6 +94,27 @@ final class WKWebTab: NSObject, WebTabHosting, WKNavigationDelegate, WKUIDelegat
     func reload()    { webView.reload() }
     func stop()      { webView.stopLoading() }
 
+    func historyEntries() -> [HistoryNavEntry] {
+        let list = webView.backForwardList
+        var out: [HistoryNavEntry] = []
+        for (i, item) in list.backList.enumerated() {
+            out.append(HistoryNavEntry(title: item.title ?? item.url.absoluteString,
+                                       url: item.url.absoluteString, offset: i - list.backList.count))
+        }
+        if let cur = list.currentItem {
+            out.append(HistoryNavEntry(title: cur.title ?? cur.url.absoluteString, url: cur.url.absoluteString, offset: 0))
+        }
+        for (i, item) in list.forwardList.enumerated() {
+            out.append(HistoryNavEntry(title: item.title ?? item.url.absoluteString,
+                                       url: item.url.absoluteString, offset: i + 1))
+        }
+        return out
+    }
+    func goToHistoryOffset(_ offset: Int) {
+        let list = webView.backForwardList
+        if let item = list.item(at: offset) { webView.go(to: item) }
+    }
+
     var zoom: Double { Double(webView.pageZoom) }
     func setZoom(_ z: Double) { webView.pageZoom = CGFloat(z) }
 
