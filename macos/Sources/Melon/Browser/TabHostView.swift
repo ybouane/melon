@@ -59,6 +59,34 @@ final class TabHostView: NSView {
         pv.setDevTools(dt)
     }
 
+    /// The pane currently showing docked DevTools (if any).
+    var paneWithDevTools: PaneView? { panes.values.first { $0.hasDevTools } }
+
+    /// React to a dock action the user invoked from WITHIN the DevTools front-end (its ⋮ "Dock side"
+    /// menu / close button), relayed by the engine's `setDevToolsDockObserver`. This is what makes
+    /// the in-DevTools dock controls feel native: close removes the split; dock-side relayouts the
+    /// existing front-end (no reload); undock detaches it into its own window.
+    func applyDevToolsDockAction(_ action: String) {
+        guard let pv = paneWithDevTools else { return }
+        switch action {
+        case "close":
+            pv.setDevTools(nil)
+        case "dock-bottom": pv.setDevToolsDockSide("bottom")
+        case "dock-right":  pv.setDevToolsDockSide("right")
+        case "dock-left":   pv.setDevToolsDockSide("left")
+        case "undock":
+            guard let engine = EngineBridge.shared.engine, let inspected = pv.inspectedContentView else {
+                pv.setDevTools(nil); return
+            }
+            pv.setDevTools(nil)
+            if let win = engine.makeDevToolsView?(forInspectedView: inspected, dockSide: "undocked") ?? nil {
+                DevToolsWindowHost.show(win)
+            }
+        default:
+            NSLog("[Melon] applyDevToolsDockAction: unknown action '\(action)'")
+        }
+    }
+
     private func layoutPanes() {
         let w = bounds.width, h = bounds.height
         if order.count == 2, let a = panes[order[0]], let b = panes[order[1]] {
@@ -140,13 +168,23 @@ final class PaneView: NSView {
         needsLayout = true
     }
 
-    // Docked DevTools: the page renders on top, DevTools fills the bottom of the card.
+    // Docked DevTools: the page renders on one edge, DevTools fills the opposite split of the card.
     var hasDevTools: Bool { devToolsView != nil }
     var inspectedContentView: NSView? { content }
-    func setDevTools(_ v: NSView?) {
+    /// Where the DevTools split sits inside the card: "bottom" (default), "right", or "left".
+    private(set) var devToolsDockSide = "bottom"
+    func setDevTools(_ v: NSView?, side: String = "bottom") {
         if let old = devToolsView, old !== v { old.removeFromSuperview() }
         devToolsView = v
+        devToolsDockSide = side
         if let v { v.autoresizingMask = []; card.addSubview(v) }
+        needsLayout = true
+    }
+    /// Move the SAME docked front-end to a different edge (the user picked it from DevTools' ⋮ menu);
+    /// no recreate, so inspector state is preserved — we just relayout the existing view.
+    func setDevToolsDockSide(_ side: String) {
+        guard devToolsView != nil, devToolsDockSide != side else { return }
+        devToolsDockSide = side
         needsLayout = true
     }
 
@@ -175,11 +213,23 @@ final class PaneView: NSView {
                                 height: max(0, h - topSafeArea - inset))
         }
         if let dt = devToolsView {
-            // Docked DevTools: page on top, DevTools the bottom ~40% of the card (with a divider).
+            // Docked DevTools: the front-end takes ~40% of the card on the chosen edge, the page the
+            // rest, with a 1px divider. AppKit's origin is bottom-left, so "bottom" dock = low y.
             let cb = card.bounds, div: CGFloat = 1
-            let dtH = (cb.height * 0.40).rounded()
-            dt.frame = NSRect(x: 0, y: 0, width: cb.width, height: dtH)
-            content?.frame = NSRect(x: 0, y: dtH + div, width: cb.width, height: cb.height - dtH - div)
+            switch devToolsDockSide {
+            case "right":
+                let dtW = (cb.width * 0.40).rounded()
+                content?.frame = NSRect(x: 0, y: 0, width: cb.width - dtW - div, height: cb.height)
+                dt.frame = NSRect(x: cb.width - dtW, y: 0, width: dtW, height: cb.height)
+            case "left":
+                let dtW = (cb.width * 0.40).rounded()
+                dt.frame = NSRect(x: 0, y: 0, width: dtW, height: cb.height)
+                content?.frame = NSRect(x: dtW + div, y: 0, width: cb.width - dtW - div, height: cb.height)
+            default: // bottom
+                let dtH = (cb.height * 0.40).rounded()
+                dt.frame = NSRect(x: 0, y: 0, width: cb.width, height: dtH)
+                content?.frame = NSRect(x: 0, y: dtH + div, width: cb.width, height: cb.height - dtH - div)
+            }
         } else {
             content?.frame = card.bounds
         }
@@ -200,5 +250,35 @@ final class PaneView: NSView {
               let data = engine.snapshotPNG?(for: content) ?? nil,
               let img = NSImage(data: data) else { return nil }
         return (img, card.convert(card.bounds, to: coord))
+    }
+}
+
+/// Hosts an UNDOCKED DevTools front-end in its own standard window (Develop ▸ Detach). Holds a strong
+/// reference to its windows so they aren't released while open; an NSWindowDelegate drops them on close.
+@MainActor
+final class DevToolsWindowHost: NSObject, NSWindowDelegate {
+    static let shared = DevToolsWindowHost()
+    private var windows: [NSWindow] = []
+
+    static func show(_ view: NSView) { shared.present(view) }
+
+    private func present(_ view: NSView) {
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 620),
+                           styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                           backing: .buffered, defer: false)
+        win.title = "Developer Tools"
+        win.isReleasedWhenClosed = false
+        win.delegate = self
+        view.frame = win.contentView?.bounds ?? view.frame
+        view.autoresizingMask = [.width, .height]
+        win.contentView?.addSubview(view)
+        win.center()
+        win.makeKeyAndOrderFront(nil)
+        windows.append(win)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let win = notification.object as? NSWindow else { return }
+        windows.removeAll { $0 === win }
     }
 }

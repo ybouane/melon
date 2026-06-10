@@ -102,6 +102,11 @@ final class EngineBridge {
     /// places it in a split beside/below the page). `dockSide` ∈ {bottom,right,left,undocked}.
     /// ObjC selector `makeDevToolsViewForInspectedView:dockSide:`.
     @objc optional func makeDevToolsView(forInspectedView view: NSView, dockSide: String) -> NSView?
+    /// Register a callback fired when the user changes the dock state from WITHIN the DevTools
+    /// front-end (its ⋮ "Dock side" menu / close button). `action` ∈ {dock-bottom, dock-right,
+    /// dock-left, undock, close}; the shell re-lays the DevTools view (or closes it) accordingly.
+    /// ObjC selector `setDevToolsDockObserver:`.
+    @objc optional func setDevToolsDockObserver(_ handler: @escaping (String) -> Void)
 
     // MARK: - Web Store extensions (full MV3, §10, §15)
     /// Installed extensions as dicts: id, name, version, iconURL, enabled, optionsURL.

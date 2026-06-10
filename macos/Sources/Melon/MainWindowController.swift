@@ -197,6 +197,12 @@ final class MainWindowController: NSWindowController {
         splitVC.splitView.setPosition(240, ofDividerAt: 0)   // Arc's default sidebar width
         // Connect the Web Extension controller to this window's tabs (announces existing tabs).
         if #available(macOS 15.4, *) { WebExtensionsManager.shared.attach(browser: browser) }
+        // The DevTools front-end's own ⋮ "Dock side" menu + close button: when the user picks one
+        // from inside DevTools, the engine relays the action so we can re-lay (or close) the split —
+        // this is what makes docked DevTools feel native (close/dock-right/etc. all work from within).
+        EngineBridge.shared.engine?.setDevToolsDockObserver? { [weak self] action in
+            DispatchQueue.main.async { self?.browser.hostView?.applyDevToolsDockAction(action) }
+        }
     }
 
     @objc func toggleSidebarCommand(_ sender: Any?) { toggleSidebarHidden() }
