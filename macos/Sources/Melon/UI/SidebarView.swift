@@ -42,12 +42,12 @@ struct SidebarView: View {
                 .buttonStyle(.plain).help("Hide Sidebar")
             }
             .frame(height: 38).padding(.horizontal, 8)
+            spaceHeader            // Space name/icon first (Arc), then the pinned items, then the line.
             pinnedTiles
-            spaceHeader
-            // Solid separator: everything above the line is pinned/favorites; the open tabs sit below
-            // it (Arc's "tabs above the solid line separator").
+            // Solid separator: the Space header + pinned/favorites sit above the line; the open tabs
+            // sit below it (Arc's "tabs above the solid line separator").
             Rectangle().fill(Color.white.opacity(0.10)).frame(height: 1)
-                .padding(.horizontal, 12).padding(.bottom, 4)
+                .padding(.horizontal, 12).padding(.top, 2).padding(.bottom, 4)
             tabList
             Spacer(minLength: 0)
             spaceBar
