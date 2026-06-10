@@ -79,14 +79,15 @@ struct SidebarView: View {
 
     @ViewBuilder private var pinnedTiles: some View {
         if !pinned.isEmpty {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 5), spacing: 7) {
+            VStack(spacing: 2) {
                 ForEach(pinned) { tab in
-                    PinnedTile(tab: tab, active: tab.id == browser.activeTabId, accent: accent) {
-                        browser.select(tab.id)
-                    }
+                    PinnedRow(tab: tab, active: tab.id == browser.activeTabId,
+                              select: { browser.select(tab.id) },
+                              unpin: { browser.togglePin(tab.id) },
+                              close: { browser.closeTab(tab.id) })
                 }
             }
-            .padding(.horizontal, 12).padding(.bottom, 6)
+            .padding(.horizontal, 8).padding(.bottom, 4)
         }
     }
 
@@ -425,20 +426,53 @@ private struct FolderRow: View {
     }
 }
 
-private struct PinnedTile: View {
+/// A pinned-tab row (Arc's "pinned items" list above the separator): favicon + title, a subtle pin
+/// glyph, and an unpin/close affordance on hover. Drag to reorder; drop a tab here to keep it pinned.
+private struct PinnedRow: View {
     let tab: TabInfo
     let active: Bool
-    let accent: Color
     var select: () -> Void
+    var unpin: () -> Void
+    var close: () -> Void
+    @State private var hover = false
 
     var body: some View {
-        Button(action: select) {
-            Favicon(tab: tab, size: 18)
-                .frame(maxWidth: .infinity).frame(height: 42)
-                .background(active ? Theme.activePill : Theme.elevated, in: RoundedRectangle(cornerRadius: 9))
+        HStack(spacing: 9) {
+            Favicon(tab: tab, size: 16)
+            Text(tab.title.isEmpty ? "Pinned" : tab.title)
+                .font(.system(size: 13)).foregroundStyle(active ? Theme.text : Theme.textMuted)
+                .lineLimit(1).truncationMode(.tail)
+            Spacer(minLength: 0)
+            Image(systemName: "pin.fill").font(.system(size: 9))
+                .foregroundStyle(Theme.textFaint).opacity(hover ? 0 : 0.6)
+                .frame(width: hover ? 0 : 14)
+            if hover {
+                Button(action: close) {
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Theme.textMuted).frame(width: 18, height: 18)
+                        .background(Theme.elevatedHover, in: RoundedRectangle(cornerRadius: 5))
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
         }
-        .buttonStyle(.plain)
-        .help(tab.title)
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 8)
+            .fill(active ? Theme.activePill : (hover ? Theme.elevatedHover : .clear)))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: select)
+        .onHover { hover = $0 }
+        .onDrag {
+            let p = NSItemProvider()
+            let id = tab.id.uuidString
+            p.registerDataRepresentation(forTypeIdentifier: UTType.melonTab.identifier, visibility: .all) { done in
+                done(Data(id.utf8), nil); return nil
+            }
+            return p
+        }
+        .contextMenu {
+            Button("Unpin", action: unpin)
+            Button("Close Tab", action: close)
+        }
     }
 }
 

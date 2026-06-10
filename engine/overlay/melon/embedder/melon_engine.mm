@@ -1907,6 +1907,30 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
     return source;
   }
 
+  // target=_blank links and window.open create a NEW browsing context — they arrive here, NOT via
+  // OpenURLFromTab. Melon owns the tab strip in Swift and builds its own WebContents per tab, so we do
+  // NOT adopt `new_contents` (it is discarded when this unique_ptr drops); instead we ask the shell to
+  // open a fresh Melon tab at the target URL. Without this, every target=_blank / window.open silently
+  // does nothing in the embed.
+  content::WebContents* AddNewContents(
+      content::WebContents* source,
+      std::unique_ptr<content::WebContents> new_contents,
+      const GURL& target_url,
+      WindowOpenDisposition disposition,
+      const blink::mojom::WindowFeatures& window_features,
+      bool user_gesture,
+      bool* was_blocked) override {
+    GURL url = target_url;
+    if ((url.is_empty() || !url.is_valid()) && new_contents) {
+      url = new_contents->GetVisibleURL();
+    }
+    if (g_contextMenuObserver && url.is_valid() && !url.is_empty()) {
+      BOOL bg = (disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB);
+      MelonFireContextAction(bg ? @"open-bg-tab" : @"open-tab", base::SysUTF8ToNSString(url.spec()));
+    }
+    return nullptr;  // new_contents discarded; the shell opens its own tab
+  }
+
  private:
   MelonContextMenuController* __strong controller_;
 };
