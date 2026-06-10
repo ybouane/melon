@@ -17,8 +17,11 @@ final class MelonClient: NSObject {
     /// Called with (eventName, payloadData) for Core→view events.
     var onEvent: ((String, Data) -> Void)?
 
-    init(port: Int = 8787) {
-        self.url = URL(string: "ws://127.0.0.1:\(port)")!
+    init(port: Int? = nil) {
+        // Match the Core's port (CoreProcess passes MELON_PORT, default 8787) so the client and server
+        // always agree — overriding MELON_PORT (e.g. for an isolated dev instance) moves both.
+        let resolved = port ?? Int(ProcessInfo.processInfo.environment["MELON_PORT"] ?? "") ?? 8787
+        self.url = URL(string: "ws://127.0.0.1:\(resolved)")!
         super.init()
         self.session = URLSession(configuration: .default)
     }
