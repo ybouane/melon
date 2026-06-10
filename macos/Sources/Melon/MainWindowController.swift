@@ -169,6 +169,8 @@ final class MainWindowController: NSWindowController {
         let container = ContentContainerView(
             browser: browser,
             openCommandBar: { [weak self] mode, id in self?.showCommandBar(mode, target: id) },
+            openEditURL: { [weak self] in self?.showCommandBar(.editURL) },
+            toggleSidebar: { [weak self] in self?.toggleSidebarHidden() },
             toggleSplit: { [weak self] in self?.browser.toggleSplit() }
         )
         self.container = container

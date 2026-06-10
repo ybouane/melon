@@ -8,14 +8,17 @@ import SwiftUI
 final class ContentContainerView: NSView {
     let tabHost = TabHostView()
     private let hoverHost: NSView
-    /// Empty strip above the floating card — a guaranteed window-drag region (the window only drags
-    /// from the top now that isMovableByWindowBackground is off).
-    private let dragStrip = TopDragStrip()
+    /// Arc's top bar over the content: nav + centered URL + actions. Its empty gaps drag the window.
+    private let topBar: BrowserTopBarHost
 
     init(browser: BrowserModel,
          openCommandBar: @escaping (CommandBarMode, UUID) -> Void,
+         openEditURL: @escaping () -> Void,
+         toggleSidebar: @escaping () -> Void,
          toggleSplit: @escaping () -> Void) {
         self.hoverHost = NSHostingView(rootView: HoverLabel(browser: browser))
+        self.topBar = BrowserTopBarHost(browser: browser, openCommandBar: openEditURL,
+                                        toggleSidebar: toggleSidebar, toggleSplit: toggleSplit)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = Theme.nsCardBackground.cgColor
@@ -24,7 +27,7 @@ final class ContentContainerView: NSView {
         tabHost.openCommandBar = openCommandBar
         tabHost.toggleSplit = toggleSplit
         addSubview(tabHost)
-        addSubview(dragStrip)   // above tabHost; sits over the empty top gap, not the card
+        addSubview(topBar)      // above tabHost; over the empty top gap, not the card
         addSubview(hoverHost)
     }
 
@@ -41,14 +44,9 @@ final class ContentContainerView: NSView {
         tabHost.frame = bounds
         let inset = Theme.cardInset
         hoverHost.frame = NSRect(x: inset, y: inset, width: min(560, bounds.width - inset * 2), height: 26)
-        // Top ~56px strip (above the card, which starts ~72px down) is a window-drag handle.
-        dragStrip.frame = NSRect(x: 0, y: bounds.height - 56, width: bounds.width, height: 56)
+        // The top bar sits in the top strip above the card (the card starts ~topSafeArea down).
+        topBar.frame = NSRect(x: 0, y: bounds.height - 44, width: bounds.width, height: 44)
     }
-}
-
-/// An NSView whose area drags the window (the window is otherwise non-draggable from its body).
-final class TopDragStrip: NSView {
-    override var mouseDownCanMoveWindow: Bool { true }
 }
 
 extension Theme {

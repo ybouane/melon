@@ -23,8 +23,8 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            topNavRow                              // traffic-light row: nav arrows on the right (Arc)
-            addressBar                             // Arc: full-width URL bar at the top of the sidebar
+            Color.clear.frame(height: 38)          // room for the traffic lights (URL/nav live in the
+                                                   // content top bar now, Arc-style)
             pinnedTiles
             spaceHeader
             tabList
@@ -207,6 +207,7 @@ struct SidebarView: View {
                         TabRow.loadDraggedID(providers) { browser.setFolder($0, nil); browser.moveTab($0, before: nil) }
                     }
             }
+            .animation(.spring(response: 0.32, dampingFraction: 0.82), value: open.map(\.id))  // smooth reorder
             .padding(.horizontal, 8)
         }
     }
@@ -374,12 +375,19 @@ private struct TabRow: View {
         )
         .animation(.easeOut(duration: 0.18), value: active)   // Arc's smooth tab transitions
         .animation(.easeOut(duration: 0.12), value: hover)
-        // Insertion indicator at the top edge while a tab is dragged over this row.
+        // Refined insertion indicator: a leading dot + a soft-glowing rounded bar (Arc-like).
         .overlay(alignment: .top) {
             if dropTargeted {
-                Capsule().fill(Theme.accent(nil)).frame(height: 2).padding(.horizontal, 6).offset(y: -1)
+                HStack(spacing: 4) {
+                    Circle().fill(Theme.accent(nil)).frame(width: 6, height: 6)
+                    Capsule().fill(Theme.accent(nil)).frame(height: 2.5)
+                }
+                .padding(.horizontal, 6).offset(y: -2)
+                .shadow(color: Theme.accent(nil).opacity(0.55), radius: 3)
+                .transition(.opacity)
             }
         }
+        .animation(.easeOut(duration: 0.12), value: dropTargeted)
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
         .onHover { hover = $0 }

@@ -46,7 +46,9 @@ enum Theme {
                        blue: Double(v & 0xFF)/255, alpha: 1)
     }
     private static func accentHex(_ hex: String?) -> UInt32 {
-        guard let hex, let v = UInt32(hex.replacingOccurrences(of: "#", with: ""), radix: 16) else { return 0x7AC74F }
+        // Default to a NEUTRAL slate (not a saturated green) — Arc's default space reads near-neutral.
+        // Per-Space colors still override via the picker.
+        guard let hex, let v = UInt32(hex.replacingOccurrences(of: "#", with: ""), radix: 16) else { return 0x6B7280 }
         return v
     }
 

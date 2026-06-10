@@ -87,9 +87,9 @@ final class PaneView: NSView {
     /// per-pane toolbar when SPLIT (two panes can't share the sidebar's single address bar).
     private var showsToolbar = false
     private let toolbarHeight: CGFloat = 40
-    /// Top gap above the content card: clears the title-bar drag strip AND drops the card BELOW the
-    /// sidebar's address bar, so the address bar reads as "above the browser frame" (Arc).
-    private let topSafeArea: CGFloat = 72
+    /// Top gap above the content card: leaves room for the content top bar (nav + URL) so the card
+    /// sits below it (Arc).
+    private let topSafeArea: CGFloat = 50
 
     init(browser: BrowserModel, tabId: UUID, openCommandBar: @escaping () -> Void, toggleSplit: @escaping () -> Void) {
         self.tabId = tabId
