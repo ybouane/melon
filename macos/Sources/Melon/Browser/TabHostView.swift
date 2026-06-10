@@ -1,8 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// The content area (PLAN.md §11): shows one pane, or two side-by-side when split. Each pane is a
-/// `PaneView` with its OWN toolbar (address + nav) and a focus ring — click a pane to focus it.
+/// The content area (PLAN.md §11): shows 1…N panes along a horizontal (columns) or vertical (rows)
+/// axis, with draggable dividers (resizable splits). Each pane is a `PaneView` with its OWN integrated
+/// header/address bar bound to that pane's tab, plus a focus ring — click a pane to focus it. Dropping
+/// a sidebar tab onto the content adds it as a new pane (Arc drag-to-split).
 @MainActor
 final class TabHostView: NSView {
     weak var browser: BrowserModel?
@@ -11,49 +13,63 @@ final class TabHostView: NSView {
 
     private var panes: [UUID: PaneView] = [:]
     private var order: [UUID] = []
-    private let divider = NSView()
-    /// Translucent overlay highlighting the half a dragged tab will drop into (Arc drag-to-split).
+    private var axis: SplitAxis = .horizontal
+    /// Relative pane sizes along the axis (parallel to `order`, summing to 1). Equal when empty.
+    private var fractions: [CGFloat] = []
+    private var dividers: [DividerView] = []
+    /// Translucent overlay highlighting where a dragged tab will drop in (Arc drag-to-split).
     private let splitHint = NSView()
 
-    /// The pasteboard type a sidebar tab drag carries (matches `UTType.melonTab`); only Melon tab
-    /// drags reach this destination, so page text/file drops pass through to the web view untouched.
+    /// The pasteboard type a sidebar tab drag carries; only Melon tab drags reach this destination, so
+    /// page text/file drops pass through to the web view untouched.
     static let tabDragType = NSPasteboard.PasteboardType("com.melon.tab")
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         // Transparent: the space-color frame (from ContentContainerView) shows in the margin around the
-        // floating web card (Arc).
+        // floating web cards (Arc).
         layer?.backgroundColor = NSColor.clear.cgColor
-        divider.wantsLayer = true
-        divider.layer?.backgroundColor = NSColor(white: 1, alpha: 0.06).cgColor
         splitHint.wantsLayer = true
         splitHint.layer?.backgroundColor = Theme.nsAccent(nil).withAlphaComponent(0.22).cgColor
         splitHint.layer?.borderColor = Theme.nsAccent(nil).withAlphaComponent(0.8).cgColor
         splitHint.layer?.borderWidth = 2
         splitHint.layer?.cornerRadius = Theme.cardRadius
         splitHint.isHidden = true
-        // Receive sidebar-tab drags (only this custom type) so dropping a tab onto the page splits.
         registerForDraggedTypes([Self.tabDragType])
     }
     required init?(coder: NSCoder) { fatalError() }
 
     // MARK: - Drag-to-split (drop a sidebar tab onto the content)
 
-    private func dropIsLeft(_ sender: NSDraggingInfo) -> Bool {
-        convert(sender.draggingLocation, from: nil).x < bounds.midX
+    /// The pane-insertion index a drop at `sender`'s location maps to (along the split axis): 0 = before
+    /// the first pane, order.count = after the last.
+    private func dropIndex(_ sender: NSDraggingInfo) -> Int {
+        guard !order.isEmpty else { return 0 }
+        let p = convert(sender.draggingLocation, from: nil)
+        let pos = axis == .horizontal ? p.x : bounds.height - p.y   // top-down for vertical
+        let span = axis == .horizontal ? bounds.width : bounds.height
+        let step = span / CGFloat(order.count)
+        return max(0, min(order.count, Int((pos / step).rounded())))
     }
-    private func showSplitHint(left: Bool) {
-        if splitHint.superview == nil { addSubview(splitHint, positioned: .above, relativeTo: divider) }
-        let half = (bounds.width / 2).rounded()
-        splitHint.frame = NSRect(x: left ? 0 : bounds.width - half, y: 0, width: half, height: bounds.height)
+    private func showSplitHint(_ index: Int) {
+        if splitHint.superview == nil { addSubview(splitHint, positioned: .above, relativeTo: nil) }
+        // Highlight the half that the new pane will occupy (the slot at `index`).
+        let n = max(1, order.count)
+        if axis == .horizontal {
+            let w = bounds.width / CGFloat(n + 1)
+            splitHint.frame = NSRect(x: CGFloat(index) * w, y: 0, width: w, height: bounds.height)
+        } else {
+            let h = bounds.height / CGFloat(n + 1)
+            splitHint.frame = NSRect(x: 0, y: bounds.height - CGFloat(index + 1) * h, width: bounds.width, height: h)
+        }
         splitHint.isHidden = false
     }
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        showSplitHint(left: dropIsLeft(sender)); return .copy
+        showSplitHint(dropIndex(sender)); return .copy
     }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        showSplitHint(left: dropIsLeft(sender)); return .copy
+        showSplitHint(dropIndex(sender)); return .copy
     }
     override func draggingExited(_ sender: NSDraggingInfo?) { splitHint.isHidden = true }
     override func draggingEnded(_ sender: NSDraggingInfo) { splitHint.isHidden = true }
@@ -61,36 +77,63 @@ final class TabHostView: NSView {
         splitHint.isHidden = true
         guard let data = sender.draggingPasteboard.data(forType: Self.tabDragType),
               let s = String(data: data, encoding: .utf8), let id = UUID(uuidString: s) else { return false }
-        browser?.splitWithTab(id, onLeft: dropIsLeft(sender))
+        browser?.splitWithTab(id, at: dropIndex(sender))
         return true
     }
 
-    func show(panes newPanes: [(UUID, NSView)], focused: UUID?) {
+    func show(panes newPanes: [(UUID, NSView)], focused: UUID?, axis: SplitAxis, fractions: [CGFloat]) {
         guard let browser else { return }
         let ids = newPanes.map { $0.0 }
         for (id, pv) in panes where !ids.contains(id) { pv.removeFromSuperview(); panes[id] = nil }
         for (id, content) in newPanes {
             let pv = panes[id] ?? {
                 let p = PaneView(browser: browser, tabId: id,
-                                 openCommandBar: { [weak self] in self?.openCommandBar?(.editURL, id) },
-                                 toggleSplit: { [weak self] in self?.toggleSplit?() })
-                panes[id] = p; addSubview(p, positioned: .below, relativeTo: divider); return p
+                                 openCommandBar: { [weak self] in self?.openCommandBar?(.editURL, id) })
+                panes[id] = p; addSubview(p); return p
             }()
             pv.setContent(content)
-            pv.setFocused(id == focused, split: ids.count == 2)
-            // Arc keeps ALL panes chrome-free (even in split) — the sidebar address bar drives the
-            // focused pane; click a pane to focus it (accent ring shows which). No per-pane toolbars.
-            pv.setChrome(false)
+            pv.setFocused(id == focused, split: ids.count >= 2)
         }
         order = ids
-        if ids.count == 2 { if divider.superview == nil { addSubview(divider) } }
-        else { divider.removeFromSuperview() }
+        self.axis = axis
+        // Adopt the model's fractions if they match the pane count, else equal split.
+        self.fractions = (fractions.count == ids.count && !fractions.isEmpty)
+            ? fractions : Array(repeating: 1.0 / CGFloat(max(1, ids.count)), count: ids.count)
+        rebuildDividers()
+        layoutPanes()
+    }
+
+    private func rebuildDividers() {
+        dividers.forEach { $0.removeFromSuperview() }
+        dividers = []
+        guard order.count >= 2 else { return }
+        for i in 0..<(order.count - 1) {
+            let d = DividerView()
+            d.axis = axis
+            d.onDrag = { [weak self] delta in self?.resizeDivider(at: i, by: delta) }
+            addSubview(d, positioned: .above, relativeTo: nil)
+            dividers.append(d)
+        }
+    }
+
+    /// Drag divider `i` (between pane i and i+1) by `delta` points along the axis: shift size between
+    /// the two adjacent panes, clamped so neither collapses below a minimum.
+    private func resizeDivider(at i: Int, by delta: CGFloat) {
+        guard i + 1 < fractions.count else { return }
+        let span = axis == .horizontal ? bounds.width : bounds.height
+        guard span > 0 else { return }
+        let df = delta / span
+        let minF: CGFloat = 80 / span    // ~80pt minimum pane size
+        let a = fractions[i] + df, b = fractions[i + 1] - df
+        guard a >= minF, b >= minF else { return }
+        fractions[i] = a; fractions[i + 1] = b
+        browser?.setSplitFractions(fractions)
         layoutPanes()
     }
 
     override func layout() { super.layout(); layoutPanes() }
 
-    /// Dock/undock DevTools (bottom split) for a tab's pane — Develop ▸ Toggle Developer Tools (⌥⌘I).
+    /// Dock/undock DevTools (split inside the card) for a tab's pane — Develop ▸ Toggle Developer Tools.
     func toggleDevTools(for id: UUID) {
         guard let pv = panes[id] else { return }
         if pv.hasDevTools { pv.setDevTools(nil); return }
@@ -102,18 +145,13 @@ final class TabHostView: NSView {
         pv.setDevTools(dt)
     }
 
-    /// The pane currently showing docked DevTools (if any).
     var paneWithDevTools: PaneView? { panes.values.first { $0.hasDevTools } }
 
-    /// React to a dock action the user invoked from WITHIN the DevTools front-end (its ⋮ "Dock side"
-    /// menu / close button), relayed by the engine's `setDevToolsDockObserver`. This is what makes
-    /// the in-DevTools dock controls feel native: close removes the split; dock-side relayouts the
-    /// existing front-end (no reload); undock detaches it into its own window.
+    /// React to a dock action invoked from WITHIN the DevTools front-end (its ⋮ menu / close button).
     func applyDevToolsDockAction(_ action: String) {
         guard let pv = paneWithDevTools else { return }
         switch action {
-        case "close":
-            pv.setDevTools(nil)
+        case "close":       pv.setDevTools(nil)
         case "dock-bottom": pv.setDevToolsDockSide("bottom")
         case "dock-right":  pv.setDevToolsDockSide("right")
         case "dock-left":   pv.setDevToolsDockSide("left")
@@ -132,45 +170,78 @@ final class TabHostView: NSView {
 
     private func layoutPanes() {
         let w = bounds.width, h = bounds.height
-        if order.count == 2, let a = panes[order[0]], let b = panes[order[1]] {
-            let dw: CGFloat = 1
-            let half = ((w - dw) / 2).rounded()
-            a.frame = NSRect(x: 0, y: 0, width: half, height: h)
-            divider.frame = NSRect(x: half, y: 0, width: dw, height: h)
-            b.frame = NSRect(x: half + dw, y: 0, width: w - half - dw, height: h)
-        } else if let only = order.first, let p = panes[only] {
+        guard !order.isEmpty else { return }
+        if order.count == 1, let p = panes[order[0]] {
             p.frame = bounds
+            return
+        }
+        let dw: CGFloat = 8   // divider gutter (the space-color frame shows through, Arc)
+        let n = order.count
+        let totalDiv = dw * CGFloat(n - 1)
+        let fr = (fractions.count == n) ? fractions : Array(repeating: 1.0 / CGFloat(n), count: n)
+        let sum = max(0.0001, fr.reduce(0, +))
+        if axis == .horizontal {
+            let avail = w - totalDiv
+            var x: CGFloat = 0
+            for (i, id) in order.enumerated() {
+                let pw = (avail * fr[i] / sum).rounded()
+                panes[id]?.frame = NSRect(x: x, y: 0, width: pw, height: h)
+                x += pw
+                if i < n - 1 { dividers[i].frame = NSRect(x: x, y: 0, width: dw, height: h); x += dw }
+            }
+        } else {
+            let avail = h - totalDiv
+            var yTop: CGFloat = h   // lay out top→bottom (AppKit y is bottom-up)
+            for (i, id) in order.enumerated() {
+                let ph = (avail * fr[i] / sum).rounded()
+                panes[id]?.frame = NSRect(x: 0, y: yTop - ph, width: w, height: ph)
+                yTop -= ph
+                if i < n - 1 { dividers[i].frame = NSRect(x: 0, y: yTop - dw, width: w, height: dw); yTop -= dw }
+            }
         }
     }
 }
 
-/// One content pane: its own toolbar on top, a rounded web card below, and a focus ring.
+/// A draggable split divider — the cursor shows the resize affordance and drags resize the adjacent
+/// panes. The gutter itself is transparent so the space-color frame shows between the cards (Arc).
+@MainActor
+final class DividerView: NSView {
+    var axis: SplitAxis = .horizontal
+    var onDrag: ((CGFloat) -> Void)?
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: axis == .horizontal ? .resizeLeftRight : .resizeUpDown)
+    }
+    override func mouseDragged(with event: NSEvent) {
+        // For vertical splits AppKit's +deltaY is upward but our rows grow downward, so invert.
+        onDrag?(axis == .horizontal ? event.deltaX : -event.deltaY)
+    }
+}
+
+/// One content pane: an integrated header (address bar) bound to THIS pane's tab on top, a rounded web
+/// card below, and a focus ring when split. The header tint matches the space frame so it reads as
+/// chrome, not a separate widget (PLAN.md §4 / §11).
 @MainActor
 final class PaneView: NSView {
     let tabId: UUID
     private weak var browser: BrowserModel?
-    private let toolbarHost: NSView
+    private let headerHost: DragHostingView<PaneHeader>
     private let card = NSView()
     private var content: NSView?
     private var devToolsView: NSView?
     private var ringShown = false
-    /// Arc shows the URL/nav in the sidebar and keeps the content card chrome-free; we only draw a
-    /// per-pane toolbar when SPLIT (two panes can't share the sidebar's single address bar).
-    private var showsToolbar = false
-    private let toolbarHeight: CGFloat = 40
-    /// Top gap above the content card: leaves room for the content top bar (nav + URL) so the card
-    /// sits below it (Arc).
-    private let topSafeArea: CGFloat = 50
+    private var split = false
+    private let headerHeight: CGFloat = 44
 
-    init(browser: BrowserModel, tabId: UUID, openCommandBar: @escaping () -> Void, toggleSplit: @escaping () -> Void) {
+    init(browser: BrowserModel, tabId: UUID, openCommandBar: @escaping () -> Void) {
         self.tabId = tabId
         self.browser = browser
-        self.toolbarHost = NSHostingView(rootView: PaneToolbar(
-            browser: browser, tabId: tabId, openCommandBar: openCommandBar, toggleSplit: toggleSplit))
+        self.headerHost = DragHostingView(rootView: PaneHeader(
+            browser: browser, tabId: tabId, openCommandBar: openCommandBar))
         super.init(frame: .zero)
         wantsLayer = true
-        // Soft drop shadow so the card floats (Arc). The shadow lives on the pane layer (not the
-        // masked card) and its path is set in layout(); the rounded card sits on top.
+        // Soft drop shadow so the card floats (Arc). The shadow lives on the pane layer; the rounded
+        // card sits on top. Its path is set in layout().
         layer?.shadowColor = NSColor.black.cgColor
         layer?.shadowOpacity = 0.30
         layer?.shadowRadius = 14
@@ -178,11 +249,8 @@ final class PaneView: NSView {
         card.wantsLayer = true
         card.layer?.cornerRadius = Theme.cardRadius
         card.layer?.masksToBounds = true
-        card.layer?.borderWidth = 1
-        addSubview(toolbarHost)
-        toolbarHost.isHidden = true   // panes are chrome-free (Arc); the per-pane toolbar is unused —
-                                      // hide it so it never renders stuck at the bottom of the frame.
         addSubview(card)
+        addSubview(headerHost)
         updateBorder()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -199,22 +267,16 @@ final class PaneView: NSView {
     // Show the accent focus ring only when split (with one pane there's nothing to disambiguate).
     func setFocused(_ f: Bool, split: Bool) {
         let ring = f && split
-        guard ringShown != ring else { return }
-        ringShown = ring; updateBorder()
-    }
-
-    /// Per-pane toolbar is shown only when split; single-pane content is chrome-free (Arc).
-    func setChrome(_ on: Bool) {
-        guard showsToolbar != on else { return }
-        showsToolbar = on
-        toolbarHost.isHidden = !on
-        needsLayout = true
+        let changed = (ringShown != ring) || (self.split != split)
+        self.split = split
+        headerHost.rootView.split = split          // header shows the close-pane control only when split
+        guard changed else { return }
+        ringShown = ring; updateBorder(); needsLayout = true
     }
 
     // Docked DevTools: the page renders on one edge, DevTools fills the opposite split of the card.
     var hasDevTools: Bool { devToolsView != nil }
     var inspectedContentView: NSView? { content }
-    /// Where the DevTools split sits inside the card: "bottom" (default), "right", or "left".
     private(set) var devToolsDockSide = "bottom"
     func setDevTools(_ v: NSView?, side: String = "bottom") {
         if let old = devToolsView, old !== v { old.removeFromSuperview() }
@@ -223,8 +285,6 @@ final class PaneView: NSView {
         if let v { v.autoresizingMask = []; card.addSubview(v) }
         needsLayout = true
     }
-    /// Move the SAME docked front-end to a different edge (the user picked it from DevTools' ⋮ menu);
-    /// no recreate, so inspector state is preserved — we just relayout the existing view.
     func setDevToolsDockSide(_ side: String) {
         guard devToolsView != nil, devToolsDockSide != side else { return }
         devToolsDockSide = side
@@ -233,8 +293,8 @@ final class PaneView: NSView {
 
     private func updateBorder() {
         // Arc's content card is borderless — it floats on a soft drop shadow alone. Only the split
-        // focus ring draws a (accent) border, to disambiguate which pane is active.
-        let accent = Theme.nsAccent(nil)
+        // focus ring draws an accent border, to disambiguate which pane is active.
+        let accent = Theme.nsAccent(browser?.accentHex)
         card.layer?.borderColor = (ringShown ? accent.withAlphaComponent(0.7) : NSColor.clear).cgColor
         card.layer?.borderWidth = ringShown ? 2 : 0
     }
@@ -243,21 +303,12 @@ final class PaneView: NSView {
         super.layout()
         let w = bounds.width, h = bounds.height
         let inset = Theme.cardInset
-        if showsToolbar {
-            // Split view: per-pane toolbar below the title-bar safe area, card floating beneath it.
-            let tbY = h - topSafeArea - toolbarHeight
-            toolbarHost.frame = NSRect(x: inset, y: tbY, width: max(0, w - inset * 2), height: toolbarHeight)
-            let cardTop = tbY - inset
-            card.frame = NSRect(x: inset, y: inset, width: max(0, w - inset * 2), height: max(0, cardTop - inset))
-        } else {
-            // Arc single-pane: chrome-free card filling the pane (URL/nav are in the sidebar). The top
-            // inset clears the transparent title bar; sides/bottom use the standard card inset.
-            card.frame = NSRect(x: inset, y: inset, width: max(0, w - inset * 2),
-                                height: max(0, h - topSafeArea - inset))
-        }
+        // Header spans the pane top (in the title-bar strip for the top row); the card floats beneath it.
+        headerHost.frame = NSRect(x: inset, y: h - headerHeight, width: max(0, w - inset * 2), height: headerHeight)
+        let cardTop = h - headerHeight
+        card.frame = NSRect(x: inset, y: inset, width: max(0, w - inset * 2), height: max(0, cardTop - inset))
+        updateBorder()
         if let dt = devToolsView {
-            // Docked DevTools: the front-end takes ~40% of the card on the chosen edge, the page the
-            // rest, with a 1px divider. AppKit's origin is bottom-left, so "bottom" dock = low y.
             let cb = card.bounds, div: CGFloat = 1
             switch devToolsDockSide {
             case "right":
@@ -285,8 +336,7 @@ final class PaneView: NSView {
         super.mouseDown(with: event)
     }
 
-    /// Dev capture: the Chromium-rendered PNG of this pane's content (via the engine's compositor
-    /// read-back) + the card's frame in `coord`. nil for WKWebView panes (handled separately).
+    /// Dev capture: the Chromium-rendered PNG of this pane's content + the card's frame in `coord`.
     func engineSnapshot(in coord: NSView) -> (NSImage, NSRect)? {
         guard let content = card.subviews.first,
               let engine = EngineBridge.shared.engine,
@@ -296,8 +346,13 @@ final class PaneView: NSView {
     }
 }
 
-/// Hosts an UNDOCKED DevTools front-end in its own standard window (Develop ▸ Detach). Holds a strong
-/// reference to its windows so they aren't released while open; an NSWindowDelegate drops them on close.
+/// An NSHostingView whose empty (non-control) areas drag the window — so the integrated pane header
+/// doubles as the window's title-bar drag strip (the window is otherwise non-draggable).
+final class DragHostingView<V: View>: NSHostingView<V> {
+    override var mouseDownCanMoveWindow: Bool { true }
+}
+
+/// Hosts an UNDOCKED DevTools front-end in its own standard window (Develop ▸ Detach).
 @MainActor
 final class DevToolsWindowHost: NSObject, NSWindowDelegate {
     static let shared = DevToolsWindowHost()

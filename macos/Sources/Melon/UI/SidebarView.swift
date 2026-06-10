@@ -110,6 +110,7 @@ struct SidebarView: View {
         GeometryReader { geo in
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
+                    splitGroup     // when split, a grouped row showing the panes (§7)
                     newTabButton
                     // Folders (Arc-style groups) first, each collapsible with its tabs nested.
                     ForEach(browser.visibleFolders) { folder in
@@ -146,6 +147,37 @@ struct SidebarView: View {
                 .animation(.spring(response: 0.32, dampingFraction: 0.82), value: open.map(\.id))  // smooth reorder
                 .padding(.horizontal, 8)
             }
+        }
+    }
+
+    /// When the content is split, show the panes as a grouped block at the top of the tab list (Arc
+    /// surfaces splits in the sidebar, §7). Each row focuses its pane; the ✕ removes just that pane.
+    @ViewBuilder private var splitGroup: some View {
+        if browser.isSplit {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 6) {
+                    Image(systemName: browser.splitAxis == .vertical ? "rectangle.split.1x2" : "rectangle.split.2x1")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text("Split View").font(.system(size: 11, weight: .semibold))
+                    Spacer()
+                    Button { browser.toggleSplit() } label: {
+                        Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).frame(width: 16, height: 16)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain).help("Close Split")
+                }
+                .foregroundStyle(Theme.frameTextMuted(activeSpace?.accent))
+                .padding(.horizontal, 8).padding(.top, 5).padding(.bottom, 1)
+                ForEach(browser.paneOrder, id: \.self) { pid in
+                    if let t = browser.info(pid) {
+                        SplitPaneRow(tab: t, active: pid == browser.activeTabId,
+                                     focus: { browser.focusPane(pid) },
+                                     closePane: { browser.closePane(pid) })
+                    }
+                }
+            }
+            .padding(.bottom, 5)
+            .background(RoundedRectangle(cornerRadius: 9).fill(Theme.framePill(activeSpace?.accent, active: false)))
+            .padding(.bottom, 4)
         }
     }
 
@@ -337,7 +369,7 @@ private struct TabRow: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
         .onHover { hover = $0 }
-        .onDrag { NSItemProvider(object: tab.id.uuidString as NSString) }
+        .onDrag { Self.dragProvider(for: tab.id) }
         .onDrop(of: [.text], isTargeted: $dropTargeted) { providers in
             Self.loadDraggedID(providers, move)
         }
@@ -363,6 +395,21 @@ private struct TabRow: View {
             Button("Close Tab", action: close)
             Button("Close Other Tabs", action: closeOthers)
         }
+    }
+
+    /// The drag payload for a sidebar tab. Carries TWO representations so a single drag works for both
+    /// destinations: plain text (SwiftUI sidebar reorder reads it via `.onDrop(of: [.text])`) AND the
+    /// `com.melon.tab` type that `TabHostView` registers for drag-to-split (a web-view text drag lacks
+    /// it, so page drops still pass through). Registering both is what fixes "drag reorders OR splits".
+    static func dragProvider(for id: UUID) -> NSItemProvider {
+        let s = id.uuidString
+        let p = NSItemProvider()
+        p.registerObject(s as NSString, visibility: .all)                 // public text → reorder
+        p.registerDataRepresentation(forTypeIdentifier: TabHostView.tabDragType.rawValue,
+                                     visibility: .all) { completion in
+            completion(Data(s.utf8), nil); return nil
+        }
+        return p
     }
 
     /// Pull the dragged tab's UUID out of the drop providers and hand it to `apply` on the main
@@ -454,11 +501,49 @@ private struct PinnedRow: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
         .onHover { hover = $0 }
-        .onDrag { NSItemProvider(object: tab.id.uuidString as NSString) }
+        .onDrag { TabRow.dragProvider(for: tab.id) }
         .contextMenu {
             Button("Unpin", action: unpin)
             Button("Close Tab", action: close)
         }
+    }
+}
+
+/// One pane inside the sidebar's "Split View" group (§7): favicon + title, focuses the pane on tap,
+/// and a ✕ that removes just this pane from the split (the tab stays open below).
+private struct SplitPaneRow: View {
+    let tab: TabInfo
+    let active: Bool
+    var focus: () -> Void
+    var closePane: () -> Void
+    @State private var hover = false
+    @Environment(\.spaceAccentHex) private var accentHex
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: active ? "circle.fill" : "circle")
+                .font(.system(size: 6)).foregroundStyle(Theme.frameTextFaint(accentHex)).frame(width: 8)
+            Favicon(tab: tab, size: 14)
+            Text(tab.title.isEmpty ? "New Tab" : tab.title)
+                .font(.system(size: 12))
+                .foregroundStyle(active ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex))
+                .lineLimit(1).truncationMode(.tail)
+            Spacer(minLength: 0)
+            if hover {
+                Button(action: closePane) {
+                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: 16, height: 16)
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).help("Remove from split")
+            }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 7)
+            .fill(active ? Theme.framePill(accentHex, active: true) : .clear))
+        .padding(.horizontal, 5)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: focus)
+        .onHover { hover = $0 }
     }
 }
 

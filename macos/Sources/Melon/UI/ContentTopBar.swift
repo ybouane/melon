@@ -1,44 +1,51 @@
 import SwiftUI
 
-/// A single pane's toolbar (Arc split-view: every pane has its own address bar). Nav + a centered
-/// URL capsule bound to THIS pane's tab; the focused pane also shows the downloads/extensions/split
-/// cluster. Interacting with a pane focuses it.
-struct PaneToolbar: View {
+/// A single pane's INTEGRATED header (PLAN.md §4, §8, §11): nav cluster + an address pill bound to THIS
+/// pane's tab, tinted with the active Space's frame color so it reads as window chrome (not a separate
+/// floating widget). Every pane has its own — so a 2-pane split shows two address bars. The focused
+/// pane also shows the action cluster (CWS add / downloads / extensions / split menu); a split pane also
+/// shows a close-pane control. Back/forward expose the full session history on right-click (§5).
+struct PaneHeader: View {
     @ObservedObject var browser: BrowserModel
     @ObservedObject var downloads = DownloadsManager.shared
     let tabId: UUID
     var openCommandBar: () -> Void
-    var toggleSplit: () -> Void
+    /// Set by the hosting PaneView: true when this pane is one of 2+ in a split (shows the close-pane
+    /// control + keeps the focus affordance meaningful).
+    var split = false
 
     @State private var showDownloads = false
+    @State private var installedId: String?
 
     private var info: TabInfo? { browser.info(tabId) }
     private var focused: Bool { browser.activeTabId == tabId }
+    private var accent: String? { browser.accentHex }
 
     var body: some View {
-        ZStack {
-            HStack(spacing: 2) {
-                navButton("chevron.backward", info?.canGoBack ?? false) { browser.focusPane(tabId); browser.back(tabId) }
-                navButton("chevron.forward", info?.canGoForward ?? false) { browser.focusPane(tabId); browser.forward(tabId) }
-                navButton(reloadIcon, info != nil) {
-                    browser.focusPane(tabId)
-                    if info?.isLoading == true { browser.stop(tabId) } else { browser.reload(tabId) }
-                }
-                Spacer()
-                if focused {
-                    downloadsButton
-                    if #available(macOS 15.4, *) { ExtensionsBar(browser: browser, refreshKey: extKey) }
-                    navButton("rectangle.split.2x1", info != nil, action: toggleSplit)
-                }
+        HStack(spacing: 1) {
+            backForward(forward: false)
+            backForward(forward: true)
+            navButton(reloadIcon, info != nil) {
+                browser.focusPane(tabId)
+                if info?.isLoading == true { browser.stop(tabId) } else { browser.reload(tabId) }
             }
-            capsule.frame(maxWidth: 460)
+            capsule
+            if focused {
+                if let extId = webStoreExtId { addToMelonButton(extId) }
+                downloadsButton
+                if #available(macOS 15.4, *) { ExtensionsBar(browser: browser, refreshKey: extKey) }
+                splitMenu
+            }
+            if split { navButton("xmark", true) { browser.closePane(tabId) } }
         }
         .padding(.horizontal, 8)
-        .frame(height: 42)
+        .frame(maxWidth: .infinity)
+        .frame(height: 44)
         .overlay(alignment: .bottom) {
             if let t = info, t.isLoading, t.progress > 0.01, t.progress < 1 {
                 GeometryReader { g in
-                    Rectangle().fill(Theme.accent(nil)).frame(width: g.size.width * CGFloat(t.progress), height: 2)
+                    Rectangle().fill(Theme.accent(accent))
+                        .frame(width: g.size.width * CGFloat(t.progress), height: 2)
                 }.frame(height: 2)
             }
         }
@@ -47,20 +54,53 @@ struct PaneToolbar: View {
     private var reloadIcon: String { info?.isLoading == true ? "xmark" : "arrow.clockwise" }
     private var extKey: Int { (info?.url.hashValue ?? 0) ^ browser.tabs.count }
 
+    // MARK: - Back / forward with a session-history menu (right-click) — §5
+
+    @ViewBuilder private func backForward(forward: Bool) -> some View {
+        let enabled = forward ? (info?.canGoForward ?? false) : (info?.canGoBack ?? false)
+        navButton(forward ? "chevron.forward" : "chevron.backward", enabled) {
+            browser.focusPane(tabId)
+            forward ? browser.forward(tabId) : browser.back(tabId)
+        }
+        .contextMenu { historyMenu(forward: forward) }
+    }
+
+    @ViewBuilder private func historyMenu(forward: Bool) -> some View {
+        // Entries on the chosen side of the current page, nearest first.
+        let entries = browser.historyEntries(tabId)
+            .filter { forward ? $0.offset > 0 : $0.offset < 0 }
+            .sorted { abs($0.offset) < abs($1.offset) }
+        if entries.isEmpty {
+            Text(forward ? "No forward history" : "No back history")
+        } else {
+            ForEach(entries, id: \.offset) { e in
+                Button {
+                    browser.focusPane(tabId)
+                    browser.goToHistoryOffset(tabId, e.offset)
+                } label: {
+                    Text(e.title.isEmpty ? e.url : e.title)
+                }
+            }
+        }
+    }
+
+    // MARK: - Address pill
+
     private var capsule: some View {
         Button { browser.focusPane(tabId); openCommandBar() } label: {
             HStack(spacing: 7) {
                 Image(systemName: secure ? "lock.fill" : "magnifyingglass")
-                    .font(.system(size: 10)).foregroundStyle(Theme.textMuted)
+                    .font(.system(size: 10)).foregroundStyle(Theme.frameTextMuted(accent))
                 Text(addressText)
                     .font(.system(size: 13))
-                    .foregroundStyle(hasURL ? Theme.text : Theme.textFaint)
+                    .foregroundStyle(hasURL ? Theme.frameText(accent) : Theme.frameTextFaint(accent))
                     .lineLimit(1).truncationMode(.middle)
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(Theme.capsule, in: Capsule())
-            .overlay(Capsule().stroke(Theme.separator, lineWidth: 1))
+            .background(Theme.framePill(accent, active: focused), in: Capsule())
+            .overlay(Capsule().stroke(Theme.framePill(accent, active: false), lineWidth: 1))
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -69,7 +109,25 @@ struct PaneToolbar: View {
     private var secure: Bool { info?.url.hasPrefix("https://") ?? false }
     private var addressText: String {
         guard let raw = info?.url, !raw.isEmpty else { return "Search or enter address" }
+        if raw.hasPrefix("melon://") { return raw }
         return URL(string: raw)?.host ?? raw
+    }
+
+    // MARK: - Action cluster (focused pane)
+
+    @ViewBuilder private func addToMelonButton(_ extId: String) -> some View {
+        let done = installedId == extId
+        Button { install(extId) } label: {
+            HStack(spacing: 4) {
+                Image(systemName: done ? "checkmark" : "plus").font(.system(size: 10, weight: .bold))
+                Text(done ? "Added" : "Add to Melon").font(.system(size: 11, weight: .semibold))
+            }
+            .padding(.horizontal, 9).padding(.vertical, 5)
+            .foregroundStyle(done ? Theme.running : .white)
+            .background(done ? Theme.running.opacity(0.18) : Theme.accent(accent).opacity(0.95), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain).help(done ? "Added to Melon" : "Add this extension to Melon")
     }
 
     @ViewBuilder private var downloadsButton: some View {
@@ -77,19 +135,61 @@ struct PaneToolbar: View {
             Button { showDownloads.toggle() } label: {
                 Image(systemName: downloads.hasActive ? "arrow.down.circle.fill" : "arrow.down.circle")
                     .font(.system(size: 13, weight: .medium)).frame(width: 30, height: 30)
-                    .foregroundStyle(downloads.hasActive ? Theme.text : Theme.textMuted).contentShape(Rectangle())
+                    .foregroundStyle(downloads.hasActive ? Theme.frameText(accent) : Theme.frameTextMuted(accent))
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .popover(isPresented: $showDownloads, arrowEdge: .bottom) { DownloadsPopover(model: downloads) }
         }
     }
 
+    private var splitMenu: some View {
+        Menu {
+            Button("Split Right / Add Pane") { browser.addPane() }
+            Divider()
+            Button { browser.setSplitAxis(.horizontal) } label: {
+                Label("Side by Side", systemImage: browser.splitAxis == .horizontal ? "checkmark" : "rectangle.split.2x1")
+            }.disabled(!browser.isSplit)
+            Button { browser.setSplitAxis(.vertical) } label: {
+                Label("Stacked (Top / Bottom)", systemImage: browser.splitAxis == .vertical ? "checkmark" : "rectangle.split.1x2")
+            }.disabled(!browser.isSplit)
+            Divider()
+            Button(browser.isSplit ? "Close Split" : "New Split View") { browser.toggleSplit() }
+        } label: {
+            Image(systemName: "rectangle.split.2x1").font(.system(size: 13))
+                .frame(width: 30, height: 30).foregroundStyle(Theme.frameText(accent).opacity(0.8))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden)
+        .frame(width: 30)
+        .help("Split View")
+    }
+
+    /// The 32-char [a-p] extension id if this pane's tab is a Chrome Web Store detail page, else nil.
+    private var webStoreExtId: String? {
+        guard let url = info?.url, url.contains("chromewebstore.google.com") else { return nil }
+        for part in url.split(whereSeparator: { "/?#&".contains($0) }) {
+            let s = String(part)
+            if s.count == 32 && s.allSatisfy({ ("a"..."p").contains($0) }) { return s }
+        }
+        return nil
+    }
+
+    private func install(_ id: String) {
+        if #available(macOS 15.4, *) {
+            WebExtensionsManager.shared.installFromWebStore(id)
+        } else {
+            EngineBridge.shared.engine?.installExtension(fromWebStoreId: id)
+        }
+        installedId = id
+    }
+
     private func navButton(_ icon: String, _ enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: 13, weight: .medium))
                 .frame(width: 30, height: 30)
-                .foregroundStyle(enabled ? Theme.text.opacity(0.78) : Theme.textFaint.opacity(0.4))
+                .foregroundStyle(enabled ? Theme.frameText(accent).opacity(0.82) : Theme.frameTextFaint(accent))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(!enabled)

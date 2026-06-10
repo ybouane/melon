@@ -1,15 +1,14 @@
 import AppKit
 import SwiftUI
 
-/// The center region: a dark backing canvas holding the `TabHostView` (which renders one or two
-/// panes, each with its own toolbar) plus the hovered-link preview pill. `BrowserModel.hostView`
-/// points at the embedded `TabHostView`.
+/// The center region: a dark backing canvas holding the `TabHostView` (which renders 1…N panes, each
+/// with its OWN integrated header/address bar) plus the hovered-link preview pill. `BrowserModel.hostView`
+/// points at the embedded `TabHostView`. The address bar is no longer a separate top component — it's
+/// the per-pane header inside each pane (PLAN.md §4/§8), so in a split each pane shows its own.
 @MainActor
 final class ContentContainerView: NSView {
     let tabHost = TabHostView()
     private let hoverHost: NSView
-    /// Arc's top bar over the content: nav + centered URL + actions. Its empty gaps drag the window.
-    private let topBar: BrowserTopBarHost
 
     init(browser: BrowserModel,
          openCommandBar: @escaping (CommandBarMode, UUID) -> Void,
@@ -17,11 +16,9 @@ final class ContentContainerView: NSView {
          toggleSidebar: @escaping () -> Void,
          toggleSplit: @escaping () -> Void) {
         self.hoverHost = NSHostingView(rootView: HoverLabel(browser: browser))
-        self.topBar = BrowserTopBarHost(browser: browser, openCommandBar: openEditURL,
-                                        toggleSidebar: toggleSidebar, toggleSplit: toggleSplit)
         super.init(frame: .zero)
         wantsLayer = true
-        // The margin around the web card is the SAME space-color frame as the sidebar (Arc) — the page
+        // The margin around the web cards is the SAME space-color frame as the sidebar (Arc) — the page
         // reads as a card floating in the space's color. Updated per active Space via setAccent.
         layer?.backgroundColor = Theme.nsFrame(nil).cgColor
 
@@ -29,7 +26,6 @@ final class ContentContainerView: NSView {
         tabHost.openCommandBar = openCommandBar
         tabHost.toggleSplit = toggleSplit
         addSubview(tabHost)
-        addSubview(topBar)      // above tabHost; over the empty top gap, not the card
         addSubview(hoverHost)
     }
 
@@ -45,8 +41,6 @@ final class ContentContainerView: NSView {
         tabHost.frame = bounds
         let inset = Theme.cardInset
         hoverHost.frame = NSRect(x: inset, y: inset, width: min(560, bounds.width - inset * 2), height: 26)
-        // The top bar sits in the top strip above the card (the card starts ~topSafeArea down).
-        topBar.frame = NSRect(x: 0, y: bounds.height - 44, width: bounds.width, height: 44)
     }
 }
 

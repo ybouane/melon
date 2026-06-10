@@ -66,7 +66,8 @@ final class MainWindowController: NSWindowController {
         // --melon-eval-out (default /tmp/melon-eval.txt) — lets the agent drive/test pages.
         if let js = Self.argValue("--melon-eval") {
             let out = Self.argValue("--melon-eval-out") ?? "/tmp/melon-eval.txt"
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5.5) { [weak self] in
+            let delay = Self.argValue("--melon-eval-delay").flatMap { Double($0) } ?? 5.5
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 self?.browser.evalActive(js) { result in
                     try? (result ?? "<nil>").write(toFile: out, atomically: true, encoding: .utf8)
                     NSLog("[Melon] eval → \(out): \(result ?? "nil")")
@@ -124,11 +125,17 @@ final class MainWindowController: NSWindowController {
                 if let u = URL(string: peek) { self?.openLittleArc(u) }
             }
         }
-        // Dev: --melon-split opens a second tab and splits, to screenshot split view.
+        // Dev: --melon-split opens a second tab and splits, to screenshot split view. An optional shape
+        // arg drives the flexible layouts (§9): "3" = three panes, "v" = stacked (top/bottom), "3v" =
+        // three stacked. Lets the agent screenshot per-pane headers, N-pane + axis, and the sidebar group.
         if CommandLine.arguments.contains("--melon-split") {
+            let shape = (Self.argValue("--melon-split") ?? "").lowercased()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-                self?.browser.newTab(url: URL(string: "https://example.com"))
-                self?.browser.toggleSplit()
+                guard let self else { return }
+                self.browser.newTab(url: URL(string: "https://example.com"))
+                self.browser.toggleSplit()
+                if shape.contains("3") { self.browser.addPane() }   // a third pane (blank)
+                if shape.contains("v") { self.browser.setSplitAxis(.vertical) }
             }
         }
         // Dev: --melon-selftest exercises the LOGIC behind the gesture-driven features (drag-to-split,
@@ -368,6 +375,7 @@ final class MainWindowController: NSWindowController {
                 guard let self else { return }
                 self.browser.currentSpaceId = id
                 let space = self.model.spaces.first { $0.id == id }
+                self.browser.accentHex = space?.accent   // per-pane header tint follows the space
                 self.container.setAccent(Theme.nsAccent(space?.accent))
             }
             .store(in: &cancellables)
