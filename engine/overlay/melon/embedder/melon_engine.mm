@@ -49,6 +49,7 @@
 #include "base/no_destructor.h"
 #include "base/process/memory.h"
 #include "base/run_loop.h"
+#include "base/version_info/version_info.h"  // version_info::GetVersionNumber() for the CRX prodversion
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/strings/utf_string_conversions.h"
@@ -3822,16 +3823,17 @@ struct MelonDevToolsHost {
     return;
   }
 
-  // Build the Google CRX download URL. This is the same endpoint chrome's WebstoreInstaller uses;
-  // the Melon webstore patches (patches/melon/*) re-enable the download path. We request a redirect
-  // to the actual signed .crx for `id`. prodversion is pinned per the task (120.0.6099.0) so the
-  // endpoint serves a crx3 the CrxInstaller can verify; acceptformat advertises crx3.
-  // Format: .../crx?response=redirect&prodversion=120.0.6099.0&acceptformat=crx2,crx3&x=id%3D<ID>%26uc
-  std::string x = "id=" + id + "&uc";
+  // Build the Google CRX download URL — the same on-demand request chrome's WebstoreInstaller makes.
+  // CRITICAL: prodversion must be the REAL current Chromium version. The update server returns
+  // HTTP 204 (empty body) for a stale prodversion (e.g. 120.x), which downloads a 0-byte file and
+  // fails the install with CRX_HEADER_INVALID. We send version_info::GetVersionNumber() (the pinned
+  // tree's actual version) and the installsource=ondemand marker chrome uses for explicit installs.
+  // Format: .../crx?response=redirect&prodversion=<REAL>&acceptformat=crx2,crx3&x=id%3D<ID>%26installsource%3Dondemand%26uc
+  std::string x = "id=" + id + "&installsource=ondemand&uc";
   std::string url =
-      "https://clients2.google.com/service/update2/crx?response=redirect"
-      "&prodversion=120.0.6099.0&acceptformat=crx2,crx3&x=" +
-      base::EscapeQueryParamValue(x, true);
+      "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=" +
+      std::string(version_info::GetVersionNumber()) +
+      "&acceptformat=crx2,crx3&x=" + base::EscapeQueryParamValue(x, true);
   NSLog(@"[MelonEngine] installExtensionFromWebStoreId %@: downloading CRX from %s", extId,
         url.c_str());
 
