@@ -54,6 +54,21 @@ enum Theme {
     }
     static func nsFrame(_ hex: String?) -> NSColor { nsFrame(nsAccent(hex)) }
     static func frame(_ hex: String?) -> Color { Color(nsColor: nsFrame(hex)) }
+
+    /// True when the space's frame tone is light enough that text/icons on it should be DARK (auto
+    /// contrast — feature §11). Uses sRGB relative luminance of the frame color.
+    static func frameIsLight(_ hex: String?) -> Bool {
+        let c = nsFrame(hex).usingColorSpace(.sRGB) ?? .black
+        return (0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent) > 0.6
+    }
+    /// Foreground colors that auto-adapt to the space color (dark on light frames, light on dark).
+    static func frameText(_ hex: String?) -> Color { frameIsLight(hex) ? Color(hex: 0x16161A) : text }
+    static func frameTextMuted(_ hex: String?) -> Color { frameIsLight(hex) ? Color.black.opacity(0.58) : textMuted }
+    static func frameTextFaint(_ hex: String?) -> Color { frameIsLight(hex) ? Color.black.opacity(0.42) : textFaint }
+    /// The active/hover tab pill tint — light overlay on dark frames, dark overlay on light frames.
+    static func framePill(_ hex: String?, active: Bool) -> Color {
+        frameIsLight(hex) ? Color.black.opacity(active ? 0.13 : 0.06) : Color.white.opacity(active ? 0.16 : 0.06)
+    }
     /// A slightly darker shade of the frame for the bottom of the sidebar gradient (subtle depth).
     static func frameDark(_ hex: String?) -> Color {
         let f = nsFrame(hex)

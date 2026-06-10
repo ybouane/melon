@@ -160,6 +160,7 @@ final class MainWindowController: NSWindowController {
 
     private func buildUI() {
         let split = NSSplitViewController()
+        split.splitView = SeamlessSplitView()   // invisible dividers — the sidebar/content/rail read as one frame
         self.splitVC = split
 
         let sidebar = NSHostingController(rootView: makeSidebarRoot())
@@ -680,6 +681,15 @@ final class MainWindowController: NSWindowController {
             }
         }
     }
+}
+
+/// A split view with INVISIBLE dividers so the sidebar, content, and right rail read as one seamless
+/// frame (Arc — no line between the sidebar and the page area). The divider stays thin enough to drag.
+final class SeamlessSplitView: NSSplitView {
+    override var dividerColor: NSColor { .clear }
+    override var dividerThickness: CGFloat { 1 }
+    override init(frame: NSRect) { super.init(frame: frame); isVertical = true }   // side-by-side panes
+    required init?(coder: NSCoder) { super.init(coder: coder); isVertical = true }
 }
 
 /// Thin left-edge hover detector — while the sidebar is hidden, entering it reveals the floating

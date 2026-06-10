@@ -353,13 +353,14 @@ final class BrowserModel: ObservableObject {
     func toggleSplit() {
         guard let active = activeTabId else { return }
         if paneOrder.count >= 2 {
-            paneOrder = [active]
-        } else if let other = visibleTabs.last(where: { $0.id != active }) {
-            paneOrder = [active, other.id]
+            paneOrder = [active]   // un-split → back to the focused pane only
         } else {
-            // Nothing else to split with → open a new tab beside this one.
+            // Split ALWAYS opens a fresh blank tab beside the active one (Arc) — it must NOT pull an
+            // existing tab into the split. newTab inserts right after the active tab, so the new pane
+            // is adjacent to it in the sidebar.
             let id = newTab(activate: false)
             paneOrder = [active, id]
+            activeTabId = active
         }
         refreshContent()
     }

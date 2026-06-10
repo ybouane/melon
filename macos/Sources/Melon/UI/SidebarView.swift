@@ -4,11 +4,14 @@ import UniformTypeIdentifiers
 /// What the command bar should open as (PLAN.md §6B).
 enum CommandBarMode { case newTab, editURL }
 
-extension UTType {
-    /// A Melon tab drag carries the tab's UUID under this OWN type — distinct from plain text — so a
-    /// tab dropped on the web content goes to Melon's split target (not the page's text-drop handler),
-    /// and page text drags never look like tab drags.
-    static let melonTab = UTType(exportedAs: "com.melon.tab")
+/// The active Space's accent hex, pushed into the environment so every sidebar row can auto-adapt its
+/// text/pill colors to the space color's luminance (feature §11) without threading params everywhere.
+private struct SpaceAccentKey: EnvironmentKey { static let defaultValue: String? = nil }
+extension EnvironmentValues {
+    var spaceAccentHex: String? {
+        get { self[SpaceAccentKey.self] }
+        set { self[SpaceAccentKey.self] = newValue }
+    }
 }
 
 /// The sidebar — NATIVE SwiftUI (PLAN.md §4, §5), styled to match Arc exactly. Top: traffic-light
@@ -62,6 +65,7 @@ struct SidebarView: View {
             }
             .ignoresSafeArea()   // paint behind the title-bar / traffic-light area too
         )
+        .environment(\.spaceAccentHex, activeSpace?.accent)   // rows auto-adapt text contrast (§11)
         .frame(minWidth: 230)
     }
 
@@ -90,7 +94,7 @@ struct SidebarView: View {
         HStack(spacing: 7) {
             Text(activeSpace?.icon ?? "🍉").font(.system(size: 13))
             Text(activeSpace?.name ?? "Melon")
-                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textMuted)
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.frameTextMuted(activeSpace?.accent))
             Spacer()
         }
         .padding(.horizontal, 14).padding(.vertical, 6)
@@ -134,7 +138,7 @@ struct SidebarView: View {
                                     .padding(.horizontal, 6).shadow(color: Theme.accent(nil).opacity(0.55), radius: 3)
                             }
                         }
-                        .onDrop(of: [.melonTab], isTargeted: $endDropTargeted) { providers in
+                        .onDrop(of: [.text], isTargeted: $endDropTargeted) { providers in
                             TabRow.loadDraggedID(providers) { browser.setFolder($0, nil); browser.moveTab($0, before: nil) }
                         }
                 }
@@ -200,7 +204,7 @@ struct SidebarView: View {
                 Text("New Tab").font(.system(size: 13))
                 Spacer()
             }
-            .foregroundStyle(Theme.textFaint)
+            .foregroundStyle(Theme.frameTextFaint(activeSpace?.accent))
             .padding(.horizontal, 8).padding(.vertical, 7)
             .contentShape(Rectangle())
         }
@@ -237,9 +241,10 @@ struct SidebarView: View {
                     }
                     Button(action: onNewSpace) {
                         Image(systemName: "plus")
-                            .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.textMuted)
-                            .frame(width: 28, height: 28)
-                            .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 7))
+                            .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.frameTextMuted(activeSpace?.accent))
+                            .frame(width: 30, height: 30)
+                            .background(Theme.framePill(activeSpace?.accent, active: false), in: RoundedRectangle(cornerRadius: 8))
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     Spacer()
@@ -272,19 +277,20 @@ private struct TabRow: View {
     var moveToFolder: (UUID?) -> Void = { _ in }
     @State private var hover = false
     @State private var dropTargeted = false
+    @Environment(\.spaceAccentHex) private var accentHex
 
     var body: some View {
         // A plain tappable row (not a Button) so right-click reliably surfaces the context menu.
         HStack(spacing: 9) {
             if tab.incognito {
                 Image(systemName: "eyeglasses").font(.system(size: 12))
-                    .foregroundStyle(Theme.textMuted).frame(width: 16).help("Private tab")
+                    .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: 16).help("Private tab")
             } else {
                 Favicon(tab: tab, size: 16)
             }
             Text(tab.title.isEmpty ? "New Tab" : tab.title)
                 .font(.system(size: 13))
-                .foregroundStyle(active ? Theme.text : Theme.textMuted)
+                .foregroundStyle(active ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex))
                 .lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 0)
             // Fixed-size trailing slot: hovering reveals the close button WITHOUT shifting the row
@@ -295,9 +301,9 @@ private struct TabRow: View {
                 }
                 Button(action: close) {
                     Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(Theme.textMuted)
+                        .foregroundStyle(Theme.frameTextMuted(accentHex))
                         .frame(width: 18, height: 18)
-                        .background(Theme.elevatedHover, in: RoundedRectangle(cornerRadius: 5))
+                        .background(Theme.framePill(accentHex, active: false), in: RoundedRectangle(cornerRadius: 5))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -310,7 +316,7 @@ private struct TabRow: View {
         .padding(.leading, indented ? 14 : 0)                 // nested under a folder (Arc)
         .background(
             RoundedRectangle(cornerRadius: 8)
-                .fill(active ? Theme.activePill : (hover ? Theme.elevatedHover : .clear))
+                .fill(active ? Theme.framePill(accentHex, active: true) : (hover ? Theme.framePill(accentHex, active: false) : .clear))
                 .padding(.leading, indented ? 14 : 0)
         )
         .animation(.easeOut(duration: 0.18), value: active)   // Arc's smooth tab transitions
@@ -331,15 +337,8 @@ private struct TabRow: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
         .onHover { hover = $0 }
-        .onDrag {
-            let p = NSItemProvider()
-            let id = tab.id.uuidString
-            p.registerDataRepresentation(forTypeIdentifier: UTType.melonTab.identifier, visibility: .all) { done in
-                done(Data(id.utf8), nil); return nil
-            }
-            return p
-        }
-        .onDrop(of: [.melonTab], isTargeted: $dropTargeted) { providers in
+        .onDrag { NSItemProvider(object: tab.id.uuidString as NSString) }
+        .onDrop(of: [.text], isTargeted: $dropTargeted) { providers in
             Self.loadDraggedID(providers, move)
         }
         .contextMenu {
@@ -370,9 +369,9 @@ private struct TabRow: View {
     /// thread. Returns true synchronously so SwiftUI accepts the drop.
     @discardableResult
     static func loadDraggedID(_ providers: [NSItemProvider], _ apply: @escaping (UUID) -> Void) -> Bool {
-        guard let p = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.melonTab.identifier) }) else { return false }
-        _ = p.loadDataRepresentation(forTypeIdentifier: UTType.melonTab.identifier) { data, _ in
-            guard let data, let s = String(data: data, encoding: .utf8), let id = UUID(uuidString: s) else { return }
+        guard let p = providers.first else { return false }
+        _ = p.loadObject(ofClass: NSString.self) { obj, _ in
+            guard let s = obj as? String, let id = UUID(uuidString: s) else { return }
             DispatchQueue.main.async { apply(id) }
         }
         return true
@@ -407,7 +406,7 @@ private struct FolderRow: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: toggle)
         .onHover { hover = $0 }
-        .onDrop(of: [.melonTab], isTargeted: $dropTargeted) { providers in
+        .onDrop(of: [.text], isTargeted: $dropTargeted) { providers in
             TabRow.loadDraggedID(providers, dropTab)
         }
         .contextMenu {
@@ -428,40 +427,34 @@ private struct PinnedRow: View {
     var unpin: () -> Void
     var close: () -> Void
     @State private var hover = false
+    @Environment(\.spaceAccentHex) private var accentHex
 
     var body: some View {
         HStack(spacing: 9) {
             Favicon(tab: tab, size: 16)
             Text(tab.title.isEmpty ? "Pinned" : tab.title)
-                .font(.system(size: 13)).foregroundStyle(active ? Theme.text : Theme.textMuted)
+                .font(.system(size: 13)).foregroundStyle(active ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex))
                 .lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 0)
             Image(systemName: "pin.fill").font(.system(size: 9))
-                .foregroundStyle(Theme.textFaint).opacity(hover ? 0 : 0.6)
+                .foregroundStyle(Theme.frameTextFaint(accentHex)).opacity(hover ? 0 : 0.6)
                 .frame(width: hover ? 0 : 14)
             if hover {
                 Button(action: close) {
                     Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(Theme.textMuted).frame(width: 18, height: 18)
-                        .background(Theme.elevatedHover, in: RoundedRectangle(cornerRadius: 5))
+                        .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: 18, height: 18)
+                        .background(Theme.framePill(accentHex, active: false), in: RoundedRectangle(cornerRadius: 5))
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
         .background(RoundedRectangle(cornerRadius: 8)
-            .fill(active ? Theme.activePill : (hover ? Theme.elevatedHover : .clear)))
+            .fill(active ? Theme.framePill(accentHex, active: true) : (hover ? Theme.framePill(accentHex, active: false) : .clear)))
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
         .onHover { hover = $0 }
-        .onDrag {
-            let p = NSItemProvider()
-            let id = tab.id.uuidString
-            p.registerDataRepresentation(forTypeIdentifier: UTType.melonTab.identifier, visibility: .all) { done in
-                done(Data(id.utf8), nil); return nil
-            }
-            return p
-        }
+        .onDrag { NSItemProvider(object: tab.id.uuidString as NSString) }
         .contextMenu {
             Button("Unpin", action: unpin)
             Button("Close Tab", action: close)
@@ -497,22 +490,27 @@ private struct SpaceIcon: View {
     let status: AmbientStatus
     let accent: Color
     let action: () -> Void
+    @Environment(\.spaceAccentHex) private var accentHex
 
     var body: some View {
         Button(action: action) {
-            ZStack(alignment: .topTrailing) {
-                // On the colored window frame the active space reads as a light raised pill; inactive
-                // spaces are dimmed glyphs (Arc's bottom space switcher).
-                Text(space.icon ?? String(space.name.prefix(1)).uppercased())
-                    .font(.system(size: 14))
-                    .frame(width: 30, height: 30)
-                    .background(active ? Color.white.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 8))
-                    .opacity(active ? 1 : 0.5)
-                if status != .idle {
-                    Circle().fill(statusColor).frame(width: 7, height: 7)
-                        .overlay(Circle().stroke(Theme.frame(nil), lineWidth: 1.5)).offset(x: 2, y: -2)
+            // On the colored window frame the active space reads as a raised pill; inactive spaces are
+            // dimmed glyphs (Arc's bottom space switcher). The WHOLE 38×34 area is the click target
+            // (contentShape), not just the glyph — so a near-miss still selects the space.
+            Text(space.icon ?? String(space.name.prefix(1)).uppercased())
+                .font(.system(size: 14))
+                .foregroundStyle(Theme.frameText(accentHex))
+                .frame(width: 30, height: 30)
+                .background(active ? Theme.framePill(accentHex, active: true) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                .opacity(active ? 1 : 0.55)
+                .frame(width: 38, height: 34)
+                .overlay(alignment: .topTrailing) {
+                    if status != .idle {
+                        Circle().fill(statusColor).frame(width: 7, height: 7)
+                            .overlay(Circle().stroke(Theme.frame(nil), lineWidth: 1.5)).offset(x: -2, y: 2)
+                    }
                 }
-            }
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain).help(space.name)
     }
