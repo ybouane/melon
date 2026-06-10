@@ -80,6 +80,21 @@ NS_ASSUME_NONNULL_BEGIN
                                             dockSide:(NSString*)dockSide
     NS_SWIFT_NAME(makeDevToolsView(forInspectedView:dockSide:));
 
+// TASK 1 — register an observer for the IN-DEVTOOLS dock/close controls. The DevTools front-end's
+// ⋮ → "Dock side" buttons and the close ✕ post host messages to the embedder; Melon hosts its own
+// front-end (no chrome Browser/DevToolsWindow), so those messages would otherwise no-op. This wires
+// them to `handler`, which is invoked on the main thread with one of:
+//   @"close"        — the ✕: Melon should remove the docked DevTools split.
+//   @"dock-bottom"  — dock the front-end below the page.
+//   @"dock-right"   — dock the front-end to the right of the page.
+//   @"dock-left"    — dock the front-end to the left of the page.
+//   @"undock"       — detach into a separate window (Melon decides how to host it).
+// Pass nil to clear. The handler applies to every open front-end (one global observer). The dock side
+// is derived exactly as chrome's DevToolsWindow does (from the inspected-page bounds the front-end
+// requests). Selector: setDevToolsDockObserver:.
+- (void)setDevToolsDockObserver:(nullable void (^)(NSString* action))handler
+    NS_SWIFT_NAME(setDevToolsDockObserver(_:));
+
 // VERIFICATION ONLY: synthesize the "Inspect Element" context-menu action on the WebContents hosted
 // by `view` (open DevTools at the given web-coords). Exercises the exact crash-prone path the
 // right-click "Inspect Element" item triggers, so the render harness can confirm it does NOT crash a

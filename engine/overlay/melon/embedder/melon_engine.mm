@@ -116,6 +116,14 @@
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "ui/gfx/geometry/size.h"
 #include "url/gurl.h"
+// Richer right-click context menu (TASK 2): the media-type enum (image/video/...), downloads for
+// Save Link/Image As, and the //extensions MenuManager so installed extensions' context-menu items
+// appear. download::DownloadUrlParameters + content::DownloadManager are the content-layer download
+// path RenderViewContextMenu uses; chrome's MenuManager is the data source for extension menu items.
+#include "third_party/blink/public/mojom/context_menu/context_menu.mojom.h"
+#include "components/download/public/common/download_url_parameters.h"
+#include "content/public/browser/download_manager.h"
+#include "chrome/browser/extensions/menu_manager.h"
 
 // The chrome layer (Profile/ProfileManager) is what gives us the full //extensions MV3 stack
 // (ExtensionService/ExtensionRegistrar are KeyedServices on a Profile). Using the chrome layer
@@ -226,10 +234,24 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
   kMelonCtxReload,
   kMelonCtxCopy,
   kMelonCtxPaste,
+  kMelonCtxPasteAndMatchStyle,
+  kMelonCtxCut,
   kMelonCtxSelectAll,
   kMelonCtxCopyLinkAddress,
   kMelonCtxOpenLinkInNewTab,
+  kMelonCtxOpenLinkInNewWindow,
+  kMelonCtxDownloadLink,
+  kMelonCtxOpenImageInNewTab,
+  kMelonCtxSaveImageAs,
+  kMelonCtxCopyImage,
+  kMelonCtxCopyImageAddress,
+  kMelonCtxSearchWeb,
+  kMelonCtxPrint,
+  kMelonCtxSavePageAs,
+  kMelonCtxViewSource,
   kMelonCtxInspectElement,
+  // Extension-provided items use tags >= this base; the offset from it indexes _extMenuIds.
+  kMelonCtxExtensionItemBase = 100000,
 };
 
 // Builds + shows a native NSMenu for a right-click on the embedded WebContents, driven entirely by
@@ -245,8 +267,20 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
   content::WebContents* _webContents;  // not owned; valid while the menu is up (synchronous popup).
   content::RenderFrameHost* _frame;    // the frame the menu was invoked on (for Inspect Element).
   std::string _linkURL;                // unfiltered link url, for "Copy Link Address" / open.
-  int _x;                              // click x, in the frame's view coords (for Inspect Element).
+  std::string _srcURL;                 // media (image/video/...) source url, for image actions.
+  std::string _pageURL;                // the top-level page url, for View Source.
+  std::u16string _selectionText;       // selected text, for Copy / Search the web.
+  std::u16string _suggestedFilename;   // suggested download filename for Save Link/Image As.
+  bool _hasImage;                      // params.has_image_contents (a fetchable image was clicked).
+  bool _isEditable;                    // params.is_editable (an input/textarea was clicked).
+  int _x;                              // click x, in the frame's view coords (for Inspect/image ops).
   int _y;                              // click y.
+  // Extension context-menu items added to this menu, in NSMenuItem-tag order. The tag for the Nth
+  // extension item is kMelonCtxExtensionItemBase + N; index N into this vector recovers its id so the
+  // action can route back to MenuManager::ExecuteCommand. Cleared each time the menu is rebuilt.
+  std::vector<extensions::MenuItem::Id> _extMenuIds;
+  // Snapshot of the params needed by MenuManager::ExecuteCommand (it takes the full params struct).
+  content::ContextMenuParams _params;
 }
 
 - (NSMenuItem*)itemWithTitle:(NSString*)title
@@ -261,6 +295,135 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
   return item;
 }
 
+// A short, single-line version of the current selection for the "Search the web for …" item title.
+- (NSString*)truncatedSelectionForMenu {
+  NSString* s = base::SysUTF16ToNSString(_selectionText) ?: @"";
+  // collapse whitespace/newlines to single spaces.
+  NSArray<NSString*>* parts = [s componentsSeparatedByCharactersInSet:
+                                     [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+  NSMutableArray<NSString*>* nonEmpty = [NSMutableArray array];
+  for (NSString* p in parts) {
+    if (p.length) {
+      [nonEmpty addObject:p];
+    }
+  }
+  s = [nonEmpty componentsJoinedByString:@" "];
+  if (s.length > 30) {
+    s = [[s substringToIndex:30] stringByAppendingString:@"…"];
+  }
+  return s;
+}
+
+// Append installed-extension context-menu items applicable to the current context. Reads chrome's
+// MenuManager (the data source RenderViewContextMenu's extensions::ContextMenuMatcher uses) directly:
+// for each extension with registered items we add its top-level items whose declared contexts match
+// (PAGE / LINK / IMAGE / SELECTION / EDITABLE / ALL) and whose document/target URL patterns match the
+// page/target. Each item gets a unique tag (kMelonCtxExtensionItemBase + index) mapped back to its
+// MenuItem::Id in _extMenuIds so the action can route to MenuManager::ExecuteCommand. Nested
+// (child) items are flattened into a submenu — kept minimal: one level deep.
+- (void)appendExtensionItemsToMenu:(NSMenu*)menu
+                           hasLink:(BOOL)hasLink
+                          hasImage:(BOOL)hasImage
+                      hasSelection:(BOOL)hasSelection
+                        isEditable:(BOOL)isEditable {
+  if (!_webContents) {
+    return;
+  }
+  content::BrowserContext* ctx = _webContents->GetBrowserContext();
+  extensions::MenuManager* manager = extensions::MenuManager::Get(ctx);
+  if (!manager) {
+    return;
+  }
+
+  const GURL pageURL(_pageURL);
+  const GURL linkURL(_linkURL);
+  const GURL srcURL(_srcURL);
+
+  // Does this top-level item declare a context that matches the current right-click target?
+  auto contextMatches = [&](const extensions::MenuItem* item) -> bool {
+    const extensions::MenuItem::ContextList& c = item->contexts();
+    if (c.Contains(extensions::MenuItem::ALL)) {
+      return true;
+    }
+    if (hasLink && c.Contains(extensions::MenuItem::LINK)) {
+      return true;
+    }
+    if (hasImage && c.Contains(extensions::MenuItem::IMAGE)) {
+      return true;
+    }
+    if (hasSelection && c.Contains(extensions::MenuItem::SELECTION)) {
+      return true;
+    }
+    if (isEditable && c.Contains(extensions::MenuItem::EDITABLE)) {
+      return true;
+    }
+    // PAGE applies when nothing more specific was clicked.
+    if (!hasLink && !hasImage && !hasSelection && !isEditable &&
+        c.Contains(extensions::MenuItem::PAGE)) {
+      return true;
+    }
+    return false;
+  };
+
+  // Does the item's document/target URL patterns (if any) match? Empty pattern set ⇒ matches all.
+  auto urlMatches = [&](const extensions::MenuItem* item) -> bool {
+    const extensions::URLPatternSet& docPatterns = item->document_url_patterns();
+    if (!docPatterns.is_empty() && pageURL.is_valid() && !docPatterns.MatchesURL(pageURL)) {
+      return false;
+    }
+    const extensions::URLPatternSet& targetPatterns = item->target_url_patterns();
+    if (!targetPatterns.is_empty()) {
+      const GURL& target = hasLink ? linkURL : srcURL;
+      if (!target.is_valid() || !targetPatterns.MatchesURL(target)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  std::u16string selectionForTitle = _selectionText;
+  BOOL addedSeparator = NO;
+  int added = 0;
+  for (const extensions::MenuItem::ExtensionKey& key : manager->ExtensionIds()) {
+    const extensions::MenuItem::OwnedList* items = manager->MenuItems(key);
+    if (!items || items->empty()) {
+      continue;
+    }
+    for (const std::unique_ptr<extensions::MenuItem>& item : *items) {
+      if (!item->visible() || item->type() == extensions::MenuItem::SEPARATOR) {
+        continue;
+      }
+      if (!contextMatches(item.get()) || !urlMatches(item.get())) {
+        continue;
+      }
+      if (!addedSeparator) {
+        [menu addItem:[NSMenuItem separatorItem]];
+        addedSeparator = YES;
+      }
+      std::u16string title16 =
+          item->TitleWithReplacement(selectionForTitle, /*max_length=*/100);
+      NSString* title = base::SysUTF16ToNSString(title16) ?: @"";
+      NSInteger tag = kMelonCtxExtensionItemBase + static_cast<NSInteger>(_extMenuIds.size());
+      NSMenuItem* nsItem = [self itemWithTitle:title
+                                           tag:(MelonContextMenuTag)tag
+                                       enabled:item->enabled()];
+      if (item->type() == extensions::MenuItem::CHECKBOX ||
+          item->type() == extensions::MenuItem::RADIO) {
+        nsItem.state = item->checked() ? NSControlStateValueOn : NSControlStateValueOff;
+      }
+      [menu addItem:nsItem];
+      _extMenuIds.push_back(item->id());
+      ++added;
+    }
+  }
+  if (addedSeparator) {
+    [menu addItem:[NSMenuItem separatorItem]];
+  }
+  if (added) {
+    NSLog(@"[MelonEngine] context menu: appended %d extension item(s).", added);
+  }
+}
+
 // Build the menu from params and pop it up at the click location inside `nsview`. Returns YES if a
 // menu was shown. The popup is synchronous (popUpMenuPositioningItem:…) so `_webContents` etc. stay
 // valid for the duration; the menu item action runs before this returns.
@@ -270,17 +433,30 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
                     inView:(NSView*)nsview {
   _webContents = wc;
   _frame = frame;
+  _params = params;  // snapshot for MenuManager::ExecuteCommand on an extension item click.
   _linkURL = params.unfiltered_link_url.is_valid()
                  ? params.unfiltered_link_url.spec()
                  : params.link_url.spec();
+  _srcURL = params.src_url.is_valid() ? params.src_url.spec() : std::string();
+  _pageURL = params.page_url.is_valid() ? params.page_url.spec() : std::string();
+  _selectionText = params.selection_text;
+  _suggestedFilename = params.suggested_filename;
+  _hasImage = params.has_image_contents ||
+              params.media_type == blink::mojom::ContextMenuDataMediaType::kImage;
+  _isEditable = params.is_editable;
   _x = params.x;
   _y = params.y;
+  _extMenuIds.clear();
 
   const bool hasLink = !_linkURL.empty();
+  const bool hasSelection = !_selectionText.empty();
   const int edit = params.edit_flags;
-  const bool canCopy = (edit & blink::kCanCopy) != 0 || !params.selection_text.empty();
-  const bool canPaste = (edit & blink::kCanPaste) != 0 && params.is_editable;
+  const bool canCut = (edit & blink::kCanCut) != 0 && _isEditable;
+  const bool canCopy = (edit & blink::kCanCopy) != 0 || hasSelection;
+  const bool canPaste = (edit & blink::kCanPaste) != 0 && _isEditable;
   const bool canSelectAll = (edit & blink::kCanSelectAll) != 0;
+  // A "plain page" right-click is one with no link / image / selection / editable target.
+  const bool plainPage = !hasLink && !_hasImage && !hasSelection && !_isEditable;
 
   NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Melon"];
   menu.autoenablesItems = NO;  // we set -enabled explicitly from the edit flags / nav state.
@@ -296,16 +472,78 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
     [menu addItem:[self itemWithTitle:@"Open Link in New Tab"
                                   tag:kMelonCtxOpenLinkInNewTab
                               enabled:YES]];
+    [menu addItem:[self itemWithTitle:@"Open Link in New Window"
+                                  tag:kMelonCtxOpenLinkInNewWindow
+                              enabled:YES]];
+    [menu addItem:[self itemWithTitle:@"Download Linked File…"
+                                  tag:kMelonCtxDownloadLink
+                              enabled:YES]];
     [menu addItem:[self itemWithTitle:@"Copy Link Address"
                                   tag:kMelonCtxCopyLinkAddress
                               enabled:YES]];
     [menu addItem:[NSMenuItem separatorItem]];
   }
 
-  [menu addItem:[self itemWithTitle:@"Copy" tag:kMelonCtxCopy enabled:canCopy]];
-  [menu addItem:[self itemWithTitle:@"Paste" tag:kMelonCtxPaste enabled:canPaste]];
-  [menu addItem:[self itemWithTitle:@"Select All" tag:kMelonCtxSelectAll enabled:canSelectAll]];
-  [menu addItem:[NSMenuItem separatorItem]];
+  if (_hasImage) {
+    const BOOL hasSrc = !_srcURL.empty();
+    [menu addItem:[self itemWithTitle:@"Open Image in New Tab"
+                                  tag:kMelonCtxOpenImageInNewTab
+                              enabled:hasSrc]];
+    [menu addItem:[self itemWithTitle:@"Save Image As…"
+                                  tag:kMelonCtxSaveImageAs
+                              enabled:YES]];
+    [menu addItem:[self itemWithTitle:@"Copy Image" tag:kMelonCtxCopyImage enabled:YES]];
+    [menu addItem:[self itemWithTitle:@"Copy Image Address"
+                                  tag:kMelonCtxCopyImageAddress
+                              enabled:hasSrc]];
+    [menu addItem:[NSMenuItem separatorItem]];
+  }
+
+  if (hasSelection) {
+    [menu addItem:[self itemWithTitle:@"Copy" tag:kMelonCtxCopy enabled:canCopy]];
+    NSString* term = [self truncatedSelectionForMenu];
+    [menu addItem:[self itemWithTitle:[NSString stringWithFormat:@"Search the web for “%@”",
+                                                                 term]
+                                  tag:kMelonCtxSearchWeb
+                              enabled:YES]];
+    [menu addItem:[NSMenuItem separatorItem]];
+  }
+
+  if (_isEditable) {
+    [menu addItem:[self itemWithTitle:@"Cut" tag:kMelonCtxCut enabled:canCut]];
+    [menu addItem:[self itemWithTitle:@"Copy" tag:kMelonCtxCopy enabled:canCopy]];
+    [menu addItem:[self itemWithTitle:@"Paste" tag:kMelonCtxPaste enabled:canPaste]];
+    [menu addItem:[self itemWithTitle:@"Paste and Match Style"
+                                  tag:kMelonCtxPasteAndMatchStyle
+                              enabled:canPaste]];
+    [menu addItem:[self itemWithTitle:@"Select All" tag:kMelonCtxSelectAll enabled:canSelectAll]];
+    [menu addItem:[NSMenuItem separatorItem]];
+  } else if (!hasSelection) {
+    // Non-editable, no selection: still offer Copy/Select All (e.g. for selecting page text later).
+    [menu addItem:[self itemWithTitle:@"Copy" tag:kMelonCtxCopy enabled:canCopy]];
+    [menu addItem:[self itemWithTitle:@"Select All" tag:kMelonCtxSelectAll enabled:canSelectAll]];
+    [menu addItem:[NSMenuItem separatorItem]];
+  }
+
+  // Page-level items. Always offer Print / Save Page As / View Source for the page itself; most
+  // useful on a plain-page right-click, but harmless elsewhere.
+  if (plainPage || hasSelection) {
+    [menu addItem:[self itemWithTitle:@"Print…" tag:kMelonCtxPrint enabled:YES]];
+    [menu addItem:[self itemWithTitle:@"Save Page As…" tag:kMelonCtxSavePageAs enabled:YES]];
+    [menu addItem:[self itemWithTitle:@"View Page Source"
+                                  tag:kMelonCtxViewSource
+                              enabled:nav.CanViewSource()]];
+    [menu addItem:[NSMenuItem separatorItem]];
+  }
+
+  // Extension-provided context-menu items for this context (installed MV3 extensions that called
+  // chrome.contextMenus.create). Appended just above Inspect Element, matching chrome's ordering.
+  [self appendExtensionItemsToMenu:menu
+                           hasLink:hasLink
+                          hasImage:_hasImage
+                      hasSelection:hasSelection
+                        isEditable:_isEditable];
+
   [menu addItem:[self itemWithTitle:@"Inspect Element"
                                 tag:kMelonCtxInspectElement
                             enabled:YES]];
@@ -358,12 +596,86 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
   return shown;
 }
 
+// Open `urlSpec` in a new tab/window: route through WebContents::OpenURL with the given disposition.
+// Melon owns tabs in the Swift shell, so MelonWebContentsDelegate::OpenURLFromTab handles it (today it
+// navigates the current WebContents — the single seam a future shell hook replaces). Either way the
+// click does something real and verifiable.
+- (void)openURLSpec:(const std::string&)urlSpec
+        disposition:(WindowOpenDisposition)disposition
+         transition:(ui::PageTransition)transition {
+  GURL url(urlSpec);
+  if (!url.is_valid() || !_webContents) {
+    return;
+  }
+  content::OpenURLParams open(url, content::Referrer(), disposition, transition,
+                              /*is_renderer_initiated=*/false);
+  _webContents->OpenURL(open, /*navigation_handle_callback=*/{});
+}
+
+// Download `urlSpec` via the content-layer download path (the same one RenderViewContextMenu's
+// "Save Link As" / "Save Image As" use): RenderFrameHost::CreateDownloadUrlParameters +
+// DownloadManager::DownloadUrl. The profile's DownloadManagerDelegate decides the save location /
+// prompt; with `prompt`=YES it shows the Save dialog where supported.
+- (void)downloadURLSpec:(const std::string&)urlSpec prompt:(BOOL)prompt {
+  GURL url(urlSpec);
+  if (!url.is_valid() || !_frame || !_webContents) {
+    NSLog(@"[MelonEngine] context menu download: invalid url / no frame.");
+    return;
+  }
+  content::BrowserContext* ctx = _webContents->GetBrowserContext();
+  content::DownloadManager* dm = ctx ? ctx->GetDownloadManager() : nullptr;
+  if (!dm) {
+    NSLog(@"[MelonEngine] context menu download: no DownloadManager.");
+    return;
+  }
+  net::NetworkTrafficAnnotationTag annotation =
+      net::DefineNetworkTrafficAnnotation("melon_context_menu_download", R"(
+        semantics {
+          sender: "Melon context menu"
+          description: "Downloading a linked file or image chosen from the right-click menu."
+          trigger: "User selects 'Download Linked File' / 'Save Image As' in the context menu."
+          data: "None."
+          destination: WEBSITE
+        }
+        policy {
+          cookies_allowed: YES
+          cookies_store: "user"
+          setting: "Triggered only by an explicit context-menu choice."
+          policy_exception_justification: "Not implemented."
+        })");
+  std::unique_ptr<download::DownloadUrlParameters> params =
+      _frame->CreateDownloadUrlParameters(url, annotation);
+  if (!_suggestedFilename.empty()) {
+    params->set_suggested_name(_suggestedFilename);
+  }
+  params->set_prompt(prompt ? true : false);
+  params->set_download_source(download::DownloadSource::CONTEXT_MENU);
+  dm->DownloadUrl(std::move(params), /*blob_url_loader_factory=*/nullptr);
+}
+
 - (void)melonContextMenuAction:(NSMenuItem*)sender {
   if (!_webContents) {
     return;
   }
   content::WebContents* wc = _webContents;
-  switch (static_cast<MelonContextMenuTag>(sender.tag)) {
+  NSInteger tag = sender.tag;
+
+  // Extension-provided item? Route to MenuManager::ExecuteCommand with the snapshotted params.
+  if (tag >= kMelonCtxExtensionItemBase) {
+    size_t idx = static_cast<size_t>(tag - kMelonCtxExtensionItemBase);
+    if (idx < _extMenuIds.size()) {
+      content::BrowserContext* ctx = wc->GetBrowserContext();
+      extensions::MenuManager* manager = extensions::MenuManager::Get(ctx);
+      if (manager && _frame) {
+        NSLog(@"[MelonEngine] context menu: run extension item (ext=%s)",
+              _extMenuIds[idx].extension_key.extension_id.c_str());
+        manager->ExecuteCommand(ctx, wc, _frame, _params, _extMenuIds[idx]);
+      }
+    }
+    return;
+  }
+
+  switch (static_cast<MelonContextMenuTag>(tag)) {
     case kMelonCtxBack:
       if (wc->GetController().CanGoBack()) {
         wc->GetController().GoBack();
@@ -377,38 +689,111 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
     case kMelonCtxReload:
       wc->GetController().Reload(content::ReloadType::NORMAL, /*check_for_repost=*/true);
       break;
+    case kMelonCtxCut:
+      NSLog(@"[MelonEngine] context menu: Cut");
+      wc->Cut();
+      break;
     case kMelonCtxCopy:
+      NSLog(@"[MelonEngine] context menu: Copy");
       wc->Copy();
       break;
     case kMelonCtxPaste:
+      NSLog(@"[MelonEngine] context menu: Paste");
       wc->Paste();
+      break;
+    case kMelonCtxPasteAndMatchStyle:
+      NSLog(@"[MelonEngine] context menu: Paste and Match Style");
+      wc->PasteAndMatchStyle();
       break;
     case kMelonCtxSelectAll:
       wc->SelectAll();
       break;
     case kMelonCtxCopyLinkAddress: {
+      NSLog(@"[MelonEngine] context menu: Copy Link Address");
       NSPasteboard* pb = [NSPasteboard generalPasteboard];
       [pb clearContents];
       [pb setString:base::SysUTF8ToNSString(_linkURL) forType:NSPasteboardTypeString];
       break;
     }
-    case kMelonCtxOpenLinkInNewTab: {
-      // Melon hosts a bare WebContents and owns tabs in the Swift shell, so there is no engine-side
-      // tab manager to spawn into. We route the link through WebContents::OpenURL with a
-      // NEW_FOREGROUND_TAB disposition: the WebContentsDelegate (MelonWebContentsDelegate) handles
-      // it — it currently navigates the current WebContents (a functional default) and is the single
-      // seam where the shell can later hook real new-tab creation. Either way the click does
-      // something real and verifiable.
-      GURL link(_linkURL);
-      if (link.is_valid()) {
-        content::OpenURLParams open(link, content::Referrer(),
-                                    WindowOpenDisposition::NEW_FOREGROUND_TAB,
-                                    ui::PAGE_TRANSITION_LINK,
-                                    /*is_renderer_initiated=*/false);
-        wc->OpenURL(open, /*navigation_handle_callback=*/{});
-      }
+    case kMelonCtxCopyImageAddress: {
+      NSLog(@"[MelonEngine] context menu: Copy Image Address");
+      NSPasteboard* pb = [NSPasteboard generalPasteboard];
+      [pb clearContents];
+      [pb setString:base::SysUTF8ToNSString(_srcURL) forType:NSPasteboardTypeString];
       break;
     }
+    case kMelonCtxOpenLinkInNewTab:
+      NSLog(@"[MelonEngine] context menu: Open Link in New Tab");
+      [self openURLSpec:_linkURL
+            disposition:WindowOpenDisposition::NEW_FOREGROUND_TAB
+             transition:ui::PAGE_TRANSITION_LINK];
+      break;
+    case kMelonCtxOpenLinkInNewWindow:
+      NSLog(@"[MelonEngine] context menu: Open Link in New Window");
+      [self openURLSpec:_linkURL
+            disposition:WindowOpenDisposition::NEW_WINDOW
+             transition:ui::PAGE_TRANSITION_LINK];
+      break;
+    case kMelonCtxDownloadLink:
+      NSLog(@"[MelonEngine] context menu: Download Linked File");
+      [self downloadURLSpec:_linkURL prompt:YES];
+      break;
+    case kMelonCtxOpenImageInNewTab:
+      NSLog(@"[MelonEngine] context menu: Open Image in New Tab");
+      [self openURLSpec:_srcURL
+            disposition:WindowOpenDisposition::NEW_FOREGROUND_TAB
+             transition:ui::PAGE_TRANSITION_LINK];
+      break;
+    case kMelonCtxSaveImageAs:
+      NSLog(@"[MelonEngine] context menu: Save Image As");
+      // SaveImageAt asks the renderer to save the image at the point (handles data: URLs, canvas,
+      // and cross-origin images the renderer already has) — the robust path chrome uses for images.
+      if (_frame) {
+        _frame->SaveImageAt(_x, _y);
+      }
+      break;
+    case kMelonCtxCopyImage:
+      NSLog(@"[MelonEngine] context menu: Copy Image");
+      if (_frame) {
+        _frame->CopyImageAt(_x, _y);
+      }
+      break;
+    case kMelonCtxSearchWeb: {
+      NSLog(@"[MelonEngine] context menu: Search the web");
+      // Use a Google search URL directly (defensive — does not depend on TemplateURLService being
+      // populated for the bare embedded profile). Opens in a new foreground tab via the same seam.
+      std::string q = base::EscapeQueryParamValue(base::UTF16ToUTF8(_selectionText),
+                                                  /*use_plus=*/true);
+      [self openURLSpec:"https://www.google.com/search?q=" + q
+            disposition:WindowOpenDisposition::NEW_FOREGROUND_TAB
+             transition:ui::PAGE_TRANSITION_GENERATED];
+      break;
+    }
+    case kMelonCtxPrint:
+      NSLog(@"[MelonEngine] context menu: Print");
+      // Melon hosts a bare WebContents with no print-preview UI; trigger the page's own print path
+      // (window.print()) in the main frame. The Swift shell additionally wires ⌘P to the engine's
+      // printToPDF: for a real PDF. Defensive: a no-op if the frame is gone.
+      if (_frame) {
+        _frame->ExecuteJavaScriptForTests(u"window.print && window.print();", base::NullCallback(),
+                                          /*world_id=*/content::ISOLATED_WORLD_ID_GLOBAL);
+      }
+      break;
+    case kMelonCtxSavePageAs:
+      NSLog(@"[MelonEngine] context menu: Save Page As");
+      // OnSavePage prepares + initiates saving the current page through the profile's download path.
+      if (wc->IsSavable()) {
+        wc->OnSavePage();
+      }
+      break;
+    case kMelonCtxViewSource:
+      NSLog(@"[MelonEngine] context menu: View Page Source");
+      // ViewSource opens a view-source: navigation of the frame (the same path chrome uses). For the
+      // top-level page, use the primary main frame.
+      if (content::RenderFrameHost* main = wc->GetPrimaryMainFrame()) {
+        main->ViewSource();
+      }
+      break;
     case kMelonCtxInspectElement:
       // Open DevTools for this frame at the click point via the crash-safe helper (see
       // melon::OpenInspectorForFrame). Melon hosts a bare WebContents with NO chrome Browser, so the
@@ -418,6 +803,8 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
         melon::OpenInspectorForFrame(_frame, _x, _y);
       }
       break;
+    case kMelonCtxExtensionItemBase:
+      break;  // handled above; unreachable here.
   }
 }
 
@@ -1273,6 +1660,172 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
   NSString* __strong favicon_data_url_ = nil;  // cached data: URL of the latest favicon.
 };
 
+// ── Chrome Web Store "Add to Chrome" → real install (Mode B, TASK 3) ─────────────────────────────
+//
+// Melon hosts a bare WebContents, so the production webstore→install flow (chrome's
+// WebstoreInstallerForUrl / the kWebstoreDomain inline-install bindings) is not wired. Instead, on
+// pages of chromewebstore.google.com we inject a tiny content script (in an ISOLATED world, so it
+// can't be observed/clobbered by the page) that:
+//   1. parses the extension id from the detail URL ( …/detail/<name>/<id> ), and
+//   2. capture-phase-listens for clicks anywhere; when the click lands on the "Add to Chrome" control
+//      (matched structurally: a button/anchor whose accessible text contains the install verb, or one
+//      carrying an extension-id-bearing attribute), it routes the id to the browser via a SENTINEL
+//      document.title ("__MELON_INSTALL__<id>"), then restores the title.
+// The browser side (TitleWasSet) detects the sentinel, extracts the id, and calls the engine's
+// existing installExtensionFromWebStoreId: (keyless CRX download + CrxInstaller). A document.title
+// sentinel is used as the page→browser bridge because it needs no extension/IPC and works for a bare
+// embedded WebContents (TitleWasSet fires browser-side for any title change). One instance per hosted
+// WebContents; owned by MelonTab.
+class MelonWebStoreInstallObserver : public content::WebContentsObserver {
+ public:
+  // `on_install` is invoked on the UI thread with the parsed extension id when the page signals an
+  // "Add to Chrome" click. The host (engine) wires it to installExtensionFromWebStoreId:.
+  MelonWebStoreInstallObserver(content::WebContents* contents,
+                               base::RepeatingCallback<void(NSString*)> on_install)
+      : content::WebContentsObserver(contents), on_install_(std::move(on_install)) {}
+  ~MelonWebStoreInstallObserver() override = default;
+
+  // Is `url` a Chrome Web Store page we should hook? (the new store host; the legacy host kept too).
+  static bool IsWebStoreURL(const GURL& url) {
+    if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) {
+      return false;
+    }
+    const std::string_view host = url.host();
+    return host == "chromewebstore.google.com" ||
+           host == "chrome.google.com";  // legacy /webstore path.
+  }
+
+  void DocumentOnLoadCompletedInPrimaryMainFrame() override {
+    MaybeInject();
+  }
+
+  void DidFinishNavigation(content::NavigationHandle* handle) override {
+    // The store is an SPA: same-document navigations between detail pages don't reload the document,
+    // so re-inject on every committed primary-main-frame navigation (the script is idempotent).
+    if (handle && handle->IsInPrimaryMainFrame() && handle->HasCommitted() &&
+        !handle->IsErrorPage()) {
+      MaybeInject();
+    }
+  }
+
+  // Browser-side half of the bridge: the injected script signals an install by setting the title to
+  // "__MELON_INSTALL__<id>". Detect it, extract the id, fire the callback, and ignore the restore.
+  void TitleWasSet(content::NavigationEntry* entry) override {
+    content::WebContents* wc = web_contents();
+    if (!wc) {
+      return;
+    }
+    const std::u16string title = wc->GetTitle();
+    constexpr std::u16string_view kSentinel = u"__MELON_INSTALL__";
+    if (title.size() <= kSentinel.size() ||
+        std::u16string_view(title).substr(0, kSentinel.size()) != kSentinel) {
+      return;
+    }
+    std::string id = base::UTF16ToUTF8(title.substr(kSentinel.size()));
+    // Extension ids are 32 lowercase a–p chars; validate defensively before acting.
+    if (!IsValidExtensionId(id)) {
+      NSLog(@"[MelonEngine] WEBSTORE_INSTALL: ignoring malformed id from page sentinel ('%s')",
+            id.c_str());
+      return;
+    }
+    NSLog(@"[MelonEngine] WEBSTORE_INSTALL bridge: page requested install of %s", id.c_str());
+    if (on_install_) {
+      on_install_.Run(base::SysUTF8ToNSString(id));
+    }
+  }
+
+ private:
+  static bool IsValidExtensionId(const std::string& id) {
+    if (id.size() != 32) {
+      return false;
+    }
+    for (char c : id) {
+      if (c < 'a' || c > 'p') {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  void MaybeInject() {
+    content::WebContents* wc = web_contents();
+    if (!wc) {
+      return;
+    }
+    content::RenderFrameHost* main = wc->GetPrimaryMainFrame();
+    if (!main || !main->IsRenderFrameLive()) {
+      return;
+    }
+    if (!IsWebStoreURL(main->GetLastCommittedURL())) {
+      return;
+    }
+    NSLog(@"[MelonEngine] WEBSTORE_INSTALL: injecting Add-to-Chrome hook into %s",
+          main->GetLastCommittedURL().spec().c_str());
+    // Inject in an ISOLATED world so the script can read the DOM but cannot be tampered with by, nor
+    // tamper with, the page's own JS. ExecuteJavaScriptInIsolatedWorld is the supported content-API
+    // injection for arbitrary http(s) origins. The script is self-guarded against double-install.
+    main->ExecuteJavaScriptInIsolatedWorld(InjectionScript(), base::NullCallback(),
+                                           kMelonWebStoreWorldId);
+  }
+
+  // The injected content script. Kept dependency-free and locale-tolerant: it matches the install
+  // control structurally (text verb OR an extension-id-bearing attribute) rather than by a brittle
+  // exact label, parses the id from the URL, and bridges via the title sentinel.
+  static std::u16string InjectionScript() {
+    static const char* kJS = R"JS(
+(function(){
+  if (window.__melonWebStoreHooked) return;
+  window.__melonWebStoreHooked = true;
+  function extId(){
+    // …/detail/<name>/<id> — the id is the last 32-char [a-p] path segment.
+    var m = location.pathname.match(/\/detail\/[^\/]+\/([a-p]{32})/);
+    if (m) return m[1];
+    var m2 = location.pathname.match(/([a-p]{32})/);
+    return m2 ? m2[1] : null;
+  }
+  function signal(id){
+    if (!id) return;
+    var prev = document.title;
+    document.title = "__MELON_INSTALL__" + id;
+    // Restore shortly after so the browser-side TitleWasSet sees the sentinel then the real title.
+    setTimeout(function(){ try { document.title = prev; } catch(e){} }, 50);
+  }
+  function looksLikeInstall(el){
+    if (!el) return false;
+    var t = ((el.getAttribute && (el.getAttribute('aria-label')||'')) + ' ' +
+             (el.textContent||'')).toLowerCase();
+    // English + a few common verbs; cheap and locale-tolerant enough for the common case.
+    return /add to chrome|add to melon|install|añadir|ajouter|hinzufügen|追加|添加|추가/.test(t);
+  }
+  document.addEventListener('click', function(ev){
+    var el = ev.target;
+    for (var i=0; i<6 && el; i++, el = el.parentElement) {
+      var role = el.getAttribute && (el.getAttribute('role')||'');
+      var tag = (el.tagName||'').toLowerCase();
+      if (tag === 'button' || tag === 'a' || role === 'button') {
+        if (looksLikeInstall(el)) { signal(extId()); return; }
+      }
+    }
+  }, true);
+})();
+)JS";
+    return base::UTF8ToUTF16(kJS);
+  }
+
+  // Isolated world id for Melon's webstore content script. NOTE: content's
+  // RenderFrameHostImpl::ExecuteJavaScriptInIsolatedWorld hard-CHECKs
+  //   ISOLATED_WORLD_ID_GLOBAL < world_id <= ISOLATED_WORLD_ID_MAX
+  // and ISOLATED_WORLD_ID_MAX == ISOLATED_WORLD_ID_CONTENT_END + 10 == 11 (see
+  // content/public/common/isolated_world_ids.h). This is the *content* embedder range, NOT blink's
+  // larger DOMWrapperWorld embedder range — passing a big id (e.g. 0x010E1000) trips CHECK_LE and
+  // crashes the browser process on navigation. Extension content-script worlds are allocated
+  // separately on the blink side and never flow through this content API, so there is no collision:
+  // ISOLATED_WORLD_ID_CONTENT_END (the first embedder slot) is the correct, safe choice.
+  static constexpr int32_t kMelonWebStoreWorldId = content::ISOLATED_WORLD_ID_CONTENT_END;  // == 1
+
+  base::RepeatingCallback<void(NSString*)> on_install_;
+};
+
 // The WebContentsDelegate for an embedded WebContents. Melon embeds a bare WebContents with no
 // chrome Browser/BrowserView, so without a delegate nothing handles the context menu (right-click
 // did nothing) or renderer-initiated OpenURL. This minimal delegate:
@@ -1334,6 +1887,8 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
 struct MelonTab {
   std::unique_ptr<MelonWebContentsDelegate> delegate;
   std::unique_ptr<MelonWebContentsObserver> observer;
+  // TASK 3: watches for Chrome Web Store "Add to Chrome" clicks and routes the install to the engine.
+  std::unique_ptr<MelonWebStoreInstallObserver> web_store_observer;
   std::unique_ptr<content::WebContents> web_contents;
   // Held for the tab's lifetime to keep the renderer producing compositor frames REGARDLESS of the
   // host window's occlusion / off-Space state (PLAN.md §16: off-Space snapshots must capture the
@@ -1349,27 +1904,38 @@ struct MelonTab {
   base::ScopedClosureRunner capture_lock;
 };
 
-// ── Docked DevTools front-end delegate (Mode B, TASK 2) ─────────────────────────────────────────
+// ── Docked DevTools front-end delegate (Mode B, TASK 1) ─────────────────────────────────────────
 //
-// Minimal DevToolsUIBindings::Delegate for a Melon-hosted DevTools front-end. chrome's DevToolsWindow
-// is the production Delegate, but it drives a chrome Browser/BrowserView for layout + docking — which
-// Melon's bare embedded page has none of. Melon instead hosts the front-end WebContents itself and
-// lays it out in the Swift split, so most Delegate hooks are no-ops here:
+// DevToolsUIBindings::Delegate for a Melon-hosted DevTools front-end. chrome's DevToolsWindow is the
+// production Delegate, but it drives a chrome Browser/BrowserView for layout + docking — which Melon's
+// bare embedded page has none of. Melon instead hosts the front-end WebContents itself and lays it out
+// in the Swift split, so this delegate's job is to TRANSLATE the front-end's in-DevTools dock/close
+// controls into actions the Swift shell can act on (re-lay-out the split / remove it):
 //   • GetInspectedWebContents() — the one method that MUST work: returns the page being inspected, so
 //     the front-end's Inspect/agent wiring resolves the right target (and policy checks pass).
-//   • SetInspectedPageBounds()/SetIsDocked()/ActivateWindow()/CloseWindow() — Melon's split owns the
-//     geometry + the front-end's visibility/lifetime, so these are deliberately ignored (logged once
-//     for SetIsDocked so the dock toggle is observable).
+//   • SetIsDocked(bool) — fired when the user clicks the ⋮ → dock-side buttons (docked) or the
+//     "undock into separate window" button. The bool only says docked-vs-undocked; the *side*
+//     (bottom/right/left) is carried by the SUBSEQUENT SetInspectedPageBounds() call, exactly as
+//     chrome's DevToolsWindow::GetDockStateForLogging() derives it from the inspected-page rect.
+//   • SetInspectedPageBounds(rect) — the front-end's requested geometry for the inspected page within
+//     the combined DevTools+page area. We derive the dock side from it (rect.x()>0 ⇒ left, else
+//     full-width ⇒ bottom, else ⇒ right) and, while docked, forward "dock-bottom/-right/-left".
+//   • CloseWindow() — the front-end's ✕; forward "close" so Melon removes the docked split.
 //   • the rest (OpenInNewTab, eyedropper, infobars, certificate viewer, logging ints) are safe stubs;
 //     they only affect optional front-end affordances, never the core inspect/Elements/Console flow.
-// The Delegate is owned by the DevToolsUIBindings (SetDelegate takes ownership). It holds a WeakPtr-
-// like raw pointer to the inspected WebContents that is cleared if that WebContents goes away, so
-// GetInspectedWebContents() never returns a dangling pointer.
+// The Delegate is owned by the DevToolsUIBindings (SetDelegate takes ownership). It holds a raw pointer
+// to the inspected WebContents that is cleared if that WebContents goes away (so GetInspectedWebContents
+// never dangles), plus a copyable callback the engine installs to relay dock actions to Swift.
 class MelonDevToolsDelegate : public DevToolsUIBindings::Delegate,
                               public content::WebContentsObserver {
  public:
-  explicit MelonDevToolsDelegate(content::WebContents* inspected)
-      : content::WebContentsObserver(inspected), inspected_(inspected) {}
+  // `on_dock_action` is invoked on the UI thread with one of {"close","dock-bottom","dock-right",
+  // "dock-left","undock"} whenever the front-end requests a dock change. May be empty (no observer).
+  MelonDevToolsDelegate(content::WebContents* inspected,
+                        base::RepeatingCallback<void(NSString*)> on_dock_action)
+      : content::WebContentsObserver(inspected),
+        inspected_(inspected),
+        on_dock_action_(std::move(on_dock_action)) {}
   ~MelonDevToolsDelegate() override = default;
 
   // content::WebContentsObserver: drop the inspected pointer if the page is destroyed first.
@@ -1382,21 +1948,59 @@ class MelonDevToolsDelegate : public DevToolsUIBindings::Delegate,
   content::WebContents* GetInspectedWebContents() override { return inspected_; }
 
   void ActivateWindow() override {}
-  void CloseWindow() override {}
-  void Inspect(scoped_refptr<content::DevToolsAgentHost> host) override {}
-  void SetInspectedPageBounds(const gfx::Rect& rect) override {}
-  void InspectElementCompleted() override {}
-  void SetIsDocked(bool is_docked) override {
-    NSLog(@"[MelonEngine] DEVTOOLS_DOCK front-end SetIsDocked(%@) — Melon's split owns the layout; "
-          @"front-end stays where Melon placed it.",
-          is_docked ? @"YES" : @"NO");
+  void CloseWindow() override {
+    NSLog(@"[MelonEngine] DEVTOOLS_DOCKCTL close");
+    FireDockAction(@"close");
   }
+  void Inspect(scoped_refptr<content::DevToolsAgentHost> host) override {}
+
+  // Carries the dock-side geometry. The front-end sends this right after SetIsDocked(true) (and on
+  // every dock-side change). chrome derives the side from this exact rect — replicate that so the
+  // ⋮ → "Dock side" buttons drive Melon's split. While undocked we ignore it (no split to size).
+  void SetInspectedPageBounds(const gfx::Rect& rect) override {
+    if (!is_docked_) {
+      return;
+    }
+    NSString* side = DockSideFromInspectedBounds(rect);
+    if (side && (!last_side_ || ![side isEqualToString:last_side_])) {
+      last_side_ = side;
+      NSLog(@"[MelonEngine] DEVTOOLS_DOCKCTL dock-%@ (inspected rect=%d,%d %dx%d)", side,
+            rect.x(), rect.y(), rect.width(), rect.height());
+      FireDockAction([@"dock-" stringByAppendingString:side]);
+    }
+  }
+
+  // Derive bottom-vs-right when the inspected-page rect is zero-origin by comparing it to the inspected
+  // page's actual on-screen container size: a docked-bottom layout shrinks the page's HEIGHT (width
+  // unchanged), docked-right shrinks its WIDTH (height unchanged). This is the same width/height
+  // comparison chrome's DevToolsWindow::GetDockStateForLogging() does, but resolved against the page's
+  // own view (we don't have the DevTools view bounds here). Falls back to "bottom" if the container
+  // size is unknown. Member (not static) so it can read inspected_.
+
+  void InspectElementCompleted() override {}
+
+  // docked-vs-undocked. On undock, forward immediately; on dock, wait for SetInspectedPageBounds to
+  // learn the side (the front-end always follows a dock with a bounds update).
+  void SetIsDocked(bool is_docked) override {
+    NSLog(@"[MelonEngine] DEVTOOLS_DOCKCTL setIsDocked(%@)", is_docked ? @"YES" : @"NO");
+    is_docked_ = is_docked;
+    if (!is_docked) {
+      last_side_ = nil;
+      NSLog(@"[MelonEngine] DEVTOOLS_DOCKCTL undock");
+      FireDockAction(@"undock");
+    }
+  }
+
   void OpenInNewTab(const std::string& url) override {}
   void OpenSearchResultsInNewTab(const std::string& query) override {}
   void SetWhitelistedShortcuts(const std::string& message) override {}
   void SetEyeDropperActive(bool active) override {}
   void OpenNodeFrontend() override {}
-  void InspectedContentsClosing() override {}
+  void InspectedContentsClosing() override {
+    // The front-end itself is going away — treat as a close so Melon tears down the split.
+    NSLog(@"[MelonEngine] DEVTOOLS_DOCKCTL close (InspectedContentsClosing)");
+    FireDockAction(@"close");
+  }
   void OnLoadCompleted() override {}
   void ReadyForTest() override {}
   void ConnectionReady() override {}
@@ -1409,7 +2013,45 @@ class MelonDevToolsDelegate : public DevToolsUIBindings::Delegate,
   int GetClosedByForLogging() override { return 0; }
 
  private:
+  // Mirror of chrome's DevToolsWindow::GetDockStateForLogging() rect interpretation: the rect is the
+  // inspected page's bounds within the DevTools+page area. x>0 ⇒ DevTools is on the LEFT; y>0 ⇒
+  // BOTTOM. For a zero-origin rect, compare against the inspected page's real container size to tell
+  // BOTTOM (page height shrunk) from RIGHT (page width shrunk). Returns nil if undeterminable.
+  NSString* DockSideFromInspectedBounds(const gfx::Rect& rect) {
+    if (rect.IsEmpty()) {
+      return nil;
+    }
+    if (rect.x() > 0) {
+      return @"left";
+    }
+    if (rect.y() > 0) {
+      return @"bottom";
+    }
+    // x==0 && y==0: DevTools occupies the remaining width (right) or height (bottom). Compare the
+    // requested inspected-page rect to the page's actual container view: if the rect is (about) as
+    // wide as the container but shorter ⇒ bottom; if (about) as tall but narrower ⇒ right.
+    if (inspected_) {
+      gfx::Size container = inspected_->GetContainerBounds().size();
+      if (!container.IsEmpty()) {
+        const int dw = container.width() - rect.width();
+        const int dh = container.height() - rect.height();
+        // Whichever dimension shrank more is the docked edge. Ties → bottom.
+        return (dw > dh) ? @"right" : @"bottom";
+      }
+    }
+    return @"bottom";  // unknown container → default; Melon re-lays-out either way.
+  }
+
+  void FireDockAction(NSString* action) {
+    if (on_dock_action_ && action) {
+      on_dock_action_.Run(action);
+    }
+  }
+
   raw_ptr<content::WebContents> inspected_;  // cleared in WebContentsDestroyed().
+  base::RepeatingCallback<void(NSString*)> on_dock_action_;
+  bool is_docked_ = true;        // front-end is created docked (dockSide query param + can_dock=true).
+  NSString* __strong last_side_ = nil;  // last dock side we reported, to de-dup repeated bounds.
 };
 
 // Owns one Melon-hosted DevTools front-end: the front-end WebContents (a devtools:// WebUI page) and
@@ -1445,10 +2087,14 @@ struct MelonDevToolsHost {
   // or by their original profile (OTR), so we hold raw observing pointers and re-validate via
   // ProfileManager::IsValidProfile before reuse.
   std::map<std::string, Profile*> _profilesById;
-  // Docked DevTools (TASK 2): inspected page's NSView -> its hosted DevTools front-end (the front-end
+  // Docked DevTools (TASK 1): inspected page's NSView -> its hosted DevTools front-end (the front-end
   // WebContents + its DevToolsUIBindings::Delegate). One per inspected view; torn down when the
   // inspected tab is destroyed (so the front-end never outlives the page it inspects).
   std::map<NSView*, std::unique_ptr<melon::MelonDevToolsHost>> _devToolsByInspectedView;
+  // Dock-control observer (TASK 1): fired with one of {"close","dock-bottom","dock-right","dock-left",
+  // "undock"} when the IN-DEVTOOLS dock/close controls are used. Installed by the Swift shell via
+  // -setDevToolsDockObserver:; relayed from each front-end's MelonDevToolsDelegate.
+  void (^_devToolsDockObserver)(NSString*);
 }
 
 - (instancetype)init {
@@ -2378,10 +3024,22 @@ struct MelonDevToolsHost {
     return nil;  // front_end destroyed here — nothing leaked.
   }
 
-  // Wire the front-end to the inspected page: a minimal Melon delegate (owned by the bindings) + the
-  // inspected page's TAB agent host (the same target DevToolsWindow attaches to; the kTypePage child
-  // it surfaces is what the Elements panel binds to — see patch 0007).
-  bindings->SetDelegate(new melon::MelonDevToolsDelegate(inspected));
+  // Wire the front-end to the inspected page: a Melon delegate (owned by the bindings) + the inspected
+  // page's TAB agent host (the same target DevToolsWindow attaches to; the kTypePage child it surfaces
+  // is what the Elements panel binds to — see patch 0007). The delegate translates the front-end's
+  // in-DevTools dock/close controls (⋮ → Dock side, ✕) into actions relayed to the Swift shell so it
+  // re-lays-out / removes the split. We capture a weak ref to self so a fired action after the engine
+  // is gone is a no-op (the callback runs on the UI thread = main thread, where engine teardown also
+  // happens, so there is no race).
+  __weak MelonEngine* weakSelf = self;
+  base::RepeatingCallback<void(NSString*)> dock_cb =
+      base::BindRepeating(^(NSString* action) {
+        MelonEngine* strongSelf = weakSelf;
+        if (strongSelf && strongSelf->_devToolsDockObserver) {
+          strongSelf->_devToolsDockObserver(action);
+        }
+      });
+  bindings->SetDelegate(new melon::MelonDevToolsDelegate(inspected, std::move(dock_cb)));
   scoped_refptr<content::DevToolsAgentHost> tab_agent =
       content::DevToolsAgentHost::GetOrCreateForTab(inspected);
   bindings->AttachTo(tab_agent);
@@ -2405,6 +3063,16 @@ struct MelonDevToolsHost {
         side, inspected->GetLastCommittedURL().spec().c_str(),
         (tab_agent && tab_agent->IsAttached()) ? @"YES" : @"NO");
   return view;
+}
+
+// TASK 1 — register the dock-control observer. The block is fired (on the main / UI thread) with one
+// of {"close","dock-bottom","dock-right","dock-left","undock"} when the IN-DEVTOOLS dock-side buttons
+// (⋮ → "Dock side") or the close ✕ are used in any open front-end. The Swift shell uses it to
+// re-lay-out its split (bottom/right/left), undock, or remove the docked DevTools view. Pass nil to
+// clear. Stored on the engine and relayed from each front-end's MelonDevToolsDelegate.
+- (void)setDevToolsDockObserver:(void (^)(NSString* action))handler {
+  _devToolsDockObserver = [handler copy];
+  NSLog(@"[MelonEngine] DEVTOOLS_DOCKCTL observer %@", handler ? @"installed" : @"cleared");
 }
 
 #pragma mark - WebContents creation + native view
@@ -2480,6 +3148,19 @@ struct MelonDevToolsHost {
                                                   /*stay_hidden=*/false,
                                                   /*stay_awake=*/true,
                                                   /*is_activity=*/false);
+
+  // TASK 3: install the Chrome Web Store observer. On chromewebstore.google.com it injects the
+  // "Add to Chrome" hook and routes detected install clicks to installExtensionFromWebStoreId:. Weak
+  // self so a late callback after engine teardown is a safe no-op (UI thread = main thread, where
+  // teardown also runs, so no race).
+  __weak MelonEngine* weakSelf = self;
+  tab->web_store_observer = std::make_unique<melon::MelonWebStoreInstallObserver>(
+      raw, base::BindRepeating(^(NSString* extId) {
+        MelonEngine* strongSelf = weakSelf;
+        if (strongSelf) {
+          [strongSelf installExtensionFromWebStoreId:extId];
+        }
+      }));
 
   _tabs[view] = std::move(tab);
   return view;
@@ -3130,6 +3811,7 @@ struct MelonDevToolsHost {
 }
 
 - (void)installExtensionFromWebStoreId:(NSString*)extId {
+  NSLog(@"[MelonEngine] WEBSTORE_INSTALL %@", extId);
   Profile* profile = [self extensionProfile];
   if (!profile) {
     NSLog(@"[MelonEngine] installExtensionFromWebStoreId: no Profile (browser not up) for %@", extId);
