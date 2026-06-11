@@ -15,7 +15,6 @@ struct PaneHeader: View {
     var split = false
 
     @State private var showDownloads = false
-    @State private var installedId: String?
 
     private var info: TabInfo? { browser.info(tabId) }
     private var focused: Bool { browser.activeTabId == tabId }
@@ -31,10 +30,13 @@ struct PaneHeader: View {
             }
             capsule
             if focused {
-                if let extId = webStoreExtId { addToMelonButton(extId) }
                 downloadsButton
-                if #available(macOS 15.4, *) { ExtensionsBar(browser: browser, refreshKey: extKey) }
                 splitMenu
+                // ONE Arc-style controls button (sliders): extensions (incl. unpinned), screenshot,
+                // share, dev tools, page settings, secure indicator — replaces the old two puzzle icons.
+                if #available(macOS 15.4, *) {
+                    BrowserControlsButton(browser: browser, tabId: tabId, accentHex: accent, refreshKey: extKey)
+                }
             }
             if split { navButton("xmark", true) { browser.closePane(tabId) } }
         }
@@ -115,21 +117,6 @@ struct PaneHeader: View {
 
     // MARK: - Action cluster (focused pane)
 
-    @ViewBuilder private func addToMelonButton(_ extId: String) -> some View {
-        let done = installedId == extId
-        Button { install(extId) } label: {
-            HStack(spacing: 4) {
-                Image(systemName: done ? "checkmark" : "plus").font(.system(size: 10, weight: .bold))
-                Text(done ? "Added" : "Add to Melon").font(.system(size: 11, weight: .semibold))
-            }
-            .padding(.horizontal, 9).padding(.vertical, 5)
-            .foregroundStyle(done ? Theme.running : .white)
-            .background(done ? Theme.running.opacity(0.18) : Theme.accent(accent).opacity(0.95), in: Capsule())
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain).help(done ? "Added to Melon" : "Add this extension to Melon")
-    }
-
     @ViewBuilder private var downloadsButton: some View {
         if !downloads.items.isEmpty {
             Button { showDownloads.toggle() } label: {
@@ -163,25 +150,6 @@ struct PaneHeader: View {
         .buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden)
         .frame(width: 30)
         .help("Split View")
-    }
-
-    /// The 32-char [a-p] extension id if this pane's tab is a Chrome Web Store detail page, else nil.
-    private var webStoreExtId: String? {
-        guard let url = info?.url, url.contains("chromewebstore.google.com") else { return nil }
-        for part in url.split(whereSeparator: { "/?#&".contains($0) }) {
-            let s = String(part)
-            if s.count == 32 && s.allSatisfy({ ("a"..."p").contains($0) }) { return s }
-        }
-        return nil
-    }
-
-    private func install(_ id: String) {
-        if #available(macOS 15.4, *) {
-            WebExtensionsManager.shared.installFromWebStore(id)
-        } else {
-            EngineBridge.shared.engine?.installExtension(fromWebStoreId: id)
-        }
-        installedId = id
     }
 
     private func navButton(_ icon: String, _ enabled: Bool, action: @escaping () -> Void) -> some View {

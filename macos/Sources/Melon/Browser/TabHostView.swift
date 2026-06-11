@@ -303,9 +303,13 @@ final class PaneView: NSView {
         super.layout()
         let w = bounds.width, h = bounds.height
         let inset = Theme.cardInset
-        // Header spans the pane top (in the title-bar strip for the top row); the card floats beneath it.
-        headerHost.frame = NSRect(x: inset, y: h - headerHeight, width: max(0, w - inset * 2), height: headerHeight)
-        let cardTop = h - headerHeight
+        // Header sits a little below the window top (clears the title-bar strip), and the card floats a
+        // clear GAP below the header — so the space-color frame shows between the address bar and the
+        // page (Arc); the header never overlaps the card.
+        let topMargin: CGFloat = 4
+        let gap = inset
+        headerHost.frame = NSRect(x: inset, y: h - headerHeight - topMargin, width: max(0, w - inset * 2), height: headerHeight)
+        let cardTop = h - headerHeight - topMargin - gap
         card.frame = NSRect(x: inset, y: inset, width: max(0, w - inset * 2), height: max(0, cardTop - inset))
         updateBorder()
         if let dt = devToolsView {
