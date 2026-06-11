@@ -306,6 +306,13 @@ final class BrowserModel: ObservableObject {
     func togglePin(_ id: UUID) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
         tabs[idx].pinned.toggle()
+        persistSession()
+    }
+    /// Set a tab's pinned state explicitly (drag a tab into / out of the pinned area).
+    func setPinned(_ id: UUID, _ pinned: Bool) {
+        guard let idx = tabs.firstIndex(where: { $0.id == id }), tabs[idx].pinned != pinned else { return }
+        tabs[idx].pinned = pinned
+        persistSession()
     }
 
     /// Reorder the sidebar tabs (drag-to-reorder): move `id` to just before `target`, or to the end

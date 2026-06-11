@@ -55,36 +55,53 @@ struct SidebarView: View {
             Spacer(minLength: 0)
             spaceBar
         }
-        .background(
-            ZStack {
-                // The space's color fills the WHOLE window (Arc) — the sidebar and the margin around
-                // the web card share this ONE flat frame tone; the page floats as a card inside it.
-                Theme.frame(activeSpace?.accent)
-                Image(nsImage: Theme.grain).resizable(resizingMode: .tile)
-                    .opacity(0.05).blendMode(.plusLighter).allowsHitTesting(false)
-            }
-            .ignoresSafeArea()   // paint behind the title-bar / traffic-light area too
-        )
+        // Transparent: the SeamlessSplitView behind every pane paints ONE continuous space-color frame
+        // + grain for the whole window, so the sidebar shares it seamlessly (no per-region background,
+        // no seam, no divider line). See MainWindowController.SeamlessSplitView.
         .environment(\.spaceAccentHex, activeSpace?.accent)   // rows auto-adapt text contrast (§11)
         .frame(minWidth: 230)
     }
 
-    // MARK: - Pinned favicon tiles (Arc top grid)
+    // MARK: - Pinned favicon tiles (Arc top grid of large icons)
+
+    /// Tabs currently shown as split panes — excluded from the regular list so they aren't duplicated
+    /// (they appear once in the Split View group). §8.
+    private var paneIds: Set<UUID> { browser.isSplit ? Set(browser.paneOrder) : [] }
 
     private var pinned: [TabInfo] { browser.visibleTabs.filter { $0.pinned } }
-    private var open: [TabInfo] { browser.visibleTabs.filter { !$0.pinned } }
+    private var open: [TabInfo] { browser.visibleTabs.filter { !$0.pinned && !paneIds.contains($0.id) } }
 
+    @State private var pinDropTargeted = false
+
+    /// Arc's "favorites" grid: pinned tabs as LARGE rounded icon tiles (favicon only). Drop a tab here
+    /// to pin it. Shown even when empty (as a slim drop target) so dragging a tab up always pins it.
     @ViewBuilder private var pinnedTiles: some View {
-        if !pinned.isEmpty {
-            VStack(spacing: 2) {
-                ForEach(pinned) { tab in
-                    PinnedRow(tab: tab, active: tab.id == browser.activeTabId,
-                              select: { browser.select(tab.id) },
-                              unpin: { browser.togglePin(tab.id) },
-                              close: { browser.closeTab(tab.id) })
+        let cols = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
+        VStack(spacing: 6) {
+            if !pinned.isEmpty {
+                LazyVGrid(columns: cols, spacing: 8) {
+                    ForEach(pinned) { tab in
+                        PinnedTile(tab: tab, active: tab.id == browser.activeTabId,
+                                   select: { browser.select(tab.id) },
+                                   unpin: { browser.setPinned(tab.id, false) },
+                                   close: { browser.closeTab(tab.id) })
+                    }
                 }
+            } else if pinDropTargeted {
+                Text("Drop to pin").font(.system(size: 11))
+                    .foregroundStyle(Theme.frameTextMuted(activeSpace?.accent))
+                    .frame(maxWidth: .infinity).frame(height: 30)
             }
-            .padding(.horizontal, 8).padding(.bottom, 4)
+        }
+        .padding(.horizontal, 10).padding(.top, 2).padding(.bottom, pinned.isEmpty ? 0 : 4)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(Theme.accent(activeSpace?.accent).opacity(pinDropTargeted ? 0.8 : 0), lineWidth: 1.5)
+                .padding(.horizontal, 6)
+        )
+        .contentShape(Rectangle())
+        .onDrop(of: [.text], isTargeted: $pinDropTargeted) { providers in
+            TabRow.loadDraggedID(providers) { browser.setPinned($0, true) }
         }
     }
 
@@ -465,9 +482,10 @@ private struct FolderRow: View {
     }
 }
 
-/// A pinned-tab row (Arc's "pinned items" list above the separator): favicon + title, a subtle pin
-/// glyph, and an unpin/close affordance on hover. Drag to reorder; drop a tab here to keep it pinned.
-private struct PinnedRow: View {
+/// A pinned-tab tile (Arc's "favorites" grid): a LARGE rounded icon showing the favicon only — these
+/// are the always-open apps (Gmail, etc.). Active = accent pill + ring; hover reveals a close button.
+/// Drag to reorder/unpin; right-click to unpin/close.
+private struct PinnedTile: View {
     let tab: TabInfo
     let active: Bool
     var select: () -> Void
@@ -477,35 +495,35 @@ private struct PinnedRow: View {
     @Environment(\.spaceAccentHex) private var accentHex
 
     var body: some View {
-        HStack(spacing: 9) {
-            Favicon(tab: tab, size: 16)
-            Text(tab.title.isEmpty ? "Pinned" : tab.title)
-                .font(.system(size: 13)).foregroundStyle(active ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex))
-                .lineLimit(1).truncationMode(.tail)
-            Spacer(minLength: 0)
-            Image(systemName: "pin.fill").font(.system(size: 9))
-                .foregroundStyle(Theme.frameTextFaint(accentHex)).opacity(hover ? 0 : 0.6)
-                .frame(width: hover ? 0 : 14)
-            if hover {
-                Button(action: close) {
-                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: 18, height: 18)
-                        .background(Theme.framePill(accentHex, active: false), in: RoundedRectangle(cornerRadius: 5))
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain)
+        Favicon(tab: tab, size: 24)
+            .frame(maxWidth: .infinity)
+            .frame(height: 46)
+            .background(
+                RoundedRectangle(cornerRadius: 11)
+                    .fill(Theme.framePill(accentHex, active: active || hover))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 11)
+                    .strokeBorder(Theme.accent(accentHex).opacity(active ? 0.7 : 0), lineWidth: 1.5)
+            )
+            .overlay(alignment: .topTrailing) {
+                if hover {
+                    Button(action: close) {
+                        Image(systemName: "xmark.circle.fill").font(.system(size: 12))
+                            .foregroundStyle(Theme.frameText(accentHex))
+                            .background(Circle().fill(Theme.frameDark(accentHex)))
+                    }.buttonStyle(.plain).offset(x: 4, y: -4)
+                }
             }
-        }
-        .padding(.horizontal, 8).padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 8)
-            .fill(active ? Theme.framePill(accentHex, active: true) : (hover ? Theme.framePill(accentHex, active: false) : .clear)))
-        .contentShape(Rectangle())
-        .onTapGesture(perform: select)
-        .onHover { hover = $0 }
-        .onDrag { TabRow.dragProvider(for: tab.id) }
-        .contextMenu {
-            Button("Unpin", action: unpin)
-            Button("Close Tab", action: close)
-        }
+            .contentShape(Rectangle())
+            .onTapGesture(perform: select)
+            .onHover { hover = $0 }
+            .onDrag { TabRow.dragProvider(for: tab.id) }
+            .help(tab.title.isEmpty ? "Pinned" : tab.title)
+            .contextMenu {
+                Button("Unpin", action: unpin)
+                Button("Close Tab", action: close)
+            }
     }
 }
 
