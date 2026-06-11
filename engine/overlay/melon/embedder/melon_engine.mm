@@ -2166,13 +2166,11 @@ class MelonDevToolsDelegate : public DevToolsUIBindings::Delegate,
     if (!is_docked_) {
       return;
     }
-    NSString* side = DockSideFromInspectedBounds(rect);
-    if (side && (!last_side_ || ![side isEqualToString:last_side_])) {
-      last_side_ = side;
-      NSLog(@"[MelonEngine] DEVTOOLS_DOCKCTL dock-%@ (inspected rect=%d,%d %dx%d)", side,
-            rect.x(), rect.y(), rect.width(), rect.height());
-      FireDockAction([@"dock-" stringByAppendingString:side]);
-    }
+    // Relay the EXACT geometry the front-end wants for the inspected page (its view fills the card; this
+    // is the sub-rect, top-left origin, DIPs, it leaves blank for the page). The Swift shell positions
+    // the page there — so there is no blank gap and the page tracks the front-end's panels/dock side.
+    FireDockAction([NSString stringWithFormat:@"bounds:%d,%d,%d,%d", rect.x(), rect.y(),
+                                              rect.width(), rect.height()]);
   }
 
   // Derive bottom-vs-right when the inspected-page rect is zero-origin by comparing it to the inspected
