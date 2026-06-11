@@ -75,21 +75,27 @@ private struct BrowserControlsPopover: View {
             }
             tapRow("printer", "Print") { printPage() }
 
+            // Inline cert details (expanding within THIS popover — a nested popover would dismiss the
+            // parent). Toggled by the Secure row below.
+            if showCert {
+                Divider().overlay(Theme.separator)
+                CertificatePopover(info: browser.securityInfo(tabId))
+            }
             Divider().overlay(Theme.separator)
             HStack(spacing: 8) {
-                Button { if hasPage { showCert.toggle() } } label: {
+                Button { if hasPage { withAnimation(.easeOut(duration: 0.12)) { showCert.toggle() } } } label: {
                     HStack(spacing: 8) {
                         Image(systemName: secure ? "lock.fill" : "exclamationmark.triangle.fill")
                             .font(.system(size: 11)).foregroundStyle(secure ? Theme.doneUnseen : Theme.needsYou)
                         Text(secure ? "Secure" : (hasPage ? "Not Secure" : "—"))
                             .font(.system(size: 12)).foregroundStyle(Theme.text)
-                        if hasPage { Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(Theme.textFaint) }
+                        if hasPage {
+                            Image(systemName: showCert ? "chevron.down" : "chevron.right")
+                                .font(.system(size: 9)).foregroundStyle(Theme.textFaint)
+                        }
                     }.contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .popover(isPresented: $showCert, arrowEdge: .top) {
-                    CertificatePopover(info: browser.securityInfo(tabId))
-                }
                 Spacer()
                 Menu {
                     Button("Open Web Store") { browser.newTab(url: URL(string: "https://chromewebstore.google.com")) }
