@@ -35,6 +35,7 @@ private struct BrowserControlsPopover: View {
     @ObservedObject var manager = WebExtensionsManager.shared
     let tabId: UUID
 
+    @State private var showCert = false
     private var info: TabInfo? { browser.info(tabId) }
     private var secure: Bool { info?.url.hasPrefix("https://") ?? false }
     private var hasPage: Bool { !(info?.url.isEmpty ?? true) }
@@ -74,10 +75,19 @@ private struct BrowserControlsPopover: View {
 
             Divider().overlay(Theme.separator)
             HStack(spacing: 8) {
-                Image(systemName: secure ? "lock.fill" : "exclamationmark.triangle.fill")
-                    .font(.system(size: 11)).foregroundStyle(secure ? Theme.doneUnseen : Theme.needsYou)
-                Text(secure ? "Secure" : (hasPage ? "Not Secure" : "—"))
-                    .font(.system(size: 12)).foregroundStyle(Theme.text)
+                Button { if hasPage { showCert.toggle() } } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: secure ? "lock.fill" : "exclamationmark.triangle.fill")
+                            .font(.system(size: 11)).foregroundStyle(secure ? Theme.doneUnseen : Theme.needsYou)
+                        Text(secure ? "Secure" : (hasPage ? "Not Secure" : "—"))
+                            .font(.system(size: 12)).foregroundStyle(Theme.text)
+                        if hasPage { Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(Theme.textFaint) }
+                    }.contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .popover(isPresented: $showCert, arrowEdge: .top) {
+                    CertificatePopover(info: browser.securityInfo(tabId))
+                }
                 Spacer()
                 Menu {
                     Button("Open Web Store") { browser.newTab(url: URL(string: "https://chromewebstore.google.com")) }
@@ -256,6 +266,61 @@ private struct ExtensionTile: View {
             Toggle("Enabled", isOn: Binding(get: { item.enabled }, set: { WebExtensionsManager.shared.setEnabled(item, $0) }))
             if item.hasOptions { Button("Options") { WebExtensionsManager.shared.openOptions(item) } }
             Button("Remove", role: .destructive) { WebExtensionsManager.shared.remove(item) }
+        }
+    }
+}
+
+/// SSL / connection-security details for the active page, shown when the Secure indicator is clicked
+/// (the engine's `securityInfoForView:`): connection state, who the cert was issued to / by, validity.
+struct CertificatePopover: View {
+    let info: [String: Any]
+
+    private var secure: Bool { (info["secure"] as? Bool) ?? false }
+    private var host: String { (info["host"] as? String) ?? "" }
+    private var hasCert: Bool { (info["hasCert"] as? Bool) ?? false }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: secure ? "lock.fill" : "lock.open.fill")
+                    .font(.system(size: 13)).foregroundStyle(secure ? Theme.doneUnseen : Theme.needsYou)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(secure ? "Connection is secure" : "Connection is not secure")
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
+                    Text(host).font(.system(size: 11)).foregroundStyle(Theme.textMuted).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }.padding(12)
+            Divider().overlay(Theme.separator)
+            if hasCert {
+                VStack(alignment: .leading, spacing: 8) {
+                    row("Issued to", str("subject"))
+                    if !str("org").isEmpty { row("Organization", str("org")) }
+                    row("Issued by", str("issuer"))
+                    row("Valid from", date("validFrom"))
+                    row("Valid until", date("validTo"))
+                }.padding(12)
+            } else {
+                Text(secure ? "Certificate details unavailable." : "This site does not use a secure (HTTPS) connection. Information you send can be read by others.")
+                    .font(.system(size: 11)).foregroundStyle(Theme.textMuted)
+                    .fixedSize(horizontal: false, vertical: true).padding(12)
+            }
+        }
+        .frame(width: 300)
+        .background(Theme.sidebarTop)
+    }
+
+    private func str(_ k: String) -> String { (info[k] as? String) ?? "" }
+    private func date(_ k: String) -> String {
+        guard let s = info[k] as? Double, s > 0 else { return "—" }
+        let f = DateFormatter(); f.dateStyle = .medium; f.timeStyle = .none
+        return f.string(from: Date(timeIntervalSince1970: s))
+    }
+    private func row(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(label.uppercased()).font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textFaint)
+            Text(value.isEmpty ? "—" : value).font(.system(size: 12)).foregroundStyle(Theme.text)
+                .textSelection(.enabled).lineLimit(2)
         }
     }
 }

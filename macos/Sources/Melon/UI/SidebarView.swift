@@ -20,6 +20,7 @@ extension EnvironmentValues {
 struct SidebarView: View {
     @ObservedObject var browser: BrowserModel
     @ObservedObject var model: AppModel
+    @ObservedObject var bookmarks: BookmarksStore
     @ObservedObject private var downloads = DownloadsManager.shared
 
     var openCommandBar: (CommandBarMode) -> Void
@@ -82,9 +83,10 @@ struct SidebarView: View {
                 LazyVGrid(columns: cols, spacing: 8) {
                     ForEach(pinned) { tab in
                         PinnedTile(tab: tab, active: tab.id == browser.activeTabId,
+                                   live: browser.host(for: tab.id) != nil,
                                    select: { browser.select(tab.id) },
                                    unpin: { browser.setPinned(tab.id, false) },
-                                   close: { browser.closeTab(tab.id) })
+                                   remove: { browser.closeTab(tab.id, force: true) })
                     }
                 }
             } else if pinDropTargeted {
@@ -159,6 +161,7 @@ struct SidebarView: View {
                         .onDrop(of: [.text], isTargeted: $endDropTargeted) { providers in
                             TabRow.loadDraggedID(providers) { browser.setFolder($0, nil); browser.moveTab($0, before: nil) }
                         }
+                    bookmarksGroup     // ⌘D bookmarks as a list at the bottom (§ bookmarking)
                 }
                 .frame(minHeight: geo.size.height, alignment: .top)
                 .animation(.spring(response: 0.32, dampingFraction: 0.82), value: open.map(\.id))  // smooth reorder
@@ -198,6 +201,37 @@ struct SidebarView: View {
         }
     }
 
+    @State private var bookmarksCollapsed = false
+
+    /// Bookmarks (⌘D) as a collapsible list of regular rows at the bottom of the sidebar — like the
+    /// pinned favorites but full-width rows, not square tiles. Click opens in a new tab; right-click removes.
+    @ViewBuilder private var bookmarksGroup: some View {
+        if !bookmarks.items.isEmpty {
+            VStack(alignment: .leading, spacing: 1) {
+                Button { withAnimation(.easeOut(duration: 0.15)) { bookmarksCollapsed.toggle() } } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: bookmarksCollapsed ? "chevron.right" : "chevron.down")
+                            .font(.system(size: 9, weight: .semibold)).frame(width: 10)
+                        Image(systemName: "bookmark.fill").font(.system(size: 9))
+                        Text("Bookmarks").font(.system(size: 11, weight: .semibold))
+                        Spacer()
+                        Text("\(bookmarks.items.count)").font(.system(size: 10))
+                    }
+                    .foregroundStyle(Theme.frameTextMuted(activeSpace?.accent))
+                    .padding(.horizontal, 8).padding(.vertical, 5).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                if !bookmarksCollapsed {
+                    ForEach(bookmarks.items) { bm in
+                        BookmarkRow(entry: bm,
+                                    open: { browser.go(bm.url, newTab: true) },
+                                    remove: { bookmarks.remove(bm) })
+                    }
+                }
+            }
+            .padding(.top, 4)
+        }
+    }
+
     @ViewBuilder private func tabRow(_ tab: TabInfo, indented: Bool) -> some View {
         TabRow(tab: tab, active: tab.id == browser.activeTabId, indented: indented,
                canMoveUp: browser.canMoveTab(tab.id, by: -1),
@@ -212,6 +246,8 @@ struct SidebarView: View {
                moveUp: { browser.moveTab(tab.id, by: -1) },
                moveDown: { browser.moveTab(tab.id, by: 1) },
                move: { dragged in browser.moveTab(dragged, before: tab.id) },
+               split: { dragged in browser.splitTabs(dragged, with: tab.id) },
+               mute: { browser.toggleMute(tab.id) },
                addToNewFolder: { browser.newFolder(containing: tab.id) },
                moveToFolder: { browser.setFolder(tab.id, $0) })
     }
@@ -306,6 +342,39 @@ struct SidebarView: View {
 
 // MARK: - Rows / tiles
 
+/// How a tab-drop over a row is being interpreted, for live visual feedback.
+enum TabDropMode { case none, reorder, split }
+
+/// Drop handling for a sidebar tab row: dropping near the top/bottom EDGE reorders (insertion bar);
+/// dropping on the CENTER splits this tab side-by-side with the dragged one (Arc's drag-onto-tab split).
+private struct TabDropDelegate: DropDelegate {
+    let rowHeight: CGFloat
+    let targetId: UUID
+    @Binding var mode: TabDropMode
+    var reorder: (UUID) -> Void
+    var split: (UUID) -> Void
+
+    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [.text]) }
+    func dropEntered(info: DropInfo) { mode = bandMode(info) }
+    func dropUpdated(info: DropInfo) -> DropProposal? { mode = bandMode(info); return DropProposal(operation: .move) }
+    func dropExited(info: DropInfo) { mode = .none }
+
+    private func bandMode(_ info: DropInfo) -> TabDropMode {
+        let y = info.location.y
+        return (y > rowHeight * 0.30 && y < rowHeight * 0.70) ? .split : .reorder
+    }
+    func performDrop(info: DropInfo) -> Bool {
+        let isSplit = (mode == .split)
+        mode = .none
+        guard let p = info.itemProviders(for: [.text]).first else { return false }
+        _ = p.loadObject(ofClass: NSString.self) { obj, _ in
+            guard let s = obj as? String, let id = UUID(uuidString: s), id != targetId else { return }
+            DispatchQueue.main.async { isSplit ? split(id) : reorder(id) }
+        }
+        return true
+    }
+}
+
 private struct TabRow: View {
     let tab: TabInfo
     let active: Bool
@@ -322,10 +391,13 @@ private struct TabRow: View {
     var moveUp: () -> Void
     var moveDown: () -> Void
     var move: (UUID) -> Void
+    var split: (UUID) -> Void = { _ in }
+    var mute: () -> Void = {}
     var addToNewFolder: () -> Void = {}
     var moveToFolder: (UUID?) -> Void = { _ in }
     @State private var hover = false
-    @State private var dropTargeted = false
+    @State private var dropMode: TabDropMode = .none
+    @State private var rowHeight: CGFloat = 32
     @Environment(\.spaceAccentHex) private var accentHex
 
     var body: some View {
@@ -342,6 +414,14 @@ private struct TabRow: View {
                 .foregroundStyle(active ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex))
                 .lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 0)
+            // Audio indicator / mute toggle — shows when the tab is playing audio or is muted (Arc/Chrome).
+            if (tab.audible || tab.muted) && !hover {
+                Button(action: mute) {
+                    Image(systemName: tab.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(.system(size: 9)).foregroundStyle(Theme.frameTextMuted(accentHex))
+                        .frame(width: 16, height: 16).contentShape(Rectangle())
+                }.buttonStyle(.plain).help(tab.muted ? "Unmute" : "Mute")
+            }
             // Fixed-size trailing slot: hovering reveals the close button WITHOUT shifting the row
             // (the slot is always 18×18). Spinner shows while loading & not hovered.
             ZStack {
@@ -370,28 +450,36 @@ private struct TabRow: View {
         )
         .animation(.easeOut(duration: 0.18), value: active)   // Arc's smooth tab transitions
         .animation(.easeOut(duration: 0.12), value: hover)
-        // Refined insertion indicator: a leading dot + a soft-glowing rounded bar (Arc-like).
+        .background(GeometryReader { g in Color.clear.onAppear { rowHeight = g.size.height } })
+        // Drop feedback: an insertion bar (reorder, dropping near an edge) OR a full-row accent ring
+        // (split, dropping on the row's center → side-by-side split with this tab).
         .overlay(alignment: .top) {
-            if dropTargeted {
+            if dropMode == .reorder {
                 HStack(spacing: 4) {
                     Circle().fill(Theme.accent(nil)).frame(width: 6, height: 6)
                     Capsule().fill(Theme.accent(nil)).frame(height: 2.5)
                 }
                 .padding(.horizontal, 6).offset(y: -2)
                 .shadow(color: Theme.accent(nil).opacity(0.55), radius: 3)
-                .transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.12), value: dropTargeted)
+        .overlay {
+            if dropMode == .split {
+                RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.accent(nil), lineWidth: 2)
+                    .overlay(Image(systemName: "rectangle.split.2x1").font(.system(size: 11))
+                        .foregroundStyle(Theme.accent(nil)), alignment: .trailing)
+            }
+        }
+        .animation(.easeOut(duration: 0.1), value: dropMode)
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
         .onHover { hover = $0 }
         .onDrag { Self.dragProvider(for: tab.id) }
-        .onDrop(of: [.text], isTargeted: $dropTargeted) { providers in
-            Self.loadDraggedID(providers, move)
-        }
+        .onDrop(of: [.text], delegate: TabDropDelegate(rowHeight: rowHeight, targetId: tab.id,
+                                                       mode: $dropMode, reorder: move, split: split))
         .contextMenu {
             Button(tab.pinned ? "Unpin" : "Pin", action: pin)
+            Button(tab.muted ? "Unmute Tab" : "Mute Tab", action: mute)
             Button("Duplicate", action: duplicate)
             Button("Copy Link", action: copyLink)
             Divider()
@@ -483,14 +571,16 @@ private struct FolderRow: View {
 }
 
 /// A pinned-tab tile (Arc's "favorites" grid): a LARGE rounded icon showing the favicon only — these
-/// are the always-open apps (Gmail, etc.). Active = accent pill + ring; hover reveals a close button.
-/// Drag to reorder/unpin; right-click to unpin/close.
+/// are the always-open apps (Gmail, etc.). Pinned tabs are UNCLOSABLE the normal way: there is NO ✕
+/// button — ⌘W only hibernates them (keeps the favorite), and you remove one via right-click ▸ Remove.
+/// A hibernated (closed-but-kept) tile is dimmed. Active = accent pill + ring. Drag to reorder.
 private struct PinnedTile: View {
     let tab: TabInfo
     let active: Bool
+    var live: Bool
     var select: () -> Void
     var unpin: () -> Void
-    var close: () -> Void
+    var remove: () -> Void
     @State private var hover = false
     @Environment(\.spaceAccentHex) private var accentHex
 
@@ -498,6 +588,7 @@ private struct PinnedTile: View {
         Favicon(tab: tab, size: 24)
             .frame(maxWidth: .infinity)
             .frame(height: 46)
+            .opacity(live ? 1 : 0.45)            // dim when hibernated (closed-but-kept)
             .background(
                 RoundedRectangle(cornerRadius: 11)
                     .fill(Theme.framePill(accentHex, active: active || hover))
@@ -506,23 +597,14 @@ private struct PinnedTile: View {
                 RoundedRectangle(cornerRadius: 11)
                     .strokeBorder(Theme.accent(accentHex).opacity(active ? 0.7 : 0), lineWidth: 1.5)
             )
-            .overlay(alignment: .topTrailing) {
-                if hover {
-                    Button(action: close) {
-                        Image(systemName: "xmark.circle.fill").font(.system(size: 12))
-                            .foregroundStyle(Theme.frameText(accentHex))
-                            .background(Circle().fill(Theme.frameDark(accentHex)))
-                    }.buttonStyle(.plain).offset(x: 4, y: -4)
-                }
-            }
             .contentShape(Rectangle())
             .onTapGesture(perform: select)
             .onHover { hover = $0 }
             .onDrag { TabRow.dragProvider(for: tab.id) }
             .help(tab.title.isEmpty ? "Pinned" : tab.title)
             .contextMenu {
-                Button("Unpin", action: unpin)
-                Button("Close Tab", action: close)
+                Button("Unpin (keep as tab)", action: unpin)
+                Button("Remove", role: .destructive, action: remove)
             }
     }
 }
@@ -562,6 +644,43 @@ private struct SplitPaneRow: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: focus)
         .onHover { hover = $0 }
+    }
+}
+
+/// A bookmark row in the sidebar's Bookmarks list — favicon + title; click opens it, right-click removes.
+private struct BookmarkRow: View {
+    let entry: LinkEntry
+    var open: () -> Void
+    var remove: () -> Void
+    @State private var hover = false
+    @Environment(\.spaceAccentHex) private var accentHex
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Group {
+                if let s = entry.faviconURL, let url = URL(string: s) {
+                    AsyncImage(url: url) { phase in
+                        if let img = phase.image { img.resizable().scaledToFit() } else { fallback }
+                    }
+                } else { fallback }
+            }.frame(width: 15, height: 15).clipShape(RoundedRectangle(cornerRadius: 4))
+            Text(entry.title.isEmpty ? entry.url : entry.title)
+                .font(.system(size: 12.5)).foregroundStyle(Theme.frameTextMuted(accentHex))
+                .lineLimit(1).truncationMode(.tail)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 7).fill(hover ? Theme.framePill(accentHex, active: false) : .clear))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: open)
+        .onHover { hover = $0 }
+        .contextMenu {
+            Button("Open", action: open)
+            Button("Remove Bookmark", role: .destructive, action: remove)
+        }
+    }
+    private var fallback: some View {
+        Image(systemName: "bookmark").font(.system(size: 10)).foregroundStyle(Theme.frameTextFaint(accentHex))
     }
 }
 
