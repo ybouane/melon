@@ -1735,6 +1735,8 @@ class MelonWebStoreInstallObserver : public content::WebContentsObserver {
       wc->SetUserAgentOverride(ChromeBrandUserAgentOverride(),
                                /*override_in_new_tabs=*/false);
       handle->SetIsOverridingUserAgent(true);
+      NSLog(@"[MelonEngine] WEBSTORE_UA: applied Google-Chrome brand override for %s",
+            handle->GetURL().spec().c_str());
     } else if (!wc->GetUserAgentOverride().ua_string_override.empty()) {
       // Left the store (e.g. clicked an external link): stop spoofing for the new origin.
       handle->SetIsOverridingUserAgent(false);
@@ -1852,8 +1854,6 @@ class MelonWebStoreInstallObserver : public content::WebContentsObserver {
   static std::u16string InjectionScript() {
     static const char* kJS = R"JS(
 (function(){
-  if (window.__melonWebStoreHooked) return;
-  window.__melonWebStoreHooked = true;
   function extId(){
     var m = location.pathname.match(/\/detail\/[^\/]+\/([a-p]{32})/);
     if (m) return m[1];
@@ -1872,41 +1872,53 @@ class MelonWebStoreInstallObserver : public content::WebContentsObserver {
              (el.textContent||'')).toLowerCase();
     return /add to chrome|add to melon|install|añadir|ajouter|hinzufügen|追加|添加|추가/.test(t);
   }
-  // (1) Rename "Add to Chrome" -> "Add to Melon" and (2) hide the "Switch to Chrome" upsell. Runs on
-  // load + every DOM mutation (CWS is an SPA), debounced via rAF. Leaf-only text edits so we don't
-  // clobber containers.
+  // (1) Rename every "Add to Chrome" -> "Add to Melon" and (2) hide the "Switch to Chrome to install…"
+  // upsell. CWS is a web-components app, so the controls live inside OPEN shadow roots that a plain
+  // document.querySelectorAll can't reach — we walk every element AND descend into element.shadowRoot
+  // (deepEls). Runs on load + every DOM mutation + a short hydration poll (shadow mutations don't fire
+  // the document observer).
   var pending = false;
+  function deepEls(root, acc){
+    acc = acc || [];
+    var all; try { all = root.querySelectorAll('*'); } catch(e){ return acc; }
+    for (var i=0;i<all.length;i++){ var el = all[i]; acc.push(el); if (el.shadowRoot) deepEls(el.shadowRoot, acc); }
+    return acc;
+  }
   function rewrite(){
     pending = false;
-    var btns = document.querySelectorAll('button, a, [role=button]');
-    for (var i=0;i<btns.length;i++){
-      var el = btns[i];
-      var leaf = el.querySelectorAll('*').length === 0;
-      var txt = (el.textContent||'').trim();
-      if (leaf && /^add to chrome$/i.test(txt)) el.textContent = 'Add to Melon';
-      else if (!leaf) {
-        // text may sit in a child span — rewrite the matching descendant text node
-        var sp = el.querySelectorAll('span,div');
-        for (var k=0;k<sp.length;k++){ if (sp[k].children.length===0 && /^add to chrome$/i.test((sp[k].textContent||'').trim())) sp[k].textContent='Add to Melon'; }
+    var els = deepEls(document);
+    for (var i=0;i<els.length;i++){
+      var el = els[i];
+      // Rename: a leaf element whose entire text is "Add to Chrome".
+      if (el.children.length === 0) {
+        var tx = (el.textContent||'').trim();
+        if (/^add to chrome$/i.test(tx)) el.textContent = 'Add to Melon';
       }
       var al = el.getAttribute && el.getAttribute('aria-label');
       if (al && /add to chrome/i.test(al)) el.setAttribute('aria-label', al.replace(/add to chrome/ig,'Add to Melon'));
-    }
-    // Hide the "Switch to Chrome to install extensions and themes" banner/dialog (small elements only).
-    var cand = document.querySelectorAll('div,section,span,p,a');
-    for (var j=0;j<cand.length;j++){
-      var e = cand[j];
-      if (e.__melonHidden) continue;
-      if (e.childElementCount > 4) continue;
-      var lt = (e.textContent||'').toLowerCase();
-      if (/switch to chrome/.test(lt) || /to install extensions and themes/.test(lt)) {
-        e.style.setProperty('display','none','important'); e.__melonHidden = true;
+      // Hide the Switch-to-Chrome banner: a short element carrying the phrase; climb to the smallest
+      // still-short container so the whole pill (icon + text) goes, never up to a node wrapping the page.
+      if (!el.__melonHidden) {
+        var t = (el.textContent||'').trim().toLowerCase();
+        if (t.length <= 160 && (/switch to chrome/.test(t) || /install extensions and themes/.test(t))) {
+          var node = el;
+          while (node.parentElement && (node.parentElement.textContent||'').trim().length <= 220) node = node.parentElement;
+          node.style.setProperty('display','none','important');
+          node.__melonHidden = true;
+        }
       }
     }
   }
   function schedule(){ if (!pending){ pending=true; requestAnimationFrame(rewrite); } }
+  // Always re-scan on (re)injection — DidFinishNavigation re-runs this script on SPA route changes.
   rewrite();
+  if (window.__melonWebStoreHooked) return;   // one-time: observers, polling, click bridge.
+  window.__melonWebStoreHooked = true;
   try { new MutationObserver(schedule).observe(document.documentElement, {childList:true, subtree:true, characterData:true}); } catch(e){}
+  // The observer above doesn't see mutations INSIDE shadow roots (where CWS renders the banner +
+  // install button), so also poll for the first ~10s while the SPA hydrates.
+  var ticks = 0;
+  var poll = setInterval(function(){ rewrite(); if (++ticks > 25) clearInterval(poll); }, 400);
   document.addEventListener('click', function(ev){
     var el = ev.target;
     for (var i=0; i<6 && el; i++, el = el.parentElement) {
