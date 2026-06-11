@@ -114,6 +114,18 @@ final class WKWebTab: NSObject, WebTabHosting, WKNavigationDelegate, WKUIDelegat
         let list = webView.backForwardList
         if let item = list.item(at: offset) { webView.go(to: item) }
     }
+    // WKWebView has no public audio-mute API; track state for UI and best-effort mute media via JS.
+    func setMuted(_ muted: Bool) {
+        info.muted = muted
+        webView.evaluateJavaScript("document.querySelectorAll('video,audio').forEach(m=>m.muted=\(muted))", completionHandler: nil)
+        push()
+    }
+    var isMuted: Bool { info.muted }
+    func securityInfo() -> [String: Any] {
+        guard let u = webView.url else { return [:] }
+        return ["scheme": u.scheme ?? "", "host": u.host ?? "",
+                "secure": (u.scheme == "https"), "hasCert": false]
+    }
 
     var zoom: Double { Double(webView.pageZoom) }
     func setZoom(_ z: Double) { webView.pageZoom = CGFloat(z) }

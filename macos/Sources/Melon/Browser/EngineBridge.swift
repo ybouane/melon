@@ -88,6 +88,12 @@ final class EngineBridge {
     /// Navigate `view` to a history entry `offset` steps from the current one (selector
     /// `goToHistoryOffset:in:`).
     @objc optional func goToHistoryOffset(_ offset: Int, in view: NSView)
+    /// Page security + SSL certificate info for `view` (selector `securityInfoForView:`): keys
+    /// scheme/host/secure/hasCert + subject/org/issuer/validFrom/validTo. Drives the Secure modal.
+    @objc optional func securityInfo(forView view: NSView) -> [String: Any]
+    /// Mute / unmute a tab's audio + query it (selectors `setAudioMuted:forView:` / `isAudioMutedForView:`).
+    @objc optional func setAudioMuted(_ muted: Bool, forView view: NSView)
+    @objc optional func isAudioMuted(forView view: NSView) -> Bool
     func reload(in view: NSView)
     func stop(in view: NSView)
     func setZoom(_ z: Double, in view: NSView)

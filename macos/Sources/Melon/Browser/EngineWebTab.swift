@@ -50,6 +50,10 @@ final class EngineWebTab: NSObject, WebTabHosting {
     }
     func goToHistoryOffset(_ offset: Int) { engine.goToHistoryOffset?(offset, in: contentsView) }
 
+    func setMuted(_ muted: Bool) { engine.setAudioMuted?(muted, forView: contentsView); info.muted = muted; onChange?(info) }
+    var isMuted: Bool { engine.isAudioMuted?(forView: contentsView) ?? info.muted }
+    func securityInfo() -> [String: Any] { engine.securityInfo?(forView: contentsView) ?? [:] }
+
     private(set) var zoom: Double = 1.0
     func setZoom(_ z: Double) { zoom = z; engine.setZoom(z, in: contentsView) }
     func find(_ text: String, forward: Bool) { engine.find(text, forward: forward, in: contentsView) }
@@ -69,6 +73,7 @@ final class EngineWebTab: NSObject, WebTabHosting {
         if let p = s["progress"] as? Double { info.progress = p }
         if let b = s["canGoBack"] as? Bool { info.canGoBack = b }
         if let f = s["canGoForward"] as? Bool { info.canGoForward = f }
+        if let a = s["audible"] as? Bool { info.audible = a }
         onChange?(info)
     }
 }
