@@ -103,6 +103,7 @@
 #include "extensions/common/api/extension_action/action_info.h"
 #include "extensions/common/extension.h"
 #include "extensions/common/extension_set.h"
+#include "extensions/common/manifest.h"  // Manifest::IsComponentLocation — hide built-in component exts
 #include "extensions/common/icons/extension_icon_set.h"
 #include "extensions/common/manifest_handlers/content_scripts_handler.h"
 #include "extensions/common/manifest_handlers/icons_handler.h"
@@ -1896,6 +1897,21 @@ class MelonWebStoreInstallObserver : public content::WebContentsObserver {
       }
       var al = el.getAttribute && el.getAttribute('aria-label');
       if (al && /add to chrome/i.test(al)) el.setAttribute('aria-label', al.replace(/add to chrome/ig,'Add to Melon'));
+      // Force-ENABLE the install control: CWS renders "Add to Chrome" but disables it for browsers it
+      // can't drive via chrome.webstorePrivate. Melon installs via the engine's keyless CRX path on
+      // click (the capture-phase listener below), so strip the disabled state so the click can fire.
+      var tag0 = (el.tagName||'').toLowerCase();
+      var role0 = el.getAttribute && (el.getAttribute('role')||'');
+      if ((tag0==='button' || tag0==='a' || role0==='button') && looksLikeInstall(el)) {
+        try {
+          el.removeAttribute('disabled');
+          el.removeAttribute('aria-disabled');
+          el.disabled = false;
+          el.style.setProperty('pointer-events','auto','important');
+          el.style.setProperty('opacity','1','important');
+          el.style.setProperty('cursor','pointer','important');
+        } catch(e){}
+      }
       // Hide the Switch-to-Chrome banner: a short element carrying the phrase; climb to the smallest
       // still-short container so the whole pill (icon + text) goes, never up to a node wrapping the page.
       if (!el.__melonHidden) {
@@ -1925,7 +1941,23 @@ class MelonWebStoreInstallObserver : public content::WebContentsObserver {
       var role = el.getAttribute && (el.getAttribute('role')||'');
       var tag = (el.tagName||'').toLowerCase();
       if (tag === 'button' || tag === 'a' || role === 'button') {
-        if (looksLikeInstall(el)) { signal(extId()); return; }
+        if (looksLikeInstall(el)) {
+          // We own the install — stop CWS's own (broken, webstorePrivate-based) handler from also
+          // running so it can't pop an error, then trigger Melon's keyless CRX install.
+          try { ev.preventDefault(); ev.stopImmediatePropagation(); } catch(e){}
+          signal(extId());
+          // Optimistic feedback: CWS won't update its button (the install bypassed webstorePrivate),
+          // so reflect "Added" ourselves on the clicked control's leaf text nodes.
+          try {
+            var leaf = el.querySelectorAll('*');
+            var nodes = leaf.length ? leaf : [el];
+            for (var k=0;k<nodes.length;k++){ if (nodes[k].children.length===0 && /add to (melon|chrome)/i.test((nodes[k].textContent||'').trim())) nodes[k].textContent='✓ Added'; }
+            if (/^add to (melon|chrome)$/i.test((el.textContent||'').trim())) el.textContent='✓ Added';
+            el.setAttribute('aria-label','Added to Melon');
+            el.style.setProperty('opacity','0.7','important');
+          } catch(e){}
+          return;
+        }
       }
     }
   }, true);
@@ -3951,6 +3983,12 @@ struct MelonDevToolsHost {
 
   auto append = ^(const extensions::ExtensionSet& set, BOOL enabled) {
     for (const auto& ext : set) {
+      // Hide built-in COMPONENT extensions (e.g. the Chromium PDF Viewer, the bookmarks/feedback
+      // apps): they're part of the browser, not user-installed, and can't be removed — so they must
+      // not appear in Melon's extensions UI as if they were manageable add-ons.
+      if (extensions::Manifest::IsComponentLocation(ext->location())) {
+        continue;
+      }
       NSMutableDictionary<NSString*, id>* dict = [NSMutableDictionary dictionary];
       dict[@"id"] = base::SysUTF8ToNSString(ext->id());
       dict[@"name"] = base::SysUTF8ToNSString(ext->name());
