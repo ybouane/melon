@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Combine
+import PDFKit
 
 /// The main window (PLAN.md §1.3, §16). AppKit-cored NSSplitViewController: native SwiftUI sidebar
 /// (Arc tabs + spaces) | AppKit tab-host content area (web views) | native SwiftUI right rail.
@@ -250,7 +251,10 @@ final class MainWindowController: NSWindowController {
         switch action {
         case "open-tab":      if let u = URL(string: url) { browser.newTab(url: u) }
         case "open-bg-tab":   if let u = URL(string: url) { browser.newTab(url: u, activate: false) }
-        case "open-window":   if let u = URL(string: url) { browser.newTab(url: u) }  // (new window TODO; tab for now)
+        // A web page opened a NEW browsing context (target=_blank / window.open) — peek it in a Little
+        // Melon window (Arc parity) rather than cluttering the tab strip; "Open as Tab" promotes it.
+        case "open-peek", "open-window":
+            if let u = URL(string: url) { openLittleArc(u) }
         case "view-source":   if let u = URL(string: "view-source:" + url) { browser.newTab(url: u) }
         case "print":         printCommand(nil)
         default: break
@@ -315,7 +319,7 @@ final class MainWindowController: NSWindowController {
 
     private func makeSidebarRoot() -> SidebarView {
         SidebarView(
-            browser: browser, model: model,
+            browser: browser, model: model, bookmarks: bookmarks,
             openCommandBar: { [weak self] mode in self?.showCommandBar(mode) },
             onNewSpace: { [weak self] in self?.promptNewSpace() },
             onToggleSidebar: { [weak self] in self?.toggleSidebarHidden() }
@@ -385,21 +389,45 @@ final class MainWindowController: NSWindowController {
         }, completionHandler: { c.removeFromSuperview() })
     }
 
+    private var frameAnim: Timer?
+    private var lastAccentHex: String??   // double-optional: outer = "have we set it", inner = the value
+
     /// Paint the active Space's frame tone on the seamless split view AND the window background (the
     /// window bg shows under the title-bar / any 0.5px divider seam) so the whole window is one color.
-    private func applyFrameColor(_ accentHex: String?) {
-        let c = Theme.nsFrame(accentHex)
-        (splitVC.splitView as? SeamlessSplitView)?.frameColor = c
-        window?.backgroundColor = c
+    /// When `animated`, the color eases from the current tone to the new one (Arc's smooth space switch).
+    private func applyFrameColor(_ accentHex: String?, animated: Bool = false) {
+        let target = Theme.nsFrame(accentHex)
+        frameAnim?.invalidate()
+        guard let split = splitVC.splitView as? SeamlessSplitView else { window?.backgroundColor = target; return }
+        guard animated, let from = split.frameColor.usingColorSpace(.sRGB),
+              let to = target.usingColorSpace(.sRGB) else {
+            split.frameColor = target; window?.backgroundColor = target; return
+        }
+        let steps = 20; var i = 0
+        func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat { a + (b - a) * t }
+        frameAnim = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] t in
+            i += 1
+            let p = min(1.0, CGFloat(i) / CGFloat(steps))
+            let e = p * p * (3 - 2 * p)   // smoothstep ease
+            let c = NSColor(srgbRed: lerp(from.redComponent, to.redComponent, e),
+                            green: lerp(from.greenComponent, to.greenComponent, e),
+                            blue: lerp(from.blueComponent, to.blueComponent, e), alpha: 1)
+            split.frameColor = c
+            self?.window?.backgroundColor = c
+            if p >= 1 { t.invalidate() }
+        }
     }
 
     /// Recompute the frame tint from the CURRENT active Space — call when the active Space changes OR
     /// when its color is edited (so changing a Space's color updates the whole frame live, not only on
-    /// the next Space switch).
+    /// the next Space switch). Animates if the accent actually changed (skip the no-op churn from the
+    /// Core re-sending the same spaces list).
     private func syncActiveSpaceAccent() {
         let space = model.spaces.first { $0.id == model.activeSpaceId }
         browser.accentHex = space?.accent           // per-pane header tint follows the space
-        applyFrameColor(space?.accent)
+        let changed = (lastAccentHex == nil) || (lastAccentHex! != space?.accent)
+        lastAccentHex = .some(space?.accent)
+        applyFrameColor(space?.accent, animated: changed)
     }
 
     private func bind() {
@@ -486,6 +514,7 @@ final class MainWindowController: NSWindowController {
         case (true,  "h"): browser.go("melon://start")
         case (false, "y"): browser.newTab(url: URL(string: "melon://history"))
         case (false, "s"): toggleSidebarCommand(nil)
+        case (true,  "s"): screenshotCommand(nil)
         case (false, "\\"): browser.toggleSplit()
         case (false, ","): showSettingsCommand(nil)
         case (false, "0"): browser.zoomReset()
@@ -616,20 +645,47 @@ final class MainWindowController: NSWindowController {
     @objc func zoomResetCommand(_ sender: Any?) { browser.zoomReset() }
     @objc func homeCommand(_ sender: Any?) { browser.go("melon://start") }
 
-    /// File ▸ Print (⌘P) — render the active tab to a PDF via the engine (headless print) and open
-    /// it (Preview gives the user print-on-paper / save). No-op without the engine or a page.
+    /// File ▸ Print (⌘P) — render the active tab to a PDF via the engine (headless print) and show a
+    /// REAL macOS print dialog (PDFKit print operation): choose a printer, copies, page range, or
+    /// "Save as PDF" / "Open in Preview" from the standard panel. No-op without the engine or a page.
     @objc func printCommand(_ sender: Any?) {
         guard let id = browser.activeTabId, let host = browser.host(for: id),
               let engine = EngineBridge.shared.engine, engine.printToPDF != nil,
               browser.activeURLString?.isEmpty == false else { return }
         let title = browser.info(id)?.title ?? "Page"
-        engine.printToPDF!(host.view) { data in
-            guard let data, !data.isEmpty else { NSLog("[Melon] print: empty PDF"); return }
-            let safe = title.replacingOccurrences(of: "/", with: "-").prefix(60)
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(safe).pdf")
-            do { try data.write(to: url); NSWorkspace.shared.open(url) }
-            catch { NSLog("[Melon] print: write failed \(error)") }
+        engine.printToPDF!(host.view) { [weak self] data in
+            guard let self, let data, !data.isEmpty, let doc = PDFDocument(data: data) else {
+                NSLog("[Melon] print: empty/invalid PDF"); return
+            }
+            let info = NSPrintInfo.shared
+            info.horizontalPagination = .fit
+            info.verticalPagination = .automatic
+            guard let op = doc.printOperation(for: info, scalingMode: .pageScaleToFit, autoRotate: true) else { return }
+            op.jobTitle = title
+            op.showsPrintPanel = true
+            op.showsProgressPanel = true
+            if let window = self.window {
+                op.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+            } else {
+                op.run()
+            }
         }
+    }
+
+    /// Capture the active page (⇧⌘S): the engine's compositor read-back PNG, copied to the clipboard
+    /// AND saved to ~/Downloads (revealed in Finder). Works on the real engine surface (cacheDisplay
+    /// can't grab the GPU layer).
+    @objc func screenshotCommand(_ sender: Any?) {
+        guard let id = browser.activeTabId, let host = browser.host(for: id),
+              let data = EngineBridge.shared.engine?.snapshotPNG?(for: host.view) ?? nil,
+              let img = NSImage(data: data) else { NSLog("[Melon] screenshot: no engine surface"); return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([img])
+        let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let title = (browser.info(id)?.title ?? "Page").replacingOccurrences(of: "/", with: "-").prefix(40)
+        let url = dir.appendingPathComponent("Melon — \(title).png")
+        if (try? data.write(to: url)) != nil { NSWorkspace.shared.activateFileViewerSelecting([url]) }
     }
 
     /// Develop ▸ Toggle Developer Tools (⌥⌘I) — dock/undock DevTools (bottom split) for the active tab.
@@ -707,21 +763,37 @@ final class MainWindowController: NSWindowController {
 
     // MARK: - New Space
 
+    private var pendingFolderField: NSTextField?
+
+    /// File picker for the New Space dialog's folder (optional — leaving it empty makes a folderless
+    /// Space). runModal works even over the alert sheet.
+    @objc private func chooseSpaceFolder(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
+        panel.prompt = "Choose"
+        panel.message = "Pick a folder to back this Space (scopes git / terminal / agents), or cancel for none."
+        if panel.runModal() == .OK, let url = panel.url { pendingFolderField?.stringValue = url.path }
+    }
+
     private func promptNewSpace() {
         let alert = NSAlert()
-        alert.messageText = "New Space (project)"
-        alert.informativeText = "Name and optional folder path. A folder-backed Space scopes git/terminal/agents to it (§1.1)."
-        let name = NSTextField(frame: NSRect(x: 0, y: 28, width: 300, height: 22))
+        alert.messageText = "New Space"
+        alert.informativeText = "Name it, and optionally back it with a folder (scopes git / terminal / agents to that project). A folder is optional."
+        let name = NSTextField(frame: NSRect(x: 0, y: 30, width: 320, height: 22))
         name.placeholderString = "Name"
-        let folder = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 22))
-        folder.placeholderString = "Folder path (optional)"
-        let stack = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 52))
-        stack.addSubview(name); stack.addSubview(folder)
+        let folder = NSTextField(frame: NSRect(x: 0, y: 0, width: 232, height: 22))
+        folder.placeholderString = "Folder (optional)"
+        let choose = NSButton(title: "Choose…", target: self, action: #selector(chooseSpaceFolder(_:)))
+        choose.bezelStyle = .rounded; choose.frame = NSRect(x: 238, y: -2, width: 82, height: 26)
+        pendingFolderField = folder
+        let stack = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 56))
+        stack.addSubview(name); stack.addSubview(folder); stack.addSubview(choose)
         alert.accessoryView = stack
         alert.addButton(withTitle: "Create")
         alert.addButton(withTitle: "Cancel")
         if let window {
             alert.beginSheetModal(for: window) { [weak self] resp in
+                self?.pendingFolderField = nil
                 if resp == .alertFirstButtonReturn, !name.stringValue.isEmpty {
                     self?.model.createSpace(name: name.stringValue, folder: folder.stringValue)
                 }

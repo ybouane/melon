@@ -29,6 +29,9 @@ struct TabInfo: Identifiable, Equatable {
     var incognito: Bool = false
     /// The sidebar folder this tab is grouped under (Arc-style), or nil if ungrouped.
     var folderId: UUID?
+    /// Page is currently playing audio (tab audio dot) and whether the user muted this tab.
+    var audible: Bool = false
+    var muted: Bool = false
 }
 
 /// The axis a split view is divided along (PLAN.md §11): side-by-side columns or stacked rows.
@@ -79,6 +82,10 @@ protocol WebTabHosting: AnyObject {
     func historyEntries() -> [HistoryNavEntry]
     /// Navigate to a history entry `offset` steps from the current one (negative back / positive fwd).
     func goToHistoryOffset(_ offset: Int)
+    /// Mute/unmute this tab's audio + the page's security/SSL info (empty if unavailable).
+    func setMuted(_ muted: Bool)
+    var isMuted: Bool { get }
+    func securityInfo() -> [String: Any]
 
     var zoom: Double { get }
     func setZoom(_ z: Double)
@@ -204,12 +211,18 @@ final class BrowserModel: ObservableObject {
 
     // MARK: - Tab lifecycle
 
+    /// Build a live host for `id` and wire its callbacks (shared by newTab + hibernation wake-up).
+    private func makeHost(id: UUID, spaceId: String?, kind: TabKind, incognito: Bool) -> WebTabHosting {
+        let host = TabFactory.make(id: id, spaceId: spaceId, kind: kind, incognito: incognito)
+        host.onChange = { [weak self] info in self?.apply(info) }
+        host.onHover = { [weak self] href in self?.hoveredLink = href }
+        return host
+    }
+
     @discardableResult
     func newTab(url: URL? = nil, kind: TabKind = .web, activate: Bool = true, incognito: Bool = false) -> UUID {
         let id = UUID()
-        let host = TabFactory.make(id: id, spaceId: currentSpaceId, kind: kind, incognito: incognito)
-        host.onChange = { [weak self] info in self?.apply(info) }
-        host.onHover = { [weak self] href in self?.hoveredLink = href }
+        let host = makeHost(id: id, spaceId: currentSpaceId, kind: kind, incognito: incognito)
         hosts[id] = host
         // Insert just after the active tab (Arc/Chrome behavior), else append.
         if activate, let aid = activeTabId, let ai = tabs.firstIndex(where: { $0.id == aid }) {
@@ -222,6 +235,16 @@ final class BrowserModel: ObservableObject {
         if activate { select(id) }
         persistSession()
         return id
+    }
+
+    /// A tab is "hibernated" when its favorite (TabInfo) still exists but its live host was torn down
+    /// (⌘W on a pinned tab — close the view, keep the favorite). Re-creates the host on demand.
+    private func wakeIfNeeded(_ id: UUID) {
+        guard hosts[id] == nil, let t = info(id) else { return }
+        let host = makeHost(id: id, spaceId: t.spaceId, kind: t.kind, incognito: t.incognito)
+        hosts[id] = host
+        navigate(host, to: URL(string: t.url) ?? Self.startPage)
+        extOpened(id)
     }
 
     func duplicate(_ id: UUID) {
@@ -237,8 +260,9 @@ final class BrowserModel: ObservableObject {
     }
 
     /// Select a tab from the sidebar: it shows in the focused pane (replacing it), or just focuses
-    /// it if it's already a visible pane.
+    /// it if it's already a visible pane. Wakes a hibernated (closed-but-kept) pinned tab.
     func select(_ id: UUID) {
+        wakeIfNeeded(id)
         guard hosts[id] != nil else { return }
         let prev = activeTabId
         if paneOrder.contains(id) {
@@ -271,8 +295,21 @@ final class BrowserModel: ObservableObject {
     func historyEntries(_ id: UUID) -> [HistoryNavEntry] { hosts[id]?.historyEntries() ?? [] }
     func goToHistoryOffset(_ id: UUID, _ offset: Int) { hosts[id]?.goToHistoryOffset(offset) }
 
-    func closeTab(_ id: UUID) {
+    /// Audio: toggle/set mute for a tab; the page security/SSL info for the Secure modal.
+    func toggleMute(_ id: UUID) { guard let h = hosts[id] else { return }; h.setMuted(!h.isMuted) }
+    func setMuted(_ id: UUID, _ muted: Bool) { hosts[id]?.setMuted(muted) }
+    func isMuted(_ id: UUID) -> Bool { hosts[id]?.isMuted ?? (info(id)?.muted ?? false) }
+    func securityInfo(_ id: UUID) -> [String: Any] { hosts[id]?.securityInfo() ?? [:] }
+
+    /// Close a tab. PINNED tabs are "unclosable" the normal way: ⌘W / the regular close path HIBERNATES
+    /// them (tears down the live view, KEEPS the favorite — clicking the tile wakes it) rather than
+    /// removing them. Pass `force: true` (right-click ▸ Remove) to actually delete a pinned favorite.
+    func closeTab(_ id: UUID, force: Bool = false) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
+        if tabs[idx].pinned && !force {
+            hibernate(id)
+            return
+        }
         if let u = URL(string: tabs[idx].url), !tabs[idx].url.isEmpty { closed.append(u) }
         tabs.remove(at: idx)
         hosts[id] = nil
@@ -293,6 +330,26 @@ final class BrowserModel: ObservableObject {
         if paneOrder.isEmpty, let a = activeTabId { paneOrder = [a] }
         refreshContent()
         persistSession()
+    }
+
+    /// Hibernate a (pinned) tab: drop its live host but KEEP the favorite TabInfo. Focus moves to a
+    /// neighbouring live tab; the tile stays in the sidebar and `select` wakes it on click.
+    func hibernate(_ id: UUID) {
+        guard hosts[id] != nil else { return }
+        hosts[id] = nil
+        recordedURL[id] = nil
+        extClosed(id)
+        paneOrder.removeAll { $0 == id }
+        if activeTabId == id {
+            let pool = visibleTabs.filter { $0.id != id && hosts[$0.id] != nil }
+            if let next = paneOrder.first ?? pool.last?.id {
+                activeTabId = next
+            } else {
+                paneOrder = []; activeTabId = nil; refreshContent(); newTab(); return
+            }
+        }
+        if paneOrder.isEmpty, let a = activeTabId { paneOrder = [a] }
+        refreshContent()
     }
 
     /// Select the nth visible tab (1-based; 9 = last) — ⌘1…⌘9.
@@ -458,6 +515,18 @@ final class BrowserModel: ObservableObject {
     /// Back-compat shim for the older two-pane drop API (left/right half).
     func splitWithTab(_ id: UUID, onLeft: Bool) { splitWithTab(id, at: onLeft ? 0 : nil) }
 
+    /// Split two specific tabs side by side (drag tab `dragged` onto tab `target` in the sidebar): the
+    /// target stays on the left, the dragged tab joins on the right; both are woken if hibernated.
+    func splitTabs(_ dragged: UUID, with target: UUID) {
+        guard dragged != target, info(dragged) != nil, info(target) != nil else { return }
+        wakeIfNeeded(target); wakeIfNeeded(dragged)
+        paneOrder = [target, dragged]
+        splitFractions = []
+        splitAxis = .horizontal
+        activeTabId = dragged
+        refreshContent()
+    }
+
     // MARK: - Navigation (acts on the active tab)
 
     /// Route an omnibar entry: a URL navigates, anything else becomes a web search (PLAN.md §6B).
@@ -510,6 +579,7 @@ final class BrowserModel: ObservableObject {
         merged.progress = info.progress
         merged.canGoBack = info.canGoBack
         merged.canGoForward = info.canGoForward
+        merged.audible = info.audible          // engine owns audible; model keeps `muted`
         tabs[idx] = merged
         // Record a history visit; re-record when the title finally resolves (so entries don't get
         // stuck on the placeholder "New Tab"). history.record upserts by URL.
