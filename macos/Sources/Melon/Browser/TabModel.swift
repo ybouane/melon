@@ -587,6 +587,7 @@ final class BrowserModel: ObservableObject {
         if !info.isLoading, !info.url.isEmpty, !info.url.hasPrefix("melon://"), recordedURL[info.id] != key {
             recordedURL[info.id] = key
             history?.record(url: info.url, title: info.title, favicon: info.faviconURL, now: now)
+            FaviconCache.shared.warm(for: info.url)   // so the back/forward history menu has its favicon
         }
         if urlChanged { persistSession() }
         extChanged(info.id)

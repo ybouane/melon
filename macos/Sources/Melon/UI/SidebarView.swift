@@ -34,18 +34,19 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Traffic-light reserve row; the show/hide-sidebar toggle lives here at top-right (Arc),
-            // NOT in the content address bar.
+            // Traffic-light strip: the toggle sits to the RIGHT of the (window-drawn) traffic lights.
+            // Height = just enough to clear the lights; the sidebar ignores the top safe area (below) so
+            // this strip aligns with the lights instead of being pushed down under the title bar.
             HStack(spacing: 0) {
                 Spacer()
                 Button(action: onToggleSidebar) {
-                    Image(systemName: "sidebar.left").font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Theme.textMuted).frame(width: 26, height: 26)
-                        .contentShape(Rectangle())
+                    Image(systemName: "sidebar.left").font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Theme.frameText(activeSpace?.accent).opacity(0.75))
+                        .frame(width: 26, height: 26).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).help("Hide Sidebar")
             }
-            .frame(height: 38).padding(.horizontal, 8)
+            .frame(height: 30).padding(.horizontal, 8).padding(.top, 6)
             spaceHeader            // Space name/icon first (Arc), then the pinned items, then the line.
             pinnedTiles
             // Solid separator: the Space header + pinned/favorites sit above the line; the open tabs
@@ -59,6 +60,8 @@ struct SidebarView: View {
         // Transparent: the SeamlessSplitView behind every pane paints ONE continuous space-color frame
         // + grain for the whole window, so the sidebar shares it seamlessly (no per-region background,
         // no seam, no divider line). See MainWindowController.SeamlessSplitView.
+        // Extend under the title bar so the toggle strip aligns with the traffic lights (no wasted gap).
+        .ignoresSafeArea(.container, edges: .top)
         .environment(\.spaceAccentHex, activeSpace?.accent)   // rows auto-adapt text contrast (§11)
         .frame(minWidth: 230)
     }
@@ -170,34 +173,23 @@ struct SidebarView: View {
         }
     }
 
-    /// When the content is split, show the panes as a grouped block at the top of the tab list (Arc
-    /// surfaces splits in the sidebar, §7). Each row focuses its pane; the ✕ removes just that pane.
+    /// When the content is split, surface the panes in the sidebar as ONE combined pill with the tabs
+    /// side by side (Arc): each is a compact chip — favicon + truncated title + a ✕ that removes just
+    /// that pane. Tapping a chip focuses its pane.
     @ViewBuilder private var splitGroup: some View {
         if browser.isSplit {
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
-                    Image(systemName: browser.splitAxis == .vertical ? "rectangle.split.1x2" : "rectangle.split.2x1")
-                        .font(.system(size: 10, weight: .semibold))
-                    Text("Split View").font(.system(size: 11, weight: .semibold))
-                    Spacer()
-                    Button { browser.toggleSplit() } label: {
-                        Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).frame(width: 16, height: 16)
-                            .contentShape(Rectangle())
-                    }.buttonStyle(.plain).help("Close Split")
-                }
-                .foregroundStyle(Theme.frameTextMuted(activeSpace?.accent))
-                .padding(.horizontal, 8).padding(.top, 5).padding(.bottom, 1)
+            HStack(spacing: 3) {
                 ForEach(browser.paneOrder, id: \.self) { pid in
                     if let t = browser.info(pid) {
-                        SplitPaneRow(tab: t, active: pid == browser.activeTabId,
-                                     focus: { browser.focusPane(pid) },
-                                     closePane: { browser.closePane(pid) })
+                        SplitPaneChip(tab: t, active: pid == browser.activeTabId,
+                                      focus: { browser.focusPane(pid) },
+                                      closePane: { browser.closePane(pid) })
                     }
                 }
             }
-            .padding(.bottom, 5)
-            .background(RoundedRectangle(cornerRadius: 9).fill(Theme.framePill(activeSpace?.accent, active: false)))
-            .padding(.bottom, 4)
+            .padding(3)
+            .background(RoundedRectangle(cornerRadius: 11).fill(Theme.framePill(activeSpace?.accent, active: false)))
+            .padding(.vertical, 3)
         }
     }
 
@@ -609,9 +601,9 @@ private struct PinnedTile: View {
     }
 }
 
-/// One pane inside the sidebar's "Split View" group (§7): favicon + title, focuses the pane on tap,
-/// and a ✕ that removes just this pane from the split (the tab stays open below).
-private struct SplitPaneRow: View {
+/// One pane chip inside the sidebar's combined split pill (Arc): favicon + truncated title + a ✕ that
+/// removes just this pane. Equal-width so the chips split the pill; tap focuses the pane.
+private struct SplitPaneChip: View {
     let tab: TabInfo
     let active: Bool
     var focus: () -> Void
@@ -620,27 +612,22 @@ private struct SplitPaneRow: View {
     @Environment(\.spaceAccentHex) private var accentHex
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: active ? "circle.fill" : "circle")
-                .font(.system(size: 6)).foregroundStyle(Theme.frameTextFaint(accentHex)).frame(width: 8)
-            Favicon(tab: tab, size: 14)
+        HStack(spacing: 6) {
+            Favicon(tab: tab, size: 15)
             Text(tab.title.isEmpty ? "New Tab" : tab.title)
                 .font(.system(size: 12))
                 .foregroundStyle(active ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex))
                 .lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 0)
-            if hover {
-                Button(action: closePane) {
-                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: 16, height: 16)
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain).help("Remove from split")
-            }
+            Button(action: closePane) {
+                Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain).help("Remove from split").opacity(hover || active ? 1 : 0.65)
         }
-        .padding(.horizontal, 8).padding(.vertical, 5)
-        .background(RoundedRectangle(cornerRadius: 7)
-            .fill(active ? Theme.framePill(accentHex, active: true) : .clear))
-        .padding(.horizontal, 5)
+        .padding(.leading, 8).padding(.trailing, 3).padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.framePill(accentHex, active: active)))
         .contentShape(Rectangle())
         .onTapGesture(perform: focus)
         .onHover { hover = $0 }

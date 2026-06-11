@@ -80,35 +80,64 @@ struct PaneHeader: View {
                     browser.focusPane(tabId)
                     browser.goToHistoryOffset(tabId, e.offset)
                 } label: {
-                    Text(e.title.isEmpty ? e.url : e.title)
+                    // Each history entry shows the site's favicon (cached; globe until first fetched).
+                    Label {
+                        Text(e.title.isEmpty ? e.url : e.title)
+                    } icon: {
+                        if let img = FaviconCache.shared.image(for: e.url) { Image(nsImage: img) }
+                        else { Image(systemName: "globe") }
+                    }
                 }
             }
+            // Pre-warm favicons so they're present the next time the menu opens.
+            .onAppear { for e in entries { FaviconCache.shared.warm(for: e.url) } }
         }
     }
 
     // MARK: - Address pill
 
     private var capsule: some View {
-        Button { browser.focusPane(tabId); openCommandBar() } label: {
-            HStack(spacing: 7) {
-                Image(systemName: secure ? "lock.fill" : "magnifyingglass")
-                    .font(.system(size: 10)).foregroundStyle(Theme.frameTextMuted(accent))
-                Text(addressText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(hasURL ? Theme.frameText(accent) : Theme.frameTextFaint(accent))
-                    .lineLimit(1).truncationMode(.middle)
+        HStack(spacing: 7) {
+            // No icon for plain https (it's the norm); a RED open-lock flags an insecure page; the search
+            // glyph shows on an empty omnibar.
+            if !hasURL {
+                Image(systemName: "magnifyingglass").font(.system(size: 10)).foregroundStyle(Theme.frameTextMuted(accent))
+            } else if insecure {
+                Image(systemName: "lock.open.fill").font(.system(size: 10)).foregroundStyle(.red)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(Theme.framePill(accent, active: focused), in: Capsule())
-            .overlay(Capsule().stroke(Theme.framePill(accent, active: false), lineWidth: 1))
-            .contentShape(Capsule())
+            Text(addressText)
+                .font(.system(size: 13))
+                .foregroundStyle(hasURL ? Theme.frameText(accent) : Theme.frameTextFaint(accent))
+                .lineLimit(1).truncationMode(.middle)
+                .frame(maxWidth: .infinity)
+            // Quick copy-link button (replaces the now-removed https lock).
+            if hasURL {
+                Button { copyURL() } label: {
+                    Image(systemName: "link").font(.system(size: 11))
+                        .foregroundStyle(Theme.frameTextMuted(accent)).frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).help("Copy link")
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .background(Theme.framePill(accent, active: focused), in: Capsule())
+        .overlay(Capsule().stroke(Theme.framePill(accent, active: false), lineWidth: 1))
+        .contentShape(Capsule())
+        .onTapGesture { browser.focusPane(tabId); openCommandBar() }
+    }
+
+    private func copyURL() {
+        guard let u = info?.url, !u.isEmpty else { return }
+        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(u, forType: .string)
     }
 
     private var hasURL: Bool { !(info?.url.isEmpty ?? true) }
     private var secure: Bool { info?.url.hasPrefix("https://") ?? false }
+    /// An explicitly insecure page (http://) worth flagging — melon:// and https:// are not "insecure".
+    private var insecure: Bool {
+        guard let u = info?.url, !u.isEmpty else { return false }
+        return u.hasPrefix("http://")
+    }
     private var addressText: String {
         guard let raw = info?.url, !raw.isEmpty else { return "Search or enter address" }
         if raw.hasPrefix("melon://") { return raw }
