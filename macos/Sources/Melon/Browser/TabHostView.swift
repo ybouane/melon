@@ -147,9 +147,17 @@ final class TabHostView: NSView {
 
     var paneWithDevTools: PaneView? { panes.values.first { $0.hasDevTools } }
 
-    /// React to a dock action invoked from WITHIN the DevTools front-end (its ⋮ menu / close button).
+    /// React to a dock action invoked from WITHIN the DevTools front-end (its ⋮ menu / close button), or
+    /// a relayed `bounds:x,y,w,h` telling us where to put the inspected page inside the docked layout.
     func applyDevToolsDockAction(_ action: String) {
         guard let pv = paneWithDevTools else { return }
+        if action.hasPrefix("bounds:") {
+            let nums = action.dropFirst("bounds:".count).split(separator: ",").compactMap { Double($0) }
+            if nums.count == 4 {
+                pv.setInspectedPageRect(CGRect(x: nums[0], y: nums[1], width: nums[2], height: nums[3]))
+            }
+            return
+        }
         switch action {
         case "close":       pv.setDevTools(nil)
         case "dock-bottom": pv.setDevToolsDockSide("bottom")
@@ -274,15 +282,28 @@ final class PaneView: NSView {
         ringShown = ring; updateBorder(); needsLayout = true
     }
 
-    // Docked DevTools: the page renders on one edge, DevTools fills the opposite split of the card.
+    // Docked DevTools (chrome's model): the front-end view fills the WHOLE card and the inspected page
+    // is positioned at the sub-rect the front-end requests (`inspectedPageRect`, relayed from the engine's
+    // SetInspectedPageBounds). This avoids the blank gap the old manual side-by-side split produced.
     var hasDevTools: Bool { devToolsView != nil }
     var inspectedContentView: NSView? { content }
     private(set) var devToolsDockSide = "bottom"
+    /// The front-end's requested page rect (top-left origin, DIPs, within the card). nil → page fills card.
+    private var inspectedPageRect: CGRect?
     func setDevTools(_ v: NSView?, side: String = "bottom") {
         if let old = devToolsView, old !== v { old.removeFromSuperview() }
         devToolsView = v
         devToolsDockSide = side
-        if let v { v.autoresizingMask = []; card.addSubview(v) }
+        if v == nil { inspectedPageRect = nil }
+        if let v {
+            v.autoresizingMask = []
+            card.addSubview(v, positioned: .below, relativeTo: content)  // page stays IN FRONT of DevTools
+        }
+        needsLayout = true
+    }
+    /// Position the inspected page where the docked front-end wants it (top-left origin, DIPs).
+    func setInspectedPageRect(_ rect: CGRect) {
+        inspectedPageRect = rect
         needsLayout = true
     }
     func setDevToolsDockSide(_ side: String) {
@@ -313,20 +334,15 @@ final class PaneView: NSView {
         card.frame = NSRect(x: inset, y: inset, width: max(0, w - inset * 2), height: max(0, cardTop - inset))
         updateBorder()
         if let dt = devToolsView {
-            let cb = card.bounds, div: CGFloat = 1
-            switch devToolsDockSide {
-            case "right":
-                let dtW = (cb.width * 0.40).rounded()
-                content?.frame = NSRect(x: 0, y: 0, width: cb.width - dtW - div, height: cb.height)
-                dt.frame = NSRect(x: cb.width - dtW, y: 0, width: dtW, height: cb.height)
-            case "left":
-                let dtW = (cb.width * 0.40).rounded()
-                dt.frame = NSRect(x: 0, y: 0, width: dtW, height: cb.height)
-                content?.frame = NSRect(x: dtW + div, y: 0, width: cb.width - dtW - div, height: cb.height)
-            default: // bottom
-                let dtH = (cb.height * 0.40).rounded()
-                dt.frame = NSRect(x: 0, y: 0, width: cb.width, height: dtH)
-                content?.frame = NSRect(x: 0, y: dtH + div, width: cb.width, height: cb.height - dtH - div)
+            // The DevTools front-end fills the whole card; the page goes where the front-end asked.
+            let cb = card.bounds
+            dt.frame = cb
+            if let r = inspectedPageRect, r.width > 1, r.height > 1 {
+                // Flip top-left (web) → bottom-left (AppKit). r is in DIPs within the card.
+                content?.frame = NSRect(x: r.minX, y: cb.height - r.minY - r.height,
+                                        width: r.width, height: r.height)
+            } else {
+                content?.frame = cb   // until the first bounds arrives, page fills the card
             }
         } else {
             content?.frame = card.bounds
