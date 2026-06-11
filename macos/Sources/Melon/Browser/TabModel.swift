@@ -669,9 +669,11 @@ final class BrowserModel: ObservableObject {
         return bookmarks?.contains(u) ?? false
     }
 
-    func zoomIn()    { activeHost.map { $0.setZoom(min(3.0, $0.zoom + 0.1)) } }
-    func zoomOut()   { activeHost.map { $0.setZoom(max(0.4, $0.zoom - 0.1)) } }
-    func zoomReset() { activeHost?.setZoom(1.0) }
+    func zoomIn()    { activeHost.map { $0.setZoom(min(3.0, $0.zoom + 0.1)) }; objectWillChange.send() }
+    func zoomOut()   { activeHost.map { $0.setZoom(max(0.4, $0.zoom - 0.1)) }; objectWillChange.send() }
+    func zoomReset() { activeHost?.setZoom(1.0); objectWillChange.send() }
+    /// Current page zoom as a percentage (for the controls Zoom row).
+    var activeZoomPercent: Int { Int((activeTabId.flatMap { hosts[$0]?.zoom } ?? 1.0) * 100 + 0.5) }
 
     func find(_ text: String, forward: Bool = true) { activeHost?.find(text, forward: forward) }
     func clearFind() { activeHost?.clearFind() }

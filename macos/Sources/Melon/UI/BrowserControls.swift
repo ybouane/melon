@@ -60,9 +60,11 @@ private struct BrowserControlsPopover: View {
             Divider().overlay(Theme.separator)
             sectionLabel("Page").padding(.top, 4)
             settingRow("textformat.size", "Zoom") {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     miniBtn("minus") { browser.zoomOut() }
-                    miniBtn("arrow.clockwise") { browser.zoomReset() }
+                    Text("\(browser.activeZoomPercent)%").font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.textMuted).frame(width: 40)
+                        .contentShape(Rectangle()).onTapGesture { browser.zoomReset() }
                     miniBtn("plus") { browser.zoomIn() }
                 }
             }
@@ -93,6 +95,9 @@ private struct BrowserControlsPopover: View {
                     Button("Open Web Store") { browser.newTab(url: URL(string: "https://chromewebstore.google.com")) }
                     Button("Load Unpacked Extension…") { loadFolder() }
                     Button("Install from ID / URL…") { installPrompt() }
+                    Divider()
+                    Button("Show History") { browser.newTab(url: URL(string: "melon://history")) }
+                    Button("Clear Browsing History", role: .destructive) { browser.history?.clear() }
                 } label: {
                     Image(systemName: "ellipsis.circle").font(.system(size: 14)).foregroundStyle(Theme.textMuted)
                 }
