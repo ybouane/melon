@@ -85,6 +85,10 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/ssl_status.h"          // page security / SSL cert info
+#include "net/cert/cert_status_flags.h"
+#include "net/cert/x509_certificate.h"
+#include "net/cert/x509_cert_types.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/common/referrer.h"
@@ -212,6 +216,7 @@ NSString* const kMelonStateIsLoading = @"isLoading";
 NSString* const kMelonStateProgress = @"progress";
 NSString* const kMelonStateCanGoBack = @"canGoBack";
 NSString* const kMelonStateCanGoForward = @"canGoForward";
+NSString* const kMelonStateAudible = @"audible";   // page is currently playing audio (tab audio dot)
 
 std::string ToStd(NSString* s) {
   return base::SysNSStringToUTF8(s);
@@ -1610,6 +1615,7 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
   }
   void DidStartLoading() override { Emit(); }
   void DidStopLoading() override { Emit(); }
+  void OnAudioStateChanged(bool audible) override { Emit(); }   // tab audio indicator
   void LoadProgressChanged(double progress) override { Emit(progress); }
   void NavigationEntryCommitted(
       const content::LoadCommittedDetails& details) override {
@@ -1661,6 +1667,7 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
     state[kMelonStateIsLoading] = @(wc->IsLoading());
     state[kMelonStateCanGoBack] = @(nav.CanGoBack());
     state[kMelonStateCanGoForward] = @(nav.CanGoForward());
+    state[kMelonStateAudible] = @(wc->IsCurrentlyAudible());
     if (progress >= 0.0) {
       state[kMelonStateProgress] = @(progress);
     }
@@ -2064,8 +2071,12 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
       url = new_contents->GetVisibleURL();
     }
     if (g_contextMenuObserver && url.is_valid() && !url.is_empty()) {
+      // A page opened a NEW browsing context: target=_blank / window.open. Background → a background
+      // tab; foreground → "open-peek" so the Swift shell shows a Little Melon peek window (Arc parity)
+      // instead of cluttering the tab strip. (Context-menu "Open in New Tab" goes via OpenURLFromTab,
+      // which still sends "open-tab" → a real tab — so the two are correctly distinguished.)
       BOOL bg = (disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB);
-      MelonFireContextAction(bg ? @"open-bg-tab" : @"open-tab", base::SysUTF8ToNSString(url.spec()));
+      MelonFireContextAction(bg ? @"open-bg-tab" : @"open-peek", base::SysUTF8ToNSString(url.spec()));
     }
     return nullptr;  // new_contents discarded; the shell opens its own tab
   }
@@ -3469,6 +3480,58 @@ struct MelonDevToolsHost {
   if (off != 0 && wc->GetController().CanGoToOffset(off)) {
     wc->GetController().GoToOffset(off);
   }
+}
+
+// Page security + SSL certificate details for the visible entry (drives the Secure-button modal).
+// Keys: scheme, host, secure(BOOL), hasCert(BOOL); when hasCert: subject, org, issuer, validFrom,
+// validTo (epoch seconds, NSNumber). Empty dict if no view/entry.
+- (NSDictionary<NSString*, id>*)securityInfoForView:(NSView*)view {
+  NSMutableDictionary<NSString*, id>* d = [NSMutableDictionary dictionary];
+  content::WebContents* wc = [self contentsForView:view];
+  if (!wc) {
+    return d;
+  }
+  content::NavigationEntry* entry = wc->GetController().GetVisibleEntry();
+  if (!entry) {
+    return d;
+  }
+  const GURL& url = entry->GetVirtualURL();
+  d[@"scheme"] = base::SysUTF8ToNSString(url.scheme());
+  d[@"host"] = base::SysUTF8ToNSString(url.host());
+  const content::SSLStatus& ssl = entry->GetSSL();
+  const bool cryptographic = url.SchemeIsCryptographic();
+  const bool certOK = ssl.certificate && !net::IsCertStatusError(ssl.cert_status);
+  d[@"secure"] = @(cryptographic && certOK);
+  if (ssl.certificate) {
+    net::X509Certificate* cert = ssl.certificate.get();
+    const net::CertPrincipal& subj = cert->subject();
+    const net::CertPrincipal& iss = cert->issuer();
+    d[@"hasCert"] = @YES;
+    d[@"subject"] = base::SysUTF8ToNSString(
+        subj.common_name.empty()
+            ? (subj.organization_names.empty() ? url.host() : subj.organization_names[0])
+            : subj.common_name);
+    d[@"org"] = subj.organization_names.empty() ? @"" : base::SysUTF8ToNSString(subj.organization_names[0]);
+    d[@"issuer"] = base::SysUTF8ToNSString(
+        iss.common_name.empty()
+            ? (iss.organization_names.empty() ? std::string("Unknown") : iss.organization_names[0])
+            : iss.common_name);
+    d[@"validFrom"] = @(cert->valid_start().InSecondsFSinceUnixEpoch());
+    d[@"validTo"] = @(cert->valid_expiry().InSecondsFSinceUnixEpoch());
+  } else {
+    d[@"hasCert"] = @NO;
+  }
+  return d;
+}
+
+- (void)setAudioMuted:(BOOL)muted forView:(NSView*)view {
+  if (content::WebContents* wc = [self contentsForView:view]) {
+    wc->SetAudioMuted(muted);
+  }
+}
+- (BOOL)isAudioMutedForView:(NSView*)view {
+  content::WebContents* wc = [self contentsForView:view];
+  return wc && wc->IsAudioMuted();
 }
 
 - (void)reloadIn:(NSView*)view {
