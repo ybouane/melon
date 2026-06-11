@@ -62,9 +62,11 @@ enum Theme {
         return (0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent) > 0.6
     }
     /// Foreground colors that auto-adapt to the space color (dark on light frames, light on dark).
-    static func frameText(_ hex: String?) -> Color { frameIsLight(hex) ? Color(hex: 0x16161A) : text }
-    static func frameTextMuted(_ hex: String?) -> Color { frameIsLight(hex) ? Color.black.opacity(0.58) : textMuted }
-    static func frameTextFaint(_ hex: String?) -> Color { frameIsLight(hex) ? Color.black.opacity(0.42) : textFaint }
+    /// On dark/colored frames we use WHITE-with-opacity (not the fixed slate greys, which vanish on a
+    /// saturated space color) so muted/faint text stays legible on any space color.
+    static func frameText(_ hex: String?) -> Color { frameIsLight(hex) ? Color.black.opacity(0.92) : Color.white.opacity(0.95) }
+    static func frameTextMuted(_ hex: String?) -> Color { frameIsLight(hex) ? Color.black.opacity(0.62) : Color.white.opacity(0.74) }
+    static func frameTextFaint(_ hex: String?) -> Color { frameIsLight(hex) ? Color.black.opacity(0.45) : Color.white.opacity(0.52) }
     /// The active/hover tab pill tint — light overlay on dark frames, dark overlay on light frames.
     static func framePill(_ hex: String?, active: Bool) -> Color {
         frameIsLight(hex) ? Color.black.opacity(active ? 0.13 : 0.06) : Color.white.opacity(active ? 0.16 : 0.06)

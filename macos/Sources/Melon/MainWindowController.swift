@@ -125,6 +125,24 @@ final class MainWindowController: NSWindowController {
                 if let u = URL(string: peek) { self?.openLittleArc(u) }
             }
         }
+        // Dev: --melon-demo sets a colored space + pinned favorites + a couple tabs, to screenshot the
+        // full Arc look (seamless colored frame, large pinned-icon grid, text contrast).
+        if CommandLine.arguments.contains("--melon-demo") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) { [weak self] in
+                guard let self else { return }
+                let hex = "#4F9D52"
+                // Persist the color on the active (or first) Space so the $spaces sink applies it for real.
+                if let sid = self.model.activeSpaceId ?? self.model.spaces.first?.id {
+                    self.model.setSpaceAccent(sid, hex)
+                }
+                self.browser.accentHex = hex
+                self.applyFrameColor(hex)
+                let favs = ["https://mail.google.com", "https://github.com", "https://x.com", "https://www.youtube.com"]
+                for u in favs { if let url = URL(string: u) { let id = self.browser.newTab(url: url, activate: false); self.browser.setPinned(id, true) } }
+                self.browser.newTab(url: URL(string: "https://news.ycombinator.com"))
+                self.browser.newTab(url: URL(string: "https://en.wikipedia.org"))
+            }
+        }
         // Dev: --melon-split opens a second tab and splits, to screenshot split view. An optional shape
         // arg drives the flexible layouts (§9): "3" = three panes, "v" = stacked (top/bottom), "3v" =
         // three stacked. Lets the agent screenshot per-pane headers, N-pane + axis, and the sidebar group.
@@ -367,6 +385,23 @@ final class MainWindowController: NSWindowController {
         }, completionHandler: { c.removeFromSuperview() })
     }
 
+    /// Paint the active Space's frame tone on the seamless split view AND the window background (the
+    /// window bg shows under the title-bar / any 0.5px divider seam) so the whole window is one color.
+    private func applyFrameColor(_ accentHex: String?) {
+        let c = Theme.nsFrame(accentHex)
+        (splitVC.splitView as? SeamlessSplitView)?.frameColor = c
+        window?.backgroundColor = c
+    }
+
+    /// Recompute the frame tint from the CURRENT active Space — call when the active Space changes OR
+    /// when its color is edited (so changing a Space's color updates the whole frame live, not only on
+    /// the next Space switch).
+    private func syncActiveSpaceAccent() {
+        let space = model.spaces.first { $0.id == model.activeSpaceId }
+        browser.accentHex = space?.accent           // per-pane header tint follows the space
+        applyFrameColor(space?.accent)
+    }
+
     private func bind() {
         // Keep the browser's visible-tab scope + content tint in sync with the active Space (§1.1).
         model.$activeSpaceId
@@ -374,12 +409,16 @@ final class MainWindowController: NSWindowController {
             .sink { [weak self] id in
                 guard let self else { return }
                 self.browser.currentSpaceId = id
-                let space = self.model.spaces.first { $0.id == id }
-                self.browser.accentHex = space?.accent   // per-pane header tint follows the space
-                self.container.setAccent(Theme.nsAccent(space?.accent))
+                self.syncActiveSpaceAccent()
             }
             .store(in: &cancellables)
-        container.setAccent(Theme.nsAccent(nil))
+        // ALSO react to the spaces list changing (e.g. a Space's color edited, or spaces arriving from
+        // the Core) so the frame tint stays correct without needing a Space switch.
+        model.$spaces
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.syncActiveSpaceAccent() }
+            .store(in: &cancellables)
+        applyFrameColor(nil)
 
         // target=_blank / window.open from web content → a new Melon tab.
         NotificationCenter.default.publisher(for: .melonOpenInNewTab)
@@ -691,13 +730,32 @@ final class MainWindowController: NSWindowController {
     }
 }
 
-/// A split view with INVISIBLE dividers so the sidebar, content, and right rail read as one seamless
-/// frame (Arc — no line between the sidebar and the page area). The divider stays thin enough to drag.
+/// A split view that paints the ENTIRE window as ONE seamless space-color frame + film-grain (Arc):
+/// because the sidebar / content / rail item views are transparent and the divider strips lie WITHIN
+/// this view's bounds, painting here fills every region AND the divider gaps with the same tone +
+/// continuous grain — so there are no lines or background seams anywhere. Updated per active Space.
 final class SeamlessSplitView: NSSplitView {
+    var frameColor: NSColor = Theme.nsFrame(nil) { didSet { needsDisplay = true } }
+
     override var dividerColor: NSColor { .clear }
-    override var dividerThickness: CGFloat { 1 }
-    override init(frame: NSRect) { super.init(frame: frame); isVertical = true }   // side-by-side panes
-    required init?(coder: NSCoder) { super.init(coder: coder); isVertical = true }
+    override var dividerThickness: CGFloat { 0.5 }   // thin but draggable; the gap is painted over anyway
+    override init(frame: NSRect) { super.init(frame: frame); commonInit() }
+    required init?(coder: NSCoder) { super.init(coder: coder); commonInit() }
+    private func commonInit() { isVertical = true; wantsLayer = true }   // side-by-side panes
+
+    override func draw(_ dirtyRect: NSRect) {
+        frameColor.setFill()
+        dirtyRect.fill()
+        // Subtle film grain, TILED + continuous across the whole frame (same tile the sidebar used).
+        if let ctx = NSGraphicsContext.current?.cgContext {
+            ctx.saveGState()
+            ctx.setAlpha(0.05)
+            ctx.setBlendMode(.plusLighter)
+            NSColor(patternImage: Theme.grain).setFill()   // pattern fill tiles the image
+            bounds.fill()
+            ctx.restoreGState()
+        }
+    }
 }
 
 /// Thin left-edge hover detector — while the sidebar is hidden, entering it reveals the floating

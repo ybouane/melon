@@ -18,9 +18,9 @@ final class ContentContainerView: NSView {
         self.hoverHost = NSHostingView(rootView: HoverLabel(browser: browser))
         super.init(frame: .zero)
         wantsLayer = true
-        // The margin around the web cards is the SAME space-color frame as the sidebar (Arc) — the page
-        // reads as a card floating in the space's color. Updated per active Space via setAccent.
-        layer?.backgroundColor = Theme.nsFrame(nil).cgColor
+        // Transparent: the SeamlessSplitView behind us paints the shared space-color frame + grain, so
+        // the card margin matches the sidebar/rail seamlessly (no per-region fill, no seam).
+        layer?.backgroundColor = NSColor.clear.cgColor
 
         tabHost.browser = browser
         tabHost.openCommandBar = openCommandBar
@@ -31,10 +31,10 @@ final class ContentContainerView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Tint the backing canvas with the active Space's accent (Arc per-space color).
-    func setAccent(_ accent: NSColor) {
-        layer?.backgroundColor = Theme.nsFrame(accent).cgColor
-    }
+    /// The shared space-color frame is now painted by the SeamlessSplitView behind every region, so the
+    /// content canvas stays transparent. (Kept for API compatibility; the accent is applied on the split
+    /// view + window by MainWindowController.)
+    func setAccent(_ accent: NSColor) {}
 
     override func layout() {
         super.layout()

@@ -16,13 +16,10 @@ struct RightRailView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            widget(title: "Agents", value: "\(runningCount)", color: Theme.text)
-            Divider().overlay(Color.white.opacity(0.08))
-            widget(title: "Needs", value: "\(needsCount)", color: needsCount > 0 ? Theme.needsYou : Theme.text)
-            Divider().overlay(Color.white.opacity(0.08))
-            widget(title: "Git", value: "⎇", color: Theme.textMuted)
-            Divider().overlay(Color.white.opacity(0.08))
-            widget(title: "Tasks", value: "☐", color: Theme.textMuted)
+            widget(title: "Agents", value: "\(runningCount)", color: Theme.frameText(accentHex))
+            widget(title: "Needs", value: "\(needsCount)", color: needsCount > 0 ? Theme.needsYou : Theme.frameText(accentHex))
+            widget(title: "Git", value: "⎇", color: Theme.frameTextMuted(accentHex))
+            widget(title: "Tasks", value: "☐", color: Theme.frameTextMuted(accentHex))
             Spacer()
             Circle()
                 .fill(model.connected ? Color.green : Color.red)
@@ -31,14 +28,13 @@ struct RightRailView: View {
                 .help(model.connected ? "Core connected" : "Core offline")
         }
         .frame(width: 52)
-        // Same space-color frame as the sidebar + card margin (Arc: the whole window is the color).
-        .background(Theme.frame(accentHex).ignoresSafeArea())
+        // Transparent: the SeamlessSplitView paints the shared space-color frame + grain behind it.
     }
 
     private func widget(title: String, value: String, color: Color) -> some View {
         VStack(spacing: 2) {
             Text(value).font(.system(size: 14)).foregroundStyle(color)
-            Text(title).font(.system(size: 9)).foregroundStyle(Theme.textFaint)
+            Text(title).font(.system(size: 9)).foregroundStyle(Theme.frameTextFaint(accentHex))
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 8)
