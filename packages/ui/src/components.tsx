@@ -236,8 +236,13 @@ const ICONS: Record<string, ReactNode> = {
   crop: <path d="M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14" />,
   pen: <path d="M3 21l3-1 11-11-2-2L4 18l-1 3zM15 6l3 3" />,
   arrow: <path d="M5 19L19 5M19 5h-8M19 5v8" />,
-  rect: <rect x="4" y="6" width="16" height="12" rx="2" />,
-  highlight: <path d="M4 20h16M5 16l8-8 4 4-8 8H5v-4z" />,
+  rect: <rect x="3.5" y="3.5" width="17" height="17" rx="3" />,
+  highlight: (
+    <>
+      <path d="M9 11l-6 6v3h9l3-3" />
+      <path d="M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4l8 8z" />
+    </>
+  ),
   undo: <path d="M9 7L4 12l5 5M4 12h11a5 5 0 0 1 0 10h-1" />,
   redo: <path d="M15 7l5 5-5 5M20 12H9a5 5 0 0 0 0 10h1" />,
   copy: <path d="M9 9h10v10H9zM5 15V5h10" />,

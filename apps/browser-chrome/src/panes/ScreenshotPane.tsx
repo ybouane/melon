@@ -14,27 +14,22 @@ import type { IDockviewPanelProps } from "dockview";
 import { Icon, IconButton, Slider, Swatch, TextButton, TextInput, PanelSection } from "@melon/ui";
 import { paneParams } from "./util.js";
 
-// ── Fonts (loaded from Google Fonts; the engine has network) ────────────────────────────────────────
-const FONTS = ["Inter", "Poppins", "Playfair Display", "Caveat", "Bebas Neue", "Roboto Mono"];
-function useGoogleFonts(onReady: () => void): void {
+// ── Fonts (self-hosted in /public/fonts, linked from index.html → instant, offline) ─────────────────
+const FONTS = ["Inter", "Poppins", "Playfair Display", "Bebas Neue", "Caveat", "Kalam", "Pacifico", "Permanent Marker"];
+/** Force the canvas-needed faces to load, then repaint (canvas can only draw a LOADED font). */
+function useFontsReady(onReady: () => void): void {
   useEffect(() => {
-    const id = "melon-gfonts";
-    if (!document.getElementById(id)) {
-      const link = document.createElement("link");
-      link.id = id;
-      link.rel = "stylesheet";
-      link.href =
-        "https://fonts.googleapis.com/css2?" +
-        FONTS.map((f) => `family=${f.replace(/ /g, "+")}:wght@400;600;700`).join("&") +
-        "&display=swap";
-      document.head.appendChild(link);
-    }
-    document.fonts?.ready.then(onReady);
+    let alive = true;
+    const want = FONTS.flatMap((f) => [`400 24px "${f}"`, `700 24px "${f}"`]);
+    Promise.all(want.map((s) => (document.fonts ? document.fonts.load(s).catch(() => {}) : Promise.resolve())))
+      .then(() => { if (alive) onReady(); });
+    document.fonts?.ready.then(() => { if (alive) onReady(); });
+    return () => { alive = false; };
   }, [onReady]);
 }
 
 // ── Model ───────────────────────────────────────────────────────────────────────────────────────────
-type Tool = "select" | "crop" | "pen" | "highlight" | "arrow" | "rect";
+type Tool = "crop" | "pen" | "highlight" | "arrow" | "rect";
 interface Pt { x: number; y: number }
 type Annotation =
   | { kind: "pen"; color: string; width: number; points: Pt[] }
@@ -57,7 +52,9 @@ const GRADIENTS: [string, string][] = [
 const COLORS = ["#ff3b30", "#ff9500", "#ffd60a", "#34c759", "#0a84ff", "#5e5ce6", "#ffffff", "#1c1c1e"];
 // Output aspect-ratio presets (Default = keep the screenshot's own ratio). A preset grows the frame to
 // that ratio with the (padded, titled) screenshot centered — for square/social exports.
-interface Preset { name: string; ratio: number | null }
+// `ratio` grows the frame to that aspect ratio; `exact` (social) also fixes the EXPORT pixel size to
+// the platform's real dimensions. Default keeps the screenshot's own ratio.
+interface Preset { name: string; ratio: number | null; exact?: [number, number] }
 const PRESETS: Preset[] = [
   { name: "Default", ratio: null },
   { name: "1:1", ratio: 1 },
@@ -65,12 +62,18 @@ const PRESETS: Preset[] = [
   { name: "9:16", ratio: 9 / 16 },
   { name: "4:3", ratio: 4 / 3 },
   { name: "3:4", ratio: 3 / 4 },
-  { name: "X Post", ratio: 16 / 9 },
-  { name: "IG Square", ratio: 1 },
-  { name: "IG Story", ratio: 9 / 16 },
+];
+// Real platform export sizes (px) — the actual dimensions each network recommends.
+const SOCIAL: Preset[] = [
+  { name: "IG Post", ratio: 1, exact: [1080, 1080] },
+  { name: "IG Story", ratio: 1080 / 1920, exact: [1080, 1920] },
+  { name: "X / Twitter", ratio: 1600 / 900, exact: [1600, 900] },
+  { name: "LinkedIn", ratio: 1200 / 627, exact: [1200, 627] },
+  { name: "Facebook", ratio: 1200 / 630, exact: [1200, 630] },
+  { name: "YouTube", ratio: 1280 / 720, exact: [1280, 720] },
+  { name: "Pinterest", ratio: 1000 / 1500, exact: [1000, 1500] },
 ];
 const TOOLS: { id: Tool; icon: string; label: string }[] = [
-  { id: "select", icon: "cursor", label: "Select" },
   { id: "crop", icon: "crop", label: "Crop" },
   { id: "pen", icon: "pen", label: "Pen" },
   { id: "highlight", icon: "highlight", label: "Highlighter" },
@@ -78,18 +81,49 @@ const TOOLS: { id: Tool; icon: string; label: string }[] = [
   { id: "rect", icon: "rect", label: "Rectangle" },
 ];
 
+/** Font picker that renders the selected font AND every option in its own typeface (a real preview). */
+function FontPicker({ value, onChange }: { value: string; onChange: (f: string) => void }): ReactNode {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="stu-fontpick">
+      <button className="stu-fontbtn" style={{ fontFamily: `"${value}"` }} onClick={() => setOpen((o) => !o)}>
+        <span>{value}</span>
+        <span className="stu-fontchev">⌄</span>
+      </button>
+      {open && (
+        <>
+          <div className="stu-fontscrim" onClick={() => setOpen(false)} />
+          <div className="stu-fontmenu mln-scroll">
+            {FONTS.map((f) => (
+              <button
+                key={f}
+                className={`stu-fontopt${f === value ? " is-on" : ""}`}
+                style={{ fontFamily: `"${f}"` }}
+                onClick={() => { onChange(f); setOpen(false); }}
+              >
+                {f}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   const { resourceId } = paneParams(props);
   const shotId = new URLSearchParams(window.location.search).get("shot") ?? resourceId;
 
   const [img, setImg] = useState<HTMLImageElement | null>(null);
   const [fontTick, setFontTick] = useState(0);
-  useGoogleFonts(useCallback(() => setFontTick((t) => t + 1), []));
+  useFontsReady(useCallback(() => setFontTick((t) => t + 1), []));
 
   // Tools / style
   const [tool, setTool] = useState<Tool>("arrow");
+  void fontTick;
   const [color, setColor] = useState(COLORS[0]!);
-  const [width, setWidth] = useState(6);
+  const [width, setWidth] = useState(14);
 
   // Frame — background defaults to NONE (transparent): padding gives a floating screenshot + shadow on
   // a transparent PNG. A gradient is opt-in.
@@ -99,9 +133,9 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   const [title, setTitle] = useState("");
   const [caption, setCaption] = useState("");
   const [titleFont, setTitleFont] = useState(FONTS[1]!);
-  const [titleSize, setTitleSize] = useState(40);
+  const [titleSize, setTitleSize] = useState(120);
   const [captionFont, setCaptionFont] = useState(FONTS[0]!);
-  const [captionSize, setCaptionSize] = useState(22);
+  const [captionSize, setCaptionSize] = useState(66);
 
   // Editor state + history
   const [state, setState] = useState<EditorState>({ annotations: [], crop: null });
@@ -162,14 +196,22 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   // A frame shows when there's padding, a title/caption, OR a forced aspect-ratio preset.
   const framed = padding > 0 || title.trim() !== "" || caption.trim() !== "" || preset.ratio != null;
 
-  // Output geometry: a title band + padded screenshot + caption band, optionally grown to a preset
-  // aspect ratio with the content centered.
+  // Output geometry: a (wrapped, multi-line) title band + padded screenshot + caption band, optionally
+  // grown to a preset aspect ratio with the content centered. Title sits a touch further from the shot;
+  // the caption sits closer to it.
   const geo = useMemo(() => {
     const sw = src.w || 1;
     const sh = src.h || 1;
-    if (!framed) return { w: sw, h: sh, imgX: 0, imgY: 0, titleY: 0, captionY: 0 };
-    const titleH = title.trim() ? titleSize * 1.5 : 0;
-    const captionH = caption.trim() ? captionSize * 1.6 : 0;
+    const empty = { w: sw, h: sh, imgX: 0, imgY: 0, titleLines: [] as string[], captionLines: [] as string[], titleStartY: 0, captionStartY: 0, titleLineH: 0, captionLineH: 0 };
+    if (!framed) return empty;
+    const titleLineH = titleSize * 1.18;
+    const captionLineH = captionSize * 1.32;
+    const titleLines = wrapLines(title, `700 ${titleSize}px "${titleFont}", sans-serif`, sw);
+    const captionLines = wrapLines(caption, `400 ${captionSize}px "${captionFont}", sans-serif`, sw);
+    const titleGap = titleLines.length ? titleSize * 0.6 : 0; // space below the title (further from shot)
+    const captionGap = captionLines.length ? captionSize * 0.32 : 0; // space above the caption (closer)
+    const titleH = titleLines.length * titleLineH + titleGap;
+    const captionH = captionLines.length * captionLineH + captionGap;
     const innerTop = padding + titleH;
     const innerBottom = padding + captionH;
     const baseW = sw + padding * 2;
@@ -182,15 +224,20 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
     }
     const ex = (w - baseW) / 2;
     const ey = (h - baseH) / 2;
+    const imgY = innerTop + ey;
     return {
       w,
       h,
       imgX: padding + ex,
-      imgY: innerTop + ey,
-      titleY: padding + titleH / 2 + ey,
-      captionY: innerTop + sh + padding + captionH / 2 + ey,
+      imgY,
+      titleLines,
+      captionLines,
+      titleLineH,
+      captionLineH,
+      titleStartY: padding + ey + titleLineH / 2,
+      captionStartY: imgY + sh + captionGap + captionLineH / 2,
     };
-  }, [src, framed, padding, title, caption, titleSize, captionSize, preset]);
+  }, [src, framed, padding, title, caption, titleSize, captionSize, titleFont, captionFont, preset]);
 
   // ── Painter ───────────────────────────────────────────────────────────────────────────────────────
   const paint = useCallback(
@@ -210,19 +257,17 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
           ctx.fillRect(0, 0, geo.w, geo.h);
         }
         // else: leave the frame transparent (a floating screenshot with a drop shadow).
-        if (title.trim()) {
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        if (geo.titleLines.length) {
           ctx.fillStyle = pickInk(gradient);
           ctx.font = `700 ${titleSize}px "${titleFont}", sans-serif`;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText(title, geo.w / 2, geo.titleY);
+          geo.titleLines.forEach((ln, i) => ctx.fillText(ln, geo.w / 2, geo.titleStartY + i * geo.titleLineH));
         }
-        if (caption.trim()) {
+        if (geo.captionLines.length) {
           ctx.fillStyle = pickInk(gradient, 0.82);
           ctx.font = `400 ${captionSize}px "${captionFont}", sans-serif`;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText(caption, geo.w / 2, geo.captionY);
+          geo.captionLines.forEach((ln, i) => ctx.fillText(ln, geo.w / 2, geo.captionStartY + i * geo.captionLineH));
         }
         // Rounded, shadowed screenshot.
         ctx.save();
@@ -296,7 +341,6 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
       setCropDraft({ a: toOut(e), b: toOut(e) });
       return;
     }
-    if (tool === "select") return;
     const p = toImg(e);
     if (tool === "pen") setDraft({ kind: "pen", color, width, points: [p] });
     else if (tool === "highlight") setDraft({ kind: "highlight", color, width: width * 2.4, points: [p] });
@@ -333,9 +377,15 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   // ── Export ──────────────────────────────────────────────────────────────────────────────────────
   const renderFull = (): HTMLCanvasElement => {
     const c = document.createElement("canvas");
-    c.width = Math.round(geo.w);
-    c.height = Math.round(geo.h);
-    paint(c.getContext("2d")!, 1);
+    if (preset.exact) {
+      // Export at the platform's exact pixel size (the frame ratio already matches the preset).
+      [c.width, c.height] = preset.exact;
+      paint(c.getContext("2d")!, c.width / geo.w);
+    } else {
+      c.width = Math.round(geo.w);
+      c.height = Math.round(geo.h);
+      paint(c.getContext("2d")!, 1);
+    }
     return c;
   };
   const flash = (m: string) => {
@@ -409,7 +459,7 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
             <canvas
               ref={canvasRef}
               className="stu-canvas"
-              style={{ cursor: tool === "select" ? "default" : "crosshair" }}
+              style={{ cursor: "crosshair" }}
               onPointerDown={onDown}
               onPointerMove={onMove}
               onPointerUp={onUp}
@@ -426,6 +476,19 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
                 <button
                   key={p.name}
                   className={`stu-preset${preset.name === p.name ? " is-on" : ""}`}
+                  onClick={() => setPreset(p)}
+                >
+                  {p.name}
+                </button>
+              ))}
+            </div>
+            <div className="mln-label" style={{ margin: "12px 0 8px" }}>Social</div>
+            <div className="stu-socials">
+              {SOCIAL.map((p) => (
+                <button
+                  key={p.name}
+                  className={`stu-preset${preset.name === p.name ? " is-on" : ""}`}
+                  title={p.exact ? `${p.exact[0]}×${p.exact[1]}` : ""}
                   onClick={() => setPreset(p)}
                 >
                   {p.name}
@@ -462,14 +525,10 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
             <TextInput value={title} onChange={setTitle} placeholder="Add a title above…" />
             {title.trim() !== "" && (
               <div className="stu-textopts">
-                <select className="mln-select" value={titleFont} onChange={(e) => setTitleFont(e.target.value)}>
-                  {FONTS.map((f) => (
-                    <option key={f} value={f}>{f}</option>
-                  ))}
-                </select>
+                <FontPicker value={titleFont} onChange={setTitleFont} />
                 <div className="stu-sizerow">
                   <span className="mln-label">Size</span>
-                  <Slider value={titleSize} min={20} max={80} onChange={setTitleSize} />
+                  <Slider value={titleSize} min={40} max={260} onChange={setTitleSize} />
                 </div>
               </div>
             )}
@@ -479,14 +538,10 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
             <TextInput value={caption} onChange={setCaption} placeholder="Add a caption below…" />
             {caption.trim() !== "" && (
               <div className="stu-textopts">
-                <select className="mln-select" value={captionFont} onChange={(e) => setCaptionFont(e.target.value)}>
-                  {FONTS.map((f) => (
-                    <option key={f} value={f}>{f}</option>
-                  ))}
-                </select>
+                <FontPicker value={captionFont} onChange={setCaptionFont} />
                 <div className="stu-sizerow">
                   <span className="mln-label">Size</span>
-                  <Slider value={captionSize} min={12} max={48} onChange={setCaptionSize} />
+                  <Slider value={captionSize} min={20} max={160} onChange={setCaptionSize} />
                 </div>
               </div>
             )}
@@ -505,6 +560,27 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
 }
 
 // ── Canvas helpers ──────────────────────────────────────────────────────────────────────────────────
+const _measure: CanvasRenderingContext2D | null =
+  typeof document !== "undefined" ? document.createElement("canvas").getContext("2d") : null;
+/** Word-wrap `text` to `maxWidth` at the given canvas `font`, honoring explicit newlines. */
+function wrapLines(text: string, font: string, maxWidth: number): string[] {
+  if (!text.trim()) return [];
+  if (!_measure) return text.split("\n");
+  _measure.font = font;
+  const lines: string[] = [];
+  for (const para of text.split("\n")) {
+    const words = para.split(/\s+/).filter(Boolean);
+    if (!words.length) { lines.push(""); continue; }
+    let cur = words[0]!;
+    for (let i = 1; i < words.length; i++) {
+      const test = cur + " " + words[i];
+      if (_measure.measureText(test).width > maxWidth) { lines.push(cur); cur = words[i]!; }
+      else cur = test;
+    }
+    lines.push(cur);
+  }
+  return lines;
+}
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
   const rr = Math.min(r, w / 2, h / 2);
   ctx.beginPath();
@@ -617,9 +693,19 @@ const CSS = `
   linear-gradient(45deg,rgba(255,255,255,.06) 25%,transparent 25%,transparent 75%,rgba(255,255,255,.06) 75%);
   background-size:18px 18px;background-position:0 0,9px 9px;background-color:#2b2c31;border-radius:8px}
 .stu-presets{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
-.stu-preset{height:30px;border:1px solid var(--border);background:var(--bg-raised);color:var(--text-muted);border-radius:8px;cursor:pointer;font:600 11.5px/1 var(--font-ui);transition:all .14s var(--ease)}
+.stu-socials{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.stu-preset{height:30px;padding:0 4px;border:1px solid var(--border);background:var(--bg-raised);color:var(--text-muted);border-radius:8px;cursor:pointer;font:600 11.5px/1 var(--font-ui);transition:all .14s var(--ease)}
 .stu-preset:hover{background:var(--bg-hover);color:var(--text)}
 .stu-preset.is-on{background:var(--accent-grad);border-color:transparent;color:#fff}
+.stu-fontpick{position:relative}
+.stu-fontbtn{width:100%;height:var(--control-h);display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 10px;background:var(--bg-sunken);border:1px solid var(--border);border-radius:var(--radius-lg);color:var(--text);cursor:pointer;font-size:14px}
+.stu-fontbtn:hover{border-color:var(--border-strong)}
+.stu-fontchev{font-size:13px;color:var(--text-faint)}
+.stu-fontscrim{position:fixed;inset:0;z-index:40}
+.stu-fontmenu{position:absolute;z-index:41;top:calc(var(--control-h) + 6px);left:0;right:0;max-height:280px;overflow-y:auto;background:var(--bg-raised);border:1px solid var(--border);border-radius:var(--radius-lg);box-shadow:var(--shadow-lg);padding:5px}
+.stu-fontopt{display:block;width:100%;text-align:left;padding:8px 10px;border:0;background:transparent;color:var(--text);border-radius:8px;cursor:pointer;font-size:17px;line-height:1}
+.stu-fontopt:hover{background:var(--bg-hover)}
+.stu-fontopt.is-on{background:var(--accent-soft);color:var(--text)}
 .stu-hint{margin-top:7px;font-size:11px;color:var(--text-faint)}
 .stu-textopts{margin-top:9px;display:flex;flex-direction:column;gap:9px}
 .stu-sizerow{display:flex;align-items:center;gap:10px}
