@@ -9,6 +9,29 @@ struct AgentRunInfo: Identifiable, Equatable {
     var spaceId: String?
 }
 
+/// A selectable agent model (from `agents.models`): the UI picks a model, the Core routes it to the
+/// right harness (Claude Code / Codex / Cursor / OpenCode).
+struct AgentModelOption: Identifiable, Equatable {
+    let id: String          // e.g. "claude-opus-4-8"
+    var label: String
+    var harness: String
+    var available: Bool
+}
+
+/// One entry in an agent run's live conversation (a normalized AgentEvent rendered for the console).
+struct AgentLogEntry: Identifiable, Equatable {
+    let id = UUID()
+    enum Kind: Equatable { case message, toolCall, toolResult, permission, usage, status, file, session }
+    var kind: Kind
+    var text: String
+    var role: String?       // message: user/assistant/system
+    var tool: String?       // toolCall / permission
+    var requestId: String?  // permission: id to respond to
+    var resolved: Bool = false   // permission answered
+    var isError: Bool = false
+    var state: String?      // status
+}
+
 /// Observable state backing the native chrome (PLAN.md §4: chrome is SwiftUI). Reads Spaces and
 /// activity from the Core via MelonClient; the web content area renders the panes.
 @MainActor
@@ -20,6 +43,13 @@ final class AppModel: ObservableObject {
     /// Live agent runs + terminal count from the Core's activity snapshot (drives the Activity panel, §13).
     @Published var agentRuns: [AgentRunInfo] = []
     @Published var terminalCount = 0
+
+    /// Agent console state (PLAN.md §7): selectable models + per-run live conversation logs, so you can
+    /// START an agent and watch it stream from inside the running app (not just see status).
+    @Published var agentModels: [AgentModelOption] = []
+    @Published var agentLog: [String: [AgentLogEntry]] = [:]
+    /// The run currently shown in the agent console.
+    @Published var activeRunId: String?
 
     let client = MelonClient()
 
@@ -90,6 +120,13 @@ final class AppModel: ObservableObject {
                 } else if state == "done" {
                     Notifier.post(title: "Agent finished", body: title)
                 }
+            }
+        case "agent.event":
+            // The live, normalized agent stream (PLAN.md §7.1) — append it to the run's console log.
+            if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+               let runId = obj["runId"] as? String,
+               let event = obj["event"] as? [String: Any] {
+                appendAgentEvent(runId: runId, event)
             }
         case "notify":
             if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],

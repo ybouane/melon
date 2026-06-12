@@ -18,7 +18,11 @@ struct RightRailView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            widget(title: "Agents", value: "\(model.agentRuns.count)", color: Theme.frameText(accentHex))
+            // The Agents tile opens the native Agent console (start + stream + permissions); the rest
+            // expand the read-only Activity panel.
+            widget(title: "Agents", value: "\(model.agentRuns.count)", color: Theme.frameText(accentHex)) {
+                AgentsWindow.show(model: model)
+            }
             widget(title: "Needs", value: "\(needsCount)", color: needsCount > 0 ? Theme.needsYou : Theme.frameText(accentHex))
             widget(title: "Term", value: "\(model.terminalCount)", color: Theme.frameTextMuted(accentHex))
             widget(title: "Tasks", value: "☐", color: Theme.frameTextMuted(accentHex))
@@ -34,8 +38,8 @@ struct RightRailView: View {
         // Transparent: the SeamlessSplitView paints the shared space-color frame + grain behind it.
     }
 
-    private func widget(title: String, value: String, color: Color) -> some View {
-        Button { showActivity = true } label: {
+    private func widget(title: String, value: String, color: Color, action: (() -> Void)? = nil) -> some View {
+        Button { if let action { action() } else { showActivity = true } } label: {
             VStack(spacing: 2) {
                 Text(value).font(.system(size: 14)).foregroundStyle(color)
                 Text(title).font(.system(size: 9)).foregroundStyle(Theme.frameTextFaint(accentHex))
