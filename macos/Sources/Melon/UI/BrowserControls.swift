@@ -209,10 +209,10 @@ private struct BrowserControlsPopover: View {
         }
     }
     private func screenshot() {
-        // Capture the page, then hand the PNG to the WEB screenshot editor (opened as a tool tab).
-        guard let view = browser.host(for: tabId)?.view,
-              let data = EngineBridge.shared.engine?.snapshotPNG?(for: view) ?? nil else { return }
-        ScreenshotRelay.shared.open(pngData: data, browser: browser)
+        // Ask WHAT to capture (visible / full page / region / element), then open the editor modal.
+        guard let window = browser.hostView?.window ?? NSApp.keyWindow else { return }
+        browser.focusPane(tabId)
+        ScreenshotCapture.shared.begin(browser: browser, over: window)
     }
     private func printPage() {
         guard let host = browser.host(for: tabId), let engine = EngineBridge.shared.engine,

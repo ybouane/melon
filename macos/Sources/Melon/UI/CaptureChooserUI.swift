@@ -1,0 +1,152 @@
+import AppKit
+import SwiftUI
+
+/// The premium "Take Screenshot" chooser — four cards (Visible · Full Page · Region · Element). Matches
+/// the web studio's look so the whole capture flow feels coherent.
+struct CaptureChooserView: View {
+    var onPick: (ScreenshotCapture.Mode) -> Void
+    var onCancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Take Screenshot").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                Spacer()
+                Button(action: onCancel) {
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Theme.textMuted).frame(width: 20, height: 20)
+                        .background(Theme.elevated, in: Circle()).contentShape(Circle())
+                }.buttonStyle(.plain)
+            }
+            HStack(spacing: 10) {
+                card("rectangle.inset.filled", "Visible", "Current view", .viewport)
+                card("doc.plaintext", "Full Page", "Top → bottom", .fullPage)
+                card("crop", "Region", "Drag to select", .region)
+                card("square.dashed.inset.filled", "Element", "Pick on page", .element)
+            }
+        }
+        .padding(16)
+        .frame(width: 460)
+        .background(VisualEffect(material: .hudWindow))
+        .background(Theme.sidebarTop.opacity(0.5))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08), lineWidth: 1))
+        .shadow(color: .black.opacity(0.5), radius: 30, y: 10)
+    }
+
+    private func card(_ icon: String, _ title: String, _ sub: String, _ mode: ScreenshotCapture.Mode) -> some View {
+        CaptureCard(icon: icon, title: title, sub: sub) { onPick(mode) }
+    }
+}
+
+private struct CaptureCard: View {
+    let icon: String, title: String, sub: String
+    var run: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button(action: run) {
+            VStack(spacing: 7) {
+                Image(systemName: icon).font(.system(size: 21, weight: .regular))
+                    .foregroundStyle(hover ? .white : Theme.text)
+                    .frame(height: 26)
+                Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
+                Text(sub).font(.system(size: 10)).foregroundStyle(Theme.textFaint)
+            }
+            .frame(maxWidth: .infinity).padding(.vertical, 14)
+            .background(
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(hover ? Theme.accent(nil).opacity(0.9) : Theme.elevated))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(hover ? 0 : 0.06), lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { hover = $0 }
+        .animation(.easeOut(duration: 0.12), value: hover)
+    }
+}
+
+/// A full-bleed drag-select overlay placed over the page. The user drags a rectangle; on mouse-up it
+/// reports the selection in TOP-LEFT view-point coordinates (matching web/snapshot space), or nil if
+/// cancelled (Esc or a too-small drag).
+final class RegionSelectWindow: NSPanel {
+    private let onDone: (CGRect?) -> Void
+
+    init(contentRect: NSRect, onDone: @escaping (CGRect?) -> Void) {
+        self.onDone = onDone
+        super.init(contentRect: contentRect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isFloatingPanel = true
+        level = .modalPanel
+        backgroundColor = .clear
+        isOpaque = false
+        hasShadow = false
+        let v = RegionView(frame: NSRect(origin: .zero, size: contentRect.size))
+        v.onFinish = { [weak self] rectTopLeft in self?.finish(rectTopLeft) }
+        v.onCancel = { [weak self] in self?.finish(nil) }
+        contentView = v
+    }
+    override var canBecomeKey: Bool { true }
+    override func cancelOperation(_ sender: Any?) { finish(nil) }
+
+    private func finish(_ rect: CGRect?) {
+        let cb = onDone
+        orderOut(nil)
+        cb(rect)
+    }
+}
+
+private final class RegionView: NSView {
+    var onFinish: ((CGRect) -> Void)?
+    var onCancel: (() -> Void)?
+    private var start: NSPoint?
+    private var current: NSPoint?
+
+    override var acceptsFirstResponder: Bool { true }
+    override func viewDidMoveToWindow() { window?.makeFirstResponder(self) }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
+
+    override func mouseDown(with event: NSEvent) { start = convert(event.locationInWindow, from: nil); current = start; needsDisplay = true }
+    override func mouseDragged(with event: NSEvent) { current = convert(event.locationInWindow, from: nil); needsDisplay = true }
+    override func mouseUp(with event: NSEvent) {
+        guard let s = start, let c = current else { onCancel?(); return }
+        let r = NSRect(x: min(s.x, c.x), y: min(s.y, c.y), width: abs(c.x - s.x), height: abs(c.y - s.y))
+        if r.width < 6 || r.height < 6 { onCancel?(); return }
+        // Convert from this view's bottom-left origin to TOP-LEFT origin (web/snapshot space).
+        let topLeft = CGRect(x: r.minX, y: bounds.height - r.maxY, width: r.width, height: r.height)
+        onFinish?(topLeft)
+    }
+    override func keyDown(with event: NSEvent) { if event.keyCode == 53 { onCancel?() } else { super.keyDown(with: event) } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.black.withAlphaComponent(0.28).setFill()
+        bounds.fill()
+        guard let s = start, let c = current else {
+            drawHint(); return
+        }
+        let sel = NSRect(x: min(s.x, c.x), y: min(s.y, c.y), width: abs(c.x - s.x), height: abs(c.y - s.y))
+        // Punch a clear hole for the selection.
+        NSColor.clear.set()
+        let ctx = NSGraphicsContext.current?.cgContext
+        ctx?.setBlendMode(.clear); ctx?.fill(sel); ctx?.setBlendMode(.normal)
+        // Border + dimensions.
+        NSColor.white.withAlphaComponent(0.95).setStroke()
+        let path = NSBezierPath(rect: sel); path.lineWidth = 1.5; path.stroke()
+        let dims = "\(Int(sel.width)) × \(Int(sel.height))"
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: NSColor.white]
+        let sz = (dims as NSString).size(withAttributes: attrs)
+        let badge = NSRect(x: sel.minX, y: sel.maxY + 6, width: sz.width + 12, height: sz.height + 6)
+        NSColor.black.withAlphaComponent(0.75).setFill()
+        NSBezierPath(roundedRect: badge, xRadius: 5, yRadius: 5).fill()
+        (dims as NSString).draw(at: NSPoint(x: badge.minX + 6, y: badge.minY + 3), withAttributes: attrs)
+    }
+
+    private func drawHint() {
+        let hint = "Drag to select a region   ·   Esc to cancel"
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.white]
+        let sz = (hint as NSString).size(withAttributes: attrs)
+        let box = NSRect(x: bounds.midX - sz.width / 2 - 14, y: bounds.midY - 16, width: sz.width + 28, height: 32)
+        NSColor.black.withAlphaComponent(0.66).setFill()
+        NSBezierPath(roundedRect: box, xRadius: 9, yRadius: 9).fill()
+        (hint as NSString).draw(at: NSPoint(x: box.minX + 14, y: box.minY + 8), withAttributes: attrs)
+    }
+}

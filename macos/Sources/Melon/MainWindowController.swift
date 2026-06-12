@@ -615,11 +615,11 @@ final class MainWindowController: NSWindowController {
         }, onPeek: { [weak self] url in self?.openLittleArc(url) }, search: omni)
     }
 
-    /// Capture the active tab and open the (web) screenshot editor — used by the omnibar action.
+    /// Ask what to capture (visible / full page / region / element) and open the editor modal — used by
+    /// the omnibar action and the ⇧⌘S shortcut.
     private func captureScreenshotToEditor() {
-        guard let id = browser.activeTabId, let view = browser.host(for: id)?.view,
-              let data = EngineBridge.shared.engine?.snapshotPNG?(for: view) ?? nil else { return }
-        ScreenshotRelay.shared.open(pngData: data, browser: browser)
+        guard let window else { return }
+        ScreenshotCapture.shared.begin(browser: browser, over: window)
     }
 
     /// Open a URL in a Little Arc peek window (promote → a real tab).

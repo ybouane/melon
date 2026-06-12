@@ -1,0 +1,219 @@
+import AppKit
+import SwiftUI
+
+/// Coordinates "take a screenshot": when invoked it shows a small premium CHOOSER (Visible area · Full
+/// page · Selected region · Pick element), performs the chosen capture against the active tab's engine
+/// WebContents, then hands the PNG to the editor modal (ScreenshotRelay → ScreenshotStudio).
+///
+/// • Visible area — the rendered viewport (engine compositor read-back).
+/// • Full page    — scroll-and-stitch the whole document into one tall image.
+/// • Region       — a native drag-select overlay over the page; crop the viewport to it.
+/// • Element       — inject a hover/click picker into the page; crop the viewport to the element's rect.
+@MainActor
+final class ScreenshotCapture: NSObject {
+    static let shared = ScreenshotCapture()
+    enum Mode { case viewport, fullPage, region, element }
+
+    private var chooser: NSPanel?
+    private var regionOverlay: RegionSelectWindow?
+
+    /// Entry point — used by the toolbar / omnibar / ⇧⌘S. Shows the chooser over `window`.
+    func begin(browser: BrowserModel, over window: NSWindow) {
+        guard browser.activeTabId != nil else { return }
+        presentChooser(over: window) { [weak self] mode in
+            self?.capture(mode, browser: browser, over: window)
+        }
+    }
+
+    // MARK: - Chooser
+
+    private func presentChooser(over parent: NSWindow, pick: @escaping (Mode) -> Void) {
+        dismissChooser()
+        let view = CaptureChooserView(
+            onPick: { [weak self] m in self?.dismissChooser(); pick(m) },
+            onCancel: { [weak self] in self?.dismissChooser() })
+        let hosting = NSHostingView(rootView: view)
+        let size = NSSize(width: 460, height: 168)
+        hosting.frame = NSRect(origin: .zero, size: size)
+        let panel = ChooserPanel(contentRect: hosting.frame,
+                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isFloatingPanel = true; panel.level = .modalPanel
+        panel.backgroundColor = .clear; panel.isOpaque = false; panel.hasShadow = true
+        panel.contentView = hosting
+        panel.onCancel = { [weak self] in self?.dismissChooser() }
+        let pf = parent.frame
+        panel.setFrameOrigin(NSPoint(x: pf.midX - size.width / 2, y: pf.midY - size.height / 2 + pf.height * 0.18))
+        parent.addChildWindow(panel, ordered: .above)
+        panel.makeKeyAndOrderFront(nil)
+        chooser = panel
+    }
+    private func dismissChooser() {
+        if let chooser { chooser.parent?.removeChildWindow(chooser); chooser.orderOut(nil); self.chooser = nil }
+    }
+
+    // MARK: - Capture dispatch
+
+    private func capture(_ mode: Mode, browser: BrowserModel, over window: NSWindow) {
+        guard let id = browser.activeTabId, let host = browser.host(for: id) else { return }
+        let view = host.view
+        switch mode {
+        case .viewport:
+            if let data = EngineBridge.shared.engine?.snapshotPNG?(for: view) ?? nil { ScreenshotRelay.shared.open(pngData: data, browser: browser) }
+        case .fullPage:
+            captureFullPage(host: host, view: view, browser: browser)
+        case .region:
+            captureRegion(host: host, view: view, browser: browser, over: window)
+        case .element:
+            captureElement(host: host, view: view, browser: browser)
+        }
+    }
+
+    // MARK: - Full page (scroll + stitch)
+
+    /// Run JS and await its stringified result (bridges the engine's completion-handler API to async).
+    private func eval(_ host: WebTabHosting, _ js: String) async -> String? {
+        await withCheckedContinuation { (cont: CheckedContinuation<String?, Never>) in
+            host.evaluateJS(js) { cont.resume(returning: $0) }
+        }
+    }
+
+    private func captureFullPage(host: WebTabHosting, view: NSView, browser: BrowserModel) {
+        let metricsJS = "JSON.stringify({sh:Math.max(document.body.scrollHeight,document.documentElement.scrollHeight),ih:window.innerHeight,iw:window.innerWidth,sy:window.scrollY})"
+        Task { @MainActor in
+            guard let m = Self.json(await eval(host, metricsJS)),
+                  let sh = m["sh"] as? Double, let ih = m["ih"] as? Double, ih > 0 else {
+                if let data = EngineBridge.shared.engine?.snapshotPNG?(for: view) ?? nil { ScreenshotRelay.shared.open(pngData: data, browser: browser) }
+                return
+            }
+            let originalScrollY = (m["sy"] as? Double) ?? 0
+            let steps = max(1, Int(ceil(sh / ih)))
+            var tiles: [(y: Double, img: NSImage)] = []
+            for i in 0..<steps {
+                let res = await eval(host, "window.scrollTo(0,\(Double(i) * ih));String(window.scrollY)")
+                let y = Double(res ?? "") ?? Double(i) * ih
+                try? await Task.sleep(nanoseconds: 130_000_000)   // let the compositor paint
+                if let data = EngineBridge.shared.engine?.snapshotPNG?(for: view) ?? nil, let img = NSImage(data: data) {
+                    tiles.append((y, img))
+                }
+            }
+            _ = await eval(host, "window.scrollTo(0,\(originalScrollY));''")
+            stitch(tiles: tiles, viewportCSSHeight: ih, totalCSSHeight: sh, view: view, browser: browser)
+        }
+    }
+
+    private func stitch(tiles: [(y: Double, img: NSImage)], viewportCSSHeight: Double, totalCSSHeight: Double,
+                        view: NSView, browser: BrowserModel) {
+        guard let first = tiles.first?.img else { return }
+        // Snapshot pixels per CSS px (≈ backing scale): the viewport image height ÷ CSS innerHeight.
+        let pxW = first.size.width
+        let scale = first.size.height / viewportCSSHeight
+        let totalH = (totalCSSHeight * scale).rounded()
+        let out = NSImage(size: NSSize(width: pxW, height: totalH))
+        out.lockFocus()
+        for tile in tiles {
+            let topPx = tile.y * scale
+            // Flip: NSImage origin is bottom-left; place each tile at its document offset from the top.
+            let drawY = totalH - topPx - tile.img.size.height
+            tile.img.draw(at: NSPoint(x: 0, y: drawY), from: .zero, operation: .copy, fraction: 1)
+        }
+        out.unlockFocus()
+        if let data = out.pngData() { ScreenshotRelay.shared.open(pngData: data, browser: browser) }
+    }
+
+    // MARK: - Region (native overlay)
+
+    private func captureRegion(host: WebTabHosting, view: NSView, browser: BrowserModel, over window: NSWindow) {
+        guard let screenFrame = view.window?.convertToScreen(view.convert(view.bounds, to: nil)) else { return }
+        let overlay = RegionSelectWindow(contentRect: screenFrame) { [weak self] rectInView in
+            self?.regionOverlay = nil
+            guard let rectInView else { return }   // cancelled
+            guard let data = EngineBridge.shared.engine?.snapshotPNG?(for: view) ?? nil,
+                  let img = NSImage(data: data) else { return }
+            // Map the view-point rect to snapshot pixels (snapshot = view size × backing scale).
+            let sx = img.size.width / view.bounds.width
+            let sy = img.size.height / view.bounds.height
+            let cropPx = CGRect(x: rectInView.minX * sx, y: rectInView.minY * sy,
+                                width: rectInView.width * sx, height: rectInView.height * sy)
+            if let cropped = img.cropped(toPixels: cropPx, flipY: true)?.pngData() {
+                ScreenshotRelay.shared.open(pngData: cropped, browser: browser)
+            }
+        }
+        overlay.makeKeyAndOrderFront(nil)
+        regionOverlay = overlay
+    }
+
+    // MARK: - Element (inject hover/click picker, poll for the rect)
+
+    private func captureElement(host: WebTabHosting, view: NSView, browser: BrowserModel) {
+        let inject = """
+        (function(){
+          if (window.__melonPick) return 'busy';
+          window.__melonPickResult = null;
+          var ov = document.createElement('div');
+          ov.style.cssText='position:fixed;z-index:2147483647;pointer-events:none;border:2px solid #0a84ff;background:rgba(10,132,255,.16);border-radius:3px;transition:all .03s';
+          document.body.appendChild(ov);
+          function move(e){ var el=document.elementFromPoint(e.clientX,e.clientY); if(!el||el===ov)return; var r=el.getBoundingClientRect(); ov.style.left=r.left+'px';ov.style.top=r.top+'px';ov.style.width=r.width+'px';ov.style.height=r.height+'px'; window.__melonHover=el; }
+          function click(e){ e.preventDefault();e.stopPropagation(); var el=window.__melonHover; if(el){var r=el.getBoundingClientRect(); window.__melonPickResult=JSON.stringify({x:r.left,y:r.top,w:r.width,h:r.height});} cleanup(); }
+          function key(e){ if(e.key==='Escape'){window.__melonPickResult='cancel';cleanup();} }
+          function cleanup(){ document.removeEventListener('mousemove',move,true);document.removeEventListener('click',click,true);document.removeEventListener('keydown',key,true); ov.remove(); window.__melonPick=false; }
+          document.addEventListener('mousemove',move,true);document.addEventListener('click',click,true);document.addEventListener('keydown',key,true);
+          window.__melonPick=true; return 'ok';
+        })()
+        """
+        Task { @MainActor in
+            _ = await eval(host, inject)
+            for _ in 0..<600 {   // ~60s timeout
+                let s = await eval(host, "window.__melonPickResult||''") ?? ""
+                if s == "cancel" { return }
+                if !s.isEmpty {
+                    guard let m = Self.json(s),
+                          let x = m["x"] as? Double, let y = m["y"] as? Double,
+                          let w = m["w"] as? Double, let h = m["h"] as? Double, w > 1, h > 1,
+                          let data = EngineBridge.shared.engine?.snapshotPNG?(for: view) ?? nil,
+                          let img = NSImage(data: data) else { return }
+                    // CSS px → snapshot px (snapshot height ÷ view height ≈ backing scale; CSS px ≈ view points).
+                    let scale = img.size.height / view.bounds.height
+                    let cropPx = CGRect(x: x * scale, y: y * scale, width: w * scale, height: h * scale)
+                    if let cropped = img.cropped(toPixels: cropPx, flipY: true)?.pngData() {
+                        ScreenshotRelay.shared.open(pngData: cropped, browser: browser)
+                    }
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
+    }
+
+    private static func json(_ s: String?) -> [String: Any]? {
+        guard let s, let d = s.data(using: .utf8) else { return nil }
+        return try? JSONSerialization.jsonObject(with: d) as? [String: Any]
+    }
+}
+
+private final class ChooserPanel: NSPanel {
+    var onCancel: (() -> Void)?
+    override var canBecomeKey: Bool { true }
+    override func cancelOperation(_ sender: Any?) { onCancel?() }
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { onCancel?() } else { super.keyDown(with: event) }
+    }
+}
+
+// MARK: - NSImage cropping
+
+extension NSImage {
+    /// Crop to a pixel-space rect. `flipY` converts a top-left-origin rect (web/screen) to the
+    /// bottom-left-origin pixel space of the bitmap.
+    func cropped(toPixels rect: CGRect, flipY: Bool) -> NSImage? {
+        guard let tiff = tiffRepresentation, let src = NSBitmapImageRep(data: tiff)?.cgImage else { return nil }
+        let H = CGFloat(src.height)
+        let r = flipY ? CGRect(x: rect.minX, y: H - rect.maxY, width: rect.width, height: rect.height) : rect
+        let clamped = r.intersection(CGRect(x: 0, y: 0, width: CGFloat(src.width), height: H))
+        guard clamped.width > 1, clamped.height > 1, let cg = src.cropping(to: clamped) else { return nil }
+        return NSImage(cgImage: cg, size: NSSize(width: clamped.width, height: clamped.height))
+    }
+    func pngData() -> Data? {
+        guard let tiff = tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
+        return rep.representation(using: .png, properties: [:])
+    }
+}
