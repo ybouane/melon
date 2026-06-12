@@ -19,15 +19,21 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
 
     /// UI list of loaded extensions.
     @Published private(set) var items: [ExtItem] = []
+    /// Extension ids currently being installed (show a spinner until they appear in `items`).
+    @Published private(set) var installing: Set<String> = []
+    /// Extension ids the user pinned to the address-bar toolbar (persisted).
+    @Published private(set) var pinnedIds: Set<String> = []
 
     private var contexts: [String: WKWebExtensionContext] = [:]   // keyed by folder path
     private var tabAdapters: [UUID: ExtTabAdapter] = [:]
     private let store = AppPaths.support.appendingPathComponent("extensions.json")
+    private let pinnedKey = "melon.pinnedExtensions"
 
     override init() {
         controller = WKWebExtensionController(configuration: .default())
         super.init()
         controller.delegate = self
+        pinnedIds = Set(UserDefaults.standard.stringArray(forKey: pinnedKey) ?? [])
         if onEngine {
             // The engine owns extension persistence (reloaded on bring-up); just mirror its list.
             EngineBridge.shared.engine?.observeExtensions { [weak self] in Task { @MainActor in self?.refresh() } }
@@ -35,6 +41,14 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
         } else {
             loadPersisted()
         }
+    }
+
+    /// Extensions pinned to the toolbar (in `items`, in the pinned set).
+    var pinnedItems: [ExtItem] { items.filter { pinnedIds.contains($0.id) } }
+    func isPinned(_ id: String) -> Bool { pinnedIds.contains(id) }
+    func togglePinned(_ id: String) {
+        if pinnedIds.contains(id) { pinnedIds.remove(id) } else { pinnedIds.insert(id) }
+        UserDefaults.standard.set(Array(pinnedIds), forKey: pinnedKey)
     }
 
     /// Wire the manager to the active browser/window and announce existing tabs to extensions.
@@ -87,9 +101,16 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
             NSLog("[Melon] web store install: couldn't find an extension id in '\(idOrURL)'"); return
         }
         if onEngine {
-            // The engine downloads the CRX and installs via CrxInstaller into its Profile.
+            // The engine downloads the CRX and installs via CrxInstaller into its Profile, then fires
+            // observeExtensions → refresh() (which clears `installing`). Show a spinner meanwhile.
+            installing.insert(id)
             EngineBridge.shared.engine?.installExtension(fromWebStoreId: id)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.refresh(); self?.browser?.reloadAllTabs() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.refresh(); self?.browser?.reloadAllTabs() }
+            // Safety: clear the spinner after a while even if the install silently failed (e.g. a CRX the
+            // store won't serve to us — some enterprise/Adobe items), so it doesn't spin forever.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
+                if self?.items.contains(where: { $0.id == id }) == false { self?.installing.remove(id) }
+            }
             return
         }
         // prodversion must be reasonably current — the update server returns HTTP 204 (empty) for a
@@ -203,6 +224,7 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
                                hasOptions: opts?.isEmpty == false,
                                optionsURL: opts)
             }.sorted { $0.name < $1.name }
+            installing.subtract(items.map { $0.id })   // anything that appeared is no longer "installing"
             return
         }
         items = contexts.map { (path, ctx) in
