@@ -1,9 +1,9 @@
 import AppKit
 
 /// Bridges a native capture (the engine's `snapshotPNG`) to the WEB screenshot editor: it POSTs the PNG
-/// to the Core's transient stash (/shot → id), then opens the screenshot editor as a native tool tab
-/// (?tool=screenshot&shot=<id>), which fetches the image back from /shot/<id>. The editor itself is the
-/// web pane — the heavy, shareable, "state of the art" UI lives in the web app, not in Swift.
+/// to the Core's transient stash (/shot → id), then opens the editor in a Little-Melon MODAL
+/// (ScreenshotStudio, hosting ?tool=screenshot&shot=<id>) — not a tab. The editor fetches /shot/<id>.
+/// The heavy, premium, shareable UI lives in the web app, not in Swift.
 @MainActor
 final class ScreenshotRelay {
     static let shared = ScreenshotRelay()
@@ -15,6 +15,7 @@ final class ScreenshotRelay {
         req.httpMethod = "POST"
         req.setValue("image/png", forHTTPHeaderField: "Content-Type")
         req.httpBody = pngData
+        let spaceId = browser.currentSpaceId
         URLSession.shared.dataTask(with: req) { data, _, _ in
             guard let data,
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -22,7 +23,10 @@ final class ScreenshotRelay {
                 NSLog("[Melon] ScreenshotRelay: stash failed")
                 return
             }
-            Task { @MainActor in browser.newToolTab("screenshot", params: ["shot": id]) }
+            Task { @MainActor in
+                guard let window = browser.hostView?.window ?? NSApp.mainWindow ?? NSApp.keyWindow else { return }
+                ScreenshotStudio.shared.present(shotId: id, spaceId: spaceId, over: window)
+            }
         }.resume()
     }
 }

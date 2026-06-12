@@ -1,0 +1,120 @@
+import AppKit
+
+/// The Screenshot Studio modal — a Little-Melon floating window that hosts the WEB screenshot editor
+/// (an engine WebContents loading ?tool=screenshot&shot=<id>) instead of opening a tab. Centered over
+/// the main window on a dimmed backdrop, rounded card, a thin title bar with a close control, ⎋ to
+/// dismiss. The heavy, premium, shareable editor UI lives in the web app; this is just its frame.
+@MainActor
+final class ScreenshotStudio: NSObject, NSWindowDelegate {
+    static let shared = ScreenshotStudio()
+
+    private var panel: StudioPanel?
+    private var dim: NSPanel?
+    private var host: WebTabHosting?
+
+    /// Present the editor for a stashed capture `shotId`, hosting it over `parent`.
+    func present(shotId: String, spaceId: String?, over parent: NSWindow) {
+        dismiss()
+        let host = TabFactory.make(spaceId: spaceId)
+        self.host = host
+        host.load(BrowserModel.toolURL("screenshot", params: ["shot": shotId, "spaceId": spaceId ?? ""]))
+
+        let pf = parent.frame
+
+        // Dim backdrop (click to dismiss).
+        let dim = NSPanel(contentRect: NSRect(origin: .zero, size: pf.size),
+                          styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        dim.isFloatingPanel = true; dim.level = .modalPanel
+        dim.backgroundColor = NSColor.black.withAlphaComponent(0.42); dim.isOpaque = false; dim.hasShadow = false
+        dim.contentView?.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(closeTapped)))
+        dim.setFrameOrigin(pf.origin)
+        parent.addChildWindow(dim, ordered: .above)
+        self.dim = dim
+
+        let w = min(1180, (pf.width * 0.86).rounded())
+        let h = min(800, (pf.height * 0.86).rounded())
+        let container = StudioContainer(content: host.view, onClose: { [weak self] in self?.dismiss() })
+        container.frame = NSRect(x: 0, y: 0, width: w, height: h)
+
+        let panel = StudioPanel(contentRect: container.frame,
+                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isFloatingPanel = true; panel.level = .modalPanel
+        panel.backgroundColor = .clear; panel.isOpaque = false; panel.hasShadow = true
+        panel.contentView = container; panel.delegate = self
+        panel.onCancel = { [weak self] in self?.dismiss() }
+        panel.setFrameOrigin(NSPoint(x: pf.minX + (pf.width - w) / 2, y: pf.minY + (pf.height - h) / 2))
+        parent.addChildWindow(panel, ordered: .above)
+        panel.makeKeyAndOrderFront(nil)
+        self.panel = panel
+    }
+
+    @objc private func closeTapped() { dismiss() }
+
+    func dismiss() {
+        if let panel { panel.parent?.removeChildWindow(panel); panel.orderOut(nil); self.panel = nil }
+        if let dim { dim.parent?.removeChildWindow(dim); dim.orderOut(nil); self.dim = nil }
+        host = nil
+    }
+    func windowDidResignKey(_ notification: Notification) { /* keep open while interacting */ }
+}
+
+/// Borderless panel that closes on ⎋ and can take key (so the web editor receives ⌘Z etc.).
+private final class StudioPanel: NSPanel {
+    var onCancel: (() -> Void)?
+    override var canBecomeKey: Bool { true }
+    override func cancelOperation(_ sender: Any?) { onCancel?() }
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { onCancel?() } else { super.keyDown(with: event) }
+    }
+}
+
+/// Rounded card: a slim title bar (label + close) on top, the editor web view filling the rest.
+private final class StudioContainer: NSView {
+    private let bar = NSView()
+    private let card = NSView()
+    private let content: NSView
+    private let barH: CGFloat = 38
+    private let onClose: () -> Void
+
+    init(content: NSView, onClose: @escaping () -> Void) {
+        self.content = content; self.onClose = onClose
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = Theme.nsCardBackground.cgColor
+        layer?.cornerRadius = 14; layer?.masksToBounds = true
+        layer?.borderWidth = 1; layer?.borderColor = NSColor(white: 1, alpha: 0.08).cgColor
+
+        let title = NSTextField(labelWithString: "Screenshot")
+        title.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        title.textColor = .secondaryLabelColor
+        let close = NSButton(title: "✕", target: nil, action: nil)
+        close.bezelStyle = .circular; close.controlSize = .small
+        close.target = self; close.action = #selector(closeClicked)
+        let stack = NSStackView(views: [close, title, NSView()])
+        stack.orientation = .horizontal; stack.spacing = 10
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
+        stack.alignment = .centerY
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        bar.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: bar.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bar.bottomAnchor),
+        ])
+        addSubview(bar); addSubview(card)
+        card.wantsLayer = true; card.layer?.cornerRadius = 10; card.layer?.masksToBounds = true
+        content.frame = card.bounds; content.autoresizingMask = [.width, .height]
+        card.addSubview(content)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    @objc private func closeClicked() { onClose() }
+
+    override func layout() {
+        super.layout()
+        let w = bounds.width, h = bounds.height
+        bar.frame = NSRect(x: 0, y: h - barH, width: w, height: barH)
+        card.frame = NSRect(x: 8, y: 8, width: max(0, w - 16), height: max(0, h - barH - 12))
+        content.frame = card.bounds
+    }
+}
