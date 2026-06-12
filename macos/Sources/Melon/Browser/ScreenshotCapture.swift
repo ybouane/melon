@@ -78,10 +78,13 @@ final class ScreenshotCapture: NSObject {
     }
 
     private func captureFullPage(host: WebTabHosting, view: NSView, browser: BrowserModel) {
-        let metricsJS = "JSON.stringify({sh:Math.max(document.body.scrollHeight,document.documentElement.scrollHeight),ih:window.innerHeight,iw:window.innerWidth,sy:window.scrollY})"
+        // The engine JSON-ENCODES every eval result, so we return raw values/objects (NOT JSON.stringify,
+        // which would double-encode) and parse the engine's JSON here.
+        let metricsJS = "({sh:Math.max(document.body.scrollHeight,document.documentElement.scrollHeight,document.body.offsetHeight),ih:window.innerHeight,iw:window.innerWidth,sy:window.scrollY})"
         Task { @MainActor in
             guard let m = Self.json(await eval(host, metricsJS)),
-                  let sh = m["sh"] as? Double, let ih = m["ih"] as? Double, ih > 0 else {
+                  let sh = (m["sh"] as? Double) ?? (m["sh"] as? Int).map(Double.init),
+                  let ih = (m["ih"] as? Double) ?? (m["ih"] as? Int).map(Double.init), ih > 0 else {
                 if let data = EngineBridge.shared.engine?.snapshotPNG?(for: view) ?? nil { ScreenshotRelay.shared.open(pngData: data, browser: browser) }
                 return
             }
@@ -89,14 +92,14 @@ final class ScreenshotCapture: NSObject {
             let steps = max(1, Int(ceil(sh / ih)))
             var tiles: [(y: Double, img: NSImage)] = []
             for i in 0..<steps {
-                let res = await eval(host, "window.scrollTo(0,\(Double(i) * ih));String(window.scrollY)")
+                let res = await eval(host, "window.scrollTo(0,\(Double(i) * ih)); window.scrollY")
                 let y = Double(res ?? "") ?? Double(i) * ih
-                try? await Task.sleep(nanoseconds: 130_000_000)   // let the compositor paint
+                try? await Task.sleep(nanoseconds: 160_000_000)   // let the compositor paint the new scroll
                 if let data = EngineBridge.shared.engine?.snapshotPNG?(for: view) ?? nil, let img = NSImage(data: data) {
                     tiles.append((y, img))
                 }
             }
-            _ = await eval(host, "window.scrollTo(0,\(originalScrollY));''")
+            _ = await eval(host, "window.scrollTo(0,\(originalScrollY)); 0")
             stitch(tiles: tiles, viewportCSSHeight: ih, totalCSSHeight: sh, view: view, browser: browser)
         }
     }
@@ -145,16 +148,18 @@ final class ScreenshotCapture: NSObject {
     // MARK: - Element (inject hover/click picker, poll for the rect)
 
     private func captureElement(host: WebTabHosting, view: NSView, browser: BrowserModel) {
+        // Result is stored as an OBJECT (not a pre-stringified string), because the engine JSON-encodes
+        // the eval result — so `window.__melonPickResult` reads back as clean JSON (`null` until set).
         let inject = """
         (function(){
           if (window.__melonPick) return 'busy';
           window.__melonPickResult = null;
           var ov = document.createElement('div');
-          ov.style.cssText='position:fixed;z-index:2147483647;pointer-events:none;border:2px solid #0a84ff;background:rgba(10,132,255,.16);border-radius:3px;transition:all .03s';
+          ov.style.cssText='position:fixed;z-index:2147483647;pointer-events:none;border:2px solid #0a84ff;background:rgba(10,132,255,.16);border-radius:3px;box-shadow:0 0 0 2000px rgba(0,0,0,.12)';
           document.body.appendChild(ov);
           function move(e){ var el=document.elementFromPoint(e.clientX,e.clientY); if(!el||el===ov)return; var r=el.getBoundingClientRect(); ov.style.left=r.left+'px';ov.style.top=r.top+'px';ov.style.width=r.width+'px';ov.style.height=r.height+'px'; window.__melonHover=el; }
-          function click(e){ e.preventDefault();e.stopPropagation(); var el=window.__melonHover; if(el){var r=el.getBoundingClientRect(); window.__melonPickResult=JSON.stringify({x:r.left,y:r.top,w:r.width,h:r.height});} cleanup(); }
-          function key(e){ if(e.key==='Escape'){window.__melonPickResult='cancel';cleanup();} }
+          function click(e){ e.preventDefault();e.stopPropagation(); var el=window.__melonHover; if(el){var r=el.getBoundingClientRect(); window.__melonPickResult={x:r.left,y:r.top,w:r.width,h:r.height};} else {window.__melonPickResult={cancel:true};} cleanup(); }
+          function key(e){ if(e.key==='Escape'){window.__melonPickResult={cancel:true};cleanup();} }
           function cleanup(){ document.removeEventListener('mousemove',move,true);document.removeEventListener('click',click,true);document.removeEventListener('keydown',key,true); ov.remove(); window.__melonPick=false; }
           document.addEventListener('mousemove',move,true);document.addEventListener('click',click,true);document.addEventListener('keydown',key,true);
           window.__melonPick=true; return 'ok';
@@ -163,23 +168,24 @@ final class ScreenshotCapture: NSObject {
         Task { @MainActor in
             _ = await eval(host, inject)
             for _ in 0..<600 {   // ~60s timeout
-                let s = await eval(host, "window.__melonPickResult||''") ?? ""
-                if s == "cancel" { return }
-                if !s.isEmpty {
-                    guard let m = Self.json(s),
-                          let x = m["x"] as? Double, let y = m["y"] as? Double,
-                          let w = m["w"] as? Double, let h = m["h"] as? Double, w > 1, h > 1,
-                          let data = EngineBridge.shared.engine?.snapshotPNG?(for: view) ?? nil,
-                          let img = NSImage(data: data) else { return }
-                    // CSS px → snapshot px (snapshot height ÷ view height ≈ backing scale; CSS px ≈ view points).
-                    let scale = img.size.height / view.bounds.height
-                    let cropPx = CGRect(x: x * scale, y: y * scale, width: w * scale, height: h * scale)
-                    if let cropped = img.cropped(toPixels: cropPx, flipY: true)?.pngData() {
-                        ScreenshotRelay.shared.open(pngData: cropped, browser: browser)
-                    }
-                    return
+                let s = (await eval(host, "window.__melonPickResult") ?? "null")
+                if s == "null" || s.isEmpty {
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                    continue
                 }
-                try? await Task.sleep(nanoseconds: 100_000_000)
+                guard let m = Self.json(s) else { return }
+                if m["cancel"] != nil { return }
+                guard let x = m["x"] as? Double, let y = m["y"] as? Double,
+                      let w = m["w"] as? Double, let h = m["h"] as? Double, w > 1, h > 1,
+                      let data = EngineBridge.shared.engine?.snapshotPNG?(for: view) ?? nil,
+                      let img = NSImage(data: data) else { return }
+                // CSS px → snapshot px (snapshot height ÷ view height ≈ backing scale; CSS px ≈ view points).
+                let scale = img.size.height / view.bounds.height
+                let cropPx = CGRect(x: x * scale, y: y * scale, width: w * scale, height: h * scale)
+                if let cropped = img.cropped(toPixels: cropPx, flipY: true)?.pngData() {
+                    ScreenshotRelay.shared.open(pngData: cropped, browser: browser)
+                }
+                return
             }
         }
     }
