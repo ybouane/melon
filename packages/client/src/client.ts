@@ -35,8 +35,22 @@ export class MelonClient {
   private onStatusChange?: (connected: boolean) => void;
 
   constructor(opts: ClientOptions = {}) {
-    this.url = opts.url ?? `ws://127.0.0.1:${DEFAULT_CORE_PORT}`;
+    this.url = opts.url ?? MelonClient.defaultUrl();
     this.onStatusChange = opts.onStatusChange;
+  }
+
+  /// When the workspace is SERVED BY the Core (an engine tool tab at http://127.0.0.1:<corePort>/…),
+  /// the RPC socket is the same origin upgraded to ws — derive it from the page URL so the port always
+  /// matches with no guessing. In Vite dev (5173/4173) the Core runs separately, so fall back to the
+  /// default core port on the same host. Non-browser contexts use the localhost default.
+  private static defaultUrl(): string {
+    const loc = typeof window !== "undefined" ? window.location : undefined;
+    if (loc && /^https?:$/.test(loc.protocol)) {
+      const proto = loc.protocol === "https:" ? "wss:" : "ws:";
+      if (loc.port === "5173" || loc.port === "4173") return `${proto}//${loc.hostname}:${DEFAULT_CORE_PORT}`;
+      return `${proto}//${loc.host}`;
+    }
+    return `ws://127.0.0.1:${DEFAULT_CORE_PORT}`;
   }
 
   connect(): void {
