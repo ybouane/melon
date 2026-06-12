@@ -26,6 +26,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -67,6 +68,7 @@
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/page_navigator.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_view_host.h"     // EnablePreferredSizeMode (popup auto-size)
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents_delegate.h"
@@ -89,6 +91,12 @@
 #include "net/cert/cert_status_flags.h"
 #include "net/cert/x509_certificate.h"
 #include "net/cert/x509_cert_types.h"
+#include "net/base/hash_value.h"                          // SHA-256 cert fingerprint
+#include "net/ssl/ssl_cipher_suite_names.h"               // TLS version / cipher-suite names
+#include "net/ssl/ssl_connection_status_flags.h"          // connection-status → version/cipher
+#include "chrome/browser/media/router/media_router_feature.h"               // MediaRouterEnabled
+#include "components/media_router/browser/media_router_dialog_controller.h"  // Cast device picker
+#include "components/media_router/browser/media_router_metrics.h"            // activation location
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/common/referrer.h"
@@ -2143,6 +2151,28 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
   MelonContextMenuController* __strong controller_;
 };
 
+// Delegate for an extension action popup's WebContents. Inherits the embedded-page behaviour (native
+// context menu + routing link clicks / window.open to real Melon tabs) and adds AUTO-SIZING: a popup
+// page (chrome-extension://…/popup.html) has an intrinsic content size, and with preferred-size mode
+// enabled the renderer reports it here via UpdatePreferredSize. We forward each size to the engine so
+// the host NSView and its NSPopover shrink/grow to fit instead of being stuck at a fixed guess.
+class MelonPopupDelegate : public MelonWebContentsDelegate {
+ public:
+  using SizeFn = std::function<void(const gfx::Size&)>;
+  explicit MelonPopupDelegate(SizeFn on_size) : on_size_(std::move(on_size)) {}
+  ~MelonPopupDelegate() override = default;
+
+  void UpdatePreferredSize(content::WebContents* web_contents,
+                           const gfx::Size& pref_size) override {
+    if (on_size_) {
+      on_size_(pref_size);
+    }
+  }
+
+ private:
+  SizeFn on_size_;
+};
+
 // One hosted tab: owns the WebContents, its observer, and its delegate. The NSView returned to the
 // shell is the WebContents' own native view (Chromium owns it; it lives as long as the WebContents).
 // DECLARATION ORDER MATTERS: members are destroyed in reverse, so web_contents (which holds raw
@@ -2334,6 +2364,7 @@ struct MelonDevToolsHost {
 - (void)reloadPersistedUnpackedExtensions;
 - (void)notifyExtensionObservers;
 - (BOOL)isExtensionInstalled:(NSString*)extId;
+- (void)extPopupDidUpdatePreferredSize:(NSSize)size;
 @end
 
 @implementation MelonEngine {
@@ -2360,6 +2391,12 @@ struct MelonDevToolsHost {
   // Extension action popup (one at a time): the WebContents hosting the current popup, retained so it
   // outlives the shell's NSPopover. Replaced on each open; released by -dismissExtensionPopup.
   std::unique_ptr<content::WebContents> _extPopupContents;
+  // The popup's auto-sizing delegate (receives UpdatePreferredSize). Owned here so it outlives the
+  // WebContents that points at it; reset alongside _extPopupContents.
+  std::unique_ptr<melon::MelonPopupDelegate> _extPopupDelegate;
+  // Latest renderer-reported preferred size for the live popup (NSZeroSize until the first report);
+  // the Swift host reads it on appear so an already-sized popup opens at the right size immediately.
+  NSSize _extPopupPreferredSize;
 }
 
 - (instancetype)init {
@@ -3569,6 +3606,37 @@ struct MelonDevToolsHost {
   const bool cryptographic = url.SchemeIsCryptographic();
   const bool certOK = ssl.certificate && !net::IsCertStatusError(ssl.cert_status);
   d[@"secure"] = @(cryptographic && certOK);
+
+  // Connection (TLS) details — present whenever the page was fetched over a cryptographic transport,
+  // independent of whether we can surface the full certificate. Mirrors Chrome's "Connection — secure
+  // (TLS 1.3 …)" line and the Security panel's protocol/cipher rows.
+  if (ssl.connection_status != 0) {
+    int status = ssl.connection_status;
+    const char* proto = nullptr;
+    net::SSLVersionToString(&proto, net::SSLConnectionStatusToVersion(status));
+    if (proto) {
+      d[@"tlsVersion"] = base::SysUTF8ToNSString(proto);
+    }
+    const char* key_exchange = nullptr;
+    const char* cipher = nullptr;
+    const char* mac = nullptr;
+    bool aead = false;
+    bool tls13 = false;
+    net::SSLCipherSuiteToStrings(&key_exchange, &cipher, &mac, &aead, &tls13,
+                                 net::SSLConnectionStatusToCipherSuite(status));
+    if (cipher) {
+      d[@"cipher"] = base::SysUTF8ToNSString(cipher);
+    }
+    // TLS 1.3 suites fold key-exchange into the handshake (no static key-exchange string) and AEAD
+    // suites have no separate MAC; report what applies so the modal never shows an empty row.
+    if (key_exchange && !tls13) {
+      d[@"keyExchange"] = base::SysUTF8ToNSString(key_exchange);
+    }
+    if (mac && !aead) {
+      d[@"mac"] = base::SysUTF8ToNSString(mac);
+    }
+  }
+
   if (ssl.certificate) {
     net::X509Certificate* cert = ssl.certificate.get();
     const net::CertPrincipal& subj = cert->subject();
@@ -3583,10 +3651,59 @@ struct MelonDevToolsHost {
         iss.common_name.empty()
             ? (iss.organization_names.empty() ? std::string("Unknown") : iss.organization_names[0])
             : iss.common_name);
+    d[@"issuerOrg"] = iss.organization_names.empty() ? @"" : base::SysUTF8ToNSString(iss.organization_names[0]);
     d[@"validFrom"] = @(cert->valid_start().InSecondsFSinceUnixEpoch());
     d[@"validTo"] = @(cert->valid_expiry().InSecondsFSinceUnixEpoch());
+
+    // Format raw bytes as the upper-case colon-hex Chrome shows for serials / fingerprints.
+    auto hex_colons = [](base::span<const uint8_t> bytes) -> NSString* {
+      NSMutableString* s = [NSMutableString stringWithCapacity:bytes.size() * 3];
+      for (size_t i = 0; i < bytes.size(); ++i) {
+        [s appendFormat:(i ? @":%02X" : @"%02X"), bytes[i]];
+      }
+      return s;
+    };
+    d[@"serial"] = hex_colons(cert->serial_number());
+
+    // SHA-256 fingerprint of the leaf DER (the value Chrome's cert viewer / Security panel display).
+    // SHA256HashValue is std::array<uint8_t,32>, which converts directly to a byte span.
+    net::SHA256HashValue fp = net::X509Certificate::CalculateFingerprint256(cert->cert_buffer());
+    d[@"sha256"] = hex_colons(base::span<const uint8_t>(fp));
+
+    // Subject Alternative Names — the hostnames/IPs this cert is actually valid for.
+    std::vector<std::string> dns;
+    std::vector<std::string> ips;
+    cert->GetSubjectAltName(&dns, &ips);
+    NSMutableArray<NSString*>* sans = [NSMutableArray array];
+    for (const std::string& n : dns) {
+      [sans addObject:base::SysUTF8ToNSString(n)];
+    }
+    for (const std::string& ip : ips) {
+      [sans addObject:base::SysUTF8ToNSString(ip)];
+    }
+    if (sans.count) {
+      d[@"san"] = sans;
+    }
   } else {
     d[@"hasCert"] = @NO;
+  }
+
+  // Human-readable certificate-error flags (empty when the chain is clean) — lets the modal explain
+  // exactly WHY a page is flagged, the way Chrome's "Your connection is not private" detail does.
+  if (net::IsCertStatusError(ssl.cert_status)) {
+    NSMutableArray<NSString*>* errs = [NSMutableArray array];
+    const net::CertStatus cs = ssl.cert_status;
+    if (cs & net::CERT_STATUS_COMMON_NAME_INVALID) [errs addObject:@"Hostname mismatch"];
+    if (cs & net::CERT_STATUS_DATE_INVALID)        [errs addObject:@"Expired or not yet valid"];
+    if (cs & net::CERT_STATUS_AUTHORITY_INVALID)   [errs addObject:@"Untrusted authority"];
+    if (cs & net::CERT_STATUS_REVOKED)             [errs addObject:@"Revoked"];
+    if (cs & net::CERT_STATUS_INVALID)             [errs addObject:@"Invalid certificate"];
+    if (cs & net::CERT_STATUS_WEAK_SIGNATURE_ALGORITHM) [errs addObject:@"Weak signature algorithm"];
+    if (cs & net::CERT_STATUS_WEAK_KEY)            [errs addObject:@"Weak key"];
+    if (cs & net::CERT_STATUS_NON_UNIQUE_NAME)     [errs addObject:@"Non-unique name"];
+    if (errs.count) {
+      d[@"certErrors"] = errs;
+    }
   }
   return d;
 }
@@ -3599,6 +3716,35 @@ struct MelonDevToolsHost {
 - (BOOL)isAudioMutedForView:(NSView*)view {
   content::WebContents* wc = [self contentsForView:view];
   return wc && wc->IsAudioMuted();
+}
+
+#pragma mark - Cast (media router)
+
+// Whether casting is available for `view`'s tab (media router enabled for its profile). Drives the
+// enabled/disabled state of the shell's Cast control.
+- (BOOL)canCastView:(NSView*)view {
+  content::WebContents* wc = [self contentsForView:view];
+  return wc && media_router::MediaRouterEnabled(wc->GetBrowserContext());
+}
+
+// Open Chrome's Cast / device-picker dialog for `view`'s tab. Mode B has no chrome Browser window, so
+// MediaRouterDialogControllerViews anchors the dialog to the top of the WebContents (its no-Browser
+// fallback path) — the same Views Cast dialog Chrome shows, listing Cast/AirPlay receivers and letting
+// the user cast the tab or desktop. Registration of the desktop controller happens in chrome's
+// browser-main Views extra-parts, which Mode B runs, so GetOrCreateForWebContents resolves it.
+- (void)castTabForView:(NSView*)view {
+  content::WebContents* wc = [self contentsForView:view];
+  if (!wc || !media_router::MediaRouterEnabled(wc->GetBrowserContext())) {
+    NSLog(@"[MelonEngine] CAST: unavailable (no WebContents or media router disabled)");
+    return;
+  }
+  media_router::MediaRouterDialogController* controller =
+      media_router::MediaRouterDialogController::GetOrCreateForWebContents(wc);
+  if (controller) {
+    controller->ShowMediaRouterDialog(
+        media_router::MediaRouterDialogActivationLocation::TOOLBAR);
+    NSLog(@"[MelonEngine] CAST: opened device picker");
+  }
 }
 
 - (void)reloadIn:(NSView*)view {
@@ -4487,6 +4633,26 @@ struct MelonDevToolsHost {
   std::unique_ptr<content::WebContents> popup =
       content::WebContents::Create(content::WebContents::CreateParams(profile));
   content::WebContents* raw = popup.get();
+
+  // Auto-size: install a delegate that forwards the renderer's preferred (content) size, then turn on
+  // preferred-size mode so it actually reports one. The delegate also gives the popup a real
+  // WebContentsDelegate (context menu + link/window.open routing), which a bare popup otherwise lacks.
+  __weak MelonEngine* weakSelf = self;
+  _extPopupDelegate = std::make_unique<melon::MelonPopupDelegate>(
+      [weakSelf](const gfx::Size& sz) {
+        MelonEngine* strongSelf = weakSelf;
+        if (strongSelf) {
+          [strongSelf extPopupDidUpdatePreferredSize:NSMakeSize(sz.width(), sz.height())];
+        }
+      });
+  raw->SetDelegate(_extPopupDelegate.get());
+  _extPopupPreferredSize = NSZeroSize;
+  if (content::RenderFrameHost* rfh = raw->GetPrimaryMainFrame()) {
+    if (content::RenderViewHost* rvh = rfh->GetRenderViewHost()) {
+      rvh->EnablePreferredSizeMode();
+    }
+  }
+
   raw->GetController().LoadURL(popup_url, content::Referrer(),
                               ui::PAGE_TRANSITION_AUTO_TOPLEVEL, std::string());
   NSView* v = raw->GetNativeView().GetNativeNSView();
@@ -4496,10 +4662,39 @@ struct MelonDevToolsHost {
   return v;
 }
 
-// Release the retained popup WebContents (the shell calls this when its NSPopover closes).
+// The renderer reported a new natural content size for the live popup: clamp it to Chrome's action-popup
+// bounds, resize the host NSView, and broadcast so the Swift NSPopover follows.
+- (void)extPopupDidUpdatePreferredSize:(NSSize)size {
+  if (size.width < 1 || size.height < 1 || !_extPopupContents) {
+    return;
+  }
+  // Chrome caps extension action popups at 800×600 and floors small ones so a 0-content popup is still
+  // clickable; match those bounds so a misbehaving popup can't size to the whole screen (or vanish).
+  NSSize clamped = NSMakeSize(MIN(MAX(size.width, 25.0), 800.0),
+                              MIN(MAX(size.height, 25.0), 600.0));
+  _extPopupPreferredSize = clamped;
+  NSView* v = _extPopupContents->GetNativeView().GetNativeNSView();
+  NSRect f = v.frame;
+  f.size = clamped;
+  v.frame = f;
+  [[NSNotificationCenter defaultCenter]
+      postNotificationName:@"MelonExtensionPopupResized"
+                    object:nil
+                  userInfo:@{@"width" : @(clamped.width), @"height" : @(clamped.height)}];
+}
+
+// The current popup's latest reported preferred size (NSZeroSize before the renderer reports one).
+- (NSSize)extensionPopupPreferredSize {
+  return _extPopupPreferredSize;
+}
+
+// Release the retained popup WebContents (the shell calls this when its NSPopover closes). The
+// WebContents holds a raw pointer to the delegate, so it must drop FIRST.
 - (void)dismissExtensionPopup {
   if (_extPopupContents) {
     _extPopupContents.reset();
+    _extPopupDelegate.reset();
+    _extPopupPreferredSize = NSZeroSize;
     NSLog(@"[MelonEngine] EXT_POPUP: dismissed");
   }
 }

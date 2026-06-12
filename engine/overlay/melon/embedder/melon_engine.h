@@ -259,6 +259,16 @@ NS_ASSUME_NONNULL_BEGIN
 // Release the popup WebContents created above (call when the NSPopover closes).
 - (void)dismissExtensionPopup;
 
+// The live popup's latest renderer-reported preferred (content) size, or NSZeroSize before the first
+// report. The shell reads this when its popover appears so an already-loaded popup opens at the right
+// size; subsequent changes arrive via the "MelonExtensionPopupResized" NSNotification.
+- (NSSize)extensionPopupPreferredSize;
+
+// Cast (media router). canCastView: reports whether casting is available for the tab; castTabForView:
+// opens Chrome's Cast / device-picker dialog anchored to the tab.
+- (BOOL)canCastView:(NSView*)view;
+- (void)castTabForView:(NSView*)view;
+
 @end
 
 NS_ASSUME_NONNULL_END

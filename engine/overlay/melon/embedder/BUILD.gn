@@ -98,6 +98,13 @@ source_set("melon_embedder") {
     # net traffic annotation tag for the CRX download request.
     "//net/traffic_annotation",
 
+    # SSL/cert detail for the security modal (X509 fingerprint, TLS version, cipher-suite names) and
+    # Cast: the media-router dialog controller + MediaRouterEnabled. Symbols link via chrome_dll; these
+    # deps are for the headers in the source_set.
+    "//net",
+    "//components/media_router/browser",
+    "//chrome/browser/media/router:media_router_feature",
+
     # WebContents helpers the engine uses: zoom + find-in-page.
     "//components/zoom",
     "//components/find_in_page",
