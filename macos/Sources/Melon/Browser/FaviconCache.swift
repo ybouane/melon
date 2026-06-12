@@ -29,6 +29,8 @@ final class FaviconCache {
         loading.insert(host)
         URLSession.shared.dataTask(with: url) { data, _, _ in
             guard let data, let img = NSImage(data: data) else { return }
+            // Display at menu-icon size (the source PNG is 64px → renders huge in an NSMenu item otherwise).
+            img.size = NSSize(width: 14, height: 14)
             Task { @MainActor in self.cache[host] = img; self.loading.remove(host) }
         }.resume()
     }
