@@ -190,13 +190,9 @@ private struct BrowserControlsPopover: View {
     }
     private func screenshot() {
         guard let view = browser.host(for: tabId)?.view,
-              let data = EngineBridge.shared.engine?.snapshotPNG?(for: view) ?? nil else { return }
-        let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let name = "Melon Screenshot \(Int(Date().timeIntervalSince1970)).png"
-        let url = dir.appendingPathComponent(name)
-        do { try data.write(to: url); NSWorkspace.shared.activateFileViewerSelecting([url]) }
-        catch { NSLog("[Melon] screenshot failed: \(error)") }
+              let data = EngineBridge.shared.engine?.snapshotPNG?(for: view) ?? nil,
+              let img = NSImage(data: data) else { return }
+        ScreenshotEditorWindow.present(img)
     }
     private func printPage() {
         guard let host = browser.host(for: tabId), let engine = EngineBridge.shared.engine,

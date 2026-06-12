@@ -679,20 +679,14 @@ final class MainWindowController: NSWindowController {
         }
     }
 
-    /// Capture the active page (⇧⌘S): the engine's compositor read-back PNG, copied to the clipboard
-    /// AND saved to ~/Downloads (revealed in Finder). Works on the real engine surface (cacheDisplay
+    /// Capture the active page (⇧⌘S) and open it in the screenshot editor (background / radius / shadow,
+    /// annotation tools, copy / save / share). Uses the engine's compositor read-back PNG (cacheDisplay
     /// can't grab the GPU layer).
     @objc func screenshotCommand(_ sender: Any?) {
         guard let id = browser.activeTabId, let host = browser.host(for: id),
-              let data = EngineBridge.shared.engine?.snapshotPNG?(for: host.view) ?? nil,
+              let data = EngineBridge.shared.engine?.snapshotPNG?(for: host.view),
               let img = NSImage(data: data) else { NSLog("[Melon] screenshot: no engine surface"); return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.writeObjects([img])
-        let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let title = (browser.info(id)?.title ?? "Page").replacingOccurrences(of: "/", with: "-").prefix(40)
-        let url = dir.appendingPathComponent("Melon — \(title).png")
-        if (try? data.write(to: url)) != nil { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        ScreenshotEditorWindow.present(img)
     }
 
     /// Develop ▸ Toggle Developer Tools (⌥⌘I) — dock/undock DevTools (bottom split) for the active tab.
