@@ -9,6 +9,36 @@ import SwiftUI
 final class RecordingController {
     static let shared = RecordingController()
 
+    private weak var browser: BrowserModel?
+    private weak var parentWindow: NSWindow?
+    private var chooser: NSPanel?
+
+    /// Show the recording-scope chooser (This Tab · Window · Full Screen), mirroring the screenshot
+    /// chooser, then start recording the chosen scope.
+    func begin(tabId: UUID, browser: BrowserModel, over parent: NSWindow) {
+        dismissChooser()
+        let root = RecordChooserView(
+            onPick: { [weak self] scope in self?.dismissChooser(); self?.start(scope: scope, tabId: tabId, browser: browser) },
+            onCancel: { [weak self] in self?.dismissChooser() })
+        let hosting = NSHostingView(rootView: root)
+        let size = NSSize(width: 380, height: 168)
+        hosting.frame = NSRect(origin: .zero, size: size)
+        let panel = RecChooserPanel(contentRect: hosting.frame,
+                                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isFloatingPanel = true; panel.level = .modalPanel
+        panel.backgroundColor = .clear; panel.isOpaque = false; panel.hasShadow = true
+        panel.contentView = hosting
+        panel.onCancel = { [weak self] in self?.dismissChooser() }
+        let pf = parent.frame
+        panel.setFrameOrigin(NSPoint(x: pf.midX - size.width / 2, y: pf.midY - size.height / 2 + pf.height * 0.18))
+        parent.addChildWindow(panel, ordered: .above)
+        panel.makeKeyAndOrderFront(nil)
+        chooser = panel
+    }
+    private func dismissChooser() {
+        if let chooser { chooser.parent?.removeChildWindow(chooser); chooser.orderOut(nil); self.chooser = nil }
+    }
+
     /// Start recording `scope` for `tabId` in `browser`. The active tab's window (and, for .tab, its
     /// web-content rectangle) are resolved from the live host view.
     func start(scope: ScreenRecorder.Scope, tabId: UUID, browser: BrowserModel) {
@@ -16,6 +46,8 @@ final class RecordingController {
             present(error: "The page isn't ready to record yet.")
             return
         }
+        self.browser = browser
+        self.parentWindow = window
         let contentRect: CGRect? = (scope == .tab) ? contentRectInWindow(view: view, window: window) : nil
         Task {
             do {
@@ -26,10 +58,30 @@ final class RecordingController {
         }
     }
 
-    /// Stop the active recording and save + reveal the file.
+    /// Stop the active recording and open it in the Video Studio modal (the recording counterpart of the
+    /// screenshot studio — trim, frame, export). Falls back to revealing the file if anything is missing.
     func stopAndSave() async {
         guard let url = await ScreenRecorder.shared.stop() else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([url])
+        guard let browser, let parentWindow, let data = try? Data(contentsOf: url) else {
+            NSWorkspace.shared.activateFileViewerSelecting([url]); return
+        }
+        let spaceId = browser.currentSpaceId
+        let port = BrowserModel.corePort
+        guard let postURL = URL(string: "http://127.0.0.1:\(port)/clip") else {
+            NSWorkspace.shared.activateFileViewerSelecting([url]); return
+        }
+        var req = URLRequest(url: postURL)
+        req.httpMethod = "POST"; req.setValue("video/mp4", forHTTPHeaderField: "Content-Type"); req.httpBody = data
+        let window = parentWindow
+        URLSession.shared.dataTask(with: req) { respData, _, _ in
+            guard let respData,
+                  let obj = try? JSONSerialization.jsonObject(with: respData) as? [String: Any],
+                  let id = obj["id"] as? String else {
+                Task { @MainActor in NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                return
+            }
+            Task { @MainActor in ScreenshotStudio.shared.presentVideo(clipId: id, spaceId: spaceId, over: window) }
+        }.resume()
     }
 
     /// The web-content view's rect in TOP-LEFT window coordinates (what ScreenCaptureKit's sourceRect
@@ -51,5 +103,14 @@ final class RecordingController {
         a.alertStyle = .warning
         a.addButton(withTitle: "OK")
         a.runModal()
+    }
+}
+
+private final class RecChooserPanel: NSPanel {
+    var onCancel: (() -> Void)?
+    override var canBecomeKey: Bool { true }
+    override func cancelOperation(_ sender: Any?) { onCancel?() }
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { onCancel?() } else { super.keyDown(with: event) }
     }
 }

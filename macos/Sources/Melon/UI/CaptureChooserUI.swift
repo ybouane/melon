@@ -64,6 +64,40 @@ private struct CaptureCard: View {
     }
 }
 
+/// The recording counterpart of the screenshot chooser — pick the recording scope (This Tab · Window ·
+/// Full Screen) with the same premium cards, so screenshot and recording feel like one feature.
+@available(macOS 13.0, *)
+struct RecordChooserView: View {
+    var onPick: (ScreenRecorder.Scope) -> Void
+    var onCancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Record Screen").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                Spacer()
+                Button(action: onCancel) {
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Theme.textMuted).frame(width: 20, height: 20)
+                        .background(Theme.elevated, in: Circle()).contentShape(Circle())
+                }.buttonStyle(.plain)
+            }
+            HStack(spacing: 10) {
+                CaptureCard(icon: "rectangle.inset.filled", title: "This Tab", sub: "The web page") { onPick(.tab) }
+                CaptureCard(icon: "macwindow", title: "Window", sub: "The Melon window") { onPick(.window) }
+                CaptureCard(icon: "display", title: "Full Screen", sub: "The whole display") { onPick(.display) }
+            }
+        }
+        .padding(16)
+        .frame(width: 380)
+        .background(VisualEffect(material: .hudWindow))
+        .background(Theme.sidebarTop.opacity(0.5))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08), lineWidth: 1))
+        .shadow(color: .black.opacity(0.5), radius: 30, y: 10)
+    }
+}
+
 /// A full-bleed drag-select overlay placed over the page. The user drags a rectangle; on mouse-up it
 /// reports the selection in TOP-LEFT view-point coordinates (matching web/snapshot space), or nil if
 /// cancelled (Esc or a too-small drag).

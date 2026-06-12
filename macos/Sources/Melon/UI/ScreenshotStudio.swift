@@ -12,12 +12,22 @@ final class ScreenshotStudio: NSObject, NSWindowDelegate {
     private var dim: NSPanel?
     private var host: WebTabHosting?
 
-    /// Present the editor for a stashed capture `shotId`, hosting it over `parent`.
+    /// Present the screenshot editor for a stashed capture `shotId`.
     func present(shotId: String, spaceId: String?, over parent: NSWindow) {
+        present(tool: "screenshot", params: ["shot": shotId], title: "Screenshot", spaceId: spaceId, over: parent)
+    }
+    /// Present the video studio for a stashed recording `clipId`.
+    func presentVideo(clipId: String, spaceId: String?, over parent: NSWindow) {
+        present(tool: "videostudio", params: ["clip": clipId], title: "Recording", spaceId: spaceId, over: parent)
+    }
+
+    /// Generic: host a studio tool (`?tool=…`) in the modal over `parent`.
+    func present(tool: String, params: [String: String], title: String, spaceId: String?, over parent: NSWindow) {
         dismiss()
         let host = TabFactory.make(spaceId: spaceId)
         self.host = host
-        host.load(BrowserModel.toolURL("screenshot", params: ["shot": shotId, "spaceId": spaceId ?? ""]))
+        var p = params; p["spaceId"] = spaceId ?? ""
+        host.load(BrowserModel.toolURL(tool, params: p))
 
         let pf = parent.frame
 
@@ -33,7 +43,7 @@ final class ScreenshotStudio: NSObject, NSWindowDelegate {
 
         let w = min(1180, (pf.width * 0.86).rounded())
         let h = min(800, (pf.height * 0.86).rounded())
-        let container = StudioContainer(content: host.view, onClose: { [weak self] in self?.dismiss() })
+        let container = StudioContainer(title: title, content: host.view, onClose: { [weak self] in self?.dismiss() })
         container.frame = NSRect(x: 0, y: 0, width: w, height: h)
 
         let panel = StudioPanel(contentRect: container.frame,
@@ -76,7 +86,7 @@ private final class StudioContainer: NSView {
     private let barH: CGFloat = 38
     private let onClose: () -> Void
 
-    init(content: NSView, onClose: @escaping () -> Void) {
+    init(title titleText: String, content: NSView, onClose: @escaping () -> Void) {
         self.content = content; self.onClose = onClose
         super.init(frame: .zero)
         wantsLayer = true
@@ -84,7 +94,7 @@ private final class StudioContainer: NSView {
         layer?.cornerRadius = 14; layer?.masksToBounds = true
         layer?.borderWidth = 1; layer?.borderColor = NSColor(white: 1, alpha: 0.08).cgColor
 
-        let title = NSTextField(labelWithString: "Screenshot")
+        let title = NSTextField(labelWithString: titleText)
         title.font = .systemFont(ofSize: 12.5, weight: .semibold)
         title.textColor = .secondaryLabelColor
         let close = NSButton(title: "✕", target: nil, action: nil)

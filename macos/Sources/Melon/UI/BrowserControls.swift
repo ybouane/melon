@@ -374,23 +374,20 @@ private struct RecordMenu: View {
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain).help("Stop Recording")
             } else {
-                Menu {
-                    Button("Record This Tab") { start(.tab) }
-                    Button("Record Window") { start(.window) }
-                    Button("Record Full Screen") { start(.display) }
-                } label: {
+                Button { begin() } label: {
                     Image(systemName: "record.circle").font(.system(size: 14)).foregroundStyle(Theme.text)
                         .frame(maxWidth: .infinity).frame(height: 38)
                         .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 9))
                         .contentShape(Rectangle())
-                }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).help("Record")
+                }.buttonStyle(.plain).help("Record")
             }
         }
     }
 
-    private func start(_ scope: ScreenRecorder.Scope) {
-        RecordingController.shared.start(scope: scope, tabId: tabId, browser: browser)
+    private func begin() {
+        guard let window = browser.hostView?.window ?? NSApp.keyWindow else { return }
+        browser.focusPane(tabId)
+        RecordingController.shared.begin(tabId: tabId, browser: browser, over: window)
     }
 }
 
