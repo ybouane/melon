@@ -104,10 +104,10 @@ final class EngineBridge {
     /// PNG snapshot of the Chromium-rendered content (compositor read-back) — used by dev capture
     /// to screenshot real engine pages (cacheDisplay can't grab the GPU surface). ObjC selector
     /// `snapshotPNGForView:`.
-    @objc optional func snapshotPNG(for view: NSView) -> Data?
+    @objc(snapshotPNGForView:) optional func snapshotPNG(for view: NSView) -> Data?
     /// Run JS in the view's WebContents; stringified result on the main thread (automation/testing).
     /// ObjC selector `runJavaScript:inView:completionHandler:`.
-    @objc optional func runJavaScript(_ js: String, in view: NSView, completionHandler: @escaping (String?) -> Void)
+    @objc(runJavaScript:inView:completionHandler:) optional func runJavaScript(_ js: String, in view: NSView, completionHandler: @escaping (String?) -> Void)
     /// Render the view's WebContents to a PDF (headless print path) — Print (⌘P). PDF bytes (or nil)
     /// on the main thread. ObjC selector `printToPDF:completionHandler:`.
     @objc optional func printToPDF(_ view: NSView, completionHandler: @escaping (Data?) -> Void)
@@ -143,7 +143,7 @@ final class EngineBridge {
     /// Toolbar action icon PNG for an extension (selector extensionActionIconPNG:size:).
     @objc optional func extensionActionIconPNG(_ id: String, size: Double) -> Data?
     /// Trigger an extension's toolbar action/popup (selector performExtensionAction:inView:).
-    @objc optional func performExtensionAction(_ id: String, in view: NSView)
+    @objc(performExtensionAction:inView:) optional func performExtensionAction(_ id: String, in view: NSView)
     /// Click an extension action: returns the popup's NSView to host in an NSPopover (no tab hijack),
     /// or nil after dispatching chrome.action.onClicked against `activeView`'s tab. `activeView` is the
     /// active tab's content view. Selector makeExtensionPopupViewForId:inActiveView:.
