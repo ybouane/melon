@@ -1705,10 +1705,17 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
 class MelonWebStoreInstallObserver : public content::WebContentsObserver {
  public:
   // `on_install` is invoked on the UI thread with the parsed extension id when the page signals an
-  // "Add to Chrome" click. The host (engine) wires it to installExtensionFromWebStoreId:.
+  // "Add to Chrome" click (host wires it to installExtensionFromWebStoreId:). `on_remove` is invoked
+  // when the user clicks the button while the extension is already installed. `is_installed` answers
+  // whether an id is currently installed (so the injected button shows Install vs Remove).
   MelonWebStoreInstallObserver(content::WebContents* contents,
-                               base::RepeatingCallback<void(NSString*)> on_install)
-      : content::WebContentsObserver(contents), on_install_(std::move(on_install)) {}
+                               base::RepeatingCallback<void(NSString*)> on_install,
+                               base::RepeatingCallback<void(NSString*)> on_remove,
+                               base::RepeatingCallback<bool(const std::string&)> is_installed)
+      : content::WebContentsObserver(contents),
+        on_install_(std::move(on_install)),
+        on_remove_(std::move(on_remove)),
+        is_installed_(std::move(is_installed)) {}
   ~MelonWebStoreInstallObserver() override = default;
 
   // Is `url` a Chrome Web Store page we should hook? (the new store host; the legacy host kept too).
@@ -1768,21 +1775,29 @@ class MelonWebStoreInstallObserver : public content::WebContentsObserver {
       return;
     }
     const std::u16string title = wc->GetTitle();
-    constexpr std::u16string_view kSentinel = u"__MELON_INSTALL__";
-    if (title.size() <= kSentinel.size() ||
-        std::u16string_view(title).substr(0, kSentinel.size()) != kSentinel) {
+    constexpr std::u16string_view kInstall = u"__MELON_INSTALL__";
+    constexpr std::u16string_view kRemove = u"__MELON_REMOVE__";
+    std::u16string_view t(title);
+    bool remove = false;
+    std::string id;
+    if (t.size() > kInstall.size() && t.substr(0, kInstall.size()) == kInstall) {
+      id = base::UTF16ToUTF8(title.substr(kInstall.size()));
+    } else if (t.size() > kRemove.size() && t.substr(0, kRemove.size()) == kRemove) {
+      id = base::UTF16ToUTF8(title.substr(kRemove.size()));
+      remove = true;
+    } else {
       return;
     }
-    std::string id = base::UTF16ToUTF8(title.substr(kSentinel.size()));
     // Extension ids are 32 lowercase a–p chars; validate defensively before acting.
     if (!IsValidExtensionId(id)) {
-      NSLog(@"[MelonEngine] WEBSTORE_INSTALL: ignoring malformed id from page sentinel ('%s')",
-            id.c_str());
+      NSLog(@"[MelonEngine] WEBSTORE: ignoring malformed id from page sentinel ('%s')", id.c_str());
       return;
     }
-    NSLog(@"[MelonEngine] WEBSTORE_INSTALL bridge: page requested install of %s", id.c_str());
-    if (on_install_) {
-      on_install_.Run(base::SysUTF8ToNSString(id));
+    NSLog(@"[MelonEngine] WEBSTORE bridge: page requested %s of %s", remove ? "REMOVE" : "install",
+          id.c_str());
+    auto& cb = remove ? on_remove_ : on_install_;
+    if (cb) {
+      cb.Run(base::SysUTF8ToNSString(id));
     }
   }
 
@@ -1844,11 +1859,19 @@ class MelonWebStoreInstallObserver : public content::WebContentsObserver {
     if (!main || !main->IsRenderFrameLive()) {
       return;
     }
-    if (!IsWebStoreURL(main->GetLastCommittedURL())) {
+    const GURL committed = main->GetLastCommittedURL();
+    if (!IsWebStoreURL(committed)) {
       return;
     }
-    NSLog(@"[MelonEngine] WEBSTORE_INSTALL: injecting Add-to-Chrome hook into %s",
-          main->GetLastCommittedURL().spec().c_str());
+    // Tell the injected script whether the extension on this detail page is already installed, so its
+    // button reads "Remove extension" (click → uninstall) instead of "Add to Melon" (click → install).
+    std::string detailId = ExtensionIdFromStoreURL(committed);
+    bool installed = !detailId.empty() && is_installed_ && is_installed_.Run(detailId);
+    std::u16string prelude =
+        base::UTF8ToUTF16(std::string("window.__melonExtInstalled=") + (installed ? "true" : "false") + ";");
+    NSLog(@"[MelonEngine] WEBSTORE: injecting hook into %s (installed=%d)",
+          committed.spec().c_str(), installed);
+    main->ExecuteJavaScriptInIsolatedWorld(prelude, base::NullCallback(), kMelonWebStoreWorldId);
     // Inject in an ISOLATED world so the script can read the DOM but cannot be tampered with by, nor
     // tamper with, the page's own JS. ExecuteJavaScriptInIsolatedWorld is the supported content-API
     // injection for arbitrary http(s) origins. The script is self-guarded against double-install.
@@ -1862,6 +1885,10 @@ class MelonWebStoreInstallObserver : public content::WebContentsObserver {
   static std::u16string InjectionScript() {
     static const char* kJS = R"JS(
 (function(){
+  // window.__melonExtInstalled is set by the engine just before this runs: true → the page's extension
+  // is already installed, so the control becomes "Remove extension" (click uninstalls); false → install.
+  function removeMode(){ return window.__melonExtInstalled === true; }
+  function targetLabel(){ return removeMode() ? 'Remove extension' : 'Add to Melon'; }
   function extId(){
     var m = location.pathname.match(/\/detail\/[^\/]+\/([a-p]{32})/);
     if (m) return m[1];
@@ -1871,14 +1898,14 @@ class MelonWebStoreInstallObserver : public content::WebContentsObserver {
   function signal(id){
     if (!id) return;
     var prev = document.title;
-    document.title = "__MELON_INSTALL__" + id;
+    document.title = (removeMode() ? "__MELON_REMOVE__" : "__MELON_INSTALL__") + id;
     setTimeout(function(){ try { document.title = prev; } catch(e){} }, 50);
   }
   function looksLikeInstall(el){
     if (!el) return false;
     var t = ((el.getAttribute && (el.getAttribute('aria-label')||'')) + ' ' +
              (el.textContent||'')).toLowerCase();
-    return /add to chrome|add to melon|install|añadir|ajouter|hinzufügen|追加|添加|추가/.test(t);
+    return /add to chrome|add to melon|remove extension|install|añadir|ajouter|hinzufügen|追加|添加|추가/.test(t);
   }
   // (1) Rename every "Add to Chrome" -> "Add to Melon" and (2) hide the "Switch to Chrome to install…"
   // upsell. CWS is a web-components app, so the controls live inside OPEN shadow roots that a plain
@@ -1897,13 +1924,14 @@ class MelonWebStoreInstallObserver : public content::WebContentsObserver {
     var els = deepEls(document);
     for (var i=0;i<els.length;i++){
       var el = els[i];
-      // Rename: a leaf element whose entire text is "Add to Chrome".
+      // Rename: a leaf "Add to Chrome" (or our prior label) → "Add to Melon" / "Remove extension".
       if (el.children.length === 0) {
         var tx = (el.textContent||'').trim();
-        if (/^add to chrome$/i.test(tx)) el.textContent = 'Add to Melon';
+        if (/^(add to chrome|add to melon|remove extension)$/i.test(tx) && tx.toLowerCase() !== targetLabel().toLowerCase())
+          el.textContent = targetLabel();
       }
       var al = el.getAttribute && el.getAttribute('aria-label');
-      if (al && /add to chrome/i.test(al)) el.setAttribute('aria-label', al.replace(/add to chrome/ig,'Add to Melon'));
+      if (al && /add to chrome/i.test(al)) el.setAttribute('aria-label', al.replace(/add to chrome/ig, targetLabel()));
       // Force-ENABLE the install control: CWS renders "Add to Chrome" but disables it for browsers it
       // can't drive via chrome.webstorePrivate. Melon installs via the engine's keyless CRX path on
       // click (the capture-phase listener below), so strip the disabled state so the click can fire.
@@ -1949,18 +1977,18 @@ class MelonWebStoreInstallObserver : public content::WebContentsObserver {
       var tag = (el.tagName||'').toLowerCase();
       if (tag === 'button' || tag === 'a' || role === 'button') {
         if (looksLikeInstall(el)) {
-          // We own the install — stop CWS's own (broken, webstorePrivate-based) handler from also
-          // running so it can't pop an error, then trigger Melon's keyless CRX install.
+          // We own install/remove — stop CWS's own (broken, webstorePrivate-based) handler so it can't
+          // pop an error, then trigger Melon's keyless CRX install (or uninstall).
           try { ev.preventDefault(); ev.stopImmediatePropagation(); } catch(e){}
+          var wasRemove = removeMode();
           signal(extId());
-          // Optimistic feedback: CWS won't update its button (the install bypassed webstorePrivate),
-          // so reflect "Added" ourselves on the clicked control's leaf text nodes.
+          // Optimistic feedback: CWS won't update its button, so reflect the new state ourselves.
+          var feedback = wasRemove ? 'Removed' : '✓ Added';
           try {
             var leaf = el.querySelectorAll('*');
             var nodes = leaf.length ? leaf : [el];
-            for (var k=0;k<nodes.length;k++){ if (nodes[k].children.length===0 && /add to (melon|chrome)/i.test((nodes[k].textContent||'').trim())) nodes[k].textContent='✓ Added'; }
-            if (/^add to (melon|chrome)$/i.test((el.textContent||'').trim())) el.textContent='✓ Added';
-            el.setAttribute('aria-label','Added to Melon');
+            for (var k=0;k<nodes.length;k++){ if (nodes[k].children.length===0 && /add to (melon|chrome)|remove extension/i.test((nodes[k].textContent||'').trim())) nodes[k].textContent=feedback; }
+            if (/^(add to (melon|chrome)|remove extension)$/i.test((el.textContent||'').trim())) el.textContent=feedback;
             el.style.setProperty('opacity','0.7','important');
           } catch(e){}
           return;
@@ -1984,7 +2012,25 @@ class MelonWebStoreInstallObserver : public content::WebContentsObserver {
   // ISOLATED_WORLD_ID_CONTENT_END (the first embedder slot) is the correct, safe choice.
   static constexpr int32_t kMelonWebStoreWorldId = content::ISOLATED_WORLD_ID_CONTENT_END;  // == 1
 
+  // Parse the 32-char [a-p] extension id from a /detail/<name>/<id> store URL (else "").
+  static std::string ExtensionIdFromStoreURL(const GURL& url) {
+    const std::string path{std::string(url.path())};
+    // Find a 32-run of [a-p].
+    int run = 0; size_t start = 0;
+    for (size_t i = 0; i < path.size(); ++i) {
+      char c = path[i];
+      if (c >= 'a' && c <= 'p') { if (run == 0) start = i; ++run; if (run == 32) {
+        // Must be bounded by non-[a-p] (avoid catching a longer run's middle).
+        bool endOk = (i + 1 >= path.size()) || !(path[i+1] >= 'a' && path[i+1] <= 'p');
+        if (endOk) return path.substr(start, 32);
+      } } else { run = 0; }
+    }
+    return std::string();
+  }
+
   base::RepeatingCallback<void(NSString*)> on_install_;
+  base::RepeatingCallback<void(NSString*)> on_remove_;
+  base::RepeatingCallback<bool(const std::string&)> is_installed_;
 };
 
 // The WebContentsDelegate for an embedded WebContents. Melon embeds a bare WebContents with no
@@ -2275,6 +2321,7 @@ struct MelonDevToolsHost {
 - (nullable NSString*)loadExtensionFromPath:(NSString*)path persist:(BOOL)persist;
 - (void)reloadPersistedUnpackedExtensions;
 - (void)notifyExtensionObservers;
+- (BOOL)isExtensionInstalled:(NSString*)extId;
 @end
 
 @implementation MelonEngine {
@@ -3332,6 +3379,11 @@ struct MelonDevToolsHost {
   // ExtensionTabUtil::GetTabId. It is also harmless for pages that never touch extensions.
   CreateSessionServiceTabHelper(raw);
 
+  // Page zoom (⌘+/-/0): chrome attaches the ZoomController via TabHelpers; a bare WebContents has none,
+  // so zoom::ZoomController::FromWebContents() returned null and -setZoom:in: silently no-oped. Create
+  // it here so SetZoomLevel actually takes effect.
+  zoom::ZoomController::CreateForWebContents(raw);
+
   // The NSView that hosts the renderer — exactly what content_shell adds as a subview
   // (shell_platform_delegate_mac.mm: web_contents()->GetNativeView().GetNativeNSView()).
   NSView* view = raw->GetNativeView().GetNativeNSView();
@@ -3370,11 +3422,16 @@ struct MelonDevToolsHost {
   // teardown also runs, so no race).
   __weak MelonEngine* weakSelf = self;
   tab->web_store_observer = std::make_unique<melon::MelonWebStoreInstallObserver>(
-      raw, base::BindRepeating(^(NSString* extId) {
-        MelonEngine* strongSelf = weakSelf;
-        if (strongSelf) {
-          [strongSelf installExtensionFromWebStoreId:extId];
-        }
+      raw,
+      base::BindRepeating(^(NSString* extId) {
+        if (MelonEngine* s = weakSelf) { [s installExtensionFromWebStoreId:extId]; }
+      }),
+      base::BindRepeating(^(NSString* extId) {
+        if (MelonEngine* s = weakSelf) { [s removeExtension:extId]; [s notifyExtensionObservers]; }
+      }),
+      base::BindRepeating(^bool(const std::string& id) {
+        MelonEngine* s = weakSelf;
+        return s ? [s isExtensionInstalled:base::SysUTF8ToNSString(id)] == YES : false;
       }));
 
   _tabs[view] = std::move(tab);
@@ -4184,11 +4241,13 @@ struct MelonDevToolsHost {
   network::SimpleURLLoader* loader_ptr = loader.get();
   Profile* profile_for_install = profile;
   NSString* extIdCopy = [extId copy];
+  __weak MelonEngine* weakSelf = self;
   loader_ptr->DownloadToTempFile(
       factory.get(),
       base::BindOnce(
           [](std::unique_ptr<network::SimpleURLLoader> owned_loader,
-             Profile* install_profile, NSString* installExtId, base::FilePath crx_path) {
+             Profile* install_profile, NSString* installExtId, MelonEngine* __weak engineWeak,
+             base::FilePath crx_path) {
             if (crx_path.empty()) {
               NSLog(@"[MelonEngine] installExtensionFromWebStoreId %@: CRX download FAILED "
                     @"(net error %d)", installExtId, owned_loader->NetError());
@@ -4209,20 +4268,33 @@ struct MelonDevToolsHost {
             installer->set_delete_source(true);
             installer->set_expected_id(base::SysNSStringToUTF8(installExtId));
             installer->AddInstallerCallback(base::BindOnce(
-                [](NSString* cbExtId,
+                [](NSString* cbExtId, MelonEngine* __weak engineInner,
                    const std::optional<extensions::CrxInstallError>& error) {
                   if (error.has_value()) {
                     NSLog(@"[MelonEngine] installExtensionFromWebStoreId %@: CRX install FAILED",
                           cbExtId);
-                  } else {
-                    NSLog(@"[MelonEngine] installExtensionFromWebStoreId %@: CRX install OK",
-                          cbExtId);
+                    return;
+                  }
+                  NSLog(@"[MelonEngine] installExtensionFromWebStoreId %@: CRX install OK",
+                        cbExtId);
+                  // Tell the shell to refresh its extension list — otherwise the install is INVISIBLE
+                  // (the toolbar/controls never learn about the new extension, so the user sees nothing
+                  // happen). This is the fix for "Add to Melon doesn't seem to do anything".
+                  if (MelonEngine* engine = engineInner) {
+                    [engine notifyExtensionObservers];
                   }
                 },
-                installExtId));
+                installExtId, engineWeak));
             installer->InstallCrx(crx_path);
           },
-          std::move(loader), profile_for_install, extIdCopy));
+          std::move(loader), profile_for_install, extIdCopy, weakSelf));
+}
+
+// True if an extension with `extId` is currently installed (enabled or disabled) — drives the Web Store
+// button's install-vs-remove state.
+- (BOOL)isExtensionInstalled:(NSString*)extId {
+  extensions::ExtensionRegistry* registry = [self extensionRegistry];
+  return registry && registry->GetInstalledExtension(ToStd(extId)) != nullptr;
 }
 
 - (void)observeExtensions:(void (^)(void))onChange {
