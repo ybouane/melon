@@ -55,6 +55,20 @@ const GRADIENTS: [string, string][] = [
   ["#e2e2e7", "#ffffff"],
 ];
 const COLORS = ["#ff3b30", "#ff9500", "#ffd60a", "#34c759", "#0a84ff", "#5e5ce6", "#ffffff", "#1c1c1e"];
+// Output aspect-ratio presets (Default = keep the screenshot's own ratio). A preset grows the frame to
+// that ratio with the (padded, titled) screenshot centered — for square/social exports.
+interface Preset { name: string; ratio: number | null }
+const PRESETS: Preset[] = [
+  { name: "Default", ratio: null },
+  { name: "1:1", ratio: 1 },
+  { name: "16:9", ratio: 16 / 9 },
+  { name: "9:16", ratio: 9 / 16 },
+  { name: "4:3", ratio: 4 / 3 },
+  { name: "3:4", ratio: 3 / 4 },
+  { name: "X Post", ratio: 16 / 9 },
+  { name: "IG Square", ratio: 1 },
+  { name: "IG Story", ratio: 9 / 16 },
+];
 const TOOLS: { id: Tool; icon: string; label: string }[] = [
   { id: "select", icon: "cursor", label: "Select" },
   { id: "crop", icon: "crop", label: "Crop" },
@@ -81,6 +95,7 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   // a transparent PNG. A gradient is opt-in.
   const [padding, setPadding] = useState(0);
   const [gradient, setGradient] = useState<[string, string] | null>(null);
+  const [preset, setPreset] = useState<Preset>(PRESETS[0]!);
   const [title, setTitle] = useState("");
   const [caption, setCaption] = useState("");
   const [titleFont, setTitleFont] = useState(FONTS[1]!);
@@ -144,27 +159,38 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
     return state.crop ?? { x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight };
   }, [img, state.crop]);
 
-  // Whether the gradient frame shows at all.
-  const framed = padding > 0 || title.trim() !== "" || caption.trim() !== "";
+  // A frame shows when there's padding, a title/caption, OR a forced aspect-ratio preset.
+  const framed = padding > 0 || title.trim() !== "" || caption.trim() !== "" || preset.ratio != null;
 
-  // Output geometry: title band + padded image + caption band.
+  // Output geometry: a title band + padded screenshot + caption band, optionally grown to a preset
+  // aspect ratio with the content centered.
   const geo = useMemo(() => {
     const sw = src.w || 1;
     const sh = src.h || 1;
     if (!framed) return { w: sw, h: sh, imgX: 0, imgY: 0, titleY: 0, captionY: 0 };
     const titleH = title.trim() ? titleSize * 1.5 : 0;
     const captionH = caption.trim() ? captionSize * 1.6 : 0;
-    const top = padding + titleH;
-    const bottom = padding + captionH;
+    const innerTop = padding + titleH;
+    const innerBottom = padding + captionH;
+    const baseW = sw + padding * 2;
+    const baseH = sh + innerTop + innerBottom;
+    let w = baseW;
+    let h = baseH;
+    if (preset.ratio != null) {
+      if (baseW / baseH < preset.ratio) w = baseH * preset.ratio;
+      else h = baseW / preset.ratio;
+    }
+    const ex = (w - baseW) / 2;
+    const ey = (h - baseH) / 2;
     return {
-      w: sw + padding * 2,
-      h: sh + top + bottom,
-      imgX: padding,
-      imgY: top,
-      titleY: padding + titleH / 2,
-      captionY: top + sh + padding + captionH / 2,
+      w,
+      h,
+      imgX: padding + ex,
+      imgY: innerTop + ey,
+      titleY: padding + titleH / 2 + ey,
+      captionY: innerTop + sh + padding + captionH / 2 + ey,
     };
-  }, [src, framed, padding, title, caption, titleSize, captionSize]);
+  }, [src, framed, padding, title, caption, titleSize, captionSize, preset]);
 
   // ── Painter ───────────────────────────────────────────────────────────────────────────────────────
   const paint = useCallback(
@@ -394,6 +420,20 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
         </div>
 
         <aside className="stu-side mln-scroll">
+          <PanelSection label="Size">
+            <div className="stu-presets">
+              {PRESETS.map((p) => (
+                <button
+                  key={p.name}
+                  className={`stu-preset${preset.name === p.name ? " is-on" : ""}`}
+                  onClick={() => setPreset(p)}
+                >
+                  {p.name}
+                </button>
+              ))}
+            </div>
+          </PanelSection>
+
           <PanelSection label="Background">
             <div className="stu-grads">
               {/* None = transparent (default): a floating screenshot + drop shadow, alpha PNG. */}
@@ -571,10 +611,15 @@ const CSS = `
 .stu-grad--none{background:
   linear-gradient(45deg,#3a3b40 25%,transparent 25%,transparent 75%,#3a3b40 75%) 0 0/12px 12px,
   linear-gradient(45deg,#3a3b40 25%,#222327 25%,#222327 75%,#3a3b40 75%) 6px 6px/12px 12px,#222327}
-.stu-stage{background-image:
-  linear-gradient(45deg,#1c1d21 25%,transparent 25%,transparent 75%,#1c1d21 75%),
-  linear-gradient(45deg,#1c1d21 25%,#17181b 25%,#17181b 75%,#1c1d21 75%);
-  background-size:20px 20px;background-position:0 0,10px 10px}
+/* Transparency checkerboard sits ONLY behind the exported image (the frame), not the whole stage. */
+.stu-frame{background-image:
+  linear-gradient(45deg,rgba(255,255,255,.06) 25%,transparent 25%,transparent 75%,rgba(255,255,255,.06) 75%),
+  linear-gradient(45deg,rgba(255,255,255,.06) 25%,transparent 25%,transparent 75%,rgba(255,255,255,.06) 75%);
+  background-size:18px 18px;background-position:0 0,9px 9px;background-color:#2b2c31;border-radius:8px}
+.stu-presets{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
+.stu-preset{height:30px;border:1px solid var(--border);background:var(--bg-raised);color:var(--text-muted);border-radius:8px;cursor:pointer;font:600 11.5px/1 var(--font-ui);transition:all .14s var(--ease)}
+.stu-preset:hover{background:var(--bg-hover);color:var(--text)}
+.stu-preset.is-on{background:var(--accent-grad);border-color:transparent;color:#fff}
 .stu-hint{margin-top:7px;font-size:11px;color:var(--text-faint)}
 .stu-textopts{margin-top:9px;display:flex;flex-direction:column;gap:9px}
 .stu-sizerow{display:flex;align-items:center;gap:10px}
