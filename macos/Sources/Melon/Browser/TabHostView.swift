@@ -31,8 +31,9 @@ final class TabHostView: NSView {
         // floating web cards (Arc).
         layer?.backgroundColor = NSColor.clear.cgColor
         splitHint.wantsLayer = true
-        splitHint.layer?.backgroundColor = Theme.nsAccent(nil).withAlphaComponent(0.22).cgColor
-        splitHint.layer?.borderColor = Theme.nsAccent(nil).withAlphaComponent(0.8).cgColor
+        // White / translucent drop target (neutral on any space color), matching the sidebar indicator.
+        splitHint.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.16).cgColor
+        splitHint.layer?.borderColor = NSColor.white.withAlphaComponent(0.6).cgColor
         splitHint.layer?.borderWidth = 2
         splitHint.layer?.cornerRadius = Theme.cardRadius
         splitHint.isHidden = true

@@ -33,37 +33,50 @@ struct SidebarView: View {
     private var accent: Color { Theme.accent(activeSpace?.accent) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Traffic-light strip: the toggle sits to the RIGHT of the (window-drawn) traffic lights.
-            // Height = just enough to clear the lights; the sidebar ignores the top safe area (below) so
-            // this strip aligns with the lights instead of being pushed down under the title bar.
-            HStack(spacing: 0) {
-                Spacer()
-                Button(action: onToggleSidebar) {
-                    Image(systemName: "sidebar.left").font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Theme.frameText(activeSpace?.accent).opacity(0.75))
-                        .frame(width: 26, height: 26).contentShape(Rectangle())
+        // The sidebar is three vertical zones (PLAN.md §5): PINNED tabs (always-loaded app grid, capped
+        // at half the sidebar so the regular list always has room) · BOOKMARKS/favorites · the REGULAR
+        // tab list. GeometryReader gives us the total height to cap the pinned zone at 50%.
+        GeometryReader { geo in
+            VStack(spacing: 0) {
+                // Traffic-light strip: the toggle sits to the RIGHT of the (window-drawn) traffic lights.
+                HStack(spacing: 0) {
+                    Spacer()
+                    Button(action: onToggleSidebar) {
+                        Image(systemName: "sidebar.left").font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Theme.frameText(activeSpace?.accent).opacity(0.75))
+                            .frame(width: 26, height: 26).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).help("Hide Sidebar")
                 }
-                .buttonStyle(.plain).help("Hide Sidebar")
+                .frame(height: 30).padding(.horizontal, 8).padding(.top, 6)
+                spaceHeader            // Space name/icon first (Arc).
+
+                // ZONE 1 — pinned tabs (always-loaded app grid), capped at 50% of the sidebar height.
+                pinnedZone(maxHeight: geo.size.height * 0.5)
+
+                // ZONE 2 — bookmarks / favorites (between pinned and the regular list).
+                if !bookmarks.items.isEmpty {
+                    zoneSeparator
+                    bookmarksZone
+                }
+
+                zoneSeparator
+                // ZONE 3 — the regular (unpinned) tab list, taking the remaining space.
+                tabList
+                Spacer(minLength: 0)
+                spaceBar
             }
-            .frame(height: 30).padding(.horizontal, 8).padding(.top, 6)
-            spaceHeader            // Space name/icon first (Arc), then the pinned items, then the line.
-            pinnedTiles
-            // Solid separator: the Space header + pinned/favorites sit above the line; the open tabs
-            // sit below it (Arc's "tabs above the solid line separator").
-            Rectangle().fill(Color.white.opacity(0.10)).frame(height: 1)
-                .padding(.horizontal, 12).padding(.top, 2).padding(.bottom, 4)
-            tabList
-            Spacer(minLength: 0)
-            spaceBar
         }
         // Transparent: the SeamlessSplitView behind every pane paints ONE continuous space-color frame
-        // + grain for the whole window, so the sidebar shares it seamlessly (no per-region background,
-        // no seam, no divider line). See MainWindowController.SeamlessSplitView.
-        // Extend under the title bar so the toggle strip aligns with the traffic lights (no wasted gap).
+        // + grain for the whole window, so the sidebar shares it seamlessly.
         .ignoresSafeArea(.container, edges: .top)
         .environment(\.spaceAccentHex, activeSpace?.accent)   // rows auto-adapt text contrast (§11)
         .frame(minWidth: 230)
+    }
+
+    private var zoneSeparator: some View {
+        Rectangle().fill(Color.white.opacity(0.10)).frame(height: 1)
+            .padding(.horizontal, 12).padding(.top, 2).padding(.bottom, 4)
     }
 
     // MARK: - Pinned favicon tiles (Arc top grid of large icons)
@@ -82,35 +95,51 @@ struct SidebarView: View {
 
     @State private var pinDropTargeted = false
 
-    /// Arc's "favorites" grid: pinned tabs as LARGE rounded icon tiles (favicon only). Drop a tab here
-    /// to pin it. Shown even when empty (as a slim drop target) so dragging a tab up always pins it.
-    @ViewBuilder private var pinnedTiles: some View {
-        let cols = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
-        VStack(spacing: 6) {
+    private static let pinTileHeight: CGFloat = 46
+    private static let pinTileSpacing: CGFloat = 8
+    /// 3 columns for a handful of pinned apps, 4 once there are enough to warrant the tighter grid.
+    private var pinnedColumns: Int { pinned.count > 6 ? 4 : 3 }
+
+    /// Zone 1: pinned tabs as a grid of LARGE favicon tiles (the always-loaded "apps"). The grid grows in
+    /// rows but is CAPPED at `maxHeight` (≤ 50% of the sidebar) and scrolls past that, so a big pinned
+    /// set never starves the regular tab list. 3–4 columns depending on how many are pinned. Drop a tab
+    /// here to pin it; drop a pinned tab into the regular list below to unpin (handled there).
+    @ViewBuilder private func pinnedZone(maxHeight: CGFloat) -> some View {
+        let cols = Array(repeating: GridItem(.flexible(), spacing: Self.pinTileSpacing), count: pinnedColumns)
+        let rows = pinned.isEmpty ? 0 : Int(ceil(Double(pinned.count) / Double(pinnedColumns)))
+        // Deterministic natural height (tiles are fixed-height) → cap at maxHeight, scroll beyond it.
+        let natural = CGFloat(rows) * Self.pinTileHeight + CGFloat(max(0, rows - 1)) * Self.pinTileSpacing + 8
+        let height = min(natural, maxHeight)
+        Group {
             if !pinned.isEmpty {
-                LazyVGrid(columns: cols, spacing: 8) {
-                    ForEach(pinned) { tab in
-                        PinnedTile(tab: tab, active: tab.id == browser.activeTabId,
-                                   live: browser.host(for: tab.id) != nil,
-                                   select: { browser.select(tab.id) },
-                                   unpin: { browser.setPinned(tab.id, false) },
-                                   remove: { browser.closeTab(tab.id, force: true) })
+                ScrollView(.vertical, showsIndicators: false) {
+                    LazyVGrid(columns: cols, spacing: Self.pinTileSpacing) {
+                        ForEach(pinned) { tab in
+                            PinnedTile(tab: tab, active: tab.id == browser.activeTabId,
+                                       live: browser.host(for: tab.id) != nil,
+                                       select: { browser.select(tab.id) },
+                                       unpin: { browser.setPinned(tab.id, false) },
+                                       remove: { browser.closeTab(tab.id, force: true) })
+                        }
                     }
+                    .padding(.vertical, 4)
                 }
+                .frame(height: height)
+                .scrollDisabled(natural <= maxHeight)
             } else if pinDropTargeted {
                 Text("Drop to pin").font(.system(size: 11))
                     .foregroundStyle(Theme.frameTextMuted(activeSpace?.accent))
                     .frame(maxWidth: .infinity).frame(height: 30)
             }
         }
-        .padding(.horizontal, 10).padding(.top, 2).padding(.bottom, pinned.isEmpty ? 0 : 4)
+        .padding(.horizontal, 10).padding(.top, 2)
         .background(
             RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(Theme.accent(activeSpace?.accent).opacity(pinDropTargeted ? 0.8 : 0), lineWidth: 1.5)
                 .padding(.horizontal, 6)
         )
         .contentShape(Rectangle())
-        .onDrop(of: [.text], isTargeted: $pinDropTargeted) { providers in
+        .onDrop(of: [.melonTab], isTargeted: $pinDropTargeted) { providers in
             TabRow.loadDraggedID(providers) { browser.setPinned($0, true) }
         }
     }
@@ -146,7 +175,7 @@ struct SidebarView: View {
                                   rename: { promptRenameFolder(folder) },
                                   delete: { browser.deleteFolder(folder.id) },
                                   newTabInside: { let id = browser.newTab(); browser.setFolder(id, folder.id) },
-                                  dropTab: { browser.setFolder($0, folder.id) })
+                                  dropTab: { browser.setPinned($0, false); browser.setFolder($0, folder.id) })
                         if !folder.collapsed {
                             ForEach(folderTabs) { tab in tabRow(tab, indented: true) }
                         }
@@ -169,14 +198,14 @@ struct SidebarView: View {
                         .contentShape(Rectangle())
                         .overlay(alignment: .top) {
                             if endDropTargeted {
-                                Capsule().fill(Theme.accent(nil)).frame(height: 2.5)
-                                    .padding(.horizontal, 6).shadow(color: Theme.accent(nil).opacity(0.55), radius: 3)
+                                Capsule().fill(Color.white.opacity(0.85)).frame(height: 2.5)
+                                    .padding(.horizontal, 6).shadow(color: Color.black.opacity(0.25), radius: 2)
                             }
                         }
-                        .onDrop(of: [.text], isTargeted: $endDropTargeted) { providers in
-                            TabRow.loadDraggedID(providers) { browser.setFolder($0, nil); browser.moveTab($0, before: nil) }
+                        .onDrop(of: [.melonTab], isTargeted: $endDropTargeted) { providers in
+                            // Drop into the regular list ⇒ unpin (drag a pinned tab back to regular).
+                            TabRow.loadDraggedID(providers) { browser.setPinned($0, false); browser.setFolder($0, nil); browser.moveTab($0, before: nil) }
                         }
-                    bookmarksGroup     // ⌘D bookmarks as a list at the bottom (§ bookmarking)
                 }
                 .frame(minHeight: geo.size.height, alignment: .top)
                 .animation(.spring(response: 0.32, dampingFraction: 0.82), value: open.map(\.id))  // smooth reorder
@@ -207,9 +236,9 @@ struct SidebarView: View {
 
     @State private var bookmarksCollapsed = false
 
-    /// Bookmarks (⌘D) as a collapsible list of regular rows at the bottom of the sidebar — like the
-    /// pinned favorites but full-width rows, not square tiles. Click opens in a new tab; right-click removes.
-    @ViewBuilder private var bookmarksGroup: some View {
+    /// Zone 2: bookmarks (⌘D) as a collapsible list of full-width rows (favorites) between the pinned
+    /// grid and the regular tab list. Click opens in a new tab; right-click removes.
+    @ViewBuilder private var bookmarksZone: some View {
         if !bookmarks.items.isEmpty {
             VStack(alignment: .leading, spacing: 1) {
                 Button { withAnimation(.easeOut(duration: 0.15)) { bookmarksCollapsed.toggle() } } label: {
@@ -225,14 +254,21 @@ struct SidebarView: View {
                     .padding(.horizontal, 8).padding(.vertical, 5).contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 if !bookmarksCollapsed {
-                    ForEach(bookmarks.items) { bm in
-                        BookmarkRow(entry: bm,
-                                    open: { browser.go(bm.url, newTab: true) },
-                                    remove: { bookmarks.remove(bm) })
+                    // Cap the list so a large bookmark set scrolls in place instead of pushing the
+                    // regular tab list off-screen.
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            ForEach(bookmarks.items) { bm in
+                                BookmarkRow(entry: bm,
+                                            open: { browser.go(bm.url, newTab: true) },
+                                            remove: { bookmarks.remove(bm) })
+                            }
+                        }
                     }
+                    .frame(maxHeight: min(CGFloat(bookmarks.items.count) * 30 + 2, 200))
                 }
             }
-            .padding(.top, 4)
+            .padding(.horizontal, 8).padding(.top, 4)
         }
     }
 
@@ -249,7 +285,9 @@ struct SidebarView: View {
                closeOthers: { browser.closeOthers(tab.id) },
                moveUp: { browser.moveTab(tab.id, by: -1) },
                moveDown: { browser.moveTab(tab.id, by: 1) },
-               move: { dragged in browser.moveTab(dragged, before: tab.id) },
+               // Dropping a tab onto a regular row puts it in the regular list — so a PINNED tab
+               // dragged here is unpinned (drag-to-unpin). A regular tab: setPinned(false) is a no-op.
+               move: { dragged in browser.setPinned(dragged, false); browser.moveTab(dragged, before: tab.id) },
                split: { dragged in browser.splitTabs(dragged, with: tab.id) },
                mute: { browser.toggleMute(tab.id) },
                addToNewFolder: { browser.newFolder(containing: tab.id) },
@@ -334,33 +372,68 @@ struct SidebarView: View {
 
 // MARK: - Rows / tiles
 
+extension UTType {
+    /// Private drag type for a Melon tab. Using a CUSTOM type (not `public.text`) is what lets a tab be
+    /// dragged onto the CONTENT area to split: the Chromium web view accepts `public.text` and swallows
+    /// the drag, but it ignores `com.melon.tab`, so the drag falls through to `TabHostView`. The sidebar
+    /// reorder/pin/folder drops use the same type, so one drag serves every destination.
+    static let melonTab = UTType(exportedAs: "com.melon.tab")
+}
+
 /// How a tab-drop over a row is being interpreted, for live visual feedback.
 enum TabDropMode { case none, reorder, split }
+
+/// Shared drop-indicator state for the whole tab list — exactly ONE row shows an insertion bar / split
+/// ring at a time. Per-row `@State` was unreliable: SwiftUI's `dropExited` is NOT guaranteed to fire
+/// when a drag is cancelled (Esc), dropped outside any row, or torn down mid-flight, so the indicator
+/// would get "stuck". This coordinator fixes that with a SAFETY DEBOUNCE: every `dropUpdated` refreshes
+/// a short timer; once the drag ends (no more updates arrive) the timer clears the indicator within a
+/// few hundred ms, guaranteeing it always disappears. A direct drop / exit clears it immediately.
+@MainActor
+final class TabDropIndicator: ObservableObject {
+    static let shared = TabDropIndicator()
+    @Published private(set) var target: UUID?
+    @Published private(set) var mode: TabDropMode = .none
+    private var clearTask: Task<Void, Never>?
+
+    func set(_ id: UUID, _ m: TabDropMode) {
+        if target != id || mode != m { target = id; mode = m }
+        clearTask?.cancel()
+        clearTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 300_000_000)   // self-heals a stuck indicator
+            if !Task.isCancelled { self?.clear() }
+        }
+    }
+    func clear() { clearTask?.cancel(); clearTask = nil; if target != nil { target = nil }; mode = .none }
+    func mode(for id: UUID) -> TabDropMode { target == id ? mode : .none }
+}
 
 /// Drop handling for a sidebar tab row: dropping near the top/bottom EDGE reorders (insertion bar);
 /// dropping on the CENTER splits this tab side-by-side with the dragged one (Arc's drag-onto-tab split).
 private struct TabDropDelegate: DropDelegate {
     let rowHeight: CGFloat
     let targetId: UUID
-    @Binding var mode: TabDropMode
     var reorder: (UUID) -> Void
     var split: (UUID) -> Void
 
-    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [.text]) }
-    func dropEntered(info: DropInfo) { mode = bandMode(info) }
-    func dropUpdated(info: DropInfo) -> DropProposal? { mode = bandMode(info); return DropProposal(operation: .move) }
-    func dropExited(info: DropInfo) { mode = .none }
+    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [.melonTab]) }
+    func dropEntered(info: DropInfo) { TabDropIndicator.shared.set(targetId, bandMode(info)) }
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        TabDropIndicator.shared.set(targetId, bandMode(info)); return DropProposal(operation: .move)
+    }
+    func dropExited(info: DropInfo) { TabDropIndicator.shared.clear() }
 
     private func bandMode(_ info: DropInfo) -> TabDropMode {
         let y = info.location.y
         return (y > rowHeight * 0.30 && y < rowHeight * 0.70) ? .split : .reorder
     }
     func performDrop(info: DropInfo) -> Bool {
-        let isSplit = (mode == .split)
-        mode = .none
-        guard let p = info.itemProviders(for: [.text]).first else { return false }
-        _ = p.loadObject(ofClass: NSString.self) { obj, _ in
-            guard let s = obj as? String, let id = UUID(uuidString: s), id != targetId else { return }
+        let isSplit = (TabDropIndicator.shared.mode(for: targetId) == .split)
+        TabDropIndicator.shared.clear()
+        guard let p = info.itemProviders(for: [.melonTab]).first else { return false }
+        _ = p.loadDataRepresentation(forTypeIdentifier: UTType.melonTab.identifier) { data, _ in
+            guard let data, let s = String(data: data, encoding: .utf8),
+                  let id = UUID(uuidString: s), id != targetId else { return }
             DispatchQueue.main.async { isSplit ? split(id) : reorder(id) }
         }
         return true
@@ -388,9 +461,12 @@ private struct TabRow: View {
     var addToNewFolder: () -> Void = {}
     var moveToFolder: (UUID?) -> Void = { _ in }
     @State private var hover = false
-    @State private var dropMode: TabDropMode = .none
     @State private var rowHeight: CGFloat = 32
+    @ObservedObject private var dropIndicator = TabDropIndicator.shared
     @Environment(\.spaceAccentHex) private var accentHex
+
+    /// This row's live drop mode, from the shared (single-target) coordinator.
+    private var dropMode: TabDropMode { dropIndicator.mode(for: tab.id) }
 
     var body: some View {
         // A plain tappable row (not a Button) so right-click reliably surfaces the context menu.
@@ -447,19 +523,20 @@ private struct TabRow: View {
         // (split, dropping on the row's center → side-by-side split with this tab).
         .overlay(alignment: .top) {
             if dropMode == .reorder {
+                // White / translucent insertion bar (neutral, reads on any space color).
                 HStack(spacing: 4) {
-                    Circle().fill(Theme.accent(nil)).frame(width: 6, height: 6)
-                    Capsule().fill(Theme.accent(nil)).frame(height: 2.5)
+                    Circle().fill(Color.white.opacity(0.85)).frame(width: 6, height: 6)
+                    Capsule().fill(Color.white.opacity(0.85)).frame(height: 2.5)
                 }
                 .padding(.horizontal, 6).offset(y: -2)
-                .shadow(color: Theme.accent(nil).opacity(0.55), radius: 3)
+                .shadow(color: Color.black.opacity(0.25), radius: 2)
             }
         }
         .overlay {
             if dropMode == .split {
-                RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.accent(nil), lineWidth: 2)
+                RoundedRectangle(cornerRadius: 8).strokeBorder(Color.white.opacity(0.7), lineWidth: 2)
                     .overlay(Image(systemName: "rectangle.split.2x1").font(.system(size: 11))
-                        .foregroundStyle(Theme.accent(nil)), alignment: .trailing)
+                        .foregroundStyle(Color.white.opacity(0.85)), alignment: .trailing)
             }
         }
         .animation(.easeOut(duration: 0.1), value: dropMode)
@@ -467,8 +544,8 @@ private struct TabRow: View {
         .onTapGesture(perform: select)
         .onHover { hover = $0 }
         .onDrag { Self.dragProvider(for: tab.id) }
-        .onDrop(of: [.text], delegate: TabDropDelegate(rowHeight: rowHeight, targetId: tab.id,
-                                                       mode: $dropMode, reorder: move, split: split))
+        .onDrop(of: [.melonTab], delegate: TabDropDelegate(rowHeight: rowHeight, targetId: tab.id,
+                                                       reorder: move, split: split))
         .contextMenu {
             Button(tab.pinned ? "Unpin" : "Pin", action: pin)
             Button(tab.muted ? "Unmute Tab" : "Mute Tab", action: mute)
@@ -494,28 +571,27 @@ private struct TabRow: View {
         }
     }
 
-    /// The drag payload for a sidebar tab. Carries TWO representations so a single drag works for both
-    /// destinations: plain text (SwiftUI sidebar reorder reads it via `.onDrop(of: [.text])`) AND the
-    /// `com.melon.tab` type that `TabHostView` registers for drag-to-split (a web-view text drag lacks
-    /// it, so page drops still pass through). Registering both is what fixes "drag reorders OR splits".
+    /// The drag payload for a sidebar tab: the UUID string under the CUSTOM `com.melon.tab` type only
+    /// (NOT `public.text`). One representation now serves every destination — sidebar reorder/pin/folder
+    /// AND content-area split — because all of them match on `com.melon.tab`, while the Chromium web view
+    /// (which only accepts text/url/file) ignores it and lets a content-area drop fall through to split.
     static func dragProvider(for id: UUID) -> NSItemProvider {
         let s = id.uuidString
         let p = NSItemProvider()
-        p.registerObject(s as NSString, visibility: .all)                 // public text → reorder
-        p.registerDataRepresentation(forTypeIdentifier: TabHostView.tabDragType.rawValue,
+        p.registerDataRepresentation(forTypeIdentifier: UTType.melonTab.identifier,
                                      visibility: .all) { completion in
             completion(Data(s.utf8), nil); return nil
         }
         return p
     }
 
-    /// Pull the dragged tab's UUID out of the drop providers and hand it to `apply` on the main
-    /// thread. Returns true synchronously so SwiftUI accepts the drop.
+    /// Pull the dragged tab's UUID out of the `com.melon.tab` drop providers and hand it to `apply` on
+    /// the main thread. Returns true synchronously so SwiftUI accepts the drop.
     @discardableResult
     static func loadDraggedID(_ providers: [NSItemProvider], _ apply: @escaping (UUID) -> Void) -> Bool {
-        guard let p = providers.first else { return false }
-        _ = p.loadObject(ofClass: NSString.self) { obj, _ in
-            guard let s = obj as? String, let id = UUID(uuidString: s) else { return }
+        guard let p = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.melonTab.identifier) }) ?? providers.first else { return false }
+        _ = p.loadDataRepresentation(forTypeIdentifier: UTType.melonTab.identifier) { data, _ in
+            guard let data, let s = String(data: data, encoding: .utf8), let id = UUID(uuidString: s) else { return }
             DispatchQueue.main.async { apply(id) }
         }
         return true
@@ -550,7 +626,7 @@ private struct FolderRow: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: toggle)
         .onHover { hover = $0 }
-        .onDrop(of: [.text], isTargeted: $dropTargeted) { providers in
+        .onDrop(of: [.melonTab], isTargeted: $dropTargeted) { providers in
             TabRow.loadDraggedID(providers, dropTab)
         }
         .contextMenu {
