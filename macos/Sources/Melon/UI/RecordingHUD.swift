@@ -1,0 +1,75 @@
+import AppKit
+import SwiftUI
+
+/// A small always-on-top floating pill shown while a screen recording is in progress — a pulsing red
+/// dot, the elapsed time, and a Stop button. Mirrors macOS's own recording affordance so the user can
+/// always stop the capture, and (importantly) is itself excluded from window-scoped captures because it
+/// floats above and the SCStream filter targets only the chosen window/display.
+@available(macOS 13.0, *)
+@MainActor
+final class RecordingHUD {
+    static let shared = RecordingHUD()
+    private var panel: NSPanel?
+
+    func show() {
+        guard panel == nil else { return }
+        let host = NSHostingView(rootView: RecordingHUDView())
+        host.frame = NSRect(x: 0, y: 0, width: 188, height: 44)
+        let p = NSPanel(contentRect: host.frame,
+                        styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: false)
+        p.isFloatingPanel = true
+        p.level = .statusBar
+        p.backgroundColor = .clear
+        p.isOpaque = false
+        p.hasShadow = true
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.contentView = host
+        p.isReleasedWhenClosed = false
+        // Top-center of the main screen, like the macOS recording indicator.
+        if let screen = NSScreen.main {
+            let f = screen.visibleFrame
+            p.setFrameOrigin(NSPoint(x: f.midX - 94, y: f.maxY - 60))
+        }
+        p.orderFrontRegardless()
+        panel = p
+    }
+
+    func hide() {
+        panel?.orderOut(nil)
+        panel = nil
+    }
+}
+
+@available(macOS 13.0, *)
+private struct RecordingHUDView: View {
+    @ObservedObject var recorder = ScreenRecorder.shared
+    @State private var pulse = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Circle().fill(Color.red).frame(width: 11, height: 11)
+                .opacity(pulse ? 0.35 : 1)
+                .animation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true), value: pulse)
+            Text(recorder.formattedElapsed)
+                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white)
+            Button {
+                Task { await RecordingController.shared.stopAndSave() }
+            } label: {
+                HStack(spacing: 5) {
+                    RoundedRectangle(cornerRadius: 2).fill(.white).frame(width: 9, height: 9)
+                    Text("Stop").font(.system(size: 12, weight: .medium)).foregroundStyle(.white)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(Color.white.opacity(0.18), in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(.black.opacity(0.85), in: Capsule())
+        .overlay(Capsule().stroke(.white.opacity(0.12), lineWidth: 1))
+        .onAppear { pulse = true }
+    }
+}
