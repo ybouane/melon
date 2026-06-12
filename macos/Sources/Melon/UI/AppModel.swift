@@ -1,6 +1,14 @@
 import Foundation
 import SwiftUI
 
+/// A running/known agent run surfaced in the Activity panel (§13.1).
+struct AgentRunInfo: Identifiable, Equatable {
+    let id: String
+    var title: String
+    var state: String       // thinking | running | waiting | done | error
+    var spaceId: String?
+}
+
 /// Observable state backing the native chrome (PLAN.md §4: chrome is SwiftUI). Reads Spaces and
 /// activity from the Core via MelonClient; the web content area renders the panes.
 @MainActor
@@ -9,6 +17,9 @@ final class AppModel: ObservableObject {
     @Published var spaces: [Space] = []
     @Published var activeSpaceId: String?
     @Published var spaceStatus: [String: AmbientStatus] = [:]
+    /// Live agent runs + terminal count from the Core's activity snapshot (drives the Activity panel, §13).
+    @Published var agentRuns: [AgentRunInfo] = []
+    @Published var terminalCount = 0
 
     let client = MelonClient()
 
@@ -33,6 +44,25 @@ final class AppModel: ObservableObject {
         } catch {
             NSLog("[Melon] spaces.list failed: \(error.localizedDescription)")
         }
+        // Seed the Activity panel with the current snapshot (events keep it live afterward).
+        if let data = try? await client.callRaw("activity.snapshot"),
+           let snap = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { applySnapshot(snap) }
+    }
+
+    /// Parse an activity snapshot dict (spaceStatus + agent runs + terminals) into the published state.
+    private func applySnapshot(_ snap: [String: Any]) {
+        if let status = snap["spaceStatus"] as? [String: String] {
+            spaceStatus = status.compactMapValues { AmbientStatus(rawValue: $0) }
+        }
+        if let agents = snap["agents"] as? [[String: Any]] {
+            agentRuns = agents.map { a in
+                AgentRunInfo(id: (a["id"] as? String) ?? UUID().uuidString,
+                             title: (a["title"] as? String) ?? (a["adapterId"] as? String) ?? "Agent",
+                             state: (a["state"] as? String) ?? "running",
+                             spaceId: a["spaceId"] as? String)
+            }
+        }
+        if let terms = snap["terminals"] as? [[String: Any]] { terminalCount = terms.count }
     }
 
     /// Last ambient state we notified per run, so we ping once per transition (not per event).
@@ -44,9 +74,8 @@ final class AppModel: ObservableObject {
             Task { await refresh() }
         case "activity.updated":
             if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
-               let snap = obj["snapshot"] as? [String: Any],
-               let status = snap["spaceStatus"] as? [String: String] {
-                spaceStatus = status.compactMapValues { AmbientStatus(rawValue: $0) }
+               let snap = obj["snapshot"] as? [String: Any] {
+                applySnapshot(snap)
             }
         case "agent.updated":
             // Native notification on the ambient transitions (§13.3): needs-you / finished.

@@ -56,7 +56,7 @@ final class MelonClient: NSObject {
         return try JSONDecoder().decode(T.self, from: data)
     }
 
-    private func callRaw(_ method: String, params: [String: Any]) async throws -> Data {
+    func callRaw(_ method: String, params: [String: Any] = [:]) async throws -> Data {
         guard let task else { throw URLError(.notConnectedToInternet) }
         let id = nextId; nextId += 1
         let frame: [String: Any] = ["t": "req", "id": id, "method": method, "params": params]
