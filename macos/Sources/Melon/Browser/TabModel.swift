@@ -157,6 +157,7 @@ final class BrowserModel: ObservableObject {
             } else {
                 paneOrder = []; activeTabId = nil; newTab()
             }
+            ensurePinnedLoaded()   // pinned tabs in this Space stay live in the background
         }
     }
     /// Arc-style sidebar folders (named, collapsible tab groups), scoped per Space.
@@ -315,7 +316,20 @@ final class BrowserModel: ObservableObject {
     func closeTab(_ id: UUID, force: Bool = false) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
         if tabs[idx].pinned && !force {
-            hibernate(id)
+            // Pinned tabs are ALWAYS LOADED: ⌘W never tears down their host — it just moves focus to a
+            // neighbour, leaving the pinned WebContents live in the background (right-click ▸ Remove
+            // with force:true is the only thing that actually closes one).
+            paneOrder.removeAll { $0 == id }
+            if activeTabId == id {
+                let pool = visibleTabs.filter { $0.id != id }
+                if let next = paneOrder.first ?? pool.last?.id {
+                    activeTabId = next
+                } else {
+                    paneOrder = []; activeTabId = nil; refreshContent(); newTab(); persistSession(); return
+                }
+            }
+            if paneOrder.isEmpty, let a = activeTabId { paneOrder = [a] }
+            refreshContent()
             return
         }
         if let u = URL(string: tabs[idx].url), !tabs[idx].url.isEmpty { closed.append(u) }
@@ -371,13 +385,23 @@ final class BrowserModel: ObservableObject {
     func togglePin(_ id: UUID) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
         tabs[idx].pinned.toggle()
+        if tabs[idx].pinned { wakeIfNeeded(id) }   // pinned ⇒ always loaded
         persistSession()
     }
     /// Set a tab's pinned state explicitly (drag a tab into / out of the pinned area).
     func setPinned(_ id: UUID, _ pinned: Bool) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }), tabs[idx].pinned != pinned else { return }
         tabs[idx].pinned = pinned
+        if pinned { wakeIfNeeded(id) }             // pinned ⇒ always loaded (keep it live in the bg)
         persistSession()
+    }
+
+    /// Eagerly load every pinned tab in the current Space so they're live in the background (the
+    /// "pinned tabs are always loaded" guarantee) — called when a Space becomes active.
+    func ensurePinnedLoaded() {
+        for t in tabs where t.pinned && t.spaceId == currentSpaceId && hosts[t.id] == nil {
+            wakeIfNeeded(t.id)
+        }
     }
 
     /// Reorder the sidebar tabs (drag-to-reorder): move `id` to just before `target`, or to the end
