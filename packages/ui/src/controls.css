@@ -1,0 +1,306 @@
+/*
+ * Melon shared control kit — premium, reusable control styles used across every web app (the
+ * screenshot studio, editor, terminal chrome, …) so the whole browser feels coherent. Class-based
+ * (prefix `mln-`) on top of tokens.css; the React wrappers in components.tsx apply these classes.
+ */
+
+/* ── Buttons ─────────────────────────────────────────────────────────────────────── */
+.mln-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: var(--control-h);
+  padding: 0 13px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--bg-raised);
+  color: var(--text);
+  font: 600 12.5px/1 var(--font-ui);
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease),
+    transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+.mln-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+.mln-btn:active {
+  transform: translateY(0.5px) scale(0.985);
+}
+.mln-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+.mln-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+  pointer-events: none;
+}
+.mln-btn--primary {
+  border-color: transparent;
+  background: var(--accent-grad);
+  color: var(--on-accent);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.18) inset, var(--shadow-sm);
+}
+.mln-btn--primary:hover {
+  filter: brightness(1.06);
+  border-color: transparent;
+  background: var(--accent-grad);
+}
+.mln-btn--ghost {
+  background: transparent;
+  border-color: transparent;
+}
+.mln-btn--ghost:hover {
+  background: var(--bg-hover);
+  border-color: transparent;
+}
+
+/* Square icon button (toolbars). `is-on` = active/selected (accent fill). */
+.mln-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-h);
+  height: var(--control-h);
+  border-radius: var(--radius-lg);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease),
+    transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+.mln-icon-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.mln-icon-btn:active {
+  transform: scale(0.94);
+}
+.mln-icon-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+.mln-icon-btn.is-on {
+  background: var(--accent-grad);
+  color: var(--on-accent);
+  box-shadow: var(--shadow-sm);
+}
+.mln-icon-btn:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.mln-icon-btn svg {
+  width: 17px;
+  height: 17px;
+  display: block;
+}
+
+/* ── Segmented control ───────────────────────────────────────────────────────────── */
+.mln-segmented {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  background: var(--bg-sunken);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+}
+.mln-segmented button {
+  flex: 1;
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font: 600 12px/1 var(--font-ui);
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.mln-segmented button:hover {
+  color: var(--text);
+}
+.mln-segmented button.is-on {
+  background: var(--bg-raised);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+
+/* ── Slider ──────────────────────────────────────────────────────────────────────── */
+.mln-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 22px;
+  background: transparent;
+  cursor: pointer;
+}
+.mln-slider::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--accent) 0%,
+    var(--accent) var(--mln-fill, 50%),
+    var(--bg-active) var(--mln-fill, 50%),
+    var(--bg-active) 100%
+  );
+}
+.mln-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -5.5px;
+  border-radius: 50%;
+  background: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  box-shadow: var(--shadow-sm);
+  transition: transform var(--dur) var(--ease);
+}
+.mln-slider:active::-webkit-slider-thumb {
+  transform: scale(1.12);
+}
+.mln-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: var(--ring);
+}
+
+/* ── Fields ──────────────────────────────────────────────────────────────────────── */
+.mln-input,
+.mln-textarea {
+  width: 100%;
+  background: var(--bg-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  font: 13px/1.4 var(--font-ui);
+  padding: 8px 10px;
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+.mln-input::placeholder,
+.mln-textarea::placeholder {
+  color: var(--text-faint);
+}
+.mln-input:focus,
+.mln-textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.mln-textarea {
+  resize: none;
+  min-height: 52px;
+}
+.mln-select {
+  width: 100%;
+  height: var(--control-h);
+  padding: 0 8px;
+  background: var(--bg-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  font: 12.5px/1 var(--font-ui);
+  cursor: pointer;
+}
+.mln-select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* ── Swatch ──────────────────────────────────────────────────────────────────────── */
+.mln-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  transition: transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+.mln-swatch:hover {
+  transform: scale(1.08);
+}
+.mln-swatch.is-on {
+  border-color: var(--bg-panel);
+  box-shadow: 0 0 0 2px var(--accent), inset 0 0 0 1px rgba(255, 255, 255, 0.2);
+}
+
+/* ── Panels / layout ─────────────────────────────────────────────────────────────── */
+.mln-panel {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+}
+.mln-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 9px 12px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.mln-sep {
+  width: 1px;
+  align-self: stretch;
+  margin: 4px 3px;
+  background: var(--border-subtle);
+}
+.mln-label {
+  font: 600 10px/1 var(--font-ui);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.mln-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mln-card {
+  background: var(--bg-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+}
+
+/* ── Toast ───────────────────────────────────────────────────────────────────────── */
+.mln-toast {
+  position: absolute;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 9px 16px;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  font: 600 12.5px/1 var(--font-ui);
+  animation: mln-rise var(--dur) var(--ease);
+}
+@keyframes mln-rise {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+}
+
+/* Custom scrollbars for a refined feel inside panes. */
+.mln-scroll::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.mln-scroll::-webkit-scrollbar-thumb {
+  background: var(--bg-active);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+.mln-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--border-strong);
+  background-clip: padding-box;
+}
