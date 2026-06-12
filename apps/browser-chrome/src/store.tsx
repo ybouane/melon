@@ -15,6 +15,7 @@ import {
 import { useClient, useConnected, useCoreEvent } from "@melon/client";
 import type { PaneKind } from "@melon/layout";
 import type { Space, SpaceId } from "@melon/types";
+import { isSinglePane, toolURL } from "./toolUrl.js";
 
 export interface AppTab {
   id: string;
@@ -76,6 +77,13 @@ export function AppProvider(props: { children: ReactNode }): ReactNode {
 
   const openTab = useCallback(
     (tab: AppTab) => {
+      // In a single-pane tool tab there is no internal Dockview — opening a tab (e.g. clicking a file
+      // in the Files pane) should open a NEW NATIVE Melon tab. window.open is turned into a Melon tab
+      // by the engine, and the URL carries the pane kind + params so it renders the right tool.
+      if (isSinglePane()) {
+        window.open(toolURL(tab.component, tab.params ?? {}), "_blank");
+        return;
+      }
       if (!activeSpaceId) return;
       setTabsBySpace((m) => {
         const cur = m[activeSpaceId] ?? [];

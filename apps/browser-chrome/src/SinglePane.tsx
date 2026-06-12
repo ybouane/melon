@@ -1,0 +1,49 @@
+/**
+ * Single-pane host: renders ONE workspace pane full-bleed for a native Melon tool tab (terminal ·
+ * agent · editor · files · screenshot · …). The native shell owns the window chrome, tab strip and
+ * splits, so a tool tab is just its pane — no web sidebar/rail. Params come from the query string
+ * (the native shell passes spaceId + path/command/etc.); openTab actions from within route to new
+ * native tabs (see store.openTab + toolURL).
+ */
+import { type ReactNode } from "react";
+import type { IDockviewPanelProps } from "dockview";
+import type { PaneKind } from "@melon/layout";
+import { PANE_COMPONENTS } from "./panes/index.js";
+import { useApp } from "./store.js";
+
+const PARAM_KEYS = ["path", "url", "command", "resourceId", "image", "line"] as const;
+
+export function SinglePane(): ReactNode {
+  const { activeSpaceId } = useApp();
+  const q = new URLSearchParams(window.location.search);
+  const tool = (q.get("tool") ?? "") as PaneKind;
+  const Comp = PANE_COMPONENTS[tool];
+
+  if (!Comp) {
+    return <div style={fill}>Unknown tool: {String(tool)}</div>;
+  }
+
+  // Pane params from the query string; spaceId falls back to the active Space if the shell omitted it.
+  const params: Record<string, unknown> = { spaceId: q.get("spaceId") ?? activeSpaceId ?? undefined };
+  for (const key of PARAM_KEYS) {
+    const v = q.get(key);
+    if (v != null) params[key] = key === "line" ? Number(v) : v;
+  }
+
+  // The panes only read `props.params` (via paneParams); a typed stub is enough outside Dockview.
+  const stub = { params } as unknown as IDockviewPanelProps;
+  return (
+    <div style={fill}>
+      <Comp {...stub} />
+    </div>
+  );
+}
+
+const fill: React.CSSProperties = {
+  position: "fixed",
+  inset: 0,
+  display: "flex",
+  flexDirection: "column",
+  overflow: "hidden",
+  background: "var(--surface, #1a1b1e)",
+};
