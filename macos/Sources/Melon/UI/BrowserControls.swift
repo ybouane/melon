@@ -565,12 +565,20 @@ extension Notification.Name {
 
 /// Hosts an engine extension popup's WebContents NSView, sized to `size` (the popup's reported content
 /// size). The web view fills the container and follows it via autoresizing.
+///
+/// OPACITY FIX: a Chromium popup surface can composite with alpha, so any transparent pixels let
+/// whatever is BEHIND the NSPopover (Melon's space-color window frame) bleed through and tint the
+/// popup — the "weird blended look". We give the container an OPAQUE white backing layer so those
+/// transparent regions composite over white (a neutral popup background) instead of the green frame.
 @available(macOS 15.4, *)
 private struct ControlsPopupHost: NSViewRepresentable {
     let view: NSView
     var size: CGSize = CGSize(width: 320, height: 360)
     func makeNSView(context: Context) -> NSView {
-        let container = NSView(frame: NSRect(origin: .zero, size: size))
+        let container = OpaqueContainer(frame: NSRect(origin: .zero, size: size))
+        container.wantsLayer = true
+        container.layer?.backgroundColor = NSColor.white.cgColor
+        container.layer?.masksToBounds = true
         view.frame = container.bounds; view.autoresizingMask = [.width, .height]
         container.addSubview(view)
         return container
@@ -578,4 +586,7 @@ private struct ControlsPopupHost: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {
         nsView.frame = NSRect(origin: .zero, size: size)
     }
+
+    /// An always-opaque NSView so AppKit never blends it with the popover material behind it.
+    final class OpaqueContainer: NSView { override var isOpaque: Bool { true } }
 }
