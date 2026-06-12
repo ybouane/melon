@@ -223,6 +223,27 @@ final class BrowserModel: ObservableObject {
         return host
     }
 
+    /// The Core's origin — it serves the web workspace (terminal/agent/editor/files/screenshot panes)
+    /// over HTTP and upgrades the SAME port to the RPC WebSocket, so a tool tab connects right back.
+    static var corePort: Int { Int(ProcessInfo.processInfo.environment["MELON_PORT"] ?? "") ?? 8787 }
+    static func toolURL(_ kind: String, params: [String: String] = [:]) -> URL {
+        var comps = URLComponents()
+        comps.scheme = "http"; comps.host = "127.0.0.1"; comps.port = corePort; comps.path = "/"
+        comps.queryItems = [URLQueryItem(name: "tool", value: kind)]
+            + params.map { URLQueryItem(name: $0.key, value: $0.value) }
+        return comps.url!
+    }
+
+    /// Open a workspace TOOL (terminal · agent · editor · files · screenshot · git · …) as a NATIVE tab
+    /// (PLAN.md §1.3: everything-is-a-tab, split-aware) — it loads the Core-served single-pane web app,
+    /// which connects back to the Core. `params` are passed through to the pane (path, command, …).
+    @discardableResult
+    func newToolTab(_ kind: String, params: [String: String] = [:], activate: Bool = true) -> UUID {
+        var p = params
+        if p["spaceId"] == nil, let sid = currentSpaceId { p["spaceId"] = sid }
+        return newTab(url: Self.toolURL(kind, params: p), kind: .tool, activate: activate)
+    }
+
     @discardableResult
     func newTab(url: URL? = nil, kind: TabKind = .web, activate: Bool = true, incognito: Bool = false) -> UUID {
         let id = UUID()
