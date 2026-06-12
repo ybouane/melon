@@ -708,14 +708,11 @@ final class MainWindowController: NSWindowController {
         }
     }
 
-    /// Capture the active page (⇧⌘S) and open it in the screenshot editor (background / radius / shadow,
-    /// annotation tools, copy / save / share). Uses the engine's compositor read-back PNG (cacheDisplay
-    /// can't grab the GPU layer).
+    /// Capture the active page (⇧⌘S) and open it in the WEB screenshot editor (size presets, gradient
+    /// frame, crop, annotation tools, copy / save). Uses the engine's compositor read-back PNG
+    /// (cacheDisplay can't grab the GPU layer).
     @objc func screenshotCommand(_ sender: Any?) {
-        guard let id = browser.activeTabId, let host = browser.host(for: id),
-              let data = EngineBridge.shared.engine?.snapshotPNG?(for: host.view),
-              let img = NSImage(data: data) else { NSLog("[Melon] screenshot: no engine surface"); return }
-        ScreenshotEditorWindow.present(img)
+        captureScreenshotToEditor()
     }
 
     /// Develop ▸ Toggle Developer Tools (⌥⌘I) — dock/undock DevTools (bottom split) for the active tab.
