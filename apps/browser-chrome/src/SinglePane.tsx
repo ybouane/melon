@@ -25,6 +25,7 @@ const TOOL_TITLE: Record<string, string> = {
   search: "Search",
   activity: "Activity",
   screenshot: "Screenshot",
+  videostudio: "Recording",
 };
 
 export function SinglePane(): ReactNode {

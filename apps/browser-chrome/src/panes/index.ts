@@ -10,6 +10,7 @@ import { FilesPane } from "./FilesPane.js";
 import { GitPane } from "./GitPane.js";
 import { NotesPane } from "./NotesPane.js";
 import { ScreenshotPane } from "./ScreenshotPane.js";
+import { VideoStudioPane } from "./VideoStudioPane.js";
 import { SearchPane } from "./SearchPane.js";
 import { TasksPane } from "./TasksPane.js";
 import { TerminalPane } from "./TerminalPane.js";
@@ -30,4 +31,5 @@ export const PANE_COMPONENTS: PaneComponents = {
   [PANE.search]: SearchPane,
   [PANE.activity]: ActivityPane,
   [PANE.screenshot]: ScreenshotPane,
+  [PANE.videostudio]: VideoStudioPane,
 };

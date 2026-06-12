@@ -55,18 +55,22 @@ function resolveWebappDir(): string | null {
 export function startSyncServer(ctx: CoreContext, router: Router, port: number): Promise<SyncServer> {
   const webappDir = resolveWebappDir();
 
-  // Transient screenshot stash: the native shell POSTs a captured PNG to /shot (→ id) then opens the
-  // screenshot editor tool tab (?tool=screenshot&shot=<id>), which GETs /shot/<id>. In-memory, capped.
+  // Transient capture stash: the native shell POSTs a captured PNG to /shot (or a recorded video to
+  // /clip) → id, then opens the studio (?tool=screenshot&shot=<id> / ?tool=videostudio&clip=<id>),
+  // which GETs /shot/<id> (or /clip/<id>). In-memory, capped (FIFO).
   const shots = new Map<string, Buffer>();
-  const SHOT_CAP = 24;
+  const clips = new Map<string, Buffer>();
+  const STASH_CAP = 16;
 
   // The Core hosts the web workspace (terminal/agent/editor/screenshot panes) over HTTP so the engine
   // can open them as normal tabs (http://127.0.0.1:<port>/?tool=…), and the SAME port upgrades to the
   // WebSocket RPC/event bridge — so a tool tab connects straight back to its Core with no port guessing.
   const httpServer = createServer((req, res) => {
     const url = req.url ?? "/";
-    if (url === "/shot" && req.method === "POST") return stashShot(req, res, shots, SHOT_CAP);
-    if (url.startsWith("/shot/") && req.method === "GET") return sendShot(req, res, shots);
+    if (url === "/shot" && req.method === "POST") return stash(req, res, shots, STASH_CAP);
+    if (url.startsWith("/shot/") && req.method === "GET") return sendStash(req, res, shots, "/shot/", "image/png");
+    if (url === "/clip" && req.method === "POST") return stash(req, res, clips, STASH_CAP);
+    if (url.startsWith("/clip/") && req.method === "GET") return sendStash(req, res, clips, "/clip/", "video/mp4");
     serveStatic(req, res, webappDir);
   });
   const wss = new WebSocketServer({ server: httpServer });
@@ -140,22 +144,22 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
   });
 }
 
-/// Accept a POSTed screenshot PNG, stash it under a fresh id, and return { id }. Capped FIFO.
-function stashShot(req: IncomingMessage, res: ServerResponse, shots: Map<string, Buffer>, cap: number): void {
+/// Accept a POSTed capture (PNG screenshot or video clip), stash it under a fresh id → { id }. Capped.
+function stash(req: IncomingMessage, res: ServerResponse, store: Map<string, Buffer>, cap: number): void {
   const chunks: Buffer[] = [];
   let size = 0;
   req.on("data", (c: Buffer) => {
     size += c.length;
-    if (size > 64 * 1024 * 1024) req.destroy();   // 64MB guard
+    if (size > 512 * 1024 * 1024) req.destroy();   // 512MB guard (videos)
     else chunks.push(c);
   });
   req.on("end", () => {
     const id = randomUUID();
-    shots.set(id, Buffer.concat(chunks));
-    while (shots.size > cap) {
-      const oldest = shots.keys().next().value;
+    store.set(id, Buffer.concat(chunks));
+    while (store.size > cap) {
+      const oldest = store.keys().next().value;
       if (oldest === undefined) break;
-      shots.delete(oldest);
+      store.delete(oldest);
     }
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ id }));
@@ -166,16 +170,30 @@ function stashShot(req: IncomingMessage, res: ServerResponse, shots: Map<string,
   });
 }
 
-/// Serve a stashed screenshot PNG by id.
-function sendShot(req: IncomingMessage, res: ServerResponse, shots: Map<string, Buffer>): void {
-  const id = (req.url ?? "").slice("/shot/".length).split("?")[0] ?? "";
-  const buf = shots.get(id);
+/// Serve a stashed capture by id (range-aware so <video> can seek).
+function sendStash(req: IncomingMessage, res: ServerResponse, store: Map<string, Buffer>, prefix: string, type: string): void {
+  const id = (req.url ?? "").slice(prefix.length).split("?")[0] ?? "";
+  const buf = store.get(id);
   if (!buf) {
     res.writeHead(404);
     res.end();
     return;
   }
-  res.writeHead(200, { "content-type": "image/png", "cache-control": "no-cache" });
+  const range = req.headers.range;
+  if (range) {
+    const m = /bytes=(\d*)-(\d*)/.exec(range);
+    const start = m && m[1] ? parseInt(m[1], 10) : 0;
+    const end = m && m[2] ? parseInt(m[2], 10) : buf.length - 1;
+    res.writeHead(206, {
+      "content-type": type,
+      "content-range": `bytes ${start}-${end}/${buf.length}`,
+      "accept-ranges": "bytes",
+      "content-length": end - start + 1,
+    });
+    res.end(buf.subarray(start, end + 1));
+    return;
+  }
+  res.writeHead(200, { "content-type": type, "cache-control": "no-cache", "accept-ranges": "bytes" });
   res.end(buf);
 }
 

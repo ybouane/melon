@@ -21,6 +21,7 @@ export const PANE = {
   search: "search",
   activity: "activity",
   screenshot: "screenshot",
+  videostudio: "videostudio",
 } as const;
 
 export type PaneKind = (typeof PANE)[keyof typeof PANE];
