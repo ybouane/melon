@@ -296,8 +296,11 @@ final class BrowserModel: ObservableObject {
     func goToHistoryOffset(_ id: UUID, _ offset: Int) { hosts[id]?.goToHistoryOffset(offset) }
 
     /// Audio: toggle/set mute for a tab; the page security/SSL info for the Secure modal.
-    func toggleMute(_ id: UUID) { guard let h = hosts[id] else { return }; h.setMuted(!h.isMuted) }
-    func setMuted(_ id: UUID, _ muted: Bool) { hosts[id]?.setMuted(muted) }
+    func toggleMute(_ id: UUID) { setMuted(id, !(hosts[id]?.isMuted ?? (info(id)?.muted ?? false))) }
+    func setMuted(_ id: UUID, _ muted: Bool) {
+        hosts[id]?.setMuted(muted)
+        if let i = tabs.firstIndex(where: { $0.id == id }) { tabs[i].muted = muted }  // reflect in the UI now
+    }
     func isMuted(_ id: UUID) -> Bool { hosts[id]?.isMuted ?? (info(id)?.muted ?? false) }
     func securityInfo(_ id: UUID) -> [String: Any] { hosts[id]?.securityInfo() ?? [:] }
 

@@ -224,6 +224,12 @@ final class MainWindowController: NSWindowController {
         split.addSplitViewItem(railItem)
 
         window?.contentViewController = split
+
+        // Paint the LAST session's Space color immediately (before the window shows + before the Core
+        // sends spaces) so the window opens already in the right tone — no slate flash / load delay.
+        let cached = UserDefaults.standard.string(forKey: "melon.lastAccentHex")
+        lastAccentHex = .some(cached)
+        applyFrameColor(cached)
     }
 
     /// Called after the window is shown (frame restored), so the sidebar width isn't clobbered by
@@ -420,14 +426,15 @@ final class MainWindowController: NSWindowController {
 
     /// Recompute the frame tint from the CURRENT active Space — call when the active Space changes OR
     /// when its color is edited (so changing a Space's color updates the whole frame live, not only on
-    /// the next Space switch). Animates if the accent actually changed (skip the no-op churn from the
-    /// Core re-sending the same spaces list).
+    /// the next Space switch). The FIRST application (and the launch-cached one) is INSTANT — only real
+    /// Space switches animate, so the window opens already in the right color with no slate flash/delay.
     private func syncActiveSpaceAccent() {
         let space = model.spaces.first { $0.id == model.activeSpaceId }
         browser.accentHex = space?.accent           // per-pane header tint follows the space
-        let changed = (lastAccentHex == nil) || (lastAccentHex! != space?.accent)
+        let animate = (lastAccentHex != nil) && (lastAccentHex! != space?.accent)
         lastAccentHex = .some(space?.accent)
-        applyFrameColor(space?.accent, animated: changed)
+        applyFrameColor(space?.accent, animated: animate)
+        UserDefaults.standard.set(space?.accent, forKey: "melon.lastAccentHex")  // cache for next launch
     }
 
     private func bind() {
@@ -446,7 +453,7 @@ final class MainWindowController: NSWindowController {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.syncActiveSpaceAccent() }
             .store(in: &cancellables)
-        applyFrameColor(nil)
+        // (initial frame color already painted from the launch cache in buildUI)
 
         // target=_blank / window.open from web content → a new Melon tab.
         NotificationCenter.default.publisher(for: .melonOpenInNewTab)

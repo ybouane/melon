@@ -35,7 +35,6 @@ private struct BrowserControlsPopover: View {
     @ObservedObject var manager = WebExtensionsManager.shared
     let tabId: UUID
 
-    @State private var showCert = false
     private var info: TabInfo? { browser.info(tabId) }
     private var secure: Bool { info?.url.hasPrefix("https://") ?? false }
     private var hasPage: Bool { !(info?.url.isEmpty ?? true) }
@@ -75,24 +74,16 @@ private struct BrowserControlsPopover: View {
             }
             tapRow("printer", "Print") { printPage() }
 
-            // Inline cert details (expanding within THIS popover — a nested popover would dismiss the
-            // parent). Toggled by the Secure row below.
-            if showCert {
-                Divider().overlay(Theme.separator)
-                CertificatePopover(info: browser.securityInfo(tabId))
-            }
             Divider().overlay(Theme.separator)
             HStack(spacing: 8) {
-                Button { if hasPage { withAnimation(.easeOut(duration: 0.12)) { showCert.toggle() } } } label: {
+                // Opens the connection-security / certificate details in a standalone modal window.
+                Button { if hasPage { SecurityInfoWindow.show(info: browser.securityInfo(tabId)) } } label: {
                     HStack(spacing: 8) {
                         Image(systemName: secure ? "lock.fill" : "exclamationmark.triangle.fill")
                             .font(.system(size: 11)).foregroundStyle(secure ? Theme.doneUnseen : Theme.needsYou)
                         Text(secure ? "Secure" : (hasPage ? "Not Secure" : "—"))
                             .font(.system(size: 12)).foregroundStyle(Theme.text)
-                        if hasPage {
-                            Image(systemName: showCert ? "chevron.down" : "chevron.right")
-                                .font(.system(size: 9)).foregroundStyle(Theme.textFaint)
-                        }
+                        if hasPage { Image(systemName: "info.circle").font(.system(size: 10)).foregroundStyle(Theme.textFaint) }
                     }.contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -334,6 +325,33 @@ struct CertificatePopover: View {
                 .textSelection(.enabled).lineLimit(2)
         }
     }
+}
+
+/// Presents the connection-security / SSL certificate details in a standalone modal panel (the user
+/// asked for a real modal rather than an inline popover row).
+@MainActor
+final class SecurityInfoWindow: NSObject, NSWindowDelegate {
+    static let shared = SecurityInfoWindow()
+    private var window: NSWindow?
+
+    static func show(info: [String: Any]) { shared.present(info) }
+
+    private func present(_ info: [String: Any]) {
+        window?.close()
+        let host = NSHostingView(rootView: CertificatePopover(info: info).frame(width: 320))
+        let h = max(160, host.fittingSize.height)
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 320, height: h),
+                            styleMask: [.titled, .closable, .utilityWindow], backing: .buffered, defer: false)
+        panel.title = "Site Information"
+        panel.isReleasedWhenClosed = false
+        panel.delegate = self
+        panel.contentView = host
+        panel.center()
+        panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        window = panel
+    }
+    func windowWillClose(_ notification: Notification) { window = nil }
 }
 
 /// Hosts an engine extension popup's WebContents NSView in a popover (controls-grid variant).

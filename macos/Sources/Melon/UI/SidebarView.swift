@@ -73,7 +73,12 @@ struct SidebarView: View {
     private var paneIds: Set<UUID> { browser.isSplit ? Set(browser.paneOrder) : [] }
 
     private var pinned: [TabInfo] { browser.visibleTabs.filter { $0.pinned } }
-    private var open: [TabInfo] { browser.visibleTabs.filter { !$0.pinned && !paneIds.contains($0.id) } }
+    // Open tabs INCLUDE split-pane tabs (so the split pill renders IN PLACE where those tabs sit, not
+    // jumping above the New Tab button). The list rendering collapses the panes into one pill at the
+    // first pane's position and skips the rest.
+    private var open: [TabInfo] { browser.visibleTabs.filter { !$0.pinned } }
+    /// The first ungrouped open tab that's part of the split — where the split pill renders inline.
+    private var firstPaneTabId: UUID? { ungrouped.first { paneIds.contains($0.id) }?.id }
 
     @State private var pinDropTargeted = false
 
@@ -132,7 +137,6 @@ struct SidebarView: View {
         GeometryReader { geo in
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
-                    splitGroup     // when split, a grouped row showing the panes (§7)
                     newTabButton
                     // Folders (Arc-style groups) first, each collapsible with its tabs nested.
                     ForEach(browser.visibleFolders) { folder in
@@ -147,8 +151,16 @@ struct SidebarView: View {
                             ForEach(folderTabs) { tab in tabRow(tab, indented: true) }
                         }
                     }
-                    // Ungrouped tabs.
-                    ForEach(ungrouped) { tab in tabRow(tab, indented: false) }
+                    // Ungrouped tabs. A split collapses its panes into ONE pill rendered IN PLACE at the
+                    // first pane tab's position (so a tab joining a split doesn't jump to the top); the
+                    // other pane tabs are skipped here (they live in the pill).
+                    ForEach(ungrouped) { tab in
+                        if paneIds.contains(tab.id) {
+                            if tab.id == firstPaneTabId { splitGroup }
+                        } else {
+                            tabRow(tab, indented: false)
+                        }
+                    }
                     // The whole empty area below the last tab is a "move to the end" drop target — not a
                     // thin sliver — so dropping anywhere under the list reliably reorders to the end.
                     Color.clear
@@ -296,25 +308,13 @@ struct SidebarView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(model.spaces) { space in
-                        SpaceIcon(space: space,
-                                  active: space.id == model.activeSpaceId,
-                                  status: model.spaceStatus[space.id] ?? .idle,
-                                  accent: Theme.accent(space.accent)) {
-                            model.activeSpaceId = space.id
-                            browser.currentSpaceId = space.id
-                        }
-                        .contextMenu {
-                            Button("Rename…") { promptRenameSpace(space) }
-                            Button("Set Icon…") { promptSpaceIcon(space) }
-                            Menu("Color") {
-                                ForEach(AppModel.accentPalette, id: \.hex) { c in
-                                    Button(c.name) { model.setSpaceAccent(space.id, c.hex) }
-                                }
-                            }
-                            Divider()
-                            Button("Delete Space", role: .destructive) { confirmDeleteSpace(space) }
-                                .disabled(model.spaces.count <= 1)
-                        }
+                        SpaceBarItem(model: model, space: space,
+                                     active: space.id == model.activeSpaceId,
+                                     status: model.spaceStatus[space.id] ?? .idle,
+                                     select: { model.activeSpaceId = space.id; browser.currentSpaceId = space.id },
+                                     rename: { promptRenameSpace(space) },
+                                     setIcon: { promptSpaceIcon(space) },
+                                     delete: { confirmDeleteSpace(space) })
                     }
                     Button(action: onNewSpace) {
                         Image(systemName: "plus")
@@ -690,6 +690,54 @@ private struct Favicon: View {
     private var placeholder: some View {
         Image(systemName: tab.kind == .web ? "globe" : (tab.kind == .file ? "doc.text" : "wrench.and.screwdriver"))
             .font(.system(size: size * 0.78)).foregroundStyle(Theme.textFaint)
+    }
+}
+
+/// A space chip in the bottom bar: the icon + its context menu, plus a color-SWATCH picker popover
+/// (picking a Space color shows colored swatches, not just names).
+private struct SpaceBarItem: View {
+    @ObservedObject var model: AppModel
+    let space: Space
+    let active: Bool
+    let status: AmbientStatus
+    var select: () -> Void
+    var rename: () -> Void
+    var setIcon: () -> Void
+    var delete: () -> Void
+    @State private var showColors = false
+
+    var body: some View {
+        SpaceIcon(space: space, active: active, status: status, accent: Theme.accent(space.accent), action: select)
+            .contextMenu {
+                Button("Rename…", action: rename)
+                Button("Set Icon…", action: setIcon)
+                Button("Color…") { showColors = true }
+                Divider()
+                Button("Delete Space", role: .destructive, action: delete).disabled(model.spaces.count <= 1)
+            }
+            .popover(isPresented: $showColors, arrowEdge: .top) {
+                SwatchGrid(selected: space.accent) { hex in model.setSpaceAccent(space.id, hex); showColors = false }
+            }
+    }
+}
+
+/// A grid of color swatches for picking a Space's accent.
+private struct SwatchGrid: View {
+    var selected: String?
+    var pick: (String) -> Void
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 10), count: 5), spacing: 10) {
+            ForEach(AppModel.accentPalette, id: \.hex) { c in
+                Button { pick(c.hex) } label: {
+                    Circle().fill(Theme.accent(c.hex)).frame(width: 28, height: 28)
+                        .overlay(Circle().strokeBorder(Color.white.opacity(selected == c.hex ? 0.95 : 0), lineWidth: 2))
+                        .overlay(Circle().strokeBorder(Color.black.opacity(0.15), lineWidth: 0.5))
+                        .contentShape(Circle())
+                }.buttonStyle(.plain).help(c.name)
+            }
+        }
+        .padding(14).frame(width: 220)
+        .background(Theme.sidebarTop)
     }
 }
 
