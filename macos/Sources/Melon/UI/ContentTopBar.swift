@@ -35,6 +35,7 @@ struct PaneHeader: View {
                 // ONE Arc-style controls button (sliders): extensions (incl. unpinned), screenshot,
                 // share, dev tools, page settings, secure indicator — replaces the old two puzzle icons.
                 if #available(macOS 15.4, *) {
+                    PinnedExtensionsStrip(browser: browser, tabId: tabId)
                     BrowserControlsButton(browser: browser, tabId: tabId, accentHex: accent, refreshKey: extKey)
                 }
             }

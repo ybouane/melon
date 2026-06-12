@@ -44,8 +44,8 @@ private struct BrowserControlsPopover: View {
             // Quick actions (Arc's top icon row).
             HStack(spacing: 8) {
                 action("square.and.arrow.up", "Share") { share() }
-                action("doc.on.doc", "Copy Link") { browser.copyLink(tabId) }
                 action("camera", "Screenshot") { screenshot() }
+                recordAction
                 action("chevron.left.forwardslash.chevron.right", "Developer Tools") {
                     browser.hostView?.toggleDevTools(for: tabId)
                 }
@@ -73,6 +73,10 @@ private struct BrowserControlsPopover: View {
                 }
             }
             tapRow("printer", "Print") { printPage() }
+            // Cast (media router) — opens Chrome's device picker for this tab; only when available.
+            if browser.canCast(tabId) {
+                tapRow("airplayvideo", "Cast…") { browser.castTab(tabId) }
+            }
 
             Divider().overlay(Theme.separator)
             HStack(spacing: 8) {
@@ -110,8 +114,10 @@ private struct BrowserControlsPopover: View {
 
     private var enabledExts: [ExtItem] { manager.items }   // engine already filters component built-ins
 
+    private var installingCount: Int { manager.installing.subtracting(Set(enabledExts.map { $0.id })).count }
+
     @ViewBuilder private var extensionsGrid: some View {
-        if enabledExts.isEmpty {
+        if enabledExts.isEmpty && installingCount == 0 {
             HStack(spacing: 8) {
                 Image(systemName: "puzzlepiece.extension").font(.system(size: 13)).foregroundStyle(Theme.textFaint)
                 Text("No extensions").font(.system(size: 12)).foregroundStyle(Theme.textMuted)
@@ -121,6 +127,10 @@ private struct BrowserControlsPopover: View {
         } else {
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(46), spacing: 8), count: 5), spacing: 8) {
                 ForEach(enabledExts) { ext in ExtensionTile(item: ext, browser: browser, tabId: tabId) }
+                ForEach(0..<installingCount, id: \.self) { _ in
+                    ProgressView().controlSize(.small).frame(width: 46, height: 46)
+                        .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 11)).help("Installing…")
+                }
                 addTile
             }
         }
@@ -153,6 +163,16 @@ private struct BrowserControlsPopover: View {
                 .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 9))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).help(help)
+    }
+
+    /// Screen-recording control: while idle it's a menu to pick the scope (this tab / window / full
+    /// screen); while recording it turns red and stops on click. Uses ScreenCaptureKit (macOS 13+).
+    @ViewBuilder private var recordAction: some View {
+        if #available(macOS 13.0, *) {
+            RecordMenu(browser: browser, tabId: tabId)
+        } else {
+            action("record.circle", "Record") {}.disabled(true)
+        }
     }
     private func settingRow<T: View>(_ icon: String, _ title: String, @ViewBuilder trailing: () -> T) -> some View {
         HStack(spacing: 10) {
@@ -255,71 +275,233 @@ private struct ExtensionTile: View {
         .buttonStyle(.plain)
         .help(item.name)
         .popover(isPresented: $showPopup, arrowEdge: .bottom) {
-            if let v = popupView { ControlsPopupHost(view: v) }
+            if let v = popupView { ExtensionPopupContainer(view: v) }
         }
         .onChange(of: showPopup) { _, shown in
             if !shown { EngineBridge.shared.engine?.dismissExtensionPopup?(); popupView = nil }
         }
         .contextMenu {
-            Toggle("Enabled", isOn: Binding(get: { item.enabled }, set: { WebExtensionsManager.shared.setEnabled(item, $0) }))
-            if item.hasOptions { Button("Options") { WebExtensionsManager.shared.openOptions(item) } }
-            Button("Remove", role: .destructive) { WebExtensionsManager.shared.remove(item) }
+            let m = WebExtensionsManager.shared
+            Button(m.isPinned(item.id) ? "Unpin from Toolbar" : "Pin to Toolbar") { m.togglePinned(item.id) }
+            Toggle("Enabled", isOn: Binding(get: { item.enabled }, set: { m.setEnabled(item, $0) }))
+            if item.hasOptions { Button("Options") { m.openOptions(item) } }
+            Button("Remove", role: .destructive) { m.remove(item) }
+        }
+        .overlay(alignment: .topTrailing) {
+            if WebExtensionsManager.shared.isPinned(item.id) {
+                Image(systemName: "pin.fill").font(.system(size: 7)).foregroundStyle(Theme.accent(nil))
+                    .padding(3)
+            }
         }
     }
 }
 
+/// A pinned extension icon shown directly in the address-bar header (Chrome's pinned-extension toolbar).
+/// Click opens its popup; right-click unpins / options / remove.
+@available(macOS 15.4, *)
+struct PinnedExtensionsStrip: View {
+    @ObservedObject var manager = WebExtensionsManager.shared
+    @ObservedObject var browser: BrowserModel
+    let tabId: UUID
+
+    var body: some View {
+        HStack(spacing: 1) {
+            ForEach(manager.pinnedItems.filter { $0.enabled }) { item in
+                ExtensionToolbarButton(item: item, browser: browser, tabId: tabId)
+            }
+            // A spinner while a freshly-requested extension is still installing.
+            if !manager.installing.isEmpty {
+                ProgressView().controlSize(.small).scaleEffect(0.6).frame(width: 26, height: 26)
+                    .help("Installing extension…")
+            }
+        }
+    }
+}
+
+/// A single extension icon button in the header toolbar (pinned). Opens the engine popup on click.
+@available(macOS 15.4, *)
+struct ExtensionToolbarButton: View {
+    let item: ExtItem
+    @ObservedObject var browser: BrowserModel
+    let tabId: UUID
+    @State private var popupView: NSView?
+    @State private var showPopup = false
+
+    var body: some View {
+        Button {
+            guard let activeView = browser.host(for: tabId)?.view else { return }
+            if let v = EngineBridge.shared.engine?.makeExtensionPopupView?(forId: item.id, inActiveView: activeView) ?? nil {
+                popupView = v; showPopup = true
+            }
+        } label: {
+            Group {
+                if let img = item.icon { Image(nsImage: img).resizable().scaledToFit().frame(width: 16, height: 16) }
+                else { Image(systemName: "puzzlepiece.extension").font(.system(size: 12)).foregroundStyle(Theme.frameTextMuted(browser.accentHex)) }
+            }
+            .frame(width: 26, height: 26).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(item.name)
+        .popover(isPresented: $showPopup, arrowEdge: .bottom) {
+            if let v = popupView { ExtensionPopupContainer(view: v) }
+        }
+        .onChange(of: showPopup) { _, shown in
+            if !shown { EngineBridge.shared.engine?.dismissExtensionPopup?(); popupView = nil }
+        }
+        .contextMenu {
+            let m = WebExtensionsManager.shared
+            Button("Unpin from Toolbar") { m.togglePinned(item.id) }
+            if item.hasOptions { Button("Options") { m.openOptions(item) } }
+            Button("Remove", role: .destructive) { m.remove(item) }
+        }
+    }
+}
+
+/// The screen-recording control inside the controls popover: a scope menu when idle, a red stop button
+/// while recording. Lives here so it can read the active tab/window for ScreenCaptureKit.
+@available(macOS 13.0, *)
+private struct RecordMenu: View {
+    @ObservedObject var browser: BrowserModel
+    let tabId: UUID
+    @ObservedObject var recorder = ScreenRecorder.shared
+
+    var body: some View {
+        Group {
+            if recorder.isRecording {
+                Button { Task { await RecordingController.shared.stopAndSave() } } label: {
+                    Image(systemName: "stop.fill").font(.system(size: 13)).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity).frame(height: 38)
+                        .background(Color.red, in: RoundedRectangle(cornerRadius: 9))
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).help("Stop Recording")
+            } else {
+                Menu {
+                    Button("Record This Tab") { start(.tab) }
+                    Button("Record Window") { start(.window) }
+                    Button("Record Full Screen") { start(.display) }
+                } label: {
+                    Image(systemName: "record.circle").font(.system(size: 14)).foregroundStyle(Theme.text)
+                        .frame(maxWidth: .infinity).frame(height: 38)
+                        .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 9))
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).help("Record")
+            }
+        }
+    }
+
+    private func start(_ scope: ScreenRecorder.Scope) {
+        RecordingController.shared.start(scope: scope, tabId: tabId, browser: browser)
+    }
+}
+
 /// SSL / connection-security details for the active page, shown when the Secure indicator is clicked
-/// (the engine's `securityInfoForView:`): connection state, who the cert was issued to / by, validity.
+/// (the engine's `securityInfoForView:`). Mirrors Chrome's Page-Info → Connection / Certificate detail
+/// and Arc's site-info panel: connection state + any cert-error reasons, the TLS handshake details
+/// (protocol version, cipher, key-exchange, MAC), and the full certificate (subject, issuer, validity,
+/// serial, SHA-256 fingerprint, Subject Alternative Names).
 struct CertificatePopover: View {
     let info: [String: Any]
 
     private var secure: Bool { (info["secure"] as? Bool) ?? false }
     private var host: String { (info["host"] as? String) ?? "" }
     private var hasCert: Bool { (info["hasCert"] as? Bool) ?? false }
+    private var scheme: String { (info["scheme"] as? String) ?? "" }
+    private var certErrors: [String] { (info["certErrors"] as? [String]) ?? [] }
+    private var sans: [String] { (info["san"] as? [String]) ?? [] }
+    private var hasConnectionDetails: Bool { !str("tlsVersion").isEmpty || !str("cipher").isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            // Header — overall verdict.
             HStack(spacing: 8) {
                 Image(systemName: secure ? "lock.fill" : "lock.open.fill")
                     .font(.system(size: 13)).foregroundStyle(secure ? Theme.doneUnseen : Theme.needsYou)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(secure ? "Connection is secure" : "Connection is not secure")
                         .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
-                    Text(host).font(.system(size: 11)).foregroundStyle(Theme.textMuted).lineLimit(1)
+                    Text(host.isEmpty ? scheme : host).font(.system(size: 11))
+                        .foregroundStyle(Theme.textMuted).lineLimit(1).textSelection(.enabled)
                 }
                 Spacer(minLength: 0)
             }.padding(12)
-            Divider().overlay(Theme.separator)
-            if hasCert {
-                VStack(alignment: .leading, spacing: 8) {
-                    row("Issued to", str("subject"))
-                    if !str("org").isEmpty { row("Organization", str("org")) }
-                    row("Issued by", str("issuer"))
-                    row("Valid from", date("validFrom"))
-                    row("Valid until", date("validTo"))
-                }.padding(12)
-            } else {
-                Text(secure ? "Certificate details unavailable." : "This site does not use a secure (HTTPS) connection. Information you send can be read by others.")
-                    .font(.system(size: 11)).foregroundStyle(Theme.textMuted)
-                    .fixedSize(horizontal: false, vertical: true).padding(12)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    // Certificate problems, when present — the WHY behind a "not secure" verdict.
+                    if !certErrors.isEmpty {
+                        section("Problems") {
+                            ForEach(certErrors, id: \.self) { e in
+                                HStack(alignment: .top, spacing: 6) {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .font(.system(size: 10)).foregroundStyle(Theme.needsYou)
+                                    Text(e).font(.system(size: 12)).foregroundStyle(Theme.text)
+                                }
+                            }
+                        }
+                    }
+
+                    if !hasCert && !secure {
+                        Text("This site does not use a secure (HTTPS) connection. Information you send can be read by others.")
+                            .font(.system(size: 11)).foregroundStyle(Theme.textMuted)
+                            .fixedSize(horizontal: false, vertical: true).padding(12)
+                    }
+
+                    // Connection (TLS handshake) — present for any HTTPS page even without a full cert.
+                    if hasConnectionDetails {
+                        section("Connection") {
+                            if !str("tlsVersion").isEmpty { row("Protocol", str("tlsVersion")) }
+                            if !str("cipher").isEmpty { row("Cipher", str("cipher")) }
+                            if !str("keyExchange").isEmpty { row("Key exchange", str("keyExchange")) }
+                            if !str("mac").isEmpty { row("MAC", str("mac")) }
+                        }
+                    }
+
+                    // Certificate identity + validity + fingerprints.
+                    if hasCert {
+                        section("Certificate") {
+                            row("Issued to", str("subject"))
+                            if !str("org").isEmpty { row("Organization", str("org")) }
+                            row("Issued by", str("issuer"))
+                            if !str("issuerOrg").isEmpty { row("Issuer org", str("issuerOrg")) }
+                            row("Valid from", date("validFrom"))
+                            row("Valid until", date("validTo"))
+                            if !str("serial").isEmpty { row("Serial number", str("serial"), mono: true, lines: 3) }
+                            if !str("sha256").isEmpty { row("SHA-256 fingerprint", str("sha256"), mono: true, lines: 6) }
+                            if !sans.isEmpty { row("Subject alt. names", sans.joined(separator: "\n"), lines: 6) }
+                        }
+                    } else if secure {
+                        Text("Certificate details unavailable.")
+                            .font(.system(size: 11)).foregroundStyle(Theme.textMuted).padding(12)
+                    }
+                }
             }
         }
-        .frame(width: 300)
+        .frame(width: 340)
         .background(Theme.sidebarTop)
     }
 
     private func str(_ k: String) -> String { (info[k] as? String) ?? "" }
     private func date(_ k: String) -> String {
         guard let s = info[k] as? Double, s > 0 else { return "—" }
-        let f = DateFormatter(); f.dateStyle = .medium; f.timeStyle = .none
+        let f = DateFormatter(); f.dateStyle = .medium; f.timeStyle = .short
         return f.string(from: Date(timeIntervalSince1970: s))
     }
-    private func row(_ label: String, _ value: String) -> some View {
+    @ViewBuilder private func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
+        Divider().overlay(Theme.separator)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title.uppercased()).font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textFaint)
+            content()
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
+    }
+    private func row(_ label: String, _ value: String, mono: Bool = false, lines: Int = 2) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(label.uppercased()).font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textFaint)
-            Text(value.isEmpty ? "—" : value).font(.system(size: 12)).foregroundStyle(Theme.text)
-                .textSelection(.enabled).lineLimit(2)
-        }
+            Text(value.isEmpty ? "—" : value)
+                .font(mono ? .system(size: 11, design: .monospaced) : .system(size: 12))
+                .foregroundStyle(Theme.text)
+                .textSelection(.enabled).lineLimit(lines)
+                .fixedSize(horizontal: false, vertical: true)
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -334,9 +516,10 @@ final class SecurityInfoWindow: NSObject, NSWindowDelegate {
 
     private func present(_ info: [String: Any]) {
         window?.close()
-        let host = NSHostingView(rootView: CertificatePopover(info: info).frame(width: 320))
-        let h = max(160, host.fittingSize.height)
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 320, height: h),
+        let host = NSHostingView(rootView: CertificatePopover(info: info).frame(width: 340))
+        // Cap the height so a cert with long SANs / fingerprints scrolls instead of growing off-screen.
+        let h = min(620, max(180, host.fittingSize.height))
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: h),
                             styleMask: [.titled, .closable, .utilityWindow], backing: .buffered, defer: false)
         panel.title = "Site Information"
         panel.isReleasedWhenClosed = false
@@ -350,15 +533,49 @@ final class SecurityInfoWindow: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) { window = nil }
 }
 
-/// Hosts an engine extension popup's WebContents NSView in a popover (controls-grid variant).
+/// Hosts an engine extension popup in a popover that AUTO-SIZES to the popup's real content. The engine
+/// turns on preferred-size mode on the popup WebContents and reports its natural size via the
+/// "MelonExtensionPopupResized" notification (and `extensionPopupPreferredSize` on first appear); this
+/// container tracks that size and drives the SwiftUI frame, so the NSPopover grows/shrinks to fit
+/// instead of being stuck at a fixed guess. Starts compact and expands once the first size arrives.
+@available(macOS 15.4, *)
+struct ExtensionPopupContainer: View {
+    let view: NSView
+    /// A sensible compact starting size used only until the renderer reports its real one.
+    @State private var size = CGSize(width: 320, height: 360)
+
+    var body: some View {
+        ControlsPopupHost(view: view, size: size)
+            .frame(width: size.width, height: size.height)
+            .onAppear {
+                if let s = EngineBridge.shared.engine?.extensionPopupPreferredSize?(),
+                   s.width > 1, s.height > 1 { size = CGSize(width: s.width, height: s.height) }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .melonExtensionPopupResized)) { note in
+                if let w = note.userInfo?["width"] as? CGFloat, let h = note.userInfo?["height"] as? CGFloat,
+                   w > 1, h > 1 { size = CGSize(width: w, height: h) }
+            }
+    }
+}
+
+extension Notification.Name {
+    /// Posted by the engine when the live extension popup's preferred content size changes.
+    static let melonExtensionPopupResized = Notification.Name("MelonExtensionPopupResized")
+}
+
+/// Hosts an engine extension popup's WebContents NSView, sized to `size` (the popup's reported content
+/// size). The web view fills the container and follows it via autoresizing.
 @available(macOS 15.4, *)
 private struct ControlsPopupHost: NSViewRepresentable {
     let view: NSView
+    var size: CGSize = CGSize(width: 320, height: 360)
     func makeNSView(context: Context) -> NSView {
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 380, height: 480))
+        let container = NSView(frame: NSRect(origin: .zero, size: size))
         view.frame = container.bounds; view.autoresizingMask = [.width, .height]
         container.addSubview(view)
         return container
     }
-    func updateNSView(_ nsView: NSView, context: Context) {}
+    func updateNSView(_ nsView: NSView, context: Context) {
+        nsView.frame = NSRect(origin: .zero, size: size)
+    }
 }
