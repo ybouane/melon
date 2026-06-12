@@ -38,10 +38,31 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
             // The engine owns extension persistence (reloaded on bring-up); just mirror its list.
             EngineBridge.shared.engine?.observeExtensions { [weak self] in Task { @MainActor in self?.refresh() } }
             refresh()
+            // When an engine-side install fails, clear that id's spinner and tell the user the reason
+            // (otherwise a failed "Add to Melon" silently spins until a timeout — the Adobe-extension case).
+            NotificationCenter.default.addObserver(forName: Notification.Name("MelonExtensionInstallFailed"),
+                                                   object: nil, queue: .main) { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let id = note.userInfo?["id"] as? String
+                    if let id { self.installing.remove(id) }
+                    let msg = (note.userInfo?["message"] as? String) ?? "The extension couldn't be installed."
+                    self.lastInstallError = msg
+                    let a = NSAlert()
+                    a.messageText = "Couldn't install extension"
+                    a.informativeText = msg
+                    a.alertStyle = .warning
+                    a.addButton(withTitle: "OK")
+                    a.runModal()
+                }
+            }
         } else {
             loadPersisted()
         }
     }
+
+    /// The most recent install failure message (for surfacing in the UI), if any.
+    @Published private(set) var lastInstallError: String?
 
     /// Extensions pinned to the toolbar (in `items`, in the pinned set).
     var pinnedItems: [ExtItem] { items.filter { pinnedIds.contains($0.id) } }

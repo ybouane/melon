@@ -4407,8 +4407,15 @@ struct MelonDevToolsHost {
              Profile* install_profile, NSString* installExtId, MelonEngine* __weak engineWeak,
              base::FilePath crx_path) {
             if (crx_path.empty()) {
+              int netErr = owned_loader->NetError();
               NSLog(@"[MelonEngine] installExtensionFromWebStoreId %@: CRX download FAILED "
-                    @"(net error %d)", installExtId, owned_loader->NetError());
+                    @"(net error %d)", installExtId, netErr);
+              [[NSNotificationCenter defaultCenter]
+                  postNotificationName:@"MelonExtensionInstallFailed"
+                                object:nil
+                              userInfo:@{@"id" : installExtId,
+                                         @"message" : [NSString stringWithFormat:
+                                             @"Couldn't download the extension (network error %d).", netErr]}];
               return;
             }
             NSLog(@"[MelonEngine] installExtensionFromWebStoreId %@: CRX downloaded -> %s; installing",
@@ -4429,8 +4436,18 @@ struct MelonDevToolsHost {
                 [](NSString* cbExtId, MelonEngine* __weak engineInner,
                    const std::optional<extensions::CrxInstallError>& error) {
                   if (error.has_value()) {
-                    NSLog(@"[MelonEngine] installExtensionFromWebStoreId %@: CRX install FAILED",
-                          cbExtId);
+                    NSString* msg = base::SysUTF16ToNSString(error->message());
+                    // Surface the REAL reason (type + message) instead of a silent fail — this is how
+                    // we diagnose extension-specific failures (e.g. an MV2 extension rejected, an
+                    // unpack/verify failure, or a version-incompatible manifest).
+                    NSLog(@"[MelonEngine] installExtensionFromWebStoreId %@: CRX install FAILED "
+                          @"(type=%d) %@", cbExtId, static_cast<int>(error->type()), msg);
+                    // Tell the shell so it can clear the install spinner and tell the user why.
+                    [[NSNotificationCenter defaultCenter]
+                        postNotificationName:@"MelonExtensionInstallFailed"
+                                      object:nil
+                                    userInfo:@{@"id" : cbExtId,
+                                               @"message" : (msg ?: @"Install failed.")}];
                     return;
                   }
                   NSLog(@"[MelonEngine] installExtensionFromWebStoreId %@: CRX install OK",
