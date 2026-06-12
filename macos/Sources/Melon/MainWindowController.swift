@@ -568,6 +568,12 @@ final class MainWindowController: NSWindowController {
             func action(_ icon: String, _ title: String, _ run: @escaping () -> Void) {
                 cands.append(CommandCandidate(icon: icon, title: title, subtitle: "Command", run: run))
             }
+            // Quick-launch the workspace tools as native tabs (PLAN.md §1.3) — these are the omnibar's
+            // "open a new terminal / agent / files" launchers.
+            action("terminal", "New Terminal") { [weak self] in self?.browser.newToolTab("terminal") }
+            action("sparkles", "New Agent") { [weak self] in self?.browser.newToolTab("agents") }
+            action("folder", "Browse Project Files") { [weak self] in self?.browser.newToolTab("files") }
+            action("camera.viewfinder", "Capture Screenshot") { [weak self] in self?.captureScreenshotToEditor() }
             action("rectangle.split.2x1", "New Split View") { [weak self] in self?.browser.toggleSplit() }
             action("square.grid.2x2", "New Space") { [weak self] in self?.promptNewSpace() }
             action("folder.badge.plus", "New Folder") { [weak self] in self?.browser.newFolder() }
@@ -582,6 +588,22 @@ final class MainWindowController: NSWindowController {
             action("arrow.clockwise", "Reload Page") { [weak self] in self?.browser.reload() }
         }
 
+        // Live project-file search (multi-modal omnibar): type ≥2 chars → the Core's `search.files`
+        // returns matching paths, each opening in an editor tool tab.
+        let omni = OmniSearch()
+        if mode == .newTab, let sid = browser.currentSpaceId ?? model.activeSpaceId {
+            omni.provider = { [weak self] query in
+                guard let self else { return [] }
+                let data = try? await self.model.client.callRaw("search.files",
+                                                                params: ["spaceId": sid, "query": query, "limit": 8])
+                guard let data, let paths = try? JSONSerialization.jsonObject(with: data) as? [String] else { return [] }
+                return paths.map { path in
+                    CommandCandidate(icon: "doc.text", title: (path as NSString).lastPathComponent, subtitle: path,
+                                     run: { [weak self] in self?.browser.newToolTab("editor", params: ["path": path]) })
+                }
+            }
+        }
+
         commandBar.present(mode: mode, initialText: initial, candidates: cands, over: window, onRun: { [weak self] url in
             guard let self else { return }
             switch mode {
@@ -590,7 +612,14 @@ final class MainWindowController: NSWindowController {
                 if let id = targetId { self.browser.load(id, url) }
                 else { self.browser.newTab(url: url) }
             }
-        }, onPeek: { [weak self] url in self?.openLittleArc(url) })
+        }, onPeek: { [weak self] url in self?.openLittleArc(url) }, search: omni)
+    }
+
+    /// Capture the active tab and open the (web) screenshot editor — used by the omnibar action.
+    private func captureScreenshotToEditor() {
+        guard let id = browser.activeTabId, let view = browser.host(for: id)?.view,
+              let data = EngineBridge.shared.engine?.snapshotPNG?(for: view) ?? nil else { return }
+        ScreenshotRelay.shared.open(pngData: data, browser: browser)
     }
 
     /// Open a URL in a Little Arc peek window (promote → a real tab).

@@ -1,7 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// A pickable candidate in the command bar (an open tab, a history entry, or a URL/search action).
+/// A pickable candidate in the command bar (an open tab, a history entry, a project file, or a
+/// URL/search/action).
 struct CommandCandidate: Identifiable {
     let id = UUID()
     var icon: String
@@ -9,6 +10,30 @@ struct CommandCandidate: Identifiable {
     var title: String
     var subtitle: String
     var run: () -> Void
+}
+
+/// Live, debounced project-file search for the omnibar (PLAN.md §5 multi-modal search). The host wires
+/// `provider` to the Core's `search.files`; as the user types, matching files become candidates that
+/// open in an editor tool tab.
+@MainActor
+final class OmniSearch: ObservableObject {
+    @Published var fileResults: [CommandCandidate] = []
+    /// Host-supplied file-name search (returns candidates whose `run` opens the file).
+    var provider: ((String) async -> [CommandCandidate])?
+    private var task: Task<Void, Never>?
+
+    func query(_ q: String) {
+        task?.cancel()
+        let trimmed = q.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2, let provider else { fileResults = []; return }
+        task = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 150_000_000)   // debounce keystrokes
+            guard !Task.isCancelled else { return }
+            let r = await provider(trimmed)
+            guard !Task.isCancelled else { return }
+            self?.fileResults = r
+        }
+    }
 }
 
 /// The command bar (PLAN.md §6B): ⌘T to go somewhere, ⌘L to edit the current URL. A floating panel
@@ -20,10 +45,10 @@ final class CommandBarController: NSObject, NSWindowDelegate {
 
     func present(mode: CommandBarMode, initialText: String, candidates: [CommandCandidate],
                  over parent: NSWindow, onRun: @escaping (URL) -> Void,
-                 onPeek: ((URL) -> Void)? = nil) {
+                 onPeek: ((URL) -> Void)? = nil, search: OmniSearch? = nil) {
         dismiss()
         let root = CommandBarView(
-            mode: mode, initialText: initialText, candidates: candidates,
+            mode: mode, initialText: initialText, candidates: candidates, search: search,
             onRun: { [weak self] url in self?.dismiss(); onRun(url) },
             onPeek: { [weak self] url in self?.dismiss(); onPeek?(url) },
             onPick: { [weak self] run in self?.dismiss(); run() },
@@ -63,6 +88,7 @@ private struct CommandBarView: View {
     let mode: CommandBarMode
     let initialText: String
     let candidates: [CommandCandidate]
+    var search: OmniSearch?
     var onRun: (URL) -> Void
     var onPeek: (URL) -> Void
     var onPick: (@escaping () -> Void) -> Void
@@ -71,6 +97,15 @@ private struct CommandBarView: View {
     @State private var text = ""
     @State private var sel = 0
     @FocusState private var focused: Bool
+    @ObservedObject private var searchObserver: OmniSearch
+
+    init(mode: CommandBarMode, initialText: String, candidates: [CommandCandidate], search: OmniSearch?,
+         onRun: @escaping (URL) -> Void, onPeek: @escaping (URL) -> Void,
+         onPick: @escaping (@escaping () -> Void) -> Void, onCancel: @escaping () -> Void) {
+        self.mode = mode; self.initialText = initialText; self.candidates = candidates; self.search = search
+        self.onRun = onRun; self.onPeek = onPeek; self.onPick = onPick; self.onCancel = onCancel
+        self.searchObserver = search ?? OmniSearch()
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -85,7 +120,7 @@ private struct CommandBarView: View {
             }
         }
         .onAppear { text = initialText; DispatchQueue.main.async { focused = true } }
-        .onChange(of: text) { _ in sel = 0 }
+        .onChange(of: text) { _ in sel = 0; search?.query(text) }
         .onExitCommand(perform: onCancel)
     }
 
@@ -126,10 +161,13 @@ private struct CommandBarView: View {
         .shadow(color: .black.opacity(0.35), radius: 24, y: 8)
     }
 
-    /// Order: a literal URL first; then matching open-tabs/history; then a web-search action.
+    /// Multi-modal results (PLAN.md §5): a literal URL first; then matching open-tabs · history · the
+    /// quick ACTIONS (new terminal / agent / open files …); then live PROJECT FILES (from the Core);
+    /// then a web-search fallback. Empty query surfaces just the quick actions so ⌘T is a launcher.
     private var allRows: [CommandCandidate] {
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return [] }
+        let actions = candidates.filter { $0.subtitle == "Command" }
+        guard !q.isEmpty else { return Array(actions.prefix(8)) }   // launcher view
         var rows: [CommandCandidate] = []
         if looksLikeURL(q) {
             let url = BrowserModel.resolve(q)
@@ -141,6 +179,7 @@ private struct CommandBarView: View {
         let lc = q.lowercased()
         let matches = candidates.filter { $0.title.lowercased().contains(lc) || $0.subtitle.lowercased().contains(lc) }
         rows.append(contentsOf: matches.prefix(6))
+        rows.append(contentsOf: searchObserver.fileResults.prefix(6))   // live project files
         rows.append(CommandCandidate(icon: "magnifyingglass", title: "Search the web for “\(q)”", subtitle: "",
                                      run: { onRun(Prefs.shared.searchURL(q)) }))
         return rows
