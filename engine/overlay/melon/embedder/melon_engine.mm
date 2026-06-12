@@ -158,6 +158,7 @@
 // up with the Profile's FaviconService (favicon_utils, part of //chrome/browser). We observe the
 // driver (FaviconDriverObserver) to push the decoded favicon up to the Swift shell.
 #include "chrome/browser/favicon/favicon_utils.h"
+#include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"  // video PiP
 #include "components/favicon/content/content_favicon_driver.h"
 #include "components/favicon/core/favicon_driver.h"
 #include "components/favicon/core/favicon_driver_observer.h"
@@ -2097,6 +2098,17 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
       std::move(navigation_handle_callback).Run(*handle);
     }
     return source;
+  }
+
+  // Video Picture-in-Picture (video.requestPictureInPicture()). The default WebContentsDelegate
+  // returns kNotSupported, so a bare embedded WebContents could never PiP. Route to chrome's
+  // PictureInPictureWindowManager (same as Browser::EnterPictureInPicture) — it owns the PiP window.
+  content::PictureInPictureResult EnterPictureInPicture(
+      content::WebContents* web_contents) override {
+    return PictureInPictureWindowManager::GetInstance()->EnterVideoPictureInPicture(web_contents);
+  }
+  void ExitPictureInPicture() override {
+    PictureInPictureWindowManager::GetInstance()->ExitPictureInPicture();
   }
 
   // target=_blank links and window.open create a NEW browsing context — they arrive here, NOT via
