@@ -142,7 +142,23 @@ struct PaneHeader: View {
     private var addressText: String {
         guard let raw = info?.url, !raw.isEmpty else { return "Search or enter address" }
         if raw.hasPrefix("melon://") { return raw }
+        // A workspace tool tab (terminal/agent/editor/… served by the Core) reads as its tool name, not
+        // the loopback host. Prefer the page title (e.g. an editor's file name) when one is set.
+        if let name = Self.toolName(for: raw) {
+            if let t = info?.title, !t.isEmpty, t != "Melon" { return t }
+            return name
+        }
         return URL(string: raw)?.host ?? raw
+    }
+
+    /// The display name for a Core-served tool URL (`http://127.0.0.1:<port>/?tool=terminal&…`), or nil.
+    static func toolName(for raw: String) -> String? {
+        guard let comps = URLComponents(string: raw), comps.host == "127.0.0.1",
+              let tool = comps.queryItems?.first(where: { $0.name == "tool" })?.value else { return nil }
+        let names = ["terminal": "Terminal", "agents": "Agent", "editor": "Editor", "files": "Files",
+                     "git": "Git", "notes": "Notes", "tasks": "Tasks", "search": "Search",
+                     "activity": "Activity", "screenshot": "Screenshot"]
+        return names[tool] ?? tool.capitalized
     }
 
     // MARK: - Action cluster (focused pane)

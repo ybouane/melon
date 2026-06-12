@@ -5,7 +5,7 @@
  * (the native shell passes spaceId + path/command/etc.); openTab actions from within route to new
  * native tabs (see store.openTab + toolURL).
  */
-import { type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import type { PaneKind } from "@melon/layout";
 import { PANE_COMPONENTS } from "./panes/index.js";
@@ -13,11 +13,32 @@ import { useApp } from "./store.js";
 
 const PARAM_KEYS = ["path", "url", "command", "resourceId", "image", "line"] as const;
 
+/** Friendly tab titles per tool (the native tab reads document.title). */
+const TOOL_TITLE: Record<string, string> = {
+  terminal: "Terminal",
+  agents: "Agent",
+  editor: "Editor",
+  files: "Files",
+  git: "Git",
+  notes: "Notes",
+  tasks: "Tasks",
+  search: "Search",
+  activity: "Activity",
+  screenshot: "Screenshot",
+};
+
 export function SinglePane(): ReactNode {
   const { activeSpaceId } = useApp();
   const q = new URLSearchParams(window.location.search);
   const tool = (q.get("tool") ?? "") as PaneKind;
   const Comp = PANE_COMPONENTS[tool];
+
+  // Name the tab after the tool (e.g. a file path for the editor) so it doesn't read "127.0.0.1".
+  useEffect(() => {
+    const path = q.get("path");
+    const base = TOOL_TITLE[tool] ?? "Melon";
+    document.title = tool === "editor" && path ? path.split("/").pop() || base : base;
+  }, [tool, q]);
 
   if (!Comp) {
     return <div style={fill}>Unknown tool: {String(tool)}</div>;
