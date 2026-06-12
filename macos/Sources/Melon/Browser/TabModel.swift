@@ -86,6 +86,9 @@ protocol WebTabHosting: AnyObject {
     func setMuted(_ muted: Bool)
     var isMuted: Bool { get }
     func securityInfo() -> [String: Any]
+    /// Whether casting (media router) is available for this tab, and a request to open the Cast picker.
+    func canCast() -> Bool
+    func castTab()
 
     var zoom: Double { get }
     func setZoom(_ z: Double)
@@ -303,6 +306,8 @@ final class BrowserModel: ObservableObject {
     }
     func isMuted(_ id: UUID) -> Bool { hosts[id]?.isMuted ?? (info(id)?.muted ?? false) }
     func securityInfo(_ id: UUID) -> [String: Any] { hosts[id]?.securityInfo() ?? [:] }
+    func canCast(_ id: UUID) -> Bool { hosts[id]?.canCast() ?? false }
+    func castTab(_ id: UUID) { hosts[id]?.castTab() }
 
     /// Close a tab. PINNED tabs are "unclosable" the normal way: ⌘W / the regular close path HIBERNATES
     /// them (tears down the live view, KEEPS the favorite — clicking the tile wakes it) rather than

@@ -126,6 +126,9 @@ final class WKWebTab: NSObject, WebTabHosting, WKNavigationDelegate, WKUIDelegat
         return ["scheme": u.scheme ?? "", "host": u.host ?? "",
                 "secure": (u.scheme == "https"), "hasCert": false]
     }
+    // Casting is an engine (media-router) capability — unavailable on the WebKit fallback backend.
+    func canCast() -> Bool { false }
+    func castTab() {}
 
     var zoom: Double { Double(webView.pageZoom) }
     func setZoom(_ z: Double) { webView.pageZoom = CGFloat(z) }

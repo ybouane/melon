@@ -53,6 +53,8 @@ final class EngineWebTab: NSObject, WebTabHosting {
     func setMuted(_ muted: Bool) { engine.setAudioMuted?(muted, forView: contentsView); info.muted = muted; onChange?(info) }
     var isMuted: Bool { engine.isAudioMuted?(forView: contentsView) ?? info.muted }
     func securityInfo() -> [String: Any] { engine.securityInfo?(forView: contentsView) ?? [:] }
+    func canCast() -> Bool { engine.canCast?(view: contentsView) ?? false }
+    func castTab() { engine.castTab?(forView: contentsView) }
 
     private(set) var zoom: Double = 1.0
     func setZoom(_ z: Double) { zoom = z; engine.setZoom(z, in: contentsView) }

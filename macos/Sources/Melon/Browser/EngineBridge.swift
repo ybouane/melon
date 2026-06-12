@@ -150,4 +150,13 @@ final class EngineBridge {
     @objc optional func makeExtensionPopupView(forId id: String, inActiveView activeView: NSView) -> NSView?
     /// Release the popup WebContents created by makeExtensionPopupView (call on popover close).
     @objc optional func dismissExtensionPopup()
+    /// The live extension popup's latest renderer-reported preferred size (NSZeroSize before the first
+    /// report). The host reads this on appear; later changes arrive via "MelonExtensionPopupResized".
+    @objc optional func extensionPopupPreferredSize() -> NSSize
+
+    // MARK: - Cast (media router)
+    /// Whether casting is available for `view`'s tab. Selector pinned to match the engine exactly.
+    @objc(canCastView:) optional func canCast(view: NSView) -> Bool
+    /// Open Chrome's Cast / device-picker dialog for `view`'s tab. Selector pinned to match the engine.
+    @objc(castTabForView:) optional func castTab(forView view: NSView)
 }
