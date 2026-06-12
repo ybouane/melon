@@ -87,11 +87,14 @@ struct ScreenshotEditorView: View {
                 let imgSize = image.size
                 let pad = hasBG ? padding : 0
                 let outer = CGSize(width: imgSize.width + pad * 2, height: imgSize.height + pad * 2)
-                let scale = min(1, min((geo.size.width - 40) / outer.width, (geo.size.height - 40) / outer.height))
+                let scale = min(1, min((geo.size.width - 48) / outer.width, (geo.size.height - 48) / outer.height))
                 ZStack {
                     canvas(imgSize: imgSize, pad: pad)
                         .frame(width: outer.width, height: outer.height)
                         .scaleEffect(scale)
+                        // Reserve the SCALED size in layout (scaleEffect alone doesn't), so the canvas
+                        // centers in the available area instead of overflowing/anchoring to a corner.
+                        .frame(width: outer.width * scale, height: outer.height * scale)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(white: 0.12))
