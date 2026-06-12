@@ -8,6 +8,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { extname, join, normalize, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
+import { randomUUID } from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { ClientFrame, ServerFrame } from "@melon/rpc-protocol";
 import type { CoreContext } from "../ctx.js";
@@ -54,10 +55,20 @@ function resolveWebappDir(): string | null {
 export function startSyncServer(ctx: CoreContext, router: Router, port: number): Promise<SyncServer> {
   const webappDir = resolveWebappDir();
 
+  // Transient screenshot stash: the native shell POSTs a captured PNG to /shot (→ id) then opens the
+  // screenshot editor tool tab (?tool=screenshot&shot=<id>), which GETs /shot/<id>. In-memory, capped.
+  const shots = new Map<string, Buffer>();
+  const SHOT_CAP = 24;
+
   // The Core hosts the web workspace (terminal/agent/editor/screenshot panes) over HTTP so the engine
   // can open them as normal tabs (http://127.0.0.1:<port>/?tool=…), and the SAME port upgrades to the
   // WebSocket RPC/event bridge — so a tool tab connects straight back to its Core with no port guessing.
-  const httpServer = createServer((req, res) => serveStatic(req, res, webappDir));
+  const httpServer = createServer((req, res) => {
+    const url = req.url ?? "/";
+    if (url === "/shot" && req.method === "POST") return stashShot(req, res, shots, SHOT_CAP);
+    if (url.startsWith("/shot/") && req.method === "GET") return sendShot(req, res, shots);
+    serveStatic(req, res, webappDir);
+  });
   const wss = new WebSocketServer({ server: httpServer });
   const clients = new Set<WebSocket>();
 
@@ -127,6 +138,45 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
       });
     });
   });
+}
+
+/// Accept a POSTed screenshot PNG, stash it under a fresh id, and return { id }. Capped FIFO.
+function stashShot(req: IncomingMessage, res: ServerResponse, shots: Map<string, Buffer>, cap: number): void {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  req.on("data", (c: Buffer) => {
+    size += c.length;
+    if (size > 64 * 1024 * 1024) req.destroy();   // 64MB guard
+    else chunks.push(c);
+  });
+  req.on("end", () => {
+    const id = randomUUID();
+    shots.set(id, Buffer.concat(chunks));
+    while (shots.size > cap) {
+      const oldest = shots.keys().next().value;
+      if (oldest === undefined) break;
+      shots.delete(oldest);
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ id }));
+  });
+  req.on("error", () => {
+    res.writeHead(400);
+    res.end();
+  });
+}
+
+/// Serve a stashed screenshot PNG by id.
+function sendShot(req: IncomingMessage, res: ServerResponse, shots: Map<string, Buffer>): void {
+  const id = (req.url ?? "").slice("/shot/".length).split("?")[0] ?? "";
+  const buf = shots.get(id);
+  if (!buf) {
+    res.writeHead(404);
+    res.end();
+    return;
+  }
+  res.writeHead(200, { "content-type": "image/png", "cache-control": "no-cache" });
+  res.end(buf);
 }
 
 /// Minimal, traversal-safe static file server for the built web workspace, with SPA fallback to

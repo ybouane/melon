@@ -20,6 +20,7 @@ export const PANE = {
   docs: "docs",
   search: "search",
   activity: "activity",
+  screenshot: "screenshot",
 } as const;
 
 export type PaneKind = (typeof PANE)[keyof typeof PANE];
