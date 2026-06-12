@@ -1,56 +1,49 @@
 /**
- * Screenshot editor (PLAN.md "easy screenshotting" → state-of-the-art, shareable). A web pane opened
- * as a native tool tab after a capture: the native shell stashes the PNG on the Core and opens
- * ?tool=screenshot&shot=<id>; we fetch /shot/<id> and edit it on a canvas.
+ * Screenshot Studio (PLAN.md "easy screenshotting" → premium, shareable). Opened in a Little-Melon
+ * modal after a capture (the native shell stashes the PNG on the Core; we fetch /shot/<id>).
  *
- * Features: size PRESETS (default = raw screenshot, or 1:1 / 16:9 / 9:16 / 4:3 / 3:4 + social sizes —
- * which reveal a gradient BACKGROUND + adjustable PADDING and a rounded, shadowed device-style frame);
- * CROP; freehand PEN with automatic SMOOTHING; ARROW whose head scales naturally with length+thickness;
- * RECTANGLE/HIGHLIGHT; TEXT with a choice of Google fonts; adjustable THICKNESS and COLOR. Export by
- * Copy (clipboard) or Download (PNG). Every control is a full-size clickable button.
+ * Composition: the screenshot keeps its OWN aspect ratio; an optional PADDING + GRADIENT background
+ * frame surrounds it, with an optional TITLE above and CAPTION below (each with its own font + size).
+ * The background is only dropped when padding is 0 AND there is no title AND no caption (then export is
+ * the raw screenshot). Annotations (pen · arrow · rectangle · highlight) are stored in SCREENSHOT
+ * coordinates, so they stay pinned to the shot when padding / title / caption change. Undo/redo via
+ * ⌘Z / ⇧⌘Z (and toolbar). Export by Copy or Save (PNG). All controls come from the shared @melon/ui kit.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
+import { Icon, IconButton, Slider, Swatch, TextButton, TextInput, PanelSection } from "@melon/ui";
 import { paneParams } from "./util.js";
 
 // ── Fonts (loaded from Google Fonts; the engine has network) ────────────────────────────────────────
 const FONTS = ["Inter", "Poppins", "Playfair Display", "Caveat", "Bebas Neue", "Roboto Mono"];
-function useGoogleFonts(): void {
+function useGoogleFonts(onReady: () => void): void {
   useEffect(() => {
     const id = "melon-gfonts";
-    if (document.getElementById(id)) return;
-    const link = document.createElement("link");
-    link.id = id;
-    link.rel = "stylesheet";
-    link.href =
-      "https://fonts.googleapis.com/css2?" +
-      FONTS.map((f) => `family=${f.replace(/ /g, "+")}:wght@400;600;700`).join("&") +
-      "&display=swap";
-    document.head.appendChild(link);
-  }, []);
+    if (!document.getElementById(id)) {
+      const link = document.createElement("link");
+      link.id = id;
+      link.rel = "stylesheet";
+      link.href =
+        "https://fonts.googleapis.com/css2?" +
+        FONTS.map((f) => `family=${f.replace(/ /g, "+")}:wght@400;600;700`).join("&") +
+        "&display=swap";
+      document.head.appendChild(link);
+    }
+    document.fonts?.ready.then(onReady);
+  }, [onReady]);
 }
 
 // ── Model ───────────────────────────────────────────────────────────────────────────────────────────
-type Tool = "select" | "crop" | "pen" | "arrow" | "rect" | "text";
+type Tool = "select" | "crop" | "pen" | "highlight" | "arrow" | "rect";
 interface Pt { x: number; y: number }
 type Annotation =
   | { kind: "pen"; color: string; width: number; points: Pt[] }
+  | { kind: "highlight"; color: string; width: number; points: Pt[] }
   | { kind: "arrow"; color: string; width: number; a: Pt; b: Pt }
-  | { kind: "rect"; color: string; width: number; a: Pt; b: Pt }
-  | { kind: "text"; color: string; size: number; font: string; pos: Pt; text: string };
+  | { kind: "rect"; color: string; width: number; a: Pt; b: Pt };
+type Crop = { x: number; y: number; w: number; h: number };
+interface EditorState { annotations: Annotation[]; crop: Crop | null }
 
-interface Preset { name: string; ratio: number | null } // ratio = w/h; null = default (raw)
-const PRESETS: Preset[] = [
-  { name: "Default", ratio: null },
-  { name: "1:1", ratio: 1 },
-  { name: "16:9", ratio: 16 / 9 },
-  { name: "9:16", ratio: 9 / 16 },
-  { name: "4:3", ratio: 4 / 3 },
-  { name: "3:4", ratio: 3 / 4 },
-  { name: "X Post", ratio: 16 / 9 },
-  { name: "IG Square", ratio: 1 },
-  { name: "IG Story", ratio: 9 / 16 },
-];
 const GRADIENTS: [string, string][] = [
   ["#667eea", "#764ba2"],
   ["#f093fb", "#f5576c"],
@@ -58,36 +51,74 @@ const GRADIENTS: [string, string][] = [
   ["#43e97b", "#38f9d7"],
   ["#fa709a", "#fee140"],
   ["#30cfd0", "#330867"],
-  ["#1a1a1a", "#434343"],
-  ["#e0e0e0", "#ffffff"],
+  ["#0b0b0d", "#3a3a40"],
+  ["#e2e2e7", "#ffffff"],
 ];
-const COLORS = ["#ff3b30", "#ff9500", "#ffcc00", "#34c759", "#007aff", "#5856d6", "#ffffff", "#1a1a1a"];
+const COLORS = ["#ff3b30", "#ff9500", "#ffd60a", "#34c759", "#0a84ff", "#5e5ce6", "#ffffff", "#1c1c1e"];
+const TOOLS: { id: Tool; icon: string; label: string }[] = [
+  { id: "select", icon: "cursor", label: "Select" },
+  { id: "crop", icon: "crop", label: "Crop" },
+  { id: "pen", icon: "pen", label: "Pen" },
+  { id: "highlight", icon: "highlight", label: "Highlighter" },
+  { id: "arrow", icon: "arrow", label: "Arrow" },
+  { id: "rect", icon: "rect", label: "Rectangle" },
+];
 
 export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
-  useGoogleFonts();
   const { resourceId } = paneParams(props);
   const shotId = new URLSearchParams(window.location.search).get("shot") ?? resourceId;
 
   const [img, setImg] = useState<HTMLImageElement | null>(null);
+  const [fontTick, setFontTick] = useState(0);
+  useGoogleFonts(useCallback(() => setFontTick((t) => t + 1), []));
+
+  // Tools / style
   const [tool, setTool] = useState<Tool>("arrow");
   const [color, setColor] = useState(COLORS[0]!);
   const [width, setWidth] = useState(6);
-  const [font, setFont] = useState(FONTS[0]!);
-  const [preset, setPreset] = useState<Preset>(PRESETS[0]!);
-  const [padding, setPadding] = useState(64);
-  const [gradient, setGradient] = useState<[string, string]>(GRADIENTS[0]!);
-  const [annotations, setAnnotations] = useState<Annotation[]>([]);
-  const [crop, setCrop] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+
+  // Frame — background defaults to NONE (transparent): padding gives a floating screenshot + shadow on
+  // a transparent PNG. A gradient is opt-in.
+  const [padding, setPadding] = useState(0);
+  const [gradient, setGradient] = useState<[string, string] | null>(null);
+  const [title, setTitle] = useState("");
+  const [caption, setCaption] = useState("");
+  const [titleFont, setTitleFont] = useState(FONTS[1]!);
+  const [titleSize, setTitleSize] = useState(40);
+  const [captionFont, setCaptionFont] = useState(FONTS[0]!);
+  const [captionSize, setCaptionSize] = useState(22);
+
+  // Editor state + history
+  const [state, setState] = useState<EditorState>({ annotations: [], crop: null });
+  const undoStack = useRef<EditorState[]>([]);
+  const redoStack = useRef<EditorState[]>([]);
+  const commit = useCallback((next: EditorState) => {
+    undoStack.current.push(state);
+    redoStack.current = [];
+    setState(next);
+  }, [state]);
+  const undo = useCallback(() => {
+    const prev = undoStack.current.pop();
+    if (!prev) return;
+    redoStack.current.push(state);
+    setState(prev);
+  }, [state]);
+  const redo = useCallback(() => {
+    const next = redoStack.current.pop();
+    if (!next) return;
+    undoStack.current.push(state);
+    setState(next);
+  }, [state]);
+
+  // Live (uncommitted) drawing
   const [draft, setDraft] = useState<Annotation | null>(null);
   const [cropDraft, setCropDraft] = useState<{ a: Pt; b: Pt } | null>(null);
-  const [textEdit, setTextEdit] = useState<{ pos: Pt; value: string } | null>(null);
   const [toast, setToast] = useState("");
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
-  const framed = preset.ratio != null;
 
-  // Load the captured image from the Core's transient stash.
+  // Load the captured image.
   useEffect(() => {
     if (!shotId) return;
     const im = new Image();
@@ -95,176 +126,200 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
     im.src = `/shot/${shotId}`;
   }, [shotId]);
 
-  // The source rect after crop (image-space).
-  const srcRect = useMemo(() => {
+  // ⌘Z / ⇧⌘Z.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        e.shiftKey ? redo() : undo();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [undo, redo]);
+
+  // Source rect after crop (image space).
+  const src = useMemo<Crop>(() => {
     if (!img) return { x: 0, y: 0, w: 0, h: 0 };
-    return crop ?? { x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight };
-  }, [img, crop]);
+    return state.crop ?? { x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight };
+  }, [img, state.crop]);
 
-  // Output dimensions: framed presets pad the cropped image to the chosen aspect ratio.
-  const out = useMemo(() => {
-    const iw = srcRect.w || 1;
-    const ih = srcRect.h || 1;
-    if (!framed) return { w: iw, h: ih, imgX: 0, imgY: 0, imgW: iw, imgH: ih };
-    const pad = padding;
-    const innerW = iw;
-    const innerH = ih;
-    // Grow the frame to the requested ratio around the padded image.
-    let w = innerW + pad * 2;
-    let h = innerH + pad * 2;
-    const r = preset.ratio!;
-    if (w / h < r) w = h * r;
-    else h = w / r;
-    return { w, h, imgX: (w - innerW) / 2, imgY: (h - innerH) / 2, imgW: innerW, imgH: innerH };
-  }, [srcRect, framed, padding, preset]);
+  // Whether the gradient frame shows at all.
+  const framed = padding > 0 || title.trim() !== "" || caption.trim() !== "";
 
-  // ── Drawing ─────────────────────────────────────────────────────────────────────────────────────
+  // Output geometry: title band + padded image + caption band.
+  const geo = useMemo(() => {
+    const sw = src.w || 1;
+    const sh = src.h || 1;
+    if (!framed) return { w: sw, h: sh, imgX: 0, imgY: 0, titleY: 0, captionY: 0 };
+    const titleH = title.trim() ? titleSize * 1.5 : 0;
+    const captionH = caption.trim() ? captionSize * 1.6 : 0;
+    const top = padding + titleH;
+    const bottom = padding + captionH;
+    return {
+      w: sw + padding * 2,
+      h: sh + top + bottom,
+      imgX: padding,
+      imgY: top,
+      titleY: padding + titleH / 2,
+      captionY: top + sh + padding + captionH / 2,
+    };
+  }, [src, framed, padding, title, caption, titleSize, captionSize]);
+
+  // ── Painter ───────────────────────────────────────────────────────────────────────────────────────
   const paint = useCallback(
     (ctx: CanvasRenderingContext2D, scale: number) => {
       if (!img) return;
+      void fontTick;
       ctx.save();
       ctx.scale(scale, scale);
-      ctx.clearRect(0, 0, out.w, out.h);
+      ctx.clearRect(0, 0, geo.w, geo.h);
 
       if (framed) {
-        const g = ctx.createLinearGradient(0, 0, out.w, out.h);
-        g.addColorStop(0, gradient[0]);
-        g.addColorStop(1, gradient[1]);
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, out.w, out.h);
-        // Rounded, shadowed "device" frame around the screenshot.
+        if (gradient) {
+          const g = ctx.createLinearGradient(0, 0, geo.w, geo.h);
+          g.addColorStop(0, gradient[0]);
+          g.addColorStop(1, gradient[1]);
+          ctx.fillStyle = g;
+          ctx.fillRect(0, 0, geo.w, geo.h);
+        }
+        // else: leave the frame transparent (a floating screenshot with a drop shadow).
+        if (title.trim()) {
+          ctx.fillStyle = pickInk(gradient);
+          ctx.font = `700 ${titleSize}px "${titleFont}", sans-serif`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(title, geo.w / 2, geo.titleY);
+        }
+        if (caption.trim()) {
+          ctx.fillStyle = pickInk(gradient, 0.82);
+          ctx.font = `400 ${captionSize}px "${captionFont}", sans-serif`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(caption, geo.w / 2, geo.captionY);
+        }
+        // Rounded, shadowed screenshot.
         ctx.save();
-        ctx.shadowColor = "rgba(0,0,0,0.35)";
-        ctx.shadowBlur = 40;
-        ctx.shadowOffsetY = 18;
-        roundRect(ctx, out.imgX, out.imgY, out.imgW, out.imgH, 14);
+        ctx.shadowColor = "rgba(0,0,0,0.34)";
+        ctx.shadowBlur = 44;
+        ctx.shadowOffsetY = 20;
+        roundRect(ctx, geo.imgX, geo.imgY, src.w, src.h, 12);
         ctx.fillStyle = "#000";
         ctx.fill();
         ctx.restore();
-        roundRect(ctx, out.imgX, out.imgY, out.imgW, out.imgH, 14);
+      }
+
+      ctx.save();
+      if (framed) {
+        roundRect(ctx, geo.imgX, geo.imgY, src.w, src.h, 12);
         ctx.clip();
       }
-      ctx.drawImage(img, srcRect.x, srcRect.y, srcRect.w, srcRect.h, out.imgX, out.imgY, out.imgW, out.imgH);
-      ctx.restore();
-
-      // Annotations live in OUTPUT space (already offset by imgX/imgY at creation).
-      ctx.save();
-      ctx.scale(scale, scale);
-      for (const a of annotations) drawAnnotation(ctx, a);
+      ctx.drawImage(img, src.x, src.y, src.w, src.h, geo.imgX, geo.imgY, src.w, src.h);
+      // Annotations are in ORIGINAL image space → offset into the placed (cropped) screenshot.
+      ctx.translate(geo.imgX - src.x, geo.imgY - src.y);
+      for (const a of state.annotations) drawAnnotation(ctx, a);
       if (draft) drawAnnotation(ctx, draft);
       ctx.restore();
+
+      ctx.restore();
     },
-    [img, out, framed, gradient, srcRect, annotations, draft],
+    [img, geo, framed, gradient, src, state.annotations, draft, title, caption, titleFont, titleSize, captionFont, captionSize, fontTick],
   );
 
-  // Render to the on-screen canvas at a fit-to-wrapper scale.
+  // Fit-to-wrapper render.
   const [view, setView] = useState({ scale: 1, w: 0, h: 0 });
   useEffect(() => {
     const el = wrapRef.current;
     const cv = canvasRef.current;
     if (!el || !cv || !img) return;
     const fit = () => {
-      const aw = el.clientWidth - 32;
-      const ah = el.clientHeight - 32;
-      const scale = Math.min(aw / out.w, ah / out.h, 1);
+      const aw = el.clientWidth - 48;
+      const ah = el.clientHeight - 48;
+      const scale = Math.min(aw / geo.w, ah / geo.h, 1);
       const dpr = window.devicePixelRatio || 1;
-      cv.width = Math.round(out.w * scale * dpr);
-      cv.height = Math.round(out.h * scale * dpr);
-      cv.style.width = `${out.w * scale}px`;
-      cv.style.height = `${out.h * scale}px`;
+      cv.width = Math.round(geo.w * scale * dpr);
+      cv.height = Math.round(geo.h * scale * dpr);
+      cv.style.width = `${geo.w * scale}px`;
+      cv.style.height = `${geo.h * scale}px`;
       const ctx = cv.getContext("2d")!;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       paint(ctx, scale);
-      setView({ scale, w: out.w * scale, h: out.h * scale });
+      setView({ scale, w: geo.w * scale, h: geo.h * scale });
     };
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [img, out, paint]);
+  }, [img, geo, paint]);
 
-  // ── Pointer → output coordinates ─────────────────────────────────────────────────────────────────
+  // ── Pointer → ORIGINAL image coords ────────────────────────────────────────────────────────────────
   const toOut = (e: React.PointerEvent): Pt => {
     const cv = canvasRef.current!;
     const r = cv.getBoundingClientRect();
     return { x: (e.clientX - r.left) / view.scale, y: (e.clientY - r.top) / view.scale };
   };
+  const toImg = (e: React.PointerEvent): Pt => {
+    const o = toOut(e);
+    return { x: o.x - geo.imgX + src.x, y: o.y - geo.imgY + src.y };
+  };
 
   const onDown = (e: React.PointerEvent) => {
     if (!img) return;
     (e.target as Element).setPointerCapture?.(e.pointerId);
-    const p = toOut(e);
     if (tool === "crop") {
-      setCropDraft({ a: p, b: p });
-    } else if (tool === "text") {
-      setTextEdit({ pos: p, value: "" });
-    } else if (tool === "pen") {
-      setDraft({ kind: "pen", color, width, points: [p] });
-    } else if (tool === "arrow") {
-      setDraft({ kind: "arrow", color, width, a: p, b: p });
-    } else if (tool === "rect") {
-      setDraft({ kind: "rect", color, width, a: p, b: p });
+      setCropDraft({ a: toOut(e), b: toOut(e) });
+      return;
     }
+    if (tool === "select") return;
+    const p = toImg(e);
+    if (tool === "pen") setDraft({ kind: "pen", color, width, points: [p] });
+    else if (tool === "highlight") setDraft({ kind: "highlight", color, width: width * 2.4, points: [p] });
+    else if (tool === "arrow") setDraft({ kind: "arrow", color, width, a: p, b: p });
+    else if (tool === "rect") setDraft({ kind: "rect", color, width, a: p, b: p });
   };
   const onMove = (e: React.PointerEvent) => {
     if (!img) return;
-    const p = toOut(e);
-    if (cropDraft) setCropDraft((c) => (c ? { ...c, b: p } : c));
-    else if (draft?.kind === "pen") setDraft({ ...draft, points: [...draft.points, p] });
-    else if (draft?.kind === "arrow") setDraft({ ...draft, b: p });
-    else if (draft?.kind === "rect") setDraft({ ...draft, b: p });
+    if (cropDraft) setCropDraft((c) => (c ? { ...c, b: toOut(e) } : c));
+    else if (draft && (draft.kind === "pen" || draft.kind === "highlight"))
+      setDraft({ ...draft, points: [...draft.points, toImg(e)] });
+    else if (draft && (draft.kind === "arrow" || draft.kind === "rect")) setDraft({ ...draft, b: toImg(e) });
   };
   const onUp = () => {
     if (cropDraft) {
       const { a, b } = cropDraft;
-      // Convert the output-space crop rect back to IMAGE space (only meaningful unframed).
-      const x = Math.min(a.x, b.x) - out.imgX;
-      const y = Math.min(a.y, b.y) - out.imgY;
+      const x = Math.min(a.x, b.x) - geo.imgX + src.x;
+      const y = Math.min(a.y, b.y) - geo.imgY + src.y;
       const w = Math.abs(b.x - a.x);
       const h = Math.abs(b.y - a.y);
-      if (w > 8 && h > 8) {
-        const sx = srcRect.w / out.imgW;
-        setCrop({ x: srcRect.x + x * sx, y: srcRect.y + y * sx, w: w * sx, h: h * sx });
-      }
+      if (w > 8 && h > 8) commit({ ...state, crop: { x: Math.max(0, x), y: Math.max(0, y), w, h } });
       setCropDraft(null);
       setTool("arrow");
       return;
     }
     if (draft) {
-      if (draft.kind === "pen" && draft.points.length < 2) {
-        // ignore stray dot
-      } else if ((draft.kind === "arrow" || draft.kind === "rect") && dist(draft.a, draft.b) < 4) {
-        // ignore tiny
-      } else {
-        setAnnotations((a) => [...a, draft]);
-      }
+      const ok =
+        (draft.kind === "pen" || draft.kind === "highlight") ? draft.points.length > 1 : dist(draft.a, draft.b) > 4;
+      if (ok) commit({ ...state, annotations: [...state.annotations, draft] });
       setDraft(null);
     }
-  };
-
-  const commitText = () => {
-    if (textEdit && textEdit.value.trim()) {
-      setAnnotations((a) => [
-        ...a,
-        { kind: "text", color, size: Math.max(16, width * 4), font, pos: textEdit.pos, text: textEdit.value },
-      ]);
-    }
-    setTextEdit(null);
   };
 
   // ── Export ──────────────────────────────────────────────────────────────────────────────────────
   const renderFull = (): HTMLCanvasElement => {
     const c = document.createElement("canvas");
-    c.width = Math.round(out.w);
-    c.height = Math.round(out.h);
-    const ctx = c.getContext("2d")!;
-    paint(ctx, 1);
+    c.width = Math.round(geo.w);
+    c.height = Math.round(geo.h);
+    paint(c.getContext("2d")!, 1);
     return c;
+  };
+  const flash = (m: string) => {
+    setToast(m);
+    window.setTimeout(() => setToast(""), 1500);
   };
   const copy = async () => {
     try {
-      const blob = await new Promise<Blob | null>((res) => renderFull().toBlob(res, "image/png"));
-      if (blob && "clipboard" in navigator && "write" in navigator.clipboard) {
+      const blob = await new Promise<Blob | null>((r) => renderFull().toBlob(r, "image/png"));
+      if (blob) {
         await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
         flash("Copied to clipboard");
       }
@@ -273,150 +328,138 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
     }
   };
   const download = () => {
-    const url = renderFull().toDataURL("image/png");
     const a = document.createElement("a");
-    a.href = url;
-    a.download = `Melon Screenshot ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.png`;
+    a.href = renderFull().toDataURL("image/png");
+    a.download = `Melon ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.png`;
     a.click();
     flash("Saved");
   };
-  const flash = (m: string) => {
-    setToast(m);
-    window.setTimeout(() => setToast(""), 1600);
-  };
-
-  const undo = () => setAnnotations((a) => a.slice(0, -1));
 
   // ── UI ──────────────────────────────────────────────────────────────────────────────────────────
   return (
-    <div className="shot-root">
+    <div className="stu-root">
       <style>{CSS}</style>
-      <div className="shot-toolbar">
-        <div className="shot-group">
-          {(["select", "crop", "pen", "arrow", "rect", "text"] as Tool[]).map((t) => (
-            <button key={t} className={`shot-btn ${tool === t ? "on" : ""}`} onClick={() => setTool(t)} title={t}>
-              {TOOL_ICON[t]}
-            </button>
+
+      <div className="mln-toolbar stu-toolbar">
+        <div className="mln-row">
+          {TOOLS.map((t) => (
+            <IconButton key={t.id} on={tool === t.id} title={t.label} onClick={() => setTool(t.id)}>
+              <Icon name={t.icon} />
+            </IconButton>
           ))}
         </div>
-        <div className="shot-sep" />
-        <div className="shot-group">
+        <div className="mln-sep" />
+        <div className="mln-row" style={{ gap: 6 }}>
           {COLORS.map((c) => (
-            <button
-              key={c}
-              className={`shot-swatch ${color === c ? "on" : ""}`}
-              style={{ background: c }}
-              onClick={() => setColor(c)}
-            />
+            <Swatch key={c} color={c} on={color === c} onClick={() => setColor(c)} />
           ))}
         </div>
-        <div className="shot-sep" />
-        <label className="shot-thick">
-          <span>Thickness</span>
-          <input type="range" min={2} max={28} value={width} onChange={(e) => setWidth(Number(e.target.value))} />
-        </label>
-        {tool === "text" && (
-          <select className="shot-select" value={font} onChange={(e) => setFont(e.target.value)}>
-            {FONTS.map((f) => (
-              <option key={f} value={f} style={{ fontFamily: f }}>
-                {f}
-              </option>
-            ))}
-          </select>
-        )}
-        <div className="shot-spacer" />
-        <button className="shot-btn wide" onClick={undo} disabled={!annotations.length} title="Undo">
-          ⤺ Undo
-        </button>
-        <button className="shot-btn wide" onClick={copy} title="Copy">
-          Copy
-        </button>
-        <button className="shot-btn wide primary" onClick={download} title="Save PNG">
-          Save
-        </button>
+        <div className="mln-sep" />
+        <div className="stu-thick">
+          <span className="mln-label">Size</span>
+          <div style={{ width: 110 }}>
+            <Slider value={width} min={2} max={30} onChange={setWidth} />
+          </div>
+        </div>
+        <div style={{ flex: 1 }} />
+        <IconButton title="Undo (⌘Z)" disabled={!undoStack.current.length} onClick={undo}>
+          <Icon name="undo" />
+        </IconButton>
+        <IconButton title="Redo (⇧⌘Z)" disabled={!redoStack.current.length} onClick={redo}>
+          <Icon name="redo" />
+        </IconButton>
+        <div className="mln-sep" />
+        <TextButton onClick={copy} title="Copy to clipboard">
+          <Icon name="copy" size={15} /> Copy
+        </TextButton>
+        <TextButton variant="primary" onClick={download} title="Save PNG">
+          <Icon name="download" size={15} /> Save
+        </TextButton>
       </div>
 
-      <div className="shot-body">
-        <div className="shot-canvas-wrap" ref={wrapRef}>
-          <div className="shot-stage" style={{ width: view.w, height: view.h }}>
+      <div className="stu-body">
+        <div className="stu-stage mln-scroll" ref={wrapRef}>
+          <div className="stu-frame" style={{ width: view.w, height: view.h }}>
             <canvas
               ref={canvasRef}
-              className="shot-canvas"
+              className="stu-canvas"
               style={{ cursor: tool === "select" ? "default" : "crosshair" }}
               onPointerDown={onDown}
               onPointerMove={onMove}
               onPointerUp={onUp}
             />
-            {cropDraft && (
-              <div
-                className="shot-croprect"
-                style={cropStyle(cropDraft, view.scale)}
-              />
-            )}
-            {textEdit && (
-              <input
-                className="shot-textinput"
-                autoFocus
-                value={textEdit.value}
-                style={{
-                  left: textEdit.pos.x * view.scale,
-                  top: textEdit.pos.y * view.scale,
-                  color,
-                  fontFamily: font,
-                  fontSize: Math.max(16, width * 4) * view.scale,
-                }}
-                onChange={(e) => setTextEdit({ ...textEdit, value: e.target.value })}
-                onBlur={commitText}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") commitText();
-                  if (e.key === "Escape") setTextEdit(null);
-                }}
-              />
-            )}
+            {cropDraft && <div className="stu-croprect" style={cropStyle(cropDraft, view.scale)} />}
           </div>
-          {!img && <div className="shot-loading">Loading capture…</div>}
+          {!img && <div className="stu-loading">Loading capture…</div>}
         </div>
 
-        <div className="shot-side">
-          <div className="shot-side-title">Size</div>
-          <div className="shot-presets">
-            {PRESETS.map((p) => (
+        <aside className="stu-side mln-scroll">
+          <PanelSection label="Background">
+            <div className="stu-grads">
+              {/* None = transparent (default): a floating screenshot + drop shadow, alpha PNG. */}
               <button
-                key={p.name}
-                className={`shot-preset ${preset.name === p.name ? "on" : ""}`}
-                onClick={() => setPreset(p)}
-              >
-                {p.name}
-              </button>
-            ))}
-          </div>
-          {framed && (
-            <>
-              <div className="shot-side-title">Padding</div>
-              <input
-                className="shot-range"
-                type="range"
-                min={0}
-                max={240}
-                value={padding}
-                onChange={(e) => setPadding(Number(e.target.value))}
+                className={`stu-grad stu-grad--none${gradient === null ? " is-on" : ""}`}
+                title="Transparent"
+                onClick={() => setGradient(null)}
               />
-              <div className="shot-side-title">Background</div>
-              <div className="shot-grads">
-                {GRADIENTS.map((g, i) => (
-                  <button
-                    key={i}
-                    className={`shot-grad ${gradient === g ? "on" : ""}`}
-                    style={{ background: `linear-gradient(135deg, ${g[0]}, ${g[1]})` }}
-                    onClick={() => setGradient(g)}
-                  />
-                ))}
+              {GRADIENTS.map((g, i) => (
+                <button
+                  key={i}
+                  className={`stu-grad${gradient === g ? " is-on" : ""}`}
+                  style={{ background: `linear-gradient(135deg, ${g[0]}, ${g[1]})` }}
+                  onClick={() => setGradient(g)}
+                />
+              ))}
+            </div>
+          </PanelSection>
+
+          <PanelSection label="Padding">
+            <Slider value={padding} min={0} max={260} onChange={setPadding} />
+            <div className="stu-hint">{padding === 0 && !title && !caption ? "No frame — raw screenshot" : `${padding}px`}</div>
+          </PanelSection>
+
+          <PanelSection label="Title">
+            <TextInput value={title} onChange={setTitle} placeholder="Add a title above…" />
+            {title.trim() !== "" && (
+              <div className="stu-textopts">
+                <select className="mln-select" value={titleFont} onChange={(e) => setTitleFont(e.target.value)}>
+                  {FONTS.map((f) => (
+                    <option key={f} value={f}>{f}</option>
+                  ))}
+                </select>
+                <div className="stu-sizerow">
+                  <span className="mln-label">Size</span>
+                  <Slider value={titleSize} min={20} max={80} onChange={setTitleSize} />
+                </div>
               </div>
-            </>
+            )}
+          </PanelSection>
+
+          <PanelSection label="Caption">
+            <TextInput value={caption} onChange={setCaption} placeholder="Add a caption below…" />
+            {caption.trim() !== "" && (
+              <div className="stu-textopts">
+                <select className="mln-select" value={captionFont} onChange={(e) => setCaptionFont(e.target.value)}>
+                  {FONTS.map((f) => (
+                    <option key={f} value={f}>{f}</option>
+                  ))}
+                </select>
+                <div className="stu-sizerow">
+                  <span className="mln-label">Size</span>
+                  <Slider value={captionSize} min={12} max={48} onChange={setCaptionSize} />
+                </div>
+              </div>
+            )}
+          </PanelSection>
+
+          {state.crop && (
+            <TextButton variant="ghost" onClick={() => commit({ ...state, crop: null })}>
+              Reset crop
+            </TextButton>
           )}
-        </div>
+        </aside>
       </div>
-      {toast && <div className="shot-toast">{toast}</div>}
+      {toast && <div className="mln-toast">{toast}</div>}
     </div>
   );
 }
@@ -438,24 +481,26 @@ function dist(a: Pt, b: Pt): number {
 function drawAnnotation(ctx: CanvasRenderingContext2D, a: Annotation): void {
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  if (a.kind === "pen") {
+  if (a.kind === "pen" || a.kind === "highlight") {
+    ctx.save();
+    if (a.kind === "highlight") {
+      ctx.globalAlpha = 0.38;
+      ctx.globalCompositeOperation = "multiply";
+    }
     ctx.strokeStyle = a.color;
     ctx.lineWidth = a.width;
     smoothStroke(ctx, a.points);
+    ctx.restore();
   } else if (a.kind === "rect") {
     ctx.strokeStyle = a.color;
     ctx.lineWidth = a.width;
-    ctx.strokeRect(Math.min(a.a.x, a.b.x), Math.min(a.a.y, a.b.y), Math.abs(a.b.x - a.a.x), Math.abs(a.b.y - a.a.y));
+    roundRect(ctx, Math.min(a.a.x, a.b.x), Math.min(a.a.y, a.b.y), Math.abs(a.b.x - a.a.x), Math.abs(a.b.y - a.a.y), 6);
+    ctx.stroke();
   } else if (a.kind === "arrow") {
     drawArrow(ctx, a.a, a.b, a.color, a.width);
-  } else if (a.kind === "text") {
-    ctx.fillStyle = a.color;
-    ctx.font = `600 ${a.size}px "${a.font}", sans-serif`;
-    ctx.textBaseline = "top";
-    ctx.fillText(a.text, a.pos.x, a.pos.y);
   }
 }
-/** Freehand stroke smoothed through midpoints (quadratic) — removes the jaggies. */
+/** Freehand stroke smoothed through midpoints (quadratic). */
 function smoothStroke(ctx: CanvasRenderingContext2D, pts: Pt[]): void {
   if (pts.length < 2) return;
   ctx.beginPath();
@@ -467,13 +512,12 @@ function smoothStroke(ctx: CanvasRenderingContext2D, pts: Pt[]): void {
   ctx.lineTo(pts[pts.length - 1]!.x, pts[pts.length - 1]!.y);
   ctx.stroke();
 }
-/** Arrow whose head scales naturally with both the shaft length and the stroke width. */
+/** Arrow whose head scales naturally with shaft length + stroke width. */
 function drawArrow(ctx: CanvasRenderingContext2D, a: Pt, b: Pt, color: string, width: number): void {
   const len = dist(a, b);
-  const head = Math.min(len * 0.4, width * 3.2 + 10);
+  const head = Math.min(len * 0.42, width * 3.2 + 10);
   const ang = Math.atan2(b.y - a.y, b.x - a.x);
-  const tip = b;
-  const back = { x: b.x - Math.cos(ang) * head * 0.8, y: b.y - Math.sin(ang) * head * 0.8 };
+  const back = { x: b.x - Math.cos(ang) * head * 0.82, y: b.y - Math.sin(ang) * head * 0.82 };
   ctx.strokeStyle = color;
   ctx.fillStyle = color;
   ctx.lineWidth = width;
@@ -481,15 +525,13 @@ function drawArrow(ctx: CanvasRenderingContext2D, a: Pt, b: Pt, color: string, w
   ctx.moveTo(a.x, a.y);
   ctx.lineTo(back.x, back.y);
   ctx.stroke();
-  const wing = head * 0.5;
   ctx.beginPath();
-  ctx.moveTo(tip.x, tip.y);
-  ctx.lineTo(tip.x - Math.cos(ang - 0.5) * head, tip.y - Math.sin(ang - 0.5) * head);
-  ctx.lineTo(tip.x - Math.cos(ang) * head * 0.7, tip.y - Math.sin(ang) * head * 0.7);
-  ctx.lineTo(tip.x - Math.cos(ang + 0.5) * head, tip.y - Math.sin(ang + 0.5) * head);
+  ctx.moveTo(b.x, b.y);
+  ctx.lineTo(b.x - Math.cos(ang - 0.5) * head, b.y - Math.sin(ang - 0.5) * head);
+  ctx.lineTo(b.x - Math.cos(ang) * head * 0.7, b.y - Math.sin(ang) * head * 0.7);
+  ctx.lineTo(b.x - Math.cos(ang + 0.5) * head, b.y - Math.sin(ang + 0.5) * head);
   ctx.closePath();
   ctx.fill();
-  void wing;
 }
 function cropStyle(c: { a: Pt; b: Pt }, scale: number): React.CSSProperties {
   return {
@@ -499,50 +541,41 @@ function cropStyle(c: { a: Pt; b: Pt }, scale: number): React.CSSProperties {
     height: Math.abs(c.b.y - c.a.y) * scale,
   };
 }
-
-const TOOL_ICON: Record<Tool, string> = {
-  select: "⤢",
-  crop: "⛶",
-  pen: "✎",
-  arrow: "↗",
-  rect: "▭",
-  text: "T",
-};
+/** Choose readable ink (dark or light) for text over a gradient; white over a transparent frame. */
+function pickInk(g: [string, string] | null, alpha = 1): string {
+  if (!g) return `rgba(255,255,255,${alpha})`;
+  const lum = (hex: string) => {
+    const n = parseInt(hex.slice(1), 16);
+    return (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+  };
+  const dark = (lum(g[0]) + lum(g[1])) / 2 < 0.55;
+  return dark ? `rgba(255,255,255,${alpha})` : `rgba(20,20,22,${alpha})`;
+}
 
 const CSS = `
-.shot-root{position:absolute;inset:0;display:flex;flex-direction:column;background:#161719;color:#e6e7ea;font:13px/1.4 var(--font-sans,system-ui)}
-.shot-toolbar{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#1d1f22;border-bottom:1px solid #2a2c30;flex-wrap:wrap}
-.shot-group{display:flex;gap:4px}
-.shot-sep{width:1px;height:24px;background:#2f3236;margin:0 4px}
-.shot-spacer{flex:1}
-.shot-btn{min-width:38px;height:34px;padding:0 10px;border:1px solid #34373c;background:#26282c;color:#e6e7ea;border-radius:9px;cursor:pointer;font-size:15px;display:flex;align-items:center;justify-content:center}
-.shot-btn.wide{font-size:13px}
-.shot-btn:hover{background:#303338}
-.shot-btn.on{background:#3b6ef5;border-color:#3b6ef5;color:#fff}
-.shot-btn.primary{background:#34c759;border-color:#34c759;color:#06210f;font-weight:700}
-.shot-btn:disabled{opacity:.4;cursor:default}
-.shot-swatch{width:26px;height:26px;border-radius:7px;border:2px solid transparent;cursor:pointer}
-.shot-swatch.on{border-color:#fff;box-shadow:0 0 0 2px #3b6ef5}
-.shot-thick{display:flex;align-items:center;gap:8px;font-size:11px;color:#aeb2b8}
-.shot-thick input{width:110px}
-.shot-select{height:34px;border-radius:9px;background:#26282c;color:#e6e7ea;border:1px solid #34373c;padding:0 8px}
-.shot-body{flex:1;display:flex;min-height:0}
-.shot-canvas-wrap{flex:1;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#0f1011;position:relative}
-.shot-stage{position:relative}
-.shot-canvas{display:block;border-radius:6px;box-shadow:0 8px 40px rgba(0,0,0,.5)}
-.shot-croprect{position:absolute;border:1.5px dashed #fff;background:rgba(59,110,245,.12);pointer-events:none}
-.shot-textinput{position:absolute;background:transparent;border:1px dashed rgba(255,255,255,.5);outline:none;padding:0 2px;min-width:40px;transform:translateY(-2px)}
-.shot-loading{position:absolute;color:#8a8f96}
-.shot-side{width:200px;background:#1a1c1f;border-left:1px solid #2a2c30;padding:14px;overflow:auto}
-.shot-side-title{font-size:10px;font-weight:600;letter-spacing:.04em;color:#7b8088;text-transform:uppercase;margin:12px 0 8px}
-.shot-side-title:first-child{margin-top:0}
-.shot-presets{display:grid;grid-template-columns:1fr 1fr;gap:6px}
-.shot-preset{height:32px;border:1px solid #34373c;background:#26282c;color:#cfd2d6;border-radius:8px;cursor:pointer;font-size:12px}
-.shot-preset:hover{background:#303338}
-.shot-preset.on{background:#3b6ef5;border-color:#3b6ef5;color:#fff}
-.shot-range{width:100%}
-.shot-grads{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:6px}
-.shot-grad{height:30px;border-radius:8px;border:2px solid transparent;cursor:pointer}
-.shot-grad.on{border-color:#fff;box-shadow:0 0 0 2px #3b6ef5}
-.shot-toast{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);background:#2b2e33;border:1px solid #3a3d42;padding:8px 16px;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.5)}
+.stu-root{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--bg);color:var(--text);font:13px/1.4 var(--font-ui)}
+.stu-toolbar{flex-wrap:wrap;row-gap:8px}
+.stu-thick{display:flex;align-items:center;gap:10px}
+.stu-body{flex:1;display:flex;min-height:0}
+.stu-stage{flex:1;display:flex;align-items:center;justify-content:center;overflow:auto;background:
+  radial-gradient(circle at 50% 0%, #1f2024, var(--bg-sunken));padding:24px;position:relative}
+.stu-frame{position:relative}
+.stu-canvas{display:block;border-radius:8px}
+.stu-croprect{position:absolute;border:1.5px dashed #fff;background:rgba(10,132,255,.14);pointer-events:none;border-radius:4px}
+.stu-loading{position:absolute;color:var(--text-faint)}
+.stu-side{width:248px;background:var(--bg-panel);border-left:1px solid var(--border-subtle);padding:16px;overflow-y:auto}
+.stu-grads{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}
+.stu-grad{height:34px;border-radius:9px;border:2px solid transparent;cursor:pointer;transition:transform .14s var(--ease)}
+.stu-grad:hover{transform:scale(1.06)}
+.stu-grad.is-on{border-color:var(--bg-panel);box-shadow:0 0 0 2px var(--accent)}
+.stu-grad--none{background:
+  linear-gradient(45deg,#3a3b40 25%,transparent 25%,transparent 75%,#3a3b40 75%) 0 0/12px 12px,
+  linear-gradient(45deg,#3a3b40 25%,#222327 25%,#222327 75%,#3a3b40 75%) 6px 6px/12px 12px,#222327}
+.stu-stage{background-image:
+  linear-gradient(45deg,#1c1d21 25%,transparent 25%,transparent 75%,#1c1d21 75%),
+  linear-gradient(45deg,#1c1d21 25%,#17181b 25%,#17181b 75%,#1c1d21 75%);
+  background-size:20px 20px;background-position:0 0,10px 10px}
+.stu-hint{margin-top:7px;font-size:11px;color:var(--text-faint)}
+.stu-textopts{margin-top:9px;display:flex;flex-direction:column;gap:9px}
+.stu-sizerow{display:flex;align-items:center;gap:10px}
 `;
