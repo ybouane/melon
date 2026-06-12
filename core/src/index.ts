@@ -37,7 +37,7 @@ if (isMain) {
   boot()
     .then(({ port }) => {
       // eslint-disable-next-line no-console
-      console.log(`[melon-core] listening on ws://127.0.0.1:${port}`);
+      console.log(`[melon-core] listening on http+ws://127.0.0.1:${port} (workspace + RPC)`);
     })
     .catch((err) => {
       // eslint-disable-next-line no-console
