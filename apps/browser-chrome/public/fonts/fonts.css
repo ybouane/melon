@@ -56,11 +56,18 @@
   src: url('/fonts/Kalam-700.woff2') format('woff2');
 }
 @font-face {
-  font-family: 'Pacifico';
+  font-family: 'Dancing Script';
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url('/fonts/Pacifico-400.woff2') format('woff2');
+  src: url('/fonts/DancingScript.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Dancing Script';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/DancingScript.woff2') format('woff2');
 }
 @font-face {
   font-family: 'Permanent Marker';

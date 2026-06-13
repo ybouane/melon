@@ -13,9 +13,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { IDockviewPanelProps } from "dockview";
 import { Icon, IconButton, Slider, Swatch, TextButton, TextInput, PanelSection } from "@melon/ui";
 import { paneParams } from "./util.js";
+import { saveBlob, getAutosave, setAutosave } from "./save.js";
 
 // ── Fonts (self-hosted in /public/fonts, linked from index.html → instant, offline) ─────────────────
-const FONTS = ["Inter", "Poppins", "Playfair Display", "Bebas Neue", "Caveat", "Kalam", "Pacifico", "Permanent Marker"];
+const FONTS = ["Inter", "Poppins", "Playfair Display", "Bebas Neue", "Caveat", "Kalam", "Dancing Script", "Permanent Marker"];
 /** Force the canvas-needed faces to load, then repaint (canvas can only draw a LOADED font). */
 function useFontsReady(onReady: () => void): void {
   useEffect(() => {
@@ -168,6 +169,7 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   const [draft, setDraft] = useState<Annotation | null>(null);
   const [cropDraft, setCropDraft] = useState<{ a: Pt; b: Pt } | null>(null);
   const [toast, setToast] = useState("");
+  const [askWhereToSave, setAskWhereToSave] = useState(!getAutosave());
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -198,6 +200,12 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
     return state.crop ?? { x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight };
   }, [img, state.crop]);
 
+  // Sizes (fonts, brush, arrows) are stored RELATIVE to the image: the slider values are calibrated for
+  // a 1200px-wide reference and scaled by the real capture width, so a tiny thumbnail and a huge
+  // full-page capture both get a proportionate (never microscopic) title/stroke.
+  const SIZE_REF = 1200;
+  const rscale = useMemo(() => (src.w || SIZE_REF) / SIZE_REF, [src.w]);
+
   // A frame shows when there's padding, a title/caption, OR a forced aspect-ratio preset.
   const framed = padding > 0 || title.trim() !== "" || caption.trim() !== "" || preset.ratio != null;
 
@@ -207,14 +215,16 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   const geo = useMemo(() => {
     const sw = src.w || 1;
     const sh = src.h || 1;
-    const empty = { w: sw, h: sh, imgX: 0, imgY: 0, titleLines: [] as string[], captionLines: [] as string[], titleStartY: 0, captionStartY: 0, titleLineH: 0, captionLineH: 0 };
+    const empty = { w: sw, h: sh, imgX: 0, imgY: 0, titleLines: [] as string[], captionLines: [] as string[], titleStartY: 0, captionStartY: 0, titleLineH: 0, captionLineH: 0, titlePx: 0, captionPx: 0 };
     if (!framed) return empty;
-    const titleLineH = titleSize * 1.18;
-    const captionLineH = captionSize * 1.32;
-    const titleLines = wrapLines(title, `700 ${titleSize}px "${titleFont}", sans-serif`, sw);
-    const captionLines = wrapLines(caption, `400 ${captionSize}px "${captionFont}", sans-serif`, sw);
-    const titleGap = titleLines.length ? titleSize * 0.6 : 0; // space below the title (further from shot)
-    const captionGap = captionLines.length ? captionSize * 0.72 : 0; // space above the caption
+    const titlePx = titleSize * rscale;
+    const captionPx = captionSize * rscale;
+    const titleLineH = titlePx * 1.18;
+    const captionLineH = captionPx * 1.32;
+    const titleLines = wrapLines(title, `700 ${titlePx}px "${titleFont}", sans-serif`, sw);
+    const captionLines = wrapLines(caption, `400 ${captionPx}px "${captionFont}", sans-serif`, sw);
+    const titleGap = titleLines.length ? titlePx * 0.6 : 0; // space below the title (further from shot)
+    const captionGap = captionLines.length ? captionPx * 0.72 : 0; // space above the caption
     const titleH = titleLines.length * titleLineH + titleGap;
     const captionH = captionLines.length * captionLineH + captionGap;
     const innerTop = padding + titleH;
@@ -239,10 +249,12 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
       captionLines,
       titleLineH,
       captionLineH,
+      titlePx,
+      captionPx,
       titleStartY: padding + ey + titleLineH / 2,
       captionStartY: imgY + sh + captionGap + captionLineH / 2,
     };
-  }, [src, framed, padding, title, caption, titleSize, captionSize, titleFont, captionFont, preset]);
+  }, [src, framed, padding, title, caption, titleSize, captionSize, titleFont, captionFont, preset, rscale]);
 
   // ── Painter ───────────────────────────────────────────────────────────────────────────────────────
   const paint = useCallback(
@@ -260,18 +272,21 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
           g.addColorStop(1, gradient[1]);
           ctx.fillStyle = g;
           ctx.fillRect(0, 0, geo.w, geo.h);
+          // A whisper of film grain over the gradient stops it looking flat/banded (skipped for the
+          // transparent frame, which has no fill to texture).
+          drawGrain(ctx, geo.w, geo.h);
         }
         // else: leave the frame transparent (a floating screenshot with a drop shadow).
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         if (geo.titleLines.length) {
           ctx.fillStyle = pickInk(gradient);
-          ctx.font = `700 ${titleSize}px "${titleFont}", sans-serif`;
+          ctx.font = `700 ${geo.titlePx}px "${titleFont}", sans-serif`;
           geo.titleLines.forEach((ln, i) => ctx.fillText(ln, geo.w / 2, geo.titleStartY + i * geo.titleLineH));
         }
         if (geo.captionLines.length) {
           ctx.fillStyle = pickInk(gradient, 0.82);
-          ctx.font = `400 ${captionSize}px "${captionFont}", sans-serif`;
+          ctx.font = `400 ${geo.captionPx}px "${captionFont}", sans-serif`;
           geo.captionLines.forEach((ln, i) => ctx.fillText(ln, geo.w / 2, geo.captionStartY + i * geo.captionLineH));
         }
         // Rounded, shadowed screenshot.
@@ -347,10 +362,12 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
       return;
     }
     const p = toImg(e);
-    if (tool === "pen") setDraft({ kind: "pen", color, width, points: [p] });
-    else if (tool === "highlight") setDraft({ kind: "highlight", color, width: width * 2.4, points: [p] });
-    else if (tool === "arrow") setDraft({ kind: "arrow", color, width, a: p, b: p });
-    else if (tool === "rect") setDraft({ kind: "rect", color, width, a: p, b: p });
+    // Stroke widths are stored in image pixels, scaled to the capture so they read the same on any size.
+    const w = width * rscale;
+    if (tool === "pen") setDraft({ kind: "pen", color, width: w, points: [p] });
+    else if (tool === "highlight") setDraft({ kind: "highlight", color, width: w * 2.4, points: [p] });
+    else if (tool === "arrow") setDraft({ kind: "arrow", color, width: w, a: p, b: p });
+    else if (tool === "rect") setDraft({ kind: "rect", color, width: w, a: p, b: p });
   };
   const onMove = (e: React.PointerEvent) => {
     if (!img) return;
@@ -408,12 +425,11 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
       flash("Copy failed");
     }
   };
-  const download = () => {
-    const a = document.createElement("a");
-    a.href = renderFull().toDataURL("image/png");
-    a.download = `Melon ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.png`;
-    a.click();
-    flash("Saved");
+  const download = async () => {
+    const blob = await new Promise<Blob | null>((r) => renderFull().toBlob(r, "image/png"));
+    if (!blob) { flash("Save failed"); return; }
+    const ok = await saveBlob(blob, `Melon ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.png`);
+    if (ok) flash("Saved");
   };
 
   // ── UI ──────────────────────────────────────────────────────────────────────────────────────────
@@ -544,6 +560,14 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
               Reset crop
             </TextButton>
           )}
+
+          <PanelSection label="Save">
+            <label className="stu-check">
+              <input type="checkbox" checked={askWhereToSave} onChange={(e) => { setAskWhereToSave(e.target.checked); setAutosave(!e.target.checked); }} />
+              <span>Ask where to save</span>
+            </label>
+            <div className="stu-hint">{askWhereToSave ? "A Save dialog opens (defaults to Downloads)." : "Saves straight to Downloads."}</div>
+          </PanelSection>
         </aside>
       </div>
       {toast && <div className="mln-toast">{toast}</div>}
@@ -572,6 +596,36 @@ function wrapLines(text: string, font: string, maxWidth: number): string[] {
     lines.push(cur);
   }
   return lines;
+}
+// A cached, tileable monochrome-noise tile, generated once and reused as a canvas pattern. Drawing
+// per-pixel noise across a big frame every repaint is far too slow; a 128px tile at low opacity reads
+// as fine film grain when stretched over the gradient.
+let _grainTile: HTMLCanvasElement | null = null;
+function grainTile(): HTMLCanvasElement {
+  if (_grainTile) return _grainTile;
+  const t = document.createElement("canvas");
+  t.width = t.height = 128;
+  const tctx = t.getContext("2d")!;
+  const id = tctx.createImageData(128, 128);
+  for (let i = 0; i < id.data.length; i += 4) {
+    const v = (Math.random() * 255) | 0;
+    id.data[i] = id.data[i + 1] = id.data[i + 2] = v;
+    id.data[i + 3] = 255;
+  }
+  tctx.putImageData(id, 0, 0);
+  _grainTile = t;
+  return t;
+}
+/** Overlay subtle film grain across (0,0,w,h) using a tiled noise pattern at low opacity. */
+function drawGrain(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const pat = ctx.createPattern(grainTile(), "repeat");
+  if (!pat) return;
+  ctx.save();
+  ctx.globalAlpha = 0.045;
+  ctx.globalCompositeOperation = "overlay";
+  ctx.fillStyle = pat;
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
 }
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
   const rr = Math.min(r, w / 2, h / 2);
@@ -699,6 +753,8 @@ const CSS = `
 .stu-fontopt:hover{background:var(--bg-hover)}
 .stu-fontopt.is-on{background:var(--accent-soft);color:var(--text)}
 .stu-hint{margin-top:7px;font-size:11px;color:var(--text-faint)}
+.stu-check{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text);cursor:pointer;user-select:none}
+.stu-check input{accent-color:var(--accent);width:14px;height:14px}
 .stu-textopts{margin-top:9px;display:flex;flex-direction:column;gap:9px}
 .stu-sizerow{display:flex;align-items:center;gap:10px}
 `;

@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { IDockviewPanelProps } from "dockview";
 import { Icon, IconButton, Slider, Swatch, TextButton, TextInput, PanelSection } from "@melon/ui";
 import { paneParams } from "./util.js";
+import { saveBlob, getAutosave, setAutosave } from "./save.js";
 
 const FONTS = ["Inter", "Poppins", "Playfair Display", "Caveat", "Bebas Neue", "Roboto Mono"];
 interface Preset { name: string; ratio: number | null }
@@ -62,6 +63,8 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const [captionSize] = useState(66);
   const [exporting, setExporting] = useState(false);
   const [toast, setToast] = useState("");
+  const [filmstrip, setFilmstrip] = useState<string | null>(null);
+  const [askWhereToSave, setAskWhereToSave] = useState(!getAutosave());
 
   // Annotations (static overlay drawn on every frame — the screenshot tools brought into video).
   const [tool, setTool] = useState<Tool>("none");
@@ -90,12 +93,44 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
 
   const sw = videoRef.current?.videoWidth || 1280;
   const sh = videoRef.current?.videoHeight || 720;
+
+  // Build a filmstrip (sampled thumbnails) for the timeline, from a SEPARATE offscreen video so it
+  // doesn't fight the preview/playback video for the playhead.
+  useEffect(() => {
+    if (!clipId || !ready || duration <= 0) return;
+    let canceled = false;
+    const fv = document.createElement("video");
+    fv.src = `/clip/${clipId}`; fv.muted = true; fv.crossOrigin = "anonymous"; fv.playsInline = true;
+    const N = 14, thumbH = 56;
+    const thumbW = Math.max(40, Math.round(thumbH * (sw / sh)));
+    const strip = document.createElement("canvas");
+    strip.width = thumbW * N; strip.height = thumbH;
+    const sctx = strip.getContext("2d")!;
+    let i = 0;
+    const next = () => {
+      if (canceled) return;
+      if (i >= N) { setFilmstrip(strip.toDataURL("image/jpeg", 0.6)); return; }
+      fv.currentTime = Math.min(Math.max(0, duration - 0.05), ((i + 0.5) / N) * duration);
+    };
+    fv.onseeked = () => {
+      if (canceled) return;
+      try { sctx.drawImage(fv, i * thumbW, 0, thumbW, thumbH); } catch { /* not decodable yet */ }
+      i++; next();
+    };
+    fv.onloadeddata = () => next();
+    return () => { canceled = true; fv.src = ""; };
+  }, [clipId, ready, duration, sw, sh]);
   const framed = padding > 0 || title.trim() !== "" || caption.trim() !== "" || preset.ratio != null;
+  // Sizes (fonts, brush, arrows) scale with the recording resolution so they stay proportionate.
+  const SIZE_REF = 1280;
+  const rscale = (sw || SIZE_REF) / SIZE_REF;
+  const titlePx = titleSize * rscale;
+  const captionPx = captionSize * rscale;
 
   const geo = useMemo(() => {
-    if (!framed) return { w: sw, h: sh, imgX: 0, imgY: 0, titleY: 0, captionY: 0 };
-    const titleH = title.trim() ? titleSize * 1.5 : 0;
-    const captionH = caption.trim() ? captionSize * 1.6 : 0;
+    if (!framed) return { w: sw, h: sh, imgX: 0, imgY: 0, titleY: 0, captionY: 0, titlePx, captionPx };
+    const titleH = title.trim() ? titlePx * 1.5 : 0;
+    const captionH = caption.trim() ? captionPx * 1.6 : 0;
     const innerTop = padding + titleH;
     const baseW = sw + padding * 2;
     const baseH = sh + innerTop + padding + captionH;
@@ -105,8 +140,8 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       else h = baseW / preset.ratio;
     }
     const ex = (w - baseW) / 2, ey = (h - baseH) / 2;
-    return { w, h, imgX: padding + ex, imgY: innerTop + ey, titleY: padding + titleH / 2 + ey, captionY: innerTop + sh + padding + captionH / 2 + ey };
-  }, [sw, sh, framed, padding, title, caption, titleSize, captionSize, preset]);
+    return { w, h, imgX: padding + ex, imgY: innerTop + ey, titleY: padding + titleH / 2 + ey, captionY: innerTop + sh + padding + captionH / 2 + ey, titlePx, captionPx };
+  }, [sw, sh, framed, padding, title, caption, titlePx, captionPx, preset]);
 
   // Single paint used by both preview and export.
   const paint = useCallback((ctx: CanvasRenderingContext2D, scale: number) => {
@@ -120,10 +155,11 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         const g = ctx.createLinearGradient(0, 0, geo.w, geo.h);
         g.addColorStop(0, gradient[0]); g.addColorStop(1, gradient[1]);
         ctx.fillStyle = g; ctx.fillRect(0, 0, geo.w, geo.h);
+        drawGrain(ctx, geo.w, geo.h);
       }
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      if (title.trim()) { ctx.fillStyle = ink(gradient); ctx.font = `700 ${titleSize}px Poppins, sans-serif`; ctx.fillText(title, geo.w / 2, geo.titleY); }
-      if (caption.trim()) { ctx.fillStyle = ink(gradient, 0.82); ctx.font = `400 ${captionSize}px Inter, sans-serif`; ctx.fillText(caption, geo.w / 2, geo.captionY); }
+      if (title.trim()) { ctx.fillStyle = ink(gradient); ctx.font = `700 ${geo.titlePx}px Poppins, sans-serif`; ctx.fillText(title, geo.w / 2, geo.titleY); }
+      if (caption.trim()) { ctx.fillStyle = ink(gradient, 0.82); ctx.font = `400 ${geo.captionPx}px Inter, sans-serif`; ctx.fillText(caption, geo.w / 2, geo.captionY); }
       ctx.save(); ctx.shadowColor = "rgba(0,0,0,.34)"; ctx.shadowBlur = 44; ctx.shadowOffsetY = 20;
       roundRect(ctx, geo.imgX, geo.imgY, sw, sh, 12); ctx.fillStyle = "#000"; ctx.fill(); ctx.restore();
       ctx.save(); roundRect(ctx, geo.imgX, geo.imgY, sw, sh, 12); ctx.clip();
@@ -140,32 +176,50 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     ctx.restore();
   }, [geo, framed, gradient, title, caption, titleSize, captionSize, sw, sh, annotations, draft]);
 
-  // Preview loop.
+  // Preview render. The rAF loop and the canvas sizing are SEPARATE effects, and the loop reads the
+  // latest paint/geo through refs — so editing (annotations, padding, title…) never tears down and
+  // recreates the loop, which previously blanked the canvas for a frame on every change (the flicker).
   const [view, setView] = useState({ scale: 1, w: 0, h: 0 });
+  const paintRef = useRef(paint); paintRef.current = paint;
+  const geoRef = useRef(geo); geoRef.current = geo;
+
+  // Sizing only (when geo changes or the stage resizes); repaint immediately so the resize never shows
+  // a blank frame.
   useEffect(() => {
     const el = wrapRef.current, cv = canvasRef.current;
     if (!el || !cv || !ready) return;
-    let raf = 0;
     const fit = () => {
-      const scale = Math.min((el.clientWidth - 48) / geo.w, (el.clientHeight - 48) / geo.h, 1);
+      const g = geoRef.current;
+      const scale = Math.min((el.clientWidth - 48) / g.w, (el.clientHeight - 48) / g.h, 1);
       const dpr = window.devicePixelRatio || 1;
-      cv.width = Math.round(geo.w * scale * dpr); cv.height = Math.round(geo.h * scale * dpr);
-      cv.style.width = `${geo.w * scale}px`; cv.style.height = `${geo.h * scale}px`;
-      setView({ scale, w: geo.w * scale, h: geo.h * scale });
+      cv.width = Math.round(g.w * scale * dpr); cv.height = Math.round(g.h * scale * dpr);
+      cv.style.width = `${g.w * scale}px`; cv.style.height = `${g.h * scale}px`;
+      const cx = cv.getContext("2d")!;
+      cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      paintRef.current(cx, scale);
+      setView({ scale, w: g.w * scale, h: g.h * scale });
     };
     fit();
     const ro = new ResizeObserver(fit); ro.observe(el);
+    return () => ro.disconnect();
+  }, [ready, geo]);
+
+  // The continuous draw loop — set up ONCE per recording, persists across edits.
+  useEffect(() => {
+    const cv = canvasRef.current;
+    if (!cv || !ready) return;
+    let raf = 0;
     const loop = () => {
       const cx = cv.getContext("2d")!;
       const dpr = window.devicePixelRatio || 1;
-      const scale = cv.width / dpr / geo.w;
+      const scale = cv.width / dpr / geoRef.current.w;
       cx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      paint(cx, scale);
+      paintRef.current(cx, scale);
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
-    return () => { cancelAnimationFrame(raf); ro.disconnect(); };
-  }, [ready, geo, paint]);
+    return () => cancelAnimationFrame(raf);
+  }, [ready]);
 
   // Loop playback within the trim range.
   useEffect(() => {
@@ -192,10 +246,11 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     if (tool === "none") return;
     (e.target as Element).setPointerCapture?.(e.pointerId);
     const p = toImg(e);
-    if (tool === "pen") setDraft({ kind: "pen", color, width, points: [p] });
-    else if (tool === "highlight") setDraft({ kind: "highlight", color, width: width * 2.4, points: [p] });
-    else if (tool === "arrow") setDraft({ kind: "arrow", color, width, a: p, b: p });
-    else if (tool === "rect") setDraft({ kind: "rect", color, width, a: p, b: p });
+    const w = width * rscale; // stroke widths in video pixels, scaled to the recording resolution
+    if (tool === "pen") setDraft({ kind: "pen", color, width: w, points: [p] });
+    else if (tool === "highlight") setDraft({ kind: "highlight", color, width: w * 2.4, points: [p] });
+    else if (tool === "arrow") setDraft({ kind: "arrow", color, width: w, a: p, b: p });
+    else if (tool === "rect") setDraft({ kind: "rect", color, width: w, a: p, b: p });
   };
   const onMove = (e: React.PointerEvent) => {
     if (!draft) return;
@@ -220,7 +275,8 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       out.width = Math.round(geo.w); out.height = Math.round(geo.h);
       const octx = out.getContext("2d")!;
       const stream = out.captureStream(30);
-      const rec = new MediaRecorder(stream, { mimeType: pickMime(), videoBitsPerSecond: 8_000_000 });
+      const { mime, ext } = pickMime();
+      const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8_000_000 });
       const chunks: BlobPart[] = [];
       rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
       const done = new Promise<void>((res) => { rec.onstop = () => res(); });
@@ -232,11 +288,8 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       const draw = () => { paint(octx, 1); if (v.currentTime < trim[1] && !v.paused) raf = requestAnimationFrame(draw); else { cancelAnimationFrame(raf); v.pause(); rec.stop(); } };
       raf = requestAnimationFrame(draw);
       await done;
-      const blob = new Blob(chunks, { type: "video/webm" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `Melon Recording ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.webm`;
-      a.click();
+      const blob = new Blob(chunks, { type: mime.split(";")[0] });
+      saveBlob(blob, `Melon Recording ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.${ext}`);
       flash("Saved");
     } catch {
       flash("Export failed");
@@ -250,11 +303,6 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     <div className="stu-root">
       <style>{CSS}</style>
       <div className="mln-toolbar stu-toolbar" style={{ flexWrap: "wrap", rowGap: 8 }}>
-        <IconButton on={playing} title={playing ? "Pause" : "Play"} onClick={togglePlay}>
-          <Icon name={playing ? "stop" : "play"} filled />
-        </IconButton>
-        <span className="stu-time">{fmt(cur)} / {fmt(duration)}</span>
-        <div className="mln-sep" />
         {TOOLS.map((t) => (
           <IconButton key={t.id} on={tool === t.id} title={t.label} onClick={() => setTool(tool === t.id ? "none" : t.id)}>
             <Icon name={t.icon} />
@@ -294,14 +342,6 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         </div>
 
         <aside className="stu-side mln-scroll">
-          <PanelSection label="Trim">
-            <div className="vid-trim">
-              <label className="mln-label">Start {fmt(trim[0])}</label>
-              <Slider value={trim[0]} min={0} max={duration || 1} step={0.05} onChange={(t) => { setTrim([Math.min(t, trim[1] - 0.1), trim[1]]); seek(t); }} />
-              <label className="mln-label">End {fmt(trim[1])}</label>
-              <Slider value={trim[1]} min={0} max={duration || 1} step={0.05} onChange={(t) => setTrim([trim[0], Math.max(t, trim[0] + 0.1)])} />
-            </div>
-          </PanelSection>
           <PanelSection label="Size">
             <div className="stu-presets">
               {PRESETS.map((p) => (
@@ -322,23 +362,117 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
           </PanelSection>
           <PanelSection label="Title"><TextInput value={title} onChange={setTitle} placeholder="Add a title above…" /></PanelSection>
           <PanelSection label="Caption"><TextInput value={caption} onChange={setCaption} placeholder="Add a caption below…" /></PanelSection>
+          <PanelSection label="Save">
+            <label className="stu-check">
+              <input type="checkbox" checked={askWhereToSave} onChange={(e) => { setAskWhereToSave(e.target.checked); setAutosave(!e.target.checked); }} />
+              <span>Ask where to save</span>
+            </label>
+            <div className="stu-hint">{askWhereToSave ? "A Save dialog opens (defaults to Downloads)." : "Saves straight to Downloads."}</div>
+          </PanelSection>
         </aside>
       </div>
+
+      <Timeline
+        duration={duration} cur={cur} trim={trim} playing={playing} filmstrip={filmstrip}
+        onTogglePlay={togglePlay}
+        onSeek={seek}
+        onTrim={(t) => setTrim(t)}
+      />
       {toast && <div className="mln-toast">{toast}</div>}
     </div>
   );
 }
 
-function pickMime(): string {
-  for (const m of ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]) {
-    if (typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(m)) return m;
-  }
-  return "video/webm";
+/** Premium bottom timeline: filmstrip track, draggable trim handles, a live playhead, play/pause and a
+ * centisecond timecode. Scrubbing stays inside the trimmed range. */
+function Timeline({ duration, cur, trim, playing, filmstrip, onTogglePlay, onSeek, onTrim }: {
+  duration: number; cur: number; trim: [number, number]; playing: boolean; filmstrip: string | null;
+  onTogglePlay: () => void; onSeek: (t: number) => void; onTrim: (t: [number, number]) => void;
+}): ReactNode {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<null | "start" | "end" | "scrub">(null);
+  const dur = duration || 1;
+  const pct = (t: number) => `${Math.max(0, Math.min(100, (t / dur) * 100))}%`;
+  const timeAt = (clientX: number): number => {
+    const r = trackRef.current!.getBoundingClientRect();
+    return Math.min(1, Math.max(0, (clientX - r.left) / r.width)) * dur;
+  };
+  const apply = (mode: "start" | "end" | "scrub", t: number) => {
+    if (mode === "start") onTrim([Math.min(t, trim[1] - 0.1), trim[1]]);
+    else if (mode === "end") onTrim([trim[0], Math.max(t, trim[0] + 0.1)]);
+    else onSeek(Math.min(Math.max(t, trim[0]), trim[1]));
+  };
+  const down = (mode: "start" | "end" | "scrub") => (e: React.PointerEvent) => {
+    e.preventDefault(); e.stopPropagation();
+    (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+    dragRef.current = mode;
+    apply(mode, timeAt(e.clientX));
+  };
+  const onMove = (e: React.PointerEvent) => { if (dragRef.current) apply(dragRef.current, timeAt(e.clientX)); };
+  const onUp = () => { dragRef.current = null; };
+  const selW = `${Math.max(0, ((trim[1] - trim[0]) / dur) * 100)}%`;
+
+  return (
+    <div className="vid-timeline">
+      <button className="vid-play" onClick={onTogglePlay} title={playing ? "Pause" : "Play"}>
+        <Icon name={playing ? "stop" : "play"} filled size={14} />
+      </button>
+      <span className="vid-tc">{fmtMs(cur)}<span className="vid-tc-dim"> / {fmtMs(dur)}</span></span>
+      <div className="vid-track" ref={trackRef} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={onUp}>
+        <div className="vid-strip" style={filmstrip ? { backgroundImage: `url(${filmstrip})` } : undefined} onPointerDown={down("scrub")} />
+        <div className="vid-dim" style={{ left: 0, width: pct(trim[0]) }} />
+        <div className="vid-dim" style={{ left: pct(trim[1]), right: 0 }} />
+        <div className="vid-sel" style={{ left: pct(trim[0]), width: selW }} />
+        <div className="vid-handle" style={{ left: pct(trim[0]) }} onPointerDown={down("start")}><span /></div>
+        <div className="vid-handle" style={{ left: pct(trim[1]) }} onPointerDown={down("end")}><span /></div>
+        <div className="vid-playhead" style={{ left: pct(cur) }} />
+      </div>
+    </div>
+  );
 }
-function fmt(t: number): string {
-  if (!isFinite(t)) return "0:00";
-  const s = Math.floor(t % 60), m = Math.floor(t / 60);
-  return `${m}:${String(s).padStart(2, "0")}`;
+
+// Prefer MP4 (H.264) so exports play everywhere; fall back to WebM only if the engine can't mux MP4.
+function pickMime(): { mime: string; ext: string } {
+  const mp4 = ["video/mp4;codecs=h264", "video/mp4;codecs=avc1.42E01E", "video/mp4"];
+  for (const m of mp4) if (typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(m)) return { mime: m, ext: "mp4" };
+  for (const m of ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]) {
+    if (typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(m)) return { mime: m, ext: "webm" };
+  }
+  return { mime: "video/webm", ext: "webm" };
+}
+/** A cached tileable noise pattern → subtle film grain over gradient backgrounds (returns a drawer). */
+function makeGrain(): (ctx: CanvasRenderingContext2D, w: number, h: number) => void {
+  let tile: HTMLCanvasElement | null = null;
+  return (ctx, w, h) => {
+    if (!tile) {
+      tile = document.createElement("canvas");
+      tile.width = tile.height = 128;
+      const tctx = tile.getContext("2d")!;
+      const id = tctx.createImageData(128, 128);
+      for (let i = 0; i < id.data.length; i += 4) {
+        const v = (Math.random() * 255) | 0;
+        id.data[i] = id.data[i + 1] = id.data[i + 2] = v; id.data[i + 3] = 255;
+      }
+      tctx.putImageData(id, 0, 0);
+    }
+    const pat = ctx.createPattern(tile, "repeat");
+    if (!pat) return;
+    ctx.save();
+    ctx.globalAlpha = 0.045;
+    ctx.globalCompositeOperation = "overlay";
+    ctx.fillStyle = pat;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  };
+}
+const drawGrain = makeGrain();
+/** m:ss.cs timecode (centiseconds) for the timeline. */
+function fmtMs(t: number): string {
+  if (!isFinite(t) || t < 0) t = 0;
+  const m = Math.floor(t / 60);
+  const s = Math.floor(t % 60);
+  const cs = Math.floor((t * 100) % 100);
+  return `${m}:${String(s).padStart(2, "0")}.${String(cs).padStart(2, "0")}`;
 }
 function ink(g: [string, string] | null, a = 1): string {
   if (!g) return `rgba(255,255,255,${a})`;
@@ -405,5 +539,31 @@ const CSS = `
 .stu-grad--none{background:
   linear-gradient(45deg,#3a3b40 25%,transparent 25%,transparent 75%,#3a3b40 75%) 0 0/12px 12px,
   linear-gradient(45deg,#3a3b40 25%,#222327 25%,#222327 75%,#3a3b40 75%) 6px 6px/12px 12px,#222327}
-.vid-trim{display:flex;flex-direction:column;gap:4px}
+.stu-check{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text);cursor:pointer;user-select:none}
+.stu-check input{accent-color:var(--accent);width:14px;height:14px}
+.stu-hint{margin-top:7px;font-size:11px;color:var(--text-faint)}
+
+/* Premium timeline */
+.vid-timeline{display:flex;align-items:center;gap:12px;padding:10px 16px;background:var(--bg-panel);
+  border-top:1px solid var(--border-subtle)}
+.vid-play{flex:none;width:34px;height:34px;display:grid;place-items:center;border:0;border-radius:9px;
+  background:var(--accent-grad);color:#fff;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+.vid-play:hover{filter:brightness(1.08)}
+.vid-tc{flex:none;font:600 12px/1 var(--font-mono);color:var(--text);min-width:120px}
+.vid-tc-dim{color:var(--text-faint)}
+.vid-track{position:relative;flex:1;height:56px;border-radius:10px;overflow:hidden;cursor:pointer;
+  background:var(--bg-sunken);border:1px solid var(--border);box-shadow:inset 0 0 0 1px rgba(255,255,255,.02)}
+.vid-strip{position:absolute;inset:0;background-size:cover;background-position:center;background-repeat:no-repeat;
+  image-rendering:auto}
+.vid-dim{position:absolute;top:0;bottom:0;background:rgba(12,12,14,.62);pointer-events:none;backdrop-filter:saturate(.4)}
+.vid-sel{position:absolute;top:0;bottom:0;pointer-events:none;border:2px solid var(--accent);border-radius:8px;
+  box-shadow:0 0 0 1px rgba(0,0,0,.35)}
+.vid-handle{position:absolute;top:0;bottom:0;width:14px;margin-left:-7px;display:grid;place-items:center;
+  cursor:ew-resize;z-index:3}
+.vid-handle span{display:block;width:6px;height:60%;border-radius:3px;background:var(--accent);
+  box-shadow:0 1px 4px rgba(0,0,0,.5)}
+.vid-handle:hover span{filter:brightness(1.15)}
+.vid-playhead{position:absolute;top:-2px;bottom:-2px;width:2px;margin-left:-1px;background:#fff;pointer-events:none;
+  box-shadow:0 0 6px rgba(0,0,0,.6);z-index:4}
+.vid-playhead::before{content:"";position:absolute;top:-1px;left:-4px;width:10px;height:6px;border-radius:2px;background:#fff}
 `;
