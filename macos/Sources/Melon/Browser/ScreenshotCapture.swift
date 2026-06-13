@@ -84,6 +84,25 @@ final class ScreenshotCapture: NSObject {
     }
 
     private func captureFullPage(host: WebTabHosting, view: NSView, browser: BrowserModel) {
+        // Prefer the DevTools-protocol capture (renders the whole scrollable page off-screen, so
+        // sticky/fixed elements appear exactly once — no scroll-and-stitch artifacts). Fall back to the
+        // scroll-and-stitch path only if the engine method is unavailable or returns nothing.
+        if let engine = EngineBridge.shared.engine, engine.captureFullPagePNG != nil {
+            engine.captureFullPagePNG!(forView: view) { [weak self] data in
+                DispatchQueue.main.async {
+                    if let data, !data.isEmpty {
+                        ScreenshotRelay.shared.open(pngData: data, browser: browser)
+                    } else {
+                        self?.captureFullPageStitch(host: host, view: view, browser: browser)
+                    }
+                }
+            }
+            return
+        }
+        captureFullPageStitch(host: host, view: view, browser: browser)
+    }
+
+    private func captureFullPageStitch(host: WebTabHosting, view: NSView, browser: BrowserModel) {
         // The engine JSON-ENCODES every eval result, so we return raw values/objects (NOT JSON.stringify,
         // which would double-encode) and parse the engine's JSON here.
         let metricsJS = "({sh:Math.max(document.body.scrollHeight,document.documentElement.scrollHeight,document.body.offsetHeight),ih:window.innerHeight,iw:window.innerWidth,sy:window.scrollY})"
@@ -164,7 +183,7 @@ final class ScreenshotCapture: NSObject {
           ov.style.cssText='position:fixed;z-index:2147483647;pointer-events:none;border:2px solid #0a84ff;background:rgba(10,132,255,.16);border-radius:3px;box-shadow:0 0 0 2000px rgba(0,0,0,.12)';
           document.body.appendChild(ov);
           function move(e){ var el=document.elementFromPoint(e.clientX,e.clientY); if(!el||el===ov)return; var r=el.getBoundingClientRect(); ov.style.left=r.left+'px';ov.style.top=r.top+'px';ov.style.width=r.width+'px';ov.style.height=r.height+'px'; window.__melonHover=el; }
-          function click(e){ e.preventDefault();e.stopPropagation(); var el=window.__melonHover; if(el){var r=el.getBoundingClientRect(); window.__melonPickResult={x:r.left,y:r.top,w:r.width,h:r.height};} else {window.__melonPickResult={cancel:true};} cleanup(); }
+          function click(e){ e.preventDefault();e.stopPropagation(); var el=window.__melonHover; if(el){var r=el.getBoundingClientRect(); var sx=window.scrollX||0, sy=window.scrollY||0; window.__melonPickResult={x:r.left+sx,y:r.top+sy,w:r.width,h:r.height};} else {window.__melonPickResult={cancel:true};} cleanup(); }
           function key(e){ if(e.key==='Escape'){window.__melonPickResult={cancel:true};cleanup();} }
           function cleanup(){ document.removeEventListener('mousemove',move,true);document.removeEventListener('click',click,true);document.removeEventListener('keydown',key,true); ov.remove(); window.__melonPick=false; }
           document.addEventListener('mousemove',move,true);document.addEventListener('click',click,true);document.addEventListener('keydown',key,true);
@@ -182,10 +201,20 @@ final class ScreenshotCapture: NSObject {
                 guard let m = Self.json(s) else { return }
                 if m["cancel"] != nil { return }
                 guard let x = m["x"] as? Double, let y = m["y"] as? Double,
-                      let w = m["w"] as? Double, let h = m["h"] as? Double, w > 1, h > 1,
-                      let data = EngineBridge.shared.engine?.snapshotPNG?(for: view) ?? nil,
+                      let w = m["w"] as? Double, let h = m["h"] as? Double, w > 1, h > 1 else { return }
+                // Prefer the DevTools-protocol clip capture (page coords, CSS px) — captures the element
+                // even if it's partly/fully outside the viewport, with no scroll juggling.
+                if let engine = EngineBridge.shared.engine, engine.captureClipPNG != nil {
+                    engine.captureClipPNG!(forView: view, x: x, y: y, width: w, height: h) { data in
+                        DispatchQueue.main.async {
+                            if let data, !data.isEmpty { ScreenshotRelay.shared.open(pngData: data, browser: browser) }
+                        }
+                    }
+                    return
+                }
+                // Fallback: crop the visible snapshot (only works if the element is on-screen).
+                guard let data = EngineBridge.shared.engine?.snapshotPNG?(for: view) ?? nil,
                       let img = NSImage(data: data) else { return }
-                // CSS px → snapshot px (snapshot height ÷ view height ≈ backing scale; CSS px ≈ view points).
                 let scale = img.size.height / view.bounds.height
                 let cropPx = CGRect(x: x * scale, y: y * scale, width: w * scale, height: h * scale)
                 if let cropped = img.cropped(toPixels: cropPx, flipY: true)?.pngData() {

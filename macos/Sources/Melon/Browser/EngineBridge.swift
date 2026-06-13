@@ -136,6 +136,16 @@ final class EngineBridge {
     /// Resolve a pending permission request. Chrome persists the decision per Profile (= per Space).
     /// ObjC selector `respondToPermission:allow:`.
     @objc optional func respondToPermission(_ requestId: String, allow: Bool)
+    /// The per-Space state (allow/block/ask) of the main permissions for `url`, keyed by capability.
+    @objc optional func permissionStates(forView view: NSView, url: String) -> [String: String]
+    /// Set one permission's per-Space state (allow/block/ask).
+    @objc optional func setPermission(forView view: NSView, url: String, type: String, state: String)
+
+    // MARK: - DevTools-protocol capture (full page / element) — no scroll-and-stitch
+    /// Full-page PNG via the DevTools protocol (captureBeyondViewport). Async; nil on failure.
+    @objc optional func captureFullPagePNG(forView view: NSView, completionHandler: @escaping (Data?) -> Void)
+    /// Clip (element/region) PNG via the DevTools protocol; rect in CSS px, page coordinates.
+    @objc optional func captureClipPNG(forView view: NSView, x: Double, y: Double, width: Double, height: Double, completionHandler: @escaping (Data?) -> Void)
 
     // MARK: - Web Store extensions (full MV3, §10, §15)
     /// Installed extensions as dicts: id, name, version, iconURL, enabled, optionsURL.

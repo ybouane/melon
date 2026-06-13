@@ -8,23 +8,33 @@ import SwiftUI
 @available(macOS 15.4, *)
 struct BrowserControlsButton: View {
     @ObservedObject var browser: BrowserModel
+    @ObservedObject var perms = PermissionStore.shared
     let tabId: UUID
     var accentHex: String?
     var refreshKey: Int
     @State private var show = false
 
+    /// A pending permission request makes the sliders icon glow so it's obvious where to decide.
+    private var hasPending: Bool { perms.pending != nil && browser.activeTabId == tabId }
+
     var body: some View {
         Button { show.toggle() } label: {
-            Image(systemName: "slider.horizontal.3")
+            Image(systemName: hasPending ? "slider.horizontal.3" : "slider.horizontal.3")
                 .font(.system(size: 13, weight: .medium))
                 .frame(width: 30, height: 30)
-                .foregroundStyle(Theme.frameText(accentHex).opacity(0.82))
+                .foregroundStyle(hasPending ? Theme.accent(accentHex) : Theme.frameText(accentHex).opacity(0.82))
+                .background { if hasPending { Circle().fill(Theme.accent(accentHex).opacity(0.16)) } }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help("Controls & Extensions")
         .popover(isPresented: $show, arrowEdge: .bottom) {
             BrowserControlsPopover(browser: browser, tabId: tabId).id(refreshKey)
+        }
+        // A permission request for THIS (focused) tab pops the menu open so the user can decide right
+        // where the address-bar tools live — the request UI is part of the same popover.
+        .onChange(of: perms.pending?.id) { _, id in
+            if id != nil, browser.activeTabId == tabId { show = true }
         }
     }
 }
@@ -41,6 +51,9 @@ private struct BrowserControlsPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            // A pending capability request (clipboard/camera/…) shows right here, at the top of the menu.
+            PermissionRequestBanner()
+
             // Quick actions (Arc's top icon row).
             HStack(spacing: 8) {
                 action("square.and.arrow.up", "Share") { share() }
@@ -77,6 +90,10 @@ private struct BrowserControlsPopover: View {
             if browser.canCast(tabId) {
                 tapRow("airplayvideo", "Cast…") { browser.castTab(tabId) }
             }
+
+            // Per-site permissions (camera/mic/location/notifications/clipboard) for the current page,
+            // editable inline — the same per-Space content settings the prompt writes to.
+            PermissionSettingsSection(browser: browser, tabId: tabId)
 
             Divider().overlay(Theme.separator)
             HStack(spacing: 8) {
@@ -241,6 +258,60 @@ private struct BrowserControlsPopover: View {
             manager.installFromWebStore(field.stringValue)
         }
     }
+}
+
+/// The main per-site permissions (camera · microphone · location · notifications · clipboard) shown
+/// inline in the tool menu, Chrome/Arc style. Reads/writes the Space's content settings via the engine.
+@available(macOS 15.4, *)
+private struct PermissionSettingsSection: View {
+    @ObservedObject var browser: BrowserModel
+    let tabId: UUID
+    @State private var states: [String: String] = [:]
+    private static let order = ["camera", "microphone", "location", "notifications", "clipboard"]
+
+    /// Only meaningful for real web pages (skip melon://, blank, chrome://).
+    private var url: String? {
+        guard let u = browser.info(tabId)?.url, u.hasPrefix("http://") || u.hasPrefix("https://") else { return nil }
+        return u
+    }
+
+    var body: some View {
+        if let url, let view = browser.host(for: tabId)?.view {
+            Divider().overlay(Theme.separator)
+            Text("SITE PERMISSIONS").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textFaint)
+                .padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 2)
+            ForEach(Self.order, id: \.self) { key in row(key: key, url: url, view: view) }
+            .padding(.bottom, 4)
+            .onAppear { states = EngineBridge.shared.engine?.permissionStates?(forView: view, url: url) ?? [:] }
+        }
+    }
+
+    private func set(_ key: String, _ state: String, _ view: NSView, _ url: String) {
+        EngineBridge.shared.engine?.setPermission?(forView: view, url: url, type: key, state: state)
+        states = EngineBridge.shared.engine?.permissionStates?(forView: view, url: url) ?? states
+    }
+
+    @ViewBuilder private func row(key: String, url: String, view: NSView) -> some View {
+        let meta = PermissionMeta.info(key)
+        let state = states[key] ?? "ask"
+        HStack(spacing: 10) {
+            Image(systemName: meta.icon).font(.system(size: 13)).foregroundStyle(Theme.textMuted).frame(width: 22)
+            Text(meta.noun).font(.system(size: 12)).foregroundStyle(Theme.text)
+            Spacer()
+            Menu {
+                Button("Allow") { set(key, "allow", view, url) }
+                Button("Block") { set(key, "block", view, url) }
+                Button("Ask (default)") { set(key, "ask", view, url) }
+            } label: {
+                HStack(spacing: 3) {
+                    Text(label(state)).font(.system(size: 11, weight: .medium)).foregroundStyle(color(state))
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 8)).foregroundStyle(Theme.textFaint)
+                }.contentShape(Rectangle())
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        }.padding(.horizontal, 14).padding(.vertical, 5)
+    }
+    private func label(_ s: String) -> String { s == "allow" ? "Allowed" : s == "block" ? "Blocked" : "Ask" }
+    private func color(_ s: String) -> Color { s == "allow" ? Theme.doneUnseen : s == "block" ? Theme.needsYou : Theme.textMuted }
 }
 
 /// One extension icon tile in the controls grid: click opens its popup (or dispatches onClicked),
