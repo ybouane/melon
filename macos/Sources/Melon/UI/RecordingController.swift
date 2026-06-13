@@ -48,19 +48,27 @@ final class RecordingController {
         }
         self.browser = browser
         self.parentWindow = window
+        // Square off the card corners for a tab recording so the captured rectangle is clean (no rounded
+        // corners leaking the space-color frame). Restored on stop.
+        flattenedCard = (scope == .tab)
+        if flattenedCard { browser.hostView?.setCardCornersFlat(true) }
         let contentRect: CGRect? = (scope == .tab) ? contentRectInWindow(view: view, window: window) : nil
         Task {
             do {
                 try await ScreenRecorder.shared.start(scope: scope, window: window, contentRect: contentRect)
             } catch {
+                browser.hostView?.setCardCornersFlat(false)
+                flattenedCard = false
                 present(error: "Couldn't start recording. Grant Screen Recording permission in System Settings ▸ Privacy & Security, then try again.")
             }
         }
     }
+    private var flattenedCard = false
 
     /// Stop the active recording and open it in the Video Studio modal (the recording counterpart of the
     /// screenshot studio — trim, frame, export). Falls back to revealing the file if anything is missing.
     func stopAndSave() async {
+        if flattenedCard { browser?.hostView?.setCardCornersFlat(false); flattenedCard = false }
         guard let url = await ScreenRecorder.shared.stop() else { return }
         guard let browser, let parentWindow, let data = try? Data(contentsOf: url) else {
             NSWorkspace.shared.activateFileViewerSelecting([url]); return

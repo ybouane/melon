@@ -43,6 +43,12 @@ final class TabHostView: NSView {
 
     // MARK: - Drag-to-split (drop a sidebar tab onto the content)
 
+    /// Flatten/restore every visible pane's card corners (used around a tab screen-recording so the
+    /// capture is rectangular).
+    func setCardCornersFlat(_ flat: Bool) {
+        for pane in panes.values { pane.setCardCornersFlat(flat) }
+    }
+
     /// The pane-insertion index a drop at `sender`'s location maps to (along the split axis): 0 = before
     /// the first pane, order.count = after the last.
     private func dropIndex(_ sender: NSDraggingInfo) -> Int {
@@ -271,6 +277,12 @@ final class PaneView: NSView {
         view.frame = card.bounds
         view.autoresizingMask = [.width, .height]
         card.addSubview(view)
+    }
+
+    /// Square off the card corners while recording so a screen-capture of the tab is a clean rectangle
+    /// (the rounded card otherwise leaves the window's space-color bleeding into the recorded corners).
+    func setCardCornersFlat(_ flat: Bool) {
+        card.layer?.cornerRadius = flat ? 0 : Theme.cardRadius
     }
 
     // Show the accent focus ring only when split (with one pane there's nothing to disambiguate).
