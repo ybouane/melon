@@ -111,6 +111,11 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       }
     });
 
+    // Copy-on-select (like tmux / Linux terminals): selecting text copies it immediately, so it works
+    // even though the native Edit▸Copy menu intercepts ⌘C (xterm's selection isn't a DOM selection the
+    // browser's Copy() can see). ⌘V / right-click paste from the clipboard.
+    term.onSelectionChange(() => { const sel = term.getSelection(); if (sel) void navigator.clipboard.writeText(sel); });
+
     let disposed = false;
     let unsub: (() => void) | null = null;
     let termId: string | null = null;
