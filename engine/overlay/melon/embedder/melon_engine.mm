@@ -3895,6 +3895,18 @@ struct MelonDevToolsHost {
 #pragma mark - WebContents creation + native view
 
 - (NSView*)makeWebContentsViewWithProfileId:(NSString*)profileId {
+  return [self makeWebContentsViewWithProfileId:profileId internal:NO];
+}
+
+// Internal tool views (terminal / screenshot / editor / …) are TRUSTED, chromeless views — NOT web
+// pages. They must NOT inherit page-tab machinery: no extension content-script injection, no Web Store
+// hooks, no session tab id. Permissions auto-allow (our own UI shouldn't prompt itself). This is what
+// the shell uses for ?tool= tabs.
+- (NSView*)makeInternalWebContentsViewWithProfileId:(NSString*)profileId {
+  return [self makeWebContentsViewWithProfileId:profileId internal:YES];
+}
+
+- (NSView*)makeWebContentsViewWithProfileId:(NSString*)profileId internal:(BOOL)isInternal {
   Profile* profile = [self profileForId:profileId];
   if (!profile) {
     // No browser process yet (initializeBrowserProcess not completed). Return an empty view so
@@ -3915,41 +3927,51 @@ struct MelonDevToolsHost {
   // but its <all_urls> content script never runs on the page). CreateExtensionWebContentsObserver
   // wires the per-WebContents extension state (frame registration, script injection plumbing) so
   // loaded extensions' content scripts run on the pages this view shows.
-  if (extensions::ExtensionsBrowserClient* ext_client =
-          extensions::ExtensionsBrowserClient::Get()) {
-    ext_client->CreateExtensionWebContentsObserver(raw);
+  // INTERNAL views deliberately SKIP this — an installed ad-blocker/password-manager must never
+  // inject its content scripts into the terminal/screenshot/editor UI.
+  if (!isInternal) {
+    if (extensions::ExtensionsBrowserClient* ext_client =
+            extensions::ExtensionsBrowserClient::Get()) {
+      ext_client->CreateExtensionWebContentsObserver(raw);
+    }
   }
 
   // Favicon: attach the per-WebContents ContentFaviconDriver (chrome normally does this via
   // TabHelpers::AttachTabHelpers; our bare WebContents has none). It listens for the page's
   // <link rel="icon"> + manifest icons, fetches/decodes them via the Profile's FaviconService, and
   // notifies FaviconDriverObservers — which is how MelonWebContentsObserver picks up the favicon to
-  // put in the state dict pushed to Swift. Safe no-op if the driver already exists.
-  favicon::CreateContentFaviconDriverForWebContents(raw);
+  // put in the state dict pushed to Swift. Safe no-op if the driver already exists. Internal views get
+  // a shell-assigned icon instead, so skip the driver.
+  if (!isInternal) {
+    favicon::CreateContentFaviconDriverForWebContents(raw);
+  }
 
   // Give the WebContents a stable tab id (SessionID). chrome attaches this via TabHelpers for every
   // tab; a bare embedded WebContents has none, so ExtensionTabUtil::CreateTabObject would report tab
   // id -1 and the extension action onClicked dispatch (performExtensionAction:) would have no tab to
   // hand the extension. CreateSessionServiceTabHelper assigns the SessionTabHelper that backs
-  // ExtensionTabUtil::GetTabId. It is also harmless for pages that never touch extensions.
-  CreateSessionServiceTabHelper(raw);
+  // ExtensionTabUtil::GetTabId. It is also harmless for pages that never touch extensions. Internal
+  // views are not extension-addressable, so skip it.
+  if (!isInternal) {
+    CreateSessionServiceTabHelper(raw);
+  }
 
   // Page zoom (⌘+/-/0): chrome attaches the ZoomController via TabHelpers; a bare WebContents has none,
   // so zoom::ZoomController::FromWebContents() returned null and -setZoom:in: silently no-oped. Create
   // it here so SetZoomLevel actually takes effect.
   zoom::ZoomController::CreateForWebContents(raw);
 
-  // Permissions (per-Space, like Chrome/Arc): chrome attaches the PermissionRequestManager via
-  // TabHelpers; a bare WebContents has none, so navigator.clipboard.readText()/getUserMedia()/etc.
-  // permission requests had no broker and their promises hung forever. Attach the manager and
-  // install OUR prompt factory — the production PermissionPrompt::Create needs a Browser/BrowserView
-  // surface Mode B lacks (it would crash/return null, the real reason requests never surfaced). Our
-  // factory routes each request to the Swift shell; chrome persists the decision in the Profile's
-  // content settings (= per Space), so a decided origin won't prompt again.
+  // Permissions: regular pages get the per-Space prompt+persist (PermissionRequestManager + our
+  // factory). INTERNAL tool views are our own trusted UI — auto-allow (e.g. the studio reads the
+  // clipboard) instead of prompting ourselves.
   permissions::PermissionRequestManager::CreateForWebContents(raw);
   if (auto* prm = permissions::PermissionRequestManager::FromWebContents(raw)) {
-    prm->set_view_factory_for_testing(
-        base::BindRepeating(&melon::MelonPermissionPrompt::Create));
+    if (isInternal) {
+      prm->set_auto_response_for_test(permissions::PermissionRequestManager::ACCEPT_ALL);
+    } else {
+      prm->set_view_factory_for_testing(
+          base::BindRepeating(&melon::MelonPermissionPrompt::Create));
+    }
   }
 
   // The NSView that hosts the renderer — exactly what content_shell adds as a subview
@@ -3987,8 +4009,9 @@ struct MelonDevToolsHost {
   // TASK 3: install the Chrome Web Store observer. On chromewebstore.google.com it injects the
   // "Add to Chrome" hook and routes detected install clicks to installExtensionFromWebStoreId:. Weak
   // self so a late callback after engine teardown is a safe no-op (UI thread = main thread, where
-  // teardown also runs, so no race).
+  // teardown also runs, so no race). Internal tool views never visit the Web Store — skip it.
   __weak MelonEngine* weakSelf = self;
+  if (!isInternal)
   tab->web_store_observer = std::make_unique<melon::MelonWebStoreInstallObserver>(
       raw,
       base::BindRepeating(^(NSString* extId) {

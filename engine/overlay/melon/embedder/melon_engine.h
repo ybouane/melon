@@ -202,6 +202,12 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSView*)makeWebContentsViewWithProfileId:(NSString*)profileId
     NS_SWIFT_NAME(makeWebContentsView(profileId:));
 
+// Like the above but for an INTERNAL TOOL view (terminal / screenshot / editor / …): a trusted,
+// chromeless view that does NOT get extension content-script injection, Web Store hooks, or a session
+// tab id, and whose permission requests auto-allow (our own UI never prompts itself).
+- (NSView*)makeInternalWebContentsViewWithProfileId:(NSString*)profileId
+    NS_SWIFT_NAME(makeInternalWebContentsView(profileId:));
+
 // Navigation + lifecycle, addressed by the view returned above.
 - (void)load:(NSURL*)url in:(NSView*)view;
 - (void)loadHTML:(NSString*)html baseURL:(nullable NSURL*)baseURL in:(NSView*)view;
