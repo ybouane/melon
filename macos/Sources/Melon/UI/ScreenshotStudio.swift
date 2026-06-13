@@ -55,6 +55,9 @@ final class ScreenshotStudio: NSObject, NSWindowDelegate {
         panel.setFrameOrigin(NSPoint(x: pf.minX + (pf.width - w) / 2, y: pf.minY + (pf.height - h) / 2))
         parent.addChildWindow(panel, ordered: .above)
         panel.makeKeyAndOrderFront(nil)
+        // Focus the web editor so it receives keystrokes AND ⌘-key edit shortcuts (the modal otherwise
+        // swallows them — copy/paste/select-all in a field stop working).
+        panel.makeFirstResponder(host.view)
         self.panel = panel
     }
 
@@ -75,6 +78,23 @@ private final class StudioPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) { onCancel?() }
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { onCancel?() } else { super.keyDown(with: event) }
+    }
+    // Route the standard edit shortcuts to the focused web view (a child modal panel doesn't get them
+    // from the main menu, so ⌘C/⌘V/⌘X/⌘A stopped working inside the editor's text fields).
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.contains(.command), !event.modifierFlags.contains(.option),
+           !event.modifierFlags.contains(.control) {
+            let sel: Selector?
+            switch event.charactersIgnoringModifiers {
+            case "c": sel = #selector(NSText.copy(_:))
+            case "v": sel = #selector(NSText.paste(_:))
+            case "x": sel = #selector(NSText.cut(_:))
+            case "a": sel = #selector(NSText.selectAll(_:))
+            default: sel = nil
+            }
+            if let sel, NSApp.sendAction(sel, to: nil, from: self) { return true }
+        }
+        return super.performKeyEquivalent(with: event)
     }
 }
 
