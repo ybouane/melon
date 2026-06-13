@@ -72,6 +72,12 @@
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents_delegate.h"
+// JavaScript dialogs (alert/confirm/prompt + beforeunload) and <input type=file> file chooser — Mode B
+// has no chrome Browser to host these, so we show native NSAlert / NSOpenPanel directly.
+#include "content/public/browser/javascript_dialog_manager.h"
+#include "content/public/common/javascript_dialog_type.h"
+#include "content/public/browser/file_select_listener.h"
+#include "third_party/blink/public/mojom/choosers/file_chooser.mojom.h"
 #include "content/public/common/isolated_world_ids.h"
 #include "content/public/common/main_function_params.h"
 #include "third_party/blink/public/common/context_menu_data/edit_flags.h"
@@ -1099,11 +1105,12 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
       }
       break;
     case kMelonCtxInspectElement:
-      // Open DevTools for this frame at the click point via the crash-safe helper (see
-      // melon::OpenInspectorForFrame). Melon hosts a bare WebContents with NO chrome Browser, so the
-      // old direct DevToolsWindow::InspectElement path crashed — the helper opens DevTools in a way
-      // that does not require a Browser, or safely no-ops if it can't.
-      if (_frame) {
+      // Prefer the DOCKED DevTools (same as ⌥⌘I): route through the shell so right-click → Inspect
+      // Element docks like Chrome instead of opening a separate undocked window. Fall back to the
+      // standalone window helper only if no shell observer is installed.
+      if (melon::g_contextMenuObserver) {
+        melon::MelonFireContextAction(@"inspect", @"");
+      } else if (_frame) {
         melon::OpenInspectorForFrame(_frame, _x, _y);
       }
       break;
@@ -2320,10 +2327,138 @@ class MelonWebStoreInstallObserver : public content::WebContentsObserver {
 //   • OpenURL/OpenURLFromTab -> navigates the same WebContents (the engine owns no tab manager; the
 //     Swift shell owns tabs — this is the seam a future shell hook would replace).
 // One instance per hosted WebContents; owned by MelonTab.
+// App-modal JavaScript dialog manager: alert / confirm / prompt + beforeunload. Mode B has no chrome
+// Browser to host chrome's tab-modal dialog, so we show a native NSAlert on the UI thread (which is the
+// main thread the modal runs on) and run the page's reply callback. Without this, alert()/confirm()/
+// prompt() and beforeunload were silent no-ops (the JS promise never settled).
+class MelonJSDialogManager : public content::JavaScriptDialogManager {
+ public:
+  static MelonJSDialogManager* GetInstance() {
+    static base::NoDestructor<MelonJSDialogManager> m;
+    return m.get();
+  }
+
+  void RunJavaScriptDialog(content::WebContents* web_contents,
+                           content::RenderFrameHost* render_frame_host,
+                           content::JavaScriptDialogType dialog_type,
+                           const std::u16string& message_text,
+                           const std::u16string& default_prompt_text,
+                           DialogClosedCallback callback,
+                           bool* did_suppress_message) override {
+    @autoreleasepool {
+      NSAlert* alert = [[NSAlert alloc] init];
+      alert.alertStyle = NSAlertStyleInformational;
+      std::string host;
+      if (render_frame_host) {
+        host = std::string(render_frame_host->GetLastCommittedURL().host());
+      }
+      alert.messageText = host.empty() ? @"This page says:"
+                                       : [NSString stringWithFormat:@"“%s” says:", host.c_str()];
+      alert.informativeText = base::SysUTF16ToNSString(message_text);
+      NSTextField* input = nil;
+      if (dialog_type == content::JAVASCRIPT_DIALOG_TYPE_PROMPT) {
+        input = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 280, 24)];
+        input.stringValue = base::SysUTF16ToNSString(default_prompt_text);
+        alert.accessoryView = input;
+      }
+      [alert addButtonWithTitle:@"OK"];
+      if (dialog_type != content::JAVASCRIPT_DIALOG_TYPE_ALERT) {
+        [alert addButtonWithTitle:@"Cancel"];
+      }
+      if (input) {
+        [alert.window setInitialFirstResponder:input];
+      }
+      NSModalResponse resp = [alert runModal];
+      bool ok = (resp == NSAlertFirstButtonReturn);
+      std::u16string text = input ? base::SysNSStringToUTF16(input.stringValue) : default_prompt_text;
+      std::move(callback).Run(ok, text);
+    }
+  }
+
+  void RunBeforeUnloadDialog(content::WebContents* web_contents,
+                             content::RenderFrameHost* render_frame_host,
+                             bool is_reload,
+                             DialogClosedCallback callback) override {
+    @autoreleasepool {
+      NSAlert* alert = [[NSAlert alloc] init];
+      alert.alertStyle = NSAlertStyleWarning;
+      alert.messageText = is_reload ? @"Reload site?" : @"Leave site?";
+      alert.informativeText = @"Changes you made may not be saved.";
+      [alert addButtonWithTitle:is_reload ? @"Reload" : @"Leave"];
+      [alert addButtonWithTitle:@"Stay"];
+      NSModalResponse resp = [alert runModal];
+      std::move(callback).Run(resp == NSAlertFirstButtonReturn, std::u16string());
+    }
+  }
+
+  bool HandleJavaScriptDialog(content::WebContents*, bool, const std::u16string*) override {
+    return false;
+  }
+  void CancelDialogs(content::WebContents*, bool) override {}
+};
+
 class MelonWebContentsDelegate : public content::WebContentsDelegate {
  public:
   MelonWebContentsDelegate() : controller_([[MelonContextMenuController alloc] init]) {}
   ~MelonWebContentsDelegate() override = default;
+
+  // alert / confirm / prompt + beforeunload (see MelonJSDialogManager).
+  content::JavaScriptDialogManager* GetJavaScriptDialogManager(
+      content::WebContents*) override {
+    return MelonJSDialogManager::GetInstance();
+  }
+
+  // <input type=file> (and directory upload). The default no-ops, so file inputs did nothing — show a
+  // native open/save panel on the UI thread and hand the chosen file(s) back to the renderer.
+  void RunFileChooser(content::RenderFrameHost* render_frame_host,
+                      scoped_refptr<content::FileSelectListener> listener,
+                      const blink::mojom::FileChooserParams& params) override {
+    @autoreleasepool {
+      using Mode = blink::mojom::FileChooserParams::Mode;
+      const bool wantDir = (params.mode == Mode::kUploadFolder || params.mode == Mode::kOpenDirectory);
+      std::vector<blink::mojom::FileChooserFileInfoPtr> files;
+      base::FilePath base_dir;
+
+      if (params.mode == Mode::kSave) {
+        NSSavePanel* save = [NSSavePanel savePanel];
+        if (!params.default_file_name.empty()) {
+          save.nameFieldStringValue = base::SysUTF8ToNSString(params.default_file_name.BaseName().value());
+        }
+        if ([save runModal] != NSModalResponseOK || !save.URL) {
+          listener->FileSelectionCanceled();
+          return;
+        }
+        auto info = blink::mojom::NativeFileInfo::New();
+        info->file_path = base::FilePath(base::SysNSStringToUTF8(save.URL.path));
+        files.push_back(blink::mojom::FileChooserFileInfo::NewNativeFile(std::move(info)));
+        listener->FileSelected(std::move(files), base_dir, params.mode);
+        return;
+      }
+
+      NSOpenPanel* panel = [NSOpenPanel openPanel];
+      panel.canChooseFiles = !wantDir;
+      panel.canChooseDirectories = wantDir;
+      panel.allowsMultipleSelection = (params.mode == Mode::kOpenMultiple);
+      panel.resolvesAliases = YES;
+      if (!params.title.empty()) {
+        panel.message = base::SysUTF16ToNSString(params.title);
+      }
+      if ([panel runModal] != NSModalResponseOK || panel.URLs.count == 0) {
+        listener->FileSelectionCanceled();
+        return;
+      }
+      if (wantDir && panel.URLs.firstObject) {
+        base_dir = base::FilePath(base::SysNSStringToUTF8(panel.URLs.firstObject.path));
+      }
+      for (NSURL* url in panel.URLs) {
+        auto info = blink::mojom::NativeFileInfo::New();
+        info->file_path = base::FilePath(base::SysNSStringToUTF8(url.path));
+        info->display_name = base::SysNSStringToUTF16(url.lastPathComponent);
+        files.push_back(blink::mojom::FileChooserFileInfo::NewNativeFile(std::move(info)));
+      }
+      listener->FileSelected(std::move(files), base_dir, params.mode);
+    }
+  }
 
   // content::WebContentsDelegate:
   bool HandleContextMenu(content::RenderFrameHost& render_frame_host,
@@ -4691,15 +4826,48 @@ struct MelonDevToolsHost {
 }
 
 - (void)removeExtension:(NSString*)extId {
-  extensions::ExtensionRegistrar* registrar = [self extensionRegistrar];
-  if (!registrar) {
+  Profile* profile = [self extensionProfile];
+  if (!profile) {
     return;
   }
-  std::u16string error;
-  registrar->UninstallExtension(ToStd(extId),
-                                extensions::UNINSTALL_REASON_USER_INITIATED,
-                                &error);
-  [self notifyExtensionObservers];
+  const std::string id = ToStd(extId);
+  // A live action popup bound to THIS extension would be torn down out from under us mid-uninstall
+  // (a crash). Close any open popup first.
+  [self dismissExtensionPopup];
+  extensions::ExtensionRegistry* registry = extensions::ExtensionRegistry::Get(profile);
+  const extensions::Extension* ext = registry ? registry->GetInstalledExtension(id) : nullptr;
+  if (!ext) {
+    [self notifyExtensionObservers];  // already gone — just refresh the shell
+    return;
+  }
+  // Component (built-in) extensions are not user-removable; UninstallExtension would CHECK-fail.
+  if (extensions::Manifest::IsComponentLocation(ext->location())) {
+    NSLog(@"[MelonEngine] removeExtension: '%@' is a component extension — not removable", extId);
+    return;
+  }
+  // Defer the actual uninstall to a fresh UI-thread task so the registry is never mutated
+  // re-entrantly from the UI/observer callback that triggered removal, and so any view still
+  // referencing the extension has fully unwound. This is the crash the user hit removing an extension.
+  __weak MelonEngine* weakSelf = self;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(^{
+    MelonEngine* s = weakSelf;
+    if (!s) {
+      return;
+    }
+    Profile* p = [s extensionProfile];
+    extensions::ExtensionRegistrar* r = p ? extensions::ExtensionRegistrar::Get(p) : nullptr;
+    if (!r) {
+      return;
+    }
+    std::u16string error;
+    r->UninstallExtension(id, extensions::UNINSTALL_REASON_USER_INITIATED, &error,
+                          base::NullCallback());
+    if (!error.empty()) {
+      NSLog(@"[MelonEngine] removeExtension '%s' error: %@", id.c_str(),
+            base::SysUTF16ToNSString(error));
+    }
+    [s notifyExtensionObservers];
+  }));
 }
 
 - (void)openExtensionOptions:(NSString*)extId {
