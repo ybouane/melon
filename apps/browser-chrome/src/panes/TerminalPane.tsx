@@ -1,14 +1,22 @@
 /**
- * Terminal pane — xterm.js bound to a Core PTY over raw streams (PLAN.md §9.2). The PTY is a
- * Core-owned resource: closing this view detaches it but does NOT kill it (§1.3).
+ * Terminal pane — a state-of-the-art xterm.js terminal bound to a Core PTY over raw streams
+ * (PLAN.md §9.2). The PTY is a Core-owned resource: closing the view detaches it but does NOT kill it
+ * (§1.3). VSCode-grade features: WebGL renderer, clickable web links + file:line detection, find
+ * (⌘F), copy/paste/clear shortcuts, Unicode 11 widths, a block cursor, and a robust reflow so
+ * switching tabs never corrupts a running TUI.
  */
 import { FitAddon } from "@xterm/addon-fit";
-import { Terminal } from "@xterm/xterm";
-import { useEffect, useRef, type ReactNode } from "react";
+import { WebLinksAddon } from "@xterm/addon-web-links";
+import { SearchAddon } from "@xterm/addon-search";
+import { Unicode11Addon } from "@xterm/addon-unicode11";
+import { WebglAddon } from "@xterm/addon-webgl";
+import { Terminal, type IDisposable, type ILink } from "@xterm/xterm";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import { useClient } from "@melon/client";
 import type { TerminalSession } from "@melon/types";
 import { paneParams } from "./util.js";
+import { toolURL } from "../toolUrl.js";
 
 // A VSCode-grade dark palette so TUIs (Claude, vim, htop…) render with correct, vivid ANSI colors.
 const THEME = {
@@ -20,40 +28,93 @@ const THEME = {
   brightBlue: "#57c7ff", brightMagenta: "#ff6ac1", brightCyan: "#9aedfe", brightWhite: "#f1f1f0",
 };
 
+// file or file:line[:col] — needs either a slash OR a trailing :line so plain words/versions (1.2.3)
+// don't match. Opens the matched path in an editor tab.
+const FILE_RE = /(?:\.{0,2}\/)?(?:[\w.\-]+\/)+[\w.\-]+\.[A-Za-z][\w]{0,8}(?::\d+(?::\d+)?)?|[\w.\-]+\.[A-Za-z][\w]{0,8}:\d+(?::\d+)?/g;
+
 export function TerminalPane(props: IDockviewPanelProps): ReactNode {
   const client = useClient();
   const { spaceId, command } = paneParams(props);
   const hostRef = useRef<HTMLDivElement>(null);
+  const termRef = useRef<Terminal | null>(null);
+  const searchRef = useRef<SearchAddon | null>(null);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findText, setFindText] = useState("");
 
   useEffect(() => {
     if (!spaceId || !hostRef.current) return;
     const term = new Terminal({
       fontSize: 13,
-      // A LITERAL font stack — xterm measures the font on a canvas, where CSS var() does NOT resolve
-      // (the previous `var(--font-mono)` silently fell back to a default → the "weird font").
+      // A LITERAL font stack — xterm measures the font on a canvas, where CSS var() does NOT resolve.
       fontFamily: '"SFMono-Regular", "SF Mono", Menlo, Monaco, "JetBrains Mono", "Cascadia Code", "Courier New", monospace',
-      fontWeight: "400",
-      fontWeightBold: "600",
-      lineHeight: 1.2,
-      letterSpacing: 0,
+      fontWeight: "400", fontWeightBold: "600", lineHeight: 1.2, letterSpacing: 0,
       theme: THEME,
       cursorBlink: true,
-      cursorStyle: "bar",
+      cursorStyle: "block",        // VSCode/iTerm-style block cursor
+      cursorInactiveStyle: "outline",
       scrollback: 10000,
-      macOptionIsMeta: true,        // ⌥ acts as Meta — essential for shells / TUIs like Claude
+      macOptionIsMeta: true,
       macOptionClickForcesSelection: true,
       allowProposedApi: true,
       drawBoldTextInBrightColors: true,
     });
+    termRef.current = term;
+
     const fit = new FitAddon();
+    const search = new SearchAddon();
+    searchRef.current = search;
     term.loadAddon(fit);
+    term.loadAddon(search);
+    term.loadAddon(new Unicode11Addon());
+    term.unicode.activeVersion = "11";
+    // Clickable web links → open in a new Melon tab.
+    term.loadAddon(new WebLinksAddon((_e, uri) => window.open(uri, "_blank")));
     term.open(hostRef.current);
-    // Fit AFTER layout settles (open() inside a freshly-shown pane can measure 0×0 → wrong size).
-    requestAnimationFrame(() => { fit.fit(); term.focus(); });
+    // WebGL renderer for crisp, fast text (fall back silently to the DOM renderer if unavailable).
+    try {
+      const webgl = new WebglAddon();
+      webgl.onContextLoss(() => webgl.dispose());
+      term.loadAddon(webgl);
+    } catch { /* DOM renderer */ }
+
+    // file:line detection → open the file in an editor tab.
+    const fileLinks: IDisposable = term.registerLinkProvider({
+      provideLinks(y, cb) {
+        const line = term.buffer.active.getLine(y - 1);
+        if (!line) { cb(undefined); return; }
+        const text = line.translateToString(true);
+        const links: ILink[] = [];
+        for (const m of text.matchAll(FILE_RE)) {
+          const raw = m[0]; const idx = m.index ?? 0;
+          const [path, lineNo] = raw.split(":");
+          links.push({
+            range: { start: { x: idx + 1, y }, end: { x: idx + raw.length, y } },
+            text: raw,
+            activate: () => window.open(toolURL("editor", { path, line: lineNo }), "_blank"),
+          });
+        }
+        cb(links.length ? links : undefined);
+      },
+    });
+
+    // ⌘-shortcuts handled here (return false → NOT forwarded to the PTY). Everything else — including
+    // Ctrl-C/Ctrl-K/arrows/etc. — passes straight through to the shell.
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.type !== "keydown" || !e.metaKey || e.ctrlKey || e.altKey) return true;
+      switch (e.key.toLowerCase()) {
+        case "c": if (term.hasSelection()) { void navigator.clipboard.writeText(term.getSelection()); return false; } return true;
+        case "v": void navigator.clipboard.readText().then((t) => term.paste(t)); return false;
+        case "a": term.selectAll(); return false;
+        case "k": term.clear(); return false;           // clear screen + scrollback (iTerm/VSCode ⌘K)
+        case "f": setFindOpen((o) => !o); return false;
+        default: return true;
+      }
+    });
 
     let disposed = false;
     let unsub: (() => void) | null = null;
     let termId: string | null = null;
+    requestAnimationFrame(() => { fit.fit(); term.focus(); });
 
     void client
       .call("pty.create", { spaceId, cols: term.cols, rows: term.rows })
@@ -62,25 +123,22 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
         termId = session.id;
         unsub = client.onStream(session.id, (data) => term.write(data));
         term.onData((d) => client.sendStream(session.id, d));
+        // Update the tab title from the shell's window title (OSC 0/2).
+        term.onTitleChange((t) => { if (t) document.title = t; });
         if (command) client.sendStream(session.id, command + "\n");
       })
       .catch((e) => term.writeln(`\r\n[failed to start terminal: ${String(e)}]`));
 
-    // Re-fit + push the new size to the PTY (and redraw). Used on container resize AND whenever the
-    // tab becomes visible again — switching away/back used to leave xterm at a stale size so the TUI
-    // looked broken until you manually resized the window.
     const reflow = () => {
-      if (disposed || !hostRef.current || hostRef.current.clientHeight < 2) return;
+      if (disposed || !hostRef.current || hostRef.current.clientHeight < 4 || hostRef.current.clientWidth < 20) return;
       fit.fit();
       term.refresh(0, term.rows - 1);
       if (termId) void client.call("pty.resize", { id: termId, cols: term.cols, rows: term.rows });
     };
-
     const ro = new ResizeObserver(reflow);
     ro.observe(hostRef.current);
-
-    // When the engine re-shows this tab's WebContents (switch back), the element size is unchanged so
-    // the ResizeObserver won't fire — but xterm still needs a refit/redraw + focus.
+    // The engine keeps this WebContents mounted on tab switch (no detach), but a redraw + refocus on
+    // re-show is still nice.
     const onVisible = () => { if (document.visibilityState === "visible") requestAnimationFrame(() => { reflow(); term.focus(); }); };
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", onVisible);
@@ -92,16 +150,51 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
       window.removeEventListener("pageshow", onVisible);
+      fileLinks.dispose();
       unsub?.();
       term.dispose();
+      termRef.current = null;
       // Intentionally NOT killing the PTY — it survives the view (resource, §1.3).
     };
   }, [client, spaceId, command]);
 
+  // Right-click → copy selection / paste (the terminal isn't a text field, so the generic menu skips it).
+  const onContextMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const term = termRef.current; if (!term) return;
+    if (term.hasSelection()) { void navigator.clipboard.writeText(term.getSelection()); term.clearSelection(); }
+    else void navigator.clipboard.readText().then((t) => t && term.paste(t));
+  };
+
+  const runFind = (back = false) => {
+    const s = searchRef.current; if (!s || !findText) return;
+    back ? s.findPrevious(findText) : s.findNext(findText);
+  };
+
   if (!spaceId) return <div className="pane"><div className="muted" style={{ padding: 12 }}>Terminal needs a folder-backed Space.</div></div>;
   return (
-    <div className="pane" onMouseDown={() => hostRef.current?.querySelector("textarea")?.focus()}>
+    <div className="pane" style={{ position: "relative" }} onMouseDown={() => termRef.current?.focus()} onContextMenu={onContextMenu}>
+      {findOpen && (
+        <div className="term-find">
+          <input autoFocus value={findText} placeholder="Find"
+            onChange={(e) => { setFindText(e.target.value); requestAnimationFrame(() => runFind()); }}
+            onKeyDown={(e) => { if (e.key === "Enter") runFind(e.shiftKey); if (e.key === "Escape") { setFindOpen(false); termRef.current?.focus(); } }} />
+          <button onClick={() => runFind(true)} title="Previous">↑</button>
+          <button onClick={() => runFind(false)} title="Next">↓</button>
+          <button onClick={() => { setFindOpen(false); termRef.current?.focus(); }} title="Close">✕</button>
+        </div>
+      )}
       <div ref={hostRef} style={{ flex: 1, minHeight: 0, padding: 6 }} />
+      <style>{CSS}</style>
     </div>
   );
 }
+
+const CSS = `
+.term-find{position:absolute;top:8px;right:14px;z-index:5;display:flex;gap:4px;align-items:center;
+  background:var(--bg-raised,#26272b);border:1px solid var(--border,#3a3b40);border-radius:8px;padding:4px 6px;
+  box-shadow:0 4px 14px rgba(0,0,0,.4)}
+.term-find input{background:transparent;border:0;outline:0;color:var(--text,#eee);font-size:12px;width:140px}
+.term-find button{background:transparent;border:0;color:var(--text-muted,#aaa);cursor:pointer;font-size:12px;padding:2px 5px;border-radius:5px}
+.term-find button:hover{background:var(--bg-hover,#34353a);color:#fff}
+`;
