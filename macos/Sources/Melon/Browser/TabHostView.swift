@@ -179,11 +179,11 @@ final class TabHostView: NSView {
 
     var paneWithDevTools: PaneView? { panes.values.first { $0.hasDevTools } }
 
-    /// The card area of pane `id` in SCREEN coordinates (for anchoring the find bar to the active pane).
+    /// The CARD (web-content) area of pane `id` in SCREEN coordinates — for anchoring the find bar at
+    /// the content's top-right (below the address bar, left of the right rail, per-pane in splits).
     func paneScreenRect(_ id: UUID) -> NSRect? {
-        guard let pv = panes[id], !pv.isHidden, let win = window else { return nil }
-        let inWindow = pv.convert(pv.bounds, to: nil)
-        return win.convertToScreen(inWindow)
+        guard let pv = panes[id], !pv.isHidden else { return nil }
+        return pv.cardScreenRect()
     }
 
     /// React to a dock action invoked from WITHIN the DevTools front-end (its ⋮ menu / close button), or
@@ -324,6 +324,12 @@ final class PaneView: NSView {
         view.frame = card.bounds
         view.autoresizingMask = [.width, .height]
         card.addSubview(view)
+    }
+
+    /// The card (web-content) rect in SCREEN coordinates.
+    func cardScreenRect() -> NSRect? {
+        guard let win = window else { return nil }
+        return win.convertToScreen(convert(card.frame, to: nil))
     }
 
     /// Square off the card corners while recording so a screen-capture of the tab is a clean rectangle
