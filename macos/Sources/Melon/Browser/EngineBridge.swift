@@ -118,6 +118,8 @@ final class EngineBridge {
     /// places it in a split beside/below the page). `dockSide` ∈ {bottom,right,left,undocked}.
     /// ObjC selector `makeDevToolsViewForInspectedView:dockSide:`.
     @objc optional func makeDevToolsView(forInspectedView view: NSView, dockSide: String) -> NSView?
+    /// Destroy the docked DevTools front-end so a later reopen builds a fresh one.
+    @objc optional func closeDevTools(forInspectedView view: NSView)
     /// Register a callback fired when the user changes the dock state from WITHIN the DevTools
     /// front-end (its ⋮ "Dock side" menu / close button). `action` ∈ {dock-bottom, dock-right,
     /// dock-left, undock, close}; the shell re-lays the DevTools view (or closes it) accordingly.

@@ -8,7 +8,11 @@ final class FindController: NSObject, NSWindowDelegate {
     private var panel: FindPanel?
     private var lastText = ""
 
+    /// `anchor` (screen coords) is the active PANE's rect — the bar floats at its top-right so it tracks
+    /// the focused pane in a split and never collides with the right sidebar/rail. Falls back to the
+    /// window frame if no pane rect is given.
     func present(over parent: NSWindow,
+                 anchor: NSRect? = nil,
                  onFind: @escaping (String, Bool) -> Void,
                  onClose: @escaping () -> Void) {
         dismiss(runClose: false, onClose: onClose)
@@ -27,8 +31,8 @@ final class FindController: NSObject, NSWindowDelegate {
         panel.isFloatingPanel = true; panel.level = .floating
         panel.backgroundColor = .clear; panel.isOpaque = false; panel.hasShadow = true
         panel.contentView = host; panel.delegate = self
-        let pf = parent.frame
-        panel.setFrameOrigin(NSPoint(x: pf.maxX - w - 28, y: pf.maxY - h - 64))
+        let a = anchor ?? parent.frame
+        panel.setFrameOrigin(NSPoint(x: a.maxX - w - 18, y: a.maxY - h - 14))
         parent.addChildWindow(panel, ordered: .above)
         panel.makeKeyAndOrderFront(nil)
         self.panel = panel
@@ -67,7 +71,7 @@ private struct FindBarView: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Theme.textMuted)
+            Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text)
             TextField("Find on page", text: $text)
                 .textFieldStyle(.plain).font(.system(size: 13)).foregroundStyle(Theme.text)
                 .focused($focused)
@@ -78,17 +82,18 @@ private struct FindBarView: View {
             btn("xmark", onClose)
         }
         .padding(.horizontal, 12).padding(.vertical, 9)
-        .background(VisualEffect(material: .hudWindow))
-        .background(Theme.sidebarTop.opacity(0.5))
+        // Opaque so it stays legible over light pages.
+        .background(Theme.raised)
         .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.separator, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.raisedBorder, lineWidth: 1))
+        .shadow(color: .black.opacity(0.4), radius: 18, y: 6)
         .onAppear { text = initial; DispatchQueue.main.async { focused = true } }
         .onExitCommand(perform: onClose)
     }
 
     private func btn(_ icon: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon).font(.system(size: 11, weight: .medium))
+            Image(systemName: icon).font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(Theme.textMuted).frame(width: 22, height: 22)
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)

@@ -153,8 +153,16 @@ final class TabHostView: NSView {
     /// Dock/undock DevTools (split inside the card) for a tab's pane — Develop ▸ Toggle Developer Tools.
     func toggleDevTools(for id: UUID) {
         guard let pv = panes[id] else { return }
-        if pv.hasDevTools { pv.setDevTools(nil); return }
+        if pv.hasDevTools { closeDevTools(for: pv); return }
         openDevTools(for: id)
+    }
+
+    /// Close + destroy the docked DevTools (Swift view + the engine's front-end) so reopening works.
+    func closeDevTools(for pv: PaneView) {
+        if let engine = EngineBridge.shared.engine, let inspected = pv.inspectedContentView {
+            engine.closeDevTools?(forInspectedView: inspected)
+        }
+        pv.setDevTools(nil)
     }
 
     /// Open the docked DevTools for `id` if it isn't already open (used by right-click Inspect Element,
@@ -171,6 +179,13 @@ final class TabHostView: NSView {
 
     var paneWithDevTools: PaneView? { panes.values.first { $0.hasDevTools } }
 
+    /// The card area of pane `id` in SCREEN coordinates (for anchoring the find bar to the active pane).
+    func paneScreenRect(_ id: UUID) -> NSRect? {
+        guard let pv = panes[id], !pv.isHidden, let win = window else { return nil }
+        let inWindow = pv.convert(pv.bounds, to: nil)
+        return win.convertToScreen(inWindow)
+    }
+
     /// React to a dock action invoked from WITHIN the DevTools front-end (its ⋮ menu / close button), or
     /// a relayed `bounds:x,y,w,h` telling us where to put the inspected page inside the docked layout.
     func applyDevToolsDockAction(_ action: String) {
@@ -183,7 +198,7 @@ final class TabHostView: NSView {
             return
         }
         switch action {
-        case "close":       pv.setDevTools(nil)
+        case "close":       closeDevTools(for: pv)
         case "dock-bottom": pv.setDevToolsDockSide("bottom")
         case "dock-right":  pv.setDevToolsDockSide("right")
         case "dock-left":   pv.setDevToolsDockSide("left")
@@ -258,19 +273,22 @@ final class PaneView: NSView {
     let tabId: UUID
     private weak var browser: BrowserModel?
     private let headerHost: DragHostingView<PaneHeader>
+    private let toolHeaderHost: DragHostingView<ToolHeader>
     private let card = NSView()
     private var content: NSView?
     private var devToolsView: NSView?
     private var ringShown = false
     private var split = false
     private let headerHeight: CGFloat = 44
-    /// Internal tool views (terminal / screenshot / editor …) are just views — no address bar. When
-    /// true the header is hidden and the card fills the whole pane.
+    private let toolHeaderHeight: CGFloat = 34
+    /// Internal tool views (terminal / screenshot / editor …) show a slim TOOL header (icon + name +
+    /// zoom) instead of the address bar.
     private var toolMode = false
     func setToolMode(_ on: Bool) {
         guard toolMode != on else { return }
         toolMode = on
         headerHost.isHidden = on
+        toolHeaderHost.isHidden = !on
         needsLayout = true
     }
 
@@ -279,6 +297,7 @@ final class PaneView: NSView {
         self.browser = browser
         self.headerHost = DragHostingView(rootView: PaneHeader(
             browser: browser, tabId: tabId, openCommandBar: openCommandBar))
+        self.toolHeaderHost = DragHostingView(rootView: ToolHeader(browser: browser, tabId: tabId))
         super.init(frame: .zero)
         wantsLayer = true
         // Soft drop shadow so the card floats (Arc). The shadow lives on the pane layer; the rounded
@@ -292,6 +311,8 @@ final class PaneView: NSView {
         card.layer?.masksToBounds = true
         addSubview(card)
         addSubview(headerHost)
+        addSubview(toolHeaderHost)
+        toolHeaderHost.isHidden = true
         updateBorder()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -317,6 +338,7 @@ final class PaneView: NSView {
         let changed = (ringShown != ring) || (self.split != split)
         self.split = split
         headerHost.rootView.split = split          // header shows the close-pane control only when split
+        toolHeaderHost.rootView.split = split
         guard changed else { return }
         ringShown = ring; updateBorder(); needsLayout = true
     }
@@ -368,25 +390,27 @@ final class PaneView: NSView {
         // page (Arc); the header never overlaps the card.
         let topMargin: CGFloat = 4
         let gap = inset
-        // Tool views have no address bar → the card fills the whole pane (just the window inset).
-        if toolMode {
-            card.frame = NSRect(x: inset, y: inset, width: max(0, w - inset * 2), height: max(0, h - inset * 2))
-        } else {
-            headerHost.frame = NSRect(x: inset, y: h - headerHeight - topMargin, width: max(0, w - inset * 2), height: headerHeight)
-            let cardTop = h - headerHeight - topMargin - gap
-            card.frame = NSRect(x: inset, y: inset, width: max(0, w - inset * 2), height: max(0, cardTop - inset))
-        }
+        // Tool views show a slim tool header (icon + name + zoom); regular tabs show the address bar.
+        let hH = toolMode ? toolHeaderHeight : headerHeight
+        let activeHeader: NSView = toolMode ? toolHeaderHost : headerHost
+        activeHeader.frame = NSRect(x: inset, y: h - hH - topMargin, width: max(0, w - inset * 2), height: hH)
+        let cardTop = h - hH - topMargin - gap
+        card.frame = NSRect(x: inset, y: inset, width: max(0, w - inset * 2), height: max(0, cardTop - inset))
         updateBorder()
         if let dt = devToolsView {
             // The DevTools front-end fills the whole card; the page goes where the front-end asked.
             let cb = card.bounds
             dt.frame = cb
-            if let r = inspectedPageRect, r.width > 1, r.height > 1 {
+            // Use the relayed rect only while it still fits the current card — on a window resize the
+            // old rect is stale (smaller than the new card) and would leave a blank strip until the
+            // front-end relays a fresh one; fall back to filling the card in that window.
+            if let r = inspectedPageRect, r.width > 1, r.height > 1,
+               r.maxX <= cb.width + 2, r.maxY <= cb.height + 2 {
                 // Flip top-left (web) → bottom-left (AppKit). r is in DIPs within the card.
                 content?.frame = NSRect(x: r.minX, y: cb.height - r.minY - r.height,
                                         width: r.width, height: r.height)
             } else {
-                content?.frame = cb   // until the first bounds arrives, page fills the card
+                content?.frame = cb   // no/stale bounds → page fills the card
             }
         } else {
             content?.frame = card.bounds

@@ -11,6 +11,10 @@ enum Theme {
     static let sidebarTop = Color(hex: 0x1C1C20)
     static let sidebarBottom = Color(hex: 0x171719)
     static let cardBackground = Color(hex: 0x121214)   // dark backing behind the inset web card
+    /// Opaque dark for floating chrome (command bar, find bar, popovers) so it stays legible over LIGHT
+    /// web pages — a translucent material let white page content bleed through and wash out gray text.
+    static let raised = Color(hex: 0x232327)
+    static let raisedBorder = Color.white.opacity(0.10)
 
     static let elevated = Color.white.opacity(0.05)
     static let elevatedHover = Color.white.opacity(0.06)

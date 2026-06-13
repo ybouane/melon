@@ -135,7 +135,7 @@ private struct CommandBarView: View {
     private var commandBox: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundStyle(Theme.textMuted)
+                Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.text)
                 TextField(mode == .newTab ? "Search or enter address…" : "Edit address…", text: $text)
                     .textFieldStyle(.plain).font(.system(size: 16)).foregroundStyle(Theme.text)
                     .focused($focused).onSubmit(runSelected)
@@ -154,11 +154,12 @@ private struct CommandBarView: View {
                 }.frame(maxHeight: 320)
             }
         }
-        .background(VisualEffect(material: .hudWindow))
-        .background(Theme.sidebarTop.opacity(0.6))
+        // Opaque background so the bar stays legible over LIGHT web pages (a translucent material let
+        // white content bleed through and washed out the gray text/icons).
+        .background(Theme.raised)
         .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.separator, lineWidth: 1))
-        .shadow(color: .black.opacity(0.35), radius: 24, y: 8)
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.raisedBorder, lineWidth: 1))
+        .shadow(color: .black.opacity(0.45), radius: 28, y: 10)
     }
 
     /// Multi-modal results (PLAN.md §5): a literal URL first; then matching open-tabs · history · the

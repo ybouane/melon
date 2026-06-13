@@ -7,7 +7,7 @@ enum CommandBarMode { case newTab, editURL }
 /// The id of the tab currently being dragged, set synchronously in `.onDrag`. Drops read this DIRECTLY
 /// instead of awaiting `NSItemProvider.loadDataRepresentation` (which is async and was firing too late /
 /// not at all → reorder silently did nothing). The async path remains a fallback for foreign drags.
-@MainActor enum TabDragState { static var dragged: UUID? }
+enum TabDragState { nonisolated(unsafe) static var dragged: UUID? }   // touched only on the main thread
 
 /// Catches ONLY the middle mouse button (button 2) — SwiftUI has no middle-click gesture. hitTest
 /// returns self only while a middle-click is being routed, so left/right clicks, drags and hover pass
@@ -442,7 +442,7 @@ private struct TabDropDelegate: DropDelegate {
     var reorder: (UUID) -> Void
     var split: (UUID) -> Void
 
-    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [.melonTab]) }
+    func validateDrop(info: DropInfo) -> Bool { TabDragState.dragged != nil || info.hasItemsConforming(to: [.melonTab]) }
     func dropEntered(info: DropInfo) { TabDropIndicator.shared.set(targetId, bandMode(info)) }
     func dropUpdated(info: DropInfo) -> DropProposal? {
         TabDropIndicator.shared.set(targetId, bandMode(info)); return DropProposal(operation: .move)

@@ -376,6 +376,9 @@ final class MainWindowController: NSWindowController {
         let container = FloatHoverView(frame: NSRect(x: -width, y: 0, width: width, height: cv.bounds.height))
         container.autoresizingMask = [.height]
         container.wantsLayer = true
+        // Opaque background = the Space frame color (same as the docked sidebar) so the floating sidebar
+        // doesn't show the web page bleeding through behind it.
+        container.layer?.backgroundColor = (window?.backgroundColor ?? NSColor(srgbRed: 0x1C / 255, green: 0x1C / 255, blue: 0x20 / 255, alpha: 1)).cgColor
         container.layer?.shadowColor = NSColor.black.cgColor
         container.layer?.shadowOpacity = 0.45; container.layer?.shadowRadius = 18
         container.layer?.shadowOffset = NSSize(width: 6, height: 0)
@@ -743,7 +746,10 @@ final class MainWindowController: NSWindowController {
 
     @objc func findCommand(_ sender: Any?) {
         guard let window else { return }
-        findBar.present(over: window,
+        // Anchor the find bar to the ACTIVE pane (top-right) so it tracks splits and never overlaps the
+        // right rail. The terminal/tool tabs have their own in-pane find (Cmd+F handled in the web app).
+        let anchor = browser.activeTabId.flatMap { browser.hostView?.paneScreenRect($0) }
+        findBar.present(over: window, anchor: anchor,
                         onFind: { [weak self] text, fwd in self?.browser.find(text, forward: fwd) },
                         onClose: { [weak self] in self?.browser.clearFind() })
     }

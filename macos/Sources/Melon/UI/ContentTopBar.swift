@@ -211,6 +211,61 @@ struct PaneHeader: View {
     }
 }
 
+/// The header for an INTERNAL tool tab (terminal / screenshot / editor / …): a slim title bar with the
+/// tool's icon + name (NOT an address bar), a zoom control, and a close-pane control when split. Tinted
+/// with the Space frame color like the rest of the chrome.
+struct ToolHeader: View {
+    @ObservedObject var browser: BrowserModel
+    let tabId: UUID
+    var split = false
+
+    private var info: TabInfo? { browser.info(tabId) }
+    private var accent: String? { browser.accentHex }
+    private var title: String {
+        let t = info?.title ?? ""
+        return (t.isEmpty || t == "Melon") ? PaneHeader.toolName(for: info?.url ?? "") ?? "Tool" : t
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: ToolHeader.icon(for: info?.url ?? ""))
+                .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.frameText(accent).opacity(0.85))
+            Text(title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.frameText(accent))
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            iconBtn("minus.magnifyingglass") { browser.focusPane(tabId); browser.zoomOut() }
+            iconBtn("plus.magnifyingglass") { browser.focusPane(tabId); browser.zoomIn() }
+            if split { iconBtn("xmark") { browser.closePane(tabId) } }
+        }
+        .padding(.horizontal, 12).frame(height: 34).frame(maxWidth: .infinity)
+    }
+
+    private func iconBtn(_ name: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            Image(systemName: name).font(.system(size: 12)).frame(width: 26, height: 26)
+                .foregroundStyle(Theme.frameTextMuted(accent)).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
+    /// SF Symbol per tool (mirrors the sidebar favicon mapping).
+    static func icon(for url: String) -> String {
+        let tool = URLComponents(string: url)?.queryItems?.first { $0.name == "tool" }?.value ?? ""
+        switch tool {
+        case "terminal": return "terminal"
+        case "agents": return "sparkles"
+        case "editor": return "doc.text"
+        case "files": return "folder"
+        case "git": return "arrow.triangle.branch"
+        case "notes": return "note.text"
+        case "tasks": return "checklist"
+        case "search": return "magnifyingglass"
+        case "screenshot": return "camera"
+        case "videostudio": return "video"
+        default: return "wrench.and.screwdriver"
+        }
+    }
+}
+
 /// A red "Stop recording" pill shown in the address bar while a screen recording is in progress, so you
 /// can always stop it without hunting for the floating HUD. Renders nothing when not recording.
 @available(macOS 13.0, *)

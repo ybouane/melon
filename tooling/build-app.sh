@@ -63,6 +63,17 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSSupportsAutomaticTermination</key><true/>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <!-- Declare the custom drag UTI so tab drag-and-drop (sidebar reorder) is recognized by the OS;
+       an undeclared UTType(exportedAs:) makes SwiftUI drop type-matching silently fail. -->
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>com.melon.tab</string>
+      <key>UTTypeDescription</key><string>Melon Tab</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+      <key>UTTypeTagSpecification</key><dict/>
+    </dict>
+  </array>
 </dict></plist>
 PLIST
 
