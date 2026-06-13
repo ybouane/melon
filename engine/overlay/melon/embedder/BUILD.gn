@@ -114,6 +114,10 @@ source_set("melon_embedder") {
     # TabHelpers; our bare WebContents has none, so capability requests had no prompt and hung.
     "//components/permissions",
 
+    # Per-Space permission STATE shown in the tool menu (read/write content settings per origin).
+    "//components/content_settings/core/browser",
+    "//components/content_settings/core/common",
+
     # CopyFromSurface read-back result type (viz::CopyOutputBitmapWithMetadata).
     "//components/viz/common",
 

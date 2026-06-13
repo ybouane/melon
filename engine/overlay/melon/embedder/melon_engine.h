@@ -123,6 +123,27 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)respondToPermission:(NSString*)requestId allow:(BOOL)allow
     NS_SWIFT_NAME(respondToPermission(_:allow:));
 
+// The per-Space state of the main permissions for `url` (camera/microphone/location/notifications/
+// clipboard) → "allow" / "block" / "ask". Resolved on the view's Space Profile.
+- (NSDictionary<NSString*, NSString*>*)permissionStatesForView:(NSView*)view url:(NSString*)url
+    NS_SWIFT_NAME(permissionStates(forView:url:));
+// Set one permission's per-Space state. state ∈ {allow, block, ask} ("ask" clears the exception).
+- (void)setPermissionForView:(NSView*)view url:(NSString*)url type:(NSString*)type state:(NSString*)state
+    NS_SWIFT_NAME(setPermission(forView:url:type:state:));
+
+// Full-page screenshot via the DevTools protocol (Page.captureScreenshot + captureBeyondViewport) —
+// no scroll-and-stitch, so sticky/fixed elements appear once. PNG (or nil) returned asynchronously.
+- (void)captureFullPagePNGForView:(NSView*)view completionHandler:(void (^)(NSData* _Nullable))handler
+    NS_SWIFT_NAME(captureFullPagePNG(forView:completionHandler:));
+// Clip (element/region) screenshot via the DevTools protocol; rect is CSS px in page coordinates.
+- (void)captureClipPNGForView:(NSView*)view
+                            x:(double)x
+                            y:(double)y
+                        width:(double)width
+                       height:(double)height
+            completionHandler:(void (^)(NSData* _Nullable))handler
+    NS_SWIFT_NAME(captureClipPNG(forView:x:y:width:height:completionHandler:));
+
 // VERIFICATION ONLY: synthesize the "Inspect Element" context-menu action on the WebContents hosted
 // by `view` (open DevTools at the given web-coords). Exercises the exact crash-prone path the
 // right-click "Inspect Element" item triggers, so the render harness can confirm it does NOT crash a

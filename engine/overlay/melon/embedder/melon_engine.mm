@@ -94,6 +94,18 @@
 #include "components/permissions/permission_request.h"
 #include "components/permissions/permission_request_manager.h"
 #include "components/permissions/request_type.h"
+// Reading/writing the per-Space permission state shown in the tool menu (camera/mic/location/…), via
+// chrome's per-Profile content settings.
+#include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+#include "components/content_settings/core/browser/host_content_settings_map.h"
+#include "components/content_settings/core/common/content_settings.h"
+#include "components/content_settings/core/common/content_settings_types.h"
+// CDP (DevTools protocol) full-page / element screenshot — Page.captureScreenshot with
+// captureBeyondViewport, exactly how DevTools captures a full page (no scroll-and-stitch artifacts).
+#include "content/public/browser/devtools_agent_host_client.h"
+#include "base/json/json_reader.h"
+#include "base/containers/span.h"
+#include "ui/gfx/geometry/rect_f.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
@@ -169,6 +181,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
+#include "components/prefs/scoped_user_pref_update.h"  // DevTools dock-side default (devtools.preferences)
 #include "extensions/browser/extension_util.h"
 #include "extensions/common/features/feature_developer_mode_only.h"
 // Favicon: ContentFaviconDriver is a per-WebContents KeyedService that watches navigation +
@@ -385,6 +398,130 @@ inline bool RespondToPermission(const std::string& request_id, bool allow) {
   }
   return true;
 }
+
+// MARK: - Per-Space permission STATE (the "Settings" rows in the tool menu)
+//
+// The main/critical capabilities shown in the address-bar tool menu, mapped to chrome content-setting
+// types (read/written per origin on the Space's Profile — so toggling here is the same store the
+// prompt persists into).
+inline const std::vector<std::pair<std::string, ContentSettingsType>>& MainPermissionTypes() {
+  static base::NoDestructor<std::vector<std::pair<std::string, ContentSettingsType>>> v({
+      {"camera", ContentSettingsType::MEDIASTREAM_CAMERA},
+      {"microphone", ContentSettingsType::MEDIASTREAM_MIC},
+      {"location", ContentSettingsType::GEOLOCATION},
+      {"notifications", ContentSettingsType::NOTIFICATIONS},
+      {"clipboard", ContentSettingsType::CLIPBOARD_READ_WRITE},
+  });
+  return *v;
+}
+inline std::optional<ContentSettingsType> PermTypeForKey(const std::string& key) {
+  for (const auto& [k, t] : MainPermissionTypes()) {
+    if (k == key) {
+      return t;
+    }
+  }
+  return std::nullopt;
+}
+
+// One-shot DevTools-protocol screenshot. Attaches to the page's agent host and runs
+// Page.captureScreenshot with captureBeyondViewport — the compositor renders the WHOLE scrollable page
+// off-screen, so there is no scroll-and-stitch and position:fixed/sticky elements appear exactly once.
+// Decodes the base64 PNG, hands NSData to the completion block, then self-destructs. An optional clip
+// (CSS px, page coords) captures just one element's rect.
+class MelonScreenshotClient : public content::DevToolsAgentHostClient {
+ public:
+  static void Capture(content::WebContents* wc, std::optional<gfx::RectF> clip,
+                      void (^completion)(NSData*)) {
+    if (!wc) {
+      if (completion) {
+        completion(nil);
+      }
+      return;
+    }
+    new MelonScreenshotClient(content::DevToolsAgentHost::GetOrCreateFor(wc), clip, completion);
+  }
+
+  void DispatchProtocolMessage(content::DevToolsAgentHost*,
+                               base::span<const uint8_t> message) override {
+    std::string_view json(reinterpret_cast<const char*>(message.data()), message.size());
+    std::optional<base::Value> v = base::JSONReader::Read(json, base::JSON_PARSE_RFC);
+    if (!v || !v->is_dict()) {
+      return;
+    }
+    const base::DictValue& dict = v->GetDict();
+    std::optional<int> id = dict.FindInt("id");
+    if (!id || *id != kCaptureId) {
+      return;  // an event or a different command's reply
+    }
+    NSData* data = nil;
+    if (const base::DictValue* result = dict.FindDict("result")) {
+      if (const std::string* b64 = result->FindString("data")) {
+        std::string decoded;
+        if (base::Base64Decode(*b64, &decoded)) {
+          data = [NSData dataWithBytes:decoded.data() length:decoded.size()];
+        }
+      }
+    }
+    Finish(data);
+  }
+  void AgentHostClosed(content::DevToolsAgentHost*) override { Finish(nil); }
+
+ private:
+  static constexpr int kCaptureId = 1;
+  MelonScreenshotClient(scoped_refptr<content::DevToolsAgentHost> host,
+                        std::optional<gfx::RectF> clip, void (^completion)(NSData*))
+      : host_(std::move(host)), completion_([completion copy]) {
+    host_->AttachClient(this);
+    base::DictValue params;
+    params.Set("format", "png");
+    params.Set("captureBeyondViewport", true);
+    params.Set("fromSurface", true);
+    if (clip) {
+      base::DictValue c;
+      c.Set("x", clip->x());
+      c.Set("y", clip->y());
+      c.Set("width", clip->width());
+      c.Set("height", clip->height());
+      c.Set("scale", 1.0);
+      params.Set("clip", std::move(c));
+    }
+    base::DictValue cmd;
+    cmd.Set("id", kCaptureId);
+    cmd.Set("method", "Page.captureScreenshot");
+    cmd.Set("params", std::move(params));
+    std::string out;
+    base::JSONWriter::Write(cmd, &out);  // DictValue → ValueView
+    host_->DispatchProtocolMessage(this, base::as_byte_span(out));
+    // Never leak if no reply ever arrives.
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, base::BindOnce(&MelonScreenshotClient::Finish, weak_.GetWeakPtr(),
+                                  static_cast<NSData*>(nil)),
+        base::Seconds(15));
+  }
+  void Finish(NSData* data) {
+    if (done_) {
+      return;
+    }
+    done_ = true;
+    if (completion_) {
+      completion_(data);
+    }
+    // Detach + free on a fresh task so we never tear down inside an agent-host callback.
+    scoped_refptr<content::DevToolsAgentHost> host = host_;
+    MelonScreenshotClient* self = this;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce([](scoped_refptr<content::DevToolsAgentHost> h,
+                                     MelonScreenshotClient* s) {
+                     h->DetachClient(s);
+                     delete s;
+                   },
+                   host, self));
+  }
+  scoped_refptr<content::DevToolsAgentHost> host_;
+  void (^completion_)(NSData*);
+  bool done_ = false;
+  base::WeakPtrFactory<MelonScreenshotClient> weak_{this};
+};
 }  // namespace melon
 
 #pragma mark - Native right-click context menu
@@ -3447,6 +3584,17 @@ struct MelonDevToolsHost {
   // URL. For a WebUI (devtools://) URL, the DevToolsUI WebUIController — which owns a DevToolsUIBindings
   // bound to this WebContents — is created during LoadURL, so DevToolsUIBindings::ForWebContents
   // resolves synchronously right after (this is exactly the order DevToolsWindow::Create uses).
+  // Default the DevTools dock side to BOTTOM. Chrome's front-end default is RIGHT, which squeezes the
+  // inspected page into a thin strip inside Melon's (narrower) content card — the "broken docking" look.
+  // DevTools reads the side from the profile's devtools.preferences dict, each value stored JSON-encoded
+  // (so "bottom" is the 8-char "\"bottom\""). We set it only when unset so a user's later choice sticks.
+  {
+    ScopedDictPrefUpdate update(profile->GetPrefs(), prefs::kDevToolsPreferences);
+    if (!update->contains("currentDockState")) {
+      update->Set("currentDockState", "\"bottom\"");
+    }
+  }
+
   std::unique_ptr<content::WebContents> front_end =
       content::WebContents::Create(content::WebContents::CreateParams(profile));
   content::WebContents* raw_front_end = front_end.get();
@@ -3540,6 +3688,73 @@ struct MelonDevToolsHost {
   bool ok = melon::RespondToPermission(base::SysNSStringToUTF8(requestId), allow ? true : false);
   NSLog(@"[MelonEngine] PERMISSION %@ -> %@%@", requestId, allow ? @"allow" : @"deny",
         ok ? @"" : @" (stale)");
+}
+
+// The per-Space state of the main permissions for `url` (resolved against the Space's Profile via the
+// inspected view's WebContents). Values are "allow" / "block" / "ask".
+- (NSDictionary<NSString*, NSString*>*)permissionStatesForView:(NSView*)view url:(NSString*)urlStr {
+  content::WebContents* wc = [self contentsForView:view];
+  if (!wc) {
+    return @{};
+  }
+  Profile* profile = Profile::FromBrowserContext(wc->GetBrowserContext());
+  HostContentSettingsMap* map =
+      profile ? HostContentSettingsMapFactory::GetForProfile(profile) : nullptr;
+  GURL url(base::SysNSStringToUTF8(urlStr));
+  if (!map || !url.is_valid()) {
+    return @{};
+  }
+  NSMutableDictionary<NSString*, NSString*>* out = [NSMutableDictionary dictionary];
+  for (const auto& [key, type] : melon::MainPermissionTypes()) {
+    ContentSetting s = map->GetContentSetting(url, url, type);
+    NSString* state = s == CONTENT_SETTING_ALLOW   ? @"allow"
+                      : s == CONTENT_SETTING_BLOCK ? @"block"
+                                                   : @"ask";
+    out[base::SysUTF8ToNSString(key)] = state;
+  }
+  return out;
+}
+
+// Set the per-Space state for one permission/origin. state ∈ {allow, block, ask}; "ask" clears the
+// exception (back to default). Persisted in the Profile's content settings (= per Space).
+- (void)setPermissionForView:(NSView*)view url:(NSString*)urlStr type:(NSString*)key state:(NSString*)stateStr {
+  content::WebContents* wc = [self contentsForView:view];
+  if (!wc) {
+    return;
+  }
+  Profile* profile = Profile::FromBrowserContext(wc->GetBrowserContext());
+  HostContentSettingsMap* map =
+      profile ? HostContentSettingsMapFactory::GetForProfile(profile) : nullptr;
+  GURL url(base::SysNSStringToUTF8(urlStr));
+  std::optional<ContentSettingsType> type = melon::PermTypeForKey(base::SysNSStringToUTF8(key));
+  if (!map || !url.is_valid() || !type) {
+    return;
+  }
+  std::string st = base::SysNSStringToUTF8(stateStr);
+  ContentSetting setting = st == "allow"   ? CONTENT_SETTING_ALLOW
+                           : st == "block" ? CONTENT_SETTING_BLOCK
+                                           : CONTENT_SETTING_DEFAULT;
+  map->SetContentSettingDefaultScope(url, GURL(), *type, setting);
+}
+
+// Full-page screenshot via the DevTools protocol (no scroll-and-stitch). Hands a PNG (or nil) to the
+// handler asynchronously.
+- (void)captureFullPagePNGForView:(NSView*)view completionHandler:(void (^)(NSData*))handler {
+  melon::MelonScreenshotClient::Capture([self contentsForView:view], std::nullopt, handler);
+}
+
+// Element/region screenshot via the DevTools protocol: capture just the clip rect (CSS px, page
+// coordinates), rendered beyond the viewport so off-screen elements come out clean.
+- (void)captureClipPNGForView:(NSView*)view
+                            x:(double)x
+                            y:(double)y
+                        width:(double)w
+                       height:(double)h
+            completionHandler:(void (^)(NSData*))handler {
+  melon::MelonScreenshotClient::Capture([self contentsForView:view],
+                                        gfx::RectF(static_cast<float>(x), static_cast<float>(y),
+                                                   static_cast<float>(w), static_cast<float>(h)),
+                                        handler);
 }
 
 #pragma mark - WebContents creation + native view
