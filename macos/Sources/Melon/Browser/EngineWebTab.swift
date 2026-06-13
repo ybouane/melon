@@ -25,7 +25,14 @@ final class EngineWebTab: NSObject, WebTabHosting {
         // resolves "incognito:<id>" to base.GetPrimaryOTRProfile); else the Space's persistent profile.
         let base = spaceId ?? "default"
         let profileId = incognito ? "incognito:\(base)" : base
-        self.contentsView = engine.makeWebContentsView(profileId: profileId)
+        // Tool views (terminal/screenshot/editor/…) are internal, trusted, chromeless views — no
+        // extension injection, no Web Store, permissions auto-allow. Fall back to a regular view if the
+        // engine predates the internal variant.
+        if kind == .tool, let v = engine.makeInternalWebContentsView?(profileId: profileId) {
+            self.contentsView = v
+        } else {
+            self.contentsView = engine.makeWebContentsView(profileId: profileId)
+        }
         super.init()
         engine.observe(contentsView) { [weak self] state in
             Task { @MainActor in self?.applyEngineState(state) }

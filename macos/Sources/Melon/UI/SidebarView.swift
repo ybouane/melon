@@ -4,6 +4,11 @@ import UniformTypeIdentifiers
 /// What the command bar should open as (PLAN.md §6B).
 enum CommandBarMode { case newTab, editURL }
 
+/// The id of the tab currently being dragged, set synchronously in `.onDrag`. Drops read this DIRECTLY
+/// instead of awaiting `NSItemProvider.loadDataRepresentation` (which is async and was firing too late /
+/// not at all → reorder silently did nothing). The async path remains a fallback for foreign drags.
+@MainActor enum TabDragState { static var dragged: UUID? }
+
 /// Catches ONLY the middle mouse button (button 2) — SwiftUI has no middle-click gesture. hitTest
 /// returns self only while a middle-click is being routed, so left/right clicks, drags and hover pass
 /// straight through to the SwiftUI row underneath. Used to close a tab on middle-click (Chrome parity).
@@ -452,13 +457,11 @@ private struct TabDropDelegate: DropDelegate {
     func performDrop(info: DropInfo) -> Bool {
         let isSplit = (TabDropIndicator.shared.mode(for: targetId) == .split)
         TabDropIndicator.shared.clear()
-        guard let p = info.itemProviders(for: [.melonTab]).first else { return false }
-        _ = p.loadDataRepresentation(forTypeIdentifier: UTType.melonTab.identifier) { data, _ in
-            guard let data, let s = String(data: data, encoding: .utf8),
-                  let id = UUID(uuidString: s), id != targetId else { return }
-            DispatchQueue.main.async { isSplit ? split(id) : reorder(id) }
+        let target = targetId
+        return TabRow.loadDraggedID(info.itemProviders(for: [.melonTab])) { id in
+            guard id != target else { return }
+            isSplit ? split(id) : reorder(id)
         }
-        return true
     }
 }
 
@@ -566,7 +569,7 @@ private struct TabRow: View {
         .overlay(MiddleClick(action: close))   // middle-click closes the tab (Chrome parity)
         .onTapGesture(perform: select)
         .onHover { hover = $0 }
-        .onDrag { Self.dragProvider(for: tab.id) }
+        .onDrag { TabDragState.dragged = tab.id; return Self.dragProvider(for: tab.id) }
         .onDrop(of: [.melonTab], delegate: TabDropDelegate(rowHeight: rowHeight, targetId: tab.id,
                                                        reorder: move, split: split))
         .contextMenu {
@@ -612,6 +615,13 @@ private struct TabRow: View {
     /// the main thread. Returns true synchronously so SwiftUI accepts the drop.
     @discardableResult
     static func loadDraggedID(_ providers: [NSItemProvider], _ apply: @escaping (UUID) -> Void) -> Bool {
+        // Fast path: the drag started in-app, so the id is already known synchronously — apply NOW (the
+        // async provider load was the reorder bug). Clear it so a later non-tab drop can't reuse it.
+        if let id = TabDragState.dragged {
+            TabDragState.dragged = nil
+            apply(id)
+            return true
+        }
         guard let p = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.melonTab.identifier) }) ?? providers.first else { return false }
         _ = p.loadDataRepresentation(forTypeIdentifier: UTType.melonTab.identifier) { data, _ in
             guard let data, let s = String(data: data, encoding: .utf8), let id = UUID(uuidString: s) else { return }
@@ -787,8 +797,34 @@ private struct Favicon: View {
     }
 
     private var placeholder: some View {
-        Image(systemName: tab.kind == .web ? "globe" : (tab.kind == .file ? "doc.text" : "wrench.and.screwdriver"))
+        Image(systemName: symbol)
             .font(.system(size: size * 0.78)).foregroundStyle(Theme.textFaint)
+    }
+    private var symbol: String {
+        switch tab.kind {
+        case .web: return "globe"
+        case .file: return "doc.text"
+        case .tool: return Self.toolIcon(for: tab.url)
+        }
+    }
+    /// SF Symbol per internal tool (parsed from the `?tool=` query) so a terminal tab shows a terminal
+    /// icon, screenshot a camera, etc. — instead of a generic wrench.
+    static func toolIcon(for url: String) -> String {
+        let tool = URLComponents(string: url)?.queryItems?.first(where: { $0.name == "tool" })?.value ?? ""
+        switch tool {
+        case "terminal": return "terminal"
+        case "agents": return "sparkles"
+        case "editor": return "doc.text"
+        case "files": return "folder"
+        case "git": return "arrow.triangle.branch"
+        case "notes": return "note.text"
+        case "tasks": return "checklist"
+        case "search": return "magnifyingglass"
+        case "activity": return "waveform.path.ecg"
+        case "screenshot": return "camera"
+        case "videostudio": return "video"
+        default: return "wrench.and.screwdriver"
+        }
     }
 }
 

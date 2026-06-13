@@ -91,13 +91,23 @@ final class TabHostView: NSView {
     func show(panes newPanes: [(UUID, NSView)], focused: UUID?, axis: SplitAxis, fractions: [CGFloat]) {
         guard let browser else { return }
         let ids = newPanes.map { $0.0 }
-        for (id, pv) in panes where !ids.contains(id) { pv.removeFromSuperview(); panes[id] = nil }
+        let live = Set(browser.tabs.map { $0.id })
+        // A pane that's no longer the active one is KEPT MOUNTED BUT HIDDEN if its tab still exists —
+        // detaching the WebContents NSView from the window (the old behaviour) fires Chromium's
+        // viewDidMoveToWindow(nil) → a transient zero-size relayout that corrupts running TUIs (the
+        // terminal losing lines / a broken Claude TUI until you resized the window). Only a CLOSED tab
+        // is actually torn down.
+        for (id, pv) in panes where !ids.contains(id) {
+            if live.contains(id) { pv.isHidden = true } else { pv.removeFromSuperview(); panes[id] = nil }
+        }
         for (id, content) in newPanes {
             let pv = panes[id] ?? {
                 let p = PaneView(browser: browser, tabId: id,
                                  openCommandBar: { [weak self] in self?.openCommandBar?(.editURL, id) })
                 panes[id] = p; addSubview(p); return p
             }()
+            pv.isHidden = false
+            pv.setToolMode(browser.info(id)?.kind == .tool)   // tool views have no address bar
             pv.setContent(content)
             pv.setFocused(id == focused, split: ids.count >= 2)
         }
@@ -254,6 +264,15 @@ final class PaneView: NSView {
     private var ringShown = false
     private var split = false
     private let headerHeight: CGFloat = 44
+    /// Internal tool views (terminal / screenshot / editor …) are just views — no address bar. When
+    /// true the header is hidden and the card fills the whole pane.
+    private var toolMode = false
+    func setToolMode(_ on: Bool) {
+        guard toolMode != on else { return }
+        toolMode = on
+        headerHost.isHidden = on
+        needsLayout = true
+    }
 
     init(browser: BrowserModel, tabId: UUID, openCommandBar: @escaping () -> Void) {
         self.tabId = tabId
@@ -349,9 +368,14 @@ final class PaneView: NSView {
         // page (Arc); the header never overlaps the card.
         let topMargin: CGFloat = 4
         let gap = inset
-        headerHost.frame = NSRect(x: inset, y: h - headerHeight - topMargin, width: max(0, w - inset * 2), height: headerHeight)
-        let cardTop = h - headerHeight - topMargin - gap
-        card.frame = NSRect(x: inset, y: inset, width: max(0, w - inset * 2), height: max(0, cardTop - inset))
+        // Tool views have no address bar → the card fills the whole pane (just the window inset).
+        if toolMode {
+            card.frame = NSRect(x: inset, y: inset, width: max(0, w - inset * 2), height: max(0, h - inset * 2))
+        } else {
+            headerHost.frame = NSRect(x: inset, y: h - headerHeight - topMargin, width: max(0, w - inset * 2), height: headerHeight)
+            let cardTop = h - headerHeight - topMargin - gap
+            card.frame = NSRect(x: inset, y: inset, width: max(0, w - inset * 2), height: max(0, cardTop - inset))
+        }
         updateBorder()
         if let dt = devToolsView {
             // The DevTools front-end fills the whole card; the page goes where the front-end asked.

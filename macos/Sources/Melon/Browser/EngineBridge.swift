@@ -76,6 +76,9 @@ final class EngineBridge {
     func initializeBrowserProcess()
     /// Create a Chromium WebContents bound to `profileId` (§1.2) and return its host NSView.
     func makeWebContentsView(profileId: String) -> NSView
+    /// A trusted INTERNAL tool view (terminal/screenshot/…): no extension injection, no Web Store, no
+    /// session tab id; permissions auto-allow. ObjC selector `makeInternalWebContentsViewWithProfileId:`.
+    @objc optional func makeInternalWebContentsView(profileId: String) -> NSView
     /// Navigation + lifecycle, addressed by the view returned above.
     func load(_ url: URL, in view: NSView)
     func loadHTML(_ html: String, baseURL: URL?, in view: NSView)
