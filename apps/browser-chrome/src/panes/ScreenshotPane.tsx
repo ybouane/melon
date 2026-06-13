@@ -63,16 +63,6 @@ const PRESETS: Preset[] = [
   { name: "4:3", ratio: 4 / 3 },
   { name: "3:4", ratio: 3 / 4 },
 ];
-// Real platform export sizes (px) — the actual dimensions each network recommends.
-const SOCIAL: Preset[] = [
-  { name: "IG Post", ratio: 1, exact: [1080, 1080] },
-  { name: "IG Story", ratio: 1080 / 1920, exact: [1080, 1920] },
-  { name: "X / Twitter", ratio: 1600 / 900, exact: [1600, 900] },
-  { name: "LinkedIn", ratio: 1200 / 627, exact: [1200, 627] },
-  { name: "Facebook", ratio: 1200 / 630, exact: [1200, 630] },
-  { name: "YouTube", ratio: 1280 / 720, exact: [1280, 720] },
-  { name: "Pinterest", ratio: 1000 / 1500, exact: [1000, 1500] },
-];
 const TOOLS: { id: Tool; icon: string; label: string }[] = [
   { id: "crop", icon: "crop", label: "Crop" },
   { id: "pen", icon: "pen", label: "Pen" },
@@ -80,6 +70,13 @@ const TOOLS: { id: Tool; icon: string; label: string }[] = [
   { id: "arrow", icon: "arrow", label: "Arrow" },
   { id: "rect", icon: "rect", label: "Rectangle" },
 ];
+
+// Remembered style settings (fonts, background, sizes…) — persisted per Core origin so the editor
+// reopens with your last choices.
+const PREFS_KEY = "melon.shotStudio.prefs";
+function loadPrefs(): Record<string, unknown> {
+  try { return JSON.parse(localStorage.getItem(PREFS_KEY) || "{}"); } catch { return {}; }
+}
 
 /** Font picker that renders the selected font AND every option in its own typeface (a real preview). */
 function FontPicker({ value, onChange }: { value: string; onChange: (f: string) => void }): ReactNode {
@@ -119,23 +116,31 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   const [fontTick, setFontTick] = useState(0);
   useFontsReady(useCallback(() => setFontTick((t) => t + 1), []));
 
-  // Tools / style
+  // Tools / style (style choices restored from the last session).
+  const prefs = useMemo(loadPrefs, []);
   const [tool, setTool] = useState<Tool>("arrow");
   void fontTick;
-  const [color, setColor] = useState(COLORS[0]!);
-  const [width, setWidth] = useState(14);
+  const [color, setColor] = useState((prefs.color as string) ?? COLORS[0]!);
+  const [width, setWidth] = useState((prefs.width as number) ?? 14);
 
   // Frame — background defaults to NONE (transparent): padding gives a floating screenshot + shadow on
   // a transparent PNG. A gradient is opt-in.
-  const [padding, setPadding] = useState(0);
-  const [gradient, setGradient] = useState<[string, string] | null>(null);
+  const [padding, setPadding] = useState((prefs.padding as number) ?? 0);
+  const [gradient, setGradient] = useState<[string, string] | null>((prefs.gradient as [string, string] | null) ?? null);
   const [preset, setPreset] = useState<Preset>(PRESETS[0]!);
   const [title, setTitle] = useState("");
   const [caption, setCaption] = useState("");
-  const [titleFont, setTitleFont] = useState(FONTS[1]!);
-  const [titleSize, setTitleSize] = useState(120);
-  const [captionFont, setCaptionFont] = useState(FONTS[0]!);
-  const [captionSize, setCaptionSize] = useState(66);
+  const [titleFont, setTitleFont] = useState((prefs.titleFont as string) ?? FONTS[1]!);
+  const [titleSize, setTitleSize] = useState((prefs.titleSize as number) ?? 120);
+  const [captionFont, setCaptionFont] = useState((prefs.captionFont as string) ?? FONTS[0]!);
+  const [captionSize, setCaptionSize] = useState((prefs.captionSize as number) ?? 66);
+
+  // Remember style choices for next time.
+  useEffect(() => {
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify({ color, width, padding, gradient, titleFont, titleSize, captionFont, captionSize }));
+    } catch { /* ignore */ }
+  }, [color, width, padding, gradient, titleFont, titleSize, captionFont, captionSize]);
 
   // Editor state + history
   const [state, setState] = useState<EditorState>({ annotations: [], crop: null });
@@ -209,7 +214,7 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
     const titleLines = wrapLines(title, `700 ${titleSize}px "${titleFont}", sans-serif`, sw);
     const captionLines = wrapLines(caption, `400 ${captionSize}px "${captionFont}", sans-serif`, sw);
     const titleGap = titleLines.length ? titleSize * 0.6 : 0; // space below the title (further from shot)
-    const captionGap = captionLines.length ? captionSize * 0.32 : 0; // space above the caption (closer)
+    const captionGap = captionLines.length ? captionSize * 0.72 : 0; // space above the caption
     const titleH = titleLines.length * titleLineH + titleGap;
     const captionH = captionLines.length * captionLineH + captionGap;
     const innerTop = padding + titleH;
@@ -476,19 +481,6 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
                 <button
                   key={p.name}
                   className={`stu-preset${preset.name === p.name ? " is-on" : ""}`}
-                  onClick={() => setPreset(p)}
-                >
-                  {p.name}
-                </button>
-              ))}
-            </div>
-            <div className="mln-label" style={{ margin: "12px 0 8px" }}>Social</div>
-            <div className="stu-socials">
-              {SOCIAL.map((p) => (
-                <button
-                  key={p.name}
-                  className={`stu-preset${preset.name === p.name ? " is-on" : ""}`}
-                  title={p.exact ? `${p.exact[0]}×${p.exact[1]}` : ""}
                   onClick={() => setPreset(p)}
                 >
                   {p.name}
