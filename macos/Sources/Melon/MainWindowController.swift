@@ -265,6 +265,7 @@ final class MainWindowController: NSWindowController {
         case "open-peek", "open-window":
             if let u = URL(string: url) { openLittleArc(u) }
         case "view-source":   if let u = URL(string: "view-source:" + url) { browser.newTab(url: u) }
+        case "inspect":       if let id = browser.activeTabId { browser.hostView?.openDevTools(for: id) }
         case "print":         printCommand(nil)
         default: break
         }

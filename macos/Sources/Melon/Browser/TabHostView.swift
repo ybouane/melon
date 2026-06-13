@@ -144,9 +144,16 @@ final class TabHostView: NSView {
     func toggleDevTools(for id: UUID) {
         guard let pv = panes[id] else { return }
         if pv.hasDevTools { pv.setDevTools(nil); return }
+        openDevTools(for: id)
+    }
+
+    /// Open the docked DevTools for `id` if it isn't already open (used by right-click Inspect Element,
+    /// which should DOCK rather than toggle/close an already-open inspector).
+    func openDevTools(for id: UUID) {
+        guard let pv = panes[id], !pv.hasDevTools else { return }
         guard let engine = EngineBridge.shared.engine, let inspected = pv.inspectedContentView,
               let dt = engine.makeDevToolsView?(forInspectedView: inspected, dockSide: "bottom") ?? nil else {
-            NSLog("[Melon] toggleDevTools: engine returned no docked DevTools view")
+            NSLog("[Melon] openDevTools: engine returned no docked DevTools view")
             return
         }
         pv.setDevTools(dt)

@@ -4,6 +4,27 @@ import UniformTypeIdentifiers
 /// What the command bar should open as (PLAN.md §6B).
 enum CommandBarMode { case newTab, editURL }
 
+/// Catches ONLY the middle mouse button (button 2) — SwiftUI has no middle-click gesture. hitTest
+/// returns self only while a middle-click is being routed, so left/right clicks, drags and hover pass
+/// straight through to the SwiftUI row underneath. Used to close a tab on middle-click (Chrome parity).
+private final class MiddleClickNSView: NSView {
+    var onMiddleClick: () -> Void = {}
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        switch NSApp.currentEvent?.type {
+        case .otherMouseDown, .otherMouseUp: return self
+        default: return nil  // pass everything else through to the row below
+        }
+    }
+    override func otherMouseUp(with event: NSEvent) {
+        if event.buttonNumber == 2 { onMiddleClick() } else { super.otherMouseUp(with: event) }
+    }
+}
+private struct MiddleClick: NSViewRepresentable {
+    var action: () -> Void
+    func makeNSView(context: Context) -> MiddleClickNSView { let v = MiddleClickNSView(); v.onMiddleClick = action; return v }
+    func updateNSView(_ v: MiddleClickNSView, context: Context) { v.onMiddleClick = action }
+}
+
 /// The active Space's accent hex, pushed into the environment so every sidebar row can auto-adapt its
 /// text/pill colors to the space color's luminance (feature §11) without threading params everywhere.
 private struct SpaceAccentKey: EnvironmentKey { static let defaultValue: String? = nil }
@@ -424,8 +445,9 @@ private struct TabDropDelegate: DropDelegate {
     func dropExited(info: DropInfo) { TabDropIndicator.shared.clear() }
 
     private func bandMode(_ info: DropInfo) -> TabDropMode {
-        let y = info.location.y
-        return (y > rowHeight * 0.30 && y < rowHeight * 0.70) ? .split : .reorder
+        // Sidebar drops always REORDER — the big center "split" band was hijacking most reorders. To
+        // split, drag a tab onto the page content area instead (that gesture is unchanged).
+        return .reorder
     }
     func performDrop(info: DropInfo) -> Bool {
         let isSplit = (TabDropIndicator.shared.mode(for: targetId) == .split)
@@ -541,6 +563,7 @@ private struct TabRow: View {
         }
         .animation(.easeOut(duration: 0.1), value: dropMode)
         .contentShape(Rectangle())
+        .overlay(MiddleClick(action: close))   // middle-click closes the tab (Chrome parity)
         .onTapGesture(perform: select)
         .onHover { hover = $0 }
         .onDrag { Self.dragProvider(for: tab.id) }
