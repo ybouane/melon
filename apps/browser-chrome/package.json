@@ -10,14 +10,17 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@codemirror/lang-markdown": "^6.3.0",
     "@melon/client": "workspace:*",
     "@melon/layout": "workspace:*",
     "@melon/rpc-protocol": "workspace:*",
     "@melon/types": "workspace:*",
     "@melon/ui": "workspace:*",
-    "@codemirror/lang-markdown": "^6.3.0",
     "@monaco-editor/react": "^4.6.0",
     "@uiw/react-codemirror": "^4.23.0",
+    "@videoflow/core": "^1.2.1",
+    "@videoflow/renderer-browser": "^1.2.1",
+    "@videoflow/renderer-dom": "^1.2.1",
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/xterm": "^5.5.0",
     "dockview": "^4.4.0",

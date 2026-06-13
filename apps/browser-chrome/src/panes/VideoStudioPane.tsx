@@ -7,7 +7,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
-import { Icon, IconButton, Slider, TextButton, TextInput, PanelSection } from "@melon/ui";
+import { Icon, IconButton, Slider, Swatch, TextButton, TextInput, PanelSection } from "@melon/ui";
 import { paneParams } from "./util.js";
 
 const FONTS = ["Inter", "Poppins", "Playfair Display", "Caveat", "Bebas Neue", "Roboto Mono"];
@@ -24,6 +24,20 @@ const GRADIENTS: [string, string][] = [
   ["#667eea", "#764ba2"], ["#f093fb", "#f5576c"], ["#4facfe", "#00f2fe"], ["#43e97b", "#38f9d7"],
   ["#fa709a", "#fee140"], ["#30cfd0", "#330867"], ["#0b0b0d", "#3a3a40"], ["#e2e2e7", "#ffffff"],
 ];
+const COLORS = ["#ff3b30", "#ff9500", "#ffd60a", "#34c759", "#0a84ff", "#5e5ce6", "#ffffff", "#1c1c1e"];
+type Tool = "none" | "pen" | "highlight" | "arrow" | "rect";
+const TOOLS: { id: Tool; icon: string; label: string }[] = [
+  { id: "pen", icon: "pen", label: "Pen" },
+  { id: "highlight", icon: "highlight", label: "Highlighter" },
+  { id: "arrow", icon: "arrow", label: "Arrow" },
+  { id: "rect", icon: "rect", label: "Rectangle" },
+];
+interface Pt { x: number; y: number }
+type Annotation =
+  | { kind: "pen"; color: string; width: number; points: Pt[] }
+  | { kind: "highlight"; color: string; width: number; points: Pt[] }
+  | { kind: "arrow"; color: string; width: number; a: Pt; b: Pt }
+  | { kind: "rect"; color: string; width: number; a: Pt; b: Pt };
 
 export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const { resourceId } = paneParams(props);
@@ -44,10 +58,17 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const [gradient, setGradient] = useState<[string, string] | null>(null);
   const [title, setTitle] = useState("");
   const [caption, setCaption] = useState("");
-  const [titleSize] = useState(40);
-  const [captionSize] = useState(22);
+  const [titleSize] = useState(120);
+  const [captionSize] = useState(66);
   const [exporting, setExporting] = useState(false);
   const [toast, setToast] = useState("");
+
+  // Annotations (static overlay drawn on every frame — the screenshot tools brought into video).
+  const [tool, setTool] = useState<Tool>("none");
+  const [color, setColor] = useState(COLORS[0]!);
+  const [width, setWidth] = useState(14);
+  const [annotations, setAnnotations] = useState<Annotation[]>([]);
+  const [draft, setDraft] = useState<Annotation | null>(null);
 
   // Build the offscreen <video> once.
   useEffect(() => {
@@ -106,12 +127,18 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       ctx.save(); ctx.shadowColor = "rgba(0,0,0,.34)"; ctx.shadowBlur = 44; ctx.shadowOffsetY = 20;
       roundRect(ctx, geo.imgX, geo.imgY, sw, sh, 12); ctx.fillStyle = "#000"; ctx.fill(); ctx.restore();
       ctx.save(); roundRect(ctx, geo.imgX, geo.imgY, sw, sh, 12); ctx.clip();
-      ctx.drawImage(v, geo.imgX, geo.imgY, sw, sh); ctx.restore();
+      ctx.drawImage(v, geo.imgX, geo.imgY, sw, sh);
+      ctx.translate(geo.imgX, geo.imgY);
+      for (const a of annotations) drawAnnotation(ctx, a);
+      if (draft) drawAnnotation(ctx, draft);
+      ctx.restore();
     } else {
       ctx.drawImage(v, 0, 0, sw, sh);
+      for (const a of annotations) drawAnnotation(ctx, a);
+      if (draft) drawAnnotation(ctx, draft);
     }
     ctx.restore();
-  }, [geo, framed, gradient, title, caption, titleSize, captionSize, sw, sh]);
+  }, [geo, framed, gradient, title, caption, titleSize, captionSize, sw, sh, annotations, draft]);
 
   // Preview loop.
   const [view, setView] = useState({ scale: 1, w: 0, h: 0 });
@@ -156,6 +183,30 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   };
   const seek = (t: number) => { const v = videoRef.current; if (v) { v.currentTime = t; setCur(t); } };
 
+  // Annotation drawing (coords in VIDEO-pixel space, offset by the video's placement in the frame).
+  const toImg = (e: React.PointerEvent): Pt => {
+    const r = canvasRef.current!.getBoundingClientRect();
+    return { x: (e.clientX - r.left) / view.scale - geo.imgX, y: (e.clientY - r.top) / view.scale - geo.imgY };
+  };
+  const onDown = (e: React.PointerEvent) => {
+    if (tool === "none") return;
+    (e.target as Element).setPointerCapture?.(e.pointerId);
+    const p = toImg(e);
+    if (tool === "pen") setDraft({ kind: "pen", color, width, points: [p] });
+    else if (tool === "highlight") setDraft({ kind: "highlight", color, width: width * 2.4, points: [p] });
+    else if (tool === "arrow") setDraft({ kind: "arrow", color, width, a: p, b: p });
+    else if (tool === "rect") setDraft({ kind: "rect", color, width, a: p, b: p });
+  };
+  const onMove = (e: React.PointerEvent) => {
+    if (!draft) return;
+    const p = toImg(e);
+    if (draft.kind === "pen" || draft.kind === "highlight") setDraft({ ...draft, points: [...draft.points, p] });
+    else setDraft({ ...draft, b: p });
+  };
+  const onUp = () => {
+    if (draft) { setAnnotations((a) => [...a, draft]); setDraft(null); }
+  };
+
   const flash = (m: string) => { setToast(m); window.setTimeout(() => setToast(""), 1800); };
 
   // Export: record the canvas over the trimmed range to a .webm.
@@ -198,11 +249,29 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   return (
     <div className="stu-root">
       <style>{CSS}</style>
-      <div className="mln-toolbar stu-toolbar">
+      <div className="mln-toolbar stu-toolbar" style={{ flexWrap: "wrap", rowGap: 8 }}>
         <IconButton on={playing} title={playing ? "Pause" : "Play"} onClick={togglePlay}>
           <Icon name={playing ? "stop" : "play"} filled />
         </IconButton>
         <span className="stu-time">{fmt(cur)} / {fmt(duration)}</span>
+        <div className="mln-sep" />
+        {TOOLS.map((t) => (
+          <IconButton key={t.id} on={tool === t.id} title={t.label} onClick={() => setTool(tool === t.id ? "none" : t.id)}>
+            <Icon name={t.icon} />
+          </IconButton>
+        ))}
+        <div className="mln-sep" />
+        <div className="mln-row" style={{ gap: 6 }}>
+          {COLORS.map((c) => (
+            <Swatch key={c} color={c} on={color === c} onClick={() => setColor(c)} />
+          ))}
+        </div>
+        <div style={{ width: 90 }}>
+          <Slider value={width} min={2} max={40} onChange={setWidth} />
+        </div>
+        <IconButton title="Undo" disabled={!annotations.length} onClick={() => setAnnotations((a) => a.slice(0, -1))}>
+          <Icon name="undo" />
+        </IconButton>
         <div style={{ flex: 1 }} />
         <TextButton variant="primary" onClick={save} disabled={exporting} title="Export trimmed video">
           <Icon name="download" size={15} /> {exporting ? "Exporting…" : "Save"}
@@ -212,7 +281,14 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       <div className="stu-body">
         <div className="stu-stage mln-scroll" ref={wrapRef}>
           <div className="stu-frame" style={{ width: view.w, height: view.h }}>
-            <canvas ref={canvasRef} className="stu-canvas" />
+            <canvas
+              ref={canvasRef}
+              className="stu-canvas"
+              style={{ cursor: tool === "none" ? "default" : "crosshair" }}
+              onPointerDown={onDown}
+              onPointerMove={onMove}
+              onPointerUp={onUp}
+            />
           </div>
           {!ready && <div className="stu-loading">Loading recording…</div>}
         </div>
@@ -268,6 +344,38 @@ function ink(g: [string, string] | null, a = 1): string {
   if (!g) return `rgba(255,255,255,${a})`;
   const lum = (h: string) => { const n = parseInt(h.slice(1), 16); return (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255; };
   return (lum(g[0]) + lum(g[1])) / 2 < 0.55 ? `rgba(255,255,255,${a})` : `rgba(20,20,22,${a})`;
+}
+function dist(a: Pt, b: Pt): number { return Math.hypot(a.x - b.x, a.y - b.y); }
+function drawAnnotation(ctx: CanvasRenderingContext2D, a: Annotation): void {
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
+  if (a.kind === "pen" || a.kind === "highlight") {
+    ctx.save();
+    if (a.kind === "highlight") { ctx.globalAlpha = 0.38; ctx.globalCompositeOperation = "multiply"; }
+    ctx.strokeStyle = a.color; ctx.lineWidth = a.width;
+    if (a.points.length >= 2) {
+      ctx.beginPath(); ctx.moveTo(a.points[0]!.x, a.points[0]!.y);
+      for (let i = 1; i < a.points.length - 1; i++) {
+        const mid = { x: (a.points[i]!.x + a.points[i + 1]!.x) / 2, y: (a.points[i]!.y + a.points[i + 1]!.y) / 2 };
+        ctx.quadraticCurveTo(a.points[i]!.x, a.points[i]!.y, mid.x, mid.y);
+      }
+      ctx.lineTo(a.points[a.points.length - 1]!.x, a.points[a.points.length - 1]!.y); ctx.stroke();
+    }
+    ctx.restore();
+  } else if (a.kind === "rect") {
+    ctx.strokeStyle = a.color; ctx.lineWidth = a.width;
+    roundRect(ctx, Math.min(a.a.x, a.b.x), Math.min(a.a.y, a.b.y), Math.abs(a.b.x - a.a.x), Math.abs(a.b.y - a.a.y), 6);
+    ctx.stroke();
+  } else if (a.kind === "arrow") {
+    const len = dist(a.a, a.b), head = Math.min(len * 0.42, a.width * 3.2 + 10), ang = Math.atan2(a.b.y - a.a.y, a.b.x - a.a.x);
+    const back = { x: a.b.x - Math.cos(ang) * head * 0.82, y: a.b.y - Math.sin(ang) * head * 0.82 };
+    ctx.strokeStyle = a.color; ctx.fillStyle = a.color; ctx.lineWidth = a.width;
+    ctx.beginPath(); ctx.moveTo(a.a.x, a.a.y); ctx.lineTo(back.x, back.y); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(a.b.x, a.b.y);
+    ctx.lineTo(a.b.x - Math.cos(ang - 0.5) * head, a.b.y - Math.sin(ang - 0.5) * head);
+    ctx.lineTo(a.b.x - Math.cos(ang) * head * 0.7, a.b.y - Math.sin(ang) * head * 0.7);
+    ctx.lineTo(a.b.x - Math.cos(ang + 0.5) * head, a.b.y - Math.sin(ang + 0.5) * head);
+    ctx.closePath(); ctx.fill();
+  }
 }
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
   const rr = Math.min(r, w / 2, h / 2);
