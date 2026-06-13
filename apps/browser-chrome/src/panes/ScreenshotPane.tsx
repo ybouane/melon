@@ -171,6 +171,18 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   const [toast, setToast] = useState("");
   const [askWhereToSave, setAskWhereToSave] = useState(!getAutosave());
 
+  // Switching to the highlighter auto-selects yellow (the classic marker colour); other tools keep
+  // the current colour.
+  const pickTool = (t: Tool) => {
+    setTool(t);
+    if (t === "highlight") setColor("#ffd60a");
+  };
+  // Picking a colour background floats the screenshot — give it breathing room if there's none yet.
+  const pickGradient = (g: [string, string] | null) => {
+    setGradient(g);
+    if (g && padding < 24) setPadding(96);
+  };
+
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
 
@@ -440,7 +452,7 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
       <div className="mln-toolbar stu-toolbar">
         <div className="mln-row">
           {TOOLS.map((t) => (
-            <IconButton key={t.id} on={tool === t.id} title={t.label} onClick={() => setTool(t.id)}>
+            <IconButton key={t.id} on={tool === t.id} title={t.label} onClick={() => pickTool(t.id)}>
               <Icon name={t.icon} />
             </IconButton>
           ))}
@@ -518,7 +530,7 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
                   key={i}
                   className={`stu-grad${gradient === g ? " is-on" : ""}`}
                   style={{ background: `linear-gradient(135deg, ${g[0]}, ${g[1]})` }}
-                  onClick={() => setGradient(g)}
+                  onClick={() => pickGradient(g)}
                 />
               ))}
             </div>
@@ -646,7 +658,11 @@ function drawAnnotation(ctx: CanvasRenderingContext2D, a: Annotation): void {
   if (a.kind === "pen" || a.kind === "highlight") {
     ctx.save();
     if (a.kind === "highlight") {
-      ctx.globalAlpha = 0.38;
+      // A real marker: flat (butt) ends, translucent, and "multiply" so text shows through. Drawing the
+      // whole stroke as ONE path at a fixed layer alpha avoids the muddy double-darkening you get when
+      // each segment composites separately.
+      ctx.lineCap = "butt";
+      ctx.globalAlpha = 0.4;
       ctx.globalCompositeOperation = "multiply";
     }
     ctx.strokeStyle = a.color;

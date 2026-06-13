@@ -71,7 +71,11 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const [color, setColor] = useState(COLORS[0]!);
   const [width, setWidth] = useState(14);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
+  const [redo, setRedo] = useState<Annotation[]>([]);
   const [draft, setDraft] = useState<Annotation | null>(null);
+  const doUndo = () => setAnnotations((a) => { if (!a.length) return a; setRedo((r) => [...r, a[a.length - 1]!]); return a.slice(0, -1); });
+  const doRedo = () => setRedo((r) => { if (!r.length) return r; setAnnotations((a) => [...a, r[r.length - 1]!]); return r.slice(0, -1); });
+  const pickTool = (t: Tool) => { setTool(t); if (t === "highlight") setColor("#ffd60a"); };
 
   // Build the offscreen <video> once.
   useEffect(() => {
@@ -143,9 +147,10 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     return { w, h, imgX: padding + ex, imgY: innerTop + ey, titleY: padding + titleH / 2 + ey, captionY: innerTop + sh + padding + captionH / 2 + ey, titlePx, captionPx };
   }, [sw, sh, framed, padding, title, caption, titlePx, captionPx, preset]);
 
-  // Single paint used by both preview and export.
-  const paint = useCallback((ctx: CanvasRenderingContext2D, scale: number) => {
-    const v = videoRef.current;
+  // Single paint used by both preview and export. `vid` lets export drive a SEPARATE offscreen video
+  // so the on-screen preview doesn't visibly play during export.
+  const paint = useCallback((ctx: CanvasRenderingContext2D, scale: number, vid?: HTMLVideoElement) => {
+    const v = vid ?? videoRef.current;
     if (!v) return;
     ctx.save();
     ctx.scale(scale, scale);
@@ -259,18 +264,20 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     else setDraft({ ...draft, b: p });
   };
   const onUp = () => {
-    if (draft) { setAnnotations((a) => [...a, draft]); setDraft(null); }
+    if (draft) { setAnnotations((a) => [...a, draft]); setRedo([]); setDraft(null); }
   };
 
   const flash = (m: string) => { setToast(m); window.setTimeout(() => setToast(""), 1800); };
 
-  // Export: record the canvas over the trimmed range to a .webm.
+  // Export: record the composed canvas over the trimmed range. Drives a SEPARATE offscreen <video> so
+  // the on-screen preview stays put (it used to visibly auto-play the preview during export).
   const save = async () => {
-    const v = videoRef.current, cv = canvasRef.current;
-    if (!v || !cv || exporting) return;
+    if (exporting || !clipId) return;
     setExporting(true);
+    const ev = document.createElement("video");
+    ev.src = `/clip/${clipId}`; ev.muted = true; ev.crossOrigin = "anonymous"; ev.playsInline = true;
     try {
-      // Render at full output resolution into an offscreen canvas.
+      await new Promise<void>((res, rej) => { ev.onloadeddata = () => res(); ev.onerror = () => rej(new Error("load")); });
       const out = document.createElement("canvas");
       out.width = Math.round(geo.w); out.height = Math.round(geo.h);
       const octx = out.getContext("2d")!;
@@ -280,22 +287,22 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       const chunks: BlobPart[] = [];
       rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
       const done = new Promise<void>((res) => { rec.onstop = () => res(); });
-      v.pause(); v.currentTime = trim[0];
-      await new Promise((r) => { v.onseeked = () => r(null); });
+      ev.currentTime = trim[0];
+      await new Promise((r) => { ev.onseeked = () => r(null); });
       rec.start();
-      void v.play();
+      void ev.play();
       let raf = 0;
-      const draw = () => { paint(octx, 1); if (v.currentTime < trim[1] && !v.paused) raf = requestAnimationFrame(draw); else { cancelAnimationFrame(raf); v.pause(); rec.stop(); } };
+      const draw = () => { paint(octx, 1, ev); if (ev.currentTime < trim[1] && !ev.paused) raf = requestAnimationFrame(draw); else { cancelAnimationFrame(raf); ev.pause(); rec.stop(); } };
       raf = requestAnimationFrame(draw);
       await done;
       const blob = new Blob(chunks, { type: mime.split(";")[0] });
-      saveBlob(blob, `Melon Recording ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.${ext}`);
+      await saveBlob(blob, `Melon Recording ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.${ext}`);
       flash("Saved");
     } catch {
       flash("Export failed");
     } finally {
+      ev.src = "";
       setExporting(false);
-      setPlaying(false);
     }
   };
 
@@ -304,7 +311,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       <style>{CSS}</style>
       <div className="mln-toolbar stu-toolbar" style={{ flexWrap: "wrap", rowGap: 8 }}>
         {TOOLS.map((t) => (
-          <IconButton key={t.id} on={tool === t.id} title={t.label} onClick={() => setTool(tool === t.id ? "none" : t.id)}>
+          <IconButton key={t.id} on={tool === t.id} title={t.label} onClick={() => pickTool(tool === t.id ? "none" : t.id)}>
             <Icon name={t.icon} />
           </IconButton>
         ))}
@@ -314,13 +321,21 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
             <Swatch key={c} color={c} on={color === c} onClick={() => setColor(c)} />
           ))}
         </div>
-        <div style={{ width: 90 }}>
-          <Slider value={width} min={2} max={40} onChange={setWidth} />
+        <div className="mln-sep" />
+        <div className="stu-thick">
+          <span className="mln-label">Size</span>
+          <div style={{ width: 110 }}>
+            <Slider value={width} min={2} max={40} onChange={setWidth} />
+          </div>
         </div>
-        <IconButton title="Undo" disabled={!annotations.length} onClick={() => setAnnotations((a) => a.slice(0, -1))}>
+        <div style={{ flex: 1 }} />
+        <IconButton title="Undo" disabled={!annotations.length} onClick={doUndo}>
           <Icon name="undo" />
         </IconButton>
-        <div style={{ flex: 1 }} />
+        <IconButton title="Redo" disabled={!redo.length} onClick={doRedo}>
+          <Icon name="redo" />
+        </IconButton>
+        <div className="mln-sep" />
         <TextButton variant="primary" onClick={save} disabled={exporting} title="Export trimmed video">
           <Icon name="download" size={15} /> {exporting ? "Exporting…" : "Save"}
         </TextButton>
@@ -484,7 +499,7 @@ function drawAnnotation(ctx: CanvasRenderingContext2D, a: Annotation): void {
   ctx.lineCap = "round"; ctx.lineJoin = "round";
   if (a.kind === "pen" || a.kind === "highlight") {
     ctx.save();
-    if (a.kind === "highlight") { ctx.globalAlpha = 0.38; ctx.globalCompositeOperation = "multiply"; }
+    if (a.kind === "highlight") { ctx.lineCap = "butt"; ctx.globalAlpha = 0.4; ctx.globalCompositeOperation = "multiply"; }
     ctx.strokeStyle = a.color; ctx.lineWidth = a.width;
     if (a.points.length >= 2) {
       ctx.beginPath(); ctx.moveTo(a.points[0]!.x, a.points[0]!.y);
@@ -521,6 +536,7 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
 const CSS = `
 .stu-root{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--bg);color:var(--text);font:13px/1.4 var(--font-ui)}
 .stu-time{font:600 12px/1 var(--font-mono);color:var(--text-muted);margin-left:6px}
+.stu-thick{display:flex;align-items:center;gap:10px}
 .stu-body{flex:1;display:flex;min-height:0}
 .stu-stage{flex:1;display:flex;align-items:center;justify-content:center;overflow:auto;background:radial-gradient(circle at 50% 0%, #1f2024, var(--bg-sunken));padding:24px;position:relative}
 .stu-frame{position:relative;background-image:
