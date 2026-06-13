@@ -35,6 +35,12 @@ final class ScreenshotCapture: NSObject {
         let hosting = NSHostingView(rootView: view)
         let size = NSSize(width: 460, height: 168)
         hosting.frame = NSRect(origin: .zero, size: size)
+        // Round/mask the host layer to the SAME continuous radius as the card so the panel shadow and
+        // the blurred/solid fill share ONE corner shape (no faint second radius at the edge).
+        hosting.wantsLayer = true
+        hosting.layer?.cornerRadius = 16
+        hosting.layer?.cornerCurve = .continuous
+        hosting.layer?.masksToBounds = true
         let panel = ChooserPanel(contentRect: hosting.frame,
                                  styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isFloatingPanel = true; panel.level = .modalPanel

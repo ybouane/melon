@@ -23,6 +23,10 @@ final class RecordingController {
         let hosting = NSHostingView(rootView: root)
         let size = NSSize(width: 380, height: 168)
         hosting.frame = NSRect(origin: .zero, size: size)
+        hosting.wantsLayer = true
+        hosting.layer?.cornerRadius = 16
+        hosting.layer?.cornerCurve = .continuous
+        hosting.layer?.masksToBounds = true
         let panel = RecChooserPanel(contentRect: hosting.frame,
                                     styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isFloatingPanel = true; panel.level = .modalPanel

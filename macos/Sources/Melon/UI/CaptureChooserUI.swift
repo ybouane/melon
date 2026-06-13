@@ -27,10 +27,9 @@ struct CaptureChooserView: View {
         }
         .padding(16)
         .frame(width: 460)
-        .background(VisualEffect(material: .hudWindow))
-        .background(Theme.sidebarTop.opacity(0.5))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08), lineWidth: 1))
+        .background(Theme.sidebarTop)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
         .shadow(color: .black.opacity(0.5), radius: 30, y: 10)
     }
 
@@ -50,7 +49,7 @@ private struct CaptureCard: View {
                     .foregroundStyle(hover ? .white : Theme.text)
                     .frame(height: 26)
                 Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
-                Text(sub).font(.system(size: 10)).foregroundStyle(Theme.textFaint)
+                Text(sub).font(.system(size: 10)).foregroundStyle(hover ? .white : .white.opacity(0.78))
             }
             .frame(maxWidth: .infinity).padding(.vertical, 14)
             .background(
@@ -90,10 +89,9 @@ struct RecordChooserView: View {
         }
         .padding(16)
         .frame(width: 380)
-        .background(VisualEffect(material: .hudWindow))
-        .background(Theme.sidebarTop.opacity(0.5))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08), lineWidth: 1))
+        .background(Theme.sidebarTop)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
         .shadow(color: .black.opacity(0.5), radius: 30, y: 10)
     }
 }
