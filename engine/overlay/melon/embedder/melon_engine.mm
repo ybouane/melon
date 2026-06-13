@@ -3784,6 +3784,17 @@ struct MelonDevToolsHost {
   return view;
 }
 
+// Destroy the docked DevTools front-end for `inspectedView` (its WebContents + capture lock). Called
+// when the shell closes DevTools so a later reopen builds a FRESH front-end — without this the map
+// entry survived and makeDevToolsView reused a now-detached/dead front-end, so reopening did nothing.
+- (void)closeDevToolsForInspectedView:(NSView*)inspectedView {
+  auto it = _devToolsByInspectedView.find(inspectedView);
+  if (it != _devToolsByInspectedView.end()) {
+    _devToolsByInspectedView.erase(it);
+    NSLog(@"[MelonEngine] DEVTOOLS_DOCK: closed + destroyed front-end for inspected view");
+  }
+}
+
 // TASK 1 — register the dock-control observer. The block is fired (on the main / UI thread) with one
 // of {"close","dock-bottom","dock-right","dock-left","undock"} when the IN-DEVTOOLS dock-side buttons
 // (⋮ → "Dock side") or the close ✕ are used in any open front-end. The Swift shell uses it to
@@ -3960,6 +3971,11 @@ struct MelonDevToolsHost {
   // so zoom::ZoomController::FromWebContents() returned null and -setZoom:in: silently no-oped. Create
   // it here so SetZoomLevel actually takes effect.
   zoom::ZoomController::CreateForWebContents(raw);
+
+  // Find-in-page (⌘F): FindTabHelper is normally attached via TabHelpers; without it
+  // FindTabHelper::FromWebContents() was null so -find:forward:in: silently did NOTHING (no search, no
+  // match highlight). Attach it so Cmd+F actually searches + highlights matches.
+  find_in_page::FindTabHelper::CreateForWebContents(raw);
 
   // Permissions: regular pages get the per-Space prompt+persist (PermissionRequestManager + our
   // factory). INTERNAL tool views are our own trusted UI — auto-allow (e.g. the studio reads the

@@ -80,6 +80,11 @@ NS_ASSUME_NONNULL_BEGIN
                                             dockSide:(NSString*)dockSide
     NS_SWIFT_NAME(makeDevToolsView(forInspectedView:dockSide:));
 
+// Destroy the docked DevTools front-end for an inspected view so a later reopen builds a fresh one.
+// Call when the shell closes DevTools (otherwise reopening reuses a dead front-end → nothing happens).
+- (void)closeDevToolsForInspectedView:(NSView*)inspectedView
+    NS_SWIFT_NAME(closeDevTools(forInspectedView:));
+
 // TASK 1 — register an observer for the IN-DEVTOOLS dock/close controls. The DevTools front-end's
 // ⋮ → "Dock side" buttons and the close ✕ post host messages to the embedder; Melon hosts its own
 // front-end (no chrome Browser/DevToolsWindow), so those messages would otherwise no-op. This wires
