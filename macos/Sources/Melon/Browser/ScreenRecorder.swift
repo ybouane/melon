@@ -115,7 +115,7 @@ final class ScreenRecorder: NSObject, ObservableObject {
     /// Stop recording and finalize the file. Returns the saved .mp4 URL (nil on failure).
     @discardableResult
     func stop() async -> URL? {
-        guard isRecording else { return nil }
+        guard isRecording else { NSLog("[Melon] recorder.stop: not recording"); return nil }
         isRecording = false
         ticker?.invalidate(); ticker = nil
         RecordingHUD.shared.hide()
@@ -124,14 +124,21 @@ final class ScreenRecorder: NSObject, ObservableObject {
         let ok = await sink?.finish() ?? false
         let url = outputURL
         stream = nil; output = nil; sink = nil; outputURL = nil
+        let size = url.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.size] as? Int } ?? 0
+        NSLog("[Melon] recorder.stop: ok=\(ok) url=\(url?.lastPathComponent ?? "nil") size=\(size ?? 0)")
         return ok ? url : nil
     }
 
     // MARK: - Helpers
 
     private static func makeOutputURL() -> URL {
-        let dir = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first
+        var dir = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
+        // ~/Movies may not exist (e.g. an isolated HOME) — fall back to a temp dir we control.
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            if !FileManager.default.fileExists(atPath: dir.path) { dir = FileManager.default.temporaryDirectory }
+        }
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
         return dir.appendingPathComponent("Melon Recording \(f.string(from: Date())).mp4")
     }

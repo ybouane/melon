@@ -29,6 +29,7 @@ struct PaneHeader: View {
                 if info?.isLoading == true { browser.stop(tabId) } else { browser.reload(tabId) }
             }
             capsule
+            if #available(macOS 13.0, *) { RecordingStopPill() }
             if focused {
                 downloadsButton
                 splitMenu
@@ -207,5 +208,27 @@ struct PaneHeader: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(!enabled)
+    }
+}
+
+/// A red "Stop recording" pill shown in the address bar while a screen recording is in progress, so you
+/// can always stop it without hunting for the floating HUD. Renders nothing when not recording.
+@available(macOS 13.0, *)
+private struct RecordingStopPill: View {
+    @ObservedObject private var recorder = ScreenRecorder.shared
+    var body: some View {
+        if recorder.isRecording {
+            Button { Task { await RecordingController.shared.stopAndSave() } } label: {
+                HStack(spacing: 5) {
+                    RoundedRectangle(cornerRadius: 2).fill(.white).frame(width: 8, height: 8)
+                    Text(recorder.formattedElapsed).font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.white)
+                }
+                .padding(.horizontal, 9).frame(height: 24)
+                .background(Color.red, in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain).help("Stop recording").padding(.leading, 2)
+        }
     }
 }

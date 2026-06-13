@@ -69,8 +69,13 @@ final class RecordingController {
     /// screenshot studio — trim, frame, export). Falls back to revealing the file if anything is missing.
     func stopAndSave() async {
         if flattenedCard { browser?.hostView?.setCardCornersFlat(false); flattenedCard = false }
-        guard let url = await ScreenRecorder.shared.stop() else { return }
-        guard let browser, let parentWindow, let data = try? Data(contentsOf: url) else {
+        guard let url = await ScreenRecorder.shared.stop() else {
+            NSLog("[Melon] stopAndSave: recorder returned no file"); return
+        }
+        guard let browser = browser ?? (NSApp.mainWindow?.windowController as? MainWindowController)?.browser,
+              let parentWindow = parentWindow ?? NSApp.mainWindow ?? NSApp.keyWindow,
+              let data = try? Data(contentsOf: url) else {
+            NSLog("[Melon] stopAndSave: missing browser/window/data — revealing file")
             NSWorkspace.shared.activateFileViewerSelecting([url]); return
         }
         let spaceId = browser.currentSpaceId
@@ -80,14 +85,17 @@ final class RecordingController {
         }
         var req = URLRequest(url: postURL)
         req.httpMethod = "POST"; req.setValue("video/mp4", forHTTPHeaderField: "Content-Type"); req.httpBody = data
+        NSLog("[Melon] stopAndSave: POST /clip (\(data.count) bytes)")
         let window = parentWindow
-        URLSession.shared.dataTask(with: req) { respData, _, _ in
+        URLSession.shared.dataTask(with: req) { respData, _, err in
             guard let respData,
                   let obj = try? JSONSerialization.jsonObject(with: respData) as? [String: Any],
                   let id = obj["id"] as? String else {
+                NSLog("[Melon] stopAndSave: /clip POST failed: \(err?.localizedDescription ?? "bad response") — revealing file")
                 Task { @MainActor in NSWorkspace.shared.activateFileViewerSelecting([url]) }
                 return
             }
+            NSLog("[Melon] stopAndSave: opening video studio clip=\(id)")
             Task { @MainActor in ScreenshotStudio.shared.presentVideo(clipId: id, spaceId: spaceId, over: window) }
         }.resume()
     }
