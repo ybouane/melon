@@ -84,6 +84,16 @@
 #include "components/find_in_page/find_tab_helper.h"
 #include "components/find_in_page/find_types.h"
 #include "components/zoom/zoom_controller.h"
+// Per-Space permissions (PLAN.md §11): the PermissionRequestManager is chrome's one-per-tab broker
+// for capability requests (clipboard / camera / mic / geolocation / …). We attach it to each bare
+// WebContents and install our OWN PermissionPrompt factory — the production PermissionPrompt::Create
+// needs a Browser/Views surface Mode B has no equivalent of, so its absence is why requests hung.
+// Our prompt forwards the request to the Swift shell; the user's decision is persisted by chrome's
+// content settings per Profile (= per Space), so a granted/denied origin won't prompt again.
+#include "components/permissions/permission_prompt.h"
+#include "components/permissions/permission_request.h"
+#include "components/permissions/permission_request_manager.h"
+#include "components/permissions/request_type.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
@@ -250,6 +260,130 @@ inline void MelonFireContextAction(NSString* action, NSString* url) {
   if (g_contextMenuObserver) {
     g_contextMenuObserver(action, url ?: @"");
   }
+}
+
+// MARK: - Per-Space permission prompt (clipboard / camera / mic / geolocation / …)
+//
+// Called on the UI thread when a page needs a capability decision: (requestId, origin, kinds) where
+// `kinds` is a comma-joined list of permission keys (e.g. "clipboard", "camera_stream,mic_stream").
+// The Swift shell shows a prompt and replies exactly once via -respondToPermission:allow:. Installed
+// via -setPermissionObserver:.
+inline void (^g_permissionObserver)(NSString* requestId, NSString* origin, NSString* kinds) = nil;
+
+// Called when a pending request is withdrawn before the user decided (the page navigated away or the
+// tab closed), so the shell can drop its card. Installed via -setPermissionCanceledObserver:.
+inline void (^g_permissionCanceledObserver)(NSString* requestId) = nil;
+
+// Pending prompts keyed by our opaque requestId → the manager's weak delegate (where Accept/Deny go).
+inline std::map<std::string, base::WeakPtr<permissions::PermissionPrompt::Delegate>>&
+PendingPermissionPrompts() {
+  static base::NoDestructor<
+      std::map<std::string, base::WeakPtr<permissions::PermissionPrompt::Delegate>>>
+      m;
+  return *m;
+}
+inline int& PermissionRequestCounter() {
+  static int c = 0;
+  return c;
+}
+
+// A minimal PermissionPrompt that, instead of drawing chrome's anchored bubble (which needs a
+// Browser/BrowserView surface Mode B has no equivalent of), forwards the request to the Swift shell
+// and resolves it later via MelonEngine -respondToPermission:allow:. Modeled on chromium's
+// MockPermissionPrompt skeleton (components/permissions/test/mock_permission_prompt.*) for the exact
+// PermissionPrompt pure-virtual surface. Chrome persists the user's decision in the Profile's content
+// settings (= per Space), so a decided origin won't prompt again — exactly like Chrome/Arc.
+class MelonPermissionPrompt : public permissions::PermissionPrompt {
+ public:
+  static std::unique_ptr<permissions::PermissionPrompt> Create(
+      content::WebContents* web_contents, Delegate* delegate) {
+    return std::make_unique<MelonPermissionPrompt>(web_contents, delegate);
+  }
+
+  MelonPermissionPrompt(content::WebContents* web_contents, Delegate* delegate) {
+    request_id_ = "perm-" + base::NumberToString(++PermissionRequestCounter());
+    PendingPermissionPrompts()[request_id_] = delegate->GetWeakPtr();
+
+    std::string kinds;
+    for (const auto& req : delegate->Requests()) {
+      if (!kinds.empty()) {
+        kinds += ",";
+      }
+      kinds += permissions::PermissionKeyForRequestType(req->request_type());
+    }
+    NSString* rid = base::SysUTF8ToNSString(request_id_);
+    NSString* origin = base::SysUTF8ToNSString(delegate->GetRequestingOrigin().spec());
+    NSString* k = base::SysUTF8ToNSString(kinds);
+    if (g_permissionObserver) {
+      g_permissionObserver(rid, origin, k);
+    } else if (auto weak = delegate->GetWeakPtr()) {
+      // No UI wired (shouldn't happen — the shell installs the observer at startup): deny so the
+      // page's promise settles instead of hanging forever.
+      PendingPermissionPrompts().erase(request_id_);
+      weak->Deny(PromptOptions(std::monostate{}));
+    }
+  }
+
+  ~MelonPermissionPrompt() override {
+    // If our id is still pending here, the prompt is being torn down WITHOUT a Swift response — the
+    // page navigated away or the tab closed. Tell the shell to drop the (now-orphaned) card. After a
+    // real Allow/Block, RespondToPermission already erased the id, so this is a no-op then.
+    auto& pending = PendingPermissionPrompts();
+    auto it = pending.find(request_id_);
+    if (it != pending.end()) {
+      pending.erase(it);
+      if (g_permissionCanceledObserver) {
+        g_permissionCanceledObserver(base::SysUTF8ToNSString(request_id_));
+      }
+    }
+  }
+
+  // PermissionPrompt — minimal "ask" surface (see MockPermissionPrompt for the canonical values).
+  bool UpdateAnchor() override { return true; }
+  TabSwitchingBehavior GetTabSwitchingBehavior() override {
+    // Our prompt isn't part of the tab content area (it's a separate Swift surface), so keep it
+    // alive across tab switches rather than tearing it down.
+    return TabSwitchingBehavior::kKeepPromptAlive;
+  }
+  permissions::PermissionPromptDisposition GetPromptDisposition() const override {
+    return permissions::PermissionPromptDisposition::ANCHORED_BUBBLE;
+  }
+  bool IsAskPrompt() const override { return true; }
+  std::optional<gfx::Rect> GetViewBoundsInScreen() const override { return std::nullopt; }
+  bool ShouldFinalizeRequestAfterDecided() const override { return true; }
+  std::vector<permissions::ElementAnchoredBubbleVariant> GetPromptVariants() const override {
+    return {};
+  }
+  std::optional<permissions::feature_params::PermissionElementPromptPosition> GetPromptPosition()
+      const override {
+    return std::nullopt;
+  }
+
+ private:
+  std::string request_id_;
+};
+
+// Resolve a pending permission request by its opaque id. Returns false if the request is gone
+// (already decided, or its tab navigated/closed).
+inline bool RespondToPermission(const std::string& request_id, bool allow) {
+  auto& pending = PendingPermissionPrompts();
+  auto it = pending.find(request_id);
+  if (it == pending.end()) {
+    return false;
+  }
+  base::WeakPtr<permissions::PermissionPrompt::Delegate> weak = it->second;
+  // Erase first: Accept/Deny finalizes the request and destroys our prompt, whose dtor also erases
+  // (a harmless no-op after this). The weak delegate is the manager, which outlives the prompt.
+  pending.erase(it);
+  if (!weak) {
+    return false;
+  }
+  if (allow) {
+    weak->Accept(PromptOptions(std::monostate{}));
+  } else {
+    weak->Deny(PromptOptions(std::monostate{}));
+  }
+  return true;
 }
 }  // namespace melon
 
@@ -3386,6 +3520,28 @@ struct MelonDevToolsHost {
   NSLog(@"[MelonEngine] CONTEXT_OBSERVER %@", handler ? @"installed" : @"cleared");
 }
 
+// Register the per-Space permission observer. Fired (on the main/UI thread) when a page requests a
+// capability that needs a decision: (requestId, origin, kinds). Respond once via
+// -respondToPermission:allow:. Pass nil to clear.
+- (void)setPermissionObserver:(void (^)(NSString* requestId, NSString* origin, NSString* kinds))handler {
+  melon::g_permissionObserver = [handler copy];
+  NSLog(@"[MelonEngine] PERMISSION_OBSERVER %@", handler ? @"installed" : @"cleared");
+}
+
+// Register the observer fired when a pending request is withdrawn (page navigated / tab closed) so
+// the shell can drop its card. Pass nil to clear.
+- (void)setPermissionCanceledObserver:(void (^)(NSString* requestId))handler {
+  melon::g_permissionCanceledObserver = [handler copy];
+}
+
+// Resolve a pending permission request (allow → chrome grants + persists per Profile; deny →
+// blocks + persists). Safe no-op if the request is already gone (decided, navigated, or closed).
+- (void)respondToPermission:(NSString*)requestId allow:(BOOL)allow {
+  bool ok = melon::RespondToPermission(base::SysNSStringToUTF8(requestId), allow ? true : false);
+  NSLog(@"[MelonEngine] PERMISSION %@ -> %@%@", requestId, allow ? @"allow" : @"deny",
+        ok ? @"" : @" (stale)");
+}
+
 #pragma mark - WebContents creation + native view
 
 - (NSView*)makeWebContentsViewWithProfileId:(NSString*)profileId {
@@ -3432,6 +3588,19 @@ struct MelonDevToolsHost {
   // so zoom::ZoomController::FromWebContents() returned null and -setZoom:in: silently no-oped. Create
   // it here so SetZoomLevel actually takes effect.
   zoom::ZoomController::CreateForWebContents(raw);
+
+  // Permissions (per-Space, like Chrome/Arc): chrome attaches the PermissionRequestManager via
+  // TabHelpers; a bare WebContents has none, so navigator.clipboard.readText()/getUserMedia()/etc.
+  // permission requests had no broker and their promises hung forever. Attach the manager and
+  // install OUR prompt factory — the production PermissionPrompt::Create needs a Browser/BrowserView
+  // surface Mode B lacks (it would crash/return null, the real reason requests never surfaced). Our
+  // factory routes each request to the Swift shell; chrome persists the decision in the Profile's
+  // content settings (= per Space), so a decided origin won't prompt again.
+  permissions::PermissionRequestManager::CreateForWebContents(raw);
+  if (auto* prm = permissions::PermissionRequestManager::FromWebContents(raw)) {
+    prm->set_view_factory_for_testing(
+        base::BindRepeating(&melon::MelonPermissionPrompt::Create));
+  }
 
   // The NSView that hosts the renderer — exactly what content_shell adds as a subview
   // (shell_platform_delegate_mac.mm: web_contents()->GetNativeView().GetNativeNSView()).

@@ -102,6 +102,27 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setContextMenuObserver:(nullable void (^)(NSString* action, NSString* url))handler
     NS_SWIFT_NAME(setContextMenuObserver(_:));
 
+// Per-Space permission prompts (clipboard / camera / mic / geolocation / …), like Chrome/Arc. The
+// observer fires on the main/UI thread when a page requests a capability that needs a user decision;
+// it receives an opaque requestId, the requesting origin (e.g. "https://example.com/"), and a
+// comma-separated list of permission keys (e.g. "clipboard", "camera_stream,mic_stream"). The shell
+// shows a prompt and replies exactly once via -respondToPermission:allow:. Chrome persists the
+// decision in the active Profile's content settings (= per Space), so a decided origin won't prompt
+// again. Pass nil to clear. Selector: setPermissionObserver:.
+- (void)setPermissionObserver:(nullable void (^)(NSString* requestId, NSString* origin,
+                                                 NSString* kinds))handler
+    NS_SWIFT_NAME(setPermissionObserver(_:));
+
+// Fired when a pending permission request is withdrawn before the user decided (the page navigated
+// away or the tab closed), so the shell can drop its prompt card. Pass nil to clear.
+- (void)setPermissionCanceledObserver:(nullable void (^)(NSString* requestId))handler
+    NS_SWIFT_NAME(setPermissionCanceledObserver(_:));
+
+// Resolve a pending permission request by its observer-supplied requestId. allow=YES grants (and
+// persists) the capability for the origin; NO denies it. Safe no-op if the request is already gone.
+- (void)respondToPermission:(NSString*)requestId allow:(BOOL)allow
+    NS_SWIFT_NAME(respondToPermission(_:allow:));
+
 // VERIFICATION ONLY: synthesize the "Inspect Element" context-menu action on the WebContents hosted
 // by `view` (open DevTools at the given web-coords). Exercises the exact crash-prone path the
 // right-click "Inspect Element" item triggers, so the render harness can confirm it does NOT crash a

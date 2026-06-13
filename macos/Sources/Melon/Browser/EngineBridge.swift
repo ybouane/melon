@@ -125,6 +125,18 @@ final class EngineBridge {
     /// ObjC selector `setContextMenuObserver:`.
     @objc optional func setContextMenuObserver(_ handler: @escaping (String, String) -> Void)
 
+    /// Register the per-Space permission observer: `(requestId, origin, kinds)` fired when a page
+    /// requests a capability (clipboard / camera / mic / geolocation / …) that needs a user decision.
+    /// `kinds` is a comma-separated list of permission keys. Respond once via `respondToPermission`.
+    /// ObjC selector `setPermissionObserver:`.
+    @objc optional func setPermissionObserver(_ handler: @escaping (String, String, String) -> Void)
+    /// Fired when a pending request is withdrawn (page navigated / tab closed) so the shell drops the
+    /// card. ObjC selector `setPermissionCanceledObserver:`.
+    @objc optional func setPermissionCanceledObserver(_ handler: @escaping (String) -> Void)
+    /// Resolve a pending permission request. Chrome persists the decision per Profile (= per Space).
+    /// ObjC selector `respondToPermission:allow:`.
+    @objc optional func respondToPermission(_ requestId: String, allow: Bool)
+
     // MARK: - Web Store extensions (full MV3, §10, §15)
     /// Installed extensions as dicts: id, name, version, iconURL, enabled, optionsURL.
     func listExtensions() -> [[String: Any]]

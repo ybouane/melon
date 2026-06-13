@@ -250,6 +250,9 @@ final class MainWindowController: NSWindowController {
         EngineBridge.shared.engine?.setContextMenuObserver? { [weak self] action, url in
             DispatchQueue.main.async { self?.handleContextAction(action, url) }
         }
+        // Per-Space permission prompts (clipboard / camera / mic / geolocation / …): the engine relays
+        // each request here; we show an Arc-style card and the decision is persisted per Space.
+        PermissionPromptController.shared.install()
     }
 
     /// Perform an engine-relayed context-menu/renderer action (see setContextMenuObserver).

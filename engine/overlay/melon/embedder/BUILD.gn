@@ -109,6 +109,11 @@ source_set("melon_embedder") {
     "//components/zoom",
     "//components/find_in_page",
 
+    # Per-Space permission prompts (clipboard / camera / mic / geolocation / …): the
+    # PermissionRequestManager + our own PermissionPrompt factory. chrome attaches this manager via
+    # TabHelpers; our bare WebContents has none, so capability requests had no prompt and hung.
+    "//components/permissions",
+
     # CopyFromSurface read-back result type (viz::CopyOutputBitmapWithMetadata).
     "//components/viz/common",
 
