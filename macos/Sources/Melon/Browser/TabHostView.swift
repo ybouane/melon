@@ -98,7 +98,11 @@ final class TabHostView: NSView {
         // terminal losing lines / a broken Claude TUI until you resized the window). Only a CLOSED tab
         // is actually torn down.
         for (id, pv) in panes where !ids.contains(id) {
-            if live.contains(id) { pv.isHidden = true } else { pv.removeFromSuperview(); panes[id] = nil }
+            if live.contains(id) {
+                pv.isHidden = true
+                // Tell the engine the page is hidden (fires visibilitychange) so it pauses/blurs.
+                if let c = pv.contentForFocus { EngineBridge.shared.engine?.setVisible?(false, forView: c) }
+            } else { pv.removeFromSuperview(); panes[id] = nil }
         }
         for (id, content) in newPanes {
             let pv = panes[id] ?? {
@@ -110,6 +114,9 @@ final class TabHostView: NSView {
             pv.setToolMode(browser.info(id)?.kind == .tool)   // tool views have no address bar
             pv.setContent(content)
             pv.setFocused(id == focused, split: ids.count >= 2)
+            // Mark the page visible — and (for the focused pane, called last below) give it page focus —
+            // so a terminal/agent fires its visibilitychange/focus handler and is typeable on switch.
+            if id != focused { EngineBridge.shared.engine?.setVisible?(true, forView: content) }
         }
         order = ids
         self.axis = axis
@@ -119,8 +126,11 @@ final class TabHostView: NSView {
         rebuildDividers()
         layoutPanes()
         // Give keyboard focus to the active tab's web content so a terminal/agent (or any page) is
-        // typeable immediately on switch — without this you had to click the content first.
+        // typeable immediately on switch — without this you had to click the content first. setVisible
+        // fires the page's visibilitychange + Focus() (the web side re-focuses its input on that);
+        // makeFirstResponder gives the NSView AppKit focus so keystrokes route to the page.
         if let focused, let pv = panes[focused], let c = pv.contentForFocus {
+            EngineBridge.shared.engine?.setVisible?(true, forView: c)
             DispatchQueue.main.async { [weak self] in self?.window?.makeFirstResponder(c) }
         }
     }

@@ -4070,6 +4070,21 @@ struct MelonDevToolsHost {
   wc->Focus();
 }
 
+- (void)setVisible:(BOOL)visible forView:(NSView*)view {
+  content::WebContents* wc = [self contentsForView:view];
+  if (!wc) {
+    return;
+  }
+  if (visible) {
+    // WasShown() flips the page to visible (fires document visibilitychange), and Focus() routes
+    // keyboard focus into the WebContents so a terminal/agent input is typeable immediately on switch.
+    wc->WasShown();
+    wc->Focus();
+  } else {
+    wc->WasHidden();
+  }
+}
+
 - (void)loadHTML:(NSString*)html baseURL:(NSURL*)baseURL in:(NSView*)view {
   content::WebContents* wc = [self contentsForView:view];
   if (!wc) {

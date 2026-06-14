@@ -216,6 +216,9 @@ NS_ASSUME_NONNULL_BEGIN
 // Navigation + lifecycle, addressed by the view returned above.
 - (void)load:(NSURL*)url in:(NSView*)view;
 - (void)loadHTML:(NSString*)html baseURL:(nullable NSURL*)baseURL in:(NSView*)view;
+// Tab visibility/focus: on show, WasShown() (fires the page's visibilitychange) + Focus() (gives the
+// page keyboard focus so a terminal/agent input is ready to type without a click); on hide, WasHidden().
+- (void)setVisible:(BOOL)visible forView:(NSView*)view;
 - (void)goBackIn:(NSView*)view;
 - (void)goForwardIn:(NSView*)view;
 // The session history for `view`, oldest→newest. Each entry: @{ @"title": NSString, @"url": NSString,

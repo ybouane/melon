@@ -82,6 +82,10 @@ final class EngineBridge {
     /// Navigation + lifecycle, addressed by the view returned above.
     func load(_ url: URL, in view: NSView)
     func loadHTML(_ html: String, baseURL: URL?, in view: NSView)
+    /// Tab show/hide: on show, fire the page's visibilitychange + give it keyboard focus (so a
+    /// terminal/agent input is typeable immediately after switching, without a click); on hide, mark
+    /// the page hidden. Optional (older frameworks may not export it).
+    @objc optional func setVisible(_ visible: Bool, forView view: NSView)
     func goBack(in view: NSView)
     func goForward(in view: NSView)
     /// The session history for `view`, oldest→newest. Each entry: @{ "title", "url", "offset" } where

@@ -323,7 +323,13 @@ class MelonURLLoader : public network::mojom::URLLoader {
         net::HttpUtil::AssembleRawHeaders(raw));
     head->headers->GetMimeType(&head->mime_type);
     head->headers->GetCharset(&head->charset);
-    head->content_length = -1;  // unknown / streaming
+    // Reflect a real Content-Length when the Core sent one (static files, clips, range responses) so the
+    // media stack can seek <video>/<audio>; -1 only for the unbounded streams (the event downlink).
+    head->content_length = -1;
+    if (std::optional<std::string> cl = head->headers->GetNormalizedHeader("Content-Length")) {
+      int64_t n = 0;
+      if (base::StringToInt64(*cl, &n)) head->content_length = n;
+    }
 
     mojo::ScopedDataPipeConsumerHandle consumer;
     if (mojo::CreateDataPipe(kPipeCapacity, producer_, consumer) !=
