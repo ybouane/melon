@@ -9,24 +9,18 @@ final class ScreenshotRelay {
     static let shared = ScreenshotRelay()
 
     func open(pngData: Data, browser: BrowserModel) {
-        let port = BrowserModel.corePort
-        guard let url = URL(string: "http://127.0.0.1:\(port)/shot") else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("image/png", forHTTPHeaderField: "Content-Type")
-        req.httpBody = pngData
         let spaceId = browser.currentSpaceId
-        URLSession.shared.dataTask(with: req) { data, _, _ in
-            guard let data,
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        // Stash the PNG in the Core over its unix socket (portless), then open the studio (which fetches
+        // /shot/<id> over melon://). The completion runs on the main thread.
+        CoreSocket.request(method: "POST", path: "/shot", contentType: "image/png", body: pngData) { resp in
+            guard let resp,
+                  let obj = try? JSONSerialization.jsonObject(with: resp.body) as? [String: Any],
                   let id = obj["id"] as? String else {
                 NSLog("[Melon] ScreenshotRelay: stash failed")
                 return
             }
-            Task { @MainActor in
-                guard let window = browser.hostView?.window ?? NSApp.mainWindow ?? NSApp.keyWindow else { return }
-                ScreenshotStudio.shared.present(shotId: id, spaceId: spaceId, over: window)
-            }
-        }.resume()
+            guard let window = browser.hostView?.window ?? NSApp.mainWindow ?? NSApp.keyWindow else { return }
+            ScreenshotStudio.shared.present(shotId: id, spaceId: spaceId, over: window)
+        }
     }
 }

@@ -4,6 +4,15 @@ import AppKit
 // loop and embed SwiftUI islands via NSHostingController. Top-level code runs on the main
 // thread at launch, so we assume main-actor isolation to construct the (main-actor) delegate.
 MainActor.assumeIsolated {
+    // Portless transport: choose a unix-socket path for the Core BEFORE anything starts, so all three
+    // consumers agree — the engine's melon:// URLLoaderFactory (getenv in the browser process), the
+    // Core child (inherits it via CoreProcess), and the native CoreSocket client. Setting it here also
+    // tells the Core to skip the TCP port entirely (no loopback port). Respect an external override.
+    if getenv("MELON_SOCK") == nil {
+        let sock = (NSTemporaryDirectory() as NSString).appendingPathComponent("melon-\(getpid()).sock")
+        setenv("MELON_SOCK", sock, 1)
+    }
+
     // Load the Chromium engine framework FIRST — before NSApp is created. Chromium's browser
     // process requires NSApp to be its `BrowserCrApplication` subclass (it CHECKs this in
     // RegisterBrowserCrApp during bring-up; a plain NSApplication created first would crash it).

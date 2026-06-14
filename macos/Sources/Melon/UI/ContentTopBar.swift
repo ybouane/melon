@@ -152,9 +152,11 @@ struct PaneHeader: View {
         return URL(string: raw)?.host ?? raw
     }
 
-    /// The display name for a Core-served tool URL (`http://127.0.0.1:<port>/?tool=terminal&…`), or nil.
+    /// The display name for a Core-served tool URL (`melon://app/?tool=terminal&…`, or the legacy
+    /// `http://127.0.0.1:<port>/?tool=…` dev form), or nil.
     static func toolName(for raw: String) -> String? {
-        guard let comps = URLComponents(string: raw), comps.host == "127.0.0.1",
+        guard let comps = URLComponents(string: raw),
+              comps.host == "app" || comps.host == "127.0.0.1",
               let tool = comps.queryItems?.first(where: { $0.name == "tool" })?.value else { return nil }
         let names = ["terminal": "Terminal", "agents": "Agent", "editor": "Editor", "files": "Files",
                      "git": "Git", "notes": "Notes", "tasks": "Tasks", "search": "Search",

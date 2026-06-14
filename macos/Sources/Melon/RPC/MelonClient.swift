@@ -1,53 +1,59 @@
 import Foundation
 
-/// Native WebSocket client for the Core bridge (PLAN.md §2.3). The native chrome (sidebar,
-/// rail) reads Space/activity state through this, proving the architecture: chrome is SwiftUI,
-/// logic lives in the Core. Request/response correlation by id; events delivered to a handler.
+/// Native client for the Core bridge (PLAN.md §2.3). The native chrome (sidebar, rail) reads
+/// Space/activity state through this, proving the architecture: chrome is SwiftUI, logic lives in
+/// the Core. PORTLESS: talks to the Core over its unix socket via the shared framing protocol
+/// (`POST /__melon/rpc` for calls, the `GET /__melon/events` downlink for Core→view events), so the
+/// native shell needs no TCP port. Auto-reconnects the downlink.
 @MainActor
 final class MelonClient: NSObject {
-    private let url: URL
-    private var task: URLSessionWebSocketTask?
-    private var session: URLSession!
-    private var nextId = 1
-    private var pending: [Int: CheckedContinuation<Data, Error>] = [:]
+    private var stream: CoreSocket.EventStream?
     private var reconnectWork: DispatchWorkItem?
+    private var closed = false
 
-    /// Called when connection state changes.
+    /// Called when the event downlink connects/drops.
     var onConnected: ((Bool) -> Void)?
     /// Called with (eventName, payloadData) for Core→view events.
     var onEvent: ((String, Data) -> Void)?
 
-    init(port: Int? = nil) {
-        // Match the Core's port (CoreProcess passes MELON_PORT, default 8787) so the client and server
-        // always agree — overriding MELON_PORT (e.g. for an isolated dev instance) moves both.
-        let resolved = port ?? Int(ProcessInfo.processInfo.environment["MELON_PORT"] ?? "") ?? 8787
-        self.url = URL(string: "ws://127.0.0.1:\(resolved)")!
-        super.init()
-        self.session = URLSession(configuration: .default)
-    }
+    override init() { super.init() }
 
     func connect() {
-        let task = session.webSocketTask(with: url)
-        self.task = task
-        task.resume()
-        receiveLoop()
-        // Probe connectivity with a cheap call; success flips connected on.
-        Task { [weak self] in
-            do {
-                _ = try await self?.callRaw("spaces.list", params: [:])
-                self?.onConnected?(true)
-            } catch {
-                self?.scheduleReconnect()
-            }
-        }
+        closed = false
+        openDownlink()
+    }
+
+    func close() {
+        closed = true
+        reconnectWork?.cancel()
+        stream?.cancel()
+        stream = nil
+    }
+
+    private func openDownlink() {
+        stream = CoreSocket.streamEvents(
+            onState: { [weak self] up in
+                guard let self else { return }
+                self.onConnected?(up)
+                if !up { self.scheduleReconnect() }
+            },
+            onLine: { [weak self] data in self?.handleFrame(data) })
     }
 
     private func scheduleReconnect() {
-        onConnected?(false)
+        if closed { return }
         reconnectWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.connect() }
+        let work = DispatchWorkItem { [weak self] in self?.openDownlink() }
         reconnectWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: work)
+    }
+
+    private func handleFrame(_ data: Data) {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (obj["t"] as? String) == "evt", let event = obj["event"] as? String else { return }
+        let payload = obj["payload"] ?? NSNull()
+        let payloadData = (try? JSONSerialization.data(withJSONObject: payload, options: [.fragmentsAllowed])) ?? Data()
+        onEvent?(event, payloadData)
     }
 
     /// Invoke an RPC method, decoding the result into a Decodable type.
@@ -56,66 +62,20 @@ final class MelonClient: NSObject {
         return try JSONDecoder().decode(T.self, from: data)
     }
 
+    /// Invoke an RPC method, returning the raw `result` JSON bytes.
     func callRaw(_ method: String, params: [String: Any] = [:]) async throws -> Data {
-        guard let task else { throw URLError(.notConnectedToInternet) }
-        let id = nextId; nextId += 1
-        let frame: [String: Any] = ["t": "req", "id": id, "method": method, "params": params]
-        let payload = try JSONSerialization.data(withJSONObject: frame)
-        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
-            pending[id] = cont
-            task.send(.data(payload)) { [weak self] error in
-                if let error {
-                    Task { @MainActor in self?.pending[id]?.resume(throwing: error); self?.pending[id] = nil }
-                }
-            }
+        let reqBody = try JSONSerialization.data(withJSONObject: ["method": method, "params": params])
+        guard let resp = await CoreSocket.request(method: "POST", path: "/__melon/rpc", contentType: "application/json", body: reqBody) else {
+            throw NSError(domain: "Melon", code: -1, userInfo: [NSLocalizedDescriptionKey: "core unreachable"])
         }
-    }
-
-    private func receiveLoop() {
-        task?.receive { [weak self] result in
-            Task { @MainActor in
-                guard let self else { return }
-                switch result {
-                case .failure:
-                    self.scheduleReconnect()
-                    return
-                case .success(let message):
-                    self.handle(message)
-                    self.receiveLoop()
-                }
-            }
+        guard let obj = try? JSONSerialization.jsonObject(with: resp.body) as? [String: Any] else {
+            throw NSError(domain: "Melon", code: -1, userInfo: [NSLocalizedDescriptionKey: "bad rpc response"])
         }
-    }
-
-    private func handle(_ message: URLSessionWebSocketTask.Message) {
-        let data: Data
-        switch message {
-        case .string(let s): data = Data(s.utf8)
-        case .data(let d): data = d
-        @unknown default: return
+        if (obj["ok"] as? Bool) == true {
+            let result = obj["result"] ?? NSNull()
+            return (try? JSONSerialization.data(withJSONObject: result, options: [.fragmentsAllowed])) ?? Data("null".utf8)
         }
-        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let t = obj["t"] as? String else { return }
-        switch t {
-        case "res":
-            guard let id = obj["id"] as? Int, let cont = pending[id] else { return }
-            pending[id] = nil
-            if (obj["ok"] as? Bool) == true {
-                let result = obj["result"] ?? NSNull()
-                let resultData = (try? JSONSerialization.data(withJSONObject: result, options: [.fragmentsAllowed])) ?? Data("null".utf8)
-                cont.resume(returning: resultData)
-            } else {
-                let msg = (obj["error"] as? [String: Any])?["message"] as? String ?? "rpc error"
-                cont.resume(throwing: NSError(domain: "Melon", code: -1, userInfo: [NSLocalizedDescriptionKey: msg]))
-            }
-        case "evt":
-            if let event = obj["event"] as? String {
-                let payload = obj["payload"] ?? NSNull()
-                let payloadData = (try? JSONSerialization.data(withJSONObject: payload, options: [.fragmentsAllowed])) ?? Data()
-                onEvent?(event, payloadData)
-            }
-        default:
-            break
-        }
+        let msg = (obj["error"] as? [String: Any])?["message"] as? String ?? "rpc error"
+        throw NSError(domain: "Melon", code: -1, userInfo: [NSLocalizedDescriptionKey: msg])
     }
 }

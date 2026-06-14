@@ -83,25 +83,20 @@ final class RecordingController {
             NSWorkspace.shared.activateFileViewerSelecting([url]); return
         }
         let spaceId = browser.currentSpaceId
-        let port = BrowserModel.corePort
-        guard let postURL = URL(string: "http://127.0.0.1:\(port)/clip") else {
-            NSWorkspace.shared.activateFileViewerSelecting([url]); return
-        }
-        var req = URLRequest(url: postURL)
-        req.httpMethod = "POST"; req.setValue("video/mp4", forHTTPHeaderField: "Content-Type"); req.httpBody = data
         NSLog("[Melon] stopAndSave: POST /clip (\(data.count) bytes)")
         let window = parentWindow
-        URLSession.shared.dataTask(with: req) { respData, _, err in
-            guard let respData,
-                  let obj = try? JSONSerialization.jsonObject(with: respData) as? [String: Any],
+        // Stash the MP4 in the Core over its unix socket (portless). Completion runs on the main thread.
+        CoreSocket.request(method: "POST", path: "/clip", contentType: "video/mp4", body: data) { resp in
+            guard let resp,
+                  let obj = try? JSONSerialization.jsonObject(with: resp.body) as? [String: Any],
                   let id = obj["id"] as? String else {
-                NSLog("[Melon] stopAndSave: /clip POST failed: \(err?.localizedDescription ?? "bad response") — revealing file")
-                Task { @MainActor in NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                NSLog("[Melon] stopAndSave: /clip POST failed — revealing file")
+                NSWorkspace.shared.activateFileViewerSelecting([url])
                 return
             }
             NSLog("[Melon] stopAndSave: opening video studio clip=\(id)")
-            Task { @MainActor in ScreenshotStudio.shared.presentVideo(clipId: id, spaceId: spaceId, over: window) }
-        }.resume()
+            ScreenshotStudio.shared.presentVideo(clipId: id, spaceId: spaceId, over: window)
+        }
     }
 
     /// The web-content view's rect in TOP-LEFT window coordinates (what ScreenCaptureKit's sourceRect
