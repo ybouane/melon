@@ -392,27 +392,32 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
     framingServer.listen(socketPath);
   }
 
-  return new Promise((resolve) => {
-    httpServer.listen(port, "127.0.0.1", () => {
-      resolve({
-        port,
-        socketPath,
-        close: () =>
-          new Promise<void>((res) => {
-            for (const sink of eventSinks) sink.end();
-            for (const ws of clients) ws.close();
-            framingServer?.close();
-            if (socketPath) {
-              try {
-                if (existsSync(socketPath)) unlinkSync(socketPath);
-              } catch {
-                /* ignore */
-              }
-            }
-            wss.close(() => httpServer.close(() => res()));
-          }),
-      });
+  const close = (tcpUp: boolean) => (): Promise<void> =>
+    new Promise<void>((res) => {
+      for (const sink of eventSinks) sink.end();
+      for (const ws of clients) ws.close();
+      framingServer?.close();
+      if (socketPath) {
+        try {
+          if (existsSync(socketPath)) unlinkSync(socketPath);
+        } catch {
+          /* ignore */
+        }
+      }
+      wss.close(() => (tcpUp ? httpServer.close(() => res()) : res()));
     });
+
+  return new Promise((resolve) => {
+    // When a unix socket is configured (the packaged app), serve ONLY over it — no TCP port at all.
+    // Without one (dev / Vite), bind the loopback TCP port as before.
+    if (socketPath) {
+      console.log(`[melon-core] listening on unix socket ${socketPath} (portless; no TCP)`);
+      resolve({ port, socketPath, close: close(false) });
+    } else {
+      httpServer.listen(port, "127.0.0.1", () => {
+        resolve({ port, socketPath, close: close(true) });
+      });
+    }
   });
 }
 
