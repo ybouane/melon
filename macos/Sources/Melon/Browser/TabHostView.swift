@@ -118,6 +118,11 @@ final class TabHostView: NSView {
             ? fractions : Array(repeating: 1.0 / CGFloat(max(1, ids.count)), count: ids.count)
         rebuildDividers()
         layoutPanes()
+        // Give keyboard focus to the active tab's web content so a terminal/agent (or any page) is
+        // typeable immediately on switch — without this you had to click the content first.
+        if let focused, let pv = panes[focused], let c = pv.contentForFocus {
+            DispatchQueue.main.async { [weak self] in self?.window?.makeFirstResponder(c) }
+        }
     }
 
     private func rebuildDividers() {
@@ -152,6 +157,9 @@ final class TabHostView: NSView {
 
     /// Dock/undock DevTools (split inside the card) for a tab's pane — Develop ▸ Toggle Developer Tools.
     func toggleDevTools(for id: UUID) {
+        // Internal tool views (terminal / agent / editor / …) are native surfaces, NOT web pages — no
+        // DevTools, ever (⌘⌥I / Inspect must do nothing on them).
+        guard browser?.info(id)?.kind != .tool else { return }
         guard let pv = panes[id] else { return }
         if pv.hasDevTools { closeDevTools(for: pv); return }
         openDevTools(for: id)
@@ -168,6 +176,7 @@ final class TabHostView: NSView {
     /// Open the docked DevTools for `id` if it isn't already open (used by right-click Inspect Element,
     /// which should DOCK rather than toggle/close an already-open inspector).
     func openDevTools(for id: UUID) {
+        guard browser?.info(id)?.kind != .tool else { return }   // internal views never get DevTools
         guard let pv = panes[id], !pv.hasDevTools else { return }
         guard let engine = EngineBridge.shared.engine, let inspected = pv.inspectedContentView,
               let dt = engine.makeDevToolsView?(forInspectedView: inspected, dockSide: "bottom") ?? nil else {
@@ -186,9 +195,28 @@ final class TabHostView: NSView {
         return pv.cardScreenRect()
     }
 
+    /// The tab whose DevTools is currently UNDOCKED into a standalone window (so a dock action from that
+    /// window re-docks it instead of just shuffling inside the popup).
+    private var undockedTabId: UUID?
+
     /// React to a dock action invoked from WITHIN the DevTools front-end (its ⋮ menu / close button), or
     /// a relayed `bounds:x,y,w,h` telling us where to put the inspected page inside the docked layout.
     func applyDevToolsDockAction(_ action: String) {
+        // Actions coming from an UNDOCKED DevTools window: re-dock into the pane (close → dispose).
+        if paneWithDevTools == nil, let tid = undockedTabId {
+            if action.hasPrefix("bounds:") { return }   // the popup manages its own layout
+            undockedTabId = nil                          // clear FIRST (window-close re-fires "close")
+            DevToolsWindowHost.closeAll()
+            if let pv = panes[tid], let engine = EngineBridge.shared.engine, let inspected = pv.inspectedContentView {
+                engine.closeDevTools?(forInspectedView: inspected)   // dispose the undocked front-end
+            }
+            if action.hasPrefix("dock-") {
+                openDevTools(for: tid)                    // rebuild a fresh docked front-end
+                let side = String(action.dropFirst("dock-".count))
+                panes[tid]?.setDevToolsDockSide(["bottom", "right", "left"].contains(side) ? side : "bottom")
+            }
+            return
+        }
         guard let pv = paneWithDevTools else { return }
         if action.hasPrefix("bounds:") {
             let nums = action.dropFirst("bounds:".count).split(separator: ",").compactMap { Double($0) }
@@ -206,9 +234,11 @@ final class TabHostView: NSView {
             guard let engine = EngineBridge.shared.engine, let inspected = pv.inspectedContentView else {
                 pv.setDevTools(nil); return
             }
-            pv.setDevTools(nil)
+            let tid = pv.tabId
+            closeDevTools(for: pv)   // dispose the docked front-end before making the undocked one
             if let win = engine.makeDevToolsView?(forInspectedView: inspected, dockSide: "undocked") ?? nil {
                 DevToolsWindowHost.show(win)
+                undockedTabId = tid
             }
         default:
             NSLog("[Melon] applyDevToolsDockAction: unknown action '\(action)'")
@@ -325,6 +355,9 @@ final class PaneView: NSView {
         view.autoresizingMask = [.width, .height]
         card.addSubview(view)
     }
+
+    /// The web-content view (for giving it keyboard focus on tab switch).
+    var contentForFocus: NSView? { content }
 
     /// The card (web-content) rect in SCREEN coordinates.
     func cardScreenRect() -> NSRect? {
@@ -453,6 +486,8 @@ final class DevToolsWindowHost: NSObject, NSWindowDelegate {
     private var windows: [NSWindow] = []
 
     static func show(_ view: NSView) { shared.present(view) }
+    /// Close all standalone DevTools windows (used when re-docking an undocked inspector).
+    static func closeAll() { shared.windows.forEach { $0.orderOut(nil) }; shared.windows.removeAll() }
 
     private func present(_ view: NSView) {
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 620),

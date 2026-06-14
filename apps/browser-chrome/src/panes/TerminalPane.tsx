@@ -103,7 +103,10 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       if (e.type !== "keydown" || !e.metaKey || e.ctrlKey || e.altKey) return true;
       switch (e.key.toLowerCase()) {
         case "c": if (term.hasSelection()) { void navigator.clipboard.writeText(term.getSelection()); return false; } return true;
-        case "v": void navigator.clipboard.readText().then((t) => term.paste(t)); return false;
+        // Paste: read the clipboard ourselves and write into the PTY. (The native Edit▸Paste path is
+        // unreliable for xterm; doing it here + ACCEPT_ALL clipboard perms on internal views makes it
+        // work.) Returning false stops xterm from also inserting the keystroke.
+        case "v": void navigator.clipboard.readText().then((t) => { if (t) term.paste(t); }).catch(() => {}); return false;
         case "a": term.selectAll(); return false;
         case "k": term.clear(); return false;           // clear screen + scrollback (iTerm/VSCode ⌘K)
         case "f": setFindOpen((o) => !o); return false;

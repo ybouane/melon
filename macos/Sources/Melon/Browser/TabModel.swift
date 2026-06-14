@@ -15,6 +15,11 @@ enum TabKind: String, Codable {
 struct TabInfo: Identifiable, Equatable {
     let id: UUID
     var kind: TabKind = .web
+    /// For `.tool` tabs, the tool name ("terminal", "agents", …) — set at creation, never derived from
+    /// the (mutable) URL, so the sidebar favicon + tool header are always correct.
+    var toolKind: String?
+    /// A user-set tab name (rename); when non-nil it overrides the page/tool title.
+    var customTitle: String?
     var title: String = "New Tab"
     var url: String = ""
     var faviconURL: String?
@@ -32,6 +37,12 @@ struct TabInfo: Identifiable, Equatable {
     /// Page is currently playing audio (tab audio dot) and whether the user muted this tab.
     var audible: Bool = false
     var muted: Bool = false
+
+    /// The title to show in chrome: a user rename wins, else the page/tool title.
+    var displayTitle: String {
+        if let c = customTitle, !c.isEmpty { return c }
+        return title.isEmpty ? "New Tab" : title
+    }
 }
 
 /// The axis a split view is divided along (PLAN.md §11): side-by-side columns or stacked rows.
@@ -241,7 +252,17 @@ final class BrowserModel: ObservableObject {
     func newToolTab(_ kind: String, params: [String: String] = [:], activate: Bool = true) -> UUID {
         var p = params
         if p["spaceId"] == nil, let sid = currentSpaceId { p["spaceId"] = sid }
-        return newTab(url: Self.toolURL(kind, params: p), kind: .tool, activate: activate)
+        let id = newTab(url: Self.toolURL(kind, params: p), kind: .tool, activate: activate)
+        if let idx = tabs.firstIndex(where: { $0.id == id }) { tabs[idx].toolKind = kind }
+        return id
+    }
+
+    /// Rename a tab (user-set title). Pass nil/empty to clear back to the page/tool title.
+    func renameTab(_ id: UUID, to name: String) {
+        guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        tabs[idx].customTitle = trimmed.isEmpty ? nil : trimmed
+        persistSession()
     }
 
     @discardableResult
@@ -284,18 +305,18 @@ final class BrowserModel: ObservableObject {
         for t in tabs where t.id != id { closeTab(t.id) }
     }
 
-    /// Select a tab from the sidebar: it shows in the focused pane (replacing it), or just focuses
-    /// it if it's already a visible pane. Wakes a hibernated (closed-but-kept) pinned tab.
+    /// Select a tab from the sidebar: if it's already one of the visible split panes, just focus it
+    /// (keep the split); otherwise NAVIGATE to it as a single full pane, collapsing any split. Clicking
+    /// a sidebar tab must NOT silently swap it into a split slot (that was the confusing split bug).
+    /// Wakes a hibernated (closed-but-kept) pinned tab.
     func select(_ id: UUID) {
         wakeIfNeeded(id)
         guard hosts[id] != nil else { return }
         let prev = activeTabId
         if paneOrder.contains(id) {
-            activeTabId = id
-        } else if let prev, let i = paneOrder.firstIndex(of: prev) {
-            paneOrder[i] = id; activeTabId = id
+            activeTabId = id                      // already in the split → just focus it
         } else {
-            paneOrder = [id]; activeTabId = id
+            paneOrder = [id]; activeTabId = id    // a different tab → show it full (collapse the split)
         }
         refreshContent()
         if prev != id { extActivated(id, prev) }
@@ -613,8 +634,9 @@ final class BrowserModel: ObservableObject {
             }
         }
         // Favicon: the engine doesn't push favicons under Mode B, so derive one from the host
-        // (Google's favicon service) — gives tabs real site icons regardless of backend.
-        if (info.faviconURL?.isEmpty ?? true), let u = URL(string: info.url),
+        // (Google's favicon service) — gives tabs real site icons regardless of backend. NOT for tool
+        // tabs (their host is 127.0.0.1) — they use a per-tool SF Symbol from `toolKind`.
+        if info.kind != .tool, (info.faviconURL?.isEmpty ?? true), let u = URL(string: info.url),
            let host = u.host, u.scheme == "http" || u.scheme == "https" {
             info.faviconURL = "https://www.google.com/s2/favicons?sz=64&domain=\(host)"
         }

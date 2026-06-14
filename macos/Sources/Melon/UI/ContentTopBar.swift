@@ -221,23 +221,46 @@ struct ToolHeader: View {
 
     private var info: TabInfo? { browser.info(tabId) }
     private var accent: String? { browser.accentHex }
+    private var toolKind: String {
+        info?.toolKind ?? (URLComponents(string: info?.url ?? "")?.queryItems?.first { $0.name == "tool" }?.value ?? "")
+    }
     private var title: String {
+        if let c = info?.customTitle, !c.isEmpty { return c }
         let t = info?.title ?? ""
-        return (t.isEmpty || t == "Melon") ? PaneHeader.toolName(for: info?.url ?? "") ?? "Tool" : t
+        return (t.isEmpty || t == "Melon") ? toolKind.capitalized : t
     }
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: ToolHeader.icon(for: info?.url ?? ""))
+            Image(systemName: ToolHeader.icon(toolKind))
                 .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.frameText(accent).opacity(0.85))
             Text(title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.frameText(accent))
                 .lineLimit(1)
             Spacer(minLength: 8)
-            iconBtn("minus.magnifyingglass") { browser.focusPane(tabId); browser.zoomOut() }
-            iconBtn("plus.magnifyingglass") { browser.focusPane(tabId); browser.zoomIn() }
+            // Tools (like a regular tab): screenshot + screen recording of this view.
+            iconBtn("camera") { browser.focusPane(tabId); screenshot() }
+            if #available(macOS 13.0, *) { iconBtn("record.circle") { browser.focusPane(tabId); record() } }
+            Divider().frame(height: 16).padding(.horizontal, 2)
+            // Zoom out / current % / zoom in.
+            iconBtn("minus") { browser.focusPane(tabId); browser.zoomOut() }
+            Text("\(browser.activeZoomPercent)%")
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .foregroundStyle(Theme.frameTextMuted(accent)).frame(minWidth: 38)
+                .contentShape(Rectangle()).onTapGesture { browser.focusPane(tabId); browser.zoomReset() }
+            iconBtn("plus") { browser.focusPane(tabId); browser.zoomIn() }
             if split { iconBtn("xmark") { browser.closePane(tabId) } }
         }
         .padding(.horizontal, 12).frame(height: 34).frame(maxWidth: .infinity)
+    }
+
+    private func screenshot() {
+        guard let window = browser.hostView?.window ?? NSApp.keyWindow else { return }
+        ScreenshotCapture.shared.begin(browser: browser, over: window)
+    }
+    @available(macOS 13.0, *)
+    private func record() {
+        guard let window = browser.hostView?.window ?? NSApp.keyWindow else { return }
+        RecordingController.shared.begin(tabId: tabId, browser: browser, over: window)
     }
 
     private func iconBtn(_ name: String, _ run: @escaping () -> Void) -> some View {
@@ -247,9 +270,8 @@ struct ToolHeader: View {
         }.buttonStyle(.plain)
     }
 
-    /// SF Symbol per tool (mirrors the sidebar favicon mapping).
-    static func icon(for url: String) -> String {
-        let tool = URLComponents(string: url)?.queryItems?.first { $0.name == "tool" }?.value ?? ""
+    /// SF Symbol per tool kind (mirrors the sidebar favicon mapping).
+    static func icon(_ tool: String) -> String {
         switch tool {
         case "terminal": return "terminal"
         case "agents": return "sparkles"

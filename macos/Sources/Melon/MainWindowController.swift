@@ -216,12 +216,7 @@ final class MainWindowController: NSWindowController {
         contentItem.minimumThickness = 520
         split.addSplitViewItem(contentItem)
 
-        let rail = NSHostingController(rootView: RightRailView(model: model))
-        let railItem = NSSplitViewItem(viewController: rail)
-        railItem.minimumThickness = 54
-        railItem.maximumThickness = 54
-        railItem.canCollapse = true
-        split.addSplitViewItem(railItem)
+        // (The right rail was removed — it wasn't useful.)
 
         window?.contentViewController = split
 

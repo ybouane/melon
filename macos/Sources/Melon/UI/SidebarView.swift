@@ -317,7 +317,8 @@ struct SidebarView: View {
                split: { dragged in browser.splitTabs(dragged, with: tab.id) },
                mute: { browser.toggleMute(tab.id) },
                addToNewFolder: { browser.newFolder(containing: tab.id) },
-               moveToFolder: { browser.setFolder(tab.id, $0) })
+               moveToFolder: { browser.setFolder(tab.id, $0) },
+               rename: { browser.renameTab(tab.id, to: $0) })
     }
 
     private func promptRenameFolder(_ folder: TabFolder) {
@@ -485,13 +486,20 @@ private struct TabRow: View {
     var mute: () -> Void = {}
     var addToNewFolder: () -> Void = {}
     var moveToFolder: (UUID?) -> Void = { _ in }
+    var rename: (String) -> Void = { _ in }
     @State private var hover = false
     @State private var rowHeight: CGFloat = 32
     @ObservedObject private var dropIndicator = TabDropIndicator.shared
     @Environment(\.spaceAccentHex) private var accentHex
+    @State private var editing = false
+    @State private var draft = ""
+    @FocusState private var nameFocused: Bool
 
     /// This row's live drop mode, from the shared (single-target) coordinator.
     private var dropMode: TabDropMode { dropIndicator.mode(for: tab.id) }
+
+    private func startRename() { draft = tab.displayTitle; editing = true; DispatchQueue.main.async { nameFocused = true } }
+    private func commitRename() { if editing { rename(draft); editing = false } }
 
     var body: some View {
         // A plain tappable row (not a Button) so right-click reliably surfaces the context menu.
@@ -502,10 +510,20 @@ private struct TabRow: View {
             } else {
                 Favicon(tab: tab, size: 16)
             }
-            Text(tab.title.isEmpty ? "New Tab" : tab.title)
-                .font(.system(size: 13))
-                .foregroundStyle(active ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex))
-                .lineLimit(1).truncationMode(.tail)
+            if editing {
+                TextField("", text: $draft)
+                    .textFieldStyle(.plain).font(.system(size: 13))
+                    .foregroundStyle(Theme.frameText(accentHex))
+                    .focused($nameFocused)
+                    .onSubmit { commitRename() }
+                    .onExitCommand { editing = false }   // Esc cancels
+                    .onChange(of: nameFocused) { f in if !f { commitRename() } }
+            } else {
+                Text(tab.displayTitle)
+                    .font(.system(size: 13))
+                    .foregroundStyle(active ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex))
+                    .lineLimit(1).truncationMode(.tail)
+            }
             Spacer(minLength: 0)
             // Audio indicator / mute toggle — shows when the tab is playing audio or is muted (Arc/Chrome).
             if (tab.audible || tab.muted) && !hover {
@@ -567,12 +585,14 @@ private struct TabRow: View {
         .animation(.easeOut(duration: 0.1), value: dropMode)
         .contentShape(Rectangle())
         .overlay(MiddleClick(action: close))   // middle-click closes the tab (Chrome parity)
-        .onTapGesture(perform: select)
+        // First click selects; clicking the ALREADY-active tab again enters rename (Arc/Finder style).
+        .onTapGesture { if editing { return } else if active { startRename() } else { select() } }
         .onHover { hover = $0 }
         .onDrag { TabDragState.dragged = tab.id; return Self.dragProvider(for: tab.id) }
         .onDrop(of: [.melonTab], delegate: TabDropDelegate(rowHeight: rowHeight, targetId: tab.id,
                                                        reorder: move, split: split))
         .contextMenu {
+            Button("Rename…") { startRename() }
             Button(tab.pinned ? "Unpin" : "Pin", action: pin)
             Button(tab.muted ? "Unmute Tab" : "Mute Tab", action: mute)
             Button("Duplicate", action: duplicate)
@@ -786,7 +806,10 @@ private struct Favicon: View {
 
     var body: some View {
         Group {
-            if let s = tab.faviconURL, let url = URL(string: s) {
+            // Tool tabs ALWAYS use their per-tool SF Symbol (never a derived web favicon).
+            if tab.kind == .tool {
+                placeholder
+            } else if let s = tab.faviconURL, let url = URL(string: s) {
                 AsyncImage(url: url) { phase in
                     if let img = phase.image { img.resizable().scaledToFit() } else { placeholder }
                 }
@@ -804,13 +827,15 @@ private struct Favicon: View {
         switch tab.kind {
         case .web: return "globe"
         case .file: return "doc.text"
-        case .tool: return Self.toolIcon(for: tab.url)
+        case .tool: return Self.toolIcon(tab.toolKind ?? Self.toolName(for: tab.url))
         }
     }
-    /// SF Symbol per internal tool (parsed from the `?tool=` query) so a terminal tab shows a terminal
-    /// icon, screenshot a camera, etc. — instead of a generic wrench.
-    static func toolIcon(for url: String) -> String {
-        let tool = URLComponents(string: url)?.queryItems?.first(where: { $0.name == "tool" })?.value ?? ""
+    /// The `?tool=` value from a tool URL (fallback when `toolKind` isn't set).
+    static func toolName(for url: String) -> String {
+        URLComponents(string: url)?.queryItems?.first(where: { $0.name == "tool" })?.value ?? ""
+    }
+    /// SF Symbol per internal tool so a terminal tab shows a terminal icon, screenshot a camera, etc.
+    static func toolIcon(_ tool: String) -> String {
         switch tool {
         case "terminal": return "terminal"
         case "agents": return "sparkles"
