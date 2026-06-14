@@ -1,11 +1,16 @@
 /**
  * MelonClient — the browser side of the state-sync/intents bridge (PLAN.md §2.3).
- * Typed request/response over the RpcMethods contract, Core→view event subscription, and
- * raw stream helpers (terminal I/O). Auto-reconnects.
+ *
+ * Transport: **fetch streaming** (no WebSocket), so it rides any origin including the portless
+ * `melon://` custom scheme served by the engine, which cannot host a WebSocket:
+ *   • `call()`        → `POST /__melon/rpc`   request/response
+ *   • events+streams  → `GET  /__melon/events` one long-lived newline-delimited-JSON downlink
+ *   • `sendStream()`  → `POST /__melon/stream` client→Core input (serialized to preserve order)
+ * The downlink auto-reconnects. The public surface (call/on/onStream/onStreamClose/sendStream/
+ * connect/close) is unchanged so panes don't care which transport is underneath.
  */
 import {
   DEFAULT_CORE_PORT,
-  type ClientFrame,
   type CoreEventName,
   type CoreEventPayload,
   type RpcMethodName,
@@ -17,82 +22,68 @@ type EventHandler<E extends CoreEventName> = (payload: CoreEventPayload<E>) => v
 type StreamHandler = (data: string) => void;
 
 export interface ClientOptions {
+  /// Base URL of the Core (no trailing slash). Defaults to same-origin (the engine/`melon://` case)
+  /// or the localhost Core in Vite dev. Empty string means same-origin relative requests.
   url?: string;
   onStatusChange?: (connected: boolean) => void;
 }
 
 export class MelonClient {
-  private ws: WebSocket | null = null;
-  private url: string;
-  private nextId = 1;
-  private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  private base: string;
   private eventHandlers = new Map<string, Set<(payload: unknown) => void>>();
   private streamHandlers = new Map<string, Set<StreamHandler>>();
   private streamCloseHandlers = new Map<string, Set<(error?: string) => void>>();
-  private queue: ClientFrame[] = [];
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  private closedByUser = false;
   private onStatusChange?: (connected: boolean) => void;
+  private closedByUser = false;
+  private downlink: AbortController | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  // Stream input (PTY keystrokes) must arrive in order; chain the POSTs so they never race/reorder.
+  private sendChain: Promise<unknown> = Promise.resolve();
 
   constructor(opts: ClientOptions = {}) {
-    this.url = opts.url ?? MelonClient.defaultUrl();
+    this.base = opts.url ?? MelonClient.defaultBase();
     this.onStatusChange = opts.onStatusChange;
   }
 
-  /// When the workspace is SERVED BY the Core (an engine tool tab at http://127.0.0.1:<corePort>/…),
-  /// the RPC socket is the same origin upgraded to ws — derive it from the page URL so the port always
-  /// matches with no guessing. In Vite dev (5173/4173) the Core runs separately, so fall back to the
-  /// default core port on the same host. Non-browser contexts use the localhost default.
-  private static defaultUrl(): string {
+  /// When the workspace is served BY the Core (an engine tool tab — same origin, http or `melon://`),
+  /// use relative requests so the host always matches with no guessing. In Vite dev (5173/4173) the
+  /// Core runs separately, so target the default core port on the same host. Non-browser → localhost.
+  private static defaultBase(): string {
     const loc = typeof window !== "undefined" ? window.location : undefined;
     if (loc && /^https?:$/.test(loc.protocol)) {
-      const proto = loc.protocol === "https:" ? "wss:" : "ws:";
-      if (loc.port === "5173" || loc.port === "4173") return `${proto}//${loc.hostname}:${DEFAULT_CORE_PORT}`;
-      return `${proto}//${loc.host}`;
+      if (loc.port === "5173" || loc.port === "4173") return `http://${loc.hostname}:${DEFAULT_CORE_PORT}`;
+      return ""; // same-origin
     }
-    return `ws://127.0.0.1:${DEFAULT_CORE_PORT}`;
+    if (loc && loc.protocol === "melon:") return ""; // same-origin (portless engine scheme)
+    return `http://127.0.0.1:${DEFAULT_CORE_PORT}`;
   }
 
   connect(): void {
     this.closedByUser = false;
-    this.open();
-  }
-
-  private open(): void {
-    const ws = new WebSocket(this.url);
-    this.ws = ws;
-    ws.onopen = () => {
-      this.onStatusChange?.(true);
-      for (const frame of this.queue.splice(0)) this.send(frame);
-    };
-    ws.onmessage = (ev) => this.onMessage(typeof ev.data === "string" ? ev.data : "");
-    ws.onclose = () => {
-      this.onStatusChange?.(false);
-      if (!this.closedByUser) this.scheduleReconnect();
-    };
-    ws.onerror = () => ws.close();
-  }
-
-  private scheduleReconnect(): void {
-    if (this.reconnectTimer) return;
-    this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = null;
-      this.open();
-    }, 1000);
+    void this.runDownlink();
   }
 
   close(): void {
     this.closedByUser = true;
-    this.ws?.close();
+    this.downlink?.abort();
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
   }
 
   /** Invoke a typed RPC method on the Core. */
-  call<M extends RpcMethodName>(method: M, params: RpcMethods[M]["params"]): Promise<RpcMethods[M]["result"]> {
-    const id = this.nextId++;
-    return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
-      this.send({ t: "req", id, method, params } as ClientFrame);
+  async call<M extends RpcMethodName>(method: M, params: RpcMethods[M]["params"]): Promise<RpcMethods[M]["result"]> {
+    const r = await fetch(this.base + "/__melon/rpc", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ method, params }),
     });
+    const data = (await r.json()) as
+      | { ok: true; result: RpcMethods[M]["result"] }
+      | { ok: false; error: { message: string } };
+    if (data.ok) return data.result;
+    throw new Error(data.error?.message ?? "rpc error");
   }
 
   /** Subscribe to a Core→view event. Returns an unsubscribe fn. */
@@ -127,18 +118,54 @@ export class MelonClient {
     return () => set!.delete(handler);
   }
 
-  /** Send raw input to a stream (e.g. PTY keystrokes). */
+  /** Send raw input to a stream (e.g. PTY keystrokes). Ordered. */
   sendStream(streamId: string, data: string): void {
-    this.send({ t: "stream.data", streamId, data });
+    this.sendChain = this.sendChain.then(() =>
+      fetch(this.base + "/__melon/stream", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ streamId, data }),
+      }).catch(() => {}),
+    );
   }
 
-  private send(frame: ClientFrame): void {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(frame));
-    else this.queue.push(frame);
+  /// The long-lived downlink: read newline-delimited-JSON ServerFrames until it drops, then reconnect.
+  private async runDownlink(): Promise<void> {
+    while (!this.closedByUser) {
+      this.downlink = new AbortController();
+      try {
+        const r = await fetch(this.base + "/__melon/events", {
+          signal: this.downlink.signal,
+          headers: { accept: "application/x-ndjson" },
+        });
+        if (!r.ok || !r.body) throw new Error(`event stream ${r.status}`);
+        this.onStatusChange?.(true);
+        const reader = r.body.getReader();
+        const dec = new TextDecoder();
+        let buf = "";
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let nl: number;
+          while ((nl = buf.indexOf("\n")) >= 0) {
+            const line = buf.slice(0, nl);
+            buf = buf.slice(nl + 1);
+            if (line) this.dispatchFrame(line);
+          }
+        }
+      } catch {
+        /* fall through to reconnect */
+      }
+      if (this.closedByUser) return;
+      this.onStatusChange?.(false);
+      await new Promise<void>((res) => {
+        this.reconnectTimer = setTimeout(res, 1000);
+      });
+    }
   }
 
-  private onMessage(text: string): void {
-    if (!text) return;
+  private dispatchFrame(text: string): void {
     let frame: ServerFrame;
     try {
       frame = JSON.parse(text) as ServerFrame;
@@ -146,27 +173,17 @@ export class MelonClient {
       return;
     }
     switch (frame.t) {
-      case "res": {
-        const p = this.pending.get(frame.id);
-        if (!p) return;
-        this.pending.delete(frame.id);
-        if (frame.ok) p.resolve(frame.result);
-        else p.reject(new Error(frame.error.message));
-        break;
-      }
-      case "evt": {
+      case "evt":
         for (const h of this.eventHandlers.get(frame.event) ?? []) h(frame.payload);
         break;
-      }
-      case "stream.data": {
+      case "stream.data":
         for (const h of this.streamHandlers.get(frame.streamId) ?? []) h(frame.data);
         break;
-      }
-      case "stream.close": {
+      case "stream.close":
         for (const h of this.streamCloseHandlers.get(frame.streamId) ?? []) h(frame.error);
         break;
-      }
-      case "stream.open":
+      // "res" / "stream.open" never arrive on the fetch downlink.
+      default:
         break;
     }
   }

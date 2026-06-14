@@ -1,8 +1,19 @@
 /**
- * The state-sync/intents bridge (PLAN.md §2.3). A WebSocket server that carries three traffic
- * classes on one connection: typed request/response (intents), Core→view events (state
- * patches), and raw streams (terminal bytes). The shell injects the client side into the
- * privileged web views; in dev the apps connect directly.
+ * The state-sync/intents bridge (PLAN.md §2.3). Carries three traffic classes between Core and the
+ * views: typed request/response (intents), Core→view events (state patches), and raw streams
+ * (terminal bytes).
+ *
+ * Two transports share ONE request dispatcher (see `dispatchHttp`):
+ *   1. A **fetch-streaming** HTTP API — `POST /__melon/rpc` (request/response), `GET /__melon/events`
+ *      (a long-lived newline-delimited-JSON downlink for events + stream data), `POST /__melon/stream`
+ *      (client→server stream input). This is the transport the web workspace uses; it rides any
+ *      origin INCLUDING the portless `melon://` custom scheme (which cannot host a WebSocket), so it
+ *      is what lets Melon drop the loopback TCP port entirely.
+ *   2. A legacy **WebSocket** carrying the same frames, kept for the native Swift shell's own RPC
+ *      client during the no-port transition.
+ *
+ * `serveHttp` here is transport-agnostic: the TCP listener (dev / current packaged build) and the
+ * unix-domain-socket framing server (no-port build) both feed requests through the same code.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createReadStream, existsSync, statSync } from "node:fs";
@@ -17,6 +28,33 @@ import type { Router } from "../router.js";
 export interface SyncServer {
   port: number;
   close(): Promise<void>;
+}
+
+/// Cross-origin headers so the Vite dev host (http://localhost:5173) can reach a Core on :8787.
+/// Harmless for the same-origin engine/`melon://` case. No credentials are used.
+const CORS: Record<string, string> = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET, POST, OPTIONS",
+  "access-control-allow-headers": "content-type",
+};
+
+/// Read a request body fully, capped. Rejects (and tears the socket down) past the cap.
+function readBody(req: IncomingMessage, cap = 64 * 1024 * 1024): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (c: Buffer) => {
+      size += c.length;
+      if (size > cap) {
+        req.destroy();
+        reject(new Error("request body too large"));
+      } else {
+        chunks.push(c);
+      }
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
 }
 
 const MIME: Record<string, string> = {
@@ -62,36 +100,129 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
   const clips = new Map<string, Buffer>();
   const STASH_CAP = 16;
 
-  // The Core hosts the web workspace (terminal/agent/editor/screenshot panes) over HTTP so the engine
-  // can open them as normal tabs (http://127.0.0.1:<port>/?tool=…), and the SAME port upgrades to the
-  // WebSocket RPC/event bridge — so a tool tab connects straight back to its Core with no port guessing.
-  const httpServer = createServer((req, res) => {
-    const url = req.url ?? "/";
-    if (url === "/shot" && req.method === "POST") return stash(req, res, shots, STASH_CAP);
-    if (url.startsWith("/shot/") && req.method === "GET") return sendStash(req, res, shots, "/shot/", "image/png");
-    if (url === "/clip" && req.method === "POST") return stash(req, res, clips, STASH_CAP);
-    if (url.startsWith("/clip/") && req.method === "GET") return sendStash(req, res, clips, "/clip/", "video/mp4");
-    serveStatic(req, res, webappDir);
-  });
-  const wss = new WebSocketServer({ server: httpServer });
+  // Core → view downlink sinks: every open `GET /__melon/events` response (one per tool tab) plus any
+  // legacy WebSocket. Bus events and raw stream frames fan out to all of them; the client filters by
+  // streamId/event locally (matching the old broadcast model).
+  const wss = new WebSocketServer({ noServer: true });
   const clients = new Set<WebSocket>();
+  const eventSinks = new Set<ServerResponse>();
 
   function broadcast(frame: ServerFrame): void {
     const json = JSON.stringify(frame);
     for (const ws of clients) {
       if (ws.readyState === ws.OPEN) ws.send(json);
     }
+    const line = json + "\n";
+    for (const res of eventSinks) {
+      if (res.writableEnded) {
+        eventSinks.delete(res);
+        continue;
+      }
+      try {
+        res.write(line);
+      } catch {
+        eventSinks.delete(res);
+      }
+    }
   }
 
-  // Core → view: events from the bus and raw streams both go out over the same socket.
+  // Core → view: events from the bus and raw streams both fan out to every connected sink.
   ctx.bus.subscribe((event, payload) => broadcast({ t: "evt", event, payload } as ServerFrame));
   ctx.streamOut = (frame) => broadcast(frame);
 
+  // ── The fetch-streaming RPC API (the portless transport) ─────────────────────────────────────
+  // POST /__melon/rpc      → { method, params } ⇒ { ok, result } | { ok:false, error }
+  // GET  /__melon/events   → long-lived newline-delimited-JSON stream of ServerFrames (evt/stream.*)
+  // POST /__melon/stream   → { streamId, data } | { streamId, close:true }  (client → Core input)
+  async function handleRpc(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    try {
+      const body = await readBody(req);
+      const { method, params } = JSON.parse(body.toString("utf8") || "{}");
+      try {
+        const result = await router.dispatch(method, params);
+        res.writeHead(200, { "content-type": "application/json", ...CORS });
+        res.end(JSON.stringify({ ok: true, result }));
+      } catch (err) {
+        const e = err as Error;
+        res.writeHead(200, { "content-type": "application/json", ...CORS });
+        res.end(JSON.stringify({ ok: false, error: { message: e.message, stack: e.stack } }));
+      }
+    } catch {
+      res.writeHead(400, CORS);
+      res.end();
+    }
+  }
+
+  function handleEvents(req: IncomingMessage, res: ServerResponse): void {
+    res.writeHead(200, {
+      "content-type": "application/x-ndjson; charset=utf-8",
+      "cache-control": "no-cache, no-transform",
+      "x-accel-buffering": "no",
+      ...CORS,
+    });
+    res.write("\n"); // flush headers and open the stream immediately
+    eventSinks.add(res);
+    // A periodic newline keeps the connection alive and surfaces a dead peer as a write error.
+    const heartbeat = setInterval(() => {
+      if (!res.writableEnded) {
+        try {
+          res.write("\n");
+        } catch {
+          /* cleanup below */
+        }
+      }
+    }, 25_000);
+    const cleanup = (): void => {
+      clearInterval(heartbeat);
+      eventSinks.delete(res);
+    };
+    req.on("close", cleanup);
+    res.on("close", cleanup);
+    res.on("error", cleanup);
+  }
+
+  async function handleStreamIn(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    try {
+      const body = await readBody(req, 16 * 1024 * 1024);
+      const msg = JSON.parse(body.toString("utf8") || "{}") as { streamId: string; data?: string; close?: boolean };
+      if (msg.close) router.routeStreamClose(msg.streamId);
+      else router.routeStreamData(msg.streamId, msg.data ?? "");
+      res.writeHead(204, CORS);
+      res.end();
+    } catch {
+      res.writeHead(400, CORS);
+      res.end();
+    }
+  }
+
+  // The Core hosts the web workspace (terminal/agent/editor/screenshot panes) so the engine can open
+  // them as normal tabs; the same origin serves the RPC API, so a tool tab talks straight back to its
+  // Core with no port/host guessing.
+  const httpServer = createServer((req, res) => {
+    const url = req.url ?? "/";
+    const path = url.split("?")[0] ?? "/";
+    if (req.method === "OPTIONS" && path.startsWith("/__melon/")) {
+      res.writeHead(204, CORS);
+      res.end();
+      return;
+    }
+    if (path === "/__melon/rpc" && req.method === "POST") return void handleRpc(req, res);
+    if (path === "/__melon/events" && req.method === "GET") return handleEvents(req, res);
+    if (path === "/__melon/stream" && req.method === "POST") return void handleStreamIn(req, res);
+    if (path === "/shot" && req.method === "POST") return stash(req, res, shots, STASH_CAP);
+    if (path.startsWith("/shot/") && req.method === "GET") return sendStash(req, res, shots, "/shot/", "image/png");
+    if (path === "/clip" && req.method === "POST") return stash(req, res, clips, STASH_CAP);
+    if (path.startsWith("/clip/") && req.method === "GET") return sendStash(req, res, clips, "/clip/", "video/mp4");
+    serveStatic(req, res, webappDir);
+  });
+
+  // Legacy WebSocket carrying the SAME frames (native Swift shell client during the no-port transition).
+  httpServer.on("upgrade", (req, socket, head) => {
+    wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
+  });
   wss.on("connection", (ws) => {
     clients.add(ws);
-    ws.on("message", (raw) => {
-      void handleMessage(ws, raw.toString());
-    });
+    ws.on("message", (raw) => void handleMessage(ws, raw.toString()));
     ws.on("close", () => clients.delete(ws));
     ws.on("error", () => clients.delete(ws));
   });
@@ -136,6 +267,7 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
         port,
         close: () =>
           new Promise<void>((res) => {
+            for (const r of eventSinks) r.end();
             for (const ws of clients) ws.close();
             wss.close(() => httpServer.close(() => res()));
           }),
