@@ -367,6 +367,9 @@ final class MainWindowController: NSWindowController {
 
     private func revealFloatingSidebar() {
         guard sidebarHidden, floatOverlay == nil, let cv = window?.contentView else { return }
+        // The revealed floating sidebar shows its OWN toggle (which pins it), so hide the persistent
+        // "Show Sidebar" button while it's open — otherwise two identical buttons appear.
+        showSidebarBtn?.isHidden = true
         let width: CGFloat = 248
         let container = FloatHoverView(frame: NSRect(x: -width, y: 0, width: width, height: cv.bounds.height))
         container.autoresizingMask = [.height]
@@ -389,6 +392,8 @@ final class MainWindowController: NSWindowController {
         }
     }
     private func hideFloatingSidebar() {
+        // Restore the persistent "Show Sidebar" button (hidden while the float was revealed).
+        showSidebarBtn?.isHidden = false
         guard let c = floatOverlay else { return }
         floatOverlay = nil
         NSAnimationContext.runAnimationGroup({ ctx in
