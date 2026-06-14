@@ -3,20 +3,20 @@
  * views: typed request/response (intents), Core→view events (state patches), and raw streams
  * (terminal bytes).
  *
- * Two transports share ONE request dispatcher (see `dispatchHttp`):
- *   1. A **fetch-streaming** HTTP API — `POST /__melon/rpc` (request/response), `GET /__melon/events`
+ * ONE request handler (`serveHttp`) is driven by THREE transports, all rendering through the small
+ * `RespWriter` abstraction so there is a single source of truth for routing + static + stash:
+ *   1. **fetch-streaming HTTP** — `POST /__melon/rpc` (request/response), `GET /__melon/events`
  *      (a long-lived newline-delimited-JSON downlink for events + stream data), `POST /__melon/stream`
- *      (client→server stream input). This is the transport the web workspace uses; it rides any
- *      origin INCLUDING the portless `melon://` custom scheme (which cannot host a WebSocket), so it
- *      is what lets Melon drop the loopback TCP port entirely.
- *   2. A legacy **WebSocket** carrying the same frames, kept for the native Swift shell's own RPC
- *      client during the no-port transition.
- *
- * `serveHttp` here is transport-agnostic: the TCP listener (dev / current packaged build) and the
- * unix-domain-socket framing server (no-port build) both feed requests through the same code.
+ *      (client→Core stream input). This is the transport the web workspace uses; it rides any origin
+ *      INCLUDING the portless `melon://` custom scheme (which cannot host a WebSocket).
+ *   2. **unix-domain-socket framing** — the engine's `melon://` URLLoaderFactory speaks a tiny
+ *      length-prefixed protocol to this (see `serveFramedConn`) so the packaged app needs NO TCP port.
+ *   3. legacy **WebSocket** carrying the same frames, kept for the native Swift shell's RPC client
+ *      during the no-port transition.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { createServer as createNetServer, type Server as NetServer, type Socket } from "node:net";
+import { createReadStream, existsSync, statSync, unlinkSync } from "node:fs";
 import { extname, join, normalize, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
@@ -27,7 +27,18 @@ import type { Router } from "../router.js";
 
 export interface SyncServer {
   port: number;
+  socketPath?: string;
   close(): Promise<void>;
+}
+
+/// A transport-neutral response surface. `serveHttp` calls these; each transport implements them.
+interface RespWriter {
+  ended: boolean;
+  head(status: number, headers: Record<string, string | number>): void;
+  write(chunk: Buffer): void;
+  end(): void;
+  /// Invoked when the peer disconnects (so long-lived responses, e.g. the event downlink, clean up).
+  onClose(cb: () => void): void;
 }
 
 /// Cross-origin headers so the Vite dev host (http://localhost:5173) can reach a Core on :8787.
@@ -37,25 +48,6 @@ const CORS: Record<string, string> = {
   "access-control-allow-methods": "GET, POST, OPTIONS",
   "access-control-allow-headers": "content-type",
 };
-
-/// Read a request body fully, capped. Rejects (and tears the socket down) past the cap.
-function readBody(req: IncomingMessage, cap = 64 * 1024 * 1024): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    req.on("data", (c: Buffer) => {
-      size += c.length;
-      if (size > cap) {
-        req.destroy();
-        reject(new Error("request body too large"));
-      } else {
-        chunks.push(c);
-      }
-    });
-    req.on("end", () => resolve(Buffer.concat(chunks)));
-    req.on("error", reject);
-  });
-}
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -77,9 +69,28 @@ const MIME: Record<string, string> = {
   ".wasm": "application/wasm",
 };
 
+/// Read an http.IncomingMessage body fully, capped. Rejects (and tears the socket down) past the cap.
+function readBody(req: IncomingMessage, cap = 512 * 1024 * 1024): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (c: Buffer) => {
+      size += c.length;
+      if (size > cap) {
+        req.destroy();
+        reject(new Error("request body too large"));
+      } else {
+        chunks.push(c);
+      }
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
 /// Resolve the built web workspace (apps/browser-chrome/dist). MELON_WEBAPP_DIR overrides it (the
 /// packaged .app sets it to the bundled copy); otherwise it's found relative to the Core's location
-/// in the monorepo. Returns null when no build exists (HTTP serving is then skipped, WS still works).
+/// in the monorepo. Returns null when no build exists.
 function resolveWebappDir(): string | null {
   const override = process.env.MELON_WEBAPP_DIR;
   if (override && existsSync(join(override, "index.html"))) return override;
@@ -100,28 +111,28 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
   const clips = new Map<string, Buffer>();
   const STASH_CAP = 16;
 
-  // Core → view downlink sinks: every open `GET /__melon/events` response (one per tool tab) plus any
-  // legacy WebSocket. Bus events and raw stream frames fan out to all of them; the client filters by
-  // streamId/event locally (matching the old broadcast model).
+  // Core → view downlink sinks: every open `GET /__melon/events` response (one per tool tab). Bus
+  // events and raw stream frames fan out to all of them plus any legacy WebSocket; the client filters
+  // by streamId/event locally (matching the old broadcast model).
   const wss = new WebSocketServer({ noServer: true });
   const clients = new Set<WebSocket>();
-  const eventSinks = new Set<ServerResponse>();
+  const eventSinks = new Set<RespWriter>();
 
   function broadcast(frame: ServerFrame): void {
     const json = JSON.stringify(frame);
     for (const ws of clients) {
       if (ws.readyState === ws.OPEN) ws.send(json);
     }
-    const line = json + "\n";
-    for (const res of eventSinks) {
-      if (res.writableEnded) {
-        eventSinks.delete(res);
+    const line = Buffer.from(json + "\n", "utf8");
+    for (const sink of eventSinks) {
+      if (sink.ended) {
+        eventSinks.delete(sink);
         continue;
       }
       try {
-        res.write(line);
+        sink.write(line);
       } catch {
-        eventSinks.delete(res);
+        eventSinks.delete(sink);
       }
     }
   }
@@ -130,104 +141,207 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
   ctx.bus.subscribe((event, payload) => broadcast({ t: "evt", event, payload } as ServerFrame));
   ctx.streamOut = (frame) => broadcast(frame);
 
-  // ── The fetch-streaming RPC API (the portless transport) ─────────────────────────────────────
-  // POST /__melon/rpc      → { method, params } ⇒ { ok, result } | { ok:false, error }
-  // GET  /__melon/events   → long-lived newline-delimited-JSON stream of ServerFrames (evt/stream.*)
-  // POST /__melon/stream   → { streamId, data } | { streamId, close:true }  (client → Core input)
-  async function handleRpc(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    try {
-      const body = await readBody(req);
-      const { method, params } = JSON.parse(body.toString("utf8") || "{}");
-      try {
-        const result = await router.dispatch(method, params);
-        res.writeHead(200, { "content-type": "application/json", ...CORS });
-        res.end(JSON.stringify({ ok: true, result }));
-      } catch (err) {
-        const e = err as Error;
-        res.writeHead(200, { "content-type": "application/json", ...CORS });
-        res.end(JSON.stringify({ ok: false, error: { message: e.message, stack: e.stack } }));
-      }
-    } catch {
-      res.writeHead(400, CORS);
-      res.end();
+  function stashBuf(body: Buffer, store: Map<string, Buffer>, cap: number): string {
+    const id = randomUUID();
+    store.set(id, body);
+    while (store.size > cap) {
+      const oldest = store.keys().next().value;
+      if (oldest === undefined) break;
+      store.delete(oldest);
     }
+    return id;
   }
 
-  function handleEvents(req: IncomingMessage, res: ServerResponse): void {
-    res.writeHead(200, {
-      "content-type": "application/x-ndjson; charset=utf-8",
-      "cache-control": "no-cache, no-transform",
-      "x-accel-buffering": "no",
-      ...CORS,
-    });
-    res.write("\n"); // flush headers and open the stream immediately
-    eventSinks.add(res);
-    // A periodic newline keeps the connection alive and surfaces a dead peer as a write error.
-    const heartbeat = setInterval(() => {
-      if (!res.writableEnded) {
-        try {
-          res.write("\n");
-        } catch {
-          /* cleanup below */
-        }
-      }
-    }, 25_000);
-    const cleanup = (): void => {
-      clearInterval(heartbeat);
-      eventSinks.delete(res);
-    };
-    req.on("close", cleanup);
-    res.on("close", cleanup);
-    res.on("error", cleanup);
-  }
-
-  async function handleStreamIn(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    try {
-      const body = await readBody(req, 16 * 1024 * 1024);
-      const msg = JSON.parse(body.toString("utf8") || "{}") as { streamId: string; data?: string; close?: boolean };
-      if (msg.close) router.routeStreamClose(msg.streamId);
-      else router.routeStreamData(msg.streamId, msg.data ?? "");
-      res.writeHead(204, CORS);
-      res.end();
-    } catch {
-      res.writeHead(400, CORS);
-      res.end();
-    }
-  }
-
-  // The Core hosts the web workspace (terminal/agent/editor/screenshot panes) so the engine can open
-  // them as normal tabs; the same origin serves the RPC API, so a tool tab talks straight back to its
-  // Core with no port/host guessing.
-  const httpServer = createServer((req, res) => {
-    const url = req.url ?? "/";
-    const path = url.split("?")[0] ?? "/";
-    if (req.method === "OPTIONS" && path.startsWith("/__melon/")) {
-      res.writeHead(204, CORS);
-      res.end();
+  function serveStash(url: string, prefix: string, store: Map<string, Buffer>, type: string, range: string | undefined, w: RespWriter): void {
+    const id = url.slice(prefix.length).split("?")[0] ?? "";
+    const buf = store.get(id);
+    if (!buf) {
+      w.head(404, {});
+      w.end();
       return;
     }
-    if (path === "/__melon/rpc" && req.method === "POST") return void handleRpc(req, res);
-    if (path === "/__melon/events" && req.method === "GET") return handleEvents(req, res);
-    if (path === "/__melon/stream" && req.method === "POST") return void handleStreamIn(req, res);
-    if (path === "/shot" && req.method === "POST") return stash(req, res, shots, STASH_CAP);
-    if (path.startsWith("/shot/") && req.method === "GET") return sendStash(req, res, shots, "/shot/", "image/png");
-    if (path === "/clip" && req.method === "POST") return stash(req, res, clips, STASH_CAP);
-    if (path.startsWith("/clip/") && req.method === "GET") return sendStash(req, res, clips, "/clip/", "video/mp4");
-    serveStatic(req, res, webappDir);
+    const m = range ? /bytes=(\d*)-(\d*)/.exec(range) : null;
+    if (m) {
+      const start = m[1] ? parseInt(m[1], 10) : 0;
+      const end = m[2] ? parseInt(m[2], 10) : buf.length - 1;
+      w.head(206, {
+        "content-type": type,
+        "content-range": `bytes ${start}-${end}/${buf.length}`,
+        "accept-ranges": "bytes",
+        "content-length": end - start + 1,
+      });
+      w.write(buf.subarray(start, end + 1));
+      w.end();
+      return;
+    }
+    w.head(200, { "content-type": type, "cache-control": "no-cache", "accept-ranges": "bytes" });
+    w.write(buf);
+    w.end();
+  }
+
+  /// Stream the built workspace file for `url`, SPA-falling-back to index.html. Traversal-safe.
+  function serveStatic(url: string, w: RespWriter): void {
+    if (!webappDir) {
+      w.head(503, { "content-type": "text/plain" });
+      w.write(Buffer.from("Melon web workspace not built (run pnpm build)."));
+      w.end();
+      return;
+    }
+    let pathname = "/";
+    try {
+      pathname = decodeURIComponent(url.split("?")[0] ?? "/");
+    } catch {
+      pathname = "/";
+    }
+    const rel = normalize(pathname).replace(/^(\.\.[/\\])+/, "");
+    let filePath = join(webappDir, rel);
+    if (!resolvePath(filePath).startsWith(resolvePath(webappDir))) {
+      w.head(403, {});
+      w.write(Buffer.from("Forbidden"));
+      w.end();
+      return;
+    }
+    if (!existsSync(filePath) || statSync(filePath).isDirectory()) {
+      filePath = join(webappDir, "index.html");
+    }
+    if (!existsSync(filePath)) {
+      w.head(404, {});
+      w.write(Buffer.from("Not found"));
+      w.end();
+      return;
+    }
+    const type = MIME[extname(filePath).toLowerCase()] ?? "application/octet-stream";
+    // Hashed build assets are immutable; index.html must never be cached so updates take effect.
+    const cache = filePath.endsWith("index.html") ? "no-cache" : "public, max-age=31536000, immutable";
+    w.head(200, { "content-type": type, "cache-control": cache });
+    const stream = createReadStream(filePath);
+    stream.on("data", (c) => w.write(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+    stream.on("end", () => w.end());
+    stream.on("error", () => w.end());
+    w.onClose(() => stream.destroy());
+  }
+
+  /// The single request handler shared by all transports. `url` includes the query string; `headers`
+  /// keys are lowercased; `body` is the fully-read request body (empty for GET).
+  async function serveHttp(method: string, url: string, headers: Record<string, string>, body: Buffer, w: RespWriter): Promise<void> {
+    const path = url.split("?")[0] ?? "/";
+
+    if (method === "OPTIONS" && path.startsWith("/__melon/")) {
+      w.head(204, CORS);
+      w.end();
+      return;
+    }
+
+    if (path === "/__melon/rpc" && method === "POST") {
+      try {
+        const { method: rpcMethod, params } = JSON.parse(body.toString("utf8") || "{}");
+        try {
+          const result = await router.dispatch(rpcMethod, params);
+          w.head(200, { "content-type": "application/json", ...CORS });
+          w.write(Buffer.from(JSON.stringify({ ok: true, result })));
+        } catch (err) {
+          const e = err as Error;
+          w.head(200, { "content-type": "application/json", ...CORS });
+          w.write(Buffer.from(JSON.stringify({ ok: false, error: { message: e.message, stack: e.stack } })));
+        }
+        w.end();
+      } catch {
+        w.head(400, CORS);
+        w.end();
+      }
+      return;
+    }
+
+    if (path === "/__melon/events" && method === "GET") {
+      w.head(200, {
+        "content-type": "application/x-ndjson; charset=utf-8",
+        "cache-control": "no-cache, no-transform",
+        "x-accel-buffering": "no",
+        ...CORS,
+      });
+      w.write(Buffer.from("\n")); // flush headers / open the stream immediately
+      eventSinks.add(w);
+      // A periodic newline keeps the connection alive and surfaces a dead peer as a write error.
+      const heartbeat = setInterval(() => {
+        if (!w.ended) {
+          try {
+            w.write(Buffer.from("\n"));
+          } catch {
+            /* cleanup below */
+          }
+        }
+      }, 25_000);
+      w.onClose(() => {
+        clearInterval(heartbeat);
+        eventSinks.delete(w);
+      });
+      return;
+    }
+
+    if (path === "/__melon/stream" && method === "POST") {
+      try {
+        const msg = JSON.parse(body.toString("utf8") || "{}") as { streamId: string; data?: string; close?: boolean };
+        if (msg.close) router.routeStreamClose(msg.streamId);
+        else router.routeStreamData(msg.streamId, msg.data ?? "");
+        w.head(204, CORS);
+        w.end();
+      } catch {
+        w.head(400, CORS);
+        w.end();
+      }
+      return;
+    }
+
+    if (path === "/shot" && method === "POST") {
+      w.head(200, { "content-type": "application/json" });
+      w.write(Buffer.from(JSON.stringify({ id: stashBuf(body, shots, STASH_CAP) })));
+      w.end();
+      return;
+    }
+    if (path.startsWith("/shot/") && method === "GET") return serveStash(url, "/shot/", shots, "image/png", headers["range"], w);
+    if (path === "/clip" && method === "POST") {
+      w.head(200, { "content-type": "application/json" });
+      w.write(Buffer.from(JSON.stringify({ id: stashBuf(body, clips, STASH_CAP) })));
+      w.end();
+      return;
+    }
+    if (path.startsWith("/clip/") && method === "GET") return serveStash(url, "/clip/", clips, "video/mp4", headers["range"], w);
+
+    serveStatic(url, w);
+  }
+
+  // ── Transport 1+3: the TCP HTTP listener (also upgrades to the legacy WebSocket) ───────────────
+  const httpServer = createServer((req, res) => {
+    const method = req.method ?? "GET";
+    const url = req.url ?? "/";
+    const headers: Record<string, string> = {};
+    for (const [k, v] of Object.entries(req.headers)) headers[k] = Array.isArray(v) ? v.join(",") : (v ?? "");
+    const w = makeHttpWriter(res);
+    if (method === "POST" || method === "PUT") {
+      readBody(req)
+        .then((body) => serveHttp(method, url, headers, body, w))
+        .catch(() => {
+          if (!w.ended) {
+            w.head(400, CORS);
+            w.end();
+          }
+        });
+    } else {
+      void serveHttp(method, url, headers, Buffer.alloc(0), w);
+    }
   });
 
-  // Legacy WebSocket carrying the SAME frames (native Swift shell client during the no-port transition).
   httpServer.on("upgrade", (req, socket, head) => {
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
   });
   wss.on("connection", (ws) => {
     clients.add(ws);
-    ws.on("message", (raw) => void handleMessage(ws, raw.toString()));
+    ws.on("message", (raw) => void handleWsMessage(ws, raw.toString()));
     ws.on("close", () => clients.delete(ws));
     ws.on("error", () => clients.delete(ws));
   });
 
-  async function handleMessage(ws: WebSocket, text: string): Promise<void> {
+  async function handleWsMessage(ws: WebSocket, text: string): Promise<void> {
     let frame: ClientFrame;
     try {
       frame = JSON.parse(text) as ClientFrame;
@@ -238,10 +352,10 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
       case "req": {
         try {
           const result = await router.dispatch(frame.method, frame.params);
-          send(ws, { t: "res", id: frame.id, ok: true, result });
+          sendWs(ws, { t: "res", id: frame.id, ok: true, result });
         } catch (err) {
           const e = err as Error;
-          send(ws, { t: "res", id: frame.id, ok: false, error: { message: e.message, stack: e.stack } });
+          sendWs(ws, { t: "res", id: frame.id, ok: false, error: { message: e.message, stack: e.stack } });
         }
         break;
       }
@@ -252,23 +366,49 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
         router.routeStreamClose(frame.streamId);
         break;
       case "stream.open":
-        // Client-initiated stream opens are not used yet (server opens PTY streams).
         break;
     }
   }
 
-  function send(ws: WebSocket, frame: ServerFrame): void {
+  function sendWs(ws: WebSocket, frame: ServerFrame): void {
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame));
+  }
+
+  // ── Transport 2: the unix-domain-socket framing server (portless — the engine's melon:// factory) ─
+  // Per connection, ONE request: [u32 headLen][head JSON {method,url,headers,bodyLen}][body bytes].
+  // Response: [u32 headLen][head JSON {status,headers}] then a sequence of [u32 len][bytes] body
+  // chunks; a [u32 0] frame terminates the body (finite responses close the socket; the event
+  // downlink streams chunks until the peer disconnects).
+  const socketPath = process.env.MELON_SOCK;
+  let framingServer: NetServer | null = null;
+  if (socketPath) {
+    try {
+      if (existsSync(socketPath)) unlinkSync(socketPath);
+    } catch {
+      /* ignore */
+    }
+    framingServer = createNetServer((sock) => serveFramedConn(sock, serveHttp));
+    framingServer.on("error", (e) => console.error("[melon-core] framing server error:", e));
+    framingServer.listen(socketPath);
   }
 
   return new Promise((resolve) => {
     httpServer.listen(port, "127.0.0.1", () => {
       resolve({
         port,
+        socketPath,
         close: () =>
           new Promise<void>((res) => {
-            for (const r of eventSinks) r.end();
+            for (const sink of eventSinks) sink.end();
             for (const ws of clients) ws.close();
+            framingServer?.close();
+            if (socketPath) {
+              try {
+                if (existsSync(socketPath)) unlinkSync(socketPath);
+              } catch {
+                /* ignore */
+              }
+            }
             wss.close(() => httpServer.close(() => res()));
           }),
       });
@@ -276,93 +416,118 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
   });
 }
 
-/// Accept a POSTed capture (PNG screenshot or video clip), stash it under a fresh id → { id }. Capped.
-function stash(req: IncomingMessage, res: ServerResponse, store: Map<string, Buffer>, cap: number): void {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  req.on("data", (c: Buffer) => {
-    size += c.length;
-    if (size > 512 * 1024 * 1024) req.destroy();   // 512MB guard (videos)
-    else chunks.push(c);
+/// RespWriter over a Node http ServerResponse.
+function makeHttpWriter(res: ServerResponse): RespWriter {
+  const w: RespWriter = {
+    ended: false,
+    head(status, headers) {
+      res.writeHead(status, headers);
+    },
+    write(chunk) {
+      if (!res.writableEnded) {
+        try {
+          res.write(chunk);
+        } catch {
+          /* peer gone */
+        }
+      }
+    },
+    end() {
+      w.ended = true;
+      if (!res.writableEnded) res.end();
+    },
+    onClose(cb) {
+      res.on("close", cb);
+    },
+  };
+  return w;
+}
+
+/// Decode framed requests on a unix-socket connection and render the response back through the same
+/// length-prefixed protocol. One request per connection.
+function serveFramedConn(
+  sock: Socket,
+  serve: (method: string, url: string, headers: Record<string, string>, body: Buffer, w: RespWriter) => Promise<void>,
+): void {
+  let acc = Buffer.alloc(0);
+  let phase: "headlen" | "head" | "body" | "done" = "headlen";
+  let headLen = 0;
+  let bodyLen = 0;
+  let head: { method?: string; url?: string; headers?: Record<string, string>; bodyLen?: number } = {};
+
+  const writer: RespWriter = {
+    ended: false,
+    head(status, headers) {
+      const h = Buffer.from(JSON.stringify({ status, headers }), "utf8");
+      const len = Buffer.alloc(4);
+      len.writeUInt32BE(h.length, 0);
+      try {
+        sock.write(Buffer.concat([len, h]));
+      } catch {
+        /* peer gone */
+      }
+    },
+    write(chunk) {
+      if (writer.ended || chunk.length === 0) return; // a 0-length frame is the terminator
+      const len = Buffer.alloc(4);
+      len.writeUInt32BE(chunk.length, 0);
+      try {
+        sock.write(Buffer.concat([len, chunk]));
+      } catch {
+        /* peer gone */
+      }
+    },
+    end() {
+      if (writer.ended) return;
+      writer.ended = true;
+      const term = Buffer.alloc(4);
+      term.writeUInt32BE(0, 0);
+      try {
+        sock.write(term);
+      } catch {
+        /* peer gone */
+      }
+      sock.end();
+    },
+    onClose(cb) {
+      sock.on("close", cb);
+    },
+  };
+
+  sock.on("error", () => {
+    /* swallow; close handler does cleanup */
   });
-  req.on("end", () => {
-    const id = randomUUID();
-    store.set(id, Buffer.concat(chunks));
-    while (store.size > cap) {
-      const oldest = store.keys().next().value;
-      if (oldest === undefined) break;
-      store.delete(oldest);
+  sock.on("data", (chunk: Buffer) => {
+    acc = Buffer.concat([acc, chunk]);
+    for (;;) {
+      if (phase === "headlen") {
+        if (acc.length < 4) return;
+        headLen = acc.readUInt32BE(0);
+        acc = acc.subarray(4);
+        phase = "head";
+      } else if (phase === "head") {
+        if (acc.length < headLen) return;
+        try {
+          head = JSON.parse(acc.subarray(0, headLen).toString("utf8"));
+        } catch {
+          sock.destroy();
+          return;
+        }
+        acc = acc.subarray(headLen);
+        bodyLen = head.bodyLen ?? 0;
+        phase = "body";
+      } else if (phase === "body") {
+        if (acc.length < bodyLen) return;
+        const body = Buffer.from(acc.subarray(0, bodyLen));
+        acc = acc.subarray(bodyLen);
+        phase = "done";
+        const headers: Record<string, string> = {};
+        for (const [k, v] of Object.entries(head.headers ?? {})) headers[k.toLowerCase()] = String(v);
+        void serve(head.method ?? "GET", head.url ?? "/", headers, body, writer);
+        return;
+      } else {
+        return;
+      }
     }
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ id }));
   });
-  req.on("error", () => {
-    res.writeHead(400);
-    res.end();
-  });
-}
-
-/// Serve a stashed capture by id (range-aware so <video> can seek).
-function sendStash(req: IncomingMessage, res: ServerResponse, store: Map<string, Buffer>, prefix: string, type: string): void {
-  const id = (req.url ?? "").slice(prefix.length).split("?")[0] ?? "";
-  const buf = store.get(id);
-  if (!buf) {
-    res.writeHead(404);
-    res.end();
-    return;
-  }
-  const range = req.headers.range;
-  if (range) {
-    const m = /bytes=(\d*)-(\d*)/.exec(range);
-    const start = m && m[1] ? parseInt(m[1], 10) : 0;
-    const end = m && m[2] ? parseInt(m[2], 10) : buf.length - 1;
-    res.writeHead(206, {
-      "content-type": type,
-      "content-range": `bytes ${start}-${end}/${buf.length}`,
-      "accept-ranges": "bytes",
-      "content-length": end - start + 1,
-    });
-    res.end(buf.subarray(start, end + 1));
-    return;
-  }
-  res.writeHead(200, { "content-type": type, "cache-control": "no-cache", "accept-ranges": "bytes" });
-  res.end(buf);
-}
-
-/// Minimal, traversal-safe static file server for the built web workspace, with SPA fallback to
-/// index.html (so `/?tool=terminal` and any client route resolve). No deps — plain node http/fs.
-function serveStatic(req: IncomingMessage, res: ServerResponse, webappDir: string | null): void {
-  if (!webappDir) {
-    res.writeHead(503, { "content-type": "text/plain" });
-    res.end("Melon web workspace not built (run pnpm build).");
-    return;
-  }
-  // Strip the query string, decode, and normalize; reject anything that escapes the root.
-  let pathname = "/";
-  try {
-    pathname = decodeURIComponent((req.url ?? "/").split("?")[0] ?? "/");
-  } catch {
-    pathname = "/";
-  }
-  const rel = normalize(pathname).replace(/^(\.\.[/\\])+/, "");
-  let filePath = join(webappDir, rel);
-  if (!resolvePath(filePath).startsWith(resolvePath(webappDir))) {
-    res.writeHead(403);
-    res.end("Forbidden");
-    return;
-  }
-  // Directory or missing file → SPA index.html (client-side routing owns the rest).
-  if (!existsSync(filePath) || statSync(filePath).isDirectory()) {
-    filePath = join(webappDir, "index.html");
-  }
-  if (!existsSync(filePath)) {
-    res.writeHead(404);
-    res.end("Not found");
-    return;
-  }
-  const type = MIME[extname(filePath).toLowerCase()] ?? "application/octet-stream";
-  // Hashed build assets are immutable; index.html must never be cached so updates take effect.
-  const cache = filePath.endsWith("index.html") ? "no-cache" : "public, max-age=31536000, immutable";
-  res.writeHead(200, { "content-type": type, "cache-control": cache });
-  createReadStream(filePath).pipe(res);
 }
