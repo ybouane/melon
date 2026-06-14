@@ -32,12 +32,14 @@ namespace content {
 class BrowserMainRunner;
 class ContentClient;
 class ContentBrowserClient;
+class ContentRendererClient;
 }
 
 namespace melon {
 
 class MelonContentClient;
 class MelonContentBrowserClient;
+class MelonContentRendererClient;
 
 // Resolve the path to Versions/C inside Melon.framework by dladdr-ing a symbol that lives in the
 // framework binary. Returns an empty path if it cannot be resolved.
@@ -76,6 +78,7 @@ class MelonMainDelegate : public ChromeMainDelegate {
   // own our own instances here for the process lifetime).
   content::ContentClient* CreateContentClient() override;
   content::ContentBrowserClient* CreateContentBrowserClient() override;
+  content::ContentRendererClient* CreateContentRendererClient() override;
 
  private:
   // Point base::apple framework bundle + content::CHILD_PROCESS_EXE at the real on-disk
@@ -91,6 +94,7 @@ class MelonMainDelegate : public ChromeMainDelegate {
   // Owned for the process lifetime (the content layer keeps raw pointers to these).
   std::unique_ptr<MelonContentClient> melon_content_client_;
   std::unique_ptr<MelonContentBrowserClient> melon_content_browser_client_;
+  std::unique_ptr<MelonContentRendererClient> melon_content_renderer_client_;
 };
 
 }  // namespace melon

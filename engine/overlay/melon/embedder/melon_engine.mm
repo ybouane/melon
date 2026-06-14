@@ -35,6 +35,7 @@
 #include <locale.h>
 
 #include "base/at_exit.h"
+#include "base/apple/foundation_util.h"
 #include "base/apple/scoped_nsautorelease_pool.h"
 #include "build/build_config.h"  // ARCH_CPU_ARM64 for the spoofed UA client-hint architecture
 #include "base/command_line.h"
@@ -5308,3 +5309,24 @@ struct MelonDevToolsHost {
 }
 
 @end
+
+// ── Child-process entry point ──────────────────────────────────────────────────────────────────
+// The renderer / GPU / utility helpers (melon_helper_main.cc) dlsym + call this instead of chrome's
+// ChromeMain, so EVERY child process runs under MelonMainDelegate → MelonContentClient and registers
+// the melon:// scheme (standard/secure/CORS). The browser process already does so via
+// initializeBrowserProcess. Without matching registration in the renderer + network service, the
+// renderer wouldn't treat melon:// as a standard, secure origin (blank pages) and cross-process mojo
+// scheme validation fails. This is the standard blocking content entry (init + run + shutdown); the
+// Mode-B external bringup path is engaged only for the browser, never here.
+extern "C" __attribute__((visibility("default"))) int MelonMain(int argc, char** argv) {
+  // Pin the base bundle ID to the OUTER app id BEFORE content starts: a child process's Mach-port
+  // rendezvous client connects very early (before any delegate hook), and its bootstrap name is
+  // "<BaseBundleID>.MachPortRendezvousServer.<browser_pid>". It must match the browser's, which uses
+  // com.melon.browser. (NSBundle.mainBundle here is the HELPER bundle, so we must NOT derive from it.)
+  base::apple::SetBaseBundleIDOverride("com.melon.browser");
+  melon::MelonMainDelegate delegate;
+  content::ContentMainParams params(&delegate);
+  params.argc = argc;
+  params.argv = const_cast<const char**>(argv);
+  return content::ContentMain(std::move(params));
+}

@@ -34,7 +34,7 @@ void abort_report_np(const char* fmt, ...);
 
 namespace {
 
-typedef int (*ChromeMainPtr)(int, char**);
+typedef int (*MelonMainPtr)(int, char**);
 
 [[noreturn]] void FatalError(const char* format, ...) {
   va_list valist;
@@ -100,12 +100,14 @@ __attribute__((visibility("default"))) int main(int argc, char* argv[]) {
     FatalError("dlopen %s: %s.", framework_path.get(), dlerror());
   }
 
-  const ChromeMainPtr chrome_main =
-      reinterpret_cast<ChromeMainPtr>(dlsym(library, "ChromeMain"));
-  if (!chrome_main) {
-    FatalError("dlsym ChromeMain: %s.", dlerror());
+  // MelonMain (not ChromeMain): runs the child process under MelonMainDelegate so it registers the
+  // melon:// scheme like the browser does (see the MelonMain export in melon_engine.mm).
+  const MelonMainPtr melon_main =
+      reinterpret_cast<MelonMainPtr>(dlsym(library, "MelonMain"));
+  if (!melon_main) {
+    FatalError("dlsym MelonMain: %s.", dlerror());
   }
-  rv = chrome_main(argc, argv);
+  rv = melon_main(argc, argv);
 
   // exit, don't return from main, to avoid the apparent removal of main from
   // stack backtraces under tail call optimization.

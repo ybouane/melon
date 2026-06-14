@@ -30,6 +30,8 @@ source_set("melon_embedder") {
     "melon_content_browser_client.h",
     "melon_content_client.cc",
     "melon_content_client.h",
+    "melon_content_renderer_client.cc",
+    "melon_content_renderer_client.h",
     "melon_engine.h",
     "melon_engine.mm",
     "melon_main_delegate.h",
@@ -107,6 +109,11 @@ source_set("melon_embedder") {
 
     # ChromeContentClient header (melon:// scheme registration subclass).
     "//chrome/common",
+
+    # ChromeContentRendererClient header (melon:// fetch-API scheme registration subclass) +
+    # blink::WebSecurityPolicy. Symbols link via //chrome:chrome_dll; these are for the headers.
+    "//chrome/renderer",
+    "//third_party/blink/public:blink_headers",
 
     # net traffic annotation tag for the CRX download request + the melon:// unix-socket relay.
     "//net/traffic_annotation",

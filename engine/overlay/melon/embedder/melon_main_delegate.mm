@@ -12,6 +12,7 @@
 
 #include "melon/embedder/melon_content_browser_client.h"
 #include "melon/embedder/melon_content_client.h"
+#include "melon/embedder/melon_content_renderer_client.h"
 
 #include "base/apple/bundle_locations.h"
 #include "base/apple/foundation_util.h"
@@ -74,15 +75,15 @@ void MelonMainDelegate::ApplyMelonBundleOverrides() {
   // 1b) Pin the base bundle ID so the Mach-port rendezvous bootstrap name
   //     ("<BaseBundleID>.MachPortRendezvousServer.<pid>") matches between the browser and the
   //     child processes. The children run stock ChromeMain -> SetUpBundleOverrides, which derives
-  //     the base bundle ID from the OUTER app bundle (Melon.app). We must use that SAME value here
-  //     in the browser, or children get "Permission denied" looking up the server. When the host
-  //     is bundled, NSBundle.mainBundle.bundleIdentifier is that id (com.melon.browser); fall back
-  //     to a fixed id when unbundled so at least both sides agree if both are unbundled.
-  NSString* bundleId = NSBundle.mainBundle.bundleIdentifier;
-  std::string baseBundleId = bundleId.length
-                                 ? base::SysNSStringToUTF8(bundleId)
-                                 : std::string("com.melon.browser");
-  base::apple::SetBaseBundleIDOverride(baseBundleId);
+  //     the base bundle ID from the OUTER app bundle (Melon.app). ALL processes must agree on this
+  //     value or children get "Permission denied" looking up the server. We pin the fixed outer-app
+  //     id: in the BROWSER, NSBundle.mainBundle.bundleIdentifier is already com.melon.browser; but
+  //     CHILD processes now run under MelonMainDelegate too (via the MelonMain helper entry, so they
+  //     register the melon:// scheme), and there NSBundle.mainBundle is the HELPER bundle
+  //     (com.melon.browser.helper[.renderer]) — using that would mismatch the browser's rendezvous
+  //     server name. Pinning the constant keeps every process converged on the outer-app id, exactly
+  //     as chrome's SetUpBundleOverrides does by stripping the helper suffix.
+  base::apple::SetBaseBundleIDOverride("com.melon.browser");
 
   // 2) Point the child-process executable at the Melon helper inside the framework. Chromium
   //    spawns renderer/gpu/utility processes from this path.
@@ -120,6 +121,13 @@ content::ContentBrowserClient* MelonMainDelegate::CreateContentBrowserClient() {
   // skip ChromeMainDelegate's private sampling-profiler wiring, which Melon does not use.)
   melon_content_browser_client_ = std::make_unique<MelonContentBrowserClient>();
   return melon_content_browser_client_.get();
+}
+
+content::ContentRendererClient* MelonMainDelegate::CreateContentRendererClient() {
+  // Our own ContentRendererClient subclass registers melon:// as a Fetch-API-supporting scheme in
+  // Blink so melon://app pages can use fetch()/XHR (the portless RPC + event downlink).
+  melon_content_renderer_client_ = std::make_unique<MelonContentRendererClient>();
+  return melon_content_renderer_client_.get();
 }
 
 void MelonMainDelegate::SetExternalBrowserBringup(
