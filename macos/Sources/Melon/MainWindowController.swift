@@ -800,42 +800,9 @@ final class MainWindowController: NSWindowController {
 
     // MARK: - New Space
 
-    private var pendingFolderField: NSTextField?
-
-    /// File picker for the New Space dialog's folder (optional — leaving it empty makes a folderless
-    /// Space). runModal works even over the alert sheet.
-    @objc private func chooseSpaceFolder(_ sender: Any?) {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
-        panel.prompt = "Choose"
-        panel.message = "Pick a folder to back this Space (scopes git / terminal / agents), or cancel for none."
-        if panel.runModal() == .OK, let url = panel.url { pendingFolderField?.stringValue = url.path }
-    }
-
     private func promptNewSpace() {
-        let alert = NSAlert()
-        alert.messageText = "New Space"
-        alert.informativeText = "Name it, and optionally back it with a folder (scopes git / terminal / agents to that project). A folder is optional."
-        let name = NSTextField(frame: NSRect(x: 0, y: 30, width: 320, height: 22))
-        name.placeholderString = "Name"
-        let folder = NSTextField(frame: NSRect(x: 0, y: 0, width: 232, height: 22))
-        folder.placeholderString = "Folder (optional)"
-        let choose = NSButton(title: "Choose…", target: self, action: #selector(chooseSpaceFolder(_:)))
-        choose.bezelStyle = .rounded; choose.frame = NSRect(x: 238, y: -2, width: 82, height: 26)
-        pendingFolderField = folder
-        let stack = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 56))
-        stack.addSubview(name); stack.addSubview(folder); stack.addSubview(choose)
-        alert.accessoryView = stack
-        alert.addButton(withTitle: "Create")
-        alert.addButton(withTitle: "Cancel")
-        if let window {
-            alert.beginSheetModal(for: window) { [weak self] resp in
-                self?.pendingFolderField = nil
-                if resp == .alertFirstButtonReturn, !name.stringValue.isEmpty {
-                    self?.model.createSpace(name: name.stringValue, folder: folder.stringValue)
-                }
-            }
-        }
+        guard let window else { return }
+        SpaceEditor.present(space: nil, model: model, over: window)
     }
 }
 

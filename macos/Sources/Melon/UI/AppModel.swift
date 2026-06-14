@@ -138,9 +138,11 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func createSpace(name: String, folder: String?) {
+    func createSpace(name: String, folder: String?, icon: String? = nil, accent: String? = nil) {
         var params: [String: Any] = ["name": name]
         if let folder, !folder.isEmpty { params["folder"] = ["path": folder] }
+        if let icon, !icon.isEmpty { params["icon"] = icon }
+        if let accent, !accent.isEmpty { params["accent"] = accent }
         Task {
             _ = try? await client.call("spaces.create", params: params, as: Space.self)
             await refresh()

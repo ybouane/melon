@@ -174,7 +174,7 @@ struct SidebarView: View {
 
     private var spaceHeader: some View {
         HStack(spacing: 7) {
-            Text(activeSpace?.icon ?? "🍉").font(.system(size: 13))
+            SpaceIconView(icon: activeSpace?.icon, size: 13)
             Text(activeSpace?.name ?? "Melon")
                 .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.frameTextMuted(activeSpace?.accent))
             Spacer()
@@ -341,8 +341,9 @@ struct SidebarView: View {
     private func promptRenameSpace(_ space: Space) {
         if let n = textPrompt("Rename Space", "", space.name) { model.renameSpace(space.id, to: n) }
     }
-    private func promptSpaceIcon(_ space: Space) {
-        if let i = textPrompt("Set Space Icon", "Enter an emoji.", space.icon ?? "") { model.setSpaceIcon(space.id, i) }
+    private func editSpace(_ space: Space) {
+        guard let w = NSApp.keyWindow ?? NSApp.mainWindow else { return }
+        SpaceEditor.present(space: space, model: model, over: w)
     }
     private func confirmDeleteSpace(_ space: Space) {
         let alert = NSAlert(); alert.messageText = "Delete “\(space.name)”?"
@@ -377,8 +378,8 @@ struct SidebarView: View {
                                      active: space.id == model.activeSpaceId,
                                      status: model.spaceStatus[space.id] ?? .idle,
                                      select: { model.activeSpaceId = space.id; browser.currentSpaceId = space.id },
+                                     edit: { editSpace(space) },
                                      rename: { promptRenameSpace(space) },
-                                     setIcon: { promptSpaceIcon(space) },
                                      delete: { confirmDeleteSpace(space) })
                     }
                     Button(action: onNewSpace) {
@@ -861,22 +862,17 @@ private struct SpaceBarItem: View {
     let active: Bool
     let status: AmbientStatus
     var select: () -> Void
+    var edit: () -> Void
     var rename: () -> Void
-    var setIcon: () -> Void
     var delete: () -> Void
-    @State private var showColors = false
 
     var body: some View {
         SpaceIcon(space: space, active: active, status: status, accent: Theme.accent(space.accent), action: select)
             .contextMenu {
+                Button("Edit Space…", action: edit)   // name · icon (emoji/image) · color
                 Button("Rename…", action: rename)
-                Button("Set Icon…", action: setIcon)
-                Button("Color…") { showColors = true }
                 Divider()
                 Button("Delete Space", role: .destructive, action: delete).disabled(model.spaces.count <= 1)
-            }
-            .popover(isPresented: $showColors, arrowEdge: .top) {
-                SwatchGrid(selected: space.accent) { hex in model.setSpaceAccent(space.id, hex); showColors = false }
             }
     }
 }
@@ -914,9 +910,15 @@ private struct SpaceIcon: View {
             // On the colored window frame the active space reads as a raised pill; inactive spaces are
             // dimmed glyphs (Arc's bottom space switcher). The WHOLE 38×34 area is the click target
             // (contentShape), not just the glyph — so a near-miss still selects the space.
-            Text(space.icon ?? String(space.name.prefix(1)).uppercased())
-                .font(.system(size: 14))
-                .foregroundStyle(Theme.frameText(accentHex))
+            Group {
+                if SpaceIcons.image(for: space.icon) != nil {
+                    SpaceIconView(icon: space.icon, size: 20)
+                } else {
+                    Text(space.icon?.isEmpty == false ? space.icon! : String(space.name.prefix(1)).uppercased())
+                        .font(.system(size: 14))
+                        .foregroundStyle(Theme.frameText(accentHex))
+                }
+            }
                 .frame(width: 30, height: 30)
                 .background(active ? Theme.framePill(accentHex, active: true) : .clear, in: RoundedRectangle(cornerRadius: 8))
                 .opacity(active ? 1 : 0.55)
