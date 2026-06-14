@@ -53,6 +53,14 @@ final class CoreProcess {
         // cached ProcessInfo snapshot — read it live). The Core listens on this socket and, because it's
         // set, skips the TCP port entirely.
         if let sock = getenv("MELON_SOCK") { env["MELON_SOCK"] = String(cString: sock) }
+        // A GUI app launched from Finder/launchd inherits a minimal PATH (/usr/bin:/bin:…) that omits
+        // where dev CLIs live — so the agent harness detection (`which claude`) and dash-p's `claude`
+        // spawn fail ("not installed"). Prepend the usual user/dev bin dirs so the Core finds them.
+        let home = NSHomeDirectory()
+        let extraPath = ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin",
+                         "\(home)/.bun/bin", "\(home)/.cargo/bin", "\(home)/.deno/bin",
+                         "/opt/homebrew/sbin"]
+        env["PATH"] = (extraPath + [env["PATH"] ?? "/usr/bin:/bin"]).joined(separator: ":")
         proc.environment = env
         let pipe = Pipe()
         proc.standardOutput = pipe
