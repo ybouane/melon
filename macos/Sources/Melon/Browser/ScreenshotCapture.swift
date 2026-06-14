@@ -12,10 +12,11 @@ import SwiftUI
 @MainActor
 final class ScreenshotCapture: NSObject {
     static let shared = ScreenshotCapture()
-    enum Mode { case viewport, fullPage, region, element }
+    enum Mode { case viewport, window, fullPage, region, element }
 
     private var chooser: NSPanel?
     private var regionOverlay: RegionSelectWindow?
+    private var chooserClickMonitor: Any?
 
     /// Entry point — used by the toolbar / omnibar / ⇧⌘S. Shows the chooser over `window`.
     func begin(browser: BrowserModel, over window: NSWindow) {
@@ -33,7 +34,7 @@ final class ScreenshotCapture: NSObject {
             onPick: { [weak self] m in self?.dismissChooser(); pick(m) },
             onCancel: { [weak self] in self?.dismissChooser() })
         let hosting = NSHostingView(rootView: view)
-        let size = NSSize(width: 460, height: 168)
+        let size = NSSize(width: 560, height: 168)
         hosting.frame = NSRect(origin: .zero, size: size)
         // Round/mask the host layer to the SAME continuous radius as the card so the panel shadow and
         // the blurred/solid fill share ONE corner shape (no faint second radius at the edge).
@@ -52,8 +53,15 @@ final class ScreenshotCapture: NSObject {
         parent.addChildWindow(panel, ordered: .above)
         panel.makeKeyAndOrderFront(nil)
         chooser = panel
+        // Click-outside-to-dismiss: any left click that isn't on the chooser panel closes it (and still
+        // proceeds to its target). Covers clicks on the page, sidebar, toolbar — anywhere but the modal.
+        chooserClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self, weak panel] ev in
+            if ev.window !== panel { self?.dismissChooser() }
+            return ev
+        }
     }
     private func dismissChooser() {
+        if let m = chooserClickMonitor { NSEvent.removeMonitor(m); chooserClickMonitor = nil }
         if let chooser { chooser.parent?.removeChildWindow(chooser); chooser.orderOut(nil); self.chooser = nil }
     }
 
@@ -65,12 +73,33 @@ final class ScreenshotCapture: NSObject {
         switch mode {
         case .viewport:
             if let data = EngineBridge.shared.engine?.snapshotPNG?(for: view) ?? nil { ScreenshotRelay.shared.open(pngData: data, browser: browser) }
+        case .window:
+            captureWindow(window: window, browser: browser)
         case .fullPage:
             captureFullPage(host: host, view: view, browser: browser)
         case .region:
             captureRegion(host: host, view: view, browser: browser, over: window)
         case .element:
             captureElement(host: host, view: view, browser: browser)
+        }
+    }
+
+    // MARK: - Whole window (chrome + web content)
+
+    /// Capture the entire Melon window as displayed (sidebar + chrome + the GPU-composited web content)
+    /// using the on-screen window pixels, then hand it to the editor. Deferred a beat so the dismissed
+    /// chooser panel isn't in the shot.
+    private func captureWindow(window: NSWindow, browser: BrowserModel) {
+        let winID = CGWindowID(window.windowNumber)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            guard let cg = CGWindowListCreateImage(.null, .optionIncludingWindow, winID,
+                                                   [.boundsIgnoreFraming, .bestResolution]) else {
+                NSLog("[Melon] window screenshot failed (screen-recording permission?)")
+                return
+            }
+            let rep = NSBitmapImageRep(cgImage: cg)
+            guard let png = rep.representation(using: .png, properties: [:]) else { return }
+            ScreenshotRelay.shared.open(pngData: png, browser: browser)
         }
     }
 
