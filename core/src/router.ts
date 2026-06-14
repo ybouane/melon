@@ -15,6 +15,7 @@ import { notesModule } from "./modules/notes.js";
 import { ptyModule } from "./modules/pty.js";
 import { searchModule } from "./modules/search.js";
 import { spacesModule, profilesModule } from "./modules/spaces.js";
+import { sshModule } from "./modules/ssh.js";
 import { tasksModule } from "./modules/tasks.js";
 
 export function buildModules(ctx: CoreContext): CoreModule[] {
@@ -31,6 +32,7 @@ export function buildModules(ctx: CoreContext): CoreModule[] {
     notesModule(ctx),
     tasksModule(ctx),
     mcpModule(ctx),
+    sshModule(ctx),
     activityModule(ctx),
   ];
 }

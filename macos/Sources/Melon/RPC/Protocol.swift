@@ -7,6 +7,16 @@ import Foundation
 struct FolderBinding: Codable, Hashable {
     var path: String
     var remote: String?
+    /// When set, a REMOTE space backed by this SSH host (a ~/.ssh/config alias or user@host).
+    var ssh: String?
+}
+
+/// An SSH host from ~/.ssh/config (for the remote-space picker).
+struct SshHost: Codable, Identifiable, Hashable {
+    var host: String
+    var hostName: String?
+    var user: String?
+    var id: String { host }
 }
 
 struct Space: Codable, Identifiable, Hashable {

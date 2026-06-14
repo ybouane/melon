@@ -60,15 +60,17 @@ enum SpaceEditor {
     /// Present the create/edit sheet. `space == nil` → new Space (shows the folder picker).
     static func present(space: Space?, model: AppModel, over parent: NSWindow) {
         dismiss()
+        model.loadSshHosts()
         let view = SpaceEditorView(
             space: space,
-            onSave: { name, icon, accent, folder in
+            model: model,
+            onSave: { name, icon, accent, folder, ssh in
                 if let space {
                     var patch: [String: Any] = ["name": name, "accent": accent]
                     patch["icon"] = icon
                     model.updateSpace(space.id, patch)
                 } else {
-                    model.createSpace(name: name, folder: folder, icon: icon, accent: accent)
+                    model.createSpace(name: name, folder: folder, icon: icon, accent: accent, ssh: ssh)
                 }
                 dismiss()
             },
@@ -99,16 +101,21 @@ let pastelAccents: [String] = ["F2A6A6", "F5C39B", "F3E1A0", "BFE3A8", "A8DCD1",
 
 private struct SpaceEditorView: View {
     let space: Space?
-    var onSave: (_ name: String, _ icon: String, _ accent: String, _ folder: String?) -> Void
+    @ObservedObject var model: AppModel
+    var onSave: (_ name: String, _ icon: String, _ accent: String, _ folder: String?, _ ssh: String?) -> Void
     var onCancel: () -> Void
 
     @State private var name: String
     @State private var icon: String
     @State private var accent: String   // hex, no '#'
     @State private var folder: String = ""
+    @State private var isRemote = false
+    @State private var sshHost: String = ""
+    @State private var remotePath: String = ""
 
-    init(space: Space?, onSave: @escaping (String, String, String, String?) -> Void, onCancel: @escaping () -> Void) {
-        self.space = space; self.onSave = onSave; self.onCancel = onCancel
+    init(space: Space?, model: AppModel,
+         onSave: @escaping (String, String, String, String?, String?) -> Void, onCancel: @escaping () -> Void) {
+        self.space = space; self.model = model; self.onSave = onSave; self.onCancel = onCancel
         _name = State(initialValue: space?.name ?? "")
         _icon = State(initialValue: space?.icon ?? "🍉")
         _accent = State(initialValue: (space?.accent ?? "A6CFE8").replacingOccurrences(of: "#", with: ""))
@@ -140,10 +147,20 @@ private struct SpaceEditorView: View {
             field("Color") { colorPicker }
 
             if space == nil {
-                field("Folder (optional)") {
-                    HStack(spacing: 8) {
-                        TextField("Local folder path", text: $folder).textFieldStyle(.roundedBorder)
-                        Button("Choose…") { chooseFolder() }
+                field("Backing folder (optional)") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Picker("", selection: $isRemote) {
+                            Text("Local").tag(false)
+                            Text("Remote (SSH)").tag(true)
+                        }.pickerStyle(.segmented).labelsHidden().frame(width: 240)
+                        if isRemote {
+                            remoteFolderPicker
+                        } else {
+                            HStack(spacing: 8) {
+                                TextField("Local folder path", text: $folder).textFieldStyle(.roundedBorder)
+                                Button("Choose…") { chooseFolder() }
+                            }
+                        }
                     }
                 }
             }
@@ -154,7 +171,11 @@ private struct SpaceEditorView: View {
                 Button("Cancel", action: onCancel).keyboardShortcut(.cancelAction)
                 Button(space == nil ? "Create Space" : "Save") {
                     let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                    onSave(n.isEmpty ? "Untitled" : n, icon, accent, folder.isEmpty ? nil : folder)
+                    if isRemote {
+                        onSave(n.isEmpty ? "Untitled" : n, icon, accent, remotePath.isEmpty ? "~" : remotePath, sshHost.isEmpty ? nil : sshHost)
+                    } else {
+                        onSave(n.isEmpty ? "Untitled" : n, icon, accent, folder.isEmpty ? nil : folder, nil)
+                    }
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
@@ -162,6 +183,7 @@ private struct SpaceEditorView: View {
         }
         .padding(22)
         .frame(width: 480, height: 560)
+        .onAppear { model.loadSshHosts() }
     }
 
     private func field<C: View>(_ label: String, @ViewBuilder _ content: () -> C) -> some View {
@@ -205,6 +227,42 @@ private struct SpaceEditorView: View {
             }
             // Custom Arc-like HSB picker
             HSBColorPicker(hex: $accent)
+        }
+    }
+
+    private var remoteFolderPicker: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !model.sshHosts.isEmpty {
+                Menu {
+                    ForEach(model.sshHosts) { h in
+                        Button {
+                            sshHost = h.host
+                        } label: {
+                            Text(h.hostName != nil ? "\(h.host)  —  \(h.user.map { "\($0)@" } ?? "")\(h.hostName!)" : h.host)
+                        }
+                    }
+                } label: {
+                    HStack {
+                        Image(systemName: "server.rack")
+                        Text(sshHost.isEmpty ? "Choose a host from ~/.ssh/config…" : sshHost)
+                        Spacer()
+                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 9))
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
+                }
+                .menuStyle(.borderlessButton).frame(width: 320, alignment: .leading)
+            }
+            HStack(spacing: 6) {
+                Text("Host").font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 38, alignment: .leading)
+                TextField("alias or user@host", text: $sshHost).textFieldStyle(.roundedBorder)
+            }
+            HStack(spacing: 6) {
+                Text("Path").font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 38, alignment: .leading)
+                TextField("remote project path (e.g. ~/code/app)", text: $remotePath).textFieldStyle(.roundedBorder)
+            }
+            Text("Uses your ~/.ssh/config (keys, ProxyJump) — Melon stores no credentials. The terminal opens an SSH session into the host.")
+                .font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 

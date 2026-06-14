@@ -10,10 +10,24 @@ import type { SavedLayout } from "./tab.js";
 
 /** A git folder binding: a path, plus the remote so the Space can re-bind if moved/cloned. */
 export interface FolderBinding {
-  /** Absolute path to the project root on disk. */
+  /** Project root path. For a LOCAL space, an absolute path on disk; for a REMOTE (ssh) space, the
+   *  path on the remote host. */
   path: string;
   /** Primary git remote URL, if any (used to re-locate/clone). */
   remote?: string;
+  /** When set, this is a REMOTE space backed by an SSH host (a `~/.ssh/config` alias or user@host).
+   *  Terminals open an ssh session into it; the agent runs in the remote login shell (Codex model). */
+  ssh?: string;
+}
+
+/** An SSH host discovered from `~/.ssh/config` (concrete aliases only — wildcards skipped). */
+export interface SshHost {
+  /** The Host alias (what you `ssh <host>`). */
+  host: string;
+  /** Resolved HostName, if specified. */
+  hostName?: string;
+  /** Resolved User, if specified. */
+  user?: string;
 }
 
 export interface Space {

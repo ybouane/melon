@@ -26,6 +26,7 @@ import type {
   SearchHit,
   Space,
   SpaceId,
+  SshHost,
   Task,
   TaskStatus,
   TerminalSession,
@@ -92,6 +93,9 @@ export interface RpcMethods {
   "pty.resize": { params: { id: string; cols: number; rows: number }; result: void };
   "pty.kill": { params: { id: string }; result: void };
   "pty.list": { params: { spaceId: SpaceId }; result: TerminalSession[] };
+
+  // ── ssh (remote spaces) ───────────────────────────────────────────────────
+  "ssh.hosts": { params: Record<string, never>; result: SshHost[] };
 
   // ── agents (integration + normalized status — PLAN.md §7) ────────────────────
   // The UI picks a MODEL; the Core routes it to the right harness (Claude Code / Codex / Cursor).

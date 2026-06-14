@@ -54,16 +54,40 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const space = await ctx.requireSpace(spaceId);
         const lib = await ptyLib();
         const id = randomUUID();
-        const dir = cwd ? ctx.resolveInSpace(space, cwd) : (space.folder?.path ?? processEnv.HOME ?? ".");
-        const sh = shell ?? processEnv.SHELL ?? "/bin/zsh";
-        const p = lib.spawn(sh, [], { name: "xterm-color", cols, rows, cwd: dir, env: processEnv });
+        const remote = space.folder?.ssh;
+        let p: IPtyLike;
+        let sessionCwd: string;
+        let sessionShell: string;
+        if (remote) {
+          // Remote space: the PTY runs an ssh session into the host (Codex model — OpenSSH handles auth
+          // from ~/.ssh/config). Force a TTY (-tt); cd into the remote project path, then a login shell.
+          const rp = space.folder?.path ?? "";
+          const remoteCmd = rp
+            ? `cd '${rp.replace(/'/g, "'\\''")}' 2>/dev/null; exec $SHELL -l`
+            : "exec $SHELL -l";
+          p = lib.spawn("ssh", ["-tt", remote, remoteCmd], {
+            name: "xterm-color",
+            cols,
+            rows,
+            cwd: processEnv.HOME ?? ".",
+            env: processEnv,
+          });
+          sessionCwd = rp || "~";
+          sessionShell = `ssh ${remote}`;
+        } else {
+          const dir = cwd ? ctx.resolveInSpace(space, cwd) : (space.folder?.path ?? processEnv.HOME ?? ".");
+          const sh = shell ?? processEnv.SHELL ?? "/bin/zsh";
+          p = lib.spawn(sh, [], { name: "xterm-color", cols, rows, cwd: dir, env: processEnv });
+          sessionCwd = dir;
+          sessionShell = sh;
+        }
         const session: TerminalSession = {
           id: id as TerminalSession["id"],
-          cwd: dir,
-          shell: sh,
+          cwd: sessionCwd,
+          shell: sessionShell,
           cols,
           rows,
-          title: sh.split("/").pop() ?? "shell",
+          title: remote ? remote : (sessionShell.split("/").pop() ?? "shell"),
           alive: true,
           createdAt: Date.now(),
         };
@@ -74,7 +98,7 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           ctx.streamOut({ t: "stream.close", streamId: id });
           terms.delete(id);
         });
-        ctx.streamOut({ t: "stream.open", streamId: id, kind: "pty", meta: { cwd: dir } });
+        ctx.streamOut({ t: "stream.open", streamId: id, kind: "pty", meta: { cwd: sessionCwd } });
         return session;
       },
       "pty.resize": ({ id, cols, rows }) => {

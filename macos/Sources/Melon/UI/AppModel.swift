@@ -40,6 +40,8 @@ final class AppModel: ObservableObject {
     @Published var spaces: [Space] = []
     @Published var activeSpaceId: String?
     @Published var spaceStatus: [String: AmbientStatus] = [:]
+    /// SSH hosts from ~/.ssh/config, for the remote-space picker (loaded lazily by the Space editor).
+    @Published var sshHosts: [SshHost] = []
     /// Live agent runs + terminal count from the Core's activity snapshot (drives the Activity panel, §13).
     @Published var agentRuns: [AgentRunInfo] = []
     @Published var terminalCount = 0
@@ -138,14 +140,25 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func createSpace(name: String, folder: String?, icon: String? = nil, accent: String? = nil) {
+    func createSpace(name: String, folder: String?, icon: String? = nil, accent: String? = nil, ssh: String? = nil) {
         var params: [String: Any] = ["name": name]
-        if let folder, !folder.isEmpty { params["folder"] = ["path": folder] }
+        if let folder, !folder.isEmpty {
+            var fb: [String: Any] = ["path": folder]
+            if let ssh, !ssh.isEmpty { fb["ssh"] = ssh }
+            params["folder"] = fb
+        }
         if let icon, !icon.isEmpty { params["icon"] = icon }
         if let accent, !accent.isEmpty { params["accent"] = accent }
         Task {
             _ = try? await client.call("spaces.create", params: params, as: Space.self)
             await refresh()
+        }
+    }
+
+    /// Load ~/.ssh/config hosts (for the remote-space picker).
+    func loadSshHosts() {
+        Task {
+            if let hosts = try? await client.call("ssh.hosts", params: [:], as: [SshHost].self) { sshHosts = hosts }
         }
     }
 
