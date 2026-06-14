@@ -205,11 +205,13 @@ final class BrowserModel: ObservableObject {
 
     func host(for id: UUID) -> WebTabHosting? { hosts[id] }
 
-    /// Navigate a host, routing melon:// internal pages to generated HTML (works on BOTH the
-    /// WKWebView fallback and the Chromium engine — the WK URL-scheme handler doesn't apply to
-    /// Chromium's WebContents, so we serve the HTML directly via loadHTML).
+    /// Navigate a host. `melon://start|history|bookmarks` are NATIVE internal pages served as
+    /// generated HTML (the WK URL-scheme handler doesn't apply to Chromium's WebContents, so we serve
+    /// the HTML directly via loadHTML). `melon://app/…` is the PORTLESS web workspace — a real engine
+    /// navigation handled in-process by the engine's MelonURLLoaderFactory (relayed to the Core over a
+    /// unix socket, no TCP port). Everything else is a normal web load.
     private func navigate(_ host: WebTabHosting, to url: URL) {
-        if url.scheme == "melon" {
+        if url.scheme == "melon" && url.host != "app" {
             host.loadHTML(MelonScheme.html(for: url), baseURL: url)
         } else {
             host.load(url)
@@ -234,12 +236,18 @@ final class BrowserModel: ObservableObject {
         return host
     }
 
-    /// The Core's origin — it serves the web workspace (terminal/agent/editor/files/screenshot panes)
-    /// over HTTP and upgrades the SAME port to the RPC WebSocket, so a tool tab connects right back.
+    /// The Core's TCP origin — still used by NATIVE shell components that talk to the Core via
+    /// URLSession (screenshot/clip stash, the Swift RPC client), which can't ride the portless
+    /// `melon://` scheme. Web tool tabs use `toolURL` (below) instead.
     static var corePort: Int { Int(ProcessInfo.processInfo.environment["MELON_PORT"] ?? "") ?? 8787 }
+
+    /// Web tool tabs load over the PORTLESS `melon://app/` scheme: the engine's in-process
+    /// MelonURLLoaderFactory serves them by relaying to the Core over a unix socket (no TCP port for
+    /// the web workspace). `window.location.origin` inside a tool is then `melon://app`, so the web
+    /// client's fetch transport + `window.open(toolURL(...))` resolve back to the same portless origin.
     static func toolURL(_ kind: String, params: [String: String] = [:]) -> URL {
         var comps = URLComponents()
-        comps.scheme = "http"; comps.host = "127.0.0.1"; comps.port = corePort; comps.path = "/"
+        comps.scheme = "melon"; comps.host = "app"; comps.path = "/"
         comps.queryItems = [URLQueryItem(name: "tool", value: kind)]
             + params.map { URLQueryItem(name: $0.key, value: $0.value) }
         return comps.url!
