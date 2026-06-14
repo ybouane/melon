@@ -7,7 +7,17 @@ declare module "@ybouane/dash-p" {
     resume?: string;
     permissionMode?: string;
     includePartialMessages?: boolean;
+    abortController?: AbortController;
+    /** Called when the TUI shows a permission prompt under "ask" mode. */
+    onPermission?: (question: string, options: string[]) => Promise<"allow" | "deny" | "abort">;
     [key: string]: unknown;
   }
-  export function query(input: { prompt: string; options?: DashPOptions }): AsyncIterable<unknown>;
+  /** The query handle: an async iterator of messages plus live control methods. */
+  export interface DashPQuery extends AsyncGenerator<unknown, void> {
+    interrupt(): Promise<void>;
+    setPermissionMode(mode: string): Promise<void>;
+    setModel(model?: string): Promise<void>;
+  }
+  /** `prompt` may be a string (one-shot) or an AsyncIterable of SDKUserMessage envelopes (multi-turn). */
+  export function query(input: { prompt: string | AsyncIterable<unknown>; options?: DashPOptions }): DashPQuery;
 }

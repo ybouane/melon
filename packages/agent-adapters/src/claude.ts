@@ -1,8 +1,14 @@
 /**
- * Claude adapter — Claude Code harness via @ybouane/dash-p (PLAN.md §7.1). dash-p exposes a
- * `query()` matching the Claude Agent SDK shape and drives the real, authenticated `claude` CLI,
- * so we get streaming, tools, MCP, and subagents without reimplementing anything.
+ * Claude adapter — the Claude Code harness via @ybouane/dash-p (PLAN.md §7.1). dash-p drives the
+ * real, authenticated `claude` TUI and re-exposes a `query()` shaped like the Claude Agent SDK.
+ *
+ * dash-p has no resume-by-id, so a session is ONE long-lived `query()` whose prompt is an
+ * AsyncIterable<SDKUserMessage> we feed turn-by-turn (`send`). Control is live: `setModel`,
+ * `setPermissionMode`, `interrupt`, and an `onPermission` callback we surface to the UI as a
+ * permission_request and resolve via `respondToPermission`. Status comes from
+ * `system/session_state_changed` and drives the tab favicon.
  */
+import { randomUUID } from "node:crypto";
 import type {
   AdapterCaps,
   AdapterId,
@@ -26,42 +32,71 @@ interface AnthropicBlock {
 interface SdkMessage {
   type: string;
   subtype?: string;
+  state?: "idle" | "running" | "requires_action";
   session_id?: string;
   result?: string;
-  total_cost_usd?: number;
+  total_cost_usd?: number | null;
   usage?: { input_tokens?: number; output_tokens?: number };
-  message?: { role?: string; content?: AnthropicBlock[] };
+  message?: { role?: string; content?: AnthropicBlock[] | string };
+  event?: { type?: string; delta?: { type?: string; text?: string } };
+  model?: string;
 }
 
-/** Map one Claude Agent SDK message to normalized AgentEvents. */
+/** A SDKUserMessage envelope dash-p accepts as a turn. */
+function userTurn(text: string): unknown {
+  return { type: "user", message: { role: "user", content: text }, parent_tool_use_id: null };
+}
+
+/** Map one dash-p / Claude Agent SDK message to normalized AgentEvents. */
 export function mapClaudeMessage(raw: unknown): AgentEvent[] {
   const msg = raw as SdkMessage;
   const out: AgentEvent[] = [];
-  if (msg.session_id) out.push({ t: "session", sessionId: msg.session_id });
 
   switch (msg.type) {
-    case "assistant":
-      for (const b of msg.message?.content ?? []) {
-        if (b.type === "text" && b.text) out.push({ t: "message", role: "assistant", text: b.text });
-        else if (b.type === "tool_use") out.push({ t: "tool_call", tool: b.name ?? "tool", args: b.input, id: b.id ?? "" });
+    case "system":
+      if (msg.subtype === "init" && msg.session_id) out.push({ t: "session", sessionId: msg.session_id });
+      // The authoritative turn-state signal → favicon + composer enable/disable.
+      if (msg.subtype === "session_state_changed") {
+        if (msg.state === "running") out.push({ t: "status", state: "running" });
+        else if (msg.state === "requires_action") out.push({ t: "status", state: "waiting" });
+        else if (msg.state === "idle") out.push({ t: "status", state: "done" });
       }
-      out.push({ t: "status", state: "running" });
       break;
-    case "user":
-      for (const b of msg.message?.content ?? []) {
-        if (b.type === "tool_result") {
-          out.push({ t: "tool_result", id: b.tool_use_id ?? "", result: b.content, isError: b.is_error });
+    case "stream_event":
+      // Token streaming (premium). Only text deltas are surfaced.
+      if (msg.event?.type === "content_block_delta" && msg.event.delta?.type === "text_delta" && msg.event.delta.text) {
+        out.push({ t: "delta", text: msg.event.delta.text });
+      }
+      break;
+    case "assistant": {
+      const content = msg.message?.content;
+      if (typeof content === "string") {
+        if (content) out.push({ t: "message", role: "assistant", text: content });
+      } else {
+        for (const b of content ?? []) {
+          if (b.type === "text" && b.text) out.push({ t: "message", role: "assistant", text: b.text });
+          else if (b.type === "tool_use") out.push({ t: "tool_call", tool: b.name ?? "tool", args: b.input, id: b.id ?? "" });
         }
       }
       break;
+    }
+    case "user": {
+      const content = msg.message?.content;
+      if (Array.isArray(content)) {
+        for (const b of content) {
+          if (b.type === "tool_result") out.push({ t: "tool_result", id: b.tool_use_id ?? "", result: b.content, isError: b.is_error });
+        }
+      }
+      break;
+    }
     case "result":
       out.push({
         t: "usage",
         inputTokens: msg.usage?.input_tokens ?? 0,
         outputTokens: msg.usage?.output_tokens ?? 0,
-        costUsd: msg.total_cost_usd,
+        costUsd: msg.total_cost_usd ?? undefined,
       });
-      out.push({ t: "status", state: msg.subtype === "success" ? "done" : "error" });
+      if (msg.subtype && msg.subtype !== "success") out.push({ t: "status", state: "error" });
       break;
     default:
       break;
@@ -71,48 +106,80 @@ export function mapClaudeMessage(raw: unknown): AgentEvent[] {
 
 export class ClaudeAdapter implements AgentAdapter {
   readonly id: AdapterId = "claude";
-  private aborted = false;
+  private input = new AsyncQueue<unknown>(); // the AsyncIterable<SDKUserMessage> prompt
+  private out = new AsyncQueue<AgentEvent>();
+  private abort = new AbortController();
+  // Live query handle (interrupt/setModel/setPermissionMode), resolved once the query starts.
+  private query: { interrupt(): Promise<void>; setModel(m?: string): Promise<void>; setPermissionMode(m: string): Promise<void> } | null = null;
+  // Pending onPermission resolvers keyed by the request id we surfaced to the UI.
+  private perms = new Map<string, (r: "allow" | "deny" | "abort") => void>();
+  private started = false;
 
   capabilities(): AdapterCaps {
-    return { mcp: true, subagents: true, streaming: true, permissions: true, resume: true };
+    return { mcp: true, subagents: true, streaming: true, permissions: true, resume: false };
   }
 
   start(req: AgentRequest): AsyncIterable<AgentEvent> {
-    const q = new AsyncQueue<AgentEvent>();
+    if (this.started) return this.out;
+    this.started = true;
+    this.input.push(userTurn(req.prompt)); // first turn
     void (async () => {
       try {
         const { query } = await import("@ybouane/dash-p");
-        q.push({ t: "status", state: "thinking" });
-        const iter = query({
-          prompt: req.prompt,
+        this.out.push({ t: "status", state: "thinking" });
+        const q = query({
+          prompt: this.input,
           options: {
             model: req.model,
             cwd: req.cwd,
-            ...(req.resumeSessionId ? { resume: req.resumeSessionId } : {}),
-            ...(typeof req.extra?.["permissionMode"] === "string"
-              ? { permissionMode: req.extra["permissionMode"] as string }
-              : {}),
+            includePartialMessages: true,
+            abortController: this.abort,
+            permissionMode:
+              typeof req.extra?.["permissionMode"] === "string" ? (req.extra["permissionMode"] as string) : "default",
+            onPermission: (question, options) =>
+              new Promise<"allow" | "deny" | "abort">((resolve) => {
+                const id = randomUUID();
+                this.perms.set(id, resolve);
+                this.out.push({ t: "permission_request", id, tool: question, args: options });
+              }),
           },
         });
-        for await (const msg of iter) {
-          if (this.aborted) break;
-          for (const ev of mapClaudeMessage(msg)) q.push(ev);
+        this.query = q;
+        for await (const msg of q) {
+          if (this.abort.signal.aborted) break;
+          for (const ev of mapClaudeMessage(msg)) this.out.push(ev);
         }
       } catch (err) {
-        q.push({ t: "message", role: "system", text: `claude (dash-p) failed: ${String(err)}` });
-        q.push({ t: "status", state: "error" });
+        this.out.push({ t: "message", role: "system", text: `Claude (dash-p) failed: ${String(err)}` });
+        this.out.push({ t: "status", state: "error" });
       } finally {
-        q.close();
+        this.out.close();
       }
     })();
-    return q;
+    return this.out;
   }
 
-  respondToPermission(_id: string, _d: PermissionDecision): void {
-    // Permissions are owned by the Claude harness (PLAN.md §7.2); set permissionMode via request.
+  send(text: string): void {
+    this.input.push(userTurn(text));
+  }
+
+  setModel(model: string): void {
+    void this.query?.setModel(model);
+  }
+
+  setPermissionMode(mode: string): void {
+    void this.query?.setPermissionMode(mode);
+  }
+
+  respondToPermission(id: string, decision: PermissionDecision): void {
+    const resolve = this.perms.get(id);
+    if (!resolve) return;
+    this.perms.delete(id);
+    resolve(decision.decision === "allow" ? "allow" : "deny");
   }
 
   interrupt(): void {
-    this.aborted = true;
+    if (this.query) void this.query.interrupt();
+    else this.abort.abort();
   }
 }

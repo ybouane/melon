@@ -6,7 +6,7 @@
  *
  * Model ids/args are best-effort and easy to edit — adjust as providers add/rename models.
  */
-import type { AdapterId, ModelInfo } from "@melon/types";
+import type { AdapterId, ModelInfo, PlatformInfo } from "@melon/types";
 import { which } from "./util.js";
 
 export interface ModelSpec {
@@ -35,10 +35,16 @@ export const MODELS: ModelSpec[] = [
 
   // OpenCode → provider-agnostic CLI (bring-your-own-key). Optional.
   { id: "opencode", label: "OpenCode (BYO key)", harness: "opencode", modelArg: "" },
-
-  // Mock → deterministic, offline (dev/CI/golden tests).
-  { id: "mock", label: "Mock (offline)", harness: "mock", modelArg: "mock" },
+  // No mock harness: Melon's orchestrator always drives a real platform.
 ];
+
+const PLATFORM_LABELS: Record<string, string> = {
+  claude: "Claude",
+  codex: "Codex",
+  cursor: "Cursor",
+  opencode: "OpenCode",
+};
+const PLATFORM_ORDER = ["claude", "codex", "cursor", "opencode"];
 
 /** The CLI each harness needs installed (null = none). */
 const HARNESS_BIN: Record<string, string | null> = {
@@ -70,4 +76,22 @@ export async function availableModels(): Promise<ModelInfo[]> {
     out.push({ id: m.id, label: m.label, harness: m.harness, available: await check(m.harness) });
   }
   return out;
+}
+
+/** Platforms (harnesses) with their models — what the new-session picker shows. */
+export async function availablePlatforms(): Promise<PlatformInfo[]> {
+  const models = await availableModels();
+  const byHarness = new Map<string, ModelInfo[]>();
+  for (const m of models) {
+    const list = byHarness.get(m.harness) ?? [];
+    list.push(m);
+    byHarness.set(m.harness, list);
+  }
+  const ids = [...byHarness.keys()].sort(
+    (a, b) => (PLATFORM_ORDER.indexOf(a) + 1 || 99) - (PLATFORM_ORDER.indexOf(b) + 1 || 99),
+  );
+  return ids.map((id) => {
+    const list = byHarness.get(id) ?? [];
+    return { id, label: PLATFORM_LABELS[id] ?? id, models: list, available: list.some((m) => m.available) };
+  });
 }

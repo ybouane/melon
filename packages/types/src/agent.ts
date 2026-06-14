@@ -23,6 +23,17 @@ export interface ModelInfo {
   available: boolean;
 }
 
+/**
+ * A selectable PLATFORM (a harness) shown in the new-session picker, with its models. The platform
+ * is chosen up front and fixed for the session; the model can change within it (PLAN.md §7).
+ */
+export interface PlatformInfo {
+  id: AdapterId;
+  label: string;
+  models: ModelInfo[];
+  available: boolean;
+}
+
 /** Normalized lifecycle state, drives the ambient badges (PLAN.md §13.3). */
 export type AgentState = "thinking" | "running" | "waiting" | "done" | "error";
 
@@ -48,6 +59,8 @@ export type PermissionDecision =
 /** Normalized event stream every adapter emits (PLAN.md §7.1). */
 export type AgentEvent =
   | { t: "message"; role: "user" | "assistant" | "system"; text: string }
+  /** A streaming assistant-text delta for the in-progress turn (premium token streaming). */
+  | { t: "delta"; text: string }
   | { t: "tool_call"; tool: string; args: unknown; id: string }
   | { t: "tool_result"; id: string; result: unknown; isError?: boolean }
   | { t: "permission_request"; id: string; tool: string; args: unknown; scope?: string }
@@ -70,7 +83,17 @@ export interface AdapterCaps {
  */
 export interface AgentAdapter {
   readonly id: AdapterId;
+  /**
+   * Begin the session and return its long-lived normalized event stream. For multi-turn harnesses
+   * (e.g. Claude via dash-p) the stream stays open across turns; `req.prompt` is the first turn.
+   */
   start(req: AgentRequest): AsyncIterable<AgentEvent>;
+  /** Push a follow-up user turn into a live session (multi-turn adapters only). */
+  send?(text: string): void;
+  /** Switch the model mid-session (best-effort). */
+  setModel?(model: string): void;
+  /** Switch the permission mode mid-session (default|acceptEdits|plan|bypassPermissions|…). */
+  setPermissionMode?(mode: string): void;
   respondToPermission(id: string, decision: PermissionDecision): void;
   interrupt(): void;
   capabilities(): AdapterCaps;
@@ -85,6 +108,8 @@ export interface AgentRun {
   adapter: AdapterId;
   /** The selected model id (UI-facing), if model-routed. */
   model?: string;
+  /** Current permission mode (default|acceptEdits|plan|bypassPermissions|…). */
+  permissionMode?: string;
   cwd: string;
   state: AgentState;
   title: string;

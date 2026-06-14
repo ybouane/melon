@@ -5,10 +5,10 @@
  * the normalized AgentEvent stream into bus events that drive badges + Activity (§13).
  */
 import { createWriteStream, type WriteStream } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { availableModels, createAdapter, resolveModel } from "@melon/agent-adapters";
+import { availableModels, availablePlatforms, createAdapter, resolveModel } from "@melon/agent-adapters";
 import { asAgentRunId, type AgentAdapter, type AgentEvent, type AgentRun } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import { computeSnapshot } from "./activity.js";
@@ -38,6 +38,7 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     name: "agents",
     handlers: {
       "agents.models": () => availableModels(),
+      "agents.platforms": () => availablePlatforms(),
 
       "agents.start": async ({ spaceId, model, request }) => {
         const space = await ctx.requireSpace(spaceId);
@@ -54,11 +55,14 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const instance = createAdapter(spec.harness);
         instances.set(runId, instance);
 
+        const permissionMode =
+          typeof request.extra?.["permissionMode"] === "string" ? (request.extra["permissionMode"] as string) : "default";
         const run: AgentRun = {
           id: asAgentRunId(runId),
           spaceId: space.id,
           adapter: spec.harness,
           model,
+          permissionMode,
           cwd,
           state: "thinking",
           title: request.prompt.slice(0, 60),
@@ -75,7 +79,9 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
               ctx.bus.emit("agent.event", { runId, event });
               if (event.t === "status") {
                 run.state = event.state;
-                if (event.state === "done" || event.state === "error") run.endedAt = Date.now();
+                // "done" here means the TURN finished; a multi-turn session stays alive (the favicon
+                // shows ready). endedAt is stamped only when the stream truly closes (finally) or errors.
+                if (event.state === "error") run.endedAt = Date.now();
                 update(run);
               } else if (event.t === "permission_request") {
                 run.state = "waiting";
@@ -122,14 +128,64 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         instances.get(runId)?.interrupt();
       },
 
-      "agents.sendMessage": ({ runId }) => {
-        // One-shot CLI adapters don't accept follow-ups; the richer path (resume / serve)
-        // lands with the SDK-backed adapters. Surface that rather than silently dropping.
-        ctx.bus.emit("notify", {
-          level: "info",
-          title: "Follow-up not supported",
-          body: `This adapter runs one-shot; start a new run to continue (${runId}).`,
-        });
+      "agents.sendMessage": ({ runId, text }) => {
+        const instance = instances.get(runId);
+        const run = runs.get(runId);
+        if (!instance || !run) return;
+        if (!instance.send) {
+          ctx.bus.emit("notify", {
+            level: "info",
+            title: "Follow-up not supported",
+            body: "This platform runs one-shot; start a new session to continue.",
+          });
+          return;
+        }
+        // Echo the user turn into the transcript + live stream so every view shows it immediately.
+        const ev: AgentEvent = { t: "message", role: "user", text };
+        persist(runId, ev);
+        ctx.bus.emit("agent.event", { runId, event: ev });
+        instance.send(text);
+        run.state = "running";
+        update(run);
+      },
+
+      "agents.setModel": ({ runId, model }) => {
+        const instance = instances.get(runId);
+        const run = runs.get(runId);
+        if (!instance || !run) return;
+        instance.setModel?.(resolveModel(model).modelArg);
+        run.model = model;
+        update(run);
+      },
+
+      "agents.setPermission": ({ runId, mode }) => {
+        const instance = instances.get(runId);
+        const run = runs.get(runId);
+        if (!instance || !run) return;
+        instance.setPermissionMode?.(mode);
+        run.permissionMode = mode;
+        update(run);
+      },
+
+      "agents.history": async ({ runId }) => {
+        const run = runs.get(runId);
+        if (!run) return [];
+        try {
+          const raw = await readFile(run.transcriptPath, "utf8");
+          const events: AgentEvent[] = [];
+          for (const line of raw.split("\n")) {
+            if (!line.trim()) continue;
+            try {
+              const { ts: _ts, ...event } = JSON.parse(line) as AgentEvent & { ts?: number };
+              events.push(event as AgentEvent);
+            } catch {
+              /* skip malformed line */
+            }
+          }
+          return events;
+        } catch {
+          return [];
+        }
       },
     },
   };

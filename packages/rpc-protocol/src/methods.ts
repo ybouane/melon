@@ -6,6 +6,7 @@
  */
 import type {
   ActivitySnapshot,
+  AgentEvent,
   AgentRequest,
   AgentRun,
   AgentRunId,
@@ -20,6 +21,7 @@ import type {
   ModelInfo,
   Note,
   PermissionDecision,
+  PlatformInfo,
   Profile,
   SearchHit,
   Space,
@@ -94,17 +96,21 @@ export interface RpcMethods {
   // ── agents (integration + normalized status — PLAN.md §7) ────────────────────
   // The UI picks a MODEL; the Core routes it to the right harness (Claude Code / Codex / Cursor).
   "agents.models": { params: Record<string, never>; result: ModelInfo[] };
+  "agents.platforms": { params: Record<string, never>; result: PlatformInfo[] };
   "agents.start": {
     params: { spaceId: SpaceId; model: string; request: AgentRequest };
     result: AgentRun;
   };
   "agents.list": { params: { spaceId?: SpaceId }; result: AgentRun[] };
+  "agents.history": { params: { runId: AgentRunId }; result: AgentEvent[] };
   "agents.permission": {
     params: { runId: AgentRunId; requestId: string; decision: PermissionDecision };
     result: void;
   };
   "agents.interrupt": { params: { runId: AgentRunId }; result: void };
   "agents.sendMessage": { params: { runId: AgentRunId; text: string }; result: void };
+  "agents.setModel": { params: { runId: AgentRunId; model: string }; result: void };
+  "agents.setPermission": { params: { runId: AgentRunId; mode: string }; result: void };
 
   // ── search ──────────────────────────────────────────────────────────────────
   "search.query": {
