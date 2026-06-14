@@ -18,6 +18,7 @@
 #ifndef MELON_EMBEDDER_MELON_MAIN_DELEGATE_H_
 #define MELON_EMBEDDER_MELON_MAIN_DELEGATE_H_
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <variant>
@@ -29,9 +30,14 @@
 
 namespace content {
 class BrowserMainRunner;
+class ContentClient;
+class ContentBrowserClient;
 }
 
 namespace melon {
+
+class MelonContentClient;
+class MelonContentBrowserClient;
 
 // Resolve the path to Versions/C inside Melon.framework by dladdr-ing a symbol that lives in the
 // framework binary. Returns an empty path if it cannot be resolved.
@@ -65,6 +71,12 @@ class MelonMainDelegate : public ChromeMainDelegate {
       const std::string& process_type,
       content::MainFunctionParams main_function_params) override;
 
+  // Return Melon subclasses so the portless `melon://` scheme + its in-process URLLoaderFactory are
+  // registered (ChromeMainDelegate's versions return concrete chrome clients we cannot extend, so we
+  // own our own instances here for the process lifetime).
+  content::ContentClient* CreateContentClient() override;
+  content::ContentBrowserClient* CreateContentBrowserClient() override;
+
  private:
   // Point base::apple framework bundle + content::CHILD_PROCESS_EXE at the real on-disk
   // Melon.framework. Idempotent; safe to call from multiple hooks.
@@ -75,6 +87,10 @@ class MelonMainDelegate : public ChromeMainDelegate {
   // Mode B state.
   bool external_bringup_ = false;
   base::OnceClosure on_browser_ready_;
+
+  // Owned for the process lifetime (the content layer keeps raw pointers to these).
+  std::unique_ptr<MelonContentClient> melon_content_client_;
+  std::unique_ptr<MelonContentBrowserClient> melon_content_browser_client_;
 };
 
 }  // namespace melon

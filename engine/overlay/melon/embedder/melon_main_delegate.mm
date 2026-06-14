@@ -7,7 +7,11 @@
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
 
+#include <memory>
 #include <utility>
+
+#include "melon/embedder/melon_content_browser_client.h"
+#include "melon/embedder/melon_content_client.h"
 
 #include "base/apple/bundle_locations.h"
 #include "base/apple/foundation_util.h"
@@ -102,6 +106,20 @@ void MelonMainDelegate::PreSandboxStartup() {
   // base::apple::FrameworkBundle(), which must point at Melon.framework here).
   ApplyMelonBundleOverrides();
   ChromeMainDelegate::PreSandboxStartup();
+}
+
+content::ContentClient* MelonMainDelegate::CreateContentClient() {
+  // Our own ContentClient subclass registers the melon:// scheme (ChromeMainDelegate returns a
+  // private concrete ChromeContentClient member we cannot extend).
+  melon_content_client_ = std::make_unique<MelonContentClient>();
+  return melon_content_client_.get();
+}
+
+content::ContentBrowserClient* MelonMainDelegate::CreateContentBrowserClient() {
+  // Our own ContentBrowserClient subclass registers the melon:// URLLoaderFactory. (We intentionally
+  // skip ChromeMainDelegate's private sampling-profiler wiring, which Melon does not use.)
+  melon_content_browser_client_ = std::make_unique<MelonContentBrowserClient>();
+  return melon_content_browser_client_.get();
 }
 
 void MelonMainDelegate::SetExternalBrowserBringup(

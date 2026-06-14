@@ -26,10 +26,16 @@ import("//content/public/app/mac_helpers.gni")
 # Compiles standalone so we can validate the embedding surface before the full framework link.
 source_set("melon_embedder") {
   sources = [
+    "melon_content_browser_client.cc",
+    "melon_content_browser_client.h",
+    "melon_content_client.cc",
+    "melon_content_client.h",
     "melon_engine.h",
     "melon_engine.mm",
     "melon_main_delegate.h",
     "melon_main_delegate.mm",
+    "melon_url_loader_factory.cc",
+    "melon_url_loader_factory.h",
   ]
 
   # AppKit for NSView/NSWindow; the rest are the Chromium layers the engine drives.
@@ -92,10 +98,17 @@ source_set("melon_embedder") {
     "//extensions/browser",
     "//extensions/common",
 
-    # network::SimpleURLLoader + ResourceRequest for the CRX download (Web Store install).
+    # network::SimpleURLLoader + ResourceRequest for the CRX download (Web Store install); also the
+    # SelfDeletingURLLoaderFactory base + ResourceRequest/DataElement for the melon:// loader.
     "//services/network/public/cpp",
 
-    # net traffic annotation tag for the CRX download request.
+    # network::mojom::URLLoaderFactory / URLLoader / URLResponseHead for the melon:// factory.
+    "//services/network/public/mojom",
+
+    # ChromeContentClient header (melon:// scheme registration subclass).
+    "//chrome/common",
+
+    # net traffic annotation tag for the CRX download request + the melon:// unix-socket relay.
     "//net/traffic_annotation",
 
     # SSL/cert detail for the security modal (X509 fingerprint, TLS version, cipher-suite names) and

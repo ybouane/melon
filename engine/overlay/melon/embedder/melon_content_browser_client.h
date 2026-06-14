@@ -1,0 +1,41 @@
+// Copyright 2026 The Melon Authors. GPL-3.0 (engine layer — PLAN.md §15, §16).
+//
+// MelonContentBrowserClient — subclasses ChromeContentBrowserClient to register the in-process
+// `melon://` URLLoaderFactory for both navigations and subresources, so `melon://app/…` pages (and
+// their fetch()/XHR to `melon://app/__melon/*`) are served by relaying to the Core over a unix socket
+// (no network, no TCP port). Everything else defers to chrome.
+
+#ifndef MELON_EMBEDDER_MELON_CONTENT_BROWSER_CLIENT_H_
+#define MELON_EMBEDDER_MELON_CONTENT_BROWSER_CLIENT_H_
+
+#include <optional>
+#include <string>
+
+#include "chrome/browser/chrome_content_browser_client.h"
+#include "content/public/browser/frame_tree_node_id.h"
+#include "mojo/public/cpp/bindings/pending_remote.h"
+#include "services/network/public/mojom/url_loader_factory.mojom.h"
+
+namespace melon {
+
+class MelonContentBrowserClient : public ChromeContentBrowserClient {
+ public:
+  MelonContentBrowserClient();
+  ~MelonContentBrowserClient() override;
+
+  // content::ContentBrowserClient:
+  mojo::PendingRemote<network::mojom::URLLoaderFactory>
+  CreateNonNetworkNavigationURLLoaderFactory(
+      const std::string& scheme,
+      content::FrameTreeNodeId frame_tree_node_id) override;
+
+  void RegisterNonNetworkSubresourceURLLoaderFactories(
+      int render_process_id,
+      int render_frame_id,
+      const std::optional<url::Origin>& request_initiator_origin,
+      NonNetworkURLLoaderFactoryMap* factories) override;
+};
+
+}  // namespace melon
+
+#endif  // MELON_EMBEDDER_MELON_CONTENT_BROWSER_CLIENT_H_
