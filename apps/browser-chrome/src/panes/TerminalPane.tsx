@@ -137,13 +137,41 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       })
       .catch((e) => term.writeln(`\r\n[failed to start terminal: ${String(e)}]`));
 
+    // Bottom-anchor the terminal: xterm fits to a whole number of rows, so a few leftover pixels
+    // remain. By default they sit at the BOTTOM (the last line looks clipped). Instead we pin the
+    // xterm element to the bottom of the host and let the rounding gap fall at the TOP — filled by the
+    // terminal's own background, so it's invisible and the BOTTOM line is always whole.
+    const anchorBottom = () => {
+      const host = hostRef.current;
+      const el = term.element as HTMLElement | null;
+      const screen = el?.querySelector(".xterm-screen") as HTMLElement | null;
+      if (!host || !el || !screen || !screen.offsetHeight) return;
+      el.style.position = "absolute";
+      el.style.left = "6px";
+      el.style.right = "6px";
+      el.style.bottom = "6px";
+      el.style.top = "auto";
+      el.style.height = `${screen.offsetHeight}px`;
+    };
+
     const reflow = () => {
       if (disposed || !hostRef.current || hostRef.current.clientHeight < 4 || hostRef.current.clientWidth < 20) return;
       fit.fit();
-      term.refresh(0, term.rows - 1);
+      anchorBottom();
       if (termId) void client.call("pty.resize", { id: termId, cols: term.cols, rows: term.rows });
     };
-    const ro = new ResizeObserver(reflow);
+    // Coalesce rapid ResizeObserver bursts (window drag) into one reflow per frame so the terminal
+    // switches straight to the new render instead of flashing through intermediate clears.
+    let rafPending = false;
+    const scheduleReflow = () => {
+      if (rafPending) return;
+      rafPending = true;
+      requestAnimationFrame(() => {
+        rafPending = false;
+        reflow();
+      });
+    };
+    const ro = new ResizeObserver(scheduleReflow);
     ro.observe(hostRef.current);
     // The engine keeps this WebContents mounted on tab switch (no detach), but a redraw + refocus on
     // re-show is still nice.
@@ -181,7 +209,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
 
   if (!spaceId) return <div className="pane"><div className="muted" style={{ padding: 12 }}>Terminal needs a folder-backed Space.</div></div>;
   return (
-    <div className="pane" style={{ position: "relative" }} onMouseDown={() => termRef.current?.focus()} onContextMenu={onContextMenu}>
+    <div className="pane" style={{ position: "relative", background: THEME.background }} onMouseDown={() => termRef.current?.focus()} onContextMenu={onContextMenu}>
       {findOpen && (
         <div className="term-find">
           <input autoFocus value={findText} placeholder="Find"
@@ -192,7 +220,9 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
           <button onClick={() => { setFindOpen(false); termRef.current?.focus(); }} title="Close">✕</button>
         </div>
       )}
-      <div ref={hostRef} style={{ flex: 1, minHeight: 0, padding: 6 }} />
+      {/* position:relative + overflow:hidden = the bottom-anchor context; bg = terminal colour so the
+          top rounding gap and any resize clear are imperceptible (dark-on-dark). */}
+      <div ref={hostRef} style={{ flex: 1, minHeight: 0, position: "relative", overflow: "hidden", background: THEME.background }} />
       <style>{CSS}</style>
     </div>
   );

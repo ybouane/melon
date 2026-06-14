@@ -253,6 +253,23 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     ta.style.height = Math.min(ta.scrollHeight, 180) + "px";
   }, [composer]);
 
+  // Auto-focus the composer on mount and whenever this tab becomes visible/focused, so you can type
+  // immediately after switching to the agent without clicking first.
+  useEffect(() => {
+    const focus = () => {
+      if (document.visibilityState === "visible") requestAnimationFrame(() => taRef.current?.focus());
+    };
+    focus();
+    document.addEventListener("visibilitychange", focus);
+    window.addEventListener("focus", focus);
+    window.addEventListener("pageshow", focus);
+    return () => {
+      document.removeEventListener("visibilitychange", focus);
+      window.removeEventListener("focus", focus);
+      window.removeEventListener("pageshow", focus);
+    };
+  }, []);
+
   if (!spaceId) return <div className="agent"><div className="agent-empty">Agents run in a folder-backed Space.</div><style>{CSS}</style></div>;
 
   const activePlatform = platforms.find((p) => p.id === (current?.adapter ?? draftPlatform));
