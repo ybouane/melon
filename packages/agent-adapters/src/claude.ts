@@ -111,8 +111,9 @@ export class ClaudeAdapter implements AgentAdapter {
   private abort = new AbortController();
   // Live query handle (interrupt/setModel/setPermissionMode), resolved once the query starts.
   private query: { interrupt(): Promise<void>; setModel(m?: string): Promise<void>; setPermissionMode(m: string): Promise<void> } | null = null;
-  // Pending onPermission resolvers keyed by the request id we surfaced to the UI.
-  private perms = new Map<string, (r: "allow" | "deny" | "abort") => void>();
+  // Pending permission resolvers keyed by the request id we surfaced to the UI. The closure already
+  // knows how to phrase the answer for whichever backend created it (string vs PermissionResult).
+  private perms = new Map<string, (allow: boolean) => void>();
   private started = false;
 
   capabilities(): AdapterCaps {
@@ -123,34 +124,52 @@ export class ClaudeAdapter implements AgentAdapter {
     if (this.started) return this.out;
     this.started = true;
     this.input.push(userTurn(req.prompt)); // first turn
+    // Backend: the official @anthropic-ai/claude-agent-sdk by default; dash-p (the PTY TUI scraper)
+    // only when explicitly requested. Both expose the same query()/Query shape + SDKMessage stream, so
+    // only the import + the permission callback differ.
+    const useDashp = req.extra?.["backend"] === "dashp";
+    const permissionMode =
+      typeof req.extra?.["permissionMode"] === "string" ? (req.extra["permissionMode"] as string) : "default";
     void (async () => {
       try {
-        const { query } = await import("@ybouane/dash-p");
         this.out.push({ t: "status", state: "thinking" });
-        const q = query({
-          prompt: this.input,
-          options: {
-            model: req.model,
-            cwd: req.cwd,
-            includePartialMessages: true,
-            abortController: this.abort,
-            permissionMode:
-              typeof req.extra?.["permissionMode"] === "string" ? (req.extra["permissionMode"] as string) : "default",
-            onPermission: (question, options) =>
-              new Promise<"allow" | "deny" | "abort">((resolve) => {
-                const id = randomUUID();
-                this.perms.set(id, resolve);
-                this.out.push({ t: "permission_request", id, tool: question, args: options });
-              }),
-          },
-        });
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const mod: any = useDashp ? await import("@ybouane/dash-p") : await import("@anthropic-ai/claude-agent-sdk");
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const options: any = {
+          model: req.model,
+          cwd: req.cwd,
+          includePartialMessages: true,
+          abortController: this.abort,
+          permissionMode,
+        };
+        if (useDashp) {
+          options.onPermission = (question: string, opts: string[]) =>
+            new Promise<"allow" | "deny" | "abort">((resolve) => {
+              const id = randomUUID();
+              this.perms.set(id, (allow) => resolve(allow ? "allow" : "deny"));
+              this.out.push({ t: "permission_request", id, tool: question, args: opts });
+            });
+        } else {
+          // Official SDK: canUseTool returns a PermissionResult. (It spawns the logged-in `claude`
+          // binary, so it uses the same OAuth login as the CLI — no API key needed.)
+          options.canUseTool = (toolName: string, toolInput: Record<string, unknown>) =>
+            new Promise((resolve) => {
+              const id = randomUUID();
+              this.perms.set(id, (allow) =>
+                resolve(allow ? { behavior: "allow", updatedInput: toolInput } : { behavior: "deny", message: "Denied by user" }));
+              this.out.push({ t: "permission_request", id, tool: toolName, args: toolInput });
+            });
+        }
+        const q = mod.query({ prompt: this.input, options });
         this.query = q;
         for await (const msg of q) {
           if (this.abort.signal.aborted) break;
           for (const ev of mapClaudeMessage(msg)) this.out.push(ev);
         }
       } catch (err) {
-        this.out.push({ t: "message", role: "system", text: `Claude (dash-p) failed: ${String(err)}` });
+        const which = useDashp ? "dash-p" : "official SDK";
+        this.out.push({ t: "message", role: "system", text: `Claude (${which}) failed: ${String(err)}` });
         this.out.push({ t: "status", state: "error" });
       } finally {
         this.out.close();
@@ -175,7 +194,7 @@ export class ClaudeAdapter implements AgentAdapter {
     const resolve = this.perms.get(id);
     if (!resolve) return;
     this.perms.delete(id);
-    resolve(decision.decision === "allow" ? "allow" : "deny");
+    resolve(decision.decision === "allow");
   }
 
   interrupt(): void {

@@ -117,6 +117,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const [draftPlatform, setDraftPlatform] = useState<string | null>(null);
   const [draftModel, setDraftModel] = useState<string>("");
   const [permMode, setPermMode] = useState<string>("default");
+  // Claude backend: the official agent SDK by default; dash-p (the TUI scraper) is opt-in.
+  const [backend, setBackend] = useState<"sdk" | "dashp">("sdk");
 
   const listEndRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
@@ -186,7 +188,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     const run = await client.call("agents.start", {
       spaceId,
       model: draftModel,
-      request: { cwd: ".", prompt: firstPrompt, extra: { permissionMode: permMode } },
+      request: { cwd: ".", prompt: firstPrompt, extra: { permissionMode: permMode, backend } },
     });
     historyRef.current = [firstPrompt];
     histIdxRef.current = -1;
@@ -304,6 +306,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             setDraftPlatform={(p) => { setDraftPlatform(p); const pl = platforms.find((x) => x.id === p); const m = pl?.models.find((x) => x.available) ?? pl?.models[0]; if (m) setDraftModel(m.id); }}
             draftModel={draftModel}
             setDraftModel={setDraftModel}
+            backend={backend}
+            setBackend={setBackend}
           />
         ) : (
           <div className="agent-log">
@@ -362,6 +366,8 @@ function NewSession(props: {
   setDraftPlatform: (p: string) => void;
   draftModel: string;
   setDraftModel: (m: string) => void;
+  backend: "sdk" | "dashp";
+  setBackend: (b: "sdk" | "dashp") => void;
 }): ReactNode {
   const pl = props.platforms.find((p) => p.id === props.draftPlatform);
   return (
@@ -384,6 +390,16 @@ function NewSession(props: {
           <select value={props.draftModel} onChange={(e) => props.setDraftModel(e.target.value)}>
             {pl.models.map((m) => <option key={m.id} value={m.id} disabled={!m.available}>{m.label}{m.available ? "" : " — n/a"}</option>)}
           </select>
+        </div>
+      )}
+      {props.draftPlatform === "claude" && (
+        <div className="agent-backend">
+          <span className="agent-pill-k">Engine</span>
+          <div className="agent-seg">
+            <button className={props.backend === "sdk" ? "on" : ""} onClick={() => props.setBackend("sdk")}>Official SDK</button>
+            <button className={props.backend === "dashp" ? "on" : ""} onClick={() => props.setBackend("dashp")}>dash-p</button>
+          </div>
+          <span className="agent-backend-note">{props.backend === "sdk" ? "Anthropic's claude-agent-sdk (robust JSON stream)" : "Drives the claude TUI via @ybouane/dash-p"}</span>
         </div>
       )}
     </div>
@@ -511,4 +527,9 @@ const CSS = `
 .agent-platform-name{font-size:15px;font-weight:700}
 .agent-platform-meta{font-size:11px;color:var(--text-faint,#83848a)}
 .agent-model-row{display:flex;align-items:center;gap:8px;background:var(--bg-raised,#202126);border:1px solid var(--border,#34353a);border-radius:9px;padding:6px 10px;width:max-content}
+.agent-backend{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.agent-seg{display:inline-flex;background:var(--bg-raised,#202126);border:1px solid var(--border,#34353a);border-radius:9px;padding:2px}
+.agent-seg button{border:0;background:transparent;color:var(--text-faint,#9a9b9f);font:inherit;font-size:12px;font-weight:600;padding:5px 12px;border-radius:7px;cursor:pointer}
+.agent-seg button.on{background:#3a6fb5;color:#fff}
+.agent-backend-note{font-size:11px;color:var(--text-faint,#83848a)}
 `;
