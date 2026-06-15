@@ -10,6 +10,7 @@ import type { IDockviewPanelProps } from "dockview";
 import { Icon, IconButton, Slider, Swatch, TextButton, TextInput, PanelSection } from "@melon/ui";
 import { paneParams } from "./util.js";
 import { saveBlob, getAutosave, setAutosave } from "./save.js";
+import { computeGeo, paintComposition, rscaleFor, type Annotation, type Pt, type FrameOpts } from "./editorCompose.js";
 
 const FONTS = ["Inter", "Poppins", "Playfair Display", "Caveat", "Bebas Neue", "Roboto Mono"];
 interface Preset { name: string; ratio: number | null }
@@ -33,13 +34,6 @@ const TOOLS: { id: Tool; icon: string; label: string }[] = [
   { id: "arrow", icon: "arrow", label: "Arrow" },
   { id: "rect", icon: "rect", label: "Rectangle" },
 ];
-interface Pt { x: number; y: number }
-type Annotation =
-  | { kind: "pen"; color: string; width: number; points: Pt[] }
-  | { kind: "highlight"; color: string; width: number; points: Pt[] }
-  | { kind: "arrow"; color: string; width: number; a: Pt; b: Pt }
-  | { kind: "rect"; color: string; width: number; a: Pt; b: Pt };
-
 export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const { resourceId } = paneParams(props);
   const clipId = new URLSearchParams(window.location.search).get("clip") ?? resourceId;
@@ -134,62 +128,23 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     fv.onloadeddata = () => next();
     return () => { canceled = true; fv.src = ""; };
   }, [clipId, ready, duration, sw, sh]);
-  const framed = padding > 0 || title.trim() !== "" || caption.trim() !== "" || preset.ratio != null;
-  // Sizes (fonts, brush, arrows) scale with the recording resolution so they stay proportionate.
-  const SIZE_REF = 1280;
-  const rscale = (sw || SIZE_REF) / SIZE_REF;
-  const titlePx = titleSize * rscale;
-  const captionPx = captionSize * rscale;
+  // SHARED composition with the screenshot studio (editorCompose) → identical wrapping/spacing/grain.
+  const frameOpts: FrameOpts = useMemo(() => ({
+    padding, title, caption, titleFont: "Poppins", captionFont: "Inter",
+    titleSize, captionSize, gradient, ratio: preset.ratio ?? null,
+  }), [padding, title, caption, titleSize, captionSize, gradient, preset]);
+  const geo = useMemo(() => computeGeo(sw, sh, frameOpts), [sw, sh, frameOpts]);
 
-  const geo = useMemo(() => {
-    if (!framed) return { w: sw, h: sh, imgX: 0, imgY: 0, titleY: 0, captionY: 0, titlePx, captionPx };
-    const titleH = title.trim() ? titlePx * 1.5 : 0;
-    const captionH = caption.trim() ? captionPx * 1.6 : 0;
-    const innerTop = padding + titleH;
-    const baseW = sw + padding * 2;
-    const baseH = sh + innerTop + padding + captionH;
-    let w = baseW, h = baseH;
-    if (preset.ratio != null) {
-      if (baseW / baseH < preset.ratio) w = baseH * preset.ratio;
-      else h = baseW / preset.ratio;
-    }
-    const ex = (w - baseW) / 2, ey = (h - baseH) / 2;
-    return { w, h, imgX: padding + ex, imgY: innerTop + ey, titleY: padding + titleH / 2 + ey, captionY: innerTop + sh + padding + captionH / 2 + ey, titlePx, captionPx };
-  }, [sw, sh, framed, padding, title, caption, titlePx, captionPx, preset]);
-
-  // Single paint used by both preview and export. `vid` lets export drive a SEPARATE offscreen video
-  // so the on-screen preview doesn't visibly play during export.
+  // Single paint used by both preview and export. `vid` lets export drive a SEPARATE offscreen video so
+  // the on-screen preview doesn't visibly play during export.
   const paint = useCallback((ctx: CanvasRenderingContext2D, scale: number, vid?: HTMLVideoElement) => {
     const v = vid ?? videoRef.current;
     if (!v) return;
-    ctx.save();
-    ctx.scale(scale, scale);
-    ctx.clearRect(0, 0, geo.w, geo.h);
-    if (framed) {
-      if (gradient) {
-        const g = ctx.createLinearGradient(0, 0, geo.w, geo.h);
-        g.addColorStop(0, gradient[0]); g.addColorStop(1, gradient[1]);
-        ctx.fillStyle = g; ctx.fillRect(0, 0, geo.w, geo.h);
-        drawGrain(ctx, geo.w, geo.h);
-      }
-      ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      if (title.trim()) { ctx.fillStyle = ink(gradient); ctx.font = `700 ${geo.titlePx}px Poppins, sans-serif`; ctx.fillText(title, geo.w / 2, geo.titleY); }
-      if (caption.trim()) { ctx.fillStyle = ink(gradient, 0.82); ctx.font = `400 ${geo.captionPx}px Inter, sans-serif`; ctx.fillText(caption, geo.w / 2, geo.captionY); }
-      ctx.save(); ctx.shadowColor = "rgba(0,0,0,.34)"; ctx.shadowBlur = 44; ctx.shadowOffsetY = 20;
-      roundRect(ctx, geo.imgX, geo.imgY, sw, sh, 12); ctx.fillStyle = "#000"; ctx.fill(); ctx.restore();
-      ctx.save(); roundRect(ctx, geo.imgX, geo.imgY, sw, sh, 12); ctx.clip();
-      ctx.drawImage(v, geo.imgX, geo.imgY, sw, sh);
-      ctx.translate(geo.imgX, geo.imgY);
-      for (const a of annotations) drawAnnotation(ctx, a);
-      if (draft) drawAnnotation(ctx, draft);
-      ctx.restore();
-    } else {
-      ctx.drawImage(v, 0, 0, sw, sh);
-      for (const a of annotations) drawAnnotation(ctx, a);
-      if (draft) drawAnnotation(ctx, draft);
-    }
-    ctx.restore();
-  }, [geo, framed, gradient, title, caption, titleSize, captionSize, sw, sh, annotations, draft]);
+    paintComposition(ctx, scale, {
+      geo, gradient, titleFont: "Poppins", captionFont: "Inter",
+      media: v, mediaW: sw, mediaH: sh, crop: null, annotations, draft,
+    });
+  }, [geo, gradient, sw, sh, annotations, draft]);
 
   // Preview render. The rAF loop and the canvas sizing are SEPARATE effects, and the loop reads the
   // latest paint/geo through refs — so editing (annotations, padding, title…) never tears down and
@@ -261,7 +216,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     if (tool === "none") return;
     (e.target as Element).setPointerCapture?.(e.pointerId);
     const p = toImg(e);
-    const w = width * rscale; // stroke widths in video pixels, scaled to the recording resolution
+    const w = width * rscaleFor(sw); // stroke widths in video pixels, scaled to the recording resolution
     if (tool === "pen") setDraft({ kind: "pen", color, width: w, points: [p] });
     else if (tool === "highlight") setDraft({ kind: "highlight", color, width: w * 2.4, points: [p] });
     else if (tool === "arrow") setDraft({ kind: "arrow", color, width: w, a: p, b: p });
@@ -467,32 +422,6 @@ function pickMime(): { mime: string; ext: string } {
   }
   return { mime: "video/webm", ext: "webm" };
 }
-/** A cached tileable noise pattern → subtle film grain over gradient backgrounds (returns a drawer). */
-function makeGrain(): (ctx: CanvasRenderingContext2D, w: number, h: number) => void {
-  let tile: HTMLCanvasElement | null = null;
-  return (ctx, w, h) => {
-    if (!tile) {
-      tile = document.createElement("canvas");
-      tile.width = tile.height = 128;
-      const tctx = tile.getContext("2d")!;
-      const id = tctx.createImageData(128, 128);
-      for (let i = 0; i < id.data.length; i += 4) {
-        const v = (Math.random() * 255) | 0;
-        id.data[i] = id.data[i + 1] = id.data[i + 2] = v; id.data[i + 3] = 255;
-      }
-      tctx.putImageData(id, 0, 0);
-    }
-    const pat = ctx.createPattern(tile, "repeat");
-    if (!pat) return;
-    ctx.save();
-    ctx.globalAlpha = 0.045;
-    ctx.globalCompositeOperation = "overlay";
-    ctx.fillStyle = pat;
-    ctx.fillRect(0, 0, w, h);
-    ctx.restore();
-  };
-}
-const drawGrain = makeGrain();
 /** m:ss.cs timecode (centiseconds) for the timeline. */
 function fmtMs(t: number): string {
   if (!isFinite(t) || t < 0) t = 0;
@@ -500,49 +429,6 @@ function fmtMs(t: number): string {
   const s = Math.floor(t % 60);
   const cs = Math.floor((t * 100) % 100);
   return `${m}:${String(s).padStart(2, "0")}.${String(cs).padStart(2, "0")}`;
-}
-function ink(g: [string, string] | null, a = 1): string {
-  if (!g) return `rgba(255,255,255,${a})`;
-  const lum = (h: string) => { const n = parseInt(h.slice(1), 16); return (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255; };
-  return (lum(g[0]) + lum(g[1])) / 2 < 0.55 ? `rgba(255,255,255,${a})` : `rgba(20,20,22,${a})`;
-}
-function dist(a: Pt, b: Pt): number { return Math.hypot(a.x - b.x, a.y - b.y); }
-function drawAnnotation(ctx: CanvasRenderingContext2D, a: Annotation): void {
-  ctx.lineCap = "round"; ctx.lineJoin = "round";
-  if (a.kind === "pen" || a.kind === "highlight") {
-    ctx.save();
-    if (a.kind === "highlight") { ctx.lineCap = "butt"; ctx.globalAlpha = 0.4; ctx.globalCompositeOperation = "multiply"; }
-    ctx.strokeStyle = a.color; ctx.lineWidth = a.width;
-    if (a.points.length >= 2) {
-      ctx.beginPath(); ctx.moveTo(a.points[0]!.x, a.points[0]!.y);
-      for (let i = 1; i < a.points.length - 1; i++) {
-        const mid = { x: (a.points[i]!.x + a.points[i + 1]!.x) / 2, y: (a.points[i]!.y + a.points[i + 1]!.y) / 2 };
-        ctx.quadraticCurveTo(a.points[i]!.x, a.points[i]!.y, mid.x, mid.y);
-      }
-      ctx.lineTo(a.points[a.points.length - 1]!.x, a.points[a.points.length - 1]!.y); ctx.stroke();
-    }
-    ctx.restore();
-  } else if (a.kind === "rect") {
-    ctx.strokeStyle = a.color; ctx.lineWidth = a.width;
-    roundRect(ctx, Math.min(a.a.x, a.b.x), Math.min(a.a.y, a.b.y), Math.abs(a.b.x - a.a.x), Math.abs(a.b.y - a.a.y), 6);
-    ctx.stroke();
-  } else if (a.kind === "arrow") {
-    const len = dist(a.a, a.b), head = Math.min(len * 0.42, a.width * 3.2 + 10), ang = Math.atan2(a.b.y - a.a.y, a.b.x - a.a.x);
-    const back = { x: a.b.x - Math.cos(ang) * head * 0.82, y: a.b.y - Math.sin(ang) * head * 0.82 };
-    ctx.strokeStyle = a.color; ctx.fillStyle = a.color; ctx.lineWidth = a.width;
-    ctx.beginPath(); ctx.moveTo(a.a.x, a.a.y); ctx.lineTo(back.x, back.y); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(a.b.x, a.b.y);
-    ctx.lineTo(a.b.x - Math.cos(ang - 0.5) * head, a.b.y - Math.sin(ang - 0.5) * head);
-    ctx.lineTo(a.b.x - Math.cos(ang) * head * 0.7, a.b.y - Math.sin(ang) * head * 0.7);
-    ctx.lineTo(a.b.x - Math.cos(ang + 0.5) * head, a.b.y - Math.sin(ang + 0.5) * head);
-    ctx.closePath(); ctx.fill();
-  }
-}
-function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
-  const rr = Math.min(r, w / 2, h / 2);
-  ctx.beginPath(); ctx.moveTo(x + rr, y);
-  ctx.arcTo(x + w, y, x + w, y + h, rr); ctx.arcTo(x + w, y + h, x, y + h, rr);
-  ctx.arcTo(x, y + h, x, y, rr); ctx.arcTo(x, y, x + w, y, rr); ctx.closePath();
 }
 
 const CSS = `

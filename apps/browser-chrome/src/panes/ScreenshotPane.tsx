@@ -14,6 +14,7 @@ import type { IDockviewPanelProps } from "dockview";
 import { Icon, IconButton, Slider, Swatch, TextButton, TextInput, PanelSection } from "@melon/ui";
 import { paneParams } from "./util.js";
 import { saveBlob, getAutosave, setAutosave } from "./save.js";
+import { computeGeo, paintComposition, type Annotation, type Pt, type FrameOpts } from "./editorCompose.js";
 
 // ── Fonts (self-hosted in /public/fonts, linked from index.html → instant, offline) ─────────────────
 const FONTS = ["Inter", "Poppins", "Playfair Display", "Bebas Neue", "Caveat", "Kalam", "Dancing Script", "Permanent Marker"];
@@ -31,12 +32,6 @@ function useFontsReady(onReady: () => void): void {
 
 // ── Model ───────────────────────────────────────────────────────────────────────────────────────────
 type Tool = "crop" | "pen" | "highlight" | "arrow" | "rect";
-interface Pt { x: number; y: number }
-type Annotation =
-  | { kind: "pen"; color: string; width: number; points: Pt[] }
-  | { kind: "highlight"; color: string; width: number; points: Pt[] }
-  | { kind: "arrow"; color: string; width: number; a: Pt; b: Pt }
-  | { kind: "rect"; color: string; width: number; a: Pt; b: Pt };
 type Crop = { x: number; y: number; w: number; h: number };
 interface EditorState { annotations: Annotation[]; crop: Crop | null }
 
@@ -218,115 +213,25 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   const SIZE_REF = 1200;
   const rscale = useMemo(() => (src.w || SIZE_REF) / SIZE_REF, [src.w]);
 
-  // A frame shows when there's padding, a title/caption, OR a forced aspect-ratio preset.
-  const framed = padding > 0 || title.trim() !== "" || caption.trim() !== "" || preset.ratio != null;
+  // SHARED composition with the video studio (editorCompose) → identical wrapping/spacing/grain.
+  const frameOpts: FrameOpts = useMemo(() => ({
+    padding, title, caption, titleFont, captionFont, titleSize, captionSize,
+    gradient, ratio: preset.ratio ?? null,
+  }), [padding, title, caption, titleFont, captionFont, titleSize, captionSize, gradient, preset]);
+  const geo = useMemo(() => computeGeo(src.w || 1, src.h || 1, frameOpts), [src, frameOpts]);
+  const framed = geo.framed;
 
-  // Output geometry: a (wrapped, multi-line) title band + padded screenshot + caption band, optionally
-  // grown to a preset aspect ratio with the content centered. Title sits a touch further from the shot;
-  // the caption sits closer to it.
-  const geo = useMemo(() => {
-    const sw = src.w || 1;
-    const sh = src.h || 1;
-    const empty = { w: sw, h: sh, imgX: 0, imgY: 0, titleLines: [] as string[], captionLines: [] as string[], titleStartY: 0, captionStartY: 0, titleLineH: 0, captionLineH: 0, titlePx: 0, captionPx: 0 };
-    if (!framed) return empty;
-    const titlePx = titleSize * rscale;
-    const captionPx = captionSize * rscale;
-    const titleLineH = titlePx * 1.18;
-    const captionLineH = captionPx * 1.32;
-    const titleLines = wrapLines(title, `700 ${titlePx}px "${titleFont}", sans-serif`, sw);
-    const captionLines = wrapLines(caption, `400 ${captionPx}px "${captionFont}", sans-serif`, sw);
-    const titleGap = titleLines.length ? titlePx * 0.6 : 0; // space below the title (further from shot)
-    const captionGap = captionLines.length ? captionPx * 0.72 : 0; // space above the caption
-    const titleH = titleLines.length * titleLineH + titleGap;
-    const captionH = captionLines.length * captionLineH + captionGap;
-    const innerTop = padding + titleH;
-    const innerBottom = padding + captionH;
-    const baseW = sw + padding * 2;
-    const baseH = sh + innerTop + innerBottom;
-    let w = baseW;
-    let h = baseH;
-    if (preset.ratio != null) {
-      if (baseW / baseH < preset.ratio) w = baseH * preset.ratio;
-      else h = baseW / preset.ratio;
-    }
-    const ex = (w - baseW) / 2;
-    const ey = (h - baseH) / 2;
-    const imgY = innerTop + ey;
-    return {
-      w,
-      h,
-      imgX: padding + ex,
-      imgY,
-      titleLines,
-      captionLines,
-      titleLineH,
-      captionLineH,
-      titlePx,
-      captionPx,
-      titleStartY: padding + ey + titleLineH / 2,
-      captionStartY: imgY + sh + captionGap + captionLineH / 2,
-    };
-  }, [src, framed, padding, title, caption, titleSize, captionSize, titleFont, captionFont, preset, rscale]);
-
-  // ── Painter ───────────────────────────────────────────────────────────────────────────────────────
+  // ── Painter (shared with the video studio) ──────────────────────────────────────────────────────────
   const paint = useCallback(
     (ctx: CanvasRenderingContext2D, scale: number) => {
       if (!img) return;
       void fontTick;
-      ctx.save();
-      ctx.scale(scale, scale);
-      ctx.clearRect(0, 0, geo.w, geo.h);
-
-      if (framed) {
-        if (gradient) {
-          const g = ctx.createLinearGradient(0, 0, geo.w, geo.h);
-          g.addColorStop(0, gradient[0]);
-          g.addColorStop(1, gradient[1]);
-          ctx.fillStyle = g;
-          ctx.fillRect(0, 0, geo.w, geo.h);
-          // A whisper of film grain over the gradient stops it looking flat/banded (skipped for the
-          // transparent frame, which has no fill to texture).
-          drawGrain(ctx, geo.w, geo.h);
-        }
-        // else: leave the frame transparent (a floating screenshot with a drop shadow).
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        if (geo.titleLines.length) {
-          ctx.fillStyle = pickInk(gradient);
-          ctx.font = `700 ${geo.titlePx}px "${titleFont}", sans-serif`;
-          geo.titleLines.forEach((ln, i) => ctx.fillText(ln, geo.w / 2, geo.titleStartY + i * geo.titleLineH));
-        }
-        if (geo.captionLines.length) {
-          ctx.fillStyle = pickInk(gradient, 0.82);
-          ctx.font = `400 ${geo.captionPx}px "${captionFont}", sans-serif`;
-          geo.captionLines.forEach((ln, i) => ctx.fillText(ln, geo.w / 2, geo.captionStartY + i * geo.captionLineH));
-        }
-        // Rounded, shadowed screenshot.
-        ctx.save();
-        ctx.shadowColor = "rgba(0,0,0,0.34)";
-        ctx.shadowBlur = 44;
-        ctx.shadowOffsetY = 20;
-        roundRect(ctx, geo.imgX, geo.imgY, src.w, src.h, 12);
-        ctx.fillStyle = "#000";
-        ctx.fill();
-        ctx.restore();
-      }
-
-      ctx.save();
-      if (framed) {
-        roundRect(ctx, geo.imgX, geo.imgY, src.w, src.h, 12);
-        ctx.clip();
-      }
-      ctx.drawImage(img, src.x, src.y, src.w, src.h, geo.imgX, geo.imgY, src.w, src.h);
-      // Annotations are in ORIGINAL image space → offset into the placed (cropped) screenshot.
-      ctx.translate(geo.imgX - src.x, geo.imgY - src.y);
-      for (const a of state.annotations) drawAnnotation(ctx, a);
-      if (draft) drawAnnotation(ctx, draft);
-      ctx.restore();
-
-      ctx.restore();
+      paintComposition(ctx, scale, {
+        geo, gradient, titleFont, captionFont,
+        media: img, mediaW: src.w, mediaH: src.h, crop: src, annotations: state.annotations, draft,
+      });
     },
-    [img, geo, framed, gradient, src, state.annotations, draft, title, caption, titleFont, titleSize, captionFont, captionSize, fontTick],
+    [img, geo, gradient, src, state.annotations, draft, titleFont, captionFont, fontTick],
   );
 
   // Fit-to-wrapper render.
@@ -409,7 +314,7 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
     }
     if (draft) {
       const ok =
-        (draft.kind === "pen" || draft.kind === "highlight") ? draft.points.length > 1 : dist(draft.a, draft.b) > 4;
+        (draft.kind === "pen" || draft.kind === "highlight") ? draft.points.length > 1 : Math.hypot(draft.a.x - draft.b.x, draft.a.y - draft.b.y) > 4;
       if (ok) commit({ ...state, annotations: [...state.annotations, draft] });
       setDraft(null);
     }
@@ -594,130 +499,6 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   );
 }
 
-// ── Canvas helpers ──────────────────────────────────────────────────────────────────────────────────
-const _measure: CanvasRenderingContext2D | null =
-  typeof document !== "undefined" ? document.createElement("canvas").getContext("2d") : null;
-/** Word-wrap `text` to `maxWidth` at the given canvas `font`, honoring explicit newlines. */
-function wrapLines(text: string, font: string, maxWidth: number): string[] {
-  if (!text.trim()) return [];
-  if (!_measure) return text.split("\n");
-  _measure.font = font;
-  const lines: string[] = [];
-  for (const para of text.split("\n")) {
-    const words = para.split(/\s+/).filter(Boolean);
-    if (!words.length) { lines.push(""); continue; }
-    let cur = words[0]!;
-    for (let i = 1; i < words.length; i++) {
-      const test = cur + " " + words[i];
-      if (_measure.measureText(test).width > maxWidth) { lines.push(cur); cur = words[i]!; }
-      else cur = test;
-    }
-    lines.push(cur);
-  }
-  return lines;
-}
-// A cached, tileable monochrome-noise tile, generated once and reused as a canvas pattern. Drawing
-// per-pixel noise across a big frame every repaint is far too slow; a 128px tile at low opacity reads
-// as fine film grain when stretched over the gradient.
-let _grainTile: HTMLCanvasElement | null = null;
-function grainTile(): HTMLCanvasElement {
-  if (_grainTile) return _grainTile;
-  const t = document.createElement("canvas");
-  t.width = t.height = 128;
-  const tctx = t.getContext("2d")!;
-  const id = tctx.createImageData(128, 128);
-  for (let i = 0; i < id.data.length; i += 4) {
-    const v = (Math.random() * 255) | 0;
-    id.data[i] = id.data[i + 1] = id.data[i + 2] = v;
-    id.data[i + 3] = 255;
-  }
-  tctx.putImageData(id, 0, 0);
-  _grainTile = t;
-  return t;
-}
-/** Overlay subtle film grain across (0,0,w,h) using a tiled noise pattern at low opacity. */
-function drawGrain(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  const pat = ctx.createPattern(grainTile(), "repeat");
-  if (!pat) return;
-  ctx.save();
-  ctx.globalAlpha = 0.045;
-  ctx.globalCompositeOperation = "overlay";
-  ctx.fillStyle = pat;
-  ctx.fillRect(0, 0, w, h);
-  ctx.restore();
-}
-function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
-  const rr = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + rr, y);
-  ctx.arcTo(x + w, y, x + w, y + h, rr);
-  ctx.arcTo(x + w, y + h, x, y + h, rr);
-  ctx.arcTo(x, y + h, x, y, rr);
-  ctx.arcTo(x, y, x + w, y, rr);
-  ctx.closePath();
-}
-function dist(a: Pt, b: Pt): number {
-  return Math.hypot(a.x - b.x, a.y - b.y);
-}
-function drawAnnotation(ctx: CanvasRenderingContext2D, a: Annotation): void {
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-  if (a.kind === "pen" || a.kind === "highlight") {
-    ctx.save();
-    if (a.kind === "highlight") {
-      // A real marker: flat (butt) ends, translucent, and "multiply" so text shows through. Drawing the
-      // whole stroke as ONE path at a fixed layer alpha avoids the muddy double-darkening you get when
-      // each segment composites separately.
-      ctx.lineCap = "butt";
-      ctx.globalAlpha = 0.4;
-      ctx.globalCompositeOperation = "multiply";
-    }
-    ctx.strokeStyle = a.color;
-    ctx.lineWidth = a.width;
-    smoothStroke(ctx, a.points);
-    ctx.restore();
-  } else if (a.kind === "rect") {
-    ctx.strokeStyle = a.color;
-    ctx.lineWidth = a.width;
-    roundRect(ctx, Math.min(a.a.x, a.b.x), Math.min(a.a.y, a.b.y), Math.abs(a.b.x - a.a.x), Math.abs(a.b.y - a.a.y), 6);
-    ctx.stroke();
-  } else if (a.kind === "arrow") {
-    drawArrow(ctx, a.a, a.b, a.color, a.width);
-  }
-}
-/** Freehand stroke smoothed through midpoints (quadratic). */
-function smoothStroke(ctx: CanvasRenderingContext2D, pts: Pt[]): void {
-  if (pts.length < 2) return;
-  ctx.beginPath();
-  ctx.moveTo(pts[0]!.x, pts[0]!.y);
-  for (let i = 1; i < pts.length - 1; i++) {
-    const mid = { x: (pts[i]!.x + pts[i + 1]!.x) / 2, y: (pts[i]!.y + pts[i + 1]!.y) / 2 };
-    ctx.quadraticCurveTo(pts[i]!.x, pts[i]!.y, mid.x, mid.y);
-  }
-  ctx.lineTo(pts[pts.length - 1]!.x, pts[pts.length - 1]!.y);
-  ctx.stroke();
-}
-/** Arrow whose head scales naturally with shaft length + stroke width. */
-function drawArrow(ctx: CanvasRenderingContext2D, a: Pt, b: Pt, color: string, width: number): void {
-  const len = dist(a, b);
-  const head = Math.min(len * 0.42, width * 3.2 + 10);
-  const ang = Math.atan2(b.y - a.y, b.x - a.x);
-  const back = { x: b.x - Math.cos(ang) * head * 0.82, y: b.y - Math.sin(ang) * head * 0.82 };
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
-  ctx.lineWidth = width;
-  ctx.beginPath();
-  ctx.moveTo(a.x, a.y);
-  ctx.lineTo(back.x, back.y);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(b.x, b.y);
-  ctx.lineTo(b.x - Math.cos(ang - 0.5) * head, b.y - Math.sin(ang - 0.5) * head);
-  ctx.lineTo(b.x - Math.cos(ang) * head * 0.7, b.y - Math.sin(ang) * head * 0.7);
-  ctx.lineTo(b.x - Math.cos(ang + 0.5) * head, b.y - Math.sin(ang + 0.5) * head);
-  ctx.closePath();
-  ctx.fill();
-}
 function cropStyle(c: { a: Pt; b: Pt }, scale: number): React.CSSProperties {
   return {
     left: Math.min(c.a.x, c.b.x) * scale,
@@ -725,16 +506,6 @@ function cropStyle(c: { a: Pt; b: Pt }, scale: number): React.CSSProperties {
     width: Math.abs(c.b.x - c.a.x) * scale,
     height: Math.abs(c.b.y - c.a.y) * scale,
   };
-}
-/** Choose readable ink (dark or light) for text over a gradient; white over a transparent frame. */
-function pickInk(g: [string, string] | null, alpha = 1): string {
-  if (!g) return `rgba(255,255,255,${alpha})`;
-  const lum = (hex: string) => {
-    const n = parseInt(hex.slice(1), 16);
-    return (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
-  };
-  const dark = (lum(g[0]) + lum(g[1])) / 2 < 0.55;
-  return dark ? `rgba(255,255,255,${alpha})` : `rgba(20,20,22,${alpha})`;
 }
 
 const CSS = `
