@@ -126,6 +126,7 @@
 #include "chrome/browser/media/router/media_router_feature.h"               // MediaRouterEnabled
 #include "components/media_router/browser/media_router_dialog_controller.h"  // Cast device picker
 #include "components/media_router/browser/media_router_metrics.h"            // activation location
+#include "content/public/browser/site_instance.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/common/referrer.h"
@@ -141,6 +142,8 @@
 #include "extensions/browser/extension_registry_observer.h"
 #include "extensions/browser/uninstall_reason.h"
 #include "extensions/browser/unpacked_installer.h"
+#include "extensions/browser/view_type_utils.h"
+#include "extensions/common/mojom/view_type.mojom.h"
 #include "extensions/common/api/extension_action/action_info.h"
 #include "extensions/common/extension.h"
 #include "extensions/common/extension_set.h"
@@ -2251,13 +2254,22 @@ class MelonWebStoreInstallObserver : public content::WebContentsObserver {
   function schedule(){ if (!pending){ pending=true; requestAnimationFrame(rewrite); } }
   // Always re-scan on (re)injection — DidFinishNavigation re-runs this script on SPA route changes.
   rewrite();
-  if (window.__melonWebStoreHooked) return;   // one-time: observers, polling, click bridge.
+  // Restart a fresh hydration poll on EVERY (re)injection. An SPA route change to a new detail page
+  // renders its install button into shadow DOM *after* the navigation commits, and shadow-root
+  // mutations don't fire the document observer — so without a per-navigation poll the button on a
+  // page reached by in-app navigation is never taken over (the user had to refresh). The poll is
+  // stored on window so re-injection cancels the previous one (no pile-up across rapid navigations).
+  (function(){
+    if (window.__melonStorePoll) { clearInterval(window.__melonStorePoll); }
+    var ticks = 0;
+    window.__melonStorePoll = setInterval(function(){
+      rewrite();
+      if (++ticks > 30) { clearInterval(window.__melonStorePoll); window.__melonStorePoll = null; }
+    }, 400);
+  })();
+  if (window.__melonWebStoreHooked) return;   // one-time: observer + click bridge.
   window.__melonWebStoreHooked = true;
   try { new MutationObserver(schedule).observe(document.documentElement, {childList:true, subtree:true, characterData:true}); } catch(e){}
-  // The observer above doesn't see mutations INSIDE shadow roots (where CWS renders the banner +
-  // install button), so also poll for the first ~10s while the SPA hydrates.
-  var ticks = 0;
-  var poll = setInterval(function(){ rewrite(); if (++ticks > 25) clearInterval(poll); }, 400);
   document.addEventListener('click', function(ev){
     var el = ev.target;
     for (var i=0; i<6 && el; i++, el = el.parentElement) {
@@ -5254,9 +5266,26 @@ struct MelonDevToolsHost {
 
   // Has a popup: host it in its OWN WebContents (a chrome-extension:// page is fully navigable) and
   // hand the NSView to the shell for an NSPopover. Retain it so it outlives the popover.
-  std::unique_ptr<content::WebContents> popup =
-      content::WebContents::Create(content::WebContents::CreateParams(profile));
+  //
+  // CRITICAL: create the popup in the EXTENSION's process (its SiteInstance), tag it as an extension
+  // popup view, and attach the extension WebContents observer — exactly what chrome's ExtensionViewHost
+  // does. A BARE WebContents::Create(profile) + LoadURL(chrome-extension://...) lands in a non-extension
+  // process, so the renderer never receives the extension's chrome.* bindings: the popup's scripts throw
+  // and it renders BLANK (Google Translate), or the privileged resource load is blocked outright and
+  // nothing shows (Photoshop). The SiteInstance puts it in the right process; SetViewType classifies it;
+  // CreateExtensionWebContentsObserver wires the per-frame extension plumbing (bindings/messaging).
+  // CreateForURL applies process-per-site grouping, so a chrome-extension:// URL resolves to the
+  // extension's dedicated process (where its bindings live) rather than a generic web process.
+  scoped_refptr<content::SiteInstance> site_instance =
+      content::SiteInstance::CreateForURL(profile, popup_url);
+  content::WebContents::CreateParams create_params(profile, std::move(site_instance));
+  std::unique_ptr<content::WebContents> popup = content::WebContents::Create(create_params);
   content::WebContents* raw = popup.get();
+  extensions::SetViewType(raw, extensions::mojom::ViewType::kExtensionPopup);
+  if (extensions::ExtensionsBrowserClient* ext_client =
+          extensions::ExtensionsBrowserClient::Get()) {
+    ext_client->CreateExtensionWebContentsObserver(raw);
+  }
 
   // Auto-size: install a delegate that forwards the renderer's preferred (content) size, then turn on
   // preferred-size mode so it actually reports one. The delegate also gives the popup a real
