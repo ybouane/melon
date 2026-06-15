@@ -46,6 +46,42 @@ const PLATFORM_LABELS: Record<string, string> = {
 };
 const PLATFORM_ORDER = ["claude", "codex", "cursor", "opencode"];
 
+/** Per-platform onboarding (install command · auth method · docs · context window). */
+const PLATFORM_ONBOARD: Record<
+  string,
+  { installHint: string; auth: "oauth" | "apikey" | "none"; authHint?: string; apiKeyEnv?: string; docsUrl: string; contextWindow: number }
+> = {
+  claude: {
+    installHint: "npm install -g @anthropic-ai/claude-code",
+    auth: "oauth",
+    authHint: "claude  # then run /login (uses your Claude subscription — no API key)",
+    docsUrl: "https://docs.anthropic.com/en/docs/claude-code",
+    contextWindow: 200_000,
+  },
+  codex: {
+    installHint: "npm install -g @openai/codex",
+    auth: "oauth",
+    authHint: "codex login",
+    docsUrl: "https://github.com/openai/codex",
+    contextWindow: 272_000,
+  },
+  cursor: {
+    installHint: "curl https://cursor.com/install -fsS | bash",
+    auth: "oauth",
+    authHint: "cursor-agent login",
+    docsUrl: "https://docs.cursor.com/cli",
+    contextWindow: 200_000,
+  },
+  opencode: {
+    installHint: "npm install -g opencode-ai",
+    auth: "apikey",
+    apiKeyEnv: "OPENROUTER_API_KEY",
+    authHint: "opencode auth login",
+    docsUrl: "https://opencode.ai/docs",
+    contextWindow: 200_000,
+  },
+};
+
 /** The CLI each harness needs installed (null = none). */
 const HARNESS_BIN: Record<string, string | null> = {
   claude: "claude", // dash-p drives the claude CLI
@@ -92,6 +128,18 @@ export async function availablePlatforms(): Promise<PlatformInfo[]> {
   );
   return ids.map((id) => {
     const list = byHarness.get(id) ?? [];
-    return { id, label: PLATFORM_LABELS[id] ?? id, models: list, available: list.some((m) => m.available) };
+    const ob = PLATFORM_ONBOARD[id];
+    return {
+      id: id as AdapterId,
+      label: PLATFORM_LABELS[id] ?? id,
+      models: list,
+      available: list.some((m) => m.available),
+      installHint: ob?.installHint,
+      auth: ob?.auth,
+      authHint: ob?.authHint,
+      apiKeyEnv: ob?.apiKeyEnv,
+      docsUrl: ob?.docsUrl,
+      contextWindow: ob?.contextWindow,
+    };
   });
 }

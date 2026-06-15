@@ -32,6 +32,18 @@ export interface PlatformInfo {
   label: string;
   models: ModelInfo[];
   available: boolean;
+  /** Shell command to install the harness CLI (shown / run when not available). */
+  installHint?: string;
+  /** How the harness authenticates: an interactive login command, an API key, or nothing. */
+  auth?: "oauth" | "apikey" | "none";
+  /** Command that performs the interactive login (auth === "oauth"). */
+  authHint?: string;
+  /** Env var the harness reads when auth === "apikey" (e.g. OPENAI_API_KEY). */
+  apiKeyEnv?: string;
+  /** Docs/setup URL. */
+  docsUrl?: string;
+  /** Approx context-window size (tokens) of the platform's default model, for the context meter. */
+  contextWindow?: number;
 }
 
 /** Normalized lifecycle state, drives the ambient badges (PLAN.md §13.3). */

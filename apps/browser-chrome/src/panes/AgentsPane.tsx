@@ -15,8 +15,26 @@ import DOMPurify from "dompurify";
 import { useClient, useCoreEvent } from "@melon/client";
 import type { AgentEvent, AgentRun, AgentRunId, AgentState, PlatformInfo } from "@melon/types";
 import { paneParams } from "./util.js";
+import { toolURL } from "../toolUrl.js";
 
 marked.setOptions({ gfm: true, breaks: true });
+
+// ── Platform brand logos (inline SVG) ──────────────────────────────────────────────────────────
+const PLATFORM_LOGOS: Record<string, string> = {
+  claude:
+    '<svg viewBox="0 0 24 24" width="20" height="20"><path fill="#D97757" d="M12 2.2l2.3 5.4 5.5 2.4-5.5 2.4L12 17.8l-2.3-5.4L4.2 10l5.5-2.4z"/></svg>',
+  codex:
+    '<svg viewBox="0 0 24 24" width="20" height="20"><circle cx="12" cy="12" r="10" fill="none" stroke="#10a37f" stroke-width="2"/><path fill="none" stroke="#10a37f" stroke-width="2" stroke-linecap="round" d="M8 10l-2.5 2L8 14M16 10l2.5 2L16 14"/></svg>',
+  cursor:
+    '<svg viewBox="0 0 24 24" width="20" height="20"><path fill="#bbb" d="M5 3l13 7-5.5 1.8L11 18z"/></svg>',
+  opencode:
+    '<svg viewBox="0 0 24 24" width="20" height="20"><rect x="3" y="4" width="18" height="16" rx="3" fill="none" stroke="#8a8aff" stroke-width="2"/><path fill="none" stroke="#8a8aff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M7 9l2.5 2.5L7 14M12 15h5"/></svg>',
+};
+function PlatformLogo({ id }: { id: string }): ReactNode {
+  const svg = PLATFORM_LOGOS[id];
+  if (!svg) return <span className="agent-logo-fallback">{id.slice(0, 1).toUpperCase()}</span>;
+  return <span className="agent-logo" dangerouslySetInnerHTML={{ __html: svg }} />;
+}
 
 // ── State → visual language ──────────────────────────────────────────────────────────────────
 const STATE_META: Record<AgentState, { label: string; glyph: string; color: string }> = {
@@ -279,26 +297,25 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
 
   return (
     <div className="agent">
-      {/* Sessions rail */}
-      <aside className="agent-rail">
-        <button className="agent-new" onClick={() => { setCreating(true); setActiveRun(null); }}>＋ New session</button>
-        <div className="agent-sessions">
-          {runs.length === 0 && <div className="agent-rail-empty">No sessions yet</div>}
-          {runs.map((r) => {
-            const m = STATE_META[r.state];
-            return (
-              <button key={r.id} className={`agent-session ${activeRun === r.id && !creating ? "on" : ""}`} onClick={() => { setActiveRun(r.id); setCreating(false); }}>
-                <span className="dot" style={{ color: m.color }}>{r.state === "thinking" || r.state === "running" ? <span className="spin">◐</span> : m.glyph}</span>
-                <span className="agent-session-title">{r.title || r.adapter}</span>
-                <span className="agent-session-plat">{r.adapter}</span>
-              </button>
-            );
-          })}
-        </div>
-      </aside>
-
-      {/* Main column */}
+      {/* Main column — the TAB itself IS the session (no session rail). */}
       <main className="agent-main">
+        {!creating && current && (
+          <header className="agent-head">
+            <PlatformLogo id={current.adapter} />
+            <span className="agent-head-title">{current.title || activePlatform?.label || "Agent"}</span>
+            <span className="agent-head-state" style={{ color: STATE_META[state].color }}>
+              {busy ? <span className="spin">◐</span> : STATE_META[state].glyph} {STATE_META[state].label}
+            </span>
+            <span style={{ flex: 1 }} />
+            <ContextMeter usage={usage} window={activePlatform?.contextWindow ?? 200_000} />
+            <button className="agent-head-btn" title="Compact the conversation to free up context"
+              onClick={() => { if (activeRun) { void client.call("agents.sendMessage", { runId: activeRun, text: "/compact" }).catch(() => {}); } }}>
+              Compact
+            </button>
+            <button className="agent-head-btn" title="Start a new session in this tab"
+              onClick={() => { setCreating(true); setActiveRun(null); }}>＋ New</button>
+          </header>
+        )}
         {creating ? (
           <NewSession
             platforms={platforms}
@@ -308,6 +325,10 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             setDraftModel={setDraftModel}
             backend={backend}
             setBackend={setBackend}
+            recent={runs}
+            onContinue={(id) => { setActiveRun(id); setCreating(false); }}
+            spaceId={spaceId}
+            onRecheck={() => client.call("agents.platforms", {}).then(setPlatforms).catch(() => {})}
           />
         ) : (
           <div className="agent-log">
@@ -360,6 +381,18 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   );
 }
 
+/** Latest-turn input tokens ≈ current context size; a slim meter + %, amber past 80%. */
+function ContextMeter({ usage, window: win }: { usage?: { i: number; o: number }; window: number }): ReactNode {
+  if (!usage || !usage.i) return null;
+  const pct = Math.min(100, Math.round((usage.i / win) * 100));
+  return (
+    <span className={`agent-ctx ${pct >= 80 ? "warn" : ""}`} title={`~${usage.i.toLocaleString()} / ${win.toLocaleString()} context tokens — Compact to free space`}>
+      <span className="agent-ctx-bar"><span className="agent-ctx-fill" style={{ width: `${pct}%` }} /></span>
+      {pct}%
+    </span>
+  );
+}
+
 function NewSession(props: {
   platforms: PlatformInfo[];
   draftPlatform: string | null;
@@ -368,23 +401,80 @@ function NewSession(props: {
   setDraftModel: (m: string) => void;
   backend: "sdk" | "dashp";
   setBackend: (b: "sdk" | "dashp") => void;
+  recent: AgentRun[];
+  onContinue: (id: AgentRunId) => void;
+  spaceId?: string;
+  onRecheck: () => void;
 }): ReactNode {
   const pl = props.platforms.find((p) => p.id === props.draftPlatform);
+  const runInTerminal = (command: string) => {
+    window.open(toolURL("terminal", props.spaceId ? { spaceId: props.spaceId, command } : { command }), "_blank");
+  };
   return (
     <div className="agent-new-flow">
       <div className="agent-new-head">
         <div className="agent-new-title">New agent session</div>
         <div className="agent-new-sub">Pick a platform — it's fixed for the session. You can change the model anytime.</div>
       </div>
+
+      {props.recent.length > 0 && (
+        <div className="agent-continue">
+          <div className="agent-pill-k">Continue a session</div>
+          <div className="agent-continue-row">
+            {props.recent.slice(0, 6).map((r) => {
+              const m = STATE_META[r.state];
+              return (
+                <button key={r.id} className="agent-continue-card" onClick={() => props.onContinue(r.id)}>
+                  <PlatformLogo id={r.adapter} />
+                  <span className="agent-continue-title">{r.title || r.adapter}</span>
+                  <span className="dot" style={{ color: m.color }}>{r.state === "thinking" || r.state === "running" ? <span className="spin">◐</span> : m.glyph}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <div className="agent-platforms">
         {props.platforms.map((p) => (
-          <button key={p.id} className={`agent-platform ${props.draftPlatform === p.id ? "on" : ""} ${p.available ? "" : "off"}`} onClick={() => p.available && props.setDraftPlatform(p.id)} disabled={!p.available}>
+          <button key={p.id} className={`agent-platform ${props.draftPlatform === p.id ? "on" : ""} ${p.available ? "" : "off"}`} onClick={() => props.setDraftPlatform(p.id)}>
+            <PlatformLogo id={p.id} />
             <span className="agent-platform-name">{p.label}</span>
             <span className="agent-platform-meta">{p.available ? `${p.models.length} model${p.models.length === 1 ? "" : "s"}` : "not installed"}</span>
           </button>
         ))}
       </div>
-      {pl && (
+
+      {pl && !pl.available && (
+        <div className="agent-onboard">
+          <div className="agent-onboard-title">Set up {pl.label}</div>
+          {pl.installHint && (
+            <div className="agent-onboard-row">
+              <code className="agent-onboard-cmd">{pl.installHint}</code>
+              <button className="agent-onboard-btn" onClick={() => runInTerminal(pl.installHint!)}>Install in Terminal</button>
+              <button className="agent-onboard-btn ghost" onClick={() => navigator.clipboard.writeText(pl.installHint!)}>Copy</button>
+            </div>
+          )}
+          {pl.auth === "oauth" && pl.authHint && (
+            <div className="agent-onboard-row">
+              <span className="agent-onboard-note">Then sign in:</span>
+              <button className="agent-onboard-btn" onClick={() => runInTerminal(pl.authHint!)}>Authenticate</button>
+            </div>
+          )}
+          {pl.auth === "apikey" && (
+            <div className="agent-onboard-row">
+              <span className="agent-onboard-note">Needs an API key{pl.apiKeyEnv ? ` (${pl.apiKeyEnv})` : ""}. Run its login:</span>
+              {pl.authHint && <button className="agent-onboard-btn" onClick={() => runInTerminal(pl.authHint!)}>Sign in</button>}
+            </div>
+          )}
+          <div className="agent-onboard-row">
+            <button className="agent-onboard-btn ghost" onClick={props.onRecheck}>Re-check</button>
+            {pl.docsUrl && <a className="agent-onboard-link" href={pl.docsUrl} target="_blank" rel="noreferrer">Docs ↗</a>}
+          </div>
+        </div>
+      )}
+
+      {pl && pl.available && (
         <div className="agent-model-row">
           <span className="agent-pill-k">Model</span>
           <select value={props.draftModel} onChange={(e) => props.setDraftModel(e.target.value)}>
@@ -392,7 +482,7 @@ function NewSession(props: {
           </select>
         </div>
       )}
-      {props.draftPlatform === "claude" && (
+      {props.draftPlatform === "claude" && pl?.available && (
         <div className="agent-backend">
           <span className="agent-pill-k">Engine</span>
           <div className="agent-seg">
@@ -532,4 +622,36 @@ const CSS = `
 .agent-seg button{border:0;background:transparent;color:var(--text-faint,#9a9b9f);font:inherit;font-size:12px;font-weight:600;padding:5px 12px;border-radius:7px;cursor:pointer}
 .agent-seg button.on{background:#3a6fb5;color:#fff}
 .agent-backend-note{font-size:11px;color:var(--text-faint,#83848a)}
+/* Session header (tab = session) */
+.agent-head{display:flex;align-items:center;gap:9px;padding:8px 12px;border-bottom:1px solid var(--border-subtle,#26272b);background:var(--bg-sunken,#161719)}
+.agent-head-title{font-size:13px;font-weight:600;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.agent-head-state{font-size:11px;font-weight:600;display:flex;align-items:center;gap:4px}
+.agent-head-btn{border:1px solid var(--border,#34353a);background:var(--bg-raised,#202126);color:var(--text,#e6e7ea);font:inherit;font-size:11px;font-weight:600;padding:4px 9px;border-radius:7px;cursor:pointer}
+.agent-head-btn:hover{border-color:#4279c4}
+.agent-ctx{display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--text-faint,#9a9b9f)}
+.agent-ctx-bar{width:60px;height:5px;border-radius:3px;background:#2c2d32;overflow:hidden}
+.agent-ctx-fill{display:block;height:100%;background:#57c7ff;border-radius:3px}
+.agent-ctx.warn .agent-ctx-fill{background:#ff9f43}
+.agent-ctx.warn{color:#ffb86b}
+/* Brand logos */
+.agent-logo,.agent-logo svg{display:inline-flex;width:20px;height:20px;flex:0 0 auto}
+.agent-logo-fallback{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:5px;background:#34353a;font-size:11px;font-weight:700}
+/* Continue + platform cards */
+.agent-continue{display:flex;flex-direction:column;gap:8px}
+.agent-continue-row{display:flex;gap:9px;flex-wrap:wrap}
+.agent-continue-card{display:flex;align-items:center;gap:8px;padding:8px 11px;border:1px solid var(--border,#34353a);border-radius:10px;background:var(--bg-raised,#202126);cursor:pointer;max-width:220px}
+.agent-continue-card:hover{border-color:#4279c4}
+.agent-continue-title{font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.agent-platform{flex-direction:row !important;align-items:center !important;gap:9px !important}
+.agent-platform-name{font-size:14px}
+/* Onboarding */
+.agent-onboard{display:flex;flex-direction:column;gap:9px;max-width:560px;padding:14px;border:1px solid var(--border,#34353a);border-radius:13px;background:var(--bg-raised,#202126)}
+.agent-onboard-title{font-size:13px;font-weight:700}
+.agent-onboard-row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.agent-onboard-cmd{font-family:var(--font-mono,monospace);font-size:11.5px;background:#15161a;border:1px solid var(--border,#34353a);border-radius:7px;padding:5px 9px;color:#cfe3ff}
+.agent-onboard-btn{border:1px solid #3a6fb5;background:#2f5b97;color:#fff;font:inherit;font-size:11.5px;font-weight:600;padding:5px 11px;border-radius:7px;cursor:pointer}
+.agent-onboard-btn.ghost{background:transparent;border-color:var(--border,#34353a);color:var(--text,#e6e7ea)}
+.agent-onboard-btn:hover{filter:brightness(1.1)}
+.agent-onboard-note{font-size:12px;color:var(--text-faint,#9a9b9f)}
+.agent-onboard-link{font-size:12px;color:#6ca8ff;text-decoration:none}
 `;
