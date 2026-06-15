@@ -107,6 +107,8 @@ private struct SpaceEditorView: View {
 
     @State private var name: String
     @State private var icon: String
+    /// Bumped by "More Emoji" to focus the hidden capture field + open the Character Palette.
+    @State private var emojiTrigger = 0
     @State private var hue: Double = 0.55
     @State private var sat: Double = 0.35
     @State private var bri: Double = 0.91
@@ -210,13 +212,20 @@ private struct SpaceEditorView: View {
                 }
             }
             HStack(spacing: 8) {
-                pillButton("face.smiling", "More Emoji") { NSApp.orderFrontCharacterPalette(nil) }
+                // Opens the macOS Character Palette — but routed at the hidden capture field below, so the
+                // chosen emoji becomes the ICON (not inserted into the focused Space-name field).
+                pillButton("face.smiling", "More Emoji") { emojiTrigger += 1 }
                 pillButton("photo", "Upload Image") { uploadImage() }
                 if SpaceIcons.image(for: icon) != nil {
                     Text("custom image").font(.system(size: 11)).foregroundStyle(EditorTheme.label)
                 }
             }
         }
+        // Invisible sink the Character Palette inserts into → set as the icon.
+        .background(EmojiCaptureField(trigger: emojiTrigger) { emoji in
+            let trimmed = emoji.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { icon = trimmed }
+        }.frame(width: 1, height: 1).opacity(0.02))
     }
 
     private func pillButton(_ sf: String, _ title: String, _ action: @escaping () -> Void) -> some View {
@@ -371,6 +380,50 @@ private struct SpaceEditorView: View {
     }
 }
 
+// MARK: - Emoji capture (route the Character Palette to the icon, not the name field)
+
+/// An (effectively) invisible AppKit text field used solely to capture one emoji from the macOS Character
+/// Palette. The palette inserts into the first responder's FIELD EDITOR — so we make this field first
+/// responder right before opening it, then its delegate reports the inserted emoji and clears the field.
+/// AppKit (not a SwiftUI TextField) because the field editor is what the palette targets.
+private struct EmojiCaptureField: NSViewRepresentable {
+    var trigger: Int
+    var onEmoji: (String) -> Void
+
+    func makeNSView(context: Context) -> NSTextField {
+        let tf = NSTextField()
+        tf.isBezeled = false; tf.drawsBackground = false; tf.isEditable = true; tf.isSelectable = true
+        tf.focusRingType = .none; tf.delegate = context.coordinator
+        tf.font = .systemFont(ofSize: 1)
+        context.coordinator.field = tf
+        return tf
+    }
+
+    func updateNSView(_ nsView: NSTextField, context: Context) {
+        guard context.coordinator.lastTrigger != trigger else { return }
+        context.coordinator.lastTrigger = trigger
+        // Defer so the field is in a window; focus it, then open the palette so the emoji lands here.
+        DispatchQueue.main.async {
+            nsView.window?.makeFirstResponder(nsView)
+            NSApp.orderFrontCharacterPalette(nsView)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(onEmoji: onEmoji) }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        weak var field: NSTextField?
+        var lastTrigger = 0
+        let onEmoji: (String) -> Void
+        init(onEmoji: @escaping (String) -> Void) { self.onEmoji = onEmoji }
+        func controlTextDidChange(_ obj: Notification) {
+            guard let tf = obj.object as? NSTextField, let last = tf.stringValue.last else { return }
+            onEmoji(String(last))   // last grapheme = the just-inserted emoji
+            tf.stringValue = ""     // keep the sink empty for the next pick
+        }
+    }
+}
+
 // MARK: - Soft button style
 
 private struct SoftButton: ButtonStyle {
@@ -389,30 +442,48 @@ private struct SoftButton: ButtonStyle {
     }
 }
 
-// MARK: - Circular HSB color wheel
+// MARK: - Circular HSB color wheel (faceted "flower" of color cells)
 
-/// A premium radial color wheel: angle = hue, radius = saturation (white centre → saturated rim),
-/// dimmed by `brightness`. Drag anywhere to pick. Inspired by the concentric-wheel concept.
+/// A premium radial HSB wheel rendered as concentric rings of angular CELLS — straight-edged quads that
+/// read as the parallelogram/petal "flower" pattern. angle = hue, radius = saturation (near-white centre
+/// → fully-saturated rim); each cell is shown at the current `brightness`. Drag anywhere to pick.
 private struct ColorWheel: View {
     @Binding var hue: Double
     @Binding var sat: Double
     var brightness: Double
 
-    private let hueStops: [Color] = stride(from: 0.0, through: 1.0, by: 1.0 / 24.0)
-        .map { Color(hue: $0, saturation: 1, brightness: 1) }
+    private let rings = 7
+    private let segments = 24
 
     var body: some View {
         GeometryReader { geo in
-            let d = min(geo.size.width, geo.size.height)
-            let r = d / 2
+            let r = min(geo.size.width, geo.size.height) / 2
             let c = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
-            ZStack {
-                Circle().fill(AngularGradient(gradient: Gradient(colors: hueStops), center: .center))
-                Circle().fill(RadialGradient(gradient: Gradient(colors: [.white, .white.opacity(0)]),
-                                             center: .center, startRadius: 0, endRadius: r))
-                Circle().fill(Color.black.opacity(1 - brightness))
-                Circle().stroke(Color.white.opacity(0.10), lineWidth: 1)
+            Canvas { ctx, _ in
+                let aGap = (2 * Double.pi / Double(segments)) * 0.10   // angular gap → thin dark facet lines
+                let rGap = (Double(r) / Double(rings)) * 0.12          // radial gap between rings
+                for i in 0..<rings {
+                    let r0 = Double(r) * Double(i) / Double(rings) + (i == 0 ? 0 : rGap / 2)
+                    let r1 = Double(r) * Double(i + 1) / Double(rings) - rGap / 2
+                    // Saturation rises outward; the innermost ring is nearly white.
+                    let satRing = Double(i + 1) / Double(rings)
+                    for j in 0..<segments {
+                        let a0 = Double(j) / Double(segments) * 2 * Double.pi + aGap / 2
+                        let a1 = Double(j + 1) / Double(segments) * 2 * Double.pi - aGap / 2
+                        let hueCell = (Double(j) + 0.5) / Double(segments)
+                        var p = Path()
+                        p.move(to: pt(c, r0, a0))
+                        p.addLine(to: pt(c, r1, a0))
+                        p.addLine(to: pt(c, r1, a1))
+                        p.addLine(to: pt(c, r0, a1))
+                        p.closeSubpath()
+                        ctx.fill(p, with: .color(Color(hue: hueCell, saturation: satRing, brightness: brightness)))
+                    }
+                }
             }
+            .background(Circle().fill(Color.black.opacity(0.25)))
+            .clipShape(Circle())
+            .overlay(Circle().stroke(Color.white.opacity(0.10), lineWidth: 1))
             .compositingGroup()
             .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
             .overlay(knob(center: c, radius: r))
@@ -425,6 +496,10 @@ private struct ColorWheel: View {
                 sat = r > 0 ? Double(dist / r) : 0
             })
         }
+    }
+
+    private func pt(_ c: CGPoint, _ radius: Double, _ angle: Double) -> CGPoint {
+        CGPoint(x: c.x + CGFloat(cos(angle) * radius), y: c.y + CGFloat(sin(angle) * radius))
     }
 
     private func knob(center c: CGPoint, radius r: CGFloat) -> some View {
