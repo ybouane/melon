@@ -27,7 +27,7 @@ interface NodePty {
 }
 
 export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
-  const terms = new Map<string, { pty: IPtyLike; session: TerminalSession }>();
+  const terms = new Map<string, { pty: IPtyLike; session: TerminalSession; spaceId: string }>();
   let nodePty: NodePty | null = null;
   let loadAttempted = false;
 
@@ -96,7 +96,7 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           alive: true,
           createdAt: Date.now(),
         };
-        terms.set(id, { pty: p, session });
+        terms.set(id, { pty: p, session, spaceId });
         p.onData((data) => ctx.streamOut({ t: "stream.data", streamId: id, data }));
         p.onExit(() => {
           session.alive = false;
@@ -117,6 +117,23 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       "pty.kill": ({ id }) => {
         terms.get(id)?.pty.kill();
         terms.delete(id);
+      },
+      // Disconnect a REMOTE space without closing it: kill its live ssh terminal sessions (the persistent
+      // logins). One-shot ssh ops (fs/git) re-auth on demand, so there's nothing else to drop.
+      "ssh.disconnect": ({ spaceId }) => {
+        let killed = 0;
+        for (const [id, t] of terms) {
+          if (t.spaceId !== spaceId) continue;
+          try {
+            t.pty.kill();
+          } catch {
+            /* already gone */
+          }
+          ctx.streamOut({ t: "stream.close", streamId: id });
+          terms.delete(id);
+          killed++;
+        }
+        return { killed };
       },
       "pty.list": async ({ spaceId }) => {
         await ctx.requireSpace(spaceId);

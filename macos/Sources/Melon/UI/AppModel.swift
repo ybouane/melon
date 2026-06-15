@@ -89,14 +89,34 @@ final class AppModel: ObservableObject {
         checkRemoteConnections()
     }
 
+    /// Spaces the user explicitly DISCONNECTED — don't auto-probe/reconnect them until they reconnect.
+    private var manuallyDisconnected: Set<String> = []
+
     /// Preflight each REMOTE space's host so the sidebar can show a green "connected" dot. Runs in the
     /// background (BatchMode ssh, fast); refreshed whenever the spaces list refreshes.
     func checkRemoteConnections() {
         for s in spaces {
-            guard let host = s.folder?.ssh, !host.isEmpty else { continue }
+            guard let host = s.folder?.ssh, !host.isEmpty, !manuallyDisconnected.contains(s.id) else { continue }
             let id = s.id
             Task { let r = await checkSsh(host); await MainActor.run { sshConnected[id] = r.ok } }
         }
+    }
+
+    /// Whether a space has been manually disconnected (drives the Connect/Disconnect menu item).
+    func isDisconnected(_ id: String) -> Bool { manuallyDisconnected.contains(id) }
+
+    /// Disconnect a remote space WITHOUT closing it: drop its live ssh terminals + stop probing. The space
+    /// stays in the sidebar; reconnect re-establishes on demand.
+    func disconnectSpace(_ id: String) {
+        manuallyDisconnected.insert(id)
+        sshConnected[id] = false
+        Task { _ = try? await client.call("ssh.disconnect", params: ["spaceId": id], as: [String: Int]?.self) }
+    }
+
+    /// Re-enable a previously disconnected remote space and re-probe its host.
+    func connectSpace(_ id: String) {
+        manuallyDisconnected.remove(id)
+        checkRemoteConnections()
     }
 
     /// Parse an activity snapshot dict (spaceStatus + agent runs + terminals) into the published state.

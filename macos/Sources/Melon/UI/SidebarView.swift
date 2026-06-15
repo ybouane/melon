@@ -432,6 +432,14 @@ private struct SpaceSwitcher: View {
                     .contextMenu {
                         Button("Edit Space…") { edit(space) }
                         Button("Rename…") { rename(space) }
+                        if space.folder?.ssh != nil {
+                            Divider()
+                            if model.isDisconnected(space.id) {
+                                Button("Connect") { model.connectSpace(space.id) }
+                            } else {
+                                Button("Disconnect") { model.disconnectSpace(space.id) }
+                            }
+                        }
                         Divider()
                         Button("Delete Space", role: .destructive) { delete(space) }.disabled(model.spaces.count <= 1)
                     }
