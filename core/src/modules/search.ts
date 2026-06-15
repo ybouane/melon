@@ -11,6 +11,7 @@
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { rgPath } from "@vscode/ripgrep";
+import { remoteFiles } from "./remote-fs.js";
 import type { SearchHit, Space } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
@@ -164,8 +165,11 @@ export const searchModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         query(await ctx.requireSpace(spaceId), q, kinds, { regex: !!regex, caseSensitive: !!caseSensitive }),
       "search.files": async ({ spaceId, query: q, limit }) => {
         const space = await ctx.requireSpace(spaceId);
-        if (!space.folder) return [];
-        const files = await rgFiles(space.folder.path);
+        if (!space.folder?.path && !space.folder?.ssh) return [];
+        // Remote spaces: list files over ssh (rg/find on the host); local: ripgrep.
+        const files = space.folder?.ssh
+          ? await remoteFiles(space.folder.ssh, space.folder.path ?? "~")
+          : await rgFiles(space.folder!.path);
         return fuzzyFilter(files, q, limit ?? 50);
       },
       // ripgrep needs no index — there is nothing to (re)build (VS Code parity).

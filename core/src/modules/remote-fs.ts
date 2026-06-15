@@ -60,3 +60,19 @@ export const remoteRename = (host: string, root: string, from: string, to: strin
 
 export const remoteDelete = (host: string, root: string, path: string): Promise<unknown> =>
   sshExec(host, `cd ${root} && rm -rf -- ${q(path)}`);
+
+export const remoteMove = (host: string, root: string, from: string, to: string): Promise<unknown> =>
+  sshExec(host, `cd ${root} && mkdir -p -- "$(dirname -- ${q(to)})" && mv -- ${q(from)} ${q(to)}`);
+
+/// List all files under the remote root (relative paths) for Quick-Open search — rg if present, else find.
+export async function remoteFiles(host: string, root: string): Promise<string[]> {
+  const cmd =
+    `cd ${root} && { command -v rg >/dev/null 2>&1 && rg --files 2>/dev/null || ` +
+    `find . -type f -not -path '*/.git/*' -not -path '*/node_modules/*' 2>/dev/null | sed 's|^\\./||'; } | head -5000`;
+  try {
+    const out = await sshExec(host, cmd);
+    return out.split("\n").map((s) => s.replace(/\r$/, "")).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
