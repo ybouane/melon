@@ -342,7 +342,9 @@ final class BrowserModel: ObservableObject {
     // Per-pane navigation (each pane's header acts on its own tab).
     func back(_ id: UUID)    { hosts[id]?.goBack() }
     func forward(_ id: UUID) { hosts[id]?.goForward() }
-    func reload(_ id: UUID)  { hosts[id]?.reload() }
+    // Internal tool tabs (terminal/files/agent/…) are native surfaces, NOT web pages — never reload them
+    // (⌘R / the reload button would blow away terminal/editor/agent state).
+    func reload(_ id: UUID)  { guard info(id)?.kind != .tool else { return }; hosts[id]?.reload() }
     func stop(_ id: UUID)    { hosts[id]?.stop() }
     func load(_ id: UUID, _ url: URL) { if let h = hosts[id] { navigate(h, to: url) } }
     /// A pane's back/forward history (for its header's long-press history menu).
@@ -623,7 +625,7 @@ final class BrowserModel: ObservableObject {
 
     func goBack()    { activeTabId.flatMap { hosts[$0] }?.goBack() }
     func goForward() { activeTabId.flatMap { hosts[$0] }?.goForward() }
-    func reload()    { activeTabId.flatMap { hosts[$0] }?.reload() }
+    func reload()    { if let id = activeTabId { reload(id) } }   // no-ops on native tool tabs
     func stop()      { activeTabId.flatMap { hosts[$0] }?.stop() }
 
     // MARK: - Internals
