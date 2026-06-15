@@ -11,8 +11,8 @@ import { Icon, IconButton, Slider, Swatch, TextButton, TextInput, PanelSection }
 import { paneParams } from "./util.js";
 import { saveBlob, getAutosave, setAutosave } from "./save.js";
 import { computeGeo, paintComposition, rscaleFor, type Annotation, type Pt, type FrameOpts } from "./editorCompose.js";
+import { FontPicker, EDITOR_CONTROLS_CSS } from "./editorControls.js";
 
-const FONTS = ["Inter", "Poppins", "Playfair Display", "Caveat", "Bebas Neue", "Roboto Mono"];
 interface Preset { name: string; ratio: number | null }
 const PRESETS: Preset[] = [
   { name: "Default", ratio: null },
@@ -54,8 +54,10 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const [gradient, setGradient] = useState<[string, string] | null>(null);
   const [title, setTitle] = useState("");
   const [caption, setCaption] = useState("");
-  const [titleSize] = useState(120);
-  const [captionSize] = useState(66);
+  const [titleSize, setTitleSize] = useState(120);
+  const [captionSize, setCaptionSize] = useState(66);
+  const [titleFont, setTitleFont] = useState("Poppins");
+  const [captionFont, setCaptionFont] = useState("Inter");
   const [exporting, setExporting] = useState(false);
   const [toast, setToast] = useState("");
   const [filmstrip, setFilmstrip] = useState<string | null>(null);
@@ -64,7 +66,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   // Annotations (static overlay drawn on every frame — the screenshot tools brought into video).
   const [tool, setTool] = useState<Tool>("none");
   const [color, setColor] = useState(COLORS[0]!);
-  const [width, setWidth] = useState(14);
+  const [width, setWidth] = useState(7);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [redo, setRedo] = useState<Annotation[]>([]);
   const [draft, setDraft] = useState<Annotation | null>(null);
@@ -130,9 +132,9 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   }, [clipId, ready, duration, sw, sh]);
   // SHARED composition with the screenshot studio (editorCompose) → identical wrapping/spacing/grain.
   const frameOpts: FrameOpts = useMemo(() => ({
-    padding, title, caption, titleFont: "Poppins", captionFont: "Inter",
+    padding, title, caption, titleFont, captionFont,
     titleSize, captionSize, gradient, ratio: preset.ratio ?? null,
-  }), [padding, title, caption, titleSize, captionSize, gradient, preset]);
+  }), [padding, title, caption, titleFont, captionFont, titleSize, captionSize, gradient, preset]);
   const geo = useMemo(() => computeGeo(sw, sh, frameOpts), [sw, sh, frameOpts]);
 
   // Single paint used by both preview and export. `vid` lets export drive a SEPARATE offscreen video so
@@ -141,10 +143,10 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     const v = vid ?? videoRef.current;
     if (!v) return;
     paintComposition(ctx, scale, {
-      geo, gradient, titleFont: "Poppins", captionFont: "Inter",
+      geo, gradient, titleFont, captionFont,
       media: v, mediaW: sw, mediaH: sh, crop: null, annotations, draft,
     });
-  }, [geo, gradient, sw, sh, annotations, draft]);
+  }, [geo, gradient, titleFont, captionFont, sw, sh, annotations, draft]);
 
   // Preview render. The rAF loop and the canvas sizing are SEPARATE effects, and the loop reads the
   // latest paint/geo through refs — so editing (annotations, padding, title…) never tears down and
@@ -254,10 +256,19 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       const done = new Promise<void>((res) => { rec.onstop = () => res(); });
       ev.currentTime = trim[0];
       await new Promise((r) => { ev.onseeked = () => r(null); });
-      rec.start();
-      void ev.play();
+      // Start PLAYING before recording — otherwise the first rAF runs while ev.paused is still true
+      // (play() is async) and the loop stopped instantly → an EMPTY file. Use a timeslice so chunks
+      // flush periodically, and end on `ended`/trim-end (not `paused`).
+      await ev.play().catch(() => {});
+      paint(octx, 1, ev); // prime a frame so the captured stream isn't blank
+      rec.start(200);
+      const end = Math.max(trim[1], trim[0] + 0.1);
       let raf = 0;
-      const draw = () => { paint(octx, 1, ev); if (ev.currentTime < trim[1] && !ev.paused) raf = requestAnimationFrame(draw); else { cancelAnimationFrame(raf); ev.pause(); rec.stop(); } };
+      const draw = () => {
+        paint(octx, 1, ev);
+        if (!ev.ended && ev.currentTime < end) raf = requestAnimationFrame(draw);
+        else { cancelAnimationFrame(raf); ev.pause(); if (rec.state !== "inactive") rec.stop(); }
+      };
       raf = requestAnimationFrame(draw);
       await done;
       const blob = new Blob(chunks, { type: mime.split(";")[0] });
@@ -273,7 +284,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
 
   return (
     <div className="stu-root">
-      <style>{CSS}</style>
+      <style>{CSS + EDITOR_CONTROLS_CSS}</style>
       <div className="mln-toolbar stu-toolbar" style={{ flexWrap: "wrap", rowGap: 8 }}>
         {TOOLS.map((t) => (
           <IconButton key={t.id} on={tool === t.id} title={t.label} onClick={() => pickTool(tool === t.id ? "none" : t.id)}>
@@ -290,7 +301,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         <div className="stu-thick">
           <span className="mln-label">Size</span>
           <div style={{ width: 110 }}>
-            <Slider value={width} min={2} max={40} onChange={setWidth} />
+            <Slider value={width} min={1} max={20} onChange={setWidth} />
           </div>
         </div>
         <div style={{ flex: 1 }} />
@@ -342,8 +353,24 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
           <PanelSection label="Padding">
             <Slider value={padding} min={0} max={260} onChange={setPadding} />
           </PanelSection>
-          <PanelSection label="Title"><TextInput value={title} onChange={setTitle} placeholder="Add a title above…" /></PanelSection>
-          <PanelSection label="Caption"><TextInput value={caption} onChange={setCaption} placeholder="Add a caption below…" /></PanelSection>
+          <PanelSection label="Title">
+            <TextInput value={title} onChange={setTitle} placeholder="Add a title above…" />
+            {title.trim() !== "" && (
+              <div className="edtextopts">
+                <FontPicker value={titleFont} onChange={setTitleFont} />
+                <div className="edsizerow"><span className="mln-label">Size</span><Slider value={titleSize} min={40} max={260} onChange={setTitleSize} /></div>
+              </div>
+            )}
+          </PanelSection>
+          <PanelSection label="Caption">
+            <TextInput value={caption} onChange={setCaption} placeholder="Add a caption below…" />
+            {caption.trim() !== "" && (
+              <div className="edtextopts">
+                <FontPicker value={captionFont} onChange={setCaptionFont} />
+                <div className="edsizerow"><span className="mln-label">Size</span><Slider value={captionSize} min={20} max={160} onChange={setCaptionSize} /></div>
+              </div>
+            )}
+          </PanelSection>
           <PanelSection label="Save">
             <label className="stu-check">
               <input type="checkbox" checked={askWhereToSave} onChange={(e) => { setAskWhereToSave(e.target.checked); setAutosave(!e.target.checked); }} />

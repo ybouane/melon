@@ -117,7 +117,7 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   const [tool, setTool] = useState<Tool>("arrow");
   void fontTick;
   const [color, setColor] = useState((prefs.color as string) ?? COLORS[0]!);
-  const [width, setWidth] = useState((prefs.width as number) ?? 14);
+  const [width, setWidth] = useState((prefs.width as number) ?? 7);
 
   // Frame — background defaults to NONE (transparent): padding gives a floating screenshot + shadow on
   // a transparent PNG. A gradient is opt-in.
@@ -379,7 +379,7 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
         <div className="stu-thick">
           <span className="mln-label">Size</span>
           <div style={{ width: 110 }}>
-            <Slider value={width} min={2} max={30} onChange={setWidth} />
+            <Slider value={width} min={1} max={16} onChange={setWidth} />
           </div>
         </div>
         <div style={{ flex: 1 }} />
