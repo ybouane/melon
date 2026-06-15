@@ -205,11 +205,15 @@ final class AppModel: ObservableObject {
         spaces[i].accent = hex
     }
 
-    /// Persist a new spaces ORDER (drag-reorder in the space bar). Optimistically reorders in memory, then
-    /// writes the order to the Core so it survives relaunch.
-    func reorderSpaces(_ orderedIds: [String]) {
+    /// Reorder the spaces IN MEMORY only (live drag feedback) — no Core round-trip.
+    func reorderSpacesLocal(_ orderedIds: [String]) {
         let rank = Dictionary(uniqueKeysWithValues: orderedIds.enumerated().map { ($0.element, $0.offset) })
         spaces.sort { (rank[$0.id] ?? .max) < (rank[$1.id] ?? .max) }
+    }
+
+    /// Persist the final spaces ORDER (on drop) so it survives relaunch.
+    func reorderSpaces(_ orderedIds: [String]) {
+        reorderSpacesLocal(orderedIds)
         Task { _ = try? await client.call("spaces.reorder", params: ["order": orderedIds], as: Bool?.self) }
     }
 

@@ -462,7 +462,7 @@ private struct SpaceDropDelegate: DropDelegate {
         guard let from = ids.firstIndex(of: dragged), let to = ids.firstIndex(of: targetId) else { return }
         ids.remove(at: from)
         ids.insert(dragged, at: to)
-        model.reorderSpaces(ids)   // optimistic in-memory reorder for live feedback
+        model.reorderSpacesLocal(ids)   // in-memory only — live feedback without spamming the Core
     }
     func performDrop(info: DropInfo) -> Bool {
         SpaceDragState.dragged = nil
