@@ -42,6 +42,8 @@ final class AppModel: ObservableObject {
     @Published var spaceStatus: [String: AmbientStatus] = [:]
     /// SSH hosts from ~/.ssh/config, for the remote-space picker (loaded lazily by the Space editor).
     @Published var sshHosts: [SshHost] = []
+    /// Live reachability of each REMOTE space's host (spaceId → connected), for the sidebar's green dot.
+    @Published var sshConnected: [String: Bool] = [:]
     /// Live agent runs + terminal count from the Core's activity snapshot (drives the Activity panel, §13).
     @Published var agentRuns: [AgentRunInfo] = []
     @Published var terminalCount = 0
@@ -84,6 +86,17 @@ final class AppModel: ObservableObject {
         // Seed the Activity panel with the current snapshot (events keep it live afterward).
         if let data = try? await client.callRaw("activity.snapshot"),
            let snap = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { applySnapshot(snap) }
+        checkRemoteConnections()
+    }
+
+    /// Preflight each REMOTE space's host so the sidebar can show a green "connected" dot. Runs in the
+    /// background (BatchMode ssh, fast); refreshed whenever the spaces list refreshes.
+    func checkRemoteConnections() {
+        for s in spaces {
+            guard let host = s.folder?.ssh, !host.isEmpty else { continue }
+            let id = s.id
+            Task { let r = await checkSsh(host); await MainActor.run { sshConnected[id] = r.ok } }
+        }
     }
 
     /// Parse an activity snapshot dict (spaceStatus + agent runs + terminals) into the published state.
@@ -183,6 +196,22 @@ final class AppModel: ObservableObject {
     func renameSpace(_ id: String, to name: String) { guard !name.isEmpty else { return }; updateSpace(id, ["name": name]) }
     func setSpaceAccent(_ id: String, _ hex: String) { updateSpace(id, ["accent": hex]) }
     func setSpaceIcon(_ id: String, _ icon: String) { updateSpace(id, ["icon": icon]) }
+
+    /// Live, UNSAVED accent preview for the space being edited: mutate the in-memory `spaces` so the whole
+    /// window frame + sidebar reflect the colour as the user drags the wheel, WITHOUT persisting. The
+    /// editor reverts (passes the original hex) on Cancel and persists via `updateSpace` on Save.
+    func previewAccent(_ id: String, _ hex: String?) {
+        guard let i = spaces.firstIndex(where: { $0.id == id }) else { return }
+        spaces[i].accent = hex
+    }
+
+    /// Persist a new spaces ORDER (drag-reorder in the space bar). Optimistically reorders in memory, then
+    /// writes the order to the Core so it survives relaunch.
+    func reorderSpaces(_ orderedIds: [String]) {
+        let rank = Dictionary(uniqueKeysWithValues: orderedIds.enumerated().map { ($0.element, $0.offset) })
+        spaces.sort { (rank[$0.id] ?? .max) < (rank[$1.id] ?? .max) }
+        Task { _ = try? await client.call("spaces.reorder", params: ["order": orderedIds], as: Bool?.self) }
+    }
 
     /// Delete a Space; switches the active Space if the deleted one was active.
     func deleteSpace(_ id: String) {

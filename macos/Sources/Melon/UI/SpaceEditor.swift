@@ -51,32 +51,79 @@ struct SpaceIconView: View {
 @MainActor
 enum SpaceEditor {
     private static var panel: NSPanel?
+    private static var clickMonitor: Any?
 
     static func present(space: Space?, model: AppModel, over parent: NSWindow) {
         dismiss()
         model.loadSshHosts()
+        let originalAccent = space?.accent   // restore the live preview on Cancel
         let view = SpaceEditorView(
             space: space, model: model,
+            onLivePreview: { hex in if let space { model.previewAccent(space.id, hex) } },
             onSave: { name, icon, accent, folder, ssh in
                 if let space {
-                    model.updateSpace(space.id, ["name": name, "accent": accent, "icon": icon])
+                    var patch: [String: Any] = ["name": name, "accent": accent, "icon": icon]
+                    if let folder, !folder.isEmpty {
+                        var fb: [String: Any] = ["path": folder]
+                        if let ssh, !ssh.isEmpty { fb["ssh"] = ssh }
+                        patch["folder"] = fb
+                    } else {
+                        patch["folder"] = NSNull()    // cleared → folder-less (browse) space
+                    }
+                    model.updateSpace(space.id, patch)
                 } else {
                     model.createSpace(name: name, folder: folder, icon: icon, accent: accent, ssh: ssh)
                 }
                 dismiss()
             },
-            onCancel: { dismiss() })
+            onCancel: { if let space { model.previewAccent(space.id, originalAccent) }; dismiss() })
+        let cancel = { if let space { model.previewAccent(space.id, originalAccent) }; dismiss() }
         let hosting = NSHostingView(rootView: view)
         hosting.frame = NSRect(x: 0, y: 0, width: 500, height: 640)
-        let p = NSPanel(contentRect: hosting.frame, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
-        p.titlebarAppearsTransparent = true
-        p.titleVisibility = .hidden
+        hosting.wantsLayer = true
+        hosting.layer?.cornerRadius = 16
+        hosting.layer?.cornerCurve = .continuous
+        hosting.layer?.masksToBounds = true
+        // A FLOATING card (no sheet, no dimmed backdrop) so the live colour shows on the window behind it.
+        // ChooserPanel canBecomeKey (so the name field types) + Esc → cancel.
+        let p = ChooserPanel(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        p.isFloatingPanel = true
+        p.level = .floating
+        p.backgroundColor = .clear
+        p.isOpaque = false
+        p.hasShadow = true
         p.isMovableByWindowBackground = true
+        p.onCancel = cancel
         p.contentView = hosting
+        let pf = parent.frame
+        p.setFrameOrigin(NSPoint(x: pf.midX - 250, y: pf.midY - 320))
+        parent.addChildWindow(p, ordered: .above)
+        p.makeKeyAndOrderFront(nil)
         panel = p
-        parent.beginSheet(p) { _ in }
+        // Click OUTSIDE the card does NOT dismiss (unsaved edits) — it nudges the card to say "save or
+        // cancel" instead of silently discarding.
+        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak p] ev in
+            if ev.window !== p { shake() }
+            return ev
+        }
     }
-    static func dismiss() { if let p = panel { p.sheetParent?.endSheet(p); panel = nil } }
+
+    /// A short horizontal nudge to signal the modal needs an explicit Save/Cancel (click-outside).
+    private static func shake() {
+        guard let p = panel else { return }
+        let x = p.frame.origin.x, y = p.frame.origin.y
+        let steps: [CGFloat] = [-8, 7, -5, 4, -2, 0]
+        for (i, dx) in steps.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.045) {
+                p.setFrameOrigin(NSPoint(x: x + dx, y: y))
+            }
+        }
+    }
+
+    static func dismiss() {
+        if let m = clickMonitor { NSEvent.removeMonitor(m); clickMonitor = nil }
+        if let p = panel { p.parent?.removeChildWindow(p); p.orderOut(nil); panel = nil }
+    }
 }
 
 // MARK: - Palette
@@ -102,6 +149,7 @@ private enum EditorTheme {
 private struct SpaceEditorView: View {
     let space: Space?
     @ObservedObject var model: AppModel
+    var onLivePreview: (_ hex: String) -> Void
     var onSave: (_ name: String, _ icon: String, _ accent: String, _ folder: String?, _ ssh: String?) -> Void
     var onCancel: () -> Void
 
@@ -120,9 +168,10 @@ private struct SpaceEditorView: View {
     @State private var sshChecking = false
     @State private var sshStatus: (ok: Bool, msg: String)? = nil
 
-    init(space: Space?, model: AppModel,
+    init(space: Space?, model: AppModel, onLivePreview: @escaping (String) -> Void,
          onSave: @escaping (String, String, String, String?, String?) -> Void, onCancel: @escaping () -> Void) {
-        self.space = space; self.model = model; self.onSave = onSave; self.onCancel = onCancel
+        self.space = space; self.model = model; self.onLivePreview = onLivePreview
+        self.onSave = onSave; self.onCancel = onCancel
         _name = State(initialValue: space?.name ?? "")
         _icon = State(initialValue: space?.icon ?? "🍉")
         let hex = (space?.accent ?? "A6CFE8").replacingOccurrences(of: "#", with: "")
@@ -130,10 +179,25 @@ private struct SpaceEditorView: View {
         _hue = State(initialValue: Double(c.hueComponent))
         _sat = State(initialValue: Double(c.saturationComponent))
         _bri = State(initialValue: Double(c.brightnessComponent))
+        // Prefill the Project Directory so editing shows the current local path / remote host (issue: the
+        // previous directory settings weren't visible). Open the disclosure when a folder exists.
+        let fb = space?.folder
+        _folderOpen = State(initialValue: fb != nil)
+        _isRemote = State(initialValue: fb?.ssh != nil)
+        _sshHost = State(initialValue: fb?.ssh ?? "")
+        _remotePath = State(initialValue: fb?.ssh != nil ? (fb?.path ?? "") : "")
+        _folder = State(initialValue: fb?.ssh == nil ? (fb?.path ?? "") : "")
     }
 
     private var accent: Color { Color(hue: hue, saturation: sat, brightness: bri) }
     private var accentHex: String { NSColor(hue: CGFloat(hue), saturation: CGFloat(sat), brightness: CGFloat(bri), alpha: 1).hex6 }
+
+    /// The folder + ssh to save, derived from the fields (independent of whether the disclosure is open),
+    /// so collapsing the section never silently drops the directory.
+    private var folderArgs: (folder: String?, ssh: String?) {
+        if isRemote { return sshHost.isEmpty ? (nil, nil) : (remotePath.isEmpty ? "~" : remotePath, sshHost) }
+        return (folder.isEmpty ? nil : folder, nil)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -166,19 +230,14 @@ private struct SpaceEditorView: View {
             HStack(spacing: 10) {
                 Spacer()
                 Button(action: onCancel) { Text("Cancel").frame(minWidth: 64) }
-                    .buttonStyle(SoftButton(prominent: false)).keyboardShortcut(.cancelAction)
+                    .buttonStyle(SoftButton(prominent: false))
                 Button {
                     let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
                     let nm = n.isEmpty ? "Untitled" : n
-                    if folderOpen && isRemote {
-                        onSave(nm, icon, accentHex, remotePath.isEmpty ? "~" : remotePath, sshHost.isEmpty ? nil : sshHost)
-                    } else if folderOpen && !folder.isEmpty {
-                        onSave(nm, icon, accentHex, folder, nil)
-                    } else {
-                        onSave(nm, icon, accentHex, nil, nil)
-                    }
+                    let f = folderArgs
+                    onSave(nm, icon, accentHex, f.folder, f.ssh)
                 } label: { Text(space == nil ? "Create Space" : "Save").frame(minWidth: 96) }
-                    .buttonStyle(SoftButton(prominent: true, tint: accent)).keyboardShortcut(.defaultAction)
+                    .buttonStyle(SoftButton(prominent: true)).keyboardShortcut(.defaultAction)
             }
             .padding(.horizontal, 22).padding(.vertical, 16)
             .background(EditorTheme.bg)
@@ -186,6 +245,10 @@ private struct SpaceEditorView: View {
         }
         .frame(width: 500, height: 640)
         .background(EditorTheme.bg)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
+        // Reflect the colour LIVE on the window behind the floating card as the wheel/brightness changes.
+        .onChange(of: accentHex) { hex in onLivePreview(hex) }
         .onAppear { model.loadSshHosts() }
     }
 
@@ -267,7 +330,7 @@ private struct SpaceEditorView: View {
         }
     }
 
-    // MARK: Backing folder (Local / Remote SSH) — collapsed by default ("advanced")
+    // MARK: Project Directory (Local / Remote SSH) — collapsed by default ("advanced")
 
     private var folderDisclosure: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -276,7 +339,7 @@ private struct SpaceEditorView: View {
                     Image(systemName: isRemote && folderOpen ? "network" : "folder")
                         .font(.system(size: 13)).foregroundStyle(EditorTheme.text).frame(width: 18)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Backing folder").font(.system(size: 13, weight: .medium)).foregroundStyle(EditorTheme.text)
+                        Text("Project Directory").font(.system(size: 13, weight: .medium)).foregroundStyle(EditorTheme.text)
                         Text(folderSummary).font(.system(size: 11)).foregroundStyle(EditorTheme.label)
                     }
                     Spacer()
@@ -428,7 +491,9 @@ private struct EmojiCaptureField: NSViewRepresentable {
 
 private struct SoftButton: ButtonStyle {
     var prominent: Bool
-    var tint: Color = .accentColor
+    /// Fixed primary fill — DELIBERATELY independent of the space accent, so the Save button never changes
+    /// colour as you pick a colour.
+    var tint: Color = Color.white.opacity(0.92)
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13, weight: .semibold))
@@ -442,58 +507,57 @@ private struct SoftButton: ButtonStyle {
     }
 }
 
-// MARK: - Circular HSB color wheel (faceted "flower" of color cells)
+// MARK: - Blossom color picker (radial petals of circles)
 
-/// A premium radial HSB wheel rendered as concentric rings of angular CELLS — straight-edged quads that
-/// read as the parallelogram/petal "flower" pattern. angle = hue, radius = saturation (near-white centre
-/// → fully-saturated rim); each cell is shown at the current `brightness`. Drag anywhere to pick.
+/// The "Blossom" HSB picker (after next.jqueryscript.net/tailwind-css/blossom-color-picker): a central
+/// core circle showing the SELECTED colour, ringed by concentric layers of small circular "petals"
+/// nested in each other's valleys. angle = hue, ring radius = saturation (pale near the core →
+/// fully-saturated rim); every petal is shown at the current `brightness`. Drag to pick.
 private struct ColorWheel: View {
     @Binding var hue: Double
     @Binding var sat: Double
     var brightness: Double
 
-    private let rings = 7
-    private let segments = 24
+    private let rings = 6
 
     var body: some View {
         GeometryReader { geo in
-            let r = min(geo.size.width, geo.size.height) / 2
+            let R = min(geo.size.width, geo.size.height) / 2
             let c = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
+            let d = Double(R) / Double(rings + 1)          // petal pitch (diameter); +1 leaves room for the core
+            let pr = d / 2 * 0.9                            // petal radius (small gap between petals)
             Canvas { ctx, _ in
-                let aGap = (2 * Double.pi / Double(segments)) * 0.10   // angular gap → thin dark facet lines
-                let rGap = (Double(r) / Double(rings)) * 0.12          // radial gap between rings
-                for i in 0..<rings {
-                    let r0 = Double(r) * Double(i) / Double(rings) + (i == 0 ? 0 : rGap / 2)
-                    let r1 = Double(r) * Double(i + 1) / Double(rings) - rGap / 2
-                    // Saturation rises outward; the innermost ring is nearly white.
-                    let satRing = Double(i + 1) / Double(rings)
-                    for j in 0..<segments {
-                        let a0 = Double(j) / Double(segments) * 2 * Double.pi + aGap / 2
-                        let a1 = Double(j + 1) / Double(segments) * 2 * Double.pi - aGap / 2
-                        let hueCell = (Double(j) + 0.5) / Double(segments)
-                        var p = Path()
-                        p.move(to: pt(c, r0, a0))
-                        p.addLine(to: pt(c, r1, a0))
-                        p.addLine(to: pt(c, r1, a1))
-                        p.addLine(to: pt(c, r0, a1))
-                        p.closeSubpath()
-                        ctx.fill(p, with: .color(Color(hue: hueCell, saturation: satRing, brightness: brightness)))
+                for i in 1...rings {
+                    let rho = Double(i) * d                 // this ring's centre radius
+                    let n = max(6, Int((2 * Double.pi * rho / d).rounded()))   // petals that fit around it
+                    let off = (i % 2 == 0) ? Double.pi / Double(n) : 0         // stagger → valley nesting
+                    let satRing = Double(i) / Double(rings)
+                    for k in 0..<n {
+                        let a = off + Double(k) / Double(n) * 2 * Double.pi
+                        let p = pt(c, rho, a)
+                        var hk = a / (2 * Double.pi); hk -= floor(hk)
+                        let petal = CGRect(x: p.x - pr, y: p.y - pr, width: pr * 2, height: pr * 2)
+                        ctx.fill(Path(ellipseIn: petal),
+                                 with: .color(Color(hue: hk, saturation: satRing, brightness: brightness)))
                     }
                 }
+                // Core: the currently-selected colour.
+                let coreR = d * 0.62
+                let core = CGRect(x: c.x - coreR, y: c.y - coreR, width: coreR * 2, height: coreR * 2)
+                ctx.fill(Path(ellipseIn: core),
+                         with: .color(Color(hue: hue, saturation: sat, brightness: brightness)))
+                ctx.stroke(Path(ellipseIn: core), with: .color(.white.opacity(0.85)), lineWidth: 2)
             }
-            .background(Circle().fill(Color.black.opacity(0.25)))
-            .clipShape(Circle())
-            .overlay(Circle().stroke(Color.white.opacity(0.10), lineWidth: 1))
             .compositingGroup()
-            .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
-            .overlay(knob(center: c, radius: r))
+            .shadow(color: .black.opacity(0.35), radius: 9, y: 4)
+            .overlay(knob(center: c, ringSpan: Double(rings) * d))
             .contentShape(Circle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { v in
                 let dx = v.location.x - c.x, dy = v.location.y - c.y
-                let dist = min((dx * dx + dy * dy).squareRoot(), r)
+                let dist = min((dx * dx + dy * dy).squareRoot(), R)
                 var ang = atan2(dy, dx) / (2 * .pi); if ang < 0 { ang += 1 }
                 hue = ang
-                sat = r > 0 ? Double(dist / r) : 0
+                sat = R > 0 ? Double(dist / R) : 0
             })
         }
     }
@@ -502,15 +566,16 @@ private struct ColorWheel: View {
         CGPoint(x: c.x + CGFloat(cos(angle) * radius), y: c.y + CGFloat(sin(angle) * radius))
     }
 
-    private func knob(center c: CGPoint, radius r: CGFloat) -> some View {
+    /// A selection ring marking the picked hue/sat petal.
+    private func knob(center c: CGPoint, ringSpan: Double) -> some View {
         let ang = hue * 2 * .pi
-        let kr = CGFloat(sat) * r
+        let kr = CGFloat(sat) * CGFloat(ringSpan)
         let x = c.x + cos(ang) * kr
         let y = c.y + sin(ang) * kr
         return Circle()
-            .fill(Color(hue: hue, saturation: sat, brightness: brightness))
-            .frame(width: 22, height: 22)
-            .overlay(Circle().stroke(.white, lineWidth: 3))
+            .strokeBorder(.white, lineWidth: 3)
+            .background(Circle().fill(Color(hue: hue, saturation: sat, brightness: brightness)))
+            .frame(width: 20, height: 20)
             .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
             .position(x: x, y: y)
     }
