@@ -371,31 +371,179 @@ struct SidebarView: View {
     private var spaceBar: some View {
         VStack(spacing: 0) {
             Divider().overlay(Theme.separator)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(model.spaces) { space in
-                        SpaceBarItem(model: model, space: space,
-                                     active: space.id == model.activeSpaceId,
-                                     status: model.spaceStatus[space.id] ?? .idle,
-                                     select: { model.activeSpaceId = space.id; browser.currentSpaceId = space.id },
-                                     edit: { editSpace(space) },
-                                     rename: { promptRenameSpace(space) },
-                                     delete: { confirmDeleteSpace(space) })
-                    }
-                    Button(action: onNewSpace) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.frameTextMuted(activeSpace?.accent))
-                            .frame(width: 30, height: 30)
-                            .background(Theme.framePill(activeSpace?.accent, active: false), in: RoundedRectangle(cornerRadius: 8))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    Spacer()
-                }
-                .padding(.horizontal, 12).padding(.vertical, 9)
-            }
+            SpaceSwitcher(
+                model: model, accentHex: activeSpace?.accent,
+                select: { id in model.activeSpaceId = id; browser.currentSpaceId = id },
+                onNew: onNewSpace,
+                edit: { editSpace($0) }, rename: { promptRenameSpace($0) }, delete: { confirmDeleteSpace($0) })
+            .padding(.horizontal, 12).padding(.vertical, 9)
         }
     }
+}
+
+// MARK: - Space switcher (adaptive: full icons → dots when crowded, drag to reorder)
+
+/// The bottom space switcher. When all spaces fit they show as icon tiles; when the bar gets crowded the
+/// NON-active spaces collapse to dots (shrinking further as room runs out) while the active space keeps
+/// its full icon — like a pager. Tiles/dots are plain views (not buttons) and drag to reorder.
+private struct SpaceSwitcher: View {
+    @ObservedObject var model: AppModel
+    var accentHex: String?
+    var select: (String) -> Void
+    var onNew: () -> Void
+    var edit: (Space) -> Void
+    var rename: (Space) -> Void
+    var delete: (Space) -> Void
+
+    private let full: CGFloat = 32
+    private let gap: CGFloat = 6
+    private let plusW: CGFloat = 30
+
+    var body: some View {
+        GeometryReader { geo in
+            let spaces = model.spaces
+            let avail = max(0, geo.size.width - plusW - gap)
+            let needed = CGFloat(spaces.count) * full + CGFloat(max(0, spaces.count - 1)) * gap
+            let allFit = needed <= avail
+            // Width left for the dots once the one active icon + gaps are accounted for.
+            let dotCount = max(1, spaces.count - 1)
+            let dotSpan = max(0, avail - full - CGFloat(spaces.count) * gap)
+            let dotSize = min(14, max(5, dotSpan / CGFloat(dotCount)))
+            HStack(spacing: gap) {
+                ForEach(spaces) { space in
+                    let isActive = space.id == model.activeSpaceId
+                    Group {
+                        if allFit || isActive {
+                            SpaceTile(space: space, active: isActive, size: full,
+                                      status: model.spaceStatus[space.id] ?? .idle,
+                                      remote: space.folder?.ssh != nil,
+                                      connected: model.sshConnected[space.id] ?? false,
+                                      accentHex: accentHex)
+                        } else {
+                            SpaceDot(space: space, size: dotSize, accentHex: accentHex,
+                                     remote: space.folder?.ssh != nil,
+                                     connected: model.sshConnected[space.id] ?? false)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { select(space.id) }
+                    .contextMenu {
+                        Button("Edit Space…") { edit(space) }
+                        Button("Rename…") { rename(space) }
+                        Divider()
+                        Button("Delete Space", role: .destructive) { delete(space) }.disabled(model.spaces.count <= 1)
+                    }
+                    .onDrag { SpaceDragState.dragged = space.id; return NSItemProvider(object: space.id as NSString) }
+                    .onDrop(of: [.melonSpace], delegate: SpaceDropDelegate(targetId: space.id, model: model))
+                }
+                Spacer(minLength: 0)
+                // New space ("+") — a plain tappable tile, not a Button (consistency with the items).
+                Image(systemName: "plus")
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.frameTextMuted(accentHex))
+                    .frame(width: plusW, height: 30)
+                    .background(Theme.framePill(accentHex, active: false), in: RoundedRectangle(cornerRadius: 8))
+                    .contentShape(Rectangle())
+                    .onTapGesture { onNew() }
+                    .help("New Space")
+            }
+        }
+        .frame(height: 34)
+    }
+}
+
+/// Reorders spaces when one is dropped onto another, then persists the new order.
+private struct SpaceDropDelegate: DropDelegate {
+    let targetId: String
+    let model: AppModel
+
+    func dropEntered(info: DropInfo) {
+        guard let dragged = SpaceDragState.dragged, dragged != targetId else { return }
+        var ids = model.spaces.map(\.id)
+        guard let from = ids.firstIndex(of: dragged), let to = ids.firstIndex(of: targetId) else { return }
+        ids.remove(at: from)
+        ids.insert(dragged, at: to)
+        model.reorderSpaces(ids)   // optimistic in-memory reorder for live feedback
+    }
+    func performDrop(info: DropInfo) -> Bool {
+        SpaceDragState.dragged = nil
+        model.reorderSpaces(model.spaces.map(\.id))   // persist the final order
+        return true
+    }
+    func validateDrop(info: DropInfo) -> Bool { SpaceDragState.dragged != nil }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+}
+
+/// A full space icon tile (active = raised pill; inactive = dimmed glyph), with status + remote badges.
+private struct SpaceTile: View {
+    let space: Space
+    let active: Bool
+    let size: CGFloat
+    let status: AmbientStatus
+    let remote: Bool
+    let connected: Bool
+    let accentHex: String?
+
+    var body: some View {
+        Group {
+            if SpaceIcons.image(for: space.icon) != nil {
+                SpaceIconView(icon: space.icon, size: size * 0.6)
+            } else {
+                Text(space.icon?.isEmpty == false ? space.icon! : String(space.name.prefix(1)).uppercased())
+                    .font(.system(size: size * 0.46)).foregroundStyle(Theme.frameText(accentHex))
+            }
+        }
+        .frame(width: size, height: size)
+        .background(active ? Theme.framePill(accentHex, active: true) : .clear, in: RoundedRectangle(cornerRadius: 8))
+        .opacity(active ? 1 : 0.6)
+        .overlay(alignment: .topTrailing) { badges }
+        .help(space.name)
+    }
+
+    @ViewBuilder private var badges: some View {
+        // Remote (ssh) marker: a small network glyph that turns GREEN when the host is reachable.
+        if remote {
+            Image(systemName: "network")
+                .font(.system(size: 7, weight: .bold))
+                .foregroundStyle(connected ? Color.green : Theme.frameTextFaint(accentHex))
+                .padding(1.5)
+                .background(Circle().fill(Theme.frame(accentHex)))
+                .offset(x: 3, y: -3)
+        } else if status != .idle {
+            Circle().fill(statusColor).frame(width: 7, height: 7)
+                .overlay(Circle().stroke(Theme.frame(accentHex), lineWidth: 1.5)).offset(x: -1, y: 1)
+        }
+    }
+
+    private var statusColor: Color {
+        switch status {
+        case .running: return Theme.running
+        case .needsYou: return Theme.needsYou
+        case .doneUnseen: return Theme.doneUnseen
+        case .idle: return .clear
+        }
+    }
+}
+
+/// A collapsed space (shown when the bar is crowded): a dot in the space's accent, with a green ring when
+/// a remote host is connected.
+private struct SpaceDot: View {
+    let space: Space
+    let size: CGFloat
+    let accentHex: String?
+    let remote: Bool
+    let connected: Bool
+
+    var body: some View {
+        Circle()
+            .fill(Theme.accent(space.accent))
+            .frame(width: size, height: size)
+            .overlay(Circle().stroke(remote && connected ? Color.green : Color.white.opacity(0.18),
+                                     lineWidth: remote && connected ? 1.5 : 0.5))
+            .frame(width: full, height: 30)   // keep a comfortable hit target around the small dot
+            .contentShape(Rectangle())
+            .help(space.name)
+    }
+    private let full: CGFloat = 32
 }
 
 // MARK: - Rows / tiles
@@ -406,7 +554,14 @@ extension UTType {
     /// the drag, but it ignores `com.melon.tab`, so the drag falls through to `TabHostView`. The sidebar
     /// reorder/pin/folder drops use the same type, so one drag serves every destination.
     static let melonTab = UTType(exportedAs: "com.melon.tab")
+    /// Private drag type for reordering Spaces in the bottom switcher (declared in Info.plist alongside
+    /// com.melon.tab). Custom (not public.text) so a space drag never leaks into web/text drop targets.
+    static let melonSpace = UTType(exportedAs: "com.melon.space")
 }
+
+/// The space being dragged in the switcher — set synchronously in `.onDrag` (the async item-provider load
+/// is unreliable), read by the drop target to compute the new order.
+@MainActor enum SpaceDragState { static var dragged: String? }
 
 /// How a tab-drop over a row is being interpreted, for live visual feedback.
 enum TabDropMode { case none, reorder, split }
@@ -804,6 +959,7 @@ private struct BookmarkRow: View {
 private struct Favicon: View {
     let tab: TabInfo
     var size: CGFloat
+    @Environment(\.spaceAccentHex) private var accentHex
 
     var body: some View {
         Group {
@@ -820,9 +976,11 @@ private struct Favicon: View {
         .clipShape(RoundedRectangle(cornerRadius: 4))
     }
 
+    // Adaptive to the space frame (white-with-opacity on dark frames, dark on light) — the flat gray was
+    // illegible. Matches the tab title's muted colour.
     private var placeholder: some View {
         Image(systemName: symbol)
-            .font(.system(size: size * 0.78)).foregroundStyle(Theme.textFaint)
+            .font(.system(size: size * 0.78)).foregroundStyle(Theme.frameTextMuted(accentHex))
     }
     private var symbol: String {
         switch tab.kind {
@@ -854,29 +1012,6 @@ private struct Favicon: View {
     }
 }
 
-/// A space chip in the bottom bar: the icon + its context menu, plus a color-SWATCH picker popover
-/// (picking a Space color shows colored swatches, not just names).
-private struct SpaceBarItem: View {
-    @ObservedObject var model: AppModel
-    let space: Space
-    let active: Bool
-    let status: AmbientStatus
-    var select: () -> Void
-    var edit: () -> Void
-    var rename: () -> Void
-    var delete: () -> Void
-
-    var body: some View {
-        SpaceIcon(space: space, active: active, status: status, accent: Theme.accent(space.accent), action: select)
-            .contextMenu {
-                Button("Edit Space…", action: edit)   // name · icon (emoji/image) · color
-                Button("Rename…", action: rename)
-                Divider()
-                Button("Delete Space", role: .destructive, action: delete).disabled(model.spaces.count <= 1)
-            }
-    }
-}
-
 /// A grid of color swatches for picking a Space's accent.
 private struct SwatchGrid: View {
     var selected: String?
@@ -897,49 +1032,3 @@ private struct SwatchGrid: View {
     }
 }
 
-private struct SpaceIcon: View {
-    let space: Space
-    let active: Bool
-    let status: AmbientStatus
-    let accent: Color
-    let action: () -> Void
-    @Environment(\.spaceAccentHex) private var accentHex
-
-    var body: some View {
-        Button(action: action) {
-            // On the colored window frame the active space reads as a raised pill; inactive spaces are
-            // dimmed glyphs (Arc's bottom space switcher). The WHOLE 38×34 area is the click target
-            // (contentShape), not just the glyph — so a near-miss still selects the space.
-            Group {
-                if SpaceIcons.image(for: space.icon) != nil {
-                    SpaceIconView(icon: space.icon, size: 20)
-                } else {
-                    Text(space.icon?.isEmpty == false ? space.icon! : String(space.name.prefix(1)).uppercased())
-                        .font(.system(size: 14))
-                        .foregroundStyle(Theme.frameText(accentHex))
-                }
-            }
-                .frame(width: 30, height: 30)
-                .background(active ? Theme.framePill(accentHex, active: true) : .clear, in: RoundedRectangle(cornerRadius: 8))
-                .opacity(active ? 1 : 0.55)
-                .frame(width: 38, height: 34)
-                .overlay(alignment: .topTrailing) {
-                    if status != .idle {
-                        Circle().fill(statusColor).frame(width: 7, height: 7)
-                            .overlay(Circle().stroke(Theme.frame(nil), lineWidth: 1.5)).offset(x: -2, y: 2)
-                    }
-                }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).help(space.name)
-    }
-
-    private var statusColor: Color {
-        switch status {
-        case .running: return Theme.running
-        case .needsYou: return Theme.needsYou
-        case .doneUnseen: return Theme.doneUnseen
-        case .idle: return .clear
-        }
-    }
-}

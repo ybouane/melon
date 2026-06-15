@@ -73,6 +73,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
       <key>UTTypeConformsTo</key><array><string>public.data</string></array>
       <key>UTTypeTagSpecification</key><dict/>
     </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>com.melon.space</string>
+      <key>UTTypeDescription</key><string>Melon Space</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+      <key>UTTypeTagSpecification</key><dict/>
+    </dict>
   </array>
 </dict></plist>
 PLIST
