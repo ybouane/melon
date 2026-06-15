@@ -61,37 +61,19 @@ final class ScreenshotCapture: NSObject {
     /// chooser panel isn't in the shot.
     private func captureWindow(window: NSWindow, browser: BrowserModel) {
         let winID = CGWindowID(window.windowNumber)
-        let winWidth = window.frame.width
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-            guard let cg = CGWindowListCreateImage(.null, .optionIncludingWindow, winID,
-                                                   [.boundsIgnoreFraming, .bestResolution]) else {
+            // Capture the COMPOSITED window (NOT .boundsIgnoreFraming) so we get the window's true alpha
+            // shape — macOS masks the rounded corners to transparent and includes the soft drop shadow,
+            // exactly like the system ⌘⇧4-space window screenshot. (.boundsIgnoreFraming returned the
+            // square opaque content rect, which is why the corners came out as dark blocks.)
+            guard let cg = CGWindowListCreateImage(.null, .optionIncludingWindow, winID, [.bestResolution]) else {
                 NSLog("[Melon] window screenshot failed (screen-recording permission?)")
                 return
             }
-            // The window is opaque, so its OS-rounded corners come back as solid (dark) pixels in the
-            // capture. Re-clip to the window's corner radius so the screenshot's corners are TRANSPARENT.
-            let scale = winWidth > 0 ? CGFloat(cg.width) / winWidth : 2
-            let cgRounded = Self.roundedCornersCG(cg, radiusPx: 10 * scale) ?? cg
-            let rep = NSBitmapImageRep(cgImage: cgRounded)
+            let rep = NSBitmapImageRep(cgImage: cg)
             guard let png = rep.representation(using: .png, properties: [:]) else { return }
             ScreenshotRelay.shared.open(pngData: png, browser: browser)
         }
-    }
-
-    /// Return a copy of `cg` with its four corners clipped to `radiusPx` (transparent outside the round) —
-    /// so a captured opaque window doesn't show dark corner blocks.
-    private static func roundedCornersCG(_ cg: CGImage, radiusPx: CGFloat) -> CGImage? {
-        let w = cg.width, h = cg.height
-        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: CGColorSpaceCreateDeviceRGB(),
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        let rect = CGRect(x: 0, y: 0, width: w, height: h)
-        let r = min(radiusPx, CGFloat(min(w, h)) / 2)
-        let path = CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
-        ctx.addPath(path)
-        ctx.clip()
-        ctx.draw(cg, in: rect)
-        return ctx.makeImage()
     }
 
     // MARK: - Full page (scroll + stitch)
