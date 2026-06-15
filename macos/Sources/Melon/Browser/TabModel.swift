@@ -364,6 +364,26 @@ final class BrowserModel: ObservableObject {
 
     /// Close a tab. PINNED tabs are "unclosable" the normal way: ⌘W / the regular close path HIBERNATES
     /// them (tears down the live view, KEEPS the favorite — clicking the tile wakes it) rather than
+    /// User-initiated close (⌘W / the tab's ✕): an EDITOR tool tab with unsaved changes first asks to
+    /// discard (the web pane exposes `window.__melonDirty`); everything else closes immediately. Internal
+    /// callers keep using `closeTab` directly.
+    func requestCloseTab(_ id: UUID) {
+        guard info(id)?.toolKind == "editor", let host = hosts[id] else { closeTab(id); return }
+        host.evaluateJS("window.__melonDirty === true") { [weak self] r in
+            guard let self else { return }
+            if r == "true" {
+                let a = NSAlert()
+                a.messageText = "Discard unsaved changes?"
+                a.informativeText = "This file has changes that haven't been saved. Closing will lose them."
+                a.alertStyle = .warning
+                a.addButton(withTitle: "Discard"); a.addButton(withTitle: "Cancel")
+                if a.runModal() == .alertFirstButtonReturn { self.closeTab(id) }
+            } else {
+                self.closeTab(id)
+            }
+        }
+    }
+
     /// removing them. Pass `force: true` (right-click ▸ Remove) to actually delete a pinned favorite.
     func closeTab(_ id: UUID, force: Bool = false) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }

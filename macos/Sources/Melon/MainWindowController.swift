@@ -679,7 +679,7 @@ final class MainWindowController: NSWindowController {
     @objc func newSpaceCommand(_ sender: Any?)    { promptNewSpace() }
 
     @objc func closeTabCommand(_ sender: Any?) {
-        if let id = browser.activeTabId { browser.closeTab(id) }
+        if let id = browser.activeTabId { browser.requestCloseTab(id) }
         else { window?.performClose(sender) }
     }
 

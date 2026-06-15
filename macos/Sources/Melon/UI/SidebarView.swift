@@ -304,7 +304,7 @@ struct SidebarView: View {
                canMoveDown: browser.canMoveTab(tab.id, by: 1),
                folders: browser.visibleFolders,
                select: { browser.select(tab.id) },
-               close: { browser.closeTab(tab.id) },
+               close: { browser.requestCloseTab(tab.id) },
                pin: { browser.togglePin(tab.id) },
                duplicate: { browser.duplicate(tab.id) },
                copyLink: { browser.copyLink(tab.id) },
