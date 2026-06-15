@@ -14,9 +14,8 @@ final class ScreenshotCapture: NSObject {
     static let shared = ScreenshotCapture()
     enum Mode { case viewport, window, fullPage, region, element }
 
-    private var chooser: NSPanel?
+    private let chooserCtl = ChooserPanelController()
     private var regionOverlay: RegionSelectWindow?
-    private var chooserClickMonitor: Any?
 
     /// Entry point — used by the toolbar / omnibar / ⇧⌘S. Shows the chooser over `window`.
     func begin(browser: BrowserModel, over window: NSWindow) {
@@ -29,40 +28,11 @@ final class ScreenshotCapture: NSObject {
     // MARK: - Chooser
 
     private func presentChooser(over parent: NSWindow, pick: @escaping (Mode) -> Void) {
-        dismissChooser()
         let view = CaptureChooserView(
-            onPick: { [weak self] m in self?.dismissChooser(); pick(m) },
-            onCancel: { [weak self] in self?.dismissChooser() })
-        let hosting = NSHostingView(rootView: view)
-        let size = NSSize(width: 560, height: 168)
-        hosting.frame = NSRect(origin: .zero, size: size)
-        // Round/mask the host layer to the SAME continuous radius as the card so the panel shadow and
-        // the blurred/solid fill share ONE corner shape (no faint second radius at the edge).
-        hosting.wantsLayer = true
-        hosting.layer?.cornerRadius = 16
-        hosting.layer?.cornerCurve = .continuous
-        hosting.layer?.masksToBounds = true
-        let panel = ChooserPanel(contentRect: hosting.frame,
-                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.isFloatingPanel = true; panel.level = .modalPanel
-        panel.backgroundColor = .clear; panel.isOpaque = false; panel.hasShadow = true
-        panel.contentView = hosting
-        panel.onCancel = { [weak self] in self?.dismissChooser() }
-        let pf = parent.frame
-        panel.setFrameOrigin(NSPoint(x: pf.midX - size.width / 2, y: pf.midY - size.height / 2 + pf.height * 0.18))
-        parent.addChildWindow(panel, ordered: .above)
-        panel.makeKeyAndOrderFront(nil)
-        chooser = panel
-        // Click-outside-to-dismiss: any left click that isn't on the chooser panel closes it (and still
-        // proceeds to its target). Covers clicks on the page, sidebar, toolbar — anywhere but the modal.
-        chooserClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self, weak panel] ev in
-            if ev.window !== panel { self?.dismissChooser() }
-            return ev
-        }
-    }
-    private func dismissChooser() {
-        if let m = chooserClickMonitor { NSEvent.removeMonitor(m); chooserClickMonitor = nil }
-        if let chooser { chooser.parent?.removeChildWindow(chooser); chooser.orderOut(nil); self.chooser = nil }
+            onPick: { [weak self] m in self?.chooserCtl.dismiss(); pick(m) },
+            onCancel: { [weak self] in self?.chooserCtl.dismiss() })
+        // Shared chooser controller → identical Esc + click-outside-to-dismiss as the recording chooser.
+        chooserCtl.present(view, size: NSSize(width: 560, height: 168), over: parent) { [weak self] in self?.chooserCtl.dismiss() }
     }
 
     // MARK: - Capture dispatch
@@ -257,15 +227,6 @@ final class ScreenshotCapture: NSObject {
     private static func json(_ s: String?) -> [String: Any]? {
         guard let s, let d = s.data(using: .utf8) else { return nil }
         return try? JSONSerialization.jsonObject(with: d) as? [String: Any]
-    }
-}
-
-private final class ChooserPanel: NSPanel {
-    var onCancel: (() -> Void)?
-    override var canBecomeKey: Bool { true }
-    override func cancelOperation(_ sender: Any?) { onCancel?() }
-    override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { onCancel?() } else { super.keyDown(with: event) }
     }
 }
 

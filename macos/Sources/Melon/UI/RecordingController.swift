@@ -11,36 +11,15 @@ final class RecordingController {
 
     private weak var browser: BrowserModel?
     private weak var parentWindow: NSWindow?
-    private var chooser: NSPanel?
+    private let chooserCtl = ChooserPanelController()
 
     /// Show the recording-scope chooser (This Tab · Window · Full Screen), mirroring the screenshot
-    /// chooser, then start recording the chosen scope.
+    /// chooser, then start recording the chosen scope. Dismisses on Esc or a click outside (shared).
     func begin(tabId: UUID, browser: BrowserModel, over parent: NSWindow) {
-        dismissChooser()
         let root = RecordChooserView(
-            onPick: { [weak self] scope in self?.dismissChooser(); self?.start(scope: scope, tabId: tabId, browser: browser) },
-            onCancel: { [weak self] in self?.dismissChooser() })
-        let hosting = NSHostingView(rootView: root)
-        let size = NSSize(width: 380, height: 168)
-        hosting.frame = NSRect(origin: .zero, size: size)
-        hosting.wantsLayer = true
-        hosting.layer?.cornerRadius = 16
-        hosting.layer?.cornerCurve = .continuous
-        hosting.layer?.masksToBounds = true
-        let panel = RecChooserPanel(contentRect: hosting.frame,
-                                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.isFloatingPanel = true; panel.level = .modalPanel
-        panel.backgroundColor = .clear; panel.isOpaque = false; panel.hasShadow = true
-        panel.contentView = hosting
-        panel.onCancel = { [weak self] in self?.dismissChooser() }
-        let pf = parent.frame
-        panel.setFrameOrigin(NSPoint(x: pf.midX - size.width / 2, y: pf.midY - size.height / 2 + pf.height * 0.18))
-        parent.addChildWindow(panel, ordered: .above)
-        panel.makeKeyAndOrderFront(nil)
-        chooser = panel
-    }
-    private func dismissChooser() {
-        if let chooser { chooser.parent?.removeChildWindow(chooser); chooser.orderOut(nil); self.chooser = nil }
+            onPick: { [weak self] scope in self?.chooserCtl.dismiss(); self?.start(scope: scope, tabId: tabId, browser: browser) },
+            onCancel: { [weak self] in self?.chooserCtl.dismiss() })
+        chooserCtl.present(root, size: NSSize(width: 380, height: 168), over: parent) { [weak self] in self?.chooserCtl.dismiss() }
     }
 
     /// Start recording `scope` for `tabId` in `browser`. The active tab's window (and, for .tab, its
@@ -121,11 +100,3 @@ final class RecordingController {
     }
 }
 
-private final class RecChooserPanel: NSPanel {
-    var onCancel: (() -> Void)?
-    override var canBecomeKey: Bool { true }
-    override func cancelOperation(_ sender: Any?) { onCancel?() }
-    override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { onCancel?() } else { super.keyDown(with: event) }
-    }
-}
