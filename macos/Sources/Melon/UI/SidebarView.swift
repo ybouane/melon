@@ -405,11 +405,13 @@ private struct SpaceSwitcher: View {
             let avail = max(0, geo.size.width - plusW - gap)
             let needed = CGFloat(spaces.count) * full + CGFloat(max(0, spaces.count - 1)) * gap
             let allFit = needed <= avail
-            // Width left for the dots once the one active icon + gaps are accounted for.
+            // Crowded: the active space keeps its full icon; the rest collapse to dots that SHRINK to fit
+            // the leftover width (tighter inter-item gap, no 32pt hit frame — so 15+ spaces still fit).
+            let g: CGFloat = allFit ? gap : 4
             let dotCount = max(1, spaces.count - 1)
-            let dotSpan = max(0, avail - full - CGFloat(spaces.count) * gap)
-            let dotSize = min(14, max(5, dotSpan / CGFloat(dotCount)))
-            HStack(spacing: gap) {
+            let dotSpan = max(0, avail - full - CGFloat(spaces.count) * g)
+            let dotSize = min(13, max(5, dotSpan / CGFloat(dotCount)))
+            HStack(spacing: g) {
                 ForEach(spaces) { space in
                     let isActive = space.id == model.activeSpaceId
                     Group {
@@ -539,11 +541,11 @@ private struct SpaceDot: View {
             .frame(width: size, height: size)
             .overlay(Circle().stroke(remote && connected ? Color.green : Color.white.opacity(0.18),
                                      lineWidth: remote && connected ? 1.5 : 0.5))
-            .frame(width: full, height: 30)   // keep a comfortable hit target around the small dot
+            // Narrow width (just the dot) so many spaces pack in; tall hit area for easy clicking.
+            .frame(width: size, height: 30)
             .contentShape(Rectangle())
             .help(space.name)
     }
-    private let full: CGFloat = 32
 }
 
 // MARK: - Rows / tiles
