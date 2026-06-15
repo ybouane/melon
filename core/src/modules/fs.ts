@@ -4,6 +4,7 @@
  * incremental fs.changed events.
  */
 import { readFile, readdir, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { remoteTree, remoteRead, remoteWrite, remoteMkdir, remoteRename, remoteDelete } from "./remote-fs.js";
 import { relative } from "node:path";
 import chokidar, { type FSWatcher } from "chokidar";
 import type { FsEntry, Space } from "@melon/types";
@@ -37,6 +38,7 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     handlers: {
       "fs.tree": async ({ spaceId, dir }) => {
         const space = await ctx.requireSpace(spaceId);
+        if (space.folder?.ssh) return remoteTree(space.folder.ssh, space.folder.path ?? "~", dir || ".");
         ensureWatcher(space);
         const abs = ctx.resolveInSpace(space, dir || ".");
         const root = ctx.spaceRoot(space);
@@ -67,24 +69,29 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       },
       "fs.read": async ({ spaceId, path }) => {
         const space = await ctx.requireSpace(spaceId);
+        if (space.folder?.ssh) return { content: await remoteRead(space.folder.ssh, space.folder.path ?? "~", path) };
         const abs = ctx.resolveInSpace(space, path);
         return { content: await readFile(abs, "utf8") };
       },
       "fs.write": async ({ spaceId, path, content }) => {
         const space = await ctx.requireSpace(spaceId);
+        if (space.folder?.ssh) { await remoteWrite(space.folder.ssh, space.folder.path ?? "~", path, content); return; }
         const abs = ctx.resolveInSpace(space, path);
         await writeFile(abs, content, "utf8");
       },
       "fs.mkdir": async ({ spaceId, path }) => {
         const space = await ctx.requireSpace(spaceId);
+        if (space.folder?.ssh) { await remoteMkdir(space.folder.ssh, space.folder.path ?? "~", path); return; }
         await mkdir(ctx.resolveInSpace(space, path), { recursive: true });
       },
       "fs.rename": async ({ spaceId, from, to }) => {
         const space = await ctx.requireSpace(spaceId);
+        if (space.folder?.ssh) { await remoteRename(space.folder.ssh, space.folder.path ?? "~", from, to); return; }
         await rename(ctx.resolveInSpace(space, from), ctx.resolveInSpace(space, to));
       },
       "fs.delete": async ({ spaceId, path }) => {
         const space = await ctx.requireSpace(spaceId);
+        if (space.folder?.ssh) { await remoteDelete(space.folder.ssh, space.folder.path ?? "~", path); return; }
         await rm(ctx.resolveInSpace(space, path), { recursive: true, force: true });
       },
     },
