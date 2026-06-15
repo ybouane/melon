@@ -54,7 +54,7 @@ export function ActivityPane(_props: IDockviewPanelProps): ReactNode {
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.title || r.adapter}</div>
             <div className="muted" style={{ fontSize: 10 }}>{spaceName(r.spaceId)} · {r.model ?? r.adapter}
-              {r.usage?.costUsd != null ? ` · $${r.usage.costUsd.toFixed(3)}` : ""}</div>
+              {r.usage ? ` · ↑${(r.usage.inputTokens ?? 0).toLocaleString()} ↓${(r.usage.outputTokens ?? 0).toLocaleString()}` : ""}</div>
           </div>
           {(r.state === "running" || r.state === "thinking") && <Spinner />}
         </div>

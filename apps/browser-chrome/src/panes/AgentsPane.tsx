@@ -345,7 +345,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                   {models.map((m) => <option key={m.id} value={m.id} disabled={!m.available}>{m.label}{m.available ? "" : " — n/a"}</option>)}
                 </select>
               </label>
-              {usage && <span className="agent-usage">{(usage.i + usage.o).toLocaleString()} tok{usage.cost != null ? ` · $${usage.cost.toFixed(3)}` : ""}</span>}
+              {usage && <span className="agent-usage" title="tokens in / out">↑{usage.i.toLocaleString()} ↓{usage.o.toLocaleString()}</span>}
             </div>
             {busy ? (
               <button className="agent-send stop" onClick={stop}>■ Stop</button>
