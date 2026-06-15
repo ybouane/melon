@@ -181,15 +181,18 @@ private struct SpaceEditorView: View {
     @State private var remotePath = ""
     @State private var sshChecking = false
     @State private var sshStatus: (ok: Bool, msg: String)? = nil
-    /// "" = the space's OWN isolated profile; otherwise a shared named profile's id.
+    /// "" = the shared Default profile; "__own__" = an isolated own profile; else a named profile's id.
     @State private var profileId: String = ""
+    /// Color: presets shown by default; the full picker is revealed on demand.
+    @State private var showPicker = false
 
     init(space: Space?, model: AppModel, onLivePreview: @escaping (String) -> Void,
          onSave: @escaping (String, String, String, String?, String?, String?) -> Void, onCancel: @escaping () -> Void) {
         self.space = space; self.model = model; self.onLivePreview = onLivePreview
         self.onSave = onSave; self.onCancel = onCancel
-        // A space whose profileId == its own id uses its own profile ("" here); else a shared profile.
-        if let s = space, s.profileId != s.id { _profileId = State(initialValue: s.profileId) }
+        // New spaces default to the shared "Default" profile (""); an existing space shows its actual
+        // profile — "__own__" when it's on its own isolated profile (profileId == id).
+        if let s = space { _profileId = State(initialValue: s.profileId == s.id ? "__own__" : s.profileId) }
         _name = State(initialValue: space?.name ?? "")
         _icon = State(initialValue: space?.icon ?? "🍉")
         let hex = (space?.accent ?? "A6CFE8").replacingOccurrences(of: "#", with: "")
@@ -254,8 +257,12 @@ private struct SpaceEditorView: View {
                     let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
                     let nm = n.isEmpty ? "Untitled" : n
                     let f = folderArgs
-                    // "" → own profile (Core defaults to the space id, or keeps the existing own profile).
-                    let pid = profileId.isEmpty ? (space?.id) : profileId
+                    // "" → shared Default profile (resolve so an existing space actually switches);
+                    // "__own__" → isolated; else a named profile id.
+                    let pid: String?
+                    if profileId == "__own__" { pid = space?.id ?? "__own__" }
+                    else if profileId.isEmpty { pid = defaultProfileId }
+                    else { pid = profileId }
                     onSave(nm, icon, accentHex, f.folder, f.ssh, pid)
                 } label: { Text(space == nil ? "Create Space" : "Save").frame(minWidth: 96) }
                     .buttonStyle(SoftButton(prominent: true)).keyboardShortcut(.defaultAction)
@@ -275,22 +282,34 @@ private struct SpaceEditorView: View {
 
     // MARK: Profile (shared cookies/cache/extensions across spaces)
 
+    /// The shared "Default" profile id (named "Default", else the first profile).
+    private var defaultProfileId: String? {
+        model.profiles.first { $0.name == "Default" }?.id ?? model.profiles.first?.id
+    }
+
     private var profilePicker: some View {
-        let currentName = profileId.isEmpty
-            ? "Own profile"
-            : (model.profiles.first { $0.id == profileId }?.name ?? "Shared profile")
+        let currentName: String = {
+            if profileId == "__own__" { return "Own profile" }
+            if profileId.isEmpty { return "Default" }
+            return model.profiles.first { $0.id == profileId }?.name ?? "Shared profile"
+        }()
+        // Named profiles other than the Default (which is its own menu item).
+        let namedOthers = model.profiles.filter { $0.id != defaultProfileId }
         return VStack(alignment: .leading, spacing: 6) {
             Menu {
                 Button { profileId = "" } label: {
-                    Label("Own profile (isolated)", systemImage: profileId.isEmpty ? "checkmark" : "")
+                    Label("Default", systemImage: profileId.isEmpty ? "checkmark" : "")
                 }
-                if !model.profiles.isEmpty { Divider() }
-                ForEach(model.profiles) { p in
+                if !namedOthers.isEmpty { Divider() }
+                ForEach(namedOthers) { p in
                     Button { profileId = p.id } label: {
                         Label(p.name, systemImage: profileId == p.id ? "checkmark" : "")
                     }
                 }
                 Divider()
+                Button { profileId = "__own__" } label: {
+                    Label("Own profile (isolated)", systemImage: profileId == "__own__" ? "checkmark" : "")
+                }
                 Button("New Profile…") { promptNewProfile() }
             } label: {
                 HStack(spacing: 8) {
@@ -374,28 +393,42 @@ private struct SpaceEditorView: View {
     // MARK: Color
 
     private var colorSection: some View {
-        VStack(spacing: 16) {
-            // Pastel presets
-            HStack(spacing: 9) {
-                ForEach(pastelAccents, id: \.self) { hex in
-                    let c = NSColor(hex6: hex)
-                    Button {
-                        hue = Double(c.hueComponent); sat = Double(c.saturationComponent); bri = Double(c.brightnessComponent)
-                    } label: {
-                        Circle().fill(Color(hex: UInt32(hex, radix: 16) ?? 0)).frame(width: 22, height: 22)
-                            .overlay(Circle().stroke(.white.opacity(accentHex.caseInsensitiveCompare(hex) == .orderedSame ? 0.95 : 0.1),
-                                                     lineWidth: accentHex.caseInsensitiveCompare(hex) == .orderedSame ? 2.5 : 1))
-                    }.buttonStyle(.plain)
+        VStack(spacing: 14) {
+            // By default just the preset palette + a disclosure arrow; expanding reveals the full picker
+            // (and hides the palette to keep it clean).
+            if !showPicker {
+                HStack(spacing: 9) {
+                    ForEach(pastelAccents, id: \.self) { hex in
+                        let c = NSColor(hex6: hex)
+                        Button {
+                            hue = Double(c.hueComponent); sat = Double(c.saturationComponent); bri = Double(c.brightnessComponent)
+                        } label: {
+                            Circle().fill(Color(hex: UInt32(hex, radix: 16) ?? 0)).frame(width: 24, height: 24)
+                                .overlay(Circle().stroke(.white.opacity(accentHex.caseInsensitiveCompare(hex) == .orderedSame ? 0.95 : 0.1),
+                                                         lineWidth: accentHex.caseInsensitiveCompare(hex) == .orderedSame ? 2.5 : 1))
+                        }.buttonStyle(.plain)
+                    }
+                    Spacer(minLength: 4)
+                    Button { withAnimation(.easeInOut(duration: 0.18)) { showPicker = true } } label: {
+                        HStack(spacing: 4) { Text("Custom"); Image(systemName: "chevron.right") }
+                            .font(.system(size: 11, weight: .medium)).foregroundStyle(EditorTheme.label)
+                    }.buttonStyle(.plain).help("Pick any colour")
                 }
-            }
-            ColorWheel(hue: $hue, sat: $sat, brightness: bri).frame(width: 210, height: 210)
-            BrightnessSlider(hue: hue, sat: sat, brightness: $bri).frame(height: 22)
-            HStack(spacing: 8) {
-                RoundedRectangle(cornerRadius: 7, style: .continuous).fill(accent).frame(width: 30, height: 24)
-                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(.white.opacity(0.15)))
-                Text("#").foregroundStyle(EditorTheme.label)
-                Text(accentHex).font(.system(size: 13, weight: .medium, design: .monospaced)).foregroundStyle(EditorTheme.text)
-                Spacer()
+            } else {
+                HStack {
+                    Button { withAnimation(.easeInOut(duration: 0.18)) { showPicker = false } } label: {
+                        HStack(spacing: 4) { Image(systemName: "chevron.left"); Text("Presets") }
+                            .font(.system(size: 11, weight: .medium)).foregroundStyle(EditorTheme.label)
+                    }.buttonStyle(.plain)
+                    Spacer()
+                    HStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous).fill(accent).frame(width: 24, height: 20)
+                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(.white.opacity(0.15)))
+                        Text("#\(accentHex)").font(.system(size: 12, weight: .medium, design: .monospaced)).foregroundStyle(EditorTheme.text)
+                    }
+                }
+                ColorWheel(hue: $hue, sat: $sat, brightness: bri).frame(width: 210, height: 210)
+                BrightnessSlider(hue: hue, sat: sat, brightness: $bri).frame(height: 22)
             }
         }
     }

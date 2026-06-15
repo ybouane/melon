@@ -114,9 +114,11 @@ export class SpaceStore {
     // Never persist an empty folder binding (`{}`) — a folder must have a path; otherwise drop it so it
     // reads back as "no folder" (a malformed `folder: {}` is what was blanking the native space bar).
     const folder = input.folder?.path ? (input.folder as FolderBinding) : undefined;
-    // Default to the space's OWN profile (profileId = its id → isolated cookies/cache/extensions). The
-    // caller passes an explicit profileId to JOIN a shared profile instead.
-    const profileId = input.profileId || id;
+    // By DEFAULT a space joins the shared "Default" profile (shared cookies/logins/extensions). Pass an
+    // explicit profileId to use a named profile, or the sentinel "__own__" for an ISOLATED own profile.
+    let profileId = input.profileId;
+    if (!profileId) profileId = (await this.listProfiles())[0]?.id ?? (await this.createProfile("Default")).id;
+    else if (profileId === "__own__") profileId = id;
     const now = Date.now();
     const space: Space = {
       id: asSpaceId(id),
@@ -138,6 +140,8 @@ export class SpaceStore {
   async updateSpace(id: SpaceId, patch: Partial<Space>): Promise<Space> {
     const space = await this.getSpace(id);
     if (!space) throw new Error(`space not found: ${id}`);
+    // "__own__" → this space's own (isolated) profile.
+    if ((patch as { profileId?: string }).profileId === "__own__") (patch as { profileId?: string }).profileId = id as string;
     const next: Space = { ...space, ...patch, id: space.id, updatedAt: Date.now() };
     const { layout, ...rest } = next;
     void layout; // layout persisted separately
