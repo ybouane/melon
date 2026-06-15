@@ -13,6 +13,12 @@ struct FolderBinding: Codable, Hashable {
     var ssh: String?
 }
 
+/// A named web profile (cookies/cache/website-data/extensions) that spaces can SHARE (PLAN.md §1.2).
+struct ProfileInfo: Codable, Identifiable, Hashable {
+    var id: String
+    var name: String
+}
+
 /// An SSH host from ~/.ssh/config (for the remote-space picker).
 struct SshHost: Codable, Identifiable, Hashable {
     var host: String

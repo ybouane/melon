@@ -21,9 +21,11 @@ final class EngineWebTab: NSObject, WebTabHosting {
         self.info = TabInfo(id: id, kind: kind, spaceId: spaceId, incognito: incognito)
         // Guaranteed non-nil by the factory's `isAvailable` check.
         self.engine = EngineBridge.shared.engine!
-        // Incognito → an off-the-record profile layered over this Space's regular profile (the engine
-        // resolves "incognito:<id>" to base.GetPrimaryOTRProfile); else the Space's persistent profile.
-        let base = spaceId ?? "default"
+        // Partition by the space's PROFILE (shared cookies/cache/extensions across spaces that share a
+        // profileId), falling back to the space id (its own profile) then "default".
+        let base = spaceId.flatMap { SpaceProfiles.map[$0] } ?? spaceId ?? "default"
+        // Incognito → an off-the-record profile layered over this profile (the engine resolves
+        // "incognito:<id>" to base.GetPrimaryOTRProfile); else the persistent profile.
         let profileId = incognito ? "incognito:\(base)" : base
         // Tool views (terminal/screenshot/editor/…) are internal, trusted, chromeless views — no
         // extension injection, no Web Store, permissions auto-allow. Fall back to a regular view if the

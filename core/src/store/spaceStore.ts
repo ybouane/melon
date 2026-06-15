@@ -23,9 +23,30 @@ export class SpaceStore {
   async init(): Promise<void> {
     await mkdir(this.config.spacesDir, { recursive: true });
     await mkdir(this.config.profilesDir, { recursive: true });
-    // Ensure a default profile exists.
+    // Ensure a default profile exists (a shareable named profile users can join).
     const profiles = await this.listProfiles();
     if (profiles.length === 0) await this.createProfile("Default");
+    await this.migrateProfiles();
+  }
+
+  /// One-time migration: pin each space's `profileId` to its OWN id. The web partition is now keyed by
+  /// profileId; existing data lives under `melon-<spaceId>`, so profileId := spaceId keeps every space's
+  /// cookies/extensions intact AND isolated by default. Sharing is opt-in (set profileId to a named
+  /// profile's id afterwards) and survives because the marker stops this from running again.
+  private async migrateProfiles(): Promise<void> {
+    const marker = join(this.config.profilesDir, ".profilemap-v1");
+    try {
+      await readFile(marker, "utf8");
+      return; // already migrated
+    } catch {
+      /* not migrated yet */
+    }
+    for (const space of await this.listSpaces()) {
+      if (space.profileId !== (space.id as string)) {
+        await this.updateSpace(space.id, { profileId: asProfileId(space.id) });
+      }
+    }
+    await writeFile(marker, "1");
   }
 
   private spaceDir(id: string): string {
@@ -93,8 +114,9 @@ export class SpaceStore {
     // Never persist an empty folder binding (`{}`) — a folder must have a path; otherwise drop it so it
     // reads back as "no folder" (a malformed `folder: {}` is what was blanking the native space bar).
     const folder = input.folder?.path ? (input.folder as FolderBinding) : undefined;
-    let profileId = input.profileId;
-    if (!profileId) profileId = (await this.listProfiles())[0]?.id ?? (await this.createProfile("Default")).id;
+    // Default to the space's OWN profile (profileId = its id → isolated cookies/cache/extensions). The
+    // caller passes an explicit profileId to JOIN a shared profile instead.
+    const profileId = input.profileId || id;
     const now = Date.now();
     const space: Space = {
       id: asSpaceId(id),

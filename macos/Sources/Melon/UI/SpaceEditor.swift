@@ -61,9 +61,10 @@ enum SpaceEditor {
         let view = SpaceEditorView(
             space: space, model: model,
             onLivePreview: { hex in if let space { model.previewAccent(space.id, hex) } },
-            onSave: { name, icon, accent, folder, ssh in
+            onSave: { name, icon, accent, folder, ssh, profileId in
                 if let space {
                     var patch: [String: Any] = ["name": name, "accent": accent, "icon": icon]
+                    if let profileId, !profileId.isEmpty { patch["profileId"] = profileId }
                     if let folder, !folder.isEmpty {
                         var fb: [String: Any] = ["path": folder]
                         if let ssh, !ssh.isEmpty { fb["ssh"] = ssh }
@@ -73,7 +74,7 @@ enum SpaceEditor {
                     }
                     model.updateSpace(space.id, patch)
                 } else {
-                    model.createSpace(name: name, folder: folder, icon: icon, accent: accent, ssh: ssh)
+                    model.createSpace(name: name, folder: folder, icon: icon, accent: accent, ssh: ssh, profileId: profileId)
                 }
                 dismiss()
             },
@@ -163,7 +164,7 @@ private struct SpaceEditorView: View {
     let space: Space?
     @ObservedObject var model: AppModel
     var onLivePreview: (_ hex: String) -> Void
-    var onSave: (_ name: String, _ icon: String, _ accent: String, _ folder: String?, _ ssh: String?) -> Void
+    var onSave: (_ name: String, _ icon: String, _ accent: String, _ folder: String?, _ ssh: String?, _ profileId: String?) -> Void
     var onCancel: () -> Void
 
     @State private var name: String
@@ -180,11 +181,15 @@ private struct SpaceEditorView: View {
     @State private var remotePath = ""
     @State private var sshChecking = false
     @State private var sshStatus: (ok: Bool, msg: String)? = nil
+    /// "" = the space's OWN isolated profile; otherwise a shared named profile's id.
+    @State private var profileId: String = ""
 
     init(space: Space?, model: AppModel, onLivePreview: @escaping (String) -> Void,
-         onSave: @escaping (String, String, String, String?, String?) -> Void, onCancel: @escaping () -> Void) {
+         onSave: @escaping (String, String, String, String?, String?, String?) -> Void, onCancel: @escaping () -> Void) {
         self.space = space; self.model = model; self.onLivePreview = onLivePreview
         self.onSave = onSave; self.onCancel = onCancel
+        // A space whose profileId == its own id uses its own profile ("" here); else a shared profile.
+        if let s = space, s.profileId != s.id { _profileId = State(initialValue: s.profileId) }
         _name = State(initialValue: space?.name ?? "")
         _icon = State(initialValue: space?.icon ?? "🍉")
         let hex = (space?.accent ?? "A6CFE8").replacingOccurrences(of: "#", with: "")
@@ -234,6 +239,7 @@ private struct SpaceEditorView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     section("Icon") { iconPicker }
                     section("Color") { colorSection }
+                    section("Profile") { profilePicker }
                     folderDisclosure
                 }
                 .padding(.horizontal, 24).padding(.bottom, 18)
@@ -248,7 +254,9 @@ private struct SpaceEditorView: View {
                     let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
                     let nm = n.isEmpty ? "Untitled" : n
                     let f = folderArgs
-                    onSave(nm, icon, accentHex, f.folder, f.ssh)
+                    // "" → own profile (Core defaults to the space id, or keeps the existing own profile).
+                    let pid = profileId.isEmpty ? (space?.id) : profileId
+                    onSave(nm, icon, accentHex, f.folder, f.ssh, pid)
                 } label: { Text(space == nil ? "Create Space" : "Save").frame(minWidth: 96) }
                     .buttonStyle(SoftButton(prominent: true)).keyboardShortcut(.defaultAction)
             }
@@ -262,7 +270,56 @@ private struct SpaceEditorView: View {
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
         // Reflect the colour LIVE on the window behind the floating card as the wheel/brightness changes.
         .onChange(of: accentHex) { hex in onLivePreview(hex) }
-        .onAppear { model.loadSshHosts() }
+        .onAppear { model.loadSshHosts(); model.loadProfiles() }
+    }
+
+    // MARK: Profile (shared cookies/cache/extensions across spaces)
+
+    private var profilePicker: some View {
+        let currentName = profileId.isEmpty
+            ? "Own profile"
+            : (model.profiles.first { $0.id == profileId }?.name ?? "Shared profile")
+        return VStack(alignment: .leading, spacing: 6) {
+            Menu {
+                Button { profileId = "" } label: {
+                    Label("Own profile (isolated)", systemImage: profileId.isEmpty ? "checkmark" : "")
+                }
+                if !model.profiles.isEmpty { Divider() }
+                ForEach(model.profiles) { p in
+                    Button { profileId = p.id } label: {
+                        Label(p.name, systemImage: profileId == p.id ? "checkmark" : "")
+                    }
+                }
+                Divider()
+                Button("New Profile…") { promptNewProfile() }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "person.crop.circle").font(.system(size: 13)).foregroundStyle(EditorTheme.text)
+                    Text(currentName).font(.system(size: 13)).foregroundStyle(EditorTheme.text)
+                    Spacer(); Image(systemName: "chevron.up.chevron.down").font(.system(size: 9)).foregroundStyle(EditorTheme.label)
+                }
+                .padding(.horizontal, 11).padding(.vertical, 9)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(EditorTheme.card))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(EditorTheme.stroke))
+            }.menuStyle(.borderlessButton)
+            Text("Spaces on the same profile share cookies, logins, history & extensions.")
+                .font(.system(size: 10.5)).foregroundStyle(EditorTheme.label)
+        }
+    }
+
+    private func promptNewProfile() {
+        let a = NSAlert()
+        a.messageText = "New Profile"
+        a.informativeText = "Spaces assigned to this profile share cookies, logins, and extensions."
+        a.addButton(withTitle: "Create"); a.addButton(withTitle: "Cancel")
+        let tf = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        tf.placeholderString = "Profile name (e.g. Work)"
+        a.accessoryView = tf
+        if a.runModal() == .alertFirstButtonReturn {
+            let nm = tf.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !nm.isEmpty else { return }
+            Task { if let p = await model.createProfile(nm) { profileId = p.id } }
+        }
     }
 
     private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {

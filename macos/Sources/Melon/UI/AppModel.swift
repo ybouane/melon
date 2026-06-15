@@ -1,6 +1,11 @@
 import Foundation
 import SwiftUI
 
+/// Space → web-profile mapping (spaceId → profileId), so the engine partitions tabs by PROFILE (shared
+/// cookies/cache/extensions across spaces with the same profileId) instead of by space. Populated from
+/// the Core's spaces list; `EngineWebTab` reads it when creating a WebContents.
+@MainActor enum SpaceProfiles { static var map: [String: String] = [:] }
+
 /// A running/known agent run surfaced in the Activity panel (§13.1).
 struct AgentRunInfo: Identifiable, Equatable {
     let id: String
@@ -44,6 +49,8 @@ final class AppModel: ObservableObject {
     @Published var sshHosts: [SshHost] = []
     /// Live reachability of each REMOTE space's host (spaceId → connected), for the sidebar's green dot.
     @Published var sshConnected: [String: Bool] = [:]
+    /// Named, shareable web profiles (loaded for the Space editor's profile picker).
+    @Published var profiles: [ProfileInfo] = []
     /// Live agent runs + terminal count from the Core's activity snapshot (drives the Activity panel, §13).
     @Published var agentRuns: [AgentRunInfo] = []
     @Published var terminalCount = 0
@@ -77,6 +84,8 @@ final class AppModel: ObservableObject {
             let raw = try await client.callRaw("spaces.list")
             let list = (try JSONDecoder().decode([FailableDecodable<Space>].self, from: raw)).compactMap(\.value)
             spaces = list
+            // Refresh the space→profile map so engine tabs partition by the right (possibly shared) profile.
+            SpaceProfiles.map = Dictionary(list.map { ($0.id, $0.profileId) }, uniquingKeysWith: { a, _ in a })
             if activeSpaceId == nil || !list.contains(where: { $0.id == activeSpaceId }) {
                 activeSpaceId = list.first?.id
             }
@@ -178,7 +187,8 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func createSpace(name: String, folder: String?, icon: String? = nil, accent: String? = nil, ssh: String? = nil) {
+    func createSpace(name: String, folder: String?, icon: String? = nil, accent: String? = nil, ssh: String? = nil,
+                     profileId: String? = nil) {
         var params: [String: Any] = ["name": name]
         if let folder, !folder.isEmpty {
             var fb: [String: Any] = ["path": folder]
@@ -187,6 +197,7 @@ final class AppModel: ObservableObject {
         }
         if let icon, !icon.isEmpty { params["icon"] = icon }
         if let accent, !accent.isEmpty { params["accent"] = accent }
+        if let profileId, !profileId.isEmpty { params["profileId"] = profileId }
         Task {
             _ = try? await client.call("spaces.create", params: params, as: Space.self)
             await refresh()
@@ -198,6 +209,20 @@ final class AppModel: ObservableObject {
         Task {
             if let hosts = try? await client.call("ssh.hosts", params: [:], as: [SshHost].self) { sshHosts = hosts }
         }
+    }
+
+    /// Load named, shareable web profiles (for the Space editor's profile picker).
+    func loadProfiles() {
+        Task {
+            if let ps = try? await client.call("profiles.list", params: [:], as: [ProfileInfo].self) { profiles = ps }
+        }
+    }
+
+    /// Create a named profile and return it (so the editor can immediately select it).
+    func createProfile(_ name: String) async -> ProfileInfo? {
+        let p = try? await client.call("profiles.create", params: ["name": name], as: ProfileInfo.self)
+        if let p { profiles.append(p) }
+        return p
     }
 
     struct SshCheck: Codable { var ok: Bool; var error: String? }
