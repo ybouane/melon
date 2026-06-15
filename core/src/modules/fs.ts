@@ -4,6 +4,7 @@
  * incremental fs.changed events.
  */
 import { readFile, readdir, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import type { Dirent } from "node:fs";
 import { remoteTree, remoteRead, remoteWrite, remoteMkdir, remoteRename, remoteDelete } from "./remote-fs.js";
 import { relative } from "node:path";
 import chokidar, { type FSWatcher } from "chokidar";
@@ -39,10 +40,21 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       "fs.tree": async ({ spaceId, dir }) => {
         const space = await ctx.requireSpace(spaceId);
         if (space.folder?.ssh) return remoteTree(space.folder.ssh, space.folder.path ?? "~", dir || ".");
+        // A folder-less (browse) space has no files to list — return empty instead of throwing, so the
+        // Files pane shows an empty state rather than an error popup.
+        if (!space.folder?.path) return [];
         ensureWatcher(space);
         const abs = ctx.resolveInSpace(space, dir || ".");
         const root = ctx.spaceRoot(space);
-        const entries = await readdir(abs, { withFileTypes: true });
+        let entries: Dirent[];
+        try {
+          entries = await readdir(abs, { withFileTypes: true });
+        } catch (e) {
+          // Project directory missing/moved (ENOENT) → empty, not a hard error (the user can re-point it
+          // in the space editor).
+          if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+          throw e;
+        }
         const out: FsEntry[] = [];
         for (const e of entries) {
           if (e.name === ".git" || e.name === ".DS_Store") continue;

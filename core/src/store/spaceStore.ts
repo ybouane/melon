@@ -44,7 +44,27 @@ export class SpaceStore {
       const space = await this.getSpace(asSpaceId(id));
       if (space) spaces.push(space);
     }
-    return spaces.sort((a, b) => a.createdAt - b.createdAt);
+    // Explicit drag-reorder rank first (order), then creation time for any space without one.
+    return spaces.sort((a, b) => {
+      const ao = a.order ?? Number.MAX_SAFE_INTEGER;
+      const bo = b.order ?? Number.MAX_SAFE_INTEGER;
+      return ao !== bo ? ao - bo : a.createdAt - b.createdAt;
+    });
+  }
+
+  /** Persist a new Space order (drag-reorder). Writes `order` = position for each listed id. */
+  async reorderSpaces(orderedIds: string[]): Promise<void> {
+    await Promise.all(
+      orderedIds.map(async (id, i) => {
+        const space = await this.getSpace(asSpaceId(id));
+        if (space) {
+          space.order = i;
+          const { layout, ...rest } = space;
+          void layout;
+          await this.writeSpace(rest as Space);
+        }
+      }),
+    );
   }
 
   async getSpace(id: SpaceId): Promise<Space | null> {

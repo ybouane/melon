@@ -61,17 +61,22 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         if (remote) {
           // Remote space: the PTY runs an ssh session into the host (Codex model — OpenSSH handles auth
           // from ~/.ssh/config). Force a TTY (-tt); cd into the remote project path, then a login shell.
+          // ${SHELL:-/bin/bash} guards a remote where $SHELL is unset (otherwise `exec  -l` exits at once
+          // → an instant "session ended"). Skip cd for "~"/empty so a literal-tilde cd can't fail.
           const rp = space.folder?.path ?? "";
-          const remoteCmd = rp
-            ? `cd '${rp.replace(/'/g, "'\\''")}' 2>/dev/null; exec $SHELL -l`
-            : "exec $SHELL -l";
-          p = lib.spawn("ssh", ["-tt", remote, remoteCmd], {
-            name: "xterm-color",
-            cols,
-            rows,
-            cwd: processEnv.HOME ?? ".",
-            env: processEnv,
-          });
+          const cd = rp && rp !== "~" ? `cd '${rp.replace(/'/g, "'\\''")}' 2>/dev/null; ` : "";
+          const remoteCmd = `${cd}exec "\${SHELL:-/bin/bash}" -l`;
+          p = lib.spawn(
+            "ssh",
+            ["-tt", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", remote, remoteCmd],
+            {
+              name: "xterm-256color",
+              cols,
+              rows,
+              cwd: processEnv.HOME ?? ".",
+              env: processEnv,
+            },
+          );
           sessionCwd = rp || "~";
           sessionShell = `ssh ${remote}`;
         } else {

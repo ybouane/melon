@@ -25,6 +25,10 @@ export const spacesModule: ModuleFactory = (ctx: CoreContext): CoreModule => ({
       await ctx.store.deleteSpace(id);
       ctx.bus.emit("space.removed", { id });
     },
+    "spaces.reorder": async ({ order }) => {
+      await ctx.store.reorderSpaces(order);
+      return true;
+    },
     "spaces.open": async ({ id }) => {
       // Opening a Space is where watchers would attach; modules listen lazily per request
       // for now. Kept explicit so the lifecycle hook exists (PLAN.md §1.3 resources).

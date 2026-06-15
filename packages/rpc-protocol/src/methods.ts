@@ -39,7 +39,7 @@ export interface RpcMethods {
   "spaces.create": {
     params: {
       name: string;
-      folder?: { path: string; remote?: string };
+      folder?: { path?: string; remote?: string; ssh?: string };
       profileId?: string;
       icon?: string;
       accent?: string;
@@ -48,6 +48,7 @@ export interface RpcMethods {
   };
   "spaces.update": { params: { id: SpaceId; patch: Partial<Space> }; result: Space };
   "spaces.delete": { params: { id: SpaceId }; result: void };
+  "spaces.reorder": { params: { order: string[] }; result: boolean };
   "spaces.open": { params: { id: SpaceId }; result: void };
   "spaces.close": { params: { id: SpaceId }; result: void };
   "spaces.saveLayout": { params: { id: SpaceId; name: string; tree: unknown }; result: void };

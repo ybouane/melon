@@ -50,6 +50,8 @@ export interface Space {
   noteFolders: string[];
   /** The saved visual arrangement of the content area (PLAN.md §11). */
   layout?: SavedLayout;
+  /** Sort rank in the Space switcher (drag-reorder). Absent → fall back to createdAt order. */
+  order?: number;
   createdAt: number;
   updatedAt: number;
 }
