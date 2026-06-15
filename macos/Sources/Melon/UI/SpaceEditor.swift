@@ -52,6 +52,7 @@ struct SpaceIconView: View {
 enum SpaceEditor {
     private static var panel: NSPanel?
     private static var clickMonitor: Any?
+    private static var resizeObserver: Any?
 
     static func present(space: Space?, model: AppModel, over parent: NSWindow) {
         dismiss()
@@ -92,20 +93,31 @@ enum SpaceEditor {
         p.backgroundColor = .clear
         p.isOpaque = false
         p.hasShadow = true
-        p.isMovableByWindowBackground = true
+        // NOT movable — a draggable card would (a) let it drift off-centre and (b) eat the colour-wheel
+        // drag (window-drag stole the gesture, so you could only click single colours).
+        p.isMovableByWindowBackground = false
+        p.isMovable = false
         p.onCancel = cancel
         p.contentView = hosting
-        let pf = parent.frame
-        p.setFrameOrigin(NSPoint(x: pf.midX - 250, y: pf.midY - 320))
-        parent.addChildWindow(p, ordered: .above)
-        p.makeKeyAndOrderFront(nil)
         panel = p
+        parent.addChildWindow(p, ordered: .above)
+        recenter()
+        p.makeKeyAndOrderFront(nil)
+        // Stay centred when the main window resizes.
+        resizeObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResizeNotification, object: parent, queue: .main) { _ in recenter() }
         // Click OUTSIDE the card does NOT dismiss (unsaved edits) — it nudges the card to say "save or
         // cancel" instead of silently discarding.
         clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak p] ev in
             if ev.window !== p { shake() }
             return ev
         }
+    }
+
+    /// Centre the card in its parent window.
+    private static func recenter() {
+        guard let p = panel, let pf = p.parent?.frame else { return }
+        p.setFrameOrigin(NSPoint(x: pf.midX - p.frame.width / 2, y: pf.midY - p.frame.height / 2))
     }
 
     /// A short horizontal nudge to signal the modal needs an explicit Save/Cancel (click-outside).
@@ -122,6 +134,7 @@ enum SpaceEditor {
 
     static func dismiss() {
         if let m = clickMonitor { NSEvent.removeMonitor(m); clickMonitor = nil }
+        if let o = resizeObserver { NotificationCenter.default.removeObserver(o); resizeObserver = nil }
         if let p = panel { p.parent?.removeChildWindow(p); p.orderOut(nil); panel = nil }
     }
 }
