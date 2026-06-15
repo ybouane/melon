@@ -5,7 +5,9 @@ import Foundation
 /// Only the subset the native chrome needs (Spaces, profiles, activity) is modeled.
 
 struct FolderBinding: Codable, Hashable {
-    var path: String
+    /// Optional: older/edge spaces persisted `folder: {}` (no path). Keeping this optional means such a
+    /// space still DECODES instead of throwing — a single malformed folder must never blank the list.
+    var path: String?
     var remote: String?
     /// When set, a REMOTE space backed by this SSH host (a ~/.ssh/config alias or user@host).
     var ssh: String?
@@ -37,4 +39,13 @@ enum AmbientStatus: String, Codable {
     case idle, running
     case needsYou = "needs-you"
     case doneUnseen = "done-unseen"
+}
+
+/// Decodes an element but turns a failure into `nil` instead of aborting the whole container. Used for
+/// `[FailableDecodable<Space>]` so one corrupt space is silently skipped rather than blanking the list.
+struct FailableDecodable<T: Decodable>: Decodable {
+    let value: T?
+    init(from decoder: Decoder) throws {
+        value = try? T(from: decoder)
+    }
 }

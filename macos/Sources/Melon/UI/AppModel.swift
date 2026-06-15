@@ -70,9 +70,14 @@ final class AppModel: ObservableObject {
 
     func refresh() async {
         do {
-            let list = try await client.call("spaces.list", as: [Space].self)
+            // Decode per-element (FailableDecodable): a single malformed space.json must never throw away
+            // the WHOLE list — that's what was silently blanking the sidebar's space bar.
+            let raw = try await client.callRaw("spaces.list")
+            let list = (try JSONDecoder().decode([FailableDecodable<Space>].self, from: raw)).compactMap(\.value)
             spaces = list
-            if activeSpaceId == nil { activeSpaceId = list.first?.id }
+            if activeSpaceId == nil || !list.contains(where: { $0.id == activeSpaceId }) {
+                activeSpaceId = list.first?.id
+            }
         } catch {
             NSLog("[Melon] spaces.list failed: \(error.localizedDescription)")
         }

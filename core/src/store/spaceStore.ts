@@ -9,6 +9,7 @@ import { join } from "node:path";
 import {
   asProfileId,
   asSpaceId,
+  type FolderBinding,
   type Profile,
   type SavedLayout,
   type Space,
@@ -50,6 +51,9 @@ export class SpaceStore {
     try {
       const raw = await readFile(join(this.spaceDir(id), "space.json"), "utf8");
       const space = JSON.parse(raw) as Space;
+      // Normalize a path-less folder (older spaces persisted `folder: {}`) to no folder, so clients never
+      // see a malformed binding.
+      if (space.folder && !space.folder.path && !space.folder.ssh) delete space.folder;
       const layout = await this.readLayout(id);
       if (layout) space.layout = layout;
       return space;
@@ -60,12 +64,15 @@ export class SpaceStore {
 
   async createSpace(input: {
     name: string;
-    folder?: { path: string; remote?: string };
+    folder?: { path?: string; remote?: string; ssh?: string };
     profileId?: string;
     icon?: string;
     accent?: string;
   }): Promise<Space> {
     const id = randomUUID();
+    // Never persist an empty folder binding (`{}`) — a folder must have a path; otherwise drop it so it
+    // reads back as "no folder" (a malformed `folder: {}` is what was blanking the native space bar).
+    const folder = input.folder?.path ? (input.folder as FolderBinding) : undefined;
     let profileId = input.profileId;
     if (!profileId) profileId = (await this.listProfiles())[0]?.id ?? (await this.createProfile("Default")).id;
     const now = Date.now();
@@ -74,7 +81,7 @@ export class SpaceStore {
       name: input.name,
       icon: input.icon,
       accent: input.accent,
-      folder: input.folder,
+      folder,
       profileId: asProfileId(profileId),
       pinned: [],
       noteFolders: [],
