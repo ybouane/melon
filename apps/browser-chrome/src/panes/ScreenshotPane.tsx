@@ -389,13 +389,20 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
     else if (draft && (draft.kind === "arrow" || draft.kind === "rect")) setDraft({ ...draft, b: toImg(e) });
   };
   const onUp = () => {
-    if (cropDraft) {
+    if (cropDraft && img) {
       const { a, b } = cropDraft;
-      const x = Math.min(a.x, b.x) - geo.imgX + src.x;
-      const y = Math.min(a.y, b.y) - geo.imgY + src.y;
-      const w = Math.abs(b.x - a.x);
-      const h = Math.abs(b.y - a.y);
-      if (w > 8 && h > 8) commit({ ...state, crop: { x: Math.max(0, x), y: Math.max(0, y), w, h } });
+      // Crop rect in ORIGINAL image space (out-space → image-space).
+      const iw = img.naturalWidth, ih = img.naturalHeight;
+      const clampX = (v: number) => Math.max(0, Math.min(v, iw));
+      const clampY = (v: number) => Math.max(0, Math.min(v, ih));
+      // Clamp BOTH corners to the image bounds so a drag past any edge never extends beyond the picture.
+      const x1 = clampX(Math.min(a.x, b.x) - geo.imgX + src.x);
+      const y1 = clampY(Math.min(a.y, b.y) - geo.imgY + src.y);
+      const x2 = clampX(Math.max(a.x, b.x) - geo.imgX + src.x);
+      const y2 = clampY(Math.max(a.y, b.y) - geo.imgY + src.y);
+      const w = x2 - x1, h = y2 - y1;
+      // Enforce a 32×32 minimum — ignore anything smaller (an accidental click / sliver).
+      if (w >= 32 && h >= 32) commit({ ...state, crop: { x: x1, y: y1, w, h } });
       setCropDraft(null);
       setTool("arrow");
       return;

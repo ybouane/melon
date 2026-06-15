@@ -141,7 +141,8 @@ private final class RegionView: NSView {
     override func mouseUp(with event: NSEvent) {
         guard let s = start, let c = current else { onCancel?(); return }
         let r = NSRect(x: min(s.x, c.x), y: min(s.y, c.y), width: abs(c.x - s.x), height: abs(c.y - s.y))
-        if r.width < 6 || r.height < 6 { onCancel?(); return }
+        // Enforce a 32×32 minimum (matches the editor's crop tool) — anything smaller is treated as cancel.
+        if r.width < 32 || r.height < 32 { onCancel?(); return }
         // Convert from this view's bottom-left origin to TOP-LEFT origin (web/snapshot space).
         let topLeft = CGRect(x: r.minX, y: bounds.height - r.maxY, width: r.width, height: r.height)
         onFinish?(topLeft)
