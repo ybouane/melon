@@ -83,7 +83,7 @@ struct RecordChooserView: View {
                 }.buttonStyle(.plain)
             }
             HStack(spacing: 10) {
-                CaptureCard(icon: "rectangle.inset.filled", title: "This Tab", sub: "The web page") { onPick(.tab) }
+                CaptureCard(icon: "rectangle.inset.filled", title: "Tab", sub: "Follows the active tab") { onPick(.tab) }
                 CaptureCard(icon: "macwindow", title: "Window", sub: "The Melon window") { onPick(.window) }
                 CaptureCard(icon: "display", title: "Full Screen", sub: "The whole display") { onPick(.display) }
             }
