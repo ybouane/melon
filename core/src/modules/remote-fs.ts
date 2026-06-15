@@ -64,6 +64,13 @@ export const remoteDelete = (host: string, root: string, path: string): Promise<
 export const remoteMove = (host: string, root: string, from: string, to: string): Promise<unknown> =>
   sshExec(host, `cd ${root} && mkdir -p -- "$(dirname -- ${q(to)})" && mv -- ${q(from)} ${q(to)}`);
 
+export const remoteCopy = (host: string, root: string, from: string, to: string): Promise<unknown> =>
+  sshExec(host, `cd ${root} && mkdir -p -- "$(dirname -- ${q(to)})" && cp -R -- ${q(from)} ${q(to)}`);
+
+/// Upload bytes (base64) to a remote path — decode on the host so binary files survive.
+export const remoteUpload = (host: string, root: string, path: string, base64: string): Promise<unknown> =>
+  sshExec(host, `cd ${root} && mkdir -p -- "$(dirname -- ${q(path)})" && base64 -d > ${q(path)}`, base64);
+
 /// List all files under the remote root (relative paths) for Quick-Open search — rg if present, else find.
 export async function remoteFiles(host: string, root: string): Promise<string[]> {
   const cmd =

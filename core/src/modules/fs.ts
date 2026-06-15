@@ -3,10 +3,10 @@
  * §9.3). Virtualized (one level per request); a chokidar watcher per open Space emits
  * incremental fs.changed events.
  */
-import { readFile, readdir, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { readFile, readdir, mkdir, rename, rm, stat, writeFile, cp } from "node:fs/promises";
 import type { Dirent } from "node:fs";
-import { remoteTree, remoteRead, remoteWrite, remoteMkdir, remoteRename, remoteDelete } from "./remote-fs.js";
-import { relative } from "node:path";
+import { remoteTree, remoteRead, remoteWrite, remoteMkdir, remoteRename, remoteDelete, remoteCopy, remoteUpload } from "./remote-fs.js";
+import { dirname, relative } from "node:path";
 import chokidar, { type FSWatcher } from "chokidar";
 import type { FsEntry, Space } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
@@ -105,6 +105,19 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const space = await ctx.requireSpace(spaceId);
         if (space.folder?.ssh) { await remoteDelete(space.folder.ssh, space.folder.path ?? "~", path); return; }
         await rm(ctx.resolveInSpace(space, path), { recursive: true, force: true });
+      },
+      "fs.copy": async ({ spaceId, from, to }) => {
+        const space = await ctx.requireSpace(spaceId);
+        if (space.folder?.ssh) { await remoteCopy(space.folder.ssh, space.folder.path ?? "~", from, to); return; }
+        await cp(ctx.resolveInSpace(space, from), ctx.resolveInSpace(space, to), { recursive: true });
+      },
+      // Upload bytes (base64) — used by drag-and-drop into the file explorer; binary-safe, local + remote.
+      "fs.upload": async ({ spaceId, path, dataBase64 }) => {
+        const space = await ctx.requireSpace(spaceId);
+        if (space.folder?.ssh) { await remoteUpload(space.folder.ssh, space.folder.path ?? "~", path, dataBase64); return; }
+        const abs = ctx.resolveInSpace(space, path);
+        await mkdir(dirname(abs), { recursive: true });
+        await writeFile(abs, Buffer.from(dataBase64, "base64"));
       },
     },
     async dispose() {
