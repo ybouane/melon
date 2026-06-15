@@ -165,16 +165,25 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
       const start = m[1] ? parseInt(m[1], 10) : 0;
       const end = m[2] ? parseInt(m[2], 10) : buf.length - 1;
       w.head(206, {
+        ...CORS,
         "content-type": type,
         "content-range": `bytes ${start}-${end}/${buf.length}`,
         "accept-ranges": "bytes",
-        "content-length": end - start + 1,
+        "content-length": String(end - start + 1),
       });
       w.write(buf.subarray(start, end + 1));
       w.end();
       return;
     }
-    w.head(200, { "content-type": type, "cache-control": "no-cache", "accept-ranges": "bytes" });
+    // Content-Length is REQUIRED so the media stack can size a non-fast-start MP4 (moov at the end) and
+    // range-seek to it; CORS so a crossOrigin <video>/<img> (used for canvas thumbnails) isn't blocked.
+    w.head(200, {
+      ...CORS,
+      "content-type": type,
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes",
+      "content-length": String(buf.length),
+    });
     w.write(buf);
     w.end();
   }
