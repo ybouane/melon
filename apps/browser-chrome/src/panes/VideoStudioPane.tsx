@@ -49,6 +49,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const wrapRef = useRef<HTMLDivElement>(null);
 
   const [ready, setReady] = useState(false);
+  const [firstFrame, setFirstFrame] = useState(false);
   const [duration, setDuration] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [cur, setCur] = useState(0);
@@ -80,16 +81,25 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   // Build the offscreen <video> once.
   useEffect(() => {
     if (!clipId) return;
+    setReady(false);
+    setFirstFrame(false);
     const v = document.createElement("video");
     v.src = `/clip/${clipId}`;
     v.crossOrigin = "anonymous";
     v.muted = false;
     v.playsInline = true;
+    v.preload = "auto";
     v.onloadedmetadata = () => {
       setDuration(v.duration || 0);
       setTrim([0, v.duration || 0]);
       setReady(true);
+      // A paused video at t=0 hasn't decoded a frame yet → the preview would be BLACK. Nudge the
+      // playhead a hair to force the first frame to decode; the paint loop then shows it.
+      try { v.currentTime = Math.min(0.1, (v.duration || 1) * 0.01); } catch { /* ignore */ }
     };
+    // First decoded frame is ready → drop the spinner.
+    v.onseeked = () => setFirstFrame(true);
+    v.oncanplay = () => setFirstFrame(true);
     v.ontimeupdate = () => setCur(v.currentTime);
     videoRef.current = v;
     return () => { v.pause(); v.src = ""; };
@@ -353,7 +363,9 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
               onPointerUp={onUp}
             />
           </div>
-          {!ready && <div className="stu-loading">Loading recording…</div>}
+          {(!ready || !firstFrame) && (
+            <div className="stu-loading"><span className="stu-spinner" /> Loading recording…</div>
+          )}
         </div>
 
         <aside className="stu-side mln-scroll">
@@ -544,7 +556,9 @@ const CSS = `
   linear-gradient(45deg,rgba(255,255,255,.06) 25%,transparent 25%,transparent 75%,rgba(255,255,255,.06) 75%);
   background-size:18px 18px;background-position:0 0,9px 9px;background-color:#2b2c31;border-radius:8px}
 .stu-canvas{display:block;border-radius:8px}
-.stu-loading{position:absolute;color:var(--text-faint)}
+.stu-loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:8px;color:var(--text-faint);font-size:12px}
+.stu-spinner{width:16px;height:16px;border-radius:50%;border:2px solid rgba(255,255,255,.18);border-top-color:rgba(255,255,255,.85);animation:stu-spin .7s linear infinite;display:inline-block}
+@keyframes stu-spin{to{transform:rotate(360deg)}}
 .stu-side{width:248px;background:var(--bg-panel);border-left:1px solid var(--border-subtle);padding:16px;overflow-y:auto}
 .stu-presets{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
 .stu-preset{height:30px;border:1px solid var(--border);background:var(--bg-raised);color:var(--text-muted);border-radius:8px;cursor:pointer;font:600 11.5px/1 var(--font-ui)}
