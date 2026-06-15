@@ -241,7 +241,7 @@ struct ToolHeader: View {
             Spacer(minLength: 8)
             // Tools (like a regular tab): screenshot + screen recording of this view.
             iconBtn("camera") { browser.focusPane(tabId); screenshot() }
-            if #available(macOS 13.0, *) { iconBtn("record.circle") { browser.focusPane(tabId); record() } }
+            if #available(macOS 13.0, *) { ToolRecordButton(browser: browser, tabId: tabId) }
             Divider().frame(height: 16).padding(.horizontal, 2)
             // Zoom out / current % / zoom in.
             iconBtn("minus") { browser.focusPane(tabId); browser.zoomOut() }
@@ -259,12 +259,6 @@ struct ToolHeader: View {
         guard let window = browser.hostView?.window ?? NSApp.keyWindow else { return }
         ScreenshotCapture.shared.begin(browser: browser, over: window)
     }
-    @available(macOS 13.0, *)
-    private func record() {
-        guard let window = browser.hostView?.window ?? NSApp.keyWindow else { return }
-        RecordingController.shared.begin(tabId: tabId, browser: browser, over: window)
-    }
-
     private func iconBtn(_ name: String, _ run: @escaping () -> Void) -> some View {
         Button(action: run) {
             Image(systemName: name).font(.system(size: 12)).frame(width: 26, height: 26)
@@ -287,6 +281,33 @@ struct ToolHeader: View {
         case "videostudio": return "video"
         default: return "wrench.and.screwdriver"
         }
+    }
+}
+
+/// The tool-tab header's record control: a record dot that becomes a RED STOP button while a recording is
+/// in progress (so recording from a terminal/agent/files web view shows the stop affordance).
+@available(macOS 13.0, *)
+private struct ToolRecordButton: View {
+    @ObservedObject var browser: BrowserModel
+    let tabId: UUID
+    @ObservedObject private var recorder = ScreenRecorder.shared
+
+    var body: some View {
+        let rec = recorder.isRecording
+        Button {
+            browser.focusPane(tabId)
+            if rec {
+                Task { await RecordingController.shared.stopAndSave() }
+            } else if let window = browser.hostView?.window ?? NSApp.keyWindow {
+                RecordingController.shared.begin(tabId: tabId, browser: browser, over: window)
+            }
+        } label: {
+            Image(systemName: rec ? "stop.circle.fill" : "record.circle")
+                .font(.system(size: 12)).frame(width: 26, height: 26)
+                .foregroundStyle(rec ? Color.red : Theme.frameTextMuted(browser.accentHex))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(rec ? "Stop recording" : "Record this view")
     }
 }
 
