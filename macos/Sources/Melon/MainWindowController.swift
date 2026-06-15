@@ -460,6 +460,20 @@ final class MainWindowController: NSWindowController {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.syncActiveSpaceAccent() }
             .store(in: &cancellables)
+        // Live colour preview while editing a Space — repaint the frame INSTANTLY (no animation) so it
+        // tracks the wheel as the user drags; nil reverts to the saved colour.
+        model.$livePreviewAccent
+            .receive(on: RunLoop.main)
+            .sink { [weak self] preview in
+                guard let self else { return }
+                if let preview, preview.id == self.model.activeSpaceId {
+                    self.browser.accentHex = preview.hex
+                    self.applyFrameColor(preview.hex, animated: false)
+                } else {
+                    self.syncActiveSpaceAccent()
+                }
+            }
+            .store(in: &cancellables)
         // (initial frame color already painted from the launch cache in buildUI)
 
         // target=_blank / window.open from web content → a new Melon tab.

@@ -57,7 +57,6 @@ enum SpaceEditor {
     static func present(space: Space?, model: AppModel, over parent: NSWindow) {
         dismiss()
         model.loadSshHosts()
-        let originalAccent = space?.accent   // restore the live preview on Cancel
         let view = SpaceEditorView(
             space: space, model: model,
             onLivePreview: { hex in if let space { model.previewAccent(space.id, hex) } },
@@ -76,10 +75,11 @@ enum SpaceEditor {
                 } else {
                     model.createSpace(name: name, folder: folder, icon: icon, accent: accent, ssh: ssh, profileId: profileId)
                 }
+                model.endLivePreview()
                 dismiss()
             },
-            onCancel: { if let space { model.previewAccent(space.id, originalAccent) }; dismiss() })
-        let cancel = { if let space { model.previewAccent(space.id, originalAccent) }; dismiss() }
+            onCancel: { model.endLivePreview(); dismiss() })
+        let cancel = { model.endLivePreview(); dismiss() }
         let hosting = NSHostingView(rootView: view)
         hosting.frame = NSRect(x: 0, y: 0, width: 500, height: 640)
         hosting.wantsLayer = true
@@ -397,21 +397,22 @@ private struct SpaceEditorView: View {
             // By default just the preset palette + a disclosure arrow; expanding reveals the full picker
             // (and hides the palette to keep it clean).
             if !showPicker {
-                HStack(spacing: 9) {
+                HStack(spacing: 6) {
                     ForEach(pastelAccents, id: \.self) { hex in
                         let c = NSColor(hex6: hex)
                         Button {
                             hue = Double(c.hueComponent); sat = Double(c.saturationComponent); bri = Double(c.brightnessComponent)
                         } label: {
-                            Circle().fill(Color(hex: UInt32(hex, radix: 16) ?? 0)).frame(width: 24, height: 24)
+                            Circle().fill(Color(hex: UInt32(hex, radix: 16) ?? 0)).frame(width: 20, height: 20)
                                 .overlay(Circle().stroke(.white.opacity(accentHex.caseInsensitiveCompare(hex) == .orderedSame ? 0.95 : 0.1),
                                                          lineWidth: accentHex.caseInsensitiveCompare(hex) == .orderedSame ? 2.5 : 1))
                         }.buttonStyle(.plain)
                     }
-                    Spacer(minLength: 4)
+                    Spacer(minLength: 6)
                     Button { withAnimation(.easeInOut(duration: 0.18)) { showPicker = true } } label: {
-                        HStack(spacing: 4) { Text("Custom"); Image(systemName: "chevron.right") }
+                        HStack(spacing: 3) { Text("Custom"); Image(systemName: "chevron.right").font(.system(size: 9)) }
                             .font(.system(size: 11, weight: .medium)).foregroundStyle(EditorTheme.label)
+                            .lineLimit(1).fixedSize()
                     }.buttonStyle(.plain).help("Pick any colour")
                 }
             } else {

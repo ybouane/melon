@@ -242,13 +242,13 @@ final class AppModel: ObservableObject {
     func setSpaceAccent(_ id: String, _ hex: String) { updateSpace(id, ["accent": hex]) }
     func setSpaceIcon(_ id: String, _ icon: String) { updateSpace(id, ["icon": icon]) }
 
-    /// Live, UNSAVED accent preview for the space being edited: mutate the in-memory `spaces` so the whole
-    /// window frame + sidebar reflect the colour as the user drags the wheel, WITHOUT persisting. The
-    /// editor reverts (passes the original hex) on Cancel and persists via `updateSpace` on Save.
-    func previewAccent(_ id: String, _ hex: String?) {
-        guard let i = spaces.firstIndex(where: { $0.id == id }) else { return }
-        spaces[i].accent = hex
-    }
+    /// Live, UNSAVED accent preview for the space being edited. Published separately (not by mutating
+    /// `spaces`, which would animate the frame and lag behind a drag) so the window can repaint INSTANTLY
+    /// on every wheel update. The window controller applies it non-animated; nil reverts to the saved colour.
+    @Published var livePreviewAccent: LivePreview? = nil
+    struct LivePreview: Equatable { var id: String; var hex: String? }
+    func previewAccent(_ id: String, _ hex: String?) { livePreviewAccent = LivePreview(id: id, hex: hex) }
+    func endLivePreview() { livePreviewAccent = nil }
 
     /// Reorder the spaces IN MEMORY only (live drag feedback) — no Core round-trip.
     func reorderSpacesLocal(_ orderedIds: [String]) {
