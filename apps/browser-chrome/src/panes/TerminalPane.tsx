@@ -136,6 +136,11 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
     let firstConnect = true;
     requestAnimationFrame(() => { fit.fit(); term.focus(); });
 
+    // Forward typed input to the current PTY. Registered ONCE — the Terminal persists across reconnects,
+    // so it reads the live `termId` and always targets the active session (no stacked/duplicate handlers).
+    // While disconnected `termId` is null, so input is dropped (⏎-to-reconnect is handled in the key handler).
+    term.onData((d) => { if (termId) client.sendStream(termId, d); });
+
     // Connect (or reconnect) the PTY. A remote (ssh) space's session can drop; on close we surface a
     // clear message and ⏎ reconnects in place — so a flaky network never leaves a silently-dead terminal.
     const connect = () => {
@@ -161,39 +166,21 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
     reconnect = connect;
     connect();
 
-    // Bottom-anchor the terminal: xterm fits to a whole number of rows, so a few leftover pixels
-    // remain. By default they sit at the BOTTOM (the last line looks clipped). Instead we pin the
-    // xterm element to the bottom of the host and let the rounding gap fall at the TOP — filled by the
-    // terminal's own background, so it's invisible and the BOTTOM line is always whole.
-    const anchorBottom = () => {
-      const host = hostRef.current;
-      const el = term.element as HTMLElement | null;
-      const screen = el?.querySelector(".xterm-screen") as HTMLElement | null;
-      if (!host || !el || !screen || !screen.offsetHeight) return;
-      el.style.position = "absolute";
-      el.style.left = "6px";
-      el.style.right = "6px";
-      el.style.bottom = "6px";
-      el.style.top = "auto";
-      el.style.height = `${screen.offsetHeight}px`;
-    };
-
+    // xterm fits to a WHOLE number of rows, leaving a few leftover pixels at the bottom. Because the
+    // host background is the terminal's own colour, that gap is invisible — so the bottom line is never
+    // a clipped partial line. (We do NOT reposition the .xterm element — doing so detaches the hidden
+    // input textarea and kills keyboard focus.)
     const reflow = () => {
       if (disposed || !hostRef.current || hostRef.current.clientHeight < 4 || hostRef.current.clientWidth < 20) return;
       fit.fit();
-      anchorBottom();
       if (termId) void client.call("pty.resize", { id: termId, cols: term.cols, rows: term.rows });
     };
-    // Coalesce rapid ResizeObserver bursts (window drag) into one reflow per frame so the terminal
-    // switches straight to the new render instead of flashing through intermediate clears.
-    let rafPending = false;
+    // Coalesce rapid ResizeObserver bursts (window drag), and only reflow once the size SETTLES (a short
+    // debounce) so the terminal snaps straight to the final grid instead of reflowing every frame.
+    let resizeTimer: ReturnType<typeof setTimeout> | null = null;
     const scheduleReflow = () => {
-      if (rafPending) return;
-      rafPending = true;
-      requestAnimationFrame(() => {
-        rafPending = false;
-        reflow();
-      });
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => { resizeTimer = null; reflow(); }, 60);
     };
     const ro = new ResizeObserver(scheduleReflow);
     ro.observe(hostRef.current);
@@ -206,6 +193,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
 
     return () => {
       disposed = true;
+      if (resizeTimer) clearTimeout(resizeTimer);
       ro.disconnect();
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
@@ -247,7 +235,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       )}
       {/* position:relative + overflow:hidden = the bottom-anchor context; bg = terminal colour so the
           top rounding gap and any resize clear are imperceptible (dark-on-dark). */}
-      <div ref={hostRef} style={{ flex: 1, minHeight: 0, position: "relative", overflow: "hidden", background: THEME.background }} />
+      <div ref={hostRef} style={{ flex: 1, minHeight: 0, padding: 6, background: THEME.background }} />
       <style>{CSS}</style>
     </div>
   );
