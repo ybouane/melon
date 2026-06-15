@@ -59,8 +59,11 @@ export class RemoteClaudeAdapter implements AgentAdapter {
       "-T",
       "-o", "BatchMode=yes",
       "-o", "ConnectTimeout=12",
-      "-o", "ServerAliveInterval=15",
-      "-o", "ServerAliveCountMax=3",
+      "-o", "TCPKeepAlive=yes",
+      // Keep the long-lived agent session alive through NAT/idle; tolerate ~2 min of unresponsiveness
+      // (brief network blips / laptop sleep) before declaring the connection dead.
+      "-o", "ServerAliveInterval=20",
+      "-o", "ServerAliveCountMax=6",
       host,
       `bash -lc ${shQuote(remoteCmd)}`,
     ];

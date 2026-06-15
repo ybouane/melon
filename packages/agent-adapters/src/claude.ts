@@ -96,7 +96,10 @@ export function mapClaudeMessage(raw: unknown): AgentEvent[] {
         outputTokens: msg.usage?.output_tokens ?? 0,
         costUsd: msg.total_cost_usd ?? undefined,
       });
-      if (msg.subtype && msg.subtype !== "success") out.push({ t: "status", state: "error" });
+      // `result` is the authoritative END-OF-TURN for the OFFICIAL SDK (the default backend), which does
+      // NOT send dash-p's `session_state_changed/idle`. Without this the run was stuck on "thinking"
+      // forever after responding. (dash-p also emits result → harmless duplicate "done".)
+      out.push({ t: "status", state: msg.subtype && msg.subtype !== "success" ? "error" : "done" });
       break;
     default:
       break;
@@ -179,6 +182,9 @@ export class ClaudeAdapter implements AgentAdapter {
   }
 
   send(text: string): void {
+    // A follow-up turn → reflect processing immediately (the official SDK has no per-turn "start" signal,
+    // so without this the UI stayed on "done" while the next turn was actually running).
+    this.out.push({ t: "status", state: "thinking" });
     this.input.push(userTurn(text));
   }
 
