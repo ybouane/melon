@@ -63,6 +63,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSSupportsAutomaticTermination</key><true/>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <!-- TCC usage strings: macOS BLOCKS camera/mic/screen capture without these, so getUserMedia and the
+       recorder silently fail. Required even for a self-signed dev build. -->
+  <key>NSCameraUsageDescription</key><string>Melon needs camera access for video calls and sites you use it on.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Melon needs microphone access for calls, recording, and sites you use it on.</string>
   <!-- Declare the custom drag UTI so tab drag-and-drop (sidebar reorder) is recognized by the OS;
        an undeclared UTType(exportedAs:) makes SwiftUI drop type-matching silently fail. -->
   <key>UTExportedTypeDeclarations</key>

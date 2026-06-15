@@ -126,10 +126,14 @@
 #include "chrome/browser/media/router/media_router_feature.h"               // MediaRouterEnabled
 #include "components/media_router/browser/media_router_dialog_controller.h"  // Cast device picker
 #include "components/media_router/browser/media_router_metrics.h"            // activation location
+#include "content/public/browser/media_capture_devices.h"
+#include "content/public/browser/media_stream_request.h"
 #include "content/public/browser/site_instance.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/common/referrer.h"
+#include "third_party/blink/public/common/mediastream/media_stream_request.h"
+#include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
 #include "extensions/browser/disable_reason.h"
 #include "extensions/browser/crx_installer.h"
 #include "extensions/browser/extensions_browser_client.h"
@@ -2471,6 +2475,53 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
       }
       listener->FileSelected(std::move(files), base_dir, params.mode);
     }
+  }
+
+  // getUserMedia (camera / microphone). The DEFAULT delegate denies (empty device list), so even after
+  // the per-Space permission prompt grants access, capture failed with NotFoundError. Deliver the
+  // requested (or first available) audio/video device so capture actually starts; macOS still gates the
+  // hardware behind its own TCC prompt (needs the Info.plist usage strings).
+  void RequestMediaAccessPermission(content::WebContents* web_contents,
+                                    const content::MediaStreamRequest& request,
+                                    content::MediaResponseCallback callback) override {
+    using blink::mojom::MediaStreamType;
+    content::MediaCaptureDevices* devices = content::MediaCaptureDevices::GetInstance();
+    auto pick = [](const blink::MediaStreamDevices& list,
+                   const std::vector<std::string>& want) -> std::optional<blink::MediaStreamDevice> {
+      if (list.empty()) return std::nullopt;
+      for (const auto& id : want) {
+        for (const auto& d : list) {
+          if (d.id == id) return d;
+        }
+      }
+      return list.front();
+    };
+    blink::mojom::StreamDevicesPtr stream = blink::mojom::StreamDevices::New();
+    bool ok = false;
+    if (request.audio_type == MediaStreamType::DEVICE_AUDIO_CAPTURE) {
+      if (auto d = pick(devices->GetAudioCaptureDevices(), request.requested_audio_device_ids)) {
+        stream->audio_device = d;
+        ok = true;
+      }
+    }
+    if (request.video_type == MediaStreamType::DEVICE_VIDEO_CAPTURE) {
+      if (auto d = pick(devices->GetVideoCaptureDevices(), request.requested_video_device_ids)) {
+        stream->video_device = d;
+        ok = true;
+      }
+    }
+    blink::mojom::StreamDevicesSet set;
+    if (ok) set.stream_devices.push_back(std::move(stream));
+    std::move(callback).Run(set,
+                            ok ? blink::mojom::MediaStreamRequestResult::OK
+                               : blink::mojom::MediaStreamRequestResult::NO_HARDWARE,
+                            nullptr);
+  }
+
+  // navigator.permissions / re-checks: we grant (the actual hardware is still gated by macOS TCC).
+  bool CheckMediaAccessPermission(content::RenderFrameHost*, const url::Origin&,
+                                  blink::mojom::MediaStreamType) override {
+    return true;
   }
 
   // content::WebContentsDelegate:
