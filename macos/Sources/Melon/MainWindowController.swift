@@ -579,7 +579,10 @@ final class MainWindowController: NSWindowController {
             // "open a new terminal / agent / files" launchers.
             action("terminal", "New Terminal") { [weak self] in self?.browser.newToolTab("terminal") }
             action("sparkles", "New Agent") { [weak self] in self?.browser.newToolTab("agents") }
-            action("folder", "Browse Project Files") { [weak self] in self?.browser.newToolTab("files") }
+            action("folder", "Find File…") { [weak self] in
+                guard let self, let window = self.window else { return }
+                FilePickerController.shared.present(model: self.model, browser: self.browser, over: window)
+            }
             action("camera.viewfinder", "Capture Screenshot") { [weak self] in self?.captureScreenshotToEditor() }
             action("rectangle.split.2x1", "New Split View") { [weak self] in self?.browser.toggleSplit() }
             action("square.grid.2x2", "New Space") { [weak self] in self?.promptNewSpace() }
@@ -651,20 +654,22 @@ final class MainWindowController: NSWindowController {
 
     /// File ▸ Open File… — pick a local file and open it in a new tab (file:// — works on both the
     /// Chromium engine and the WKWebView fallback).
+    /// ⌘O → the omnibar FILE PICKER for the active space's project (local or remote). Falls back to a
+    /// native open panel only when the space has no project directory.
     @objc func openFileCommand(_ sender: Any?) {
+        guard let window else { return }
+        let sid = browser.currentSpaceId ?? model.activeSpaceId
+        let hasFolder = model.spaces.first { $0.id == sid }?.folder != nil
+        if hasFolder {
+            FilePickerController.shared.present(model: model, browser: browser, over: window)
+            return
+        }
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
-        let open: ([URL]) -> Void = { [weak self] urls in
-            for u in urls { self?.browser.newTab(url: u) }
-        }
-        if let window {
-            panel.beginSheetModal(for: window) { resp in
-                if resp == .OK { open(panel.urls) }
-            }
-        } else if panel.runModal() == .OK {
-            open(panel.urls)
+        panel.beginSheetModal(for: window) { [weak self] resp in
+            if resp == .OK { for u in panel.urls { self?.browser.newTab(url: u) } }
         }
     }
     @objc func reloadCommand(_ sender: Any?)      { browser.reload() }

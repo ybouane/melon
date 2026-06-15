@@ -19,6 +19,17 @@ struct ProfileInfo: Codable, Identifiable, Hashable {
     var name: String
 }
 
+/// One entry in the project file tree (from `fs.tree`); used by the omnibar file picker.
+struct FsEntry: Codable, Identifiable, Hashable {
+    var path: String       // relative to the space root
+    var name: String
+    var kind: String       // "dir" | "file"
+    var size: Double?
+    var mtime: Double?
+    var id: String { path }
+    var isDir: Bool { kind == "dir" }
+}
+
 /// An SSH host from ~/.ssh/config (for the remote-space picker).
 struct SshHost: Codable, Identifiable, Hashable {
     var host: String
