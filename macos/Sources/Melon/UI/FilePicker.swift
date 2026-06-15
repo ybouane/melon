@@ -145,8 +145,13 @@ private struct FilePickerView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    if shown.isEmpty {
-                        Text(loading ? "Loading…" : "Empty folder").font(.system(size: 12))
+                    if loading {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small).scaleEffect(0.8)
+                            Text("Loading…").font(.system(size: 12)).foregroundStyle(Theme.textFaint)
+                        }.frame(maxWidth: .infinity).padding(.vertical, 24)
+                    } else if shown.isEmpty {
+                        Text("Empty folder").font(.system(size: 12))
                             .foregroundStyle(Theme.textFaint).frame(maxWidth: .infinity).padding(.vertical, 24)
                     }
                     ForEach(Array(shown.enumerated()), id: \.element.id) { idx, e in
@@ -242,7 +247,7 @@ private struct FilePickerView: View {
     }
 
     private func load(_ d: String) {
-        loading = true; dir = d
+        loading = true; dir = d; entries = []   // clear so the spinner shows (esp. for slow remote loads)
         Task {
             let list = (try? await model.client.call("fs.tree", params: ["spaceId": spaceId, "dir": d], as: [FsEntry].self)) ?? []
             await MainActor.run { entries = list; loading = false; sel = 0; searchFocused = true }

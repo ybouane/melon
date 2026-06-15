@@ -77,8 +77,9 @@ export function computeGeo(mediaW: number, mediaH: number, o: FrameOpts): Geo {
   const captionLineH = captionPx * 1.32;
   const titleLines = wrapLines(o.title, `700 ${titlePx}px "${o.titleFont}", sans-serif`, sw);
   const captionLines = wrapLines(o.caption, `400 ${captionPx}px "${o.captionFont}", sans-serif`, sw);
-  const titleGap = titleLines.length ? titlePx * 0.6 : 0;
-  const captionGap = captionLines.length ? captionPx * 0.72 : 0;
+  // Gap between the title/caption and the media — kept tight so the text hugs the shot/video.
+  const titleGap = titleLines.length ? titlePx * 0.3 : 0;
+  const captionGap = captionLines.length ? captionPx * 0.36 : 0;
   const titleH = titleLines.length * titleLineH + titleGap;
   const captionH = captionLines.length * captionLineH + captionGap;
   const innerTop = o.padding + titleH;
