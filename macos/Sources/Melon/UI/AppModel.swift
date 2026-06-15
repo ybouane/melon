@@ -162,6 +162,12 @@ final class AppModel: ObservableObject {
         }
     }
 
+    struct SshCheck: Codable { var ok: Bool; var error: String? }
+    /// Preflight an SSH host (BatchMode `ssh <host> true`) — for the editor's Test Connection button.
+    func checkSsh(_ host: String) async -> SshCheck {
+        (try? await client.call("ssh.check", params: ["host": host], as: SshCheck.self)) ?? SshCheck(ok: false, error: "unreachable")
+    }
+
     /// Update a Space's fields (name / accent / icon) — Arc-style space customization.
     func updateSpace(_ id: String, _ patch: [String: Any]) {
         Task {

@@ -115,6 +115,8 @@ private struct SpaceEditorView: View {
     @State private var folder = ""
     @State private var sshHost = ""
     @State private var remotePath = ""
+    @State private var sshChecking = false
+    @State private var sshStatus: (ok: Bool, msg: String)? = nil
 
     init(space: Space?, model: AppModel,
          onSave: @escaping (String, String, String, String?, String?) -> Void, onCancel: @escaping () -> Void) {
@@ -321,6 +323,32 @@ private struct SpaceEditorView: View {
             }
             labeledField("Host", "alias or user@host", $sshHost)
             labeledField("Path", "remote project path (e.g. ~/code/app)", $remotePath)
+            HStack(spacing: 9) {
+                Button {
+                    guard !sshHost.isEmpty else { return }
+                    sshChecking = true; sshStatus = nil
+                    Task {
+                        let r = await model.checkSsh(sshHost)
+                        sshChecking = false
+                        sshStatus = (r.ok, r.ok ? "Connected" : (r.error ?? "Unreachable"))
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        if sshChecking { ProgressView().controlSize(.small).scaleEffect(0.7) }
+                        Text("Test connection")
+                    }
+                }
+                .buttonStyle(SoftButton(prominent: false)).controlSize(.small)
+                .disabled(sshHost.isEmpty || sshChecking)
+                if let s = sshStatus {
+                    HStack(spacing: 4) {
+                        Image(systemName: s.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        Text(s.msg).lineLimit(1)
+                    }
+                    .font(.system(size: 11)).foregroundStyle(s.ok ? Color.green : Color.orange)
+                }
+                Spacer()
+            }
             Text("Uses your ~/.ssh/config (keys, ProxyJump) — Melon stores no credentials. Terminals + the agent run on the host.")
                 .font(.system(size: 10.5)).foregroundStyle(EditorTheme.label).fixedSize(horizontal: false, vertical: true)
         }

@@ -97,9 +97,19 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       },
     });
 
+    // Connection state for reconnect-on-⏎ (remote ssh sessions can drop). Declared before the key
+    // handler so it can read them; `reconnect` is wired to connect() once that's defined below.
+    let disconnected = false;
+    let reconnect: () => void = () => {};
+
     // ⌘-shortcuts handled here (return false → NOT forwarded to the PTY). Everything else — including
     // Ctrl-C/Ctrl-K/arrows/etc. — passes straight through to the shell.
     term.attachCustomKeyEventHandler((e) => {
+      // While disconnected, swallow keystrokes; ⏎ reconnects the session in place.
+      if (disconnected) {
+        if (e.type === "keydown" && e.key === "Enter") reconnect();
+        return false;
+      }
       if (e.type !== "keydown" || !e.metaKey || e.ctrlKey || e.altKey) return true;
       switch (e.key.toLowerCase()) {
         case "c": if (term.hasSelection()) { void navigator.clipboard.writeText(term.getSelection()); return false; } return true;
@@ -121,21 +131,35 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
 
     let disposed = false;
     let unsub: (() => void) | null = null;
+    let unsubClose: (() => void) | null = null;
     let termId: string | null = null;
+    let firstConnect = true;
     requestAnimationFrame(() => { fit.fit(); term.focus(); });
 
-    void client
-      .call("pty.create", { spaceId, cols: term.cols, rows: term.rows })
-      .then((session: TerminalSession) => {
-        if (disposed) return;
-        termId = session.id;
-        unsub = client.onStream(session.id, (data) => term.write(data));
-        term.onData((d) => client.sendStream(session.id, d));
-        // Update the tab title from the shell's window title (OSC 0/2).
-        term.onTitleChange((t) => { if (t) document.title = t; });
-        if (command) client.sendStream(session.id, command + "\n");
-      })
-      .catch((e) => term.writeln(`\r\n[failed to start terminal: ${String(e)}]`));
+    // Connect (or reconnect) the PTY. A remote (ssh) space's session can drop; on close we surface a
+    // clear message and ⏎ reconnects in place — so a flaky network never leaves a silently-dead terminal.
+    const connect = () => {
+      disconnected = false;
+      unsub?.(); unsubClose?.();
+      void client
+        .call("pty.create", { spaceId, cols: term.cols, rows: term.rows })
+        .then((session: TerminalSession) => {
+          if (disposed) return;
+          termId = session.id;
+          unsub = client.onStream(session.id, (data) => term.write(data));
+          unsubClose = client.onStreamClose(session.id, () => {
+            disconnected = true;
+            termId = null;
+            term.writeln("\r\n\x1b[90m── session ended · press ⏎ to reconnect ──\x1b[0m");
+          });
+          term.onTitleChange((t) => { if (t) document.title = t; });   // OSC 0/2 → tab title
+          if (firstConnect && command) client.sendStream(session.id, command + "\n");
+          firstConnect = false;
+        })
+        .catch((e) => { disconnected = true; term.writeln(`\r\n[failed to start terminal: ${String(e)}]`); });
+    };
+    reconnect = connect;
+    connect();
 
     // Bottom-anchor the terminal: xterm fits to a whole number of rows, so a few leftover pixels
     // remain. By default they sit at the BOTTOM (the last line looks clipped). Instead we pin the
@@ -188,6 +212,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       window.removeEventListener("pageshow", onVisible);
       fileLinks.dispose();
       unsub?.();
+      unsubClose?.();
       term.dispose();
       termRef.current = null;
       // Intentionally NOT killing the PTY — it survives the view (resource, §1.3).

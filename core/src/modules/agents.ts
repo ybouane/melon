@@ -8,7 +8,7 @@ import { createWriteStream, type WriteStream } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { availableModels, availablePlatforms, createAdapter, resolveModel } from "@melon/agent-adapters";
+import { availableModels, availablePlatforms, createAdapter, RemoteClaudeAdapter, resolveModel } from "@melon/agent-adapters";
 import { asAgentRunId, type AgentAdapter, type AgentEvent, type AgentRun } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import { computeSnapshot } from "./activity.js";
@@ -42,8 +42,6 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
 
       "agents.start": async ({ spaceId, model, request }) => {
         const space = await ctx.requireSpace(spaceId);
-        // Agents run directly on the Space's folder / current branch (working dir, §7.2).
-        const cwd = ctx.spaceRoot(space);
         // Route the selected model to its harness (Claude Code / Codex / Cursor / …).
         const spec = resolveModel(model);
         const runId = randomUUID();
@@ -52,7 +50,14 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const transcriptPath = join(dir, "transcript.jsonl");
         transcripts.set(runId, createWriteStream(transcriptPath, { flags: "a" }));
 
-        const instance = createAdapter(spec.harness);
+        // REMOTE space → run the agent ON the host over ssh (Codex model); else run locally. cwd is the
+        // remote project path for remote, the local Space folder otherwise.
+        const remote = space.folder?.ssh;
+        const cwd = remote ? (space.folder?.path ?? "~") : ctx.spaceRoot(space);
+        const instance = remote ? new RemoteClaudeAdapter() : createAdapter(spec.harness);
+        if (remote) {
+          request = { ...request, extra: { ...request.extra, ssh: remote, remotePath: space.folder?.path } };
+        }
         instances.set(runId, instance);
 
         const permissionMode =

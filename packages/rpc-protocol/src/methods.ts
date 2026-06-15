@@ -96,6 +96,7 @@ export interface RpcMethods {
 
   // ── ssh (remote spaces) ───────────────────────────────────────────────────
   "ssh.hosts": { params: Record<string, never>; result: SshHost[] };
+  "ssh.check": { params: { host: string }; result: { ok: boolean; error?: string } };
 
   // ── agents (integration + normalized status — PLAN.md §7) ────────────────────
   // The UI picks a MODEL; the Core routes it to the right harness (Claude Code / Codex / Cursor).

@@ -5,12 +5,42 @@
  * credentials; terminals/agents just `ssh <alias>` and OpenSSH handles auth. Concrete aliases only;
  * pattern entries (containing `*` or `?`) are skipped.
  */
+import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { SshHost } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
+
+/// Preflight a host: `ssh -o BatchMode=yes <host> true`. BatchMode means no interactive prompts — it
+/// fails fast (rather than hanging) if keys/agent aren't set up, which is exactly the signal we want.
+function checkHost(host: string): Promise<{ ok: boolean; error?: string }> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (r: { ok: boolean; error?: string }) => {
+      if (done) return;
+      done = true;
+      resolve(r);
+    };
+    const p = spawn("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, "true"], {
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let err = "";
+    p.stderr?.on("data", (d) => (err += d.toString()));
+    p.on("exit", (code) =>
+      finish(code === 0 ? { ok: true } : { ok: false, error: err.trim().split("\n").pop() || `ssh exit ${code}` }));
+    p.on("error", (e) => finish({ ok: false, error: String(e) }));
+    setTimeout(() => {
+      try {
+        p.kill();
+      } catch {
+        /* ignore */
+      }
+      finish({ ok: false, error: "Connection timed out" });
+    }, 13_000);
+  });
+}
 
 async function parseSshConfig(): Promise<SshHost[]> {
   let text: string;
@@ -49,5 +79,6 @@ export const sshModule: ModuleFactory = (_ctx: CoreContext): CoreModule => ({
   name: "ssh",
   handlers: {
     "ssh.hosts": () => parseSshConfig(),
+    "ssh.check": ({ host }) => checkHost(host),
   },
 });

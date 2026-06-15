@@ -6,6 +6,7 @@
  */
 export { BaseCliAdapter, type CommandSpec } from "./base.js";
 export { ClaudeAdapter, mapClaudeMessage } from "./claude.js";
+export { RemoteClaudeAdapter } from "./remote-claude.js";
 export { CodexAdapter, mapCodexEvent } from "./codex.js";
 export { CursorAdapter } from "./cursor.js";
 export { OpenCodeAdapter } from "./opencode.js";
