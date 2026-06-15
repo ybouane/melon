@@ -13,29 +13,25 @@ enum SpaceIcons {
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         return base
     }
-    /// Copy an image into the app data dir (downscaled to 128px PNG); return the `img:<uuid>` token.
     static func store(_ image: NSImage) -> String? {
         let side: CGFloat = 128
         let out = NSImage(size: NSSize(width: side, height: side))
         out.lockFocus()
         NSGraphicsContext.current?.imageInterpolation = .high
-        image.draw(in: NSRect(x: 0, y: 0, width: side, height: side),
-                   from: .zero, operation: .copy, fraction: 1)
+        image.draw(in: NSRect(x: 0, y: 0, width: side, height: side), from: .zero, operation: .copy, fraction: 1)
         out.unlockFocus()
         guard let tiff = out.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
               let png = rep.representation(using: .png, properties: [:]) else { return nil }
         let id = UUID().uuidString
-        let url = dir.appendingPathComponent("\(id).png")
-        do { try png.write(to: url); return "img:\(id)" } catch { return nil }
+        do { try png.write(to: dir.appendingPathComponent("\(id).png")); return "img:\(id)" } catch { return nil }
     }
     static func image(for icon: String?) -> NSImage? {
         guard let icon, icon.hasPrefix("img:") else { return nil }
-        let url = dir.appendingPathComponent("\(icon.dropFirst(4)).png")
-        return NSImage(contentsOf: url)
+        return NSImage(contentsOf: dir.appendingPathComponent("\(icon.dropFirst(4)).png"))
     }
 }
 
-/// Renders a Space icon: an uploaded image or an emoji (default 🍉). Used in the sidebar header + bar.
+/// Renders a Space icon: an uploaded image or an emoji (default 🍉).
 struct SpaceIconView: View {
     let icon: String?
     var size: CGFloat = 14
@@ -45,8 +41,7 @@ struct SpaceIconView: View {
                 .frame(width: size + 4, height: size + 4)
                 .clipShape(RoundedRectangle(cornerRadius: (size + 4) * 0.28, style: .continuous))
         } else {
-            Text((icon?.isEmpty == false && !(icon?.hasPrefix("img:") ?? false)) ? icon! : "🍉")
-                .font(.system(size: size))
+            Text((icon?.isEmpty == false && !(icon?.hasPrefix("img:") ?? false)) ? icon! : "🍉").font(.system(size: size))
         }
     }
 }
@@ -57,18 +52,14 @@ struct SpaceIconView: View {
 enum SpaceEditor {
     private static var panel: NSPanel?
 
-    /// Present the create/edit sheet. `space == nil` → new Space (shows the folder picker).
     static func present(space: Space?, model: AppModel, over parent: NSWindow) {
         dismiss()
         model.loadSshHosts()
         let view = SpaceEditorView(
-            space: space,
-            model: model,
+            space: space, model: model,
             onSave: { name, icon, accent, folder, ssh in
                 if let space {
-                    var patch: [String: Any] = ["name": name, "accent": accent]
-                    patch["icon"] = icon
-                    model.updateSpace(space.id, patch)
+                    model.updateSpace(space.id, ["name": name, "accent": accent, "icon": icon])
                 } else {
                     model.createSpace(name: name, folder: folder, icon: icon, accent: accent, ssh: ssh)
                 }
@@ -76,28 +67,37 @@ enum SpaceEditor {
             },
             onCancel: { dismiss() })
         let hosting = NSHostingView(rootView: view)
-        hosting.frame = NSRect(x: 0, y: 0, width: 480, height: 560)
-        let p = NSPanel(contentRect: hosting.frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        p.title = space == nil ? "New Space" : "Edit Space"
+        hosting.frame = NSRect(x: 0, y: 0, width: 500, height: 640)
+        let p = NSPanel(contentRect: hosting.frame, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         p.titlebarAppearsTransparent = true
+        p.titleVisibility = .hidden
         p.isMovableByWindowBackground = true
         p.contentView = hosting
         panel = p
         parent.beginSheet(p) { _ in }
     }
-    static func dismiss() {
-        if let p = panel { p.sheetParent?.endSheet(p); panel = nil }
-    }
+    static func dismiss() { if let p = panel { p.sheetParent?.endSheet(p); panel = nil } }
 }
 
-// MARK: - Editor view
+// MARK: - Palette
 
 private let presetEmojis = ["🍉", "🚀", "💼", "🎨", "🧪", "📚", "🛠️", "🌐", "🔬", "🎯", "⚡️", "🌙",
                             "🔥", "🧠", "📦", "🎵", "🐙", "🌸", "💡", "🏗️"]
 
-/// Pastel accent presets (soft, low-saturation — Arc-like).
+/// Soft, low-saturation accent presets (Arc-like pastels).
 let pastelAccents: [String] = ["F2A6A6", "F5C39B", "F3E1A0", "BFE3A8", "A8DCD1", "A6CFE8",
                                "AEB8F0", "C9AEE8", "EEA9D2", "C3CAD2", "9DD9C4", "E8B89B"]
+
+private enum EditorTheme {
+    static let bg = Color(hex: 0x171719)
+    static let card = Color(hex: 0x202024)
+    static let cardHi = Color(hex: 0x2A2A2F)
+    static let stroke = Color.white.opacity(0.07)
+    static let label = Color.white.opacity(0.45)
+    static let text = Color.white.opacity(0.92)
+}
+
+// MARK: - Editor
 
 private struct SpaceEditorView: View {
     let space: Space?
@@ -107,162 +107,229 @@ private struct SpaceEditorView: View {
 
     @State private var name: String
     @State private var icon: String
-    @State private var accent: String   // hex, no '#'
-    @State private var folder: String = ""
+    @State private var hue: Double = 0.55
+    @State private var sat: Double = 0.35
+    @State private var bri: Double = 0.91
+    @State private var folderOpen = false
     @State private var isRemote = false
-    @State private var sshHost: String = ""
-    @State private var remotePath: String = ""
+    @State private var folder = ""
+    @State private var sshHost = ""
+    @State private var remotePath = ""
 
     init(space: Space?, model: AppModel,
          onSave: @escaping (String, String, String, String?, String?) -> Void, onCancel: @escaping () -> Void) {
         self.space = space; self.model = model; self.onSave = onSave; self.onCancel = onCancel
         _name = State(initialValue: space?.name ?? "")
         _icon = State(initialValue: space?.icon ?? "🍉")
-        _accent = State(initialValue: (space?.accent ?? "A6CFE8").replacingOccurrences(of: "#", with: ""))
+        let hex = (space?.accent ?? "A6CFE8").replacingOccurrences(of: "#", with: "")
+        let c = NSColor(hex6: hex)
+        _hue = State(initialValue: Double(c.hueComponent))
+        _sat = State(initialValue: Double(c.saturationComponent))
+        _bri = State(initialValue: Double(c.brightnessComponent))
     }
 
-    private var accentColor: Color { Color(hex: UInt32(accent, radix: 16) ?? 0xA6CFE8) }
+    private var accent: Color { Color(hue: hue, saturation: sat, brightness: bri) }
+    private var accentHex: String { NSColor(hue: CGFloat(hue), saturation: CGFloat(sat), brightness: CGFloat(bri), alpha: 1).hex6 }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            // Live preview pill
+        VStack(spacing: 0) {
+            // Hero
+            VStack(spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .fill(LinearGradient(colors: [accent, accent.opacity(0.7)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 68, height: 68)
+                        .shadow(color: accent.opacity(0.55), radius: 18, y: 6)
+                    SpaceIconView(icon: icon, size: 34)
+                }
+                TextField("", text: $name, prompt: Text(space == nil ? "Name your space" : "Space name").foregroundColor(.white.opacity(0.3)))
+                    .textFieldStyle(.plain).multilineTextAlignment(.center)
+                    .font(.system(size: 19, weight: .semibold)).foregroundStyle(EditorTheme.text)
+                    .frame(maxWidth: 320)
+            }
+            .padding(.top, 30).padding(.bottom, 22)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    section("Icon") { iconPicker }
+                    section("Color") { colorSection }
+                    folderDisclosure
+                }
+                .padding(.horizontal, 24).padding(.bottom, 18)
+            }
+
+            // Footer
             HStack(spacing: 10) {
-                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(accentColor.opacity(0.9))
-                    .frame(width: 34, height: 34)
-                    .overlay(SpaceIconView(icon: icon, size: 17))
-                Text(name.isEmpty ? "Space name" : name)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(name.isEmpty ? Color.secondary : Color.primary)
                 Spacer()
-            }
-            .padding(12)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(accentColor.opacity(0.16)))
-
-            field("Name") {
-                TextField("e.g. Work, Personal, Side project", text: $name)
-                    .textFieldStyle(.roundedBorder)
-            }
-
-            field("Icon") { iconPicker }
-            field("Color") { colorPicker }
-
-            if space == nil {
-                field("Backing folder (optional)") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Picker("", selection: $isRemote) {
-                            Text("Local").tag(false)
-                            Text("Remote (SSH)").tag(true)
-                        }.pickerStyle(.segmented).labelsHidden().frame(width: 240)
-                        if isRemote {
-                            remoteFolderPicker
-                        } else {
-                            HStack(spacing: 8) {
-                                TextField("Local folder path", text: $folder).textFieldStyle(.roundedBorder)
-                                Button("Choose…") { chooseFolder() }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(minLength: 0)
-            HStack {
-                Spacer()
-                Button("Cancel", action: onCancel).keyboardShortcut(.cancelAction)
-                Button(space == nil ? "Create Space" : "Save") {
+                Button(action: onCancel) { Text("Cancel").frame(minWidth: 64) }
+                    .buttonStyle(SoftButton(prominent: false)).keyboardShortcut(.cancelAction)
+                Button {
                     let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if isRemote {
-                        onSave(n.isEmpty ? "Untitled" : n, icon, accent, remotePath.isEmpty ? "~" : remotePath, sshHost.isEmpty ? nil : sshHost)
+                    let nm = n.isEmpty ? "Untitled" : n
+                    if folderOpen && isRemote {
+                        onSave(nm, icon, accentHex, remotePath.isEmpty ? "~" : remotePath, sshHost.isEmpty ? nil : sshHost)
+                    } else if folderOpen && !folder.isEmpty {
+                        onSave(nm, icon, accentHex, folder, nil)
                     } else {
-                        onSave(n.isEmpty ? "Untitled" : n, icon, accent, folder.isEmpty ? nil : folder, nil)
+                        onSave(nm, icon, accentHex, nil, nil)
                     }
-                }
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
+                } label: { Text(space == nil ? "Create Space" : "Save").frame(minWidth: 96) }
+                    .buttonStyle(SoftButton(prominent: true, tint: accent)).keyboardShortcut(.defaultAction)
             }
+            .padding(.horizontal, 22).padding(.vertical, 16)
+            .background(EditorTheme.bg)
+            .overlay(Rectangle().fill(EditorTheme.stroke).frame(height: 1), alignment: .top)
         }
-        .padding(22)
-        .frame(width: 480, height: 560)
+        .frame(width: 500, height: 640)
+        .background(EditorTheme.bg)
         .onAppear { model.loadSshHosts() }
     }
 
-    private func field<C: View>(_ label: String, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(label.uppercased()).font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary).tracking(0.4)
+    private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 11) {
+            Text(title.uppercased()).font(.system(size: 10.5, weight: .bold)).tracking(0.7).foregroundStyle(EditorTheme.label)
             content()
         }
     }
 
+    // MARK: Icon
+
     private var iconPicker: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(34), spacing: 6), count: 10), spacing: 6) {
+        VStack(alignment: .leading, spacing: 10) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 10), spacing: 7) {
                 ForEach(presetEmojis, id: \.self) { e in
                     Button { icon = e } label: {
-                        Text(e).font(.system(size: 18)).frame(width: 32, height: 32)
-                            .background(RoundedRectangle(cornerRadius: 8).fill(icon == e ? accentColor.opacity(0.3) : Color.primary.opacity(0.05)))
+                        Text(e).font(.system(size: 18)).frame(maxWidth: .infinity, minHeight: 34)
+                            .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(icon == e ? accent.opacity(0.22) : EditorTheme.card))
+                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .stroke(icon == e ? accent.opacity(0.9) : Color.clear, lineWidth: 1.5))
                     }.buttonStyle(.plain)
                 }
             }
             HStack(spacing: 8) {
-                Button { NSApp.orderFrontCharacterPalette(nil) } label: { Label("More Emoji…", systemImage: "face.smiling") }
-                Button { uploadImage() } label: { Label("Upload Image…", systemImage: "photo") }
+                pillButton("face.smiling", "More Emoji") { NSApp.orderFrontCharacterPalette(nil) }
+                pillButton("photo", "Upload Image") { uploadImage() }
                 if SpaceIcons.image(for: icon) != nil {
-                    Text("custom image").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text("custom image").font(.system(size: 11)).foregroundStyle(EditorTheme.label)
                 }
-            }.controlSize(.small)
+            }
         }
     }
 
-    private var colorPicker: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func pillButton(_ sf: String, _ title: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) { Image(systemName: sf); Text(title) }
+                .font(.system(size: 12, weight: .medium)).foregroundStyle(EditorTheme.text)
+                .padding(.horizontal, 11).padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(EditorTheme.card))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(EditorTheme.stroke))
+        }.buttonStyle(.plain)
+    }
+
+    // MARK: Color
+
+    private var colorSection: some View {
+        VStack(spacing: 16) {
             // Pastel presets
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 8), count: 12), spacing: 8) {
+            HStack(spacing: 9) {
                 ForEach(pastelAccents, id: \.self) { hex in
-                    Button { accent = hex } label: {
-                        Circle().fill(Color(hex: UInt32(hex, radix: 16) ?? 0))
-                            .frame(width: 26, height: 26)
-                            .overlay(Circle().stroke(Color.white.opacity(accent.caseInsensitiveCompare(hex) == .orderedSame ? 0.95 : 0.12), lineWidth: accent.caseInsensitiveCompare(hex) == .orderedSame ? 2.5 : 1))
+                    let c = NSColor(hex6: hex)
+                    Button {
+                        hue = Double(c.hueComponent); sat = Double(c.saturationComponent); bri = Double(c.brightnessComponent)
+                    } label: {
+                        Circle().fill(Color(hex: UInt32(hex, radix: 16) ?? 0)).frame(width: 22, height: 22)
+                            .overlay(Circle().stroke(.white.opacity(accentHex.caseInsensitiveCompare(hex) == .orderedSame ? 0.95 : 0.1),
+                                                     lineWidth: accentHex.caseInsensitiveCompare(hex) == .orderedSame ? 2.5 : 1))
                     }.buttonStyle(.plain)
                 }
             }
-            // Custom Arc-like HSB picker
-            HSBColorPicker(hex: $accent)
+            ColorWheel(hue: $hue, sat: $sat, brightness: bri).frame(width: 210, height: 210)
+            BrightnessSlider(hue: hue, sat: sat, brightness: $bri).frame(height: 22)
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: 7, style: .continuous).fill(accent).frame(width: 30, height: 24)
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(.white.opacity(0.15)))
+                Text("#").foregroundStyle(EditorTheme.label)
+                Text(accentHex).font(.system(size: 13, weight: .medium, design: .monospaced)).foregroundStyle(EditorTheme.text)
+                Spacer()
+            }
         }
     }
 
-    private var remoteFolderPicker: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    // MARK: Backing folder (Local / Remote SSH) — collapsed by default ("advanced")
+
+    private var folderDisclosure: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { withAnimation(.easeInOut(duration: 0.18)) { folderOpen.toggle() } } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: isRemote && folderOpen ? "network" : "folder")
+                        .font(.system(size: 13)).foregroundStyle(EditorTheme.text).frame(width: 18)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Backing folder").font(.system(size: 13, weight: .medium)).foregroundStyle(EditorTheme.text)
+                        Text(folderSummary).font(.system(size: 11)).foregroundStyle(EditorTheme.label)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(EditorTheme.label).rotationEffect(.degrees(folderOpen ? 90 : 0))
+                }
+                .padding(13)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(EditorTheme.card))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(EditorTheme.stroke))
+            }.buttonStyle(.plain)
+
+            if folderOpen {
+                VStack(alignment: .leading, spacing: 12) {
+                    Picker("", selection: $isRemote) { Text("Local").tag(false); Text("Remote (SSH)").tag(true) }
+                        .pickerStyle(.segmented).labelsHidden()
+                    if isRemote { remoteFields } else { localFields }
+                }
+                .padding(.top, 12).padding(.horizontal, 2)
+                .transition(.opacity)
+            }
+        }
+    }
+
+    private var folderSummary: String {
+        if !folderOpen { return space == nil ? "Optional — scope terminal/agents to a project" : "Local or remote (SSH)" }
+        if isRemote { return sshHost.isEmpty ? "Remote SSH host" : "ssh · \(sshHost)" }
+        return folder.isEmpty ? "Local folder" : folder
+    }
+
+    private var localFields: some View {
+        HStack(spacing: 8) {
+            TextField("Local folder path", text: $folder).textFieldStyle(.roundedBorder)
+            Button("Choose…") { chooseFolder() }
+        }
+    }
+
+    private var remoteFields: some View {
+        VStack(alignment: .leading, spacing: 9) {
             if !model.sshHosts.isEmpty {
                 Menu {
                     ForEach(model.sshHosts) { h in
-                        Button {
-                            sshHost = h.host
-                        } label: {
+                        Button { sshHost = h.host } label: {
                             Text(h.hostName != nil ? "\(h.host)  —  \(h.user.map { "\($0)@" } ?? "")\(h.hostName!)" : h.host)
                         }
                     }
                 } label: {
-                    HStack {
-                        Image(systemName: "server.rack")
-                        Text(sshHost.isEmpty ? "Choose a host from ~/.ssh/config…" : sshHost)
-                        Spacer()
-                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 9))
-                    }
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
-                }
-                .menuStyle(.borderlessButton).frame(width: 320, alignment: .leading)
+                    HStack { Image(systemName: "server.rack"); Text(sshHost.isEmpty ? "Choose a host from ~/.ssh/config" : sshHost)
+                        Spacer(); Image(systemName: "chevron.up.chevron.down").font(.system(size: 9)) }
+                        .font(.system(size: 12)).foregroundStyle(EditorTheme.text)
+                        .padding(.horizontal, 10).padding(.vertical, 7)
+                        .background(RoundedRectangle(cornerRadius: 9).fill(EditorTheme.cardHi))
+                }.menuStyle(.borderlessButton)
             }
-            HStack(spacing: 6) {
-                Text("Host").font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 38, alignment: .leading)
-                TextField("alias or user@host", text: $sshHost).textFieldStyle(.roundedBorder)
-            }
-            HStack(spacing: 6) {
-                Text("Path").font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 38, alignment: .leading)
-                TextField("remote project path (e.g. ~/code/app)", text: $remotePath).textFieldStyle(.roundedBorder)
-            }
-            Text("Uses your ~/.ssh/config (keys, ProxyJump) — Melon stores no credentials. The terminal opens an SSH session into the host.")
-                .font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            labeledField("Host", "alias or user@host", $sshHost)
+            labeledField("Path", "remote project path (e.g. ~/code/app)", $remotePath)
+            Text("Uses your ~/.ssh/config (keys, ProxyJump) — Melon stores no credentials. Terminals + the agent run on the host.")
+                .font(.system(size: 10.5)).foregroundStyle(EditorTheme.label).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func labeledField(_ label: String, _ placeholder: String, _ binding: Binding<String>) -> some View {
+        HStack(spacing: 8) {
+            Text(label).font(.system(size: 11)).foregroundStyle(EditorTheme.label).frame(width: 38, alignment: .leading)
+            TextField(placeholder, text: binding).textFieldStyle(.roundedBorder)
         }
     }
 
@@ -272,88 +339,117 @@ private struct SpaceEditorView: View {
     }
     private func uploadImage() {
         let p = NSOpenPanel(); p.canChooseFiles = true; p.allowedContentTypes = [.image]; p.allowsMultipleSelection = false
-        if p.runModal() == .OK, let url = p.url, let img = NSImage(contentsOf: url), let token = SpaceIcons.store(img) {
-            icon = token
+        if p.runModal() == .OK, let url = p.url, let img = NSImage(contentsOf: url), let token = SpaceIcons.store(img) { icon = token }
+    }
+}
+
+// MARK: - Soft button style
+
+private struct SoftButton: ButtonStyle {
+    var prominent: Bool
+    var tint: Color = .accentColor
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(prominent ? Color.black.opacity(0.85) : EditorTheme.text)
+            .padding(.horizontal, 16).padding(.vertical, 9)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(prominent ? tint : EditorTheme.cardHi))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(prominent ? Color.clear : EditorTheme.stroke))
+            .opacity(configuration.isPressed ? 0.8 : 1)
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+    }
+}
+
+// MARK: - Circular HSB color wheel
+
+/// A premium radial color wheel: angle = hue, radius = saturation (white centre → saturated rim),
+/// dimmed by `brightness`. Drag anywhere to pick. Inspired by the concentric-wheel concept.
+private struct ColorWheel: View {
+    @Binding var hue: Double
+    @Binding var sat: Double
+    var brightness: Double
+
+    private let hueStops: [Color] = stride(from: 0.0, through: 1.0, by: 1.0 / 24.0)
+        .map { Color(hue: $0, saturation: 1, brightness: 1) }
+
+    var body: some View {
+        GeometryReader { geo in
+            let d = min(geo.size.width, geo.size.height)
+            let r = d / 2
+            let c = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
+            ZStack {
+                Circle().fill(AngularGradient(gradient: Gradient(colors: hueStops), center: .center))
+                Circle().fill(RadialGradient(gradient: Gradient(colors: [.white, .white.opacity(0)]),
+                                             center: .center, startRadius: 0, endRadius: r))
+                Circle().fill(Color.black.opacity(1 - brightness))
+                Circle().stroke(Color.white.opacity(0.10), lineWidth: 1)
+            }
+            .compositingGroup()
+            .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
+            .overlay(knob(center: c, radius: r))
+            .contentShape(Circle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { v in
+                let dx = v.location.x - c.x, dy = v.location.y - c.y
+                let dist = min((dx * dx + dy * dy).squareRoot(), r)
+                var ang = atan2(dy, dx) / (2 * .pi); if ang < 0 { ang += 1 }
+                hue = ang
+                sat = r > 0 ? Double(dist / r) : 0
+            })
+        }
+    }
+
+    private func knob(center c: CGPoint, radius r: CGFloat) -> some View {
+        let ang = hue * 2 * .pi
+        let kr = CGFloat(sat) * r
+        let x = c.x + cos(ang) * kr
+        let y = c.y + sin(ang) * kr
+        return Circle()
+            .fill(Color(hue: hue, saturation: sat, brightness: brightness))
+            .frame(width: 22, height: 22)
+            .overlay(Circle().stroke(.white, lineWidth: 3))
+            .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+            .position(x: x, y: y)
+    }
+}
+
+/// A slim, premium brightness slider — black → the pure hue/sat colour at full brightness.
+private struct BrightnessSlider: View {
+    var hue: Double
+    var sat: Double
+    @Binding var brightness: Double
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(LinearGradient(colors: [.black, Color(hue: hue, saturation: sat, brightness: 1)],
+                                              startPoint: .leading, endPoint: .trailing))
+                    .frame(height: 10).overlay(Capsule().stroke(.white.opacity(0.12)))
+                Circle().fill(Color(hue: hue, saturation: sat, brightness: brightness))
+                    .frame(width: 20, height: 20).overlay(Circle().stroke(.white, lineWidth: 2.5))
+                    .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+                    .position(x: CGFloat(brightness) * geo.size.width, y: geo.size.height / 2)
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { v in
+                brightness = Double(min(max(v.location.x / geo.size.width, 0), 1))
+            })
         }
     }
 }
 
-// MARK: - Custom HSB color picker (Arc-like: a saturation/brightness field + hue slider + hex)
+// MARK: - NSColor hex helpers
 
-private struct HSBColorPicker: View {
-    @Binding var hex: String
-    @State private var h: Double = 0    // 0..1
-    @State private var s: Double = 1
-    @State private var b: Double = 1
-    @State private var syncing = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            GeometryReader { geo in
-                ZStack(alignment: .topLeading) {
-                    // SV field: white→hue horizontally, white→black vertically.
-                    Rectangle().fill(Color(hue: h, saturation: 1, brightness: 1))
-                    LinearGradient(colors: [.white, .clear], startPoint: .leading, endPoint: .trailing)
-                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                    Circle().strokeBorder(.white, lineWidth: 2).background(Circle().fill(currentColor))
-                        .frame(width: 16, height: 16)
-                        .position(x: CGFloat(s) * geo.size.width, y: (1 - CGFloat(b)) * geo.size.height)
-                        .shadow(radius: 1)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0).onChanged { v in
-                    s = Double(min(max(v.location.x / geo.size.width, 0), 1))
-                    b = Double(min(max(1 - v.location.y / geo.size.height, 0), 1))
-                    pushHex()
-                })
-            }
-            .frame(height: 130)
-
-            // Hue slider
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    LinearGradient(colors: (0...6).map { Color(hue: Double($0) / 6, saturation: 1, brightness: 1) },
-                                   startPoint: .leading, endPoint: .trailing)
-                        .clipShape(Capsule())
-                    Circle().strokeBorder(.white, lineWidth: 2).background(Circle().fill(Color(hue: h, saturation: 1, brightness: 1)))
-                        .frame(width: 18, height: 18).shadow(radius: 1)
-                        .position(x: CGFloat(h) * geo.size.width, y: geo.size.height / 2)
-                }
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0).onChanged { v in
-                    h = Double(min(max(v.location.x / geo.size.width, 0), 1)); pushHex()
-                })
-            }
-            .frame(height: 18)
-
-            HStack(spacing: 8) {
-                RoundedRectangle(cornerRadius: 6).fill(currentColor).frame(width: 28, height: 22)
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.15)))
-                Text("#").foregroundStyle(.secondary)
-                TextField("hex", text: $hex).textFieldStyle(.roundedBorder).frame(width: 100)
-                    .onChange(of: hex) { _ in syncFromHex() }
-                Spacer()
-            }
-        }
-        .onAppear { syncFromHex() }
+extension NSColor {
+    /// Parse a 6-digit hex (no '#') into an sRGB color.
+    convenience init(hex6: String) {
+        let v = UInt32(hex6, radix: 16) ?? 0xA6CFE8
+        self.init(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255,
+                  blue: CGFloat(v & 0xFF) / 255, alpha: 1)
     }
-
-    private var currentColor: Color { Color(hue: h, saturation: s, brightness: b) }
-
-    private func pushHex() {
-        if syncing { return }
-        let c = NSColor(hue: CGFloat(h), saturation: CGFloat(s), brightness: CGFloat(b), alpha: 1).usingColorSpace(.sRGB) ?? .white
-        let r = Int((c.redComponent * 255).rounded()), g = Int((c.greenComponent * 255).rounded()), bl = Int((c.blueComponent * 255).rounded())
-        hex = String(format: "%02X%02X%02X", r, g, bl)
-    }
-    private func syncFromHex() {
-        let clean = hex.replacingOccurrences(of: "#", with: "")
-        guard clean.count == 6, let v = UInt32(clean, radix: 16) else { return }
-        let c = NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255,
-                        blue: CGFloat(v & 0xFF) / 255, alpha: 1)
-        syncing = true
-        h = Double(c.hueComponent); s = Double(c.saturationComponent); b = Double(c.brightnessComponent)
-        syncing = false
+    /// sRGB 6-digit hex (uppercase, no '#').
+    var hex6: String {
+        let c = usingColorSpace(.sRGB) ?? self
+        return String(format: "%02X%02X%02X", Int((c.redComponent * 255).rounded()),
+                      Int((c.greenComponent * 255).rounded()), Int((c.blueComponent * 255).rounded()))
     }
 }
