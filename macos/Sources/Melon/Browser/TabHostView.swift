@@ -126,12 +126,19 @@ final class TabHostView: NSView {
         rebuildDividers()
         layoutPanes()
         // Give keyboard focus to the active tab's web content so a terminal/agent (or any page) is
-        // typeable immediately on switch — without this you had to click the content first. setVisible
-        // fires the page's visibilitychange + Focus() (the web side re-focuses its input on that);
-        // makeFirstResponder gives the NSView AppKit focus so keystrokes route to the page.
+        // typeable immediately on switch — without this you had to click the content first. The content
+        // view IS the RenderWidgetHostViewCocoa; making it first responder routes keystrokes to the
+        // renderer, and setVisible() fires the page's visibilitychange so the web side focuses its own
+        // input (xterm textarea / agent composer). Done AFTER a beat so it wins over any chrome (the
+        // clicked sidebar row) grabbing first responder, and engine Focus() runs LAST so it sticks.
         if let focused, let pv = panes[focused], let c = pv.contentForFocus {
             EngineBridge.shared.engine?.setVisible?(true, forView: c)
-            DispatchQueue.main.async { [weak self] in self?.window?.makeFirstResponder(c) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
+                guard let self, let w = self.window else { return }
+                if !w.isKeyWindow { w.makeKeyAndOrderFront(nil) }
+                w.makeFirstResponder(c)
+                EngineBridge.shared.engine?.setVisible?(true, forView: c)
+            }
         }
     }
 
@@ -487,6 +494,17 @@ final class PaneView: NSView {
 /// doubles as the window's title-bar drag strip (the window is otherwise non-draggable).
 final class DragHostingView<V: View>: NSHostingView<V> {
     override var mouseDownCanMoveWindow: Bool { true }
+    // Native title-bar behavior: double-click the top strip to zoom/maximize the window (like every other
+    // macOS app). The SwiftUI buttons still receive their own clicks; only a genuine double-click on the
+    // strip zooms. Skipped while a text field (address bar) is being edited so double-click-to-select-word
+    // still works there.
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2, let w = window, w.styleMask.contains(.resizable), !(w.firstResponder is NSText) {
+            w.performZoom(nil)
+            return
+        }
+        super.mouseDown(with: event)
+    }
 }
 
 /// Hosts an UNDOCKED DevTools front-end in its own standard window (Develop ▸ Detach).
