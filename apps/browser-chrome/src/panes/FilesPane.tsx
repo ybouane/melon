@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import { useClient, useCoreEvent } from "@melon/client";
-import type { FsEntry, GitFileState, GitStatus } from "@melon/types";
+import type { FsEntry, GitFileState, GitStatus, SpaceId } from "@melon/types";
 import { paneParams } from "./util.js";
 import { toolURL } from "../toolUrl.js";
 
@@ -76,10 +76,63 @@ function readBase64(file: File): Promise<string> {
   return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] ?? ""); r.onerror = () => rej(new Error("read")); r.readAsDataURL(file); });
 }
 
+// Grid thumbnails for images (lazy, cached, size-capped). Falls back to the icon for non-images / big files.
+const THUMB_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif", "svg"]);
+const thumbCache = new Map<string, string>();
+function Thumb({ spaceId, e }: { spaceId?: SpaceId; e: FsEntry }): ReactNode {
+  const client = useClient();
+  const ext = e.name.split(".").pop()?.toLowerCase() ?? "";
+  const isImg = e.kind === "file" && THUMB_EXT.has(ext) && (e.size ?? 0) < 3_000_000;
+  const key = spaceId ? `${spaceId}:${e.path}` : e.path;
+  const [url, setUrl] = useState<string | null>(() => thumbCache.get(key) ?? null);
+  useEffect(() => {
+    if (!isImg || !spaceId || url) return;
+    let alive = true;
+    client.call("fs.readBase64", { spaceId, path: e.path })
+      .then((r) => {
+        const mime = ext === "svg" ? "image/svg+xml" : ext === "ico" ? "image/x-icon" : `image/${ext === "jpg" ? "jpeg" : ext}`;
+        const u = `data:${mime};base64,${r.dataBase64}`;
+        thumbCache.set(key, u);
+        if (alive) setUrl(u);
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [isImg, spaceId, e.path, url, client, ext, key]);
+  if (isImg && url) return <span className="fx-thumb"><img src={url} alt="" loading="lazy" /></span>;
+  return <FileIcon kind={iconKind(e)} />;
+}
+
+// Inline rename field: auto-focuses and selects the BASENAME (not the extension), like VS Code/Finder;
+// ⌘A selects all; Enter commits, Escape cancels. Stops propagation so the explorer's handlers don't fire.
+function RenameInput({ name, onCommit, onCancel }: { name: string; onCommit: (v: string) => void; onCancel: () => void }): ReactNode {
+  const [val, setVal] = useState(name);
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const el = ref.current; if (!el) return;
+    el.focus();
+    const dot = name.lastIndexOf(".");
+    el.setSelectionRange(0, dot > 0 ? dot : name.length);
+  }, [name]);
+  return (
+    <input ref={ref} className="fx-rename" value={val} spellCheck={false} autoComplete="off"
+      onChange={(ev) => setVal(ev.target.value)}
+      onClick={(ev) => ev.stopPropagation()}
+      onDoubleClick={(ev) => ev.stopPropagation()}
+      onBlur={() => onCommit(val)}
+      onKeyDown={(ev) => {
+        ev.stopPropagation();
+        if (ev.key === "Enter") { ev.preventDefault(); onCommit(val); }
+        else if (ev.key === "Escape") { ev.preventDefault(); onCancel(); }
+        else if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "a") { ev.preventDefault(); ev.currentTarget.select(); }
+      }} />
+  );
+}
+
 export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const client = useClient();
-  const { spaceId } = paneParams(props);
-  const [dir, setDir] = useState(".");
+  const { spaceId, dir: initialDir } = paneParams(props);
+  const [dir, setDir] = useState(initialDir || ".");
+  const [selected, setSelected] = useState<string | null>(null);
   const [entries, setEntries] = useState<FsEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -88,7 +141,6 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const [results, setResults] = useState<string[] | null>(null);      // recursive search hits (null = browse)
   const [menu, setMenu] = useState<{ x: number; y: number; e: FsEntry } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
-  const [renameText, setRenameText] = useState("");
   const [creating, setCreating] = useState<null | "file" | "dir">(null);
   const [draftName, setDraftName] = useState("");
   const [dragOver, setDragOver] = useState(false);
@@ -140,14 +192,14 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
 
   const load = useCallback((d: string) => {
     if (!spaceId) return;
-    setLoading(true); setDir(d); setEntries([]); setCreating(null);
+    setLoading(true); setDir(d); setEntries([]); setCreating(null); setSelected(null);
     client.call("fs.tree", { spaceId, dir: d })
       .then((t) => { setEntries(t); setError(null); })
       .catch((e) => setError(String(e)))
       .finally(() => setLoading(false));
   }, [client, spaceId]);
 
-  useEffect(() => { load("."); }, [load]);
+  useEffect(() => { load(initialDir || "."); }, [load, initialDir]);
   useCoreEvent("fs.changed", (p) => {
     if (p.spaceId !== spaceId || results !== null) return;
     const ed = (p.event as { path?: string }).path ?? "";
@@ -173,8 +225,8 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const del = (e: FsEntry) => { if (window.confirm(`Delete “${e.name}”?${e.kind === "dir" ? " This folder and its contents." : ""}`)) void mutate(() => client.call("fs.delete", { spaceId: spaceId!, path: e.path })); };
   const duplicate = (e: FsEntry) => { const dot = e.name.lastIndexOf("."); const copy = dot > 0 ? `${e.name.slice(0, dot)} copy${e.name.slice(dot)}` : `${e.name} copy`; void mutate(() => client.call("fs.copy", { spaceId: spaceId!, from: e.path, to: join(dir, copy) })); };
   const move = (e: FsEntry) => { const to = window.prompt(`Move “${e.name}” to (path relative to root):`, e.path); if (to && to !== e.path) void mutate(() => client.call("fs.rename", { spaceId: spaceId!, from: e.path, to })); };
-  const startRename = (e: FsEntry) => { setRenaming(e.path); setRenameText(e.name); };
-  const commitRename = (e: FsEntry) => { const nm = renameText.trim(); setRenaming(null); if (nm && nm !== e.name) void mutate(() => client.call("fs.rename", { spaceId: spaceId!, from: e.path, to: join(dir, nm) })); };
+  const startRename = (e: FsEntry) => { setRenaming(e.path); };
+  const commitRename = (e: FsEntry, raw: string) => { const nm = raw.trim(); setRenaming(null); if (nm && nm !== e.name) void mutate(() => client.call("fs.rename", { spaceId: spaceId!, from: e.path, to: join(dir, nm) })); };
 
   // Inline (rename-mode) create — a draft row with a focused input; Enter commits, Escape cancels.
   const beginCreate = (kind: "file" | "dir") => { setCreating(kind); setDraftName(""); };
@@ -267,13 +319,12 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
               sorted.map((e) => {
                 const d = deco(e);
                 return (
-                <div key={e.path} className={`fx-row ${view} ${d.cls} ${d.dim ? "git-dim" : ""}`}
-                  onDoubleClick={() => activate(e)} onClick={() => view === "grid" && activate(e)}
-                  onContextMenu={(ev) => { ev.preventDefault(); setMenu({ x: ev.clientX, y: ev.clientY, e }); }} title={e.name}>
-                  <FileIcon kind={iconKind(e)} />
+                <div key={e.path} className={`fx-row ${view} ${d.cls} ${d.dim ? "git-dim" : ""} ${selected === e.path ? "sel" : ""}`}
+                  onDoubleClick={() => activate(e)} onClick={() => setSelected(e.path)}
+                  onContextMenu={(ev) => { ev.preventDefault(); setSelected(e.path); setMenu({ x: ev.clientX, y: ev.clientY, e }); }} title={e.name}>
+                  {view === "grid" ? <Thumb spaceId={spaceId} e={e} /> : <FileIcon kind={iconKind(e)} />}
                   {renaming === e.path ? (
-                    <input className="fx-rename" autoFocus value={renameText} onChange={(ev) => setRenameText(ev.target.value)}
-                      onBlur={() => commitRename(e)} onKeyDown={(ev) => { if (ev.key === "Enter") commitRename(e); if (ev.key === "Escape") setRenaming(null); }} />
+                    <RenameInput name={e.name} onCommit={(v) => commitRename(e, v)} onCancel={() => setRenaming(null)} />
                   ) : (
                     <span className="fx-name">{e.name}</span>
                   )}
@@ -355,4 +406,12 @@ const CSS = `
 .fx-row.git-conflicted .fx-name,.fx-row.git-conflicted .fx-badge{color:#e4676b}
 .fx-row.git-folder .fx-name{color:#c9a978}
 .fx-row.git-dim{opacity:.5}
+/* selection (one click) vs open (double click) */
+.fx-row.sel{background:#26323f}
+.fx-row.list.sel,.fx-row.grid.sel{background:#26323f;box-shadow:inset 0 0 0 1px #3a6fb5}
+/* grid image thumbnails */
+.fx-thumb{width:46px;height:46px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;border-radius:7px;overflow:hidden;background:var(--bg-sunken,#15161a);border:1px solid var(--border-subtle,#26272b)}
+.fx-thumb img{max-width:100%;max-height:100%;object-fit:contain}
+/* rename field sizing per view (grid was oversized + unusable) */
+.fx-row.grid .fx-rename{flex:0 0 auto;width:92%;max-width:100%;text-align:center;font-size:11px;padding:2px 4px}
 `;
