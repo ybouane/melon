@@ -28,6 +28,9 @@ final class ScreenRecorder: NSObject, ObservableObject {
     private var startDate: Date?
     private var ticker: Timer?
     private let sampleQueue = DispatchQueue(label: "com.melon.screenrecorder.samples")
+    /// Strong-held: SCStreamConfiguration.backgroundColor is `unowned(unsafe)`, so the CGColor must be
+    /// retained for the stream's lifetime or it dangles.
+    private let captureBackground = CGColor(srgbRed: 0x10 / 255, green: 0x10 / 255, blue: 0x12 / 255, alpha: 1)
 
     var formattedElapsed: String {
         let s = Int(elapsed)
@@ -71,6 +74,11 @@ final class ScreenRecorder: NSObject, ObservableObject {
         config.minimumFrameInterval = CMTime(value: 1, timescale: 60)
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.queueDepth = 6
+        // The window's rounded corners are transparent; H.264 has no alpha, so those pixels would encode
+        // as pure BLACK. Compositing the stream over an OPAQUE dark canvas (the app's backing tone) makes
+        // the corners blend into the app instead of showing hard black notches. (Tab scope additionally
+        // flattens the card so its capture is a clean rectangle — see RecordingController.)
+        config.backgroundColor = captureBackground
 
         // Crop to the page region for tab scope (ScreenCaptureKit's sourceRect is 14+; below that we
         // record the whole window — still correct, just includes the surrounding chrome).
