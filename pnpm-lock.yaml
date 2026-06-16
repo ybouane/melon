@@ -126,6 +126,9 @@ importers:
       simple-git:
         specifier: ^3.25.0
         version: 3.36.0
+      vscode-jsonrpc:
+        specifier: ^9.0.0
+        version: 9.0.0
       ws:
         specifier: ^8.18.0
         version: 8.21.0
@@ -1880,6 +1883,10 @@ packages:
       terser:
         optional: true
 
+  vscode-jsonrpc@9.0.0:
+    resolution: {integrity: sha512-+VvMmQPJhtvJ+8O+zu2JKIRiLxXF8NW7krWgyMGeOHrp4Cn23T5hc0v2LknNeopDOB70wghHAds7mKtcZ0I4Sg==}
+    engines: {node: '>=14.0.0'}
+
   w3c-keyname@2.2.8:
     resolution: {integrity: sha512-dpojBhNsCNN7T82Tm7k26A6G9ML3NkhDsnw9n/eoxSRlVBB4CEtIQ/KTCLI2Fwf3ataSXRhYFkQi3SlnFwPvPQ==}
 
@@ -3536,6 +3543,8 @@ snapshots:
     optionalDependencies:
       '@types/node': 20.19.41
       fsevents: 2.3.3
+
+  vscode-jsonrpc@9.0.0: {}
 
   w3c-keyname@2.2.8: {}
 

@@ -5,12 +5,14 @@
  * new-file creation. Undoing back to the saved content clears the dirty flag (content is compared to the
  * last saved snapshot, so undo-to-saved is detected for free).
  */
-import Editor, { type OnMount } from "@monaco-editor/react";
+import Editor, { type OnMount, type Monaco } from "@monaco-editor/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
+import type { editor as MonacoEditor } from "monaco-editor";
 import { useClient } from "@melon/client";
 import { Button, Toolbar } from "@melon/ui";
 import { languageForPath, paneParams } from "./util.js";
+import { attachLsp } from "./lspClient.js";
 import { toolURL } from "../toolUrl.js";
 
 // A curated set of Monaco language ids for the picker (the detected one is added if missing).
@@ -33,6 +35,9 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   const [cursor, setCursor] = useState({ line: 1, col: 1 });
   const [indent, setIndent] = useState({ insertSpaces: true, tabSize: 2 });
   const [eol, setEol] = useState<"LF" | "CRLF">("LF");
+  const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null);
+  const monacoRef = useRef<Monaco | null>(null);
+  const [mounted, setMounted] = useState(false);
 
   const filename = path ? path.split("/").pop() || path : "Editor";
 
@@ -83,7 +88,26 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
     }
   };
 
+  // Attach LSP once the editor is mounted and a file is bound (PLAN.md §9.1). The Core decides if a
+  // server is available (local or over SSH); when it is, language features light up. didChange syncs any
+  // content loaded after attach, so an early empty open self-corrects.
+  useEffect(() => {
+    const editor = editorRef.current;
+    const monaco = monacoRef.current;
+    if (!editor || !monaco || !spaceId || !path) return;
+    let dispose = () => {};
+    let cancelled = false;
+    void attachLsp(monaco, editor, client, { spaceId, path, languageId: lang }).then((d) => {
+      if (cancelled) d();
+      else dispose = d;
+    });
+    return () => { cancelled = true; dispose(); };
+  }, [client, spaceId, path, lang, mounted]);
+
   const onMount: OnMount = (editor, monaco) => {
+    editorRef.current = editor;
+    monacoRef.current = monaco;
+    setMounted(true);
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void save());
     const syncIndent = () => {
       const m = editor.getModel();

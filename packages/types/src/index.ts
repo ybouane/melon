@@ -13,3 +13,4 @@ export * from "./task.js";
 export * from "./note.js";
 export * from "./mcp.js";
 export * from "./resource.js";
+export * from "./lsp.js";

@@ -23,6 +23,7 @@
     "@vscode/ripgrep": "^1.18.0",
     "chokidar": "^3.6.0",
     "simple-git": "^3.25.0",
+    "vscode-jsonrpc": "^9.0.0",
     "ws": "^8.18.0"
   },
   "optionalDependencies": {

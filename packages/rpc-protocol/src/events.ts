@@ -8,6 +8,7 @@ import type {
   AgentRun,
   FsWatchEvent,
   GitStatus,
+  LspDiagnostic,
   Space,
   Task,
 } from "@melon/types";
@@ -17,6 +18,8 @@ export interface CoreEvents {
   "space.removed": { id: string };
   "fs.changed": { spaceId: string; event: FsWatchEvent };
   "git.changed": { spaceId: string; status: GitStatus };
+  /** Server-pushed diagnostics for an open document (path is Space-relative). */
+  "lsp.diagnostics": { spaceId: string; path: string; diagnostics: LspDiagnostic[] };
   "agent.event": { runId: string; event: AgentEvent };
   "agent.updated": { run: AgentRun };
   "task.updated": { spaceId: string; task: Task };

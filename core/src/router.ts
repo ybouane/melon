@@ -9,6 +9,7 @@ import { activityModule } from "./modules/activity.js";
 import { agentsModule } from "./modules/agents.js";
 import { fsModule } from "./modules/fs.js";
 import { gitModule } from "./modules/git.js";
+import { lspModule } from "./modules/lsp.js";
 import { mcpModule } from "./modules/mcp.js";
 import type { CoreModule, Handlers } from "./modules/module.js";
 import { notesModule } from "./modules/notes.js";
@@ -27,6 +28,7 @@ export function buildModules(ctx: CoreContext): CoreModule[] {
     profilesModule(ctx),
     fsModule(ctx),
     gitModule(ctx),
+    lspModule(ctx),
     ptyModule(ctx),
     agentsModule(ctx),
     searchModule(ctx),

@@ -18,6 +18,7 @@ import type {
   GitPullRequest,
   GitStatus,
   GitWorktree,
+  LspCapabilities,
   McpServerInfo,
   ModelInfo,
   Note,
@@ -163,6 +164,24 @@ export interface RpcMethods {
 
   // ── activity (cross-Space status — PLAN.md §13) ──────────────────────────────
   "activity.snapshot": { params: Record<string, never>; result: ActivitySnapshot };
+
+  // ── lsp (Monaco language intelligence; server in the Core, local or ssh — PLAN.md §9.1) ───────
+  /** Open a document: ensures a server for the language; returns its summarized capabilities (or ok:false). */
+  "lsp.open": {
+    params: { spaceId: SpaceId; path: string; languageId: string; text: string };
+    result: { ok: boolean; capabilities: LspCapabilities | null };
+  };
+  "lsp.change": {
+    params: { spaceId: SpaceId; path: string; languageId: string; version: number; text: string };
+    result: void;
+  };
+  "lsp.close": { params: { spaceId: SpaceId; path: string; languageId: string }; result: void };
+  /** Generic LSP feature request (completion/hover/definition/…). `params` carries position/options/etc.;
+   *  the Core fills in the canonical document URI. Returns the raw LSP result (mapped to Monaco in the view). */
+  "lsp.request": {
+    params: { spaceId: SpaceId; path: string; languageId: string; method: string; params?: Record<string, unknown> };
+    result: unknown;
+  };
 
   // ── secrets (encrypted store; master key in the macOS Keychain — PLAN.md §2.5, §7.4) ─────────
   /** Stored secret NAMES only (never values). */
