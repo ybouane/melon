@@ -1,8 +1,8 @@
 /**
  * Files pane — a full file explorer over the Space folder (PLAN.md §9.3), local OR remote (everything
- * goes through the Core's remote-aware fs.*). Breadcrumb navigation, list/grid views, search, right-click
- * context menu (open · run · rename · duplicate · move · delete), drag-and-drop upload, and new file/folder.
- * Files open as editor tabs; runnable files open a terminal with the right command.
+ * goes through the Core's remote-aware fs.*). Breadcrumb navigation, list/grid views, RECURSIVE fuzzy
+ * search (ripgrep/find — VS Code "Go to File" style), right-click context menu (open · run · rename ·
+ * duplicate · move · delete), drag-and-drop upload, and inline (rename-mode) file/folder creation.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
@@ -12,8 +12,6 @@ import { paneParams } from "./util.js";
 import { toolURL } from "../toolUrl.js";
 
 const sh = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
-
-/** A shell command to RUN a file by extension (null = not runnable). */
 function runCommandFor(name: string): string | null {
   const ext = name.split(".").pop()?.toLowerCase();
   switch (ext) {
@@ -29,40 +27,47 @@ function runCommandFor(name: string): string | null {
 }
 
 const IMG = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "heic", "bmp", "ico"]);
-function iconFor(e: FsEntry): { glyph: string; cls: string } {
-  if (e.kind === "dir") return { glyph: "folder", cls: "dir" };
+function iconKind(e: { name: string; kind: string }): string {
+  if (e.kind === "dir") return "dir";
   const ext = e.name.split(".").pop()?.toLowerCase() ?? "";
-  if (IMG.has(ext)) return { glyph: "image", cls: "img" };
-  if (["ts", "tsx", "js", "jsx", "py", "rs", "go", "c", "cpp", "h", "mm", "java", "rb", "php", "swift"].includes(ext)) return { glyph: "code", cls: "code" };
-  if (["md", "txt", "rtf"].includes(ext)) return { glyph: "doc", cls: "doc" };
-  if (["json", "yaml", "yml", "toml", "xml", "lock"].includes(ext)) return { glyph: "braces", cls: "data" };
-  if (["mp4", "mov", "webm", "mp3", "wav"].includes(ext)) return { glyph: "media", cls: "media" };
-  if (["zip", "tar", "gz", "tgz"].includes(ext)) return { glyph: "archive", cls: "arch" };
-  return { glyph: "file", cls: "file" };
+  if (IMG.has(ext)) return "img";
+  if (["ts", "tsx", "js", "jsx", "py", "rs", "go", "c", "cpp", "h", "mm", "java", "rb", "php", "swift"].includes(ext)) return "code";
+  if (["md", "txt", "rtf"].includes(ext)) return "doc";
+  if (["json", "yaml", "yml", "toml", "xml", "lock"].includes(ext)) return "data";
+  if (["mp4", "mov", "webm", "mp3", "wav"].includes(ext)) return "media";
+  if (["zip", "tar", "gz", "tgz"].includes(ext)) return "arch";
+  return "file";
 }
-
-const SVG: Record<string, string> = {
-  folder: '<path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+const PATHS: Record<string, string> = {
+  dir: '<path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   file: '<path d="M6 3h8l4 4v14H6z" fill="none" stroke="currentColor" stroke-width="1.6"/>',
   code: '<path d="M9 8l-4 4 4 4M15 8l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
   doc: '<path d="M6 3h8l4 4v14H6z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 12h8M8 16h6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>',
-  braces: '<path d="M9 5c-2 0-2 3-2 4s0 2-2 2c2 0 2 1 2 2s0 4 2 4M15 5c2 0 2 3 2 4s0 2 2 2c-2 0-2 1-2 2s0 4-2 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
-  image: '<rect x="4" y="5" width="16" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="9" cy="10" r="1.5" fill="currentColor"/><path d="M5 17l4-4 3 3 3-3 4 4" fill="none" stroke="currentColor" stroke-width="1.5"/>',
+  data: '<path d="M9 5c-2 0-2 3-2 4s0 2-2 2c2 0 2 1 2 2s0 4 2 4M15 5c2 0 2 3 2 4s0 2 2 2c-2 0-2 1-2 2s0 4-2 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
+  img: '<rect x="4" y="5" width="16" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="9" cy="10" r="1.5" fill="currentColor"/><path d="M5 17l4-4 3 3 3-3 4 4" fill="none" stroke="currentColor" stroke-width="1.5"/>',
   media: '<rect x="4" y="5" width="16" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 9l5 3-5 3z" fill="currentColor"/>',
-  archive: '<rect x="5" y="4" width="14" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 4v3M12 9v2M12 13v2" stroke="currentColor" stroke-width="1.4"/>',
+  arch: '<rect x="5" y="4" width="14" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 4v3M12 9v2M12 13v2" stroke="currentColor" stroke-width="1.4"/>',
 };
-function FileIcon({ e }: { e: FsEntry }): ReactNode {
-  const { glyph, cls } = iconFor(e);
-  return <span className={`fx-icon ${cls}`} dangerouslySetInnerHTML={{ __html: `<svg viewBox="0 0 24 24" width="100%" height="100%">${SVG[glyph] ?? SVG.file}</svg>` }} />;
+function FileIcon({ kind }: { kind: string }): ReactNode {
+  return <span className={`fx-icon ${kind}`} dangerouslySetInnerHTML={{ __html: `<svg viewBox="0 0 24 24" width="100%" height="100%">${PATHS[kind] ?? PATHS.file}</svg>` }} />;
+}
+// Toolbar glyphs (no emojis).
+const T: Record<string, string> = {
+  up: '<path d="M12 19V6M6 11l6-6 6 6"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01" stroke-width="1.8"/>',
+  grid: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>',
+  newfile: '<path d="M7 3h7l4 4v14H7z"/><path d="M12 11v6M9 14h6" stroke-linecap="round"/>',
+  newfolder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5" stroke-linecap="round"/>',
+  upload: '<path d="M12 16V4M7 9l5-5 5 5M5 20h14" stroke-linecap="round"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-3-6.7M21 4v5h-5" stroke-linecap="round"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3" stroke-linecap="round"/>',
+};
+function Tool({ g, on }: { g: string; on?: boolean }): ReactNode {
+  return <span className={`fx-tico ${on ? "on" : ""}`} dangerouslySetInnerHTML={{ __html: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">${T[g] ?? ""}</svg>` }} />;
 }
 
 function readBase64(file: File): Promise<string> {
-  return new Promise((res, rej) => {
-    const r = new FileReader();
-    r.onload = () => res(String(r.result).split(",")[1] ?? "");
-    r.onerror = () => rej(new Error("read"));
-    r.readAsDataURL(file);
-  });
+  return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] ?? ""); r.onerror = () => rej(new Error("read")); r.readAsDataURL(file); });
 }
 
 export function FilesPane(props: IDockviewPanelProps): ReactNode {
@@ -73,19 +78,23 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<"list" | "grid">("list");
-  const [filter, setFilter] = useState("");
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<string[] | null>(null);      // recursive search hits (null = browse)
   const [menu, setMenu] = useState<{ x: number; y: number; e: FsEntry } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameText, setRenameText] = useState("");
+  const [creating, setCreating] = useState<null | "file" | "dir">(null);
+  const [draftName, setDraftName] = useState("");
   const [dragOver, setDragOver] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const join = (d: string, name: string) => (d === "." ? name : `${d}/${name}`);
   const crumbs = dir === "." ? [] : dir.split("/");
 
   const load = useCallback((d: string) => {
     if (!spaceId) return;
-    setLoading(true); setDir(d); setEntries([]);
+    setLoading(true); setDir(d); setEntries([]); setCreating(null);
     client.call("fs.tree", { spaceId, dir: d })
       .then((t) => { setEntries(t); setError(null); })
       .catch((e) => setError(String(e)))
@@ -93,66 +102,61 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   }, [client, spaceId]);
 
   useEffect(() => { load("."); }, [load]);
-  // Live refresh when the current directory changes on disk (local watcher).
   useCoreEvent("fs.changed", (p) => {
-    if (p.spaceId !== spaceId) return;
+    if (p.spaceId !== spaceId || results !== null) return;
     const ed = (p.event as { path?: string }).path ?? "";
     const parent = ed.includes("/") ? ed.slice(0, ed.lastIndexOf("/")) : ".";
     if (parent === dir) load(dir);
   });
 
-  const shown = useMemo(() => {
-    const f = filter.trim().toLowerCase();
-    return f ? entries.filter((e) => e.name.toLowerCase().includes(f)) : entries;
-  }, [entries, filter]);
+  // Recursive fuzzy search (VS Code "Go to File"): debounced ripgrep/find via the Core.
+  useEffect(() => {
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    const q = query.trim();
+    if (!q || !spaceId) { setResults(null); return; }
+    searchTimer.current = setTimeout(() => {
+      client.call("search.files", { spaceId, query: q, limit: 200 }).then((r) => setResults(r as string[])).catch(() => setResults([]));
+    }, 170);
+  }, [query, spaceId, client]);
 
   const openEditor = (path: string) => window.open(toolURL("editor", spaceId ? { spaceId, path } : { path }), "_blank");
-  const run = (e: FsEntry) => {
-    const cmd = runCommandFor(e.name);
-    if (cmd) window.open(toolURL("terminal", spaceId ? { spaceId, command: cmd } : { command: cmd }), "_blank");
-  };
+  const run = (e: FsEntry) => { const cmd = runCommandFor(e.name); if (cmd) window.open(toolURL("terminal", spaceId ? { spaceId, command: cmd } : { command: cmd }), "_blank"); };
   const activate = (e: FsEntry) => { if (e.kind === "dir") load(e.path); else openEditor(e.path); };
 
   const mutate = async (fn: () => Promise<unknown>) => { try { await fn(); } catch (e) { setError(String(e)); } load(dir); };
-  const del = (e: FsEntry) => {
-    if (window.confirm(`Delete “${e.name}”?${e.kind === "dir" ? " This folder and its contents." : ""}`)) {
-      void mutate(() => client.call("fs.delete", { spaceId: spaceId!, path: e.path }));
-    }
-  };
-  const duplicate = (e: FsEntry) => {
-    const dot = e.name.lastIndexOf(".");
-    const copy = dot > 0 ? `${e.name.slice(0, dot)} copy${e.name.slice(dot)}` : `${e.name} copy`;
-    void mutate(() => client.call("fs.copy", { spaceId: spaceId!, from: e.path, to: join(dir, copy) }));
-  };
-  const move = (e: FsEntry) => {
-    const to = window.prompt(`Move “${e.name}” to (path relative to root):`, e.path);
-    if (to && to !== e.path) void mutate(() => client.call("fs.rename", { spaceId: spaceId!, from: e.path, to }));
-  };
+  const del = (e: FsEntry) => { if (window.confirm(`Delete “${e.name}”?${e.kind === "dir" ? " This folder and its contents." : ""}`)) void mutate(() => client.call("fs.delete", { spaceId: spaceId!, path: e.path })); };
+  const duplicate = (e: FsEntry) => { const dot = e.name.lastIndexOf("."); const copy = dot > 0 ? `${e.name.slice(0, dot)} copy${e.name.slice(dot)}` : `${e.name} copy`; void mutate(() => client.call("fs.copy", { spaceId: spaceId!, from: e.path, to: join(dir, copy) })); };
+  const move = (e: FsEntry) => { const to = window.prompt(`Move “${e.name}” to (path relative to root):`, e.path); if (to && to !== e.path) void mutate(() => client.call("fs.rename", { spaceId: spaceId!, from: e.path, to })); };
   const startRename = (e: FsEntry) => { setRenaming(e.path); setRenameText(e.name); };
-  const commitRename = (e: FsEntry) => {
-    const nm = renameText.trim(); setRenaming(null);
-    if (nm && nm !== e.name) void mutate(() => client.call("fs.rename", { spaceId: spaceId!, from: e.path, to: join(dir, nm) }));
+  const commitRename = (e: FsEntry) => { const nm = renameText.trim(); setRenaming(null); if (nm && nm !== e.name) void mutate(() => client.call("fs.rename", { spaceId: spaceId!, from: e.path, to: join(dir, nm) })); };
+
+  // Inline (rename-mode) create — a draft row with a focused input; Enter commits, Escape cancels.
+  const beginCreate = (kind: "file" | "dir") => { setCreating(kind); setDraftName(""); };
+  const commitCreate = async () => {
+    const nm = draftName.trim(); const kind = creating; setCreating(null);
+    if (!nm || !spaceId || !kind) return;
+    const path = join(dir, nm);
+    try {
+      if (kind === "dir") await client.call("fs.mkdir", { spaceId, path });
+      else { await client.call("fs.write", { spaceId, path, content: "" }); openEditor(path); }
+    } catch (e) { setError(String(e)); }
+    load(dir);
   };
-  const newFolder = () => { const n = window.prompt("New folder name:", ""); if (n?.trim()) void mutate(() => client.call("fs.mkdir", { spaceId: spaceId!, path: join(dir, n.trim()) })); };
-  const newFile = () => { const n = window.prompt("New file name:", ""); if (n?.trim()) { const p = join(dir, n.trim()); void mutate(() => client.call("fs.write", { spaceId: spaceId!, path: p, content: "" })).then(() => openEditor(p)); } };
 
   const upload = async (files: FileList | File[]) => {
     for (const file of Array.from(files)) {
-      try {
-        const dataBase64 = await readBase64(file);
-        await client.call("fs.upload", { spaceId: spaceId!, path: join(dir, file.name), dataBase64 });
-      } catch (e) { setError(String(e)); }
+      try { await client.call("fs.upload", { spaceId: spaceId!, path: join(dir, file.name), dataBase64: await readBase64(file) }); }
+      catch (e) { setError(String(e)); }
     }
     load(dir);
   };
 
-  useEffect(() => {
-    const close = () => setMenu(null);
-    window.addEventListener("click", close);
-    return () => window.removeEventListener("click", close);
-  }, []);
+  useEffect(() => { const close = () => setMenu(null); window.addEventListener("click", close); return () => window.removeEventListener("click", close); }, []);
+
+  const sorted = useMemo(() => [...entries].sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "dir" ? -1 : 1)), [entries]);
 
   if (!spaceId) return <div className="pane"><div className="muted" style={{ padding: 12 }}>This Space has no project directory.</div></div>;
+  const searching = results !== null;
 
   return (
     <div
@@ -163,52 +167,68 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     >
       <style>{CSS}</style>
       <div className="fx-bar">
-        <button className="fx-ico" title="Up" disabled={dir === "."} onClick={() => { const p = crumbs.slice(0, -1); load(p.length ? p.join("/") : "."); }}>↑</button>
+        <button className="fx-ico" title="Up" disabled={dir === "." || searching} onClick={() => { const p = crumbs.slice(0, -1); load(p.length ? p.join("/") : "."); }}><Tool g="up" /></button>
         <div className="fx-crumbs">
           <button onClick={() => load(".")}>Project</button>
-          {crumbs.map((c, i) => (
-            <span key={i}><span className="fx-sep">/</span><button onClick={() => load(crumbs.slice(0, i + 1).join("/"))}>{c}</button></span>
-          ))}
+          {crumbs.map((c, i) => (<span key={i}><span className="fx-sep">/</span><button onClick={() => load(crumbs.slice(0, i + 1).join("/"))}>{c}</button></span>))}
         </div>
         <span style={{ flex: 1 }} />
-        <input className="fx-search" placeholder="Filter…" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <div className="fx-searchbox"><Tool g="search" /><input className="fx-search" placeholder="Search files…" value={query} onChange={(e) => setQuery(e.target.value)} />{query && <button className="fx-clear" onClick={() => setQuery("")}>×</button>}</div>
         <div className="fx-seg">
-          <button className={view === "list" ? "on" : ""} title="List" onClick={() => setView("list")}>☰</button>
-          <button className={view === "grid" ? "on" : ""} title="Grid" onClick={() => setView("grid")}>▦</button>
+          <button className={view === "list" ? "on" : ""} title="List" onClick={() => setView("list")}><Tool g="list" /></button>
+          <button className={view === "grid" ? "on" : ""} title="Grid" onClick={() => setView("grid")}><Tool g="grid" /></button>
         </div>
-        <button className="fx-ico" title="New folder" onClick={newFolder}>＋📁</button>
-        <button className="fx-ico" title="New file" onClick={newFile}>＋📄</button>
-        <button className="fx-ico" title="Upload files" onClick={() => fileInput.current?.click()}>⤓</button>
+        <button className="fx-ico" title="New file" disabled={searching} onClick={() => beginCreate("file")}><Tool g="newfile" /></button>
+        <button className="fx-ico" title="New folder" disabled={searching} onClick={() => beginCreate("dir")}><Tool g="newfolder" /></button>
+        <button className="fx-ico" title="Upload files" disabled={searching} onClick={() => fileInput.current?.click()}><Tool g="upload" /></button>
+        <button className="fx-ico" title="Refresh" onClick={() => load(dir)}><Tool g="refresh" /></button>
         <input ref={fileInput} type="file" multiple hidden onChange={(e) => { if (e.target.files) void upload(e.target.files); e.currentTarget.value = ""; }} />
       </div>
 
       {error && <div className="fx-err">{error}</div>}
 
       <div className={`fx-body mln-scroll ${view}`}>
-        {loading ? (
-          <div className="fx-empty"><span className="fx-spin" /> Loading…</div>
-        ) : shown.length === 0 ? (
-          <div className="fx-empty">{filter ? "No matches" : "Empty folder — drag files here to upload"}</div>
+        {searching ? (
+          (results!.length === 0 ? <div className="fx-empty">No files match “{query}”</div> :
+            results!.map((p) => (
+              <div key={p} className={`fx-row ${view}`} onClick={() => openEditor(p)} title={p}
+                onContextMenu={(ev) => { ev.preventDefault(); setMenu({ x: ev.clientX, y: ev.clientY, e: { path: p, name: p.split("/").pop() || p, kind: "file" } }); }}>
+                <FileIcon kind={iconKind({ name: p, kind: "file" })} />
+                <span className="fx-name">{p.split("/").pop()}</span>
+                <span className="fx-resultdir">{p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : ""}</span>
+              </div>
+            ))
+          )
         ) : (
-          shown.map((e) => (
-            <div
-              key={e.path}
-              className={`fx-row ${view}`}
-              onDoubleClick={() => activate(e)}
-              onClick={() => view === "grid" && activate(e)}
-              onContextMenu={(ev) => { ev.preventDefault(); setMenu({ x: ev.clientX, y: ev.clientY, e }); }}
-              title={e.name}
-            >
-              <FileIcon e={e} />
-              {renaming === e.path ? (
-                <input className="fx-rename" autoFocus value={renameText}
-                  onChange={(ev) => setRenameText(ev.target.value)}
-                  onBlur={() => commitRename(e)} onKeyDown={(ev) => { if (ev.key === "Enter") commitRename(e); if (ev.key === "Escape") setRenaming(null); }} />
-              ) : (
-                <span className="fx-name">{e.name}</span>
-              )}
-            </div>
-          ))
+          <>
+            {creating && (
+              <div className={`fx-row ${view} creating`}>
+                <FileIcon kind={creating === "dir" ? "dir" : "file"} />
+                <input className="fx-rename" autoFocus value={draftName} placeholder={creating === "dir" ? "Folder name" : "File name"}
+                  onChange={(e) => setDraftName(e.target.value)} onBlur={() => void commitCreate()}
+                  onKeyDown={(e) => { if (e.key === "Enter") void commitCreate(); if (e.key === "Escape") setCreating(null); }} />
+              </div>
+            )}
+            {loading ? (
+              <div className="fx-empty"><span className="fx-spin" /> Loading…</div>
+            ) : sorted.length === 0 && !creating ? (
+              <div className="fx-empty">Empty folder — drag files here to upload</div>
+            ) : (
+              sorted.map((e) => (
+                <div key={e.path} className={`fx-row ${view}`}
+                  onDoubleClick={() => activate(e)} onClick={() => view === "grid" && activate(e)}
+                  onContextMenu={(ev) => { ev.preventDefault(); setMenu({ x: ev.clientX, y: ev.clientY, e }); }} title={e.name}>
+                  <FileIcon kind={iconKind(e)} />
+                  {renaming === e.path ? (
+                    <input className="fx-rename" autoFocus value={renameText} onChange={(ev) => setRenameText(ev.target.value)}
+                      onBlur={() => commitRename(e)} onKeyDown={(ev) => { if (ev.key === "Enter") commitRename(e); if (ev.key === "Escape") setRenaming(null); }} />
+                  ) : (
+                    <span className="fx-name">{e.name}</span>
+                  )}
+                </div>
+              ))
+            )}
+          </>
         )}
       </div>
 
@@ -216,7 +236,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         <div className="fx-menu" style={{ left: Math.min(menu.x, window.innerWidth - 180), top: Math.min(menu.y, window.innerHeight - 260) }} onClick={(e) => e.stopPropagation()}>
           <button onClick={() => { activate(menu.e); setMenu(null); }}>{menu.e.kind === "dir" ? "Open" : "Open in Editor"}</button>
           {menu.e.kind === "file" && runCommandFor(menu.e.name) && <button onClick={() => { run(menu.e); setMenu(null); }}>Run</button>}
-          <button onClick={() => { startRename(menu.e); setMenu(null); }}>Rename…</button>
+          <button onClick={() => { startRename(menu.e); setMenu(null); }}>Rename</button>
           <button onClick={() => { duplicate(menu.e); setMenu(null); }}>Duplicate</button>
           <button onClick={() => { move(menu.e); setMenu(null); }}>Move…</button>
           <div className="fx-menu-sep" />
@@ -232,16 +252,20 @@ const CSS = `
 .fx{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--bg,#191a1d);color:var(--text,#e6e7ea);font-size:13px}
 .fx.drag{outline:2px dashed #4f8ff7;outline-offset:-6px}
 .fx-bar{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--border-subtle,#26272b)}
-.fx-ico{border:1px solid var(--border,#34353a);background:var(--bg-raised,#202126);color:var(--text);border-radius:7px;font-size:12px;padding:4px 8px;cursor:pointer;white-space:nowrap}
-.fx-ico:hover:not(:disabled){border-color:#4f8ff7}
-.fx-ico:disabled{opacity:.4;cursor:default}
-.fx-crumbs{display:flex;align-items:center;gap:2px;overflow:hidden}
-.fx-crumbs button{border:0;background:transparent;color:var(--text-muted,#b3b4b9);font:inherit;font-size:12.5px;padding:2px 4px;border-radius:5px;cursor:pointer;white-space:nowrap}
+.fx-ico{display:inline-flex;align-items:center;justify-content:center;width:28px;height:26px;border:1px solid var(--border,#34353a);background:var(--bg-raised,#202126);color:var(--text-muted,#b3b4b9);border-radius:7px;cursor:pointer}
+.fx-ico:hover:not(:disabled){border-color:#4f8ff7;color:var(--text)}
+.fx-ico:disabled{opacity:.35;cursor:default}
+.fx-tico{display:inline-flex;color:inherit}.fx-tico.on{color:#cfe3ff}
+.fx-crumbs{display:flex;align-items:center;gap:1px;overflow:hidden}
+.fx-crumbs button{border:0;background:transparent;color:var(--text-muted,#b3b4b9);font:inherit;font-size:12.5px;padding:2px 5px;border-radius:5px;cursor:pointer;white-space:nowrap}
 .fx-crumbs button:hover{background:var(--bg-raised,#202126);color:var(--text)}
-.fx-sep{color:var(--text-faint,#6c6c75);margin:0 1px}
-.fx-search{width:130px;background:var(--bg-raised,#202126);border:1px solid var(--border,#34353a);border-radius:7px;color:var(--text);font:inherit;font-size:12px;padding:4px 8px;outline:none}
+.fx-sep{color:var(--text-faint,#6c6c75)}
+.fx-searchbox{display:flex;align-items:center;gap:6px;background:var(--bg-raised,#202126);border:1px solid var(--border,#34353a);border-radius:8px;padding:0 8px;color:var(--text-faint,#8a8b90)}
+.fx-searchbox:focus-within{border-color:#4f8ff7}
+.fx-search{width:150px;background:transparent;border:0;color:var(--text);font:inherit;font-size:12.5px;padding:5px 0;outline:none}
+.fx-clear{border:0;background:transparent;color:var(--text-faint,#8a8b90);cursor:pointer;font-size:14px;line-height:1}
 .fx-seg{display:inline-flex;border:1px solid var(--border,#34353a);border-radius:7px;overflow:hidden}
-.fx-seg button{border:0;background:transparent;color:var(--text-muted,#9a9b9f);font:inherit;padding:4px 8px;cursor:pointer}
+.fx-seg button{display:inline-flex;align-items:center;border:0;background:transparent;color:var(--text-muted,#9a9b9f);padding:4px 8px;cursor:pointer}
 .fx-seg button.on{background:#3a6fb5;color:#fff}
 .fx-err{padding:6px 12px;font-size:12px;color:#ff8a8a;background:rgba(255,80,80,.08)}
 .fx-body{flex:1;overflow:auto;padding:6px}
@@ -250,15 +274,15 @@ const CSS = `
 .fx-spin{width:15px;height:15px;border-radius:50%;border:2px solid rgba(255,255,255,.18);border-top-color:rgba(255,255,255,.85);animation:fx-spin .7s linear infinite}
 @keyframes fx-spin{to{transform:rotate(360deg)}}
 .fx-row{display:flex;align-items:center;gap:9px;padding:6px 8px;border-radius:8px;cursor:default;user-select:none}
-.fx-row.list:hover{background:var(--bg-raised,#202126)}
+.fx-row.list:hover,.fx-row.grid:hover{background:var(--bg-raised,#202126)}
 .fx-row.grid{flex-direction:column;gap:6px;text-align:center;padding:12px 6px}
-.fx-row.grid:hover{background:var(--bg-raised,#202126)}
+.fx-row.creating{background:#1e2430}
 .fx-icon{width:18px;height:18px;flex:0 0 auto;color:#9aa0a6}
 .fx-row.grid .fx-icon{width:40px;height:40px}
-.fx-icon.dir{color:#7fb0ff}
-.fx-icon.dir svg path{fill:#7fb0ff}
+.fx-icon.dir{color:#7fb0ff}.fx-icon.dir svg path{fill:#7fb0ff}
 .fx-icon.code{color:#9b8cff}.fx-icon.img{color:#5ec9a7}.fx-icon.media{color:#ff9f6b}.fx-icon.data{color:#e0c060}.fx-icon.doc{color:#bcd}
 .fx-name{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fx-resultdir{margin-left:auto;font-size:11px;color:var(--text-faint,#73747a);font-family:var(--font-mono,monospace);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:45%}
 .fx-row.grid .fx-name{font-size:12px;max-width:100%;word-break:break-word;white-space:normal;line-height:1.2;max-height:2.4em;overflow:hidden}
 .fx-rename{flex:1;background:#15161a;border:1px solid #4f8ff7;border-radius:5px;color:var(--text);font:inherit;font-size:13px;padding:2px 5px;outline:none}
 .fx-menu{position:fixed;z-index:50;min-width:160px;background:var(--bg-raised,#202126);border:1px solid var(--border,#34353a);border-radius:10px;box-shadow:0 14px 34px rgba(0,0,0,.5);padding:5px}
