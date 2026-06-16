@@ -30,6 +30,9 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   const valueRef = useRef(value);
   valueRef.current = value;
   const savedRef = useRef("");   // last saved/loaded content — dirty = current !== saved
+  const [cursor, setCursor] = useState({ line: 1, col: 1 });
+  const [indent, setIndent] = useState({ insertSpaces: true, tabSize: 2 });
+  const [eol, setEol] = useState<"LF" | "CRLF">("LF");
 
   const filename = path ? path.split("/").pop() || path : "Editor";
 
@@ -82,6 +85,14 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
 
   const onMount: OnMount = (editor, monaco) => {
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void save());
+    const syncIndent = () => {
+      const m = editor.getModel();
+      if (m) { const o = m.getOptions(); setIndent({ insertSpaces: o.insertSpaces, tabSize: o.tabSize }); setEol(m.getEOL() === "\r\n" ? "CRLF" : "LF"); }
+    };
+    editor.onDidChangeCursorPosition((e) => setCursor({ line: e.position.lineNumber, col: e.position.column }));
+    editor.onDidChangeModelOptions(syncIndent);
+    editor.onDidChangeModel(syncIndent);
+    syncIndent();
     if (line && line > 0) {
       editor.revealLineInCenter(line);
       editor.setPosition({ lineNumber: line, column: 1 });
@@ -122,6 +133,24 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
           />
         )}
       </div>
+      <div className="ed-status">
+        <span className="ed-status-l">{dirty ? "Unsaved" : "Saved"}</span>
+        <span style={{ flex: 1 }} />
+        <span title="Cursor position">Ln {cursor.line}, Col {cursor.col}</span>
+        <span className="ed-dot">·</span>
+        <span title="Indentation">{indent.insertSpaces ? "Spaces" : "Tabs"}: {indent.tabSize}</span>
+        <span className="ed-dot">·</span>
+        <span>{eol}</span>
+        <span className="ed-dot">·</span>
+        <span title="Language">{lang}</span>
+      </div>
+      <style>{EDITOR_STATUS_CSS}</style>
     </div>
   );
 }
+
+const EDITOR_STATUS_CSS = `
+.ed-status{display:flex;align-items:center;gap:8px;padding:3px 12px;font-size:11px;color:var(--text-muted,#9a9b9f);background:var(--bg-sunken,#161719);border-top:1px solid var(--border-subtle,#26272b);font-family:var(--font-mono,ui-monospace,Menlo,monospace)}
+.ed-status-l{color:var(--text-faint,#7a7b80)}
+.ed-dot{color:var(--text-faint,#5c5d63)}
+`;
