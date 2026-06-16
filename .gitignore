@@ -42,6 +42,10 @@ pnpm-debug.log*
 .idea/
 *.swp
 
+# Local agent/IDE state + stray crash dumps
+.claude/
+process-error.txt
+
 # Swift build
 macos/.build/
 
