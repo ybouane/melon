@@ -506,6 +506,45 @@ function ContextMeter({ usage, window: win }: { usage?: { i: number; o: number }
   );
 }
 
+/**
+ * Stores an API key in the encrypted secret store (macOS Keychain-backed master key, PLAN.md §7.4) under
+ * its env-var name — the agent layer injects it into the agent process (local + remote). Values are write-
+ * only here: we only learn whether one is SAVED (via secrets.list), never read it back into the field.
+ */
+function SecretField({ envName, label }: { envName: string; label: string }): ReactNode {
+  const client = useClient();
+  const [value, setValue] = useState("");
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    client.call("secrets.list", {}).then((r) => setSaved(r.names.includes(envName))).catch(() => {});
+  }, [client, envName]);
+  const save = async () => {
+    if (!value.trim()) return;
+    setBusy(true);
+    try { await client.call("secrets.set", { name: envName, value: value.trim() }); setSaved(true); setValue(""); }
+    finally { setBusy(false); }
+  };
+  const remove = async () => {
+    setBusy(true);
+    try { await client.call("secrets.delete", { name: envName }); setSaved(false); } finally { setBusy(false); }
+  };
+  return (
+    <div className="agent-onboard-row">
+      <span className="agent-onboard-note">{label} <code className="agent-secret-env">{envName}</code></span>
+      <input
+        className="agent-secret-input" type="password" autoComplete="off" spellCheck={false}
+        placeholder={saved ? "•••••••• (saved — type to replace)" : "Paste API key"}
+        value={value} onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Enter") void save(); }}
+      />
+      <button className="agent-onboard-btn" disabled={busy || !value.trim()} onClick={() => void save()}>Save</button>
+      {saved && <button className="agent-onboard-btn ghost" disabled={busy} onClick={() => void remove()}>Remove</button>}
+      {saved && !value && <span className="agent-secret-ok">Stored ✓</span>}
+    </div>
+  );
+}
+
 function NewSession(props: {
   platforms: PlatformInfo[];
   draftPlatform: string | null;
@@ -584,6 +623,13 @@ function NewSession(props: {
             <button className="agent-onboard-btn ghost" onClick={props.onRecheck}>Re-check</button>
             {pl.docsUrl && <a className="agent-onboard-link" href={pl.docsUrl} target="_blank" rel="noreferrer">Docs ↗</a>}
           </div>
+        </div>
+      )}
+
+      {pl?.apiKeyEnv && (
+        <div className="agent-onboard">
+          <div className="agent-onboard-title">API key {pl.auth === "oauth" ? "(optional — or sign in above)" : ""}</div>
+          <SecretField envName={pl.apiKeyEnv} label="Stored securely as" />
         </div>
       )}
 
@@ -826,6 +872,10 @@ const CSS = `
 .agent-onboard-btn:hover{filter:brightness(1.1)}
 .agent-onboard-note{font-size:12px;color:var(--text-faint,#9a9b9f)}
 .agent-onboard-link{font-size:12px;color:#6ca8ff;text-decoration:none}
+.agent-secret-input{flex:1;min-width:170px;background:#15161a;border:1px solid var(--border,#34353a);border-radius:7px;color:var(--text,#e6e7ea);font:inherit;font-size:12px;padding:6px 9px;outline:none}
+.agent-secret-input:focus{border-color:#4f8ff7}
+.agent-secret-env{font-family:var(--font-mono,monospace);font-size:11px;color:#cfe3ff;background:#15161a;border:1px solid var(--border,#34353a);border-radius:5px;padding:1px 5px}
+.agent-secret-ok{font-size:11.5px;color:#73c991;font-weight:600}
 /* Premium spinner — dual conic arc with a soft glow */
 .agent-spinner{--sp:#57c7ff;display:inline-block;border-radius:50%;background:conic-gradient(from 0deg,transparent 0 25%,var(--sp) 80% 100%);mask:radial-gradient(closest-side,transparent 62%,#000 64%);-webkit-mask:radial-gradient(closest-side,transparent 62%,#000 64%);animation:agsp .85s cubic-bezier(.5,.1,.5,.9) infinite;filter:drop-shadow(0 0 3px color-mix(in srgb,var(--sp) 55%,transparent))}
 @keyframes agsp{to{transform:rotate(360deg)}}

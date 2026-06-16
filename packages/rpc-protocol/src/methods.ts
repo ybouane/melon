@@ -163,6 +163,13 @@ export interface RpcMethods {
 
   // ── activity (cross-Space status — PLAN.md §13) ──────────────────────────────
   "activity.snapshot": { params: Record<string, never>; result: ActivitySnapshot };
+
+  // ── secrets (encrypted store; master key in the macOS Keychain — PLAN.md §2.5, §7.4) ─────────
+  /** Stored secret NAMES only (never values). */
+  "secrets.list": { params: Record<string, never>; result: { names: string[] } };
+  "secrets.get": { params: { name: string }; result: { value: string | null } };
+  "secrets.set": { params: { name: string; value: string }; result: void };
+  "secrets.delete": { params: { name: string }; result: void };
 }
 
 export type RpcMethodName = keyof RpcMethods;

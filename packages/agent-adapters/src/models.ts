@@ -55,6 +55,7 @@ const PLATFORM_ONBOARD: Record<
     installHint: "npm install -g @anthropic-ai/claude-code",
     auth: "oauth",
     authHint: "claude  # then run /login (uses your Claude subscription — no API key)",
+    apiKeyEnv: "ANTHROPIC_API_KEY", // optional alternative to the subscription OAuth flow
     docsUrl: "https://docs.anthropic.com/en/docs/claude-code",
     contextWindow: 200_000,
   },
@@ -62,6 +63,7 @@ const PLATFORM_ONBOARD: Record<
     installHint: "npm install -g @openai/codex",
     auth: "oauth",
     authHint: "codex login",
+    apiKeyEnv: "OPENAI_API_KEY", // optional alternative to `codex login`
     docsUrl: "https://github.com/openai/codex",
     contextWindow: 272_000,
   },

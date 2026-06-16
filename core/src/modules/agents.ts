@@ -13,6 +13,7 @@ import { asAgentRunId, type AgentAdapter, type AgentEvent, type AgentRun } from 
 import type { CoreContext } from "../ctx.js";
 import { computeSnapshot } from "./activity.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
+import { allSecrets } from "../secrets-store.js";
 
 export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   const runs = ctx.runtime.agentRuns; // shared with the activity module
@@ -55,9 +56,18 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const remote = space.folder?.ssh;
         const cwd = remote ? (space.folder?.path ?? "~") : ctx.spaceRoot(space);
         const instance = remote ? new RemoteClaudeAdapter() : createAdapter(spec.harness);
-        if (remote) {
-          request = { ...request, extra: { ...request.extra, ssh: remote, remotePath: space.folder?.path } };
-        }
+        // Inject stored secrets (e.g. API keys) as env for the agent process — local OR remote, for the
+        // process lifetime only (never written to the remote disk). Anything the user typed in `extra.env`
+        // wins over a stored secret of the same name (PLAN.md §7.4).
+        const secretEnv = allSecrets(ctx.config.home);
+        request = {
+          ...request,
+          extra: {
+            ...request.extra,
+            ...(remote ? { ssh: remote, remotePath: space.folder?.path } : {}),
+            env: { ...secretEnv, ...((request.extra?.env as Record<string, string> | undefined) ?? {}) },
+          },
+        };
         instances.set(runId, instance);
 
         const permissionMode =

@@ -14,6 +14,7 @@ import type { CoreModule, Handlers } from "./modules/module.js";
 import { notesModule } from "./modules/notes.js";
 import { ptyModule } from "./modules/pty.js";
 import { searchModule } from "./modules/search.js";
+import { secretsModule } from "./modules/secrets.js";
 import { spacesModule, profilesModule } from "./modules/spaces.js";
 import { sshModule } from "./modules/ssh.js";
 import { tasksModule } from "./modules/tasks.js";
@@ -33,6 +34,7 @@ export function buildModules(ctx: CoreContext): CoreModule[] {
     tasksModule(ctx),
     mcpModule(ctx),
     sshModule(ctx),
+    secretsModule(ctx),
     activityModule(ctx),
   ];
 }

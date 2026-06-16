@@ -47,10 +47,14 @@ export abstract class BaseCliAdapter implements AgentAdapter {
     const spec = this.command(req);
 
     queue.push({ t: "status", state: "thinking" });
+    // Merge injected secrets (req.extra.env, from the Core's secret store) on top of the adapter's own
+    // env — inheriting the Core's process.env when the adapter didn't set a full env (PLAN.md §7.4).
+    const extraEnv = req.extra?.env as Record<string, string> | undefined;
+    const env = extraEnv ? { ...(spec.env ?? process.env), ...extraEnv } : spec.env;
     this.proc = spawnLines(
       spec.bin,
       spec.args,
-      { cwd: req.cwd, env: spec.env },
+      { cwd: req.cwd, env },
       {
         onStdout: (line) => {
           for (const ev of this.parseLineSafe(line)) queue.push(ev);

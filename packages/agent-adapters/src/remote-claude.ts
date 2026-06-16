@@ -53,7 +53,15 @@ export class RemoteClaudeAdapter implements AgentAdapter {
     const mode = rawMode === "default" ? "acceptEdits" : rawMode;
     const model = req.model;
 
-    let remoteCmd = `cd ${shQuote(path)} && claude -p --input-format stream-json --output-format stream-json --verbose --permission-mode ${mode}`;
+    // Inject stored secrets as env on the remote process for its lifetime only — never written to the
+    // remote disk (PLAN.md §7.4). `env K=V … cmd` scopes them to this one command.
+    const envMap = (req.extra?.env as Record<string, string> | undefined) ?? {};
+    const envPrefix = Object.entries(envMap)
+      .map(([k, v]) => `${k}=${shQuote(v)}`)
+      .join(" ");
+    const envClause = envPrefix ? `env ${envPrefix} ` : "";
+
+    let remoteCmd = `cd ${shQuote(path)} && ${envClause}claude -p --input-format stream-json --output-format stream-json --verbose --permission-mode ${mode}`;
     if (model) remoteCmd += ` --model ${model}`;
 
     const sshArgs = [
