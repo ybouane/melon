@@ -166,7 +166,9 @@ final class BrowserModel: ObservableObject {
             } else if let first = pool.first {
                 paneOrder = []; select(first.id)
             } else {
-                paneOrder = []; activeTabId = nil; newTab()
+                // An empty Space shows the start/empty state in the content area — NOT a real "New Tab"
+                // tab in the sidebar (the user opens one explicitly with ⌘T).
+                paneOrder = []; activeTabId = nil; refreshContent()
             }
             ensurePinnedLoaded()   // pinned tabs in this Space stay live in the background
         }
@@ -397,7 +399,7 @@ final class BrowserModel: ObservableObject {
                 if let next = paneOrder.first ?? pool.last?.id {
                     activeTabId = next
                 } else {
-                    paneOrder = []; activeTabId = nil; refreshContent(); newTab(); persistSession(); return
+                    paneOrder = []; activeTabId = nil; refreshContent(); persistSession(); return
                 }
             }
             if paneOrder.isEmpty, let a = activeTabId { paneOrder = [a] }
@@ -439,7 +441,7 @@ final class BrowserModel: ObservableObject {
             if let next = paneOrder.first ?? pool.last?.id {
                 activeTabId = next
             } else {
-                paneOrder = []; activeTabId = nil; refreshContent(); newTab(); return
+                paneOrder = []; activeTabId = nil; refreshContent(); return
             }
         }
         if paneOrder.isEmpty, let a = activeTabId { paneOrder = [a] }

@@ -19,6 +19,8 @@ final class TabHostView: NSView {
     private var dividers: [DividerView] = []
     /// Translucent overlay highlighting where a dragged tab will drop in (Arc drag-to-split).
     private let splitHint = NSView()
+    /// Shown when a Space has no open tabs — a start-page-like brand/hint instead of an auto-created tab.
+    private var emptyHost: NSHostingView<EmptyContentView>?
 
     /// The pasteboard type a sidebar tab drag carries; only Melon tab drags reach this destination, so
     /// page text/file drops pass through to the web view untouched.
@@ -117,6 +119,18 @@ final class TabHostView: NSView {
             // Mark the page visible — and (for the focused pane, called last below) give it page focus —
             // so a terminal/agent fires its visibilitychange/focus handler and is typeable on switch.
             if id != focused { EngineBridge.shared.engine?.setVisible?(true, forView: content) }
+        }
+        // Empty Space → show the start/empty state (no real tab was created for it).
+        if ids.isEmpty {
+            if emptyHost == nil {
+                let h = NSHostingView(rootView: EmptyContentView(browser: browser))
+                h.frame = bounds; h.autoresizingMask = [.width, .height]
+                addSubview(h, positioned: .below, relativeTo: splitHint)
+                emptyHost = h
+            }
+            emptyHost?.isHidden = false
+        } else {
+            emptyHost?.isHidden = true
         }
         order = ids
         self.axis = axis
@@ -293,6 +307,36 @@ final class TabHostView: NSView {
                 if i < n - 1 { dividers[i].frame = NSRect(x: 0, y: yTop - dw, width: w, height: dw); yTop -= dw }
             }
         }
+    }
+}
+
+/// The content shown for a Space with no open tabs — a minimal, on-brand start state (mirrors the
+/// melon://start page). The "go somewhere" surface is the command bar (⌘T / ⌘L), so this is just a hint;
+/// it deliberately does NOT add a real tab to the sidebar.
+private struct EmptyContentView: View {
+    @ObservedObject var browser: BrowserModel
+    var body: some View {
+        ZStack {
+            Color.clear
+            VStack(spacing: 13) {
+                Text("🍉").font(.system(size: 58)).shadow(color: .green.opacity(0.18), radius: 18, y: 6)
+                Text("Melon").font(.system(size: 24, weight: .semibold))
+                Text("Your project-centric, AI-first browser.").font(.system(size: 13)).foregroundStyle(Theme.textMuted)
+                HStack(spacing: 7) {
+                    Text("Press").foregroundStyle(Theme.textMuted)
+                    kbd("⌘ T"); Text("to go somewhere").foregroundStyle(Theme.textMuted)
+                    kbd("⌘ L"); Text("for a URL").foregroundStyle(Theme.textMuted)
+                }.font(.system(size: 12)).padding(.top, 12)
+            }
+            .offset(y: -14)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    private func kbd(_ s: String) -> some View {
+        Text(s).font(.system(size: 12, weight: .medium))
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .background(Theme.sidebarBottom, in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.separator, lineWidth: 1))
     }
 }
 
