@@ -265,6 +265,24 @@ final class MainWindowController: NSWindowController {
         return true
     }
 
+    private var htmlFullscreenActive = false
+    private var htmlFullscreenSidebarWasCollapsed = false
+    /// HTML5 `element.requestFullscreen()` — hide the chrome (collapse the sidebar) and present the window
+    /// fullscreen so the page fills the screen, matching a normal browser.
+    private func enterHTMLFullscreen() {
+        guard !htmlFullscreenActive else { return }
+        htmlFullscreenActive = true
+        htmlFullscreenSidebarWasCollapsed = sidebarItem?.isCollapsed ?? false
+        sidebarItem?.animator().isCollapsed = true
+        if window?.styleMask.contains(.fullScreen) == false { window?.toggleFullScreen(nil) }
+    }
+    private func exitHTMLFullscreen() {
+        guard htmlFullscreenActive else { return }
+        htmlFullscreenActive = false
+        if window?.styleMask.contains(.fullScreen) == true { window?.toggleFullScreen(nil) }
+        sidebarItem?.animator().isCollapsed = htmlFullscreenSidebarWasCollapsed
+    }
+
     /// Perform an engine-relayed context-menu/renderer action (see setContextMenuObserver).
     private func handleContextAction(_ action: String, _ url: String) {
         switch action {
@@ -275,6 +293,8 @@ final class MainWindowController: NSWindowController {
         case "open-peek", "open-window":
             if let u = URL(string: url) { openLittleArc(u) }
         case "view-source":   if let u = URL(string: "view-source:" + url) { browser.newTab(url: u) }
+        case "enter-fullscreen": enterHTMLFullscreen()
+        case "exit-fullscreen":  exitHTMLFullscreen()
         case "inspect":       if let id = browser.activeTabId { browser.hostView?.openDevTools(for: id) }
         case "print":         printCommand(nil)
         default: break

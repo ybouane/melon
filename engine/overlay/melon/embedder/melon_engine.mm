@@ -128,7 +128,11 @@
 #include "components/media_router/browser/media_router_metrics.h"            // activation location
 #include "content/public/browser/media_capture_devices.h"
 #include "content/public/browser/media_stream_request.h"
+#include "content/public/browser/login_delegate.h"
+#include "content/public/browser/global_request_id.h"
 #include "content/public/browser/site_instance.h"
+#include "melon/embedder/melon_content_browser_client.h"
+#include "net/base/auth.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/common/referrer.h"
@@ -2524,6 +2528,20 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
     return true;
   }
 
+  // HTML5 element.requestFullscreen(): without these the JS API rejected ("not granted"). We track the
+  // per-tab fullscreen state (IsFullscreenForTabOrPending must reflect it for Blink to size the element)
+  // and ask the Swift shell to present the window fullscreen + hide the chrome.
+  bool CanEnterFullscreenModeForTab(content::RenderFrameHost*) override { return true; }
+  void EnterFullscreenModeForTab(content::RenderFrameHost*, const blink::mojom::FullscreenOptions&) override {
+    fullscreen_ = true;
+    MelonFireContextAction(@"enter-fullscreen", @"");
+  }
+  void ExitFullscreenModeForTab(content::WebContents*) override {
+    fullscreen_ = false;
+    MelonFireContextAction(@"exit-fullscreen", @"");
+  }
+  bool IsFullscreenForTabOrPending(const content::WebContents*) override { return fullscreen_; }
+
   // content::WebContentsDelegate:
   bool HandleContextMenu(content::RenderFrameHost& render_frame_host,
                          const content::ContextMenuParams& params) override {
@@ -2619,6 +2637,7 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
 
  private:
   MelonContextMenuController* __strong controller_;
+  bool fullscreen_ = false;
 };
 
 // Delegate for an extension action popup's WebContents. Inherits the embedded-page behaviour (native
@@ -2825,7 +2844,59 @@ struct MelonDevToolsHost {
   base::ScopedClosureRunner capture_lock;           // declared LAST → destroyed FIRST (see MelonTab).
 };
 
+// HTTP 401 auth: a LoginDelegate that pops a native username/password NSAlert and posts the credentials
+// back (or nullopt on cancel). Posted async per the content contract.
+class MelonLoginDelegate : public content::LoginDelegate {
+ public:
+  MelonLoginDelegate(const net::AuthChallengeInfo& auth_info,
+                     const GURL& url,
+                     LoginAuthRequiredCallback callback) {
+    std::optional<net::AuthCredentials> creds;
+    @autoreleasepool {
+      NSAlert* alert = [[NSAlert alloc] init];
+      alert.messageText = @"Authentication Required";
+      std::string host(url.host());
+      std::string realm = auth_info.realm.empty() ? host : auth_info.realm;
+      alert.informativeText =
+          base::SysUTF8ToNSString("The site " + host + " requires a username and password. (" + realm + ")");
+      [alert addButtonWithTitle:@"Sign In"];
+      [alert addButtonWithTitle:@"Cancel"];
+      NSView* box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 260, 52)];
+      NSTextField* user = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 28, 260, 22)];
+      user.placeholderString = @"Username";
+      NSSecureTextField* pass = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(0, 0, 260, 22)];
+      pass.placeholderString = @"Password";
+      [box addSubview:user];
+      [box addSubview:pass];
+      alert.accessoryView = box;
+      [alert.window setInitialFirstResponder:user];
+      if ([alert runModal] == NSAlertFirstButtonReturn) {
+        creds = net::AuthCredentials(base::SysNSStringToUTF16(user.stringValue),
+                                     base::SysNSStringToUTF16(pass.stringValue));
+      }
+    }
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(std::move(callback), creds));
+  }
+  ~MelonLoginDelegate() override = default;
+};
+
 }  // namespace melon
+
+std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::CreateLoginDelegate(
+    const net::AuthChallengeInfo& auth_info,
+    content::WebContents* /*web_contents*/,
+    content::BrowserContext* /*browser_context*/,
+    const content::GlobalRequestID& /*request_id*/,
+    bool /*is_request_for_primary_main_frame_navigation*/,
+    bool /*is_request_for_navigation*/,
+    const GURL& url,
+    scoped_refptr<net::HttpResponseHeaders> /*response_headers*/,
+    bool /*first_auth_attempt*/,
+    content::GuestPageHolder* /*guest_page_holder*/,
+    content::LoginDelegate::LoginAuthRequiredCallback auth_required_callback) {
+  return std::make_unique<melon::MelonLoginDelegate>(auth_info, url, std::move(auth_required_callback));
+}
 
 // Private helpers used across the @implementation (declared so call sites that precede the
 // definition compile without an implicit-declaration warning).
