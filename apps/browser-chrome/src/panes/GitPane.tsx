@@ -7,7 +7,7 @@ import type { IDockviewPanelProps } from "dockview";
 import { useClient, useCoreEvent } from "@melon/client";
 import { PANE } from "@melon/layout";
 import { Button, Toolbar } from "@melon/ui";
-import type { GitFileDiff, GitStatus } from "@melon/types";
+import type { GitFileDiff, GitStatus, GitWorktree } from "@melon/types";
 import { useApp } from "../store.js";
 import { paneParams } from "./util.js";
 
@@ -20,14 +20,41 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
   const [selected, setSelected] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [worktrees, setWorktrees] = useState<GitWorktree[] | null>(null);
 
   const refresh = useCallback(() => {
     if (!spaceId) return;
     client.call("git.status", { spaceId }).then(setStatus).catch((e) => setError(String(e)));
+    client.call("git.worktrees", { spaceId }).then(setWorktrees).catch(() => setWorktrees([]));
   }, [client, spaceId]);
 
   useEffect(refresh, [refresh]);
   useCoreEvent("git.changed", (p) => { if (p.spaceId === spaceId) setStatus(p.status); });
+
+  // ── Worktrees (PLAN.md §12) — isolated checkouts sharing one .git; the backbone for parallel agents.
+  const addWorktree = async () => {
+    if (!spaceId) return;
+    const branch = window.prompt("New worktree — branch name (created on a sibling dir):");
+    if (!branch?.trim()) return;
+    try { setWorktrees(await client.call("git.worktreeAdd", { spaceId, branch: branch.trim() })); }
+    catch (e) { setError(String(e)); }
+  };
+  const removeWorktree = async (wt: GitWorktree) => {
+    if (!spaceId || wt.main) return;
+    if (!window.confirm(`Remove worktree at ${wt.path}?`)) return;
+    try { setWorktrees(await client.call("git.worktreeRemove", { spaceId, path: wt.path })); }
+    catch (e) {
+      // Offer a forced remove if the tree is dirty.
+      if (window.confirm(`${String(e)}\n\nForce-remove and discard changes?`)) {
+        try { setWorktrees(await client.call("git.worktreeRemove", { spaceId, path: wt.path, force: true })); }
+        catch (e2) { setError(String(e2)); }
+      }
+    }
+  };
+  const pruneWorktrees = async () => {
+    if (!spaceId) return;
+    try { setWorktrees(await client.call("git.worktreePrune", { spaceId })); } catch (e) { setError(String(e)); }
+  };
 
   const showDiff = async (path: string, staged: boolean) => {
     if (!spaceId) return;
@@ -94,6 +121,31 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
             />
             <Button variant="primary" onClick={commit} disabled={!message.trim() || staged.length === 0}>Commit</Button>
           </div>
+          <div className="muted" style={{ fontSize: 10, padding: "6px 8px", display: "flex", alignItems: "center", gap: 6 }}>
+            <span style={{ flex: 1 }}>WORKTREES</span>
+            <span title="New worktree" style={{ cursor: "pointer" }} onClick={addWorktree}>＋</span>
+            {worktrees?.some((w) => w.prunable) && (
+              <span title="Prune stale worktrees" style={{ cursor: "pointer" }} onClick={pruneWorktrees}>⌫</span>
+            )}
+          </div>
+          {worktrees?.map((wt) => {
+            const name = wt.path.split("/").pop() || wt.path;
+            return (
+              <div key={wt.path} className="list-row" title={wt.path}>
+                <span style={{ color: wt.main ? "var(--text-faint)" : "var(--status-needs)" }}>⌥</span>
+                <span className="mono" style={{ fontSize: 11, flex: 1, overflow: "hidden", textOverflow: "ellipsis" }}>
+                  {name}
+                  <span className="muted" style={{ marginLeft: 6 }}>
+                    {wt.branch ? `⎇ ${wt.branch}` : wt.detached ? "detached" : ""}
+                    {wt.main ? " · main" : ""}{wt.locked ? " · 🔒" : ""}{wt.prunable ? " · stale" : ""}
+                  </span>
+                </span>
+                {!wt.main && (
+                  <span title="Remove worktree" style={{ cursor: "pointer" }} onClick={() => removeWorktree(wt)}>×</span>
+                )}
+              </div>
+            );
+          })}
         </div>
         <div style={{ overflow: "auto", fontFamily: "var(--font-mono)", fontSize: 12 }}>
           {!diff && <div className="muted" style={{ padding: 12 }}>Select a file to see its diff.</div>}

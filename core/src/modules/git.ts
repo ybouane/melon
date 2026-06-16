@@ -1,10 +1,14 @@
 /**
- * Git module — real `git` via simple-git, scoped to the Space's folder (PLAN.md §9.4, §12).
- * The folder IS the repo; no picker. Emits git.changed when the working tree moves.
+ * Git module — the real `git` binary, scoped to the Space's folder (PLAN.md §9.4, §12). The folder
+ * IS the repo; no picker. Every op flows through `gitRaw`, which dispatches LOCAL (run `git` with
+ * cwd = the folder) vs REMOTE (run `ssh <host> 'cd <root> && git …'`) on the same `space.folder?.ssh`
+ * seam the fs module uses — so the whole Git app, worktrees, and the explorer's git decorations work
+ * identically on local and remote-SSH spaces. We parse git's own porcelain (`status --porcelain=v1 -z`,
+ * `worktree list --porcelain`) rather than depend on simple-git, so local and remote share one parser.
+ * Emits git.changed when the working tree moves.
  */
 import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { simpleGit, type SimpleGit } from "simple-git";
+import { posix } from "node:path";
 import type {
   GitBranch,
   GitCommitInfo,
@@ -15,34 +19,110 @@ import type {
   GitFileStatus,
   GitPullRequest,
   GitStatus,
+  GitWorktree,
   Space,
 } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
+import { remoteGit } from "./remote-fs.js";
 
-const pexec = promisify(execFile);
+/** Run `git <args>` for a Space (local: cwd = root; remote: over ssh). Rejects with stderr on failure. */
+function gitRaw(space: Space, args: string[], input?: string): Promise<string> {
+  if (space.folder?.ssh) return remoteGit(space.folder.ssh, space.folder.path ?? "~", args, input);
+  const root = space.folder?.path;
+  if (!root) return Promise.reject(new Error(`space ${space.id} has no folder (browse space)`));
+  return new Promise((resolve, reject) => {
+    const p = execFile("git", args, { cwd: root, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) reject(new Error(stderr?.toString().trim() || (err as Error).message));
+      else resolve(stdout.toString());
+    });
+    if (input != null) p.stdin?.end(input);
+  });
+}
 
+/** Map a single porcelain XY column letter to a domain file-state. */
 function mapState(code: string): GitFileState | "clean" {
-  switch (code.trim()) {
-    case "M":
-      return "modified";
-    case "A":
-      return "added";
-    case "D":
-      return "deleted";
-    case "R":
-      return "renamed";
-    case "?":
-      return "untracked";
-    case "!":
-      return "ignored";
-    case "U":
-      return "conflicted";
-    case "":
-      return "clean";
-    default:
-      return "modified";
+  switch (code) {
+    case "M": return "modified";
+    case "T": return "modified"; // type-changed
+    case "A": return "added";
+    case "D": return "deleted";
+    case "R": return "renamed";
+    case "C": return "renamed"; // copied
+    case "?": return "untracked";
+    case "!": return "ignored";
+    case "U": return "conflicted";
+    case " ":
+    case "": return "clean";
+    default: return "modified";
   }
+}
+
+/**
+ * Parse `git status --porcelain=v1 -b -z`. With -z each record is NUL-terminated and a rename emits the
+ * NEW path first then the ORIGINAL (git reverses the field order under -z), so we key files on the new
+ * path — the location that actually exists in the working tree (matches VS Code's GitStatusParser).
+ */
+export function parsePorcelainStatus(raw: string): GitStatus {
+  const out: GitStatus = { branch: "(detached)", ahead: 0, behind: 0, dirty: false, files: [] };
+  const tokens = raw.split("\0");
+  let i = 0;
+  // Branch header: "## main...origin/main [ahead 1, behind 2]" (present with -b).
+  if (tokens[i]?.startsWith("## ")) {
+    const head = tokens[i]!.slice(3);
+    const m = /^([^.\s]+)(?:\.\.\.(\S+))?(?:\s\[(.*)\])?/.exec(head);
+    if (m) {
+      const name = m[1] ?? "";
+      out.branch = name && !head.includes("(no branch)") ? name : "(detached)";
+      out.upstream = m[2] ?? undefined;
+      const ab = m[3] ?? "";
+      const ahead = /ahead (\d+)/.exec(ab);
+      const behind = /behind (\d+)/.exec(ab);
+      out.ahead = ahead ? Number(ahead[1]) : 0;
+      out.behind = behind ? Number(behind[1]) : 0;
+    }
+    i++;
+  }
+  for (; i < tokens.length; i++) {
+    const entry = tokens[i];
+    if (!entry) continue;
+    const x = entry[0] ?? " ";
+    const y = entry[1] ?? " ";
+    let path = entry.slice(3);
+    // Rename/copy: the ORIGINAL path follows in the next NUL-terminated token; consume it.
+    if (x === "R" || x === "C" || y === "R" || y === "C") i++;
+    if (!path) continue;
+    out.files.push({ path, index: mapState(x), worktree: mapState(y) });
+  }
+  out.dirty = out.files.length > 0;
+  return out;
+}
+
+/** Parse `git worktree list --porcelain` (records separated by a blank line; first record = main). */
+export function parseWorktreePorcelain(raw: string): GitWorktree[] {
+  return raw
+    .split(/\n\n+/)
+    .map((r) => r.trim())
+    .filter(Boolean)
+    .map((rec, idx) => {
+      const wt: GitWorktree = { path: "", bare: false, detached: false, locked: false, prunable: false, main: idx === 0 };
+      for (const line of rec.split("\n")) {
+        const sp = line.indexOf(" ");
+        const key = sp === -1 ? line : line.slice(0, sp);
+        const val = sp === -1 ? "" : line.slice(sp + 1);
+        switch (key) {
+          case "worktree": wt.path = val; break;
+          case "HEAD": wt.head = val; break;
+          case "branch": wt.branch = val.replace(/^refs\/heads\//, ""); break;
+          case "bare": wt.bare = true; break;
+          case "detached": wt.detached = true; break;
+          case "locked": wt.locked = true; wt.lockedReason = val || undefined; break;
+          case "prunable": wt.prunable = true; wt.prunableReason = val || undefined; break;
+        }
+      }
+      return wt;
+    })
+    .filter((w) => w.path);
 }
 
 /** Parse a unified diff (possibly multi-file) into structured GitFileDiff[]. */
@@ -82,9 +162,12 @@ export function parseUnifiedDiff(patch: string): GitFileDiff[] {
   return files.filter((f) => f.path || f.oldPath);
 }
 
+const SEP = "\x1f"; // unit separator for --pretty fields (safe inside commit subjects)
+
 export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
-  function git(space: Space): SimpleGit {
-    return simpleGit(ctx.spaceRoot(space));
+  async function readStatus(space: Space): Promise<GitStatus> {
+    const raw = await gitRaw(space, ["status", "--porcelain=v1", "-b", "-z"]);
+    return parsePorcelainStatus(raw);
   }
 
   async function emitStatus(space: Space): Promise<GitStatus> {
@@ -93,129 +176,182 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     return status;
   }
 
-  async function readStatus(space: Space): Promise<GitStatus> {
-    const g = git(space);
-    const s = await g.status();
-    const files: GitFileStatus[] = s.files.map((f) => ({
-      path: f.path,
-      index: mapState(f.index),
-      worktree: mapState(f.working_dir),
-    }));
-    return {
-      branch: s.current ?? "(detached)",
-      upstream: s.tracking ?? undefined,
-      ahead: s.ahead,
-      behind: s.behind,
-      dirty: files.length > 0,
-      files,
-    };
-  }
-
   return {
     name: "git",
     handlers: {
       "git.status": async ({ spaceId }) => readStatus(await ctx.requireSpace(spaceId)),
       "git.diff": async ({ spaceId, path, staged }) => {
         const space = await ctx.requireSpace(spaceId);
-        const args = staged ? ["--cached"] : [];
+        const args = ["diff", ...(staged ? ["--cached"] : [])];
         if (path) args.push("--", path);
-        const patch = await git(space).diff(args);
-        return parseUnifiedDiff(patch);
+        return parseUnifiedDiff(await gitRaw(space, args));
       },
       "git.stage": async ({ spaceId, paths }) => {
         const space = await ctx.requireSpace(spaceId);
-        await git(space).add(paths);
+        await gitRaw(space, ["add", "--", ...paths]);
         await emitStatus(space);
       },
       "git.unstage": async ({ spaceId, paths }) => {
         const space = await ctx.requireSpace(spaceId);
-        await git(space).reset(["--", ...paths]);
+        await gitRaw(space, ["reset", "-q", "--", ...paths]);
         await emitStatus(space);
       },
       "git.commit": async ({ spaceId, message }) => {
         const space = await ctx.requireSpace(spaceId);
-        const res = await git(space).commit(message);
+        await gitRaw(space, ["commit", "-m", message]);
+        const hash = (await gitRaw(space, ["rev-parse", "HEAD"])).trim();
         await emitStatus(space);
-        const info: GitCommitInfo = {
-          hash: res.commit,
-          shortHash: res.commit.slice(0, 7),
+        return {
+          hash,
+          shortHash: hash.slice(0, 7),
           author: "",
           date: Date.now(),
           subject: message.split("\n")[0] ?? message,
-        };
-        return info;
+        } satisfies GitCommitInfo;
       },
       "git.branches": async ({ spaceId }) => {
         const space = await ctx.requireSpace(spaceId);
-        const b = await git(space).branchLocal();
-        return Object.values(b.branches).map(
-          (br): GitBranch => ({ name: br.name, current: br.current, upstream: undefined }),
-        );
+        const out = await gitRaw(space, ["branch", "--list", "--format=%(HEAD)%00%(refname:short)%00%(upstream:short)"]);
+        return out
+          .split("\n")
+          .map((l) => l.split("\0"))
+          .filter((parts) => parts[1])
+          .map(([head, name, upstream]): GitBranch => ({ name: name!, current: head === "*", upstream: upstream || undefined }));
       },
       "git.checkout": async ({ spaceId, branch, create }) => {
         const space = await ctx.requireSpace(spaceId);
-        if (create) await git(space).checkoutLocalBranch(branch);
-        else await git(space).checkout(branch);
+        await gitRaw(space, create ? ["checkout", "-b", branch] : ["checkout", branch]);
         await emitStatus(space);
       },
       "git.log": async ({ spaceId, limit }) => {
         const space = await ctx.requireSpace(spaceId);
-        const log = await git(space).log({ maxCount: limit ?? 50 });
-        return log.all.map(
-          (c): GitCommitInfo => ({
-            hash: c.hash,
-            shortHash: c.hash.slice(0, 7),
-            author: c.author_name,
-            date: new Date(c.date).getTime(),
-            subject: c.message,
-          }),
-        );
+        const fmt = `%H${SEP}%an${SEP}%aI${SEP}%s`;
+        const out = await gitRaw(space, ["log", `--max-count=${limit ?? 50}`, `--pretty=format:${fmt}`]);
+        return out
+          .split("\n")
+          .filter(Boolean)
+          .map((line): GitCommitInfo => {
+            const [hash = "", author = "", date = "", subject = ""] = line.split(SEP);
+            return { hash, shortHash: hash.slice(0, 7), author, date: new Date(date).getTime(), subject };
+          });
       },
       "git.push": async ({ spaceId }) => {
         const space = await ctx.requireSpace(spaceId);
-        await git(space).push();
+        await gitRaw(space, ["push"]);
         await emitStatus(space);
       },
       "git.pull": async ({ spaceId }) => {
         const space = await ctx.requireSpace(spaceId);
-        await git(space).pull();
+        await gitRaw(space, ["pull"]);
         await emitStatus(space);
       },
 
-      // ── GitHub PRs via `gh` (§12) ───────────────────────────────────────────
+      // ── Worktrees (PLAN.md §12 — isolation for parallel agents; local + remote) ────────────
+      "git.worktrees": async ({ spaceId }) => {
+        const space = await ctx.requireSpace(spaceId);
+        return parseWorktreePorcelain(await gitRaw(space, ["worktree", "list", "--porcelain"]));
+      },
+      "git.worktreeAdd": async ({ spaceId, path, branch, commitish, force }) => {
+        const space = await ctx.requireSpace(spaceId);
+        // Default the location to a sibling of the repo (outside the working tree so it never shows up
+        // in `git status`). `git rev-parse --show-toplevel` returns an absolute path on the remote host
+        // too, so this resolves correctly for local AND remote-SSH spaces without guessing `~`.
+        let dest = path?.trim();
+        if (!dest || !dest.startsWith("/")) {
+          const top = (await gitRaw(space, ["rev-parse", "--show-toplevel"])).trim();
+          const slug = (branch || commitish || "wt").replace(/[^A-Za-z0-9._-]+/g, "-");
+          dest = posix.join(posix.dirname(top), `${posix.basename(top)}-${slug}`);
+        }
+        const args = ["worktree", "add"];
+        if (force) args.push("--force");
+        if (branch) args.push("-b", branch);
+        args.push(dest);
+        if (commitish) args.push(commitish);
+        try {
+          await gitRaw(space, args);
+        } catch (e) {
+          const msg = String((e as Error).message);
+          // The classic worktree constraint — one branch can be checked out in only one worktree.
+          if (/is already used by worktree at/.test(msg)) {
+            throw new Error(`Branch "${branch}" is already checked out in another worktree.`);
+          }
+          throw e;
+        }
+        return parseWorktreePorcelain(await gitRaw(space, ["worktree", "list", "--porcelain"]));
+      },
+      "git.worktreeRemove": async ({ spaceId, path, force }) => {
+        const space = await ctx.requireSpace(spaceId);
+        try {
+          await gitRaw(space, ["worktree", "remove", ...(force ? ["--force"] : []), path]);
+        } catch (e) {
+          const msg = String((e as Error).message);
+          if (/contains modified or untracked files/.test(msg)) {
+            throw new Error("Worktree has uncommitted changes — remove with force to discard them.");
+          }
+          throw e;
+        }
+        return parseWorktreePorcelain(await gitRaw(space, ["worktree", "list", "--porcelain"]));
+      },
+      "git.worktreePrune": async ({ spaceId }) => {
+        const space = await ctx.requireSpace(spaceId);
+        await gitRaw(space, ["worktree", "prune"]);
+        return parseWorktreePorcelain(await gitRaw(space, ["worktree", "list", "--porcelain"]));
+      },
+
+      // ── Ignored-file check for explorer decorations (batched, like VS Code's GitIgnore provider) ─
+      "git.ignored": async ({ spaceId, paths }) => {
+        const space = await ctx.requireSpace(spaceId);
+        if (paths.length === 0) return [];
+        try {
+          // check-ignore -z --stdin: NUL-delimited in & out; matched (ignored) paths are echoed back.
+          const out = await gitRaw(space, ["check-ignore", "-z", "--stdin"], paths.join("\0") + "\0");
+          return out.split("\0").filter(Boolean);
+        } catch {
+          // Non-zero exit just means "nothing matched" (or no repo) — treat as none ignored.
+          return [];
+        }
+      },
+
+      // ── GitHub PRs via `gh` (§12) — local spaces only (gh runs against the local checkout) ────
       "git.prList": async ({ spaceId }) => {
         const space = await ctx.requireSpace(spaceId);
-        const { stdout } = await pexec(
-          "gh",
-          ["pr", "list", "--json", "number,title,url,state,author,isDraft", "--limit", "30"],
-          { cwd: ctx.spaceRoot(space) },
-        );
-        const raw = JSON.parse(stdout) as {
-          number: number;
-          title: string;
-          url: string;
-          state: string;
-          author?: { login?: string };
-          isDraft?: boolean;
-        }[];
-        return raw.map(
-          (p): GitPullRequest => ({
-            number: p.number,
-            title: p.title,
-            url: p.url,
-            state: p.state,
-            author: p.author?.login ?? "",
-            isDraft: p.isDraft,
-          }),
-        );
+        if (space.folder?.ssh) return []; // `gh` runs against the local checkout; skip for remote spaces
+        return new Promise<GitPullRequest[]>((resolve) => {
+          execFile(
+            "gh",
+            ["pr", "list", "--json", "number,title,url,state,author,isDraft", "--limit", "30"],
+            { cwd: ctx.spaceRoot(space) },
+            (err, stdout) => {
+              if (err) return resolve([]);
+              try {
+                const raw = JSON.parse(stdout) as {
+                  number: number; title: string; url: string; state: string;
+                  author?: { login?: string }; isDraft?: boolean;
+                }[];
+                resolve(
+                  raw.map((p): GitPullRequest => ({
+                    number: p.number, title: p.title, url: p.url, state: p.state,
+                    author: p.author?.login ?? "", isDraft: p.isDraft,
+                  })),
+                );
+              } catch {
+                resolve([]);
+              }
+            },
+          );
+        });
       },
       "git.prCreate": async ({ spaceId, title, body, base, draft }) => {
         const space = await ctx.requireSpace(spaceId);
         const args = ["pr", "create", "--title", title, "--body", body ?? ""];
         if (base) args.push("--base", base);
         if (draft) args.push("--draft");
-        const { stdout } = await pexec("gh", args, { cwd: ctx.spaceRoot(space) });
-        const url = stdout.trim().split("\n").pop() ?? "";
+        const url = await new Promise<string>((resolve, reject) => {
+          execFile("gh", args, { cwd: ctx.spaceRoot(space) }, (err, stdout) => {
+            if (err) reject(err);
+            else resolve(stdout.trim().split("\n").pop() ?? "");
+          });
+        });
         ctx.bus.emit("notify", { level: "info", title: "PR created", body: url, spaceId: space.id });
         return { number: 0, title, url, state: "open", author: "", isDraft: !!draft };
       },

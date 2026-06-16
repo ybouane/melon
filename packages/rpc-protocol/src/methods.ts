@@ -17,6 +17,7 @@ import type {
   GitFileDiff,
   GitPullRequest,
   GitStatus,
+  GitWorktree,
   McpServerInfo,
   ModelInfo,
   Note,
@@ -82,6 +83,16 @@ export interface RpcMethods {
   "git.log": { params: { spaceId: SpaceId; limit?: number }; result: GitCommitInfo[] };
   "git.push": { params: { spaceId: SpaceId }; result: void };
   "git.pull": { params: { spaceId: SpaceId }; result: void };
+  // Worktrees (PLAN.md §12) — list/add/remove/prune; each mutation returns the fresh list.
+  "git.worktrees": { params: { spaceId: SpaceId }; result: GitWorktree[] };
+  "git.worktreeAdd": {
+    params: { spaceId: SpaceId; path?: string; branch?: string; commitish?: string; force?: boolean };
+    result: GitWorktree[];
+  };
+  "git.worktreeRemove": { params: { spaceId: SpaceId; path: string; force?: boolean }; result: GitWorktree[] };
+  "git.worktreePrune": { params: { spaceId: SpaceId }; result: GitWorktree[] };
+  /** Which of the given Space-relative paths are git-ignored (for explorer dimming). */
+  "git.ignored": { params: { spaceId: SpaceId; paths: string[] }; result: string[] };
   // GitHub PRs via `gh` (PLAN.md §12)
   "git.prList": { params: { spaceId: SpaceId }; result: GitPullRequest[] };
   "git.prCreate": {

@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import { posix } from "node:path";
 import type { FsEntry } from "@melon/types";
 
-function sshExec(host: string, command: string, input?: string): Promise<string> {
+export function sshExec(host: string, command: string, input?: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const p = spawn(
       "ssh",
@@ -70,6 +70,12 @@ export const remoteCopy = (host: string, root: string, from: string, to: string)
 /// Upload bytes (base64) to a remote path — decode on the host so binary files survive.
 export const remoteUpload = (host: string, root: string, path: string, base64: string): Promise<unknown> =>
   sshExec(host, `cd ${root} && mkdir -p -- "$(dirname -- ${q(path)})" && base64 -d > ${q(path)}`, base64);
+
+/// Run `git <args>` in the remote repo root over SSH and return stdout (PLAN.md §9.4 remote parity).
+/// Args are shell-quoted; `root` is inserted raw so a leading `~` expands in the remote login shell —
+/// the same convention the rest of remote-fs uses. `input` (if given) is piped to the command's stdin.
+export const remoteGit = (host: string, root: string, args: string[], input?: string): Promise<string> =>
+  sshExec(host, `cd ${root} && git ${args.map(q).join(" ")}`, input);
 
 /// List all files under the remote root (relative paths) for Quick-Open search — rg if present, else find.
 export async function remoteFiles(host: string, root: string): Promise<string[]> {
