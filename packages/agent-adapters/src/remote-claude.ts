@@ -7,6 +7,7 @@
  * Robustness: ServerAlive keepalives + ConnectTimeout surface a dropped/unreachable host promptly as a
  * clean error event instead of a silent hang; a non-zero ssh exit is reported as a system message.
  */
+import { randomUUID } from "node:crypto";
 import type {
   AdapterCaps,
   AdapterId,
@@ -120,8 +121,8 @@ export class RemoteClaudeAdapter implements AgentAdapter {
   respondToPermission(_id: string, _decision: PermissionDecision): void {}
 
   interrupt(): void {
-    // Ctrl-C the remote claude; if the pipe is wedged, killing ssh tears the session down.
-    this.proc?.write("");
-    this.proc?.kill("SIGINT");
+    // STOP the current turn WITHOUT killing the session: send the stream-json interrupt control request
+    // to the remote `claude` (what the SDK's interrupt() does). The old SIGINT killed ssh → disconnect.
+    this.proc?.write(JSON.stringify({ type: "control_request", request_id: randomUUID(), request: { subtype: "interrupt" } }) + "\n");
   }
 }

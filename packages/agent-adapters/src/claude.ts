@@ -146,6 +146,11 @@ export class ClaudeAdapter implements AgentAdapter {
           abortController: this.abort,
           permissionMode,
         };
+        // Extended-thinking budget from the UI's Thinking toggle + Effort level (best-effort; the SDK
+        // ignores it if unsupported). Off → no thinking; effort scales the budget.
+        const thinkingOn = req.extra?.["thinking"] !== false;
+        const effort = typeof req.extra?.["effort"] === "string" ? (req.extra["effort"] as string) : "medium";
+        options.maxThinkingTokens = thinkingOn ? ({ low: 4000, medium: 10000, high: 24000 }[effort] ?? 10000) : 0;
         if (useDashp) {
           options.onPermission = (question: string, opts: string[]) =>
             new Promise<"allow" | "deny" | "abort">((resolve) => {

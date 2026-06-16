@@ -85,7 +85,13 @@ export class CodexAdapter implements AgentAdapter {
     void (async () => {
       try {
         const { Codex } = await import("@openai/codex-sdk");
-        const codex = new Codex(req.model ? { config: { model: req.model } } : {});
+        // Reasoning effort (low/medium/high) is a real Codex/GPT-5 knob — pass it through from the UI.
+        const effort = typeof req.extra?.["effort"] === "string" ? (req.extra["effort"] as string) : undefined;
+        const config: Record<string, string> = {};
+        if (req.model) config["model"] = req.model;
+        if (effort) config["model_reasoning_effort"] = effort;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const codex = new Codex(Object.keys(config).length ? ({ config } as any) : {});
         const thread = codex.startThread({ workingDirectory: req.cwd, skipGitRepoCheck: true });
         q.push({ t: "status", state: "thinking" });
         q.push({ t: "status", state: "running" });
