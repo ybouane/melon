@@ -7,9 +7,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import { useClient, useCoreEvent } from "@melon/client";
-import type { FsEntry } from "@melon/types";
+import type { FsEntry, GitFileState, GitStatus } from "@melon/types";
 import { paneParams } from "./util.js";
 import { toolURL } from "../toolUrl.js";
+
+// Git status → single-letter badge (VS Code's explorer decorations, PLAN.md §9.3). The class drives
+// the color (see CSS); ignored files are dimmed instead of badged.
+const GIT_BADGE: Partial<Record<GitFileState, string>> = {
+  modified: "M", added: "A", deleted: "D", renamed: "R", untracked: "U", conflicted: "!", staged: "M",
+};
 
 const sh = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
 function runCommandFor(name: string): string | null {
@@ -86,11 +92,51 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const [creating, setCreating] = useState<null | "file" | "dir">(null);
   const [draftName, setDraftName] = useState("");
   const [dragOver, setDragOver] = useState(false);
+  const [git, setGit] = useState<GitStatus | null>(null);
+  const [ignored, setIgnored] = useState<Set<string>>(new Set());
   const fileInput = useRef<HTMLInputElement>(null);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const join = (d: string, name: string) => (d === "." ? name : `${d}/${name}`);
   const crumbs = dir === "." ? [] : dir.split("/");
+
+  // ── Git-aware decorations (PLAN.md §9.3): repo-wide status (paths are repo-root-relative = Space-root
+  // relative since the folder IS the repo), refreshed live; works local + remote via the Core's git layer.
+  useEffect(() => {
+    if (!spaceId) return setGit(null);
+    client.call("git.status", { spaceId }).then(setGit).catch(() => setGit(null));
+  }, [spaceId, client]);
+  useCoreEvent("git.changed", (p) => { if (p.spaceId === spaceId) setGit(p.status); });
+
+  // Ignored files for the *current* directory only — lazy + batched (one `git check-ignore`), like VS Code.
+  useEffect(() => {
+    if (!spaceId || entries.length === 0) return setIgnored(new Set());
+    client.call("git.ignored", { spaceId, paths: entries.map((e) => e.path) })
+      .then((ig) => setIgnored(new Set(ig)))
+      .catch(() => setIgnored(new Set()));
+  }, [entries, spaceId, client]);
+
+  // path → effective state (prefer the working-tree change, else the staged one).
+  const gitMap = useMemo(() => {
+    const m = new Map<string, GitFileState>();
+    for (const f of git?.files ?? []) {
+      const st = f.worktree !== "clean" ? f.worktree : f.index;
+      if (st !== "clean") m.set(f.path, st);
+    }
+    return m;
+  }, [git]);
+  const changedPaths = useMemo(() => (git?.files ?? []).map((f) => f.path), [git]);
+  // A folder "propagates" if any changed file lives under it (VS Code's FileDecoration.propagate).
+  const deco = useCallback((e: { path: string; kind: string }): { badge?: string; cls: string; dim: boolean } => {
+    const dim = ignored.has(e.path);
+    if (e.kind === "dir") {
+      const has = changedPaths.some((p) => p.startsWith(e.path + "/"));
+      return { cls: has ? "git-folder" : "", dim };
+    }
+    const st = gitMap.get(e.path);
+    if (!st) return { cls: "", dim };
+    return { badge: GIT_BADGE[st], cls: `git-${st}`, dim };
+  }, [gitMap, changedPaths, ignored]);
 
   const load = useCallback((d: string) => {
     if (!spaceId) return;
@@ -190,14 +236,18 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       <div className={`fx-body mln-scroll ${view}`}>
         {searching ? (
           (results!.length === 0 ? <div className="fx-empty">No files match “{query}”</div> :
-            results!.map((p) => (
-              <div key={p} className={`fx-row ${view}`} onClick={() => openEditor(p)} title={p}
+            results!.map((p) => {
+              const d = deco({ path: p, kind: "file" });
+              return (
+              <div key={p} className={`fx-row ${view} ${d.cls} ${d.dim ? "git-dim" : ""}`} onClick={() => openEditor(p)} title={p}
                 onContextMenu={(ev) => { ev.preventDefault(); setMenu({ x: ev.clientX, y: ev.clientY, e: { path: p, name: p.split("/").pop() || p, kind: "file" } }); }}>
                 <FileIcon kind={iconKind({ name: p, kind: "file" })} />
                 <span className="fx-name">{p.split("/").pop()}</span>
+                {d.badge && <span className="fx-badge">{d.badge}</span>}
                 <span className="fx-resultdir">{p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : ""}</span>
               </div>
-            ))
+              );
+            })
           )
         ) : (
           <>
@@ -214,8 +264,10 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
             ) : sorted.length === 0 && !creating ? (
               <div className="fx-empty">Empty folder — drag files here to upload</div>
             ) : (
-              sorted.map((e) => (
-                <div key={e.path} className={`fx-row ${view}`}
+              sorted.map((e) => {
+                const d = deco(e);
+                return (
+                <div key={e.path} className={`fx-row ${view} ${d.cls} ${d.dim ? "git-dim" : ""}`}
                   onDoubleClick={() => activate(e)} onClick={() => view === "grid" && activate(e)}
                   onContextMenu={(ev) => { ev.preventDefault(); setMenu({ x: ev.clientX, y: ev.clientY, e }); }} title={e.name}>
                   <FileIcon kind={iconKind(e)} />
@@ -225,8 +277,10 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
                   ) : (
                     <span className="fx-name">{e.name}</span>
                   )}
+                  {d.badge && <span className="fx-badge">{d.badge}</span>}
                 </div>
-              ))
+                );
+              })
             )}
           </>
         )}
@@ -291,4 +345,14 @@ const CSS = `
 .fx-menu button.danger{color:#ff8a8a}.fx-menu button.danger:hover{background:#7a2020;color:#fff}
 .fx-menu-sep{height:1px;background:var(--border,#34353a);margin:4px 2px}
 .fx-droplay{position:absolute;inset:8px;border-radius:12px;background:rgba(79,143,247,.12);display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:600;color:#bcd6ff;pointer-events:none}
+/* Git decorations (VS Code's gitDecoration palette): the name is tinted, a letter badge sits at the right. */
+.fx-badge{margin-left:auto;font-family:var(--font-mono,monospace);font-size:11px;font-weight:700;width:14px;text-align:center;flex:0 0 auto}
+.fx-row.list .fx-resultdir{margin-left:8px}
+.fx-row.git-modified .fx-name,.fx-row.git-modified .fx-badge,.fx-row.git-staged .fx-name,.fx-row.git-staged .fx-badge{color:#e2c08d}
+.fx-row.git-added .fx-name,.fx-row.git-added .fx-badge,.fx-row.git-untracked .fx-name,.fx-row.git-untracked .fx-badge{color:#73c991}
+.fx-row.git-deleted .fx-name,.fx-row.git-deleted .fx-badge{color:#c74e39}
+.fx-row.git-renamed .fx-name,.fx-row.git-renamed .fx-badge{color:#6cb6ff}
+.fx-row.git-conflicted .fx-name,.fx-row.git-conflicted .fx-badge{color:#e4676b}
+.fx-row.git-folder .fx-name{color:#c9a978}
+.fx-row.git-dim{opacity:.5}
 `;
