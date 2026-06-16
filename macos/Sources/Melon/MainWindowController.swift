@@ -250,11 +250,26 @@ final class MainWindowController: NSWindowController {
         PermissionPromptController.shared.install()
     }
 
+    /// If `url` is a Melon TOOL url (`…/?tool=<kind>&…`), open it as a native TOOL tab (web-view tool
+    /// surface with the slim ToolHeader, no address bar, not reloadable) instead of a regular web tab —
+    /// so a file opened from the agent / file explorer is the proper native editor view. Returns true
+    /// when it handled the URL.
+    @discardableResult
+    private func openToolURL(_ url: URL, activate: Bool = true) -> Bool {
+        guard let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let items = comps.queryItems,
+              let kind = items.first(where: { $0.name == "tool" })?.value, !kind.isEmpty else { return false }
+        var params: [String: String] = [:]
+        for it in items where it.name != "tool" { if let v = it.value { params[it.name] = v } }
+        browser.newToolTab(kind, params: params, activate: activate)
+        return true
+    }
+
     /// Perform an engine-relayed context-menu/renderer action (see setContextMenuObserver).
     private func handleContextAction(_ action: String, _ url: String) {
         switch action {
-        case "open-tab":      if let u = URL(string: url) { browser.newTab(url: u) }
-        case "open-bg-tab":   if let u = URL(string: url) { browser.newTab(url: u, activate: false) }
+        case "open-tab":      if let u = URL(string: url) { if !openToolURL(u) { browser.newTab(url: u) } }
+        case "open-bg-tab":   if let u = URL(string: url) { if !openToolURL(u, activate: false) { browser.newTab(url: u, activate: false) } }
         // A web page opened a NEW browsing context (target=_blank / window.open) — peek it in a Little
         // Melon window (Arc parity) rather than cluttering the tab strip; "Open as Tab" promotes it.
         case "open-peek", "open-window":
@@ -476,11 +491,11 @@ final class MainWindowController: NSWindowController {
             .store(in: &cancellables)
         // (initial frame color already painted from the launch cache in buildUI)
 
-        // target=_blank / window.open from web content → a new Melon tab.
+        // target=_blank / window.open from web content → a new Melon tab (a TOOL url → a native tool tab).
         NotificationCenter.default.publisher(for: .melonOpenInNewTab)
             .compactMap { $0.object as? URL }
             .receive(on: RunLoop.main)
-            .sink { [weak self] url in self?.browser.newTab(url: url) }
+            .sink { [weak self] url in if self?.openToolURL(url) != true { self?.browser.newTab(url: url) } }
             .store(in: &cancellables)
 
         // Browser keyboard shortcuts. Melon's NSApplication is Chromium's `BrowserCrApplication`,

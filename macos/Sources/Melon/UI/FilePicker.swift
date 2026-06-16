@@ -108,7 +108,7 @@ private struct FilePickerView: View {
                 }
                 Spacer(minLength: 8)
                 iconButton("folder.badge.plus", "New Folder") { promptNewFolder() }
-                iconButton("arrow.up.forward.app", "Open in a full Files tab") {
+                iconButton("arrow.up.left.and.arrow.down.right", "Open in a full Files tab") {
                     browser.newToolTab("files", params: dir == "." ? [:] : ["dir": dir]); onClose()
                 }
             }
