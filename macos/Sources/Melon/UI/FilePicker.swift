@@ -130,11 +130,10 @@ private struct FilePickerView: View {
             .onSubmit { activateSelected() }
         if #available(macOS 14, *) {
             return AnyView(tf
+                // ↑/↓ move the selection; ⏎ opens/enters (onSubmit). The arrow keys must NOT steal
+                // left/right — those move the text cursor in the search field.
                 .onKeyPress(.downArrow) { sel = min(sel + 1, max(0, shown.count - 1)); return .handled }
-                .onKeyPress(.upArrow) { sel = max(sel - 1, 0); return .handled }
-                .onKeyPress(.rightArrow) { enterIfDir(); return .handled }
-                .onKeyPress(.leftArrow) { if filter.isEmpty { goUp(); return .handled }; return .ignored }
-                .onKeyPress(.delete) { if filter.isEmpty { goUp(); return .handled }; return .ignored })
+                .onKeyPress(.upArrow) { sel = max(sel - 1, 0); return .handled })
         }
         return AnyView(tf)
     }
@@ -199,7 +198,7 @@ private struct FilePickerView: View {
 
     private var footer: some View {
         HStack(spacing: 14) {
-            hint("↑↓", "Navigate"); hint("→", "Open folder"); hint("⏎", "Open"); hint("←", "Up")
+            hint("↑↓", "Navigate"); hint("⏎", "Open / enter folder")
             Spacer()
             Text(remoteBadge).font(.system(size: 11)).foregroundStyle(Theme.textFaint)
         }
@@ -234,16 +233,6 @@ private struct FilePickerView: View {
     private func activate(_ e: FsEntry) {
         if e.isDir { load(e.path); filter = ""; sel = 0 }
         else { browser.newToolTab("editor", params: ["path": e.path]); onClose() }
-    }
-    private func enterIfDir() {
-        let s = shown
-        guard sel >= 0, sel < s.count, s[sel].isDir else { return }
-        activate(s[sel])
-    }
-    private func goUp() {
-        guard dir != "." else { return }
-        var parts = dir.split(separator: "/").map(String.init); parts.removeLast()
-        load(parts.isEmpty ? "." : parts.joined(separator: "/")); filter = ""; sel = 0
     }
 
     private func load(_ d: String) {
