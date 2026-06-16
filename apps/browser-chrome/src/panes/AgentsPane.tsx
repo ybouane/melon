@@ -19,31 +19,78 @@ import { toolURL } from "../toolUrl.js";
 
 marked.setOptions({ gfm: true, breaks: true });
 
-// ── Platform brand logos (inline SVG) ──────────────────────────────────────────────────────────
-const PLATFORM_LOGOS: Record<string, string> = {
-  claude:
-    '<svg viewBox="0 0 24 24" width="20" height="20"><path fill="#D97757" d="M12 2.2l2.3 5.4 5.5 2.4-5.5 2.4L12 17.8l-2.3-5.4L4.2 10l5.5-2.4z"/></svg>',
-  codex:
-    '<svg viewBox="0 0 24 24" width="20" height="20"><circle cx="12" cy="12" r="10" fill="none" stroke="#10a37f" stroke-width="2"/><path fill="none" stroke="#10a37f" stroke-width="2" stroke-linecap="round" d="M8 10l-2.5 2L8 14M16 10l2.5 2L16 14"/></svg>',
-  cursor:
-    '<svg viewBox="0 0 24 24" width="20" height="20"><path fill="#bbb" d="M5 3l13 7-5.5 1.8L11 18z"/></svg>',
-  opencode:
-    '<svg viewBox="0 0 24 24" width="20" height="20"><rect x="3" y="4" width="18" height="16" rx="3" fill="none" stroke="#8a8aff" stroke-width="2"/><path fill="none" stroke="#8a8aff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M7 9l2.5 2.5L7 14M12 15h5"/></svg>',
+/** Group consecutive tool calls into ONE collapsible block (summarised as "N tool calls" when folded, so
+ *  a finished run doesn't leave a stack of empty hr-like cards). Messages/permissions render inline. */
+function renderBlocks(items: Item[], onRespond: (id: string, allow: boolean) => void, busy: boolean, openFile: (p: string) => void): ReactNode[] {
+  const out: ReactNode[] = [];
+  let group: Extract<Item, { kind: "tool" }>[] = [];
+  const flush = (key: string, live: boolean) => {
+    if (!group.length) return;
+    out.push(<ToolGroup key={key} tools={group} live={live} />);
+    group = [];
+  };
+  items.forEach((it, i) => {
+    if (it.kind === "tool") { group.push(it); return; }
+    // The trailing tool group is "live" only while the agent is still working.
+    flush(`g${i}`, false);
+    if (it.kind === "perm") out.push(<Row key={i} item={it} onRespond={onRespond} openFile={openFile} />);
+    else out.push(<Row key={i} item={it} onRespond={onRespond} openFile={openFile} />);
+  });
+  flush("gEnd", busy);
+  return out;
+}
+
+// ── Platform brand logos (official SVG marks, simple-icons) ──────────────────────────────────────
+const PLATFORM_LOGOS: Record<string, { d: string; color: string }> = {
+  claude: {
+    color: "#D97757",
+    d: "m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z",
+  },
+  codex: {
+    color: "#e6e7ea",
+    d: "M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z",
+  },
+  cursor: {
+    color: "#cfd2d6",
+    d: "M11.503.131 1.891 5.678a.84.84 0 0 0-.42.726v11.188c0 .3.162.575.42.724l9.609 5.55a1 1 0 0 0 .998 0l9.61-5.55a.84.84 0 0 0 .42-.724V6.404a.84.84 0 0 0-.42-.726L12.497.131a1.01 1.01 0 0 0-.996 0M2.657 6.338h18.55c.263 0 .43.287.297.515L12.23 22.918c-.062.107-.229.064-.229-.06V12.335a.59.59 0 0 0-.295-.51l-9.11-5.257c-.109-.063-.064-.23.061-.23",
+  },
+  opencode: {
+    color: "#9b8cff",
+    d: "M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm2.6 4.4 2.4 2.4-2.4 2.4M11.5 15.2H17",
+  },
 };
-function PlatformLogo({ id }: { id: string }): ReactNode {
-  const svg = PLATFORM_LOGOS[id];
-  if (!svg) return <span className="agent-logo-fallback">{id.slice(0, 1).toUpperCase()}</span>;
-  return <span className="agent-logo" dangerouslySetInnerHTML={{ __html: svg }} />;
+function PlatformLogo({ id, size = 20 }: { id: string; size?: number }): ReactNode {
+  const l = PLATFORM_LOGOS[id];
+  if (!l) return <span className="agent-logo-fallback">{id.slice(0, 1).toUpperCase()}</span>;
+  const fillMode = id === "opencode" ? `fill="none" stroke="${l.color}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"` : `fill="${l.color}"`;
+  return <span className="agent-logo" dangerouslySetInnerHTML={{ __html: `<svg viewBox="0 0 24 24" width="${size}" height="${size}"><path ${fillMode} d="${l.d}"/></svg>` }} />;
+}
+
+/** Premium animated indicator — a dual-arc conic ring with a soft glow (not the overused spinner glyph). */
+function Spinner({ size = 14, color }: { size?: number; color?: string }): ReactNode {
+  return <span className="agent-spinner" style={{ width: size, height: size, ...(color ? { ["--sp" as string]: color } : {}) }} />;
 }
 
 // ── State → visual language ──────────────────────────────────────────────────────────────────
-const STATE_META: Record<AgentState, { label: string; glyph: string; color: string }> = {
-  thinking: { label: "Thinking", glyph: "◐", color: "#f5b342" },
-  running: { label: "Working", glyph: "◐", color: "#57c7ff" },
-  waiting: { label: "Needs you", glyph: "◆", color: "#ff9f43" },
-  done: { label: "Ready", glyph: "✓", color: "#5af78e" },
-  error: { label: "Error", glyph: "✕", color: "#ff5c57" },
+const STATE_META: Record<AgentState, { label: string; color: string }> = {
+  thinking: { label: "Thinking", color: "#f5b342" },
+  running: { label: "Working", color: "#57c7ff" },
+  waiting: { label: "Needs you", color: "#ff9f43" },
+  done: { label: "Ready", color: "#5af78e" },
+  error: { label: "Error", color: "#ff5c57" },
 };
+// Compact glyphs used only for the tab/window title prefix.
+const STATE_GLYPH: Record<AgentState, string> = { thinking: "◍", running: "◍", waiting: "●", done: "✓", error: "✕" };
+
+const SLASH_COMMANDS = [
+  { cmd: "/compact", desc: "Summarise to free up context" },
+  { cmd: "/clear", desc: "Start fresh (clears history)" },
+  { cmd: "/init", desc: "Generate an AGENTS/CLAUDE.md" },
+  { cmd: "/review", desc: "Review the recent changes" },
+  { cmd: "/test", desc: "Run the project's tests" },
+  { cmd: "/diff", desc: "Show the working-tree diff" },
+];
+const IMG_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 16l-5-5L5 20"/></svg>';
 
 /** A square SVG dot data-URI in the state colour — used as the live tab favicon. */
 function faviconFor(state: AgentState): string {
@@ -137,6 +184,11 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const [permMode, setPermMode] = useState<string>("default");
   // Claude backend: the official agent SDK by default; dash-p (the TUI scraper) is opt-in.
   const [backend, setBackend] = useState<"sdk" | "dashp">("sdk");
+  const [effort, setEffort] = useState<"low" | "medium" | "high">("medium");
+  const [thinking, setThinking] = useState(true);
+  const [slashOpen, setSlashOpen] = useState(false);
+  const [attachments, setAttachments] = useState<{ name: string; dataUrl: string }[]>([]);
+  const imgInput = useRef<HTMLInputElement>(null);
 
   const listEndRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
@@ -189,8 +241,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       document.title = "Agent";
       return;
     }
-    const meta = STATE_META[state];
-    document.title = `${meta.glyph} ${current.title || "Agent"}`;
+    document.title = `${STATE_GLYPH[state]} ${current.title || "Agent"}`;
     let link = document.querySelector<HTMLLinkElement>("link#agent-favicon");
     if (!link) {
       link = document.createElement("link");
@@ -201,12 +252,27 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     link.href = faviconFor(state);
   }, [creating, current, state]);
 
+  // Upload any attached images into the project and return [text + image-path references] (every harness
+  // can then Read the image by path — works local + remote without a per-adapter content model).
+  const withAttachments = async (text: string): Promise<string> => {
+    if (!attachments.length || !spaceId) return text;
+    const refs: string[] = [];
+    for (const a of attachments) {
+      const dataBase64 = a.dataUrl.split(",")[1] ?? "";
+      const path = `.melon/attachments/${Date.now()}-${a.name.replace(/[^\w.-]/g, "_")}`;
+      try { await client.call("fs.upload", { spaceId, path, dataBase64 }); refs.push(path); } catch { /* ignore */ }
+    }
+    setAttachments([]);
+    return refs.length ? `${text}\n\n${refs.map((p) => `[Attached image: ${p}]`).join("\n")}` : text;
+  };
+
   const startSession = async (firstPrompt: string) => {
-    if (!spaceId || !draftPlatform || !draftModel || !firstPrompt.trim()) return;
+    if (!spaceId || !draftPlatform || !draftModel || (!firstPrompt.trim() && !attachments.length)) return;
+    const prompt = await withAttachments(firstPrompt || "(see attached image)");
     const run = await client.call("agents.start", {
       spaceId,
       model: draftModel,
-      request: { cwd: ".", prompt: firstPrompt, extra: { permissionMode: permMode, backend } },
+      request: { cwd: ".", prompt, extra: { permissionMode: permMode, backend, effort, thinking } },
     });
     historyRef.current = [firstPrompt];
     histIdxRef.current = -1;
@@ -218,18 +284,33 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
 
   const send = () => {
     const text = composer.trim();
-    if (!text) return;
-    if (creating || !activeRun) {
-      void startSession(text);
-      return;
-    }
+    if (!text && !attachments.length) return;
+    if (creating || !activeRun) { void startSession(text); return; }
     historyRef.current.unshift(text);
     histIdxRef.current = -1;
-    void client.call("agents.sendMessage", { runId: activeRun, text }).catch(() => {});
     setComposer("");
+    void withAttachments(text).then((msg) => client.call("agents.sendMessage", { runId: activeRun, text: msg })).catch(() => {});
+  };
+
+  const slashCmd = (cmd: string) => {
+    setSlashOpen(false);
+    if (activeRun && !creating) void client.call("agents.sendMessage", { runId: activeRun, text: cmd }).catch(() => {});
+    else setComposer((c) => (c ? c + " " : "") + cmd);
+  };
+  const attachImages = async (files: FileList | File[]) => {
+    const add: { name: string; dataUrl: string }[] = [];
+    for (const f of Array.from(files)) {
+      if (!f.type.startsWith("image/")) continue;
+      add.push({ name: f.name || "image.png", dataUrl: await new Promise<string>((r) => { const fr = new FileReader(); fr.onload = () => r(String(fr.result)); fr.readAsDataURL(f); }) });
+    }
+    if (add.length) setAttachments((a) => [...a, ...add]);
   };
 
   const stop = () => { if (activeRun) void client.call("agents.interrupt", { runId: activeRun }).catch(() => {}); };
+  // Open a file referenced in agent output as a native editor tab.
+  const openFile = useCallback((path: string) => {
+    window.open(toolURL("editor", spaceId ? { spaceId, path } : { path }), "_blank");
+  }, [spaceId]);
 
   const respond = (id: string, allow: boolean) => {
     if (!activeRun) return;
@@ -304,7 +385,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             <PlatformLogo id={current.adapter} />
             <span className="agent-head-title">{current.title || activePlatform?.label || "Agent"}</span>
             <span className="agent-head-state" style={{ color: STATE_META[state].color }}>
-              {busy ? <span className="spin">◐</span> : STATE_META[state].glyph} {STATE_META[state].label}
+              {busy ? <Spinner size={12} color={STATE_META[state].color} /> : <span className="agent-statedot" style={{ background: STATE_META[state].color }} />} {STATE_META[state].label}
             </span>
             <span style={{ flex: 1 }} />
             <ContextMeter usage={usage} window={activePlatform?.contextWindow ?? 200_000} />
@@ -333,20 +414,31 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         ) : (
           <div className="agent-log">
             {items.length === 0 && <div className="agent-empty">Send a message to {activePlatform?.label ?? "the agent"}.</div>}
-            {items.map((it, i) => <Row key={i} item={it} onRespond={respond} />)}
-            {busy && <div className="agent-typing"><span className="spin">◐</span> {STATE_META[state].label}…</div>}
+            {renderBlocks(items, respond, busy, openFile)}
+            {busy && <div className="agent-typing"><Spinner size={13} color={STATE_META[state].color} /> {STATE_META[state].label}…</div>}
             <div ref={listEndRef} />
           </div>
         )}
 
         {/* Composer */}
         <div className="agent-composer">
+          {attachments.length > 0 && (
+            <div className="agent-attachments">
+              {attachments.map((a, i) => (
+                <div key={i} className="agent-attach" title={a.name}>
+                  <img src={a.dataUrl} alt={a.name} />
+                  <button onClick={() => setAttachments((arr) => arr.filter((_, j) => j !== i))}>×</button>
+                </div>
+              ))}
+            </div>
+          )}
           <textarea
             ref={taRef}
             value={composer}
             onChange={(e) => setComposer(e.target.value)}
             onKeyDown={onComposerKey}
-            placeholder={creating ? `Describe a task for ${platforms.find((p) => p.id === draftPlatform)?.label ?? "the agent"}…  (↑ for history)` : "Reply…  (Enter to send · Shift+Enter newline · ↑ history)"}
+            onPaste={(e) => { const imgs = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith("image/")); if (imgs.length) { e.preventDefault(); void attachImages(imgs); } }}
+            placeholder={creating ? `Describe a task for ${platforms.find((p) => p.id === draftPlatform)?.label ?? "the agent"}…  (↑ for history)` : "Reply…  (Enter to send · Shift+Enter newline · ↑ history · / for commands)"}
             rows={1}
           />
           <div className="agent-footer">
@@ -366,12 +458,33 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                   {models.map((m) => <option key={m.id} value={m.id} disabled={!m.available}>{m.label}{m.available ? "" : " — n/a"}</option>)}
                 </select>
               </label>
+              <label className="agent-pill">
+                <span className="agent-pill-k">Effort</span>
+                <select value={effort} onChange={(e) => setEffort(e.target.value as "low" | "medium" | "high")}>
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                </select>
+              </label>
+              <button className={`agent-toggle ${thinking ? "on" : ""}`} title="Extended thinking" onClick={() => setThinking((t) => !t)}>Thinking</button>
+              <div className="agent-slashwrap">
+                <button className="agent-iconbtn" title="Slash commands" onClick={() => setSlashOpen((o) => !o)}>/</button>
+                {slashOpen && (
+                  <div className="agent-slashmenu" onMouseLeave={() => setSlashOpen(false)}>
+                    {SLASH_COMMANDS.map((s) => (
+                      <button key={s.cmd} onClick={() => slashCmd(s.cmd)}><span className="agent-slash-cmd">{s.cmd}</span><span className="agent-slash-desc">{s.desc}</span></button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <button className="agent-iconbtn" title="Attach images" onClick={() => imgInput.current?.click()}><span dangerouslySetInnerHTML={{ __html: IMG_SVG }} /></button>
+              <input ref={imgInput} type="file" accept="image/*" multiple hidden onChange={(e) => { if (e.target.files) void attachImages(e.target.files); e.currentTarget.value = ""; }} />
               {usage && <span className="agent-usage" title="tokens in / out">↑{usage.i.toLocaleString()} ↓{usage.o.toLocaleString()}</span>}
             </div>
             {busy ? (
               <button className="agent-send stop" onClick={stop}>■ Stop</button>
             ) : (
-              <button className="agent-send" onClick={send} disabled={!composer.trim()}>{creating ? "Start ▸" : "Send ▸"}</button>
+              <button className="agent-send" onClick={send} disabled={!composer.trim() && !attachments.length}>{creating ? "Start ▸" : "Send ▸"}</button>
             )}
           </div>
         </div>
@@ -427,7 +540,7 @@ function NewSession(props: {
                 <button key={r.id} className="agent-continue-card" onClick={() => props.onContinue(r.id)}>
                   <PlatformLogo id={r.adapter} />
                   <span className="agent-continue-title">{r.title || r.adapter}</span>
-                  <span className="dot" style={{ color: m.color }}>{r.state === "thinking" || r.state === "running" ? <span className="spin">◐</span> : m.glyph}</span>
+                  <span className="dot" style={{ color: m.color }}>{r.state === "thinking" || r.state === "running" ? <Spinner size={11} color={m.color} /> : <span className="agent-statedot" style={{ background: m.color }} />}</span>
                 </button>
               );
             })}
@@ -496,17 +609,41 @@ function NewSession(props: {
   );
 }
 
-function Row(props: { item: Item; onRespond: (id: string, allow: boolean) => void }): ReactNode {
+const COPY_SVG = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>';
+const ARROWS_OUT_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M21 3l-7 7M9 21H3v-6M3 21l7-7"/></svg>';
+function CopyButton({ text, className = "agent-copy" }: { text: string; className?: string }): ReactNode {
+  const [done, setDone] = useState(false);
+  return (
+    <button className={className} title="Copy" onClick={(e) => { e.stopPropagation(); void navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 1100); }}>
+      {done ? <span className="agent-copied">Copied</span> : <span dangerouslySetInnerHTML={{ __html: COPY_SVG }} />}
+    </button>
+  );
+}
+
+// A token that looks like a project file path (optionally with :line) — clicked inline-code opens it.
+const FILE_TOKEN = /^[~]?[\w./@-]+\.[A-Za-z0-9]{1,8}(:\d+)?$/;
+function MessageRow({ item, openFile }: { item: Extract<Item, { kind: "msg" }>; openFile: (p: string) => void }): ReactNode {
+  const html = useMemo(() => renderMarkdown(item.text), [item.text]);
+  const onClick = (e: React.MouseEvent) => {
+    const code = (e.target as HTMLElement).closest("code");
+    const t = code?.textContent?.trim();
+    if (t && FILE_TOKEN.test(t)) { e.preventDefault(); openFile(t.split(":")[0]!); }
+  };
+  return (
+    <div className={`agent-msg ${item.role}`}>
+      <div className="agent-msg-role">{item.role === "user" ? "You" : "Agent"}</div>
+      <CopyButton text={item.text} />
+      <div className="agent-md" onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />
+      {item.streaming && <span className="agent-cursor" />}
+    </div>
+  );
+}
+
+function Row(props: { item: Item; onRespond: (id: string, allow: boolean) => void; openFile: (p: string) => void }): ReactNode {
   const it = props.item;
   if (it.kind === "msg") {
     if (it.role === "system") return <div className="agent-system">{it.text}</div>;
-    return (
-      <div className={`agent-msg ${it.role}`}>
-        <div className="agent-msg-role">{it.role === "user" ? "You" : "Agent"}</div>
-        <div className="agent-md" dangerouslySetInnerHTML={{ __html: renderMarkdown(it.text) }} />
-        {it.streaming && <span className="agent-cursor" />}
-      </div>
-    );
+    return <MessageRow item={it} openFile={props.openFile} />;
   }
   if (it.kind === "tool") return <ToolCard item={it} />;
   // permission
@@ -521,6 +658,31 @@ function Row(props: { item: Item; onRespond: (id: string, allow: boolean) => voi
   );
 }
 
+/** Consecutive tool calls, collapsed to a "N tool calls" summary (auto-expanded while live). */
+function ToolGroup({ tools, live }: { tools: Extract<Item, { kind: "tool" }>[]; live: boolean }): ReactNode {
+  const [open, setOpen] = useState(live);
+  const [touched, setTouched] = useState(false);
+  // Auto-collapse when the run finishes (live → false), unless the user has toggled it manually.
+  useEffect(() => { if (!touched) setOpen(live); }, [live, touched]);
+  const n = tools.length;
+  const label = `${n} tool call${n > 1 ? "s" : ""}`;
+  const toggle = () => { setTouched(true); setOpen((o) => !o); };
+  if (!open) {
+    return (
+      <button className="agent-tg-summary" onClick={toggle}>
+        <span className="agent-tg-caret">▸</span> {label}
+        <span className="agent-tg-names">{tools.slice(0, 4).map((t) => t.tool).join(" · ")}{n > 4 ? " · …" : ""}</span>
+      </button>
+    );
+  }
+  return (
+    <div className="agent-tg open">
+      <button className="agent-tg-head" onClick={toggle}><span className="agent-tg-caret">▾</span> {label}</button>
+      {tools.map((t, i) => <ToolCard key={t.id || i} item={t} />)}
+    </div>
+  );
+}
+
 function ToolCard(props: { item: Extract<Item, { kind: "tool" }> }): ReactNode {
   const it = props.item;
   const [open, setOpen] = useState(false);
@@ -528,15 +690,25 @@ function ToolCard(props: { item: Extract<Item, { kind: "tool" }> }): ReactNode {
   return (
     <div className={`agent-tool ${it.isError ? "err" : ""}`}>
       <button className="agent-tool-head" onClick={() => setOpen((o) => !o)}>
-        <span className="agent-tool-stat">{it.done ? (it.isError ? "✕" : "✓") : <span className="spin">◐</span>}</span>
+        <span className="agent-tool-stat">{it.done ? (it.isError ? "✕" : "✓") : <Spinner size={11} />}</span>
         <span className="agent-tool-name">{it.tool}</span>
         <span className="agent-tool-prev">{previewArgs(it.args)}</span>
         <span className="agent-tool-caret">{open ? "▾" : "▸"}</span>
       </button>
       {open && (
         <div className="agent-tool-body">
-          {it.args != null && <pre className="agent-code">{typeof it.args === "string" ? it.args : JSON.stringify(it.args, null, 2)}</pre>}
-          {it.done && resultText && <pre className="agent-code result">{resultText.slice(0, 4000)}</pre>}
+          {it.args != null && (
+            <div className="agent-codewrap">
+              <pre className="agent-code">{typeof it.args === "string" ? it.args : JSON.stringify(it.args, null, 2)}</pre>
+              <CopyButton className="agent-codecopy" text={typeof it.args === "string" ? it.args : JSON.stringify(it.args, null, 2)} />
+            </div>
+          )}
+          {it.done && resultText && (
+            <div className="agent-codewrap">
+              <pre className="agent-code result">{resultText.slice(0, 4000)}</pre>
+              <CopyButton className="agent-codecopy" text={resultText} />
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -654,4 +826,42 @@ const CSS = `
 .agent-onboard-btn:hover{filter:brightness(1.1)}
 .agent-onboard-note{font-size:12px;color:var(--text-faint,#9a9b9f)}
 .agent-onboard-link{font-size:12px;color:#6ca8ff;text-decoration:none}
+/* Premium spinner — dual conic arc with a soft glow */
+.agent-spinner{--sp:#57c7ff;display:inline-block;border-radius:50%;background:conic-gradient(from 0deg,transparent 0 25%,var(--sp) 80% 100%);mask:radial-gradient(closest-side,transparent 62%,#000 64%);-webkit-mask:radial-gradient(closest-side,transparent 62%,#000 64%);animation:agsp .85s cubic-bezier(.5,.1,.5,.9) infinite;filter:drop-shadow(0 0 3px color-mix(in srgb,var(--sp) 55%,transparent))}
+@keyframes agsp{to{transform:rotate(360deg)}}
+.agent-statedot{display:inline-block;width:8px;height:8px;border-radius:50%;box-shadow:0 0 5px currentColor}
+.agent-statedot{background:currentColor}
+/* Copy buttons */
+.agent-copy{position:absolute;top:6px;right:6px;opacity:0;border:0;background:rgba(20,21,26,.7);color:var(--text-muted,#b3b4b9);border-radius:6px;padding:3px 5px;cursor:pointer;display:flex;align-items:center;transition:opacity .12s}
+.agent-msg{position:relative}
+.agent-msg:hover .agent-copy{opacity:1}
+.agent-copied{font-size:10.5px;font-weight:600}
+.agent-codewrap{position:relative}
+.agent-codecopy{position:absolute;top:5px;right:5px;opacity:0;border:0;background:rgba(20,21,26,.8);color:var(--text-muted,#b3b4b9);border-radius:6px;padding:3px 5px;cursor:pointer;transition:opacity .12s}
+.agent-codewrap:hover .agent-codecopy{opacity:1}
+.agent-md code{cursor:pointer}
+.agent-md code:hover{outline:1px solid #3f6fb0}
+/* Tool-call group fold */
+.agent-tg-summary{display:flex;align-items:center;gap:8px;max-width:760px;width:max-content;border:1px solid var(--border-subtle,#2c2d31);background:#1b1c20;border-radius:9px;padding:6px 12px;color:var(--text-muted,#aab0b6);font-size:12px;cursor:pointer}
+.agent-tg-summary:hover{background:#232429;border-color:#3a3b41}
+.agent-tg-caret{color:var(--text-faint,#83848a);font-size:10px}
+.agent-tg-names{color:var(--text-faint,#73747a);font-family:var(--font-mono,monospace);font-size:11px}
+.agent-tg{display:flex;flex-direction:column;gap:6px;max-width:760px}
+.agent-tg-head{display:flex;align-items:center;gap:8px;border:0;background:transparent;color:var(--text-faint,#9a9b9f);font:inherit;font-size:12px;cursor:pointer;padding:2px 0;text-align:left}
+/* Composer extras */
+.agent-toggle{border:1px solid var(--border,#313238);background:var(--bg-raised,#232327);color:var(--text-faint,#9a9b9f);font:inherit;font-size:11.5px;font-weight:600;padding:5px 10px;border-radius:8px;cursor:pointer}
+.agent-toggle.on{background:#27405f;border-color:#3a6fb5;color:#cfe3ff}
+.agent-iconbtn{display:inline-flex;align-items:center;justify-content:center;width:28px;height:26px;border:1px solid var(--border,#313238);background:var(--bg-raised,#232327);color:var(--text-muted,#b3b4b9);border-radius:8px;cursor:pointer;font-weight:700}
+.agent-iconbtn:hover{border-color:#4279c4}
+.agent-slashwrap{position:relative}
+.agent-slashmenu{position:absolute;bottom:calc(100% + 6px);left:0;z-index:30;width:230px;background:var(--bg-raised,#202126);border:1px solid var(--border,#34353a);border-radius:10px;box-shadow:0 14px 34px rgba(0,0,0,.5);padding:5px}
+.agent-slashmenu button{display:flex;flex-direction:column;width:100%;text-align:left;border:0;background:transparent;color:var(--text);font:inherit;padding:6px 9px;border-radius:6px;cursor:pointer}
+.agent-slashmenu button:hover{background:#2f5b97;color:#fff}
+.agent-slash-cmd{font-family:var(--font-mono,monospace);font-size:12px;font-weight:600}
+.agent-slash-desc{font-size:10.5px;color:var(--text-faint,#9a9b9f)}
+.agent-slashmenu button:hover .agent-slash-desc{color:#cfe0ff}
+.agent-attachments{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.agent-attach{position:relative;width:54px;height:54px;border-radius:8px;overflow:hidden;border:1px solid var(--border,#34353a)}
+.agent-attach img{width:100%;height:100%;object-fit:cover}
+.agent-attach button{position:absolute;top:2px;right:2px;width:16px;height:16px;border:0;border-radius:50%;background:rgba(0,0,0,.65);color:#fff;cursor:pointer;font-size:11px;line-height:1;display:flex;align-items:center;justify-content:center}
 `;
