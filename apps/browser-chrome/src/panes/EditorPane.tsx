@@ -1,64 +1,109 @@
 /**
- * Editor pane — Monaco, the flagship editing surface (PLAN.md §9.1). Files open as tabs like web pages
- * (§17). Loads via fs.read, saves via fs.write (⌘S / Save). Tracks a saved/dirty state (a dot in the
- * toolbar AND the tab title/window title), a language override, a confirm-on-close when dirty, and
- * new-file creation. Undoing back to the saved content clears the dirty flag (content is compared to the
- * last saved snapshot, so undo-to-saved is detected for free).
+ * Editor pane — the flagship editing surface (PLAN.md §9.1). The native shell owns the title bar (icon,
+ * name, zoom, Save), so this pane has NO web toolbar — just the editing surface + a premium status bar.
+ *
+ * It routes by file kind: images / PDF / audio / video / unknown-binary open in a read-only PREVIEW
+ * (Monaco never sees binary bytes); markdown / SVG / HTML are text and gain a Code · Preview · Split
+ * toggle; everything else is a Monaco editor. The status bar carries a clickable path breadcrumb plus
+ * VS Code-style controls (problems · cursor · indent · EOL · encoding · language), all editable.
+ *
+ * Save is driven from the native title bar: we expose window.__melonSave (and keep window.__melonDirty
+ * for the confirm-on-close path). ⌘S still works inside Monaco.
  */
 import Editor, { type OnMount, type Monaco } from "@monaco-editor/react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import type { editor as MonacoEditor } from "monaco-editor";
 import { useClient } from "@melon/client";
-import { Button, Toolbar } from "@melon/ui";
 import { languageForPath, paneParams } from "./util.js";
 import { attachLsp } from "./lspClient.js";
+import {
+  classifyByExt, extOf, imageMimeFromBase64, looksBinary, MediaPreview, mimeForExt,
+  MEDIA_KINDS, PREVIEWABLE_TEXT, TextPreview, type FileKind,
+} from "./filePreview.js";
 import { toolURL } from "../toolUrl.js";
 
-// A curated set of Monaco language ids for the picker (the detected one is added if missing).
 const LANGS = [
   "plaintext", "typescript", "javascript", "json", "html", "css", "scss", "markdown",
   "python", "rust", "go", "c", "cpp", "java", "ruby", "php", "shell", "yaml", "toml",
   "xml", "sql", "swift", "kotlin", "dockerfile",
 ];
 
+type View = "code" | "preview" | "split";
+
 export function EditorPane(props: IDockviewPanelProps): ReactNode {
   const client = useClient();
   const { spaceId, path, line } = paneParams(props);
+
+  // File-kind routing. Media kinds preview only; previewable text adds a Code/Preview/Split toggle.
+  const [kind, setKind] = useState<FileKind>(() => (path ? classifyByExt(path) : "text"));
+  const [media, setMedia] = useState<{ mime: string; dataBase64: string; size?: number } | null>(null);
+
   const [value, setValue] = useState<string>("");
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lang, setLang] = useState<string>(() => (path ? languageForPath(path) : "plaintext"));
+  const [view, setView] = useState<View>(() => (path && PREVIEWABLE_TEXT.includes(classifyByExt(path)) ? "preview" : "code"));
   const valueRef = useRef(value);
   valueRef.current = value;
-  const savedRef = useRef("");   // last saved/loaded content — dirty = current !== saved
+  const savedRef = useRef("");
   const [cursor, setCursor] = useState({ line: 1, col: 1 });
   const [indent, setIndent] = useState({ insertSpaces: true, tabSize: 2 });
   const [eol, setEol] = useState<"LF" | "CRLF">("LF");
+  const [problems, setProblems] = useState({ errors: 0, warnings: 0 });
+  const [menu, setMenu] = useState<null | "lang" | "indent" | "eol">(null);
   const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
   const [mounted, setMounted] = useState(false);
 
   const filename = path ? path.split("/").pop() || path : "Editor";
+  const isMedia = MEDIA_KINDS.includes(kind);
+  const previewable = PREVIEWABLE_TEXT.includes(kind);
 
+  // ── Load: media kinds fetch bytes; text kinds read UTF-8 (and fall back to a preview if the bytes turn
+  // out to be binary — e.g. an extension-less image named "1").
   useEffect(() => {
     if (!spaceId || !path) return;
+    setError(null);
+    const ext = classifyByExt(path);
     setLang(languageForPath(path));
-    client
-      .call("fs.read", { spaceId, path })
-      .then((r) => { setValue(r.content); savedRef.current = r.content; setDirty(false); setError(null); })
+    setView(PREVIEWABLE_TEXT.includes(ext) ? "preview" : "code");
+
+    const asMedia = async (k: FileKind) => {
+      const r = await client.call("fs.readBase64", { spaceId, path });
+      const sniffed = imageMimeFromBase64(r.dataBase64);
+      const resolvedKind: FileKind = k === "binary" && sniffed
+        ? (sniffed === "application/pdf" ? "pdf" : "image")
+        : k;
+      setKind(resolvedKind);
+      setMedia({ mime: sniffed ?? mimeForExt(path), dataBase64: r.dataBase64, size: Math.floor((r.dataBase64.length * 3) / 4) });
+    };
+
+    if (MEDIA_KINDS.includes(ext) || ext === "binary") {
+      setKind(ext);
+      void asMedia(ext).catch((e) => setError(String(e)));
+      return;
+    }
+    setKind(ext);
+    client.call("fs.read", { spaceId, path })
+      .then((res) => {
+        if (looksBinary(res.content)) { void asMedia("binary"); return; }
+        setMedia(null);
+        setValue(res.content); savedRef.current = res.content; setDirty(false);
+      })
       .catch((e) => setError(String(e)));
   }, [client, spaceId, path]);
 
-  // Reflect the saved/dirty state in the tab title (sidebar) + window title with a leading dot, and a
-  // global the native shell reads to confirm-before-close (window.__melonDirty).
+  // Reflect saved/dirty in the (native) tab + window title, and expose the save hook + dirty flag the
+  // native title bar reads (Save button → window.__melonSave; close-confirm → window.__melonDirty).
   useEffect(() => {
     document.title = (dirty ? "• " : "") + filename;
-    (window as unknown as { __melonDirty?: boolean }).__melonDirty = dirty;
+    const w = window as unknown as { __melonDirty?: boolean; __melonSave?: () => void };
+    w.__melonDirty = dirty;
+    w.__melonSave = () => void save();
+    return () => { delete (window as unknown as { __melonSave?: () => void }).__melonSave; };
   }, [dirty, filename]);
 
-  // Confirm before navigating/closing away with unsaved changes (the engine surfaces the beforeunload
-  // dialog). Covers ⌘W / window close / reload.
   useEffect(() => {
     const h = (e: BeforeUnloadEvent) => { if (dirty) { e.preventDefault(); e.returnValue = ""; } };
     window.addEventListener("beforeunload", h);
@@ -66,43 +111,22 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   }, [dirty]);
 
   const save = async () => {
-    if (!spaceId || !path) return;
+    if (!spaceId || !path || isMedia) return;
     try {
       await client.call("fs.write", { spaceId, path, content: valueRef.current });
       savedRef.current = valueRef.current;
       setDirty(false);
-    } catch (e) {
-      setError(String(e));
-    }
+    } catch (e) { setError(String(e)); }
   };
 
-  const newFile = async () => {
-    const name = window.prompt("New file — path relative to the project root:", "");
-    const rel = name?.trim();
-    if (!rel || !spaceId) return;
-    try {
-      await client.call("fs.write", { spaceId, path: rel, content: "" });
-      window.open(toolURL("editor", { spaceId, path: rel }), "_blank");
-    } catch (e) {
-      setError(String(e));
-    }
-  };
-
-  // Attach LSP once the editor is mounted and a file is bound (PLAN.md §9.1). The Core decides if a
-  // server is available (local or over SSH); when it is, language features light up. didChange syncs any
-  // content loaded after attach, so an early empty open self-corrects.
+  // Attach LSP once mounted + bound (text mode only — media has no editor). didChange syncs later loads.
   useEffect(() => {
-    const editor = editorRef.current;
-    const monaco = monacoRef.current;
-    if (!editor || !monaco || !spaceId || !path) return;
-    let dispose = () => {};
-    let cancelled = false;
-    void attachLsp(monaco, editor, client, { spaceId, path, languageId: lang }).then((d) => {
-      if (cancelled) d();
-      else dispose = d;
-    });
+    const editor = editorRef.current, monaco = monacoRef.current;
+    if (isMedia || !editor || !monaco || !spaceId || !path) return;
+    let dispose = () => {}; let cancelled = false;
+    void attachLsp(monaco, editor, client, { spaceId, path, languageId: lang }).then((d) => { if (cancelled) d(); else dispose = d; });
     return () => { cancelled = true; dispose(); };
-  }, [client, spaceId, path, lang, mounted]);
+  }, [client, spaceId, path, lang, mounted, isMedia]);
 
   const onMount: OnMount = (editor, monaco) => {
     editorRef.current = editor;
@@ -117,64 +141,208 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
     editor.onDidChangeModelOptions(syncIndent);
     editor.onDidChangeModel(syncIndent);
     syncIndent();
-    if (line && line > 0) {
-      editor.revealLineInCenter(line);
-      editor.setPosition({ lineNumber: line, column: 1 });
-    }
+    // Problems badge from diagnostics markers.
+    const refreshMarkers = () => {
+      const m = editor.getModel(); if (!m) return;
+      const ms = monaco.editor.getModelMarkers({ resource: m.uri });
+      setProblems({
+        errors: ms.filter((x) => x.severity === monaco.MarkerSeverity.Error).length,
+        warnings: ms.filter((x) => x.severity === monaco.MarkerSeverity.Warning).length,
+      });
+    };
+    monaco.editor.onDidChangeMarkers(refreshMarkers);
+    if (line && line > 0) { editor.revealLineInCenter(line); editor.setPosition({ lineNumber: line, column: 1 }); }
   };
 
-  if (!spaceId || !path) return <div className="pane"><div className="muted" style={{ padding: 12 }}>No file.</div></div>;
+  // ── status-bar actions ──────────────────────────────────────────────────────────────────────
+  const setIndentOpt = (insertSpaces: boolean, tabSize?: number) => {
+    const m = editorRef.current?.getModel();
+    m?.updateOptions({ insertSpaces, tabSize: tabSize ?? indent.tabSize });
+    setMenu(null);
+  };
+  const setEolOpt = (next: "LF" | "CRLF") => {
+    const m = editorRef.current?.getModel();
+    m?.setEOL(next === "LF" ? 0 : 1); setEol(next); setMenu(null);
+  };
 
+  const openFilesAt = (dir: string) => window.open(toolURL("files", spaceId ? { spaceId, dir } : { dir }), "_blank");
+
+  if (!spaceId || !path) return <div className="ed-root"><div className="ed-empty">No file.</div><style>{CSS}</style></div>;
+
+  const crumbs = path.split("/");
   const langs = LANGS.includes(lang) ? LANGS : [lang, ...LANGS];
 
   return (
-    <div className="pane">
-      <Toolbar>
-        <span className="mono" style={{ fontSize: 11 }} title={path}>{filename}{dirty ? " •" : ""}</span>
-        <span style={{ marginLeft: "auto" }} />
-        <select
-          value={lang}
-          onChange={(e) => setLang(e.target.value)}
-          title="Syntax language"
-          style={{ background: "var(--bg-raised,#202126)", color: "var(--text,#e6e7ea)", border: "1px solid var(--border,#34353a)", borderRadius: 7, fontSize: 12, padding: "4px 6px" }}
-        >
-          {langs.map((l) => <option key={l} value={l}>{l}</option>)}
-        </select>
-        <Button onClick={newFile}>New File</Button>
-        <Button variant="primary" onClick={save} disabled={!dirty}>Save</Button>
-      </Toolbar>
-      <div className="pane-body">
+    <div className="ed-root" onClick={() => menu && setMenu(null)}>
+      <div className="ed-body">
         {error ? (
-          <div className="muted" style={{ padding: 12 }}>{error}</div>
+          <div className="ed-empty">{error}</div>
+        ) : isMedia && media ? (
+          <MediaPreview kind={kind} mime={media.mime} dataBase64={media.dataBase64} name={filename} size={media.size} />
+        ) : isMedia ? (
+          <div className="ed-empty"><span className="ed-spin" /> Loading…</div>
         ) : (
-          <Editor
-            theme="vs-dark"
-            language={lang}
-            value={value}
-            onChange={(v) => { const nv = v ?? ""; setValue(nv); setDirty(nv !== savedRef.current); }}
-            onMount={onMount}
-            options={{ fontSize: 13, minimap: { enabled: false }, automaticLayout: true, scrollBeyondLastLine: false }}
-          />
+          <div className={`ed-grid ${previewable ? view : "code"}`}>
+            {(view !== "preview" || !previewable) && (
+              <div className="ed-pane-code">
+                <Editor
+                  theme="vs-dark"
+                  language={lang}
+                  value={value}
+                  onChange={(v) => { const nv = v ?? ""; setValue(nv); setDirty(nv !== savedRef.current); }}
+                  onMount={onMount}
+                  options={{ fontSize: 13, minimap: { enabled: view === "code" }, automaticLayout: true, scrollBeyondLastLine: false }}
+                />
+              </div>
+            )}
+            {previewable && view !== "code" && (
+              <div className="ed-pane-prev"><TextPreview kind={kind} text={value} /></div>
+            )}
+          </div>
         )}
       </div>
-      <div className="ed-status">
-        <span className="ed-status-l">{dirty ? "Unsaved" : "Saved"}</span>
-        <span style={{ flex: 1 }} />
-        <span title="Cursor position">Ln {cursor.line}, Col {cursor.col}</span>
-        <span className="ed-dot">·</span>
-        <span title="Indentation">{indent.insertSpaces ? "Spaces" : "Tabs"}: {indent.tabSize}</span>
-        <span className="ed-dot">·</span>
-        <span>{eol}</span>
-        <span className="ed-dot">·</span>
-        <span title="Language">{lang}</span>
+
+      <div className="ed-status" onClick={(e) => e.stopPropagation()}>
+        {/* breadcrumb — folders open the Files tool at that level */}
+        <div className="ed-crumbs">
+          <button className="ed-crumb" onClick={() => openFilesAt(".")}>Project</button>
+          {crumbs.map((c, i) => {
+            const isLast = i === crumbs.length - 1;
+            const dir = crumbs.slice(0, i + 1).join("/");
+            return (
+              <span key={i} className="ed-crumb-seg">
+                <span className="ed-crumb-sep">›</span>
+                {isLast
+                  ? <span className="ed-crumb-file">{c}{dirty ? " •" : ""}</span>
+                  : <button className="ed-crumb" onClick={() => openFilesAt(dir)}>{c}</button>}
+              </span>
+            );
+          })}
+        </div>
+
+        <span className="ed-spacer" />
+
+        {isMedia ? (
+          <span className="ed-stat ed-stat-static">{kind} · {fmtKB(media?.size)}</span>
+        ) : (
+          <>
+            {previewable && (
+              <div className="ed-seg">
+                {(["code", "preview", "split"] as View[]).map((v) => (
+                  <button key={v} className={view === v ? "on" : ""} onClick={() => setView(v)}>{v[0]!.toUpperCase() + v.slice(1)}</button>
+                ))}
+              </div>
+            )}
+            {(problems.errors > 0 || problems.warnings > 0) && (
+              <span className="ed-stat ed-stat-static" title="Problems">
+                {problems.errors > 0 && <span className="ed-prob err">✕ {problems.errors}</span>}
+                {problems.warnings > 0 && <span className="ed-prob warn">⚠ {problems.warnings}</span>}
+              </span>
+            )}
+            <span className="ed-stat ed-stat-static" title="Cursor">Ln {cursor.line}, Col {cursor.col}</span>
+
+            <button className="ed-stat" onClick={() => setMenu(menu === "indent" ? null : "indent")}>
+              {indent.insertSpaces ? "Spaces" : "Tab Size"}: {indent.tabSize}
+              {menu === "indent" && (
+                <div className="ed-menu">
+                  <div className="ed-menu-h">Indentation</div>
+                  <button className={indent.insertSpaces ? "on" : ""} onClick={() => setIndentOpt(true)}>Spaces</button>
+                  <button className={!indent.insertSpaces ? "on" : ""} onClick={() => setIndentOpt(false)}>Tabs</button>
+                  <div className="ed-menu-h">Size</div>
+                  {[2, 4, 8].map((n) => <button key={n} className={indent.tabSize === n ? "on" : ""} onClick={() => setIndentOpt(indent.insertSpaces, n)}>{n}</button>)}
+                </div>
+              )}
+            </button>
+
+            <button className="ed-stat" onClick={() => setMenu(menu === "eol" ? null : "eol")}>
+              {eol}
+              {menu === "eol" && (
+                <div className="ed-menu">
+                  {(["LF", "CRLF"] as const).map((e) => <button key={e} className={eol === e ? "on" : ""} onClick={() => setEolOpt(e)}>{e}</button>)}
+                </div>
+              )}
+            </button>
+
+            <span className="ed-stat ed-stat-static">UTF-8</span>
+
+            <button className="ed-stat" onClick={() => setMenu(menu === "lang" ? null : "lang")}>
+              {lang}
+              {menu === "lang" && (
+                <div className="ed-menu ed-menu-tall">
+                  {langs.map((l) => <button key={l} className={lang === l ? "on" : ""} onClick={() => { setLang(l); setMenu(null); }}>{l}</button>)}
+                </div>
+              )}
+            </button>
+          </>
+        )}
       </div>
-      <style>{EDITOR_STATUS_CSS}</style>
+      <style>{CSS}</style>
     </div>
   );
 }
 
-const EDITOR_STATUS_CSS = `
-.ed-status{display:flex;align-items:center;gap:8px;padding:3px 12px;font-size:11px;color:var(--text-muted,#9a9b9f);background:var(--bg-sunken,#161719);border-top:1px solid var(--border-subtle,#26272b);font-family:var(--font-mono,ui-monospace,Menlo,monospace)}
-.ed-status-l{color:var(--text-faint,#7a7b80)}
-.ed-dot{color:var(--text-faint,#5c5d63)}
+function fmtKB(n?: number): string {
+  if (n == null) return "";
+  return n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+const CSS = `
+.ed-root{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--bg,#191a1d);color:var(--text,#e6e7ea)}
+.ed-body{flex:1;position:relative;overflow:hidden}
+.ed-empty{display:flex;align-items:center;justify-content:center;gap:8px;height:100%;color:var(--text-faint,#8a8b90);font-size:13px}
+.ed-spin{width:15px;height:15px;border-radius:50%;border:2px solid rgba(255,255,255,.18);border-top-color:rgba(255,255,255,.85);animation:ed-spin .7s linear infinite}
+@keyframes ed-spin{to{transform:rotate(360deg)}}
+.ed-grid{position:absolute;inset:0;display:grid}
+.ed-grid.code,.ed-grid.preview{grid-template-columns:1fr}
+.ed-grid.split{grid-template-columns:1fr 1fr}
+.ed-pane-code{position:relative;min-width:0;overflow:hidden}
+.ed-pane-prev{position:relative;min-width:0;overflow:auto;border-left:1px solid var(--border-subtle,#26272b);background:var(--bg,#191a1d)}
+.ed-grid.preview .ed-pane-prev{border-left:0}
+/* previews */
+.ed-preview{padding:22px 28px;max-width:920px;margin:0 auto}
+.ed-preview-frame{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff}
+.ed-md{line-height:1.6;font-size:14px}
+.ed-md h1,.ed-md h2,.ed-md h3{font-weight:700;margin:1.2em 0 .5em;line-height:1.25}
+.ed-md h1{font-size:1.7em;border-bottom:1px solid var(--border-subtle,#26272b);padding-bottom:.3em}
+.ed-md h2{font-size:1.4em;border-bottom:1px solid var(--border-subtle,#26272b);padding-bottom:.25em}
+.ed-md h3{font-size:1.18em}
+.ed-md a{color:#6ca8ff;text-decoration:none}.ed-md a:hover{text-decoration:underline}
+.ed-md code{font-family:var(--font-mono,ui-monospace,Menlo,monospace);font-size:.88em;background:var(--bg-raised,#202126);padding:.15em .4em;border-radius:5px}
+.ed-md pre{background:var(--bg-sunken,#15161a);border:1px solid var(--border-subtle,#26272b);border-radius:9px;padding:12px 14px;overflow:auto}
+.ed-md pre code{background:none;padding:0}
+.ed-md blockquote{border-left:3px solid var(--border,#34353a);margin:.6em 0;padding:.1em 1em;color:var(--text-muted,#9a9b9f)}
+.ed-md table{border-collapse:collapse;margin:.6em 0}.ed-md th,.ed-md td{border:1px solid var(--border,#34353a);padding:5px 9px}
+.ed-md img{max-width:100%}
+.ed-preview-svg{display:flex;align-items:center;justify-content:center;height:100%;background:repeating-conic-gradient(#2a2b30 0% 25%,#222327 0% 50%) 50%/22px 22px}
+.ed-svg-stage{max-width:90%;max-height:90%}.ed-svg-stage svg{max-width:100%;max-height:80vh;height:auto}
+/* media */
+.ed-media{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px;padding:18px;overflow:auto;background:repeating-conic-gradient(#202126 0% 25%,#191a1d 0% 50%) 50%/24px 24px}
+.ed-media-img img{max-width:100%;max-height:calc(100% - 30px);object-fit:contain;border-radius:6px;box-shadow:0 8px 30px rgba(0,0,0,.45)}
+.ed-media video{max-width:100%;max-height:100%;border-radius:6px}
+.ed-media-meta{font-size:11.5px;color:var(--text-faint,#9a9b9f);font-family:var(--font-mono,monospace)}
+.ed-media-frame{position:absolute;inset:0;width:100%;height:100%;border:0;background:#525659}
+.ed-media-bin .ed-bin-card{background:var(--bg-raised,#202126);border:1px solid var(--border,#34353a);border-radius:14px;padding:26px 34px;text-align:center}
+.ed-bin-title{font-size:14px;font-weight:700}.ed-bin-sub{font-size:12px;color:var(--text-faint,#9a9b9f);margin-top:5px;font-family:var(--font-mono,monospace)}
+/* status bar — premium, unselectable, themed */
+.ed-status{display:flex;align-items:center;gap:3px;height:26px;padding:0 8px;font-size:11px;color:var(--text-muted,#9a9b9f);background:var(--bg-sunken,#161719);border-top:1px solid var(--border-subtle,#26272b);user-select:none;font-family:var(--font-ui,inherit)}
+.ed-spacer{flex:1}
+.ed-crumbs{display:flex;align-items:center;gap:1px;overflow:hidden;flex:0 1 auto;min-width:0}
+.ed-crumb{border:0;background:transparent;color:var(--text-muted,#9a9b9f);font:inherit;font-size:11.5px;padding:2px 5px;border-radius:5px;cursor:pointer;white-space:nowrap}
+.ed-crumb:hover{background:var(--bg-raised,#26272b);color:var(--text)}
+.ed-crumb-seg{display:flex;align-items:center}
+.ed-crumb-sep{color:var(--text-faint,#5c5d63);padding:0 1px}
+.ed-crumb-file{color:var(--text,#e6e7ea);font-size:11.5px;padding:2px 4px;white-space:nowrap;font-weight:500}
+.ed-stat{position:relative;border:0;background:transparent;color:var(--text-muted,#9a9b9f);font:inherit;font-size:11px;padding:3px 7px;border-radius:5px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:5px}
+.ed-stat:hover{background:var(--bg-raised,#26272b);color:var(--text)}
+.ed-stat-static{cursor:default}.ed-stat-static:hover{background:transparent;color:var(--text-muted,#9a9b9f)}
+.ed-prob{display:inline-flex;align-items:center;gap:3px}.ed-prob.err{color:#e4676b}.ed-prob.warn{color:#e2c08d}
+.ed-seg{display:inline-flex;border:1px solid var(--border,#34353a);border-radius:6px;overflow:hidden;margin-right:4px}
+.ed-seg button{border:0;background:transparent;color:var(--text-muted,#9a9b9f);font:inherit;font-size:10.5px;padding:2px 8px;cursor:pointer}
+.ed-seg button.on{background:#3a6fb5;color:#fff}
+.ed-menu{position:absolute;bottom:26px;right:0;min-width:120px;background:var(--bg-raised,#202126);border:1px solid var(--border,#34353a);border-radius:9px;box-shadow:0 -10px 30px rgba(0,0,0,.5);padding:4px;display:flex;flex-direction:column;gap:1px;z-index:30}
+.ed-menu-tall{max-height:280px;overflow:auto}
+.ed-menu-h{font-size:9.5px;text-transform:uppercase;letter-spacing:.5px;color:var(--text-faint,#73747a);padding:5px 8px 2px}
+.ed-menu button{text-align:left;border:0;background:transparent;color:var(--text,#e6e7ea);font:inherit;font-size:11.5px;padding:5px 9px;border-radius:6px;cursor:pointer}
+.ed-menu button:hover{background:#2f5b97;color:#fff}
+.ed-menu button.on{color:#6ca8ff}
 `;

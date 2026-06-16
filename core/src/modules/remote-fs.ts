@@ -49,6 +49,10 @@ export async function remoteTree(host: string, root: string, dir: string): Promi
 export const remoteRead = (host: string, root: string, path: string): Promise<string> =>
   sshExec(host, `cd ${root} && cat -- ${q(path)}`);
 
+/// Read a (possibly binary) file as base64 — used to preview images/PDFs/media without corrupting bytes.
+export const remoteReadBase64 = (host: string, root: string, path: string): Promise<string> =>
+  sshExec(host, `cd ${root} && base64 < ${q(path)}`).then((s) => s.replace(/\s+/g, ""));
+
 export const remoteWrite = (host: string, root: string, path: string, content: string): Promise<unknown> =>
   sshExec(host, `cd ${root} && cat > ${q(path)}`, content);
 

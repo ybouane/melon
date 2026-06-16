@@ -5,6 +5,8 @@ import type { SpaceId } from "@melon/types";
 export interface PaneParams {
   spaceId?: SpaceId;
   path?: string;
+  /** Initial directory for the Files pane (e.g. opened from an editor breadcrumb). */
+  dir?: string;
   line?: number;
   url?: string;
   command?: string;

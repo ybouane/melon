@@ -63,6 +63,7 @@ export interface RpcMethods {
   // ── fs ────────────────────────────────────────────────────────────────────
   "fs.tree": { params: { spaceId: SpaceId; dir: string }; result: FsEntry[] };
   "fs.read": { params: { spaceId: SpaceId; path: string }; result: { content: string } };
+  "fs.readBase64": { params: { spaceId: SpaceId; path: string }; result: { dataBase64: string } };
   "fs.write": { params: { spaceId: SpaceId; path: string; content: string }; result: void };
   "fs.mkdir": { params: { spaceId: SpaceId; path: string }; result: void };
   "fs.rename": { params: { spaceId: SpaceId; from: string; to: string }; result: void };

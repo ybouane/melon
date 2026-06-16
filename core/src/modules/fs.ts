@@ -5,7 +5,7 @@
  */
 import { readFile, readdir, mkdir, rename, rm, stat, writeFile, cp } from "node:fs/promises";
 import type { Dirent } from "node:fs";
-import { remoteTree, remoteRead, remoteWrite, remoteMkdir, remoteRename, remoteDelete, remoteCopy, remoteUpload } from "./remote-fs.js";
+import { remoteTree, remoteRead, remoteReadBase64, remoteWrite, remoteMkdir, remoteRename, remoteDelete, remoteCopy, remoteUpload } from "./remote-fs.js";
 import { dirname, relative } from "node:path";
 import chokidar, { type FSWatcher } from "chokidar";
 import type { FsEntry, Space } from "@melon/types";
@@ -84,6 +84,13 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         if (space.folder?.ssh) return { content: await remoteRead(space.folder.ssh, space.folder.path ?? "~", path) };
         const abs = ctx.resolveInSpace(space, path);
         return { content: await readFile(abs, "utf8") };
+      },
+      // Binary-safe read as base64 — for previewing images / PDFs / media in the editor pane.
+      "fs.readBase64": async ({ spaceId, path }) => {
+        const space = await ctx.requireSpace(spaceId);
+        if (space.folder?.ssh) return { dataBase64: await remoteReadBase64(space.folder.ssh, space.folder.path ?? "~", path) };
+        const abs = ctx.resolveInSpace(space, path);
+        return { dataBase64: (await readFile(abs)).toString("base64") };
       },
       "fs.write": async ({ spaceId, path, content }) => {
         const space = await ctx.requireSpace(spaceId);

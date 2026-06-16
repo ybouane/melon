@@ -239,9 +239,24 @@ struct ToolHeader: View {
             Text(title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.frameText(accent))
                 .lineLimit(1)
             Spacer(minLength: 8)
-            // Tools (like a regular tab): screenshot + screen recording of this view.
+            // The editor's Save lives in this native title bar (the web pane has none) — it calls the
+            // page's window.__melonSave hook; highlighted while the document is dirty (title shows "•").
+            if toolKind == "editor" {
+                let dirty = (info?.title ?? "").hasPrefix("•")
+                Button { browser.focusPane(tabId); browser.host(for: tabId)?.evaluateJS("window.__melonSave&&window.__melonSave();true", { _ in }) } label: {
+                    Image(systemName: dirty ? "square.and.arrow.down.fill" : "square.and.arrow.down")
+                        .font(.system(size: 12)).frame(width: 26, height: 26)
+                        .foregroundStyle(dirty ? Theme.frameText(accent) : Theme.frameTextMuted(accent)).contentShape(Rectangle())
+                }.buttonStyle(.plain).help("Save (⌘S)")
+                Divider().frame(height: 16).padding(.horizontal, 2)
+            }
+            // Tools (like a regular tab): screenshot + screen recording of this view (the timed stop pill is
+            // shared with regular tabs so the recording UI is identical everywhere).
             iconBtn("camera") { browser.focusPane(tabId); screenshot() }
-            if #available(macOS 13.0, *) { ToolRecordButton(browser: browser, tabId: tabId) }
+            if #available(macOS 13.0, *) {
+                ToolRecordButton(browser: browser, tabId: tabId)
+                RecordingStopPill()
+            }
             Divider().frame(height: 16).padding(.horizontal, 2)
             // Zoom out / current % / zoom in.
             iconBtn("minus") { browser.focusPane(tabId); browser.zoomOut() }
@@ -293,21 +308,22 @@ private struct ToolRecordButton: View {
     @ObservedObject private var recorder = ScreenRecorder.shared
 
     var body: some View {
-        let rec = recorder.isRecording
-        Button {
-            browser.focusPane(tabId)
-            if rec {
-                Task { await RecordingController.shared.stopAndSave() }
-            } else if let window = browser.hostView?.window ?? NSApp.keyWindow {
-                RecordingController.shared.begin(tabId: tabId, browser: browser, over: window)
+        // Idle only — the shared RecordingStopPill renders the timed stop control while recording, so the
+        // tool-tab recording UI matches regular tabs exactly.
+        if !recorder.isRecording {
+            Button {
+                browser.focusPane(tabId)
+                if let window = browser.hostView?.window ?? NSApp.keyWindow {
+                    RecordingController.shared.begin(tabId: tabId, browser: browser, over: window)
+                }
+            } label: {
+                Image(systemName: "record.circle")
+                    .font(.system(size: 12)).frame(width: 26, height: 26)
+                    .foregroundStyle(Theme.frameTextMuted(browser.accentHex))
+                    .contentShape(Rectangle())
             }
-        } label: {
-            Image(systemName: rec ? "stop.circle.fill" : "record.circle")
-                .font(.system(size: 12)).frame(width: 26, height: 26)
-                .foregroundStyle(rec ? Color.red : Theme.frameTextMuted(browser.accentHex))
-                .contentShape(Rectangle())
+            .buttonStyle(.plain).help("Record this view")
         }
-        .buttonStyle(.plain).help(rec ? "Stop recording" : "Record this view")
     }
 }
 

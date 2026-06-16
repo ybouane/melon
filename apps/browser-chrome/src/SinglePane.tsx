@@ -12,7 +12,7 @@ import { PANE_COMPONENTS } from "./panes/index.js";
 import { ContextGuard } from "./ContextGuard.js";
 import { useApp } from "./store.js";
 
-const PARAM_KEYS = ["path", "url", "command", "resourceId", "image", "line"] as const;
+const PARAM_KEYS = ["path", "dir", "url", "command", "resourceId", "image", "line"] as const;
 
 /** Friendly tab titles per tool (the native tab reads document.title). */
 const TOOL_TITLE: Record<string, string> = {
