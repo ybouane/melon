@@ -22,6 +22,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // calls initializeBrowserProcess — the Mode B non-blocking Chromium bring-up).
         EngineLoader.loadIfPresent()
         Notifier.requestAuthorization()
+        // When the Core finishes coming up, recover any tool tab that tried to load before its socket
+        // existed (cold-start restore race). Set BEFORE start() so the signal is never missed; the closure
+        // reads windowController lazily (assigned just below, before the run loop spins).
+        core.onReady = { [weak self] in self?.windowController?.browser.notifyCoreReady() }
         core.start()
         let wc = MainWindowController()
         windowController = wc
@@ -60,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(appMenu, "About Melon", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
         appMenu.addItem(.separator())
         add(appMenu, "Settings…", #selector(MainWindowController.showSettingsCommand(_:)), ",", target: wc)
+        add(appMenu, "Passwords…", #selector(MainWindowController.showPasswordsCommand(_:)), target: wc)
         appMenu.addItem(.separator())
         add(appMenu, "Hide Melon", #selector(NSApplication.hide(_:)), "h")
         add(appMenu, "Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option])

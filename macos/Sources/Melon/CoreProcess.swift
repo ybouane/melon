@@ -5,6 +5,11 @@ import Foundation
 /// lifecycle. In a packaged .app the Core is bundled and launched from Resources.
 final class CoreProcess {
     private var process: Process?
+    /// Fired ONCE (on the main thread) when the Core reports it's listening — so the shell can (re)load
+    /// any tool tab whose `melon://<tool>` page tried to load before the Core socket existed (cold-start
+    /// race: session restore opens tool tabs immediately, but the Node Core takes a moment to come up).
+    var onReady: (() -> Void)?
+    private var readyFired = false
 
     /// Locate `core/dist/index.js` by walking up from the executable / CWD looking for the
     /// monorepo marker, or honoring MELON_CORE_ENTRY.
@@ -68,10 +73,15 @@ final class CoreProcess {
         let pipe = Pipe()
         proc.standardOutput = pipe
         proc.standardError = pipe
-        pipe.fileHandleForReading.readabilityHandler = { handle in
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             if !data.isEmpty, let s = String(data: data, encoding: .utf8) {
                 FileHandle.standardError.write(Data("[core] \(s)".utf8))
+                // The Core prints "ready"/"listening on unix socket" once it's accepting connections.
+                if let self, !self.readyFired, s.contains("listening on unix socket") || s.contains("] ready") {
+                    self.readyFired = true
+                    DispatchQueue.main.async { self.onReady?() }
+                }
             }
         }
         do {
