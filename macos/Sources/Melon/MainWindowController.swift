@@ -554,6 +554,7 @@ final class MainWindowController: NSWindowController {
             if key == "b" { browser.newTab(url: URL(string: "melon://bookmarks")); return true }
             if key == "u" { viewSourceCommand(nil); return true }   // ⌥⌘U — View Source
             if key == "i" { toggleDevToolsCommand(nil); return true }   // ⌥⌘I — Toggle DevTools
+            if key == "r" { readerModeCommand(nil); return true }   // ⌥⌘R — Reader Mode
             return false
         }
         if ctrl { return false }
@@ -742,6 +743,43 @@ final class MainWindowController: NSWindowController {
     }
 
     @objc func saveCommand(_ sender: Any?) { _ = saveActiveDocument() }
+
+    /// Import bookmarks from other installed browsers (Chrome/Brave/Edge/…), then show the Bookmarks page.
+    @objc func importBookmarksCommand(_ sender: Any?) {
+        let n = BookmarksStore().importFromBrowsers()
+        let a = NSAlert()
+        a.messageText = n > 0 ? "Imported \(n) bookmark\(n == 1 ? "" : "s")" : "No new bookmarks found"
+        a.informativeText = n > 0 ? "Imported from your installed Chromium-family browsers." : "Couldn't find Chrome/Brave/Edge bookmarks to import."
+        a.addButton(withTitle: "OK")
+        a.runModal()
+        if n > 0 { browser.newTab(url: URL(string: "melon://bookmarks")) }
+    }
+
+    /// Reader Mode (Safari/Arc parity): extract the page's main article into a clean, typographic reader
+    /// view. Toggling off reloads the real page. Injected into the active tab (works on the engine + WKWebView).
+    @objc func readerModeCommand(_ sender: Any?) {
+        guard let id = browser.activeTabId, browser.info(id)?.kind != .tool else { return }
+        browser.host(for: id)?.evaluateJS(Self.readerJS) { _ in }
+    }
+    private static let readerJS = """
+    (function(){
+      if (window.__melonReader) { location.reload(); return 'off'; }
+      function score(el){ try { var t=(el.innerText||'').length; var p=el.querySelectorAll('p,li').length; return t + p*120; } catch(e){ return 0; } }
+      var best=document.body, bestScore=0;
+      document.querySelectorAll('article,main,[role=main],.post,.entry,.article,.article-body,#content,.content,.markdown-body,body').forEach(function(el){ var s=score(el); if(s>bestScore){bestScore=s;best=el;} });
+      var title=(document.querySelector('h1')||{}).innerText||document.title||'';
+      var content=best.innerHTML;
+      window.__melonReader=true;
+      document.documentElement.innerHTML='<head><meta charset="utf-8"><title>'+document.title+'</title></head><body><div id="mr"></div></body>';
+      var mr=document.getElementById('mr');
+      mr.innerHTML='<div class="mr-bar">Reader mode · ⌥⌘R to exit</div><h1>'+title.replace(/</g,'&lt;')+'</h1>'+content;
+      var st=document.createElement('style');
+      st.textContent='html,body{background:#1a1b1e!important;color:#e6e7ea!important;margin:0}#mr{max-width:720px;margin:0 auto 80px;padding:0 26px;font:17px/1.72 -apple-system,Georgia,"Times New Roman",serif}.mr-bar{font:600 11px/1 -apple-system,sans-serif;color:#83848a;text-transform:uppercase;letter-spacing:.05em;padding:18px 0 28px}#mr h1{font:600 30px/1.25 -apple-system,system-ui,sans-serif;margin:0 0 26px;letter-spacing:-.4px}#mr p{margin:0 0 1.15em}#mr img,#mr video{max-width:100%;height:auto;border-radius:9px;margin:.4em 0}#mr a{color:#6ca8ff}#mr h2,#mr h3{font-family:-apple-system,system-ui,sans-serif;margin:1.4em 0 .5em}#mr pre,#mr code{font-family:ui-monospace,SFMono-Regular,monospace;font-size:.86em}#mr pre{background:#111216;border-radius:9px;padding:14px;overflow:auto}#mr blockquote{border-left:3px solid #34353a;margin:1em 0;padding:.1em 1.1em;color:#9a9b9f}#mr table{border-collapse:collapse}#mr td,#mr th{border:1px solid #34353a;padding:6px 10px}';
+      document.head.appendChild(st);
+      window.scrollTo(0,0);
+      return 'on';
+    })();
+    """
     /// Save the focused EDITOR tab by invoking the web pane's `window.__melonSave` hook. Returns false
     /// (event not handled) when the active tab isn't an editor, so ⌘S falls through to the page.
     @discardableResult

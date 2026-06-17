@@ -4,6 +4,11 @@ import WebKit
 /// Serves Melon's internal pages over a real `melon://` URL-scheme handler, so WebKit renders them
 /// itself and NEVER hands the URL to the OS (the old "no application set to open melon://history"
 /// error). Pages: melon://start, melon://history, melon://bookmarks, melon://settings.
+///
+/// History / Bookmarks are premium, searchable, date-grouped pages. Row management (delete / clear)
+/// rides the URL — clicking an action navigates to `melon://history?remove=<url>` / `?clear=1`, which the
+/// BrowserModel intercepts (applyAction) to mutate the store, then reloads the clean page. This works in
+/// BOTH the Chromium engine and the WebKit fallback without a per-engine JS bridge.
 @MainActor
 final class MelonSchemeHandler: NSObject, WKURLSchemeHandler {
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
@@ -20,22 +25,73 @@ final class MelonSchemeHandler: NSObject, WKURLSchemeHandler {
 enum MelonScheme {
     @MainActor static func html(for url: URL) -> String {
         switch url.host {
-        case "history":   return listPage("History", rows: HistoryStore().items)
-        case "bookmarks": return listPage("Bookmarks", rows: BookmarksStore().items)
+        case "history":   return listPage("History", kind: "history", rows: HistoryStore().items)
+        case "bookmarks": return listPage("Bookmarks", kind: "bookmarks", rows: BookmarksStore().items)
         case "settings":  return settingsPage()
         default:          return StartPage.html
         }
     }
 
-    private static func listPage(_ title: String, rows: [LinkEntry]) -> String {
-        let body = rows.isEmpty
-            ? "<p class='empty'>Nothing here yet.</p>"
-            : rows.map { e in
-                let fav = e.faviconURL.map { "<img src='\(esc($0))'>" } ?? "<span class='g'>🌐</span>"
-                let t = e.title.isEmpty ? e.url : e.title
-                return "<a class='row' href='\(esc(e.url))'>\(fav)<span class='t'>\(esc(t))</span><span class='u'>\(esc(e.url))</span></a>"
-            }.joined()
-        return shell(title, "<h1>\(title)</h1>\(body)")
+    /// Perform any `?remove=`/`?clear=1` management action encoded in the URL, then return the CLEAN page
+    /// URL to load. Called by BrowserModel.navigate before rendering an internal page.
+    @MainActor static func applyAction(_ url: URL) -> URL {
+        guard let host = url.host, host == "history" || host == "bookmarks",
+              let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        let q = comps.queryItems ?? []
+        let clean = URL(string: "melon://\(host)")!
+        if q.contains(where: { $0.name == "clear" }) {
+            if host == "history" { HistoryStore().clear() } else { let s = BookmarksStore(); for e in s.items { s.remove(e) } }
+            return clean
+        }
+        if let target = q.first(where: { $0.name == "remove" })?.value {
+            if host == "history" { let s = HistoryStore(); s.items.first { $0.url == target }.map { s.remove($0) } }
+            else { let s = BookmarksStore(); s.items.first { $0.url == target }.map { s.remove($0) } }
+            return clean
+        }
+        return url
+    }
+
+    private static func listPage(_ title: String, kind: String, rows: [LinkEntry]) -> String {
+        // Embed the rows as JSON; the page renders + searches + groups them client-side.
+        let json = (try? String(data: JSONEncoder().encode(rows), encoding: .utf8)) ?? "[]"
+        let inner = """
+        <div class='hd'>
+          <h1>\(title)</h1>
+          <div class='hd-r'>
+            <input id='q' class='search' placeholder='Search \(title.lowercased())…' autofocus>
+            <a class='clearbtn' href='melon://\(kind)?clear=1' onclick="return confirm('Clear all \(title.lowercased())?')">Clear all</a>
+          </div>
+        </div>
+        <div id='list'></div>
+        <p id='empty' class='empty' hidden>No matches.</p>
+        <script>
+        const ROWS = \(json), KIND = '\(kind)';
+        const esc = s => (s||'').replace(/[&<>\"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[c]));
+        const dayLabel = d => { const t=new Date(), x=new Date(d*1000);
+          const sameDay=(a,b)=>a.toDateString()===b.toDateString();
+          if(sameDay(t,x))return 'Today'; const y=new Date(t); y.setDate(t.getDate()-1);
+          if(sameDay(y,x))return 'Yesterday';
+          return x.toLocaleDateString(undefined,{weekday:'long',month:'short',day:'numeric'}); };
+        function render(filter){
+          filter=(filter||'').toLowerCase();
+          const list=document.getElementById('list'); list.innerHTML='';
+          const shown=ROWS.filter(r=>!filter || (r.title||'').toLowerCase().includes(filter) || (r.url||'').toLowerCase().includes(filter));
+          document.getElementById('empty').hidden = shown.length>0;
+          let lastDay='';
+          for(const r of shown){
+            if(KIND==='history'){ const dl=dayLabel(r.date); if(dl!==lastDay){ lastDay=dl; const h=document.createElement('div'); h.className='daygroup'; h.textContent=dl; list.appendChild(h); } }
+            const a=document.createElement('div'); a.className='row';
+            const fav=r.faviconURL?`<img src='${esc(r.faviconURL)}'>`:`<span class='g'>🌐</span>`;
+            const tm = KIND==='history' ? `<span class='tm'>${new Date(r.date*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</span>`:'';
+            a.innerHTML = `${fav}<a class='t' href='${esc(r.url)}'>${esc(r.title||r.url)}</a><span class='u'>${esc(r.url)}</span>${tm}<a class='del' title='Remove' href='melon://${KIND}?remove=${encodeURIComponent(r.url)}'>✕</a>`;
+            list.appendChild(a);
+          }
+        }
+        document.getElementById('q').addEventListener('input', e=>render(e.target.value));
+        render('');
+        </script>
+        """
+        return shell(title, inner)
     }
 
     private static func settingsPage() -> String {
@@ -46,21 +102,28 @@ enum MelonScheme {
         """
         <!doctype html><html><head><meta charset='utf-8'><title>\(title)</title><style>
         :root{color-scheme:dark}*{margin:0;box-sizing:border-box}
-        body{font:13px -apple-system,system-ui,sans-serif;background:#0f0f12;color:#ececef;padding:44px 0}
-        .wrap{max-width:780px;margin:0 auto;padding:0 24px}
-        h1{font-size:24px;font-weight:600;margin-bottom:20px;letter-spacing:-.3px}
-        .row{display:flex;align-items:center;gap:12px;padding:9px 12px;border-radius:10px;text-decoration:none;color:#ececef}
+        body{font:13px -apple-system,system-ui,sans-serif;background:radial-gradient(120% 90% at 50% 0%,#16171d 0%,#0f0f12 60%);color:#ececef;padding:40px 0;min-height:100vh}
+        .wrap{max-width:820px;margin:0 auto;padding:0 24px}
+        .hd{display:flex;align-items:center;gap:16px;margin-bottom:18px;flex-wrap:wrap}
+        h1{font-size:24px;font-weight:600;letter-spacing:-.3px;flex:1}
+        .hd-r{display:flex;align-items:center;gap:10px}
+        .search{background:#1b1c22;border:1px solid #2a2b32;border-radius:9px;color:#ececef;font:inherit;font-size:13px;padding:7px 12px;width:240px;outline:none}
+        .search:focus{border-color:#4f8ff7}
+        .clearbtn{font-size:12px;color:#9aa0a6;text-decoration:none;padding:6px 10px;border:1px solid #2a2b32;border-radius:8px}
+        .clearbtn:hover{color:#ff8a8a;border-color:#5a2a2a}
+        .daygroup{font-size:11px;text-transform:uppercase;letter-spacing:.05em;font-weight:700;color:#73747a;margin:16px 0 5px 6px}
+        .row{display:flex;align-items:center;gap:12px;padding:9px 12px;border-radius:10px}
         .row:hover{background:rgba(255,255,255,.06)}
         .row img,.row .g{width:18px;height:18px;border-radius:4px;flex:none;font-size:14px;object-fit:contain}
-        .t{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:320px}
+        .t{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:340px;text-decoration:none;color:#ececef}
+        .t:hover{text-decoration:underline}
         .u{font-size:12px;color:#6c6c75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
-        .empty{color:#6c6c75;padding:12px}
+        .tm{font-size:11px;color:#6c6c75;flex:none}
+        .del{visibility:hidden;color:#8a8b90;text-decoration:none;font-size:13px;padding:0 6px;border-radius:6px;flex:none}
+        .row:hover .del{visibility:visible}
+        .del:hover{color:#fff;background:#7a2020}
+        .empty{color:#6c6c75;padding:14px}
         </style></head><body><div class='wrap'>\(inner)</div></body></html>
         """
-    }
-
-    private static func esc(_ s: String) -> String {
-        s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
-         .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
     }
 }

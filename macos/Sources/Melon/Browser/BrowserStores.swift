@@ -38,6 +38,39 @@ final class BookmarksStore: ObservableObject {
 
     func remove(_ entry: LinkEntry) { items.removeAll { $0.id == entry.id }; save() }
 
+    /// Import bookmarks from installed Chromium-family browsers (Chrome · Brave · Edge · Vivaldi ·
+    /// Chromium). Dedupes by URL. Returns the number added.
+    @discardableResult
+    func importFromBrowsers() -> Int {
+        let home = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+        let sources = [
+            "Google/Chrome/Default/Bookmarks", "Google/Chrome/Profile 1/Bookmarks",
+            "BraveSoftware/Brave-Browser/Default/Bookmarks", "Microsoft Edge/Default/Bookmarks",
+            "Vivaldi/Default/Bookmarks", "Chromium/Default/Bookmarks",
+        ].map { home.appendingPathComponent($0) }
+        var collected: [(url: String, name: String)] = []
+        func walk(_ node: Any) {
+            guard let d = node as? [String: Any] else { return }
+            if (d["type"] as? String) == "url", let url = d["url"] as? String {
+                collected.append((url, (d["name"] as? String) ?? url))
+            }
+            (d["children"] as? [Any])?.forEach(walk)
+        }
+        for path in sources where FileManager.default.fileExists(atPath: path.path) {
+            guard let data = try? Data(contentsOf: path),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let roots = json["roots"] as? [String: Any] else { continue }
+            for (_, v) in roots { walk(v) }
+        }
+        var added = 0
+        for b in collected where !contains(b.url) && (b.url.hasPrefix("http://") || b.url.hasPrefix("https://")) {
+            items.append(LinkEntry(url: b.url, title: b.name, faviconURL: nil, date: Date().timeIntervalSince1970))
+            added += 1
+        }
+        if added > 0 { save() }
+        return added
+    }
+
     private func load() {
         guard let data = try? Data(contentsOf: file),
               let list = try? JSONDecoder().decode([LinkEntry].self, from: data) else { return }
@@ -96,6 +129,7 @@ final class HistoryStore: ObservableObject {
     }
 
     func clear() { items = []; save() }
+    func remove(_ entry: LinkEntry) { items.removeAll { $0.id == entry.id }; save() }
 
     /// Most recent N for the History menu.
     func recent(_ n: Int) -> [LinkEntry] { Array(items.prefix(n)) }

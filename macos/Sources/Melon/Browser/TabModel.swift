@@ -214,7 +214,9 @@ final class BrowserModel: ObservableObject {
     /// unix socket, no TCP port). Everything else is a normal web load.
     private func navigate(_ host: WebTabHosting, to url: URL) {
         if url.scheme == "melon" && url.host != "app" {
-            host.loadHTML(MelonScheme.html(for: url), baseURL: url)
+            // Perform any history/bookmarks management action (?remove/?clear) and render the clean page.
+            let clean = MelonScheme.applyAction(url)
+            host.loadHTML(MelonScheme.html(for: clean), baseURL: clean)
         } else {
             host.load(url)
         }
