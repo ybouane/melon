@@ -9,8 +9,9 @@ import { marked } from "marked";
 import DOMPurify from "dompurify";
 
 export type FileKind = "image" | "svg" | "markdown" | "html" | "pdf" | "video" | "audio" | "binary" | "text";
-/** Text kinds that also have a rendered preview (Code · Preview · Split toggle in the status bar). */
-export const PREVIEWABLE_TEXT: FileKind[] = ["markdown", "svg", "html"];
+/** Text kinds that also have a rendered preview (Code · Preview · Split toggle in the status bar).
+ *  HTML is intentionally EXCLUDED — it's source first, so it always opens as code (user request). */
+export const PREVIEWABLE_TEXT: FileKind[] = ["markdown", "svg"];
 /** Kinds that are NOT editable — shown only as a preview, loaded as base64 bytes. */
 export const MEDIA_KINDS: FileKind[] = ["image", "pdf", "video", "audio", "binary"];
 
