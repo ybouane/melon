@@ -12,5 +12,5 @@ export { CursorAdapter } from "./cursor.js";
 export { OpenCodeAdapter } from "./opencode.js";
 export { MockAdapter } from "./mock.js";
 export { createAdapter } from "./registry.js";
-export { MODELS, resolveModel, availableModels, availablePlatforms, type ModelSpec } from "./models.js";
+export { MODELS, resolveModel, availableModels, availablePlatforms, detectModels, type ModelSpec } from "./models.js";
 export { AsyncQueue, which, lineSplitter, spawnLines, type SpawnedProc } from "./util.js";

@@ -8,7 +8,7 @@ import { createWriteStream, type WriteStream } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { availableModels, availablePlatforms, createAdapter, RemoteClaudeAdapter, resolveModel } from "@melon/agent-adapters";
+import { availableModels, availablePlatforms, createAdapter, detectModels, RemoteClaudeAdapter, resolveModel } from "@melon/agent-adapters";
 import { asAgentRunId, type AgentAdapter, type AgentEvent, type AgentRun } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import { computeSnapshot } from "./activity.js";
@@ -40,6 +40,10 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     handlers: {
       "agents.models": () => availableModels(),
       "agents.platforms": () => availablePlatforms(),
+      // Dynamic detection runs AFTER auth: merge stored secrets (API keys set via SecretField) over the
+      // process env so a freshly-saved key is picked up, then query that platform's real model list.
+      "agents.detectModels": ({ platform }) =>
+        detectModels(platform, { ...process.env, ...allSecrets(ctx.config.home) }),
 
       "agents.start": async ({ spaceId, model, request }) => {
         const space = await ctx.requireSpace(spaceId);

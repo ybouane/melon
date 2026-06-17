@@ -258,6 +258,25 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     refreshRuns();
   }, [client, refreshRuns]);
 
+  // Dynamic model detection (PLAN.md §7) — once a platform is authenticated, ask the Core for the models
+  // the user ACTUALLY has access to (it queries the provider per-platform when an API key is set, else
+  // returns the curated list) and merge them into the picker. The detectedRef guards against re-running on
+  // the platforms-state churn; `force` re-detects after a sign-in / key change.
+  const detectedRef = useRef<Set<string>>(new Set());
+  const detectFor = useCallback((platformId: string | null, force = false) => {
+    if (!platformId) return;
+    if (!force && detectedRef.current.has(platformId)) return;
+    detectedRef.current.add(platformId);
+    client.call("agents.detectModels", { platform: platformId }).then((models) => {
+      if (models && models.length) setPlatforms((prev) => prev.map((x) => (x.id === platformId ? { ...x, models } : x)));
+    }).catch(() => { detectedRef.current.delete(platformId); });
+  }, [client]);
+  // Detect when the selected platform changes (auth is usually already done by then).
+  useEffect(() => { detectFor(draftPlatform); }, [draftPlatform, detectFor]);
+  const recheck = useCallback(() => {
+    client.call("agents.platforms", {}).then((p) => { setPlatforms(p); detectFor(draftPlatform, true); }).catch(() => {});
+  }, [client, draftPlatform, detectFor]);
+
   useCoreEvent("agent.updated", () => refreshRuns());
   useCoreEvent("agent.event", (p) => {
     setEventsByRun((m) => ({ ...m, [p.runId]: [...(m[p.runId] ?? []), p.event] }));
@@ -484,7 +503,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             recent={runs}
             onContinue={(id) => { setActiveRun(id); setCreating(false); }}
             spaceId={spaceId}
-            onRecheck={() => client.call("agents.platforms", {}).then(setPlatforms).catch(() => {})}
+            onRecheck={recheck}
+            onKeyChanged={() => detectFor(draftPlatform, true)}
           />
         ) : (
           <div className="agent-log">
@@ -612,7 +632,7 @@ function ContextMeter({ usage, window: win }: { usage?: { i: number; o: number }
  * its env-var name — the agent layer injects it into the agent process (local + remote). Values are write-
  * only here: we only learn whether one is SAVED (via secrets.list), never read it back into the field.
  */
-function SecretField({ envName, label }: { envName: string; label: string }): ReactNode {
+function SecretField({ envName, label, onChanged }: { envName: string; label: string; onChanged?: () => void }): ReactNode {
   const client = useClient();
   const [value, setValue] = useState("");
   const [saved, setSaved] = useState(false);
@@ -623,12 +643,13 @@ function SecretField({ envName, label }: { envName: string; label: string }): Re
   const save = async () => {
     if (!value.trim()) return;
     setBusy(true);
-    try { await client.call("secrets.set", { name: envName, value: value.trim() }); setSaved(true); setValue(""); }
+    // Saving a key authenticates the platform → re-detect its real models.
+    try { await client.call("secrets.set", { name: envName, value: value.trim() }); setSaved(true); setValue(""); onChanged?.(); }
     finally { setBusy(false); }
   };
   const remove = async () => {
     setBusy(true);
-    try { await client.call("secrets.delete", { name: envName }); setSaved(false); } finally { setBusy(false); }
+    try { await client.call("secrets.delete", { name: envName }); setSaved(false); onChanged?.(); } finally { setBusy(false); }
   };
   return (
     <div className="agent-onboard-row">
@@ -660,6 +681,7 @@ function NewSession(props: {
   onContinue: (id: AgentRunId) => void;
   spaceId?: string;
   onRecheck: () => void;
+  onKeyChanged: () => void;
 }): ReactNode {
   const pl = props.platforms.find((p) => p.id === props.draftPlatform);
   const runInTerminal = (command: string) => {
@@ -749,7 +771,7 @@ function NewSession(props: {
             {showApiKey && pl.apiKeyEnv && (
               <div className="agent-setup-row col">
                 <div className="agent-field-k">API key {pl.auth === "oauth" ? "(optional)" : ""}</div>
-                <SecretField envName={pl.apiKeyEnv} label="Stored securely as" />
+                <SecretField envName={pl.apiKeyEnv} label="Stored securely as" onChanged={props.onKeyChanged} />
               </div>
             )}
 

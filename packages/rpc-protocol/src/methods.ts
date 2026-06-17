@@ -122,6 +122,9 @@ export interface RpcMethods {
   // The UI picks a MODEL; the Core routes it to the right harness (Claude Code / Codex / Cursor).
   "agents.models": { params: Record<string, never>; result: ModelInfo[] };
   "agents.platforms": { params: Record<string, never>; result: PlatformInfo[] };
+  // Dynamic per-platform detection: the models the user actually has access to, AFTER auth (queries the
+  // provider's REST model list when an API key is set, else the curated default list).
+  "agents.detectModels": { params: { platform: string }; result: ModelInfo[] };
   "agents.start": {
     params: { spaceId: SpaceId; model: string; request: AgentRequest };
     result: AgentRun;

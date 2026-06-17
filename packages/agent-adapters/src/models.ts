@@ -93,10 +93,90 @@ const HARNESS_BIN: Record<string, string | null> = {
   mock: null,
 };
 
+/** Infer the harness for a dynamically-detected model id not in the curated MODELS list. */
+function inferHarness(id: string): AdapterId {
+  if (/^(claude|anthropic)/i.test(id)) return "claude";
+  if (/^(gpt|o\d|chatgpt|codex|text-|davinci)/i.test(id)) return "codex";
+  if (/^cursor/i.test(id)) return "cursor";
+  return "claude";
+}
+
 export function resolveModel(id: string): ModelSpec {
   const m = MODELS.find((x) => x.id === id);
-  if (!m) throw new Error(`unknown model: ${id}`);
-  return m;
+  if (m) return m;
+  // A dynamically-detected model (detectModels, below) isn't in the curated list — infer its harness from
+  // the id and pass the id straight through as the model arg (the CLIs accept full model ids).
+  const harness = inferHarness(id);
+  return { id, label: id, harness, modelArg: id };
+}
+
+/** Curated fallback models for one platform (when live detection isn't possible). */
+function staticModelsFor(platform: string): ModelInfo[] {
+  return MODELS.filter((m) => m.harness === platform).map((m) => ({
+    id: m.id,
+    label: m.label,
+    harness: m.harness,
+    available: true,
+  }));
+}
+
+async function fetchJSON(url: string, headers: Record<string, string>, timeoutMs = 6000): Promise<unknown> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetch(url, { headers, signal: ctrl.signal });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Dynamic model detection (PLAN.md §7): once a platform is AUTHENTICATED, return the models the user
+ * ACTUALLY has access to. The mechanism is per-platform — when an API key is present we query that
+ * provider's REST model list (the real entitlement); otherwise (OAuth/subscription login, which has no
+ * public model endpoint) we fall back to the curated default list. Never throws — always yields a usable
+ * list so the picker is never empty.
+ */
+export async function detectModels(
+  platform: string,
+  env: Record<string, string | undefined> = process.env,
+): Promise<ModelInfo[]> {
+  try {
+    if (platform === "claude") {
+      const key = env.ANTHROPIC_API_KEY;
+      if (!key) return staticModelsFor("claude");
+      const data = (await fetchJSON("https://api.anthropic.com/v1/models", {
+        "x-api-key": key,
+        "anthropic-version": "2023-06-01",
+      })) as { data?: Array<{ id: string; display_name?: string }> } | null;
+      const rows = data?.data ?? [];
+      if (rows.length === 0) return staticModelsFor("claude");
+      return rows.map((m) => ({ id: m.id, label: m.display_name ?? m.id, harness: "claude" as AdapterId, available: true }));
+    }
+    if (platform === "codex") {
+      const key = env.OPENAI_API_KEY;
+      if (!key) return staticModelsFor("codex");
+      const data = (await fetchJSON("https://api.openai.com/v1/models", {
+        authorization: `Bearer ${key}`,
+      })) as { data?: Array<{ id: string }> } | null;
+      const rows = data?.data ?? [];
+      // Keep only chat/reasoning models Codex can drive; drop embeddings/audio/image/moderation/realtime.
+      const keep = /^(gpt-5|gpt-4|o4|o3|o1|codex)/i;
+      const drop = /(embedding|whisper|tts|audio|realtime|image|dall-e|moderation|transcribe|search|babbage|davinci-002)/i;
+      const ids = rows.map((m) => m.id).filter((id) => keep.test(id) && !drop.test(id));
+      if (ids.length === 0) return staticModelsFor("codex");
+      ids.sort();
+      return ids.map((id) => ({ id, label: id, harness: "codex" as AdapterId, available: true }));
+    }
+    // Cursor / OpenCode have no simple keyed model endpoint — use the curated list.
+    return staticModelsFor(platform);
+  } catch {
+    return staticModelsFor(platform);
+  }
 }
 
 /** The registry with an `available` flag per model (its harness CLI is installed). */
