@@ -414,13 +414,13 @@ final class BrowserModel: ObservableObject {
         paneOrder.removeAll { $0 == id }
         if activeTabId == id {
             // Focus the other pane if split, else the nearest remaining tab IN THIS SPACE. Don't fall
-            // back to tabs from other Spaces (strict scoping) — if the Space is now empty, open a
-            // fresh tab in it so the content stays within the current Space.
+            // back to tabs from other Spaces (strict scoping) — if the Space is now empty, show the
+            // start-state in the content area rather than auto-creating a melon://start tab.
             let pool = visibleTabs
             if let next = paneOrder.first ?? pool.last?.id {
                 activeTabId = next
             } else {
-                paneOrder = []; activeTabId = nil; refreshContent(); newTab(); persistSession(); return
+                paneOrder = []; activeTabId = nil; refreshContent(); persistSession(); return
             }
         }
         if paneOrder.isEmpty, let a = activeTabId { paneOrder = [a] }
