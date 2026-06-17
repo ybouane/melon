@@ -4,7 +4,7 @@
  * pull/push, stage/unstage/discard, view diffs, commit, worktrees, and GitHub PRs. Updates live from
  * git.changed events.
  */
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import { useClient, useCoreEvent } from "@melon/client";
 import { PANE } from "@melon/layout";
@@ -106,6 +106,37 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
     }
   };
 
+  // VS Code SCM status letter + color class per file state.
+  const STATUS = (s: string): { letter: string; cls: string } => {
+    switch (s) {
+      case "modified": case "staged": return { letter: "M", cls: "m" };
+      case "added": return { letter: "A", cls: "a" };
+      case "untracked": return { letter: "U", cls: "u" };
+      case "deleted": return { letter: "D", cls: "d" };
+      case "renamed": return { letter: "R", cls: "r" };
+      case "conflicted": return { letter: "!", cls: "c" };
+      default: return { letter: s[0]?.toUpperCase() ?? "·", cls: "m" };
+    }
+  };
+  const commitKey = (e: ReactKeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); void commit(); } };
+  const fileRow = (f: GitStatus["files"][number], stagedRow: boolean): ReactNode => {
+    const st = STATUS(stagedRow ? f.index : f.worktree);
+    const name = f.path.split("/").pop() || f.path;
+    const dir = f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : "";
+    return (
+      <div key={f.path} className={`scm-row ${selected === f.path ? "sel" : ""}`} onClick={() => showDiff(f.path, stagedRow)} title={f.path}>
+        <span className="scm-fic" />
+        <span className="scm-name">{name}</span>
+        <span className="scm-dir">{dir}</span>
+        <span className="scm-actions">
+          {!stagedRow && <button title="Discard changes" onClick={(e) => { e.stopPropagation(); discard(f.path); }}>↺</button>}
+          <button title={stagedRow ? "Unstage" : "Stage"} onClick={(e) => { e.stopPropagation(); void (stagedRow ? unstage(f.path) : stage(f.path)); }}>{stagedRow ? "−" : "+"}</button>
+        </span>
+        <span className={`scm-st s-${st.cls}`}>{st.letter}</span>
+      </div>
+    );
+  };
+
   if (!spaceId) return <div className="pane"><div className="muted" style={{ padding: 12 }}>This Space has no folder/repo.</div></div>;
   const staged = status?.files.filter((f) => f.index !== "clean" && f.index !== "untracked") ?? [];
   const changed = status?.files.filter((f) => f.worktree !== "clean") ?? [];
@@ -136,65 +167,74 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
         <Button onClick={createPr} title="Create a GitHub PR with gh">Create PR</Button>
         <Button onClick={refresh}>Refresh</Button>
       </Toolbar>
-      <div className="pane-body" style={{ display: "grid", gridTemplateColumns: "260px 1fr" }}>
-        <div style={{ borderRight: "1px solid var(--border-subtle)", overflow: "auto" }}>
-          {error && <div className="muted" style={{ padding: 8 }}>{error}</div>}
-          <div className="muted" style={{ fontSize: 10, padding: "6px 8px" }}>STAGED</div>
-          {staged.map((f) => (
-            <div key={f.path} className={`list-row ${selected === f.path ? "active" : ""}`} onClick={() => showDiff(f.path, true)}>
-              <span style={{ color: "var(--status-done)" }}>{f.index[0]}</span>
-              <span className="mono" style={{ fontSize: 11, flex: 1, overflow: "hidden", textOverflow: "ellipsis" }}>{f.path}</span>
-              <span onClick={(e) => { e.stopPropagation(); void unstage(f.path); }}>−</span>
+      <div className="pane-body" style={{ display: "grid", gridTemplateColumns: "300px 1fr" }}>
+        <div className="scm mln-scroll">
+          {error && <div className="scm-err">{error}</div>}
+
+          {/* commit box on top (VS Code SCM) */}
+          <div className="scm-commit">
+            <textarea className="scm-msg" value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={commitKey}
+              placeholder={`Message (${navigator.platform.includes("Mac") ? "⌘" : "Ctrl"}Enter to commit on “${status?.branch ?? "…"}”)`} rows={2} />
+            <button className="scm-commit-btn" onClick={() => void commit()} disabled={!message.trim() || staged.length === 0}>
+              ✓ Commit{staged.length ? ` (${staged.length})` : ""}
+            </button>
+          </div>
+
+          {/* merge conflicts */}
+          {changed.some((f) => f.worktree === "conflicted") && (
+            <div className="scm-group">
+              <div className="scm-grouphdr"><span className="scm-groupname">Merge Changes</span></div>
+              {changed.filter((f) => f.worktree === "conflicted").map((f) => fileRow(f, false))}
             </div>
-          ))}
-          <div className="muted git-sec" style={{ fontSize: 10, padding: "6px 8px" }}>
-            <span style={{ flex: 1 }}>CHANGES</span>
-            {changed.length > 0 && <span className="git-secact" title="Stage all changes" onClick={stageAll}>Stage all ＋</span>}
-          </div>
-          {changed.map((f) => (
-            <div key={f.path} className={`list-row ${selected === f.path ? "active" : ""}`} onClick={() => showDiff(f.path, false)}>
-              <span style={{ color: "var(--status-needs)" }}>{f.worktree[0]}</span>
-              <span className="mono" style={{ fontSize: 11, flex: 1, overflow: "hidden", textOverflow: "ellipsis" }}>{f.path}</span>
-              <span className="git-rowact" title="Discard changes" onClick={(e) => { e.stopPropagation(); discard(f.path); }}>↺</span>
-              <span className="git-rowact" title="Stage" onClick={(e) => { e.stopPropagation(); void stage(f.path); }}>＋</span>
-            </div>
-          ))}
-          <div style={{ padding: 8 }}>
-            <textarea
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              placeholder="Commit message"
-              style={{ width: "100%", height: 56, background: "var(--bg)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 4, font: "inherit", fontSize: 12, padding: 6 }}
-            />
-            <Button variant="primary" onClick={commit} disabled={!message.trim() || staged.length === 0}>Commit</Button>
-          </div>
-          <div className="muted" style={{ fontSize: 10, padding: "6px 8px", display: "flex", alignItems: "center", gap: 6 }}>
-            <span style={{ flex: 1 }}>WORKTREES</span>
-            <span title="New worktree" style={{ cursor: "pointer" }} onClick={addWorktree}>＋</span>
-            {worktrees?.some((w) => w.prunable) && (
-              <span title="Prune stale worktrees" style={{ cursor: "pointer" }} onClick={pruneWorktrees}>⌫</span>
-            )}
-          </div>
-          {worktrees?.map((wt) => {
-            const name = wt.path.split("/").pop() || wt.path;
-            return (
-              <div key={wt.path} className="list-row" title={wt.path}>
-                <span style={{ color: wt.main ? "var(--text-faint)" : "var(--status-needs)" }}>⌥</span>
-                <span className="mono" style={{ fontSize: 11, flex: 1, overflow: "hidden", textOverflow: "ellipsis" }}>
-                  {name}
-                  <span className="muted" style={{ marginLeft: 6 }}>
-                    {wt.branch ? `⎇ ${wt.branch}` : wt.detached ? "detached" : ""}
-                    {wt.main ? " · main" : ""}{wt.locked ? " · 🔒" : ""}{wt.prunable ? " · stale" : ""}
-                  </span>
-                </span>
-                {!wt.main && (
-                  <span title="Remove worktree" style={{ cursor: "pointer" }} onClick={() => removeWorktree(wt)}>×</span>
-                )}
+          )}
+
+          {staged.length > 0 && (
+            <div className="scm-group">
+              <div className="scm-grouphdr">
+                <span className="scm-groupname">Staged Changes</span>
+                <span className="scm-groupacts"><button title="Unstage all" onClick={() => { const p = staged.map((f) => f.path); if (spaceId && p.length) run(() => client.call("git.unstage", { spaceId, paths: p })); }}>−</button></span>
+                <span className="scm-count">{staged.length}</span>
               </div>
-            );
-          })}
+              {staged.map((f) => fileRow(f, true))}
+            </div>
+          )}
+
+          <div className="scm-group">
+            <div className="scm-grouphdr">
+              <span className="scm-groupname">Changes</span>
+              {changed.length > 0 && <span className="scm-groupacts">
+                <button title="Discard all changes" onClick={() => { const p = changed.map((f) => f.path); if (spaceId && p.length && window.confirm(`Discard ALL ${p.length} changes?`)) run(() => client.call("git.discard", { spaceId, paths: p })); }}>↺</button>
+                <button title="Stage all changes" onClick={stageAll}>+</button>
+              </span>}
+              <span className="scm-count">{changed.length}</span>
+            </div>
+            {changed.length === 0 ? <div className="scm-clean">No changes</div> : changed.filter((f) => f.worktree !== "conflicted").map((f) => fileRow(f, false))}
+          </div>
+
+          {/* worktrees */}
+          <div className="scm-group">
+            <div className="scm-grouphdr">
+              <span className="scm-groupname">Worktrees</span>
+              <span className="scm-groupacts">
+                {worktrees?.some((w) => w.prunable) && <button title="Prune stale worktrees" onClick={pruneWorktrees}>⌫</button>}
+                <button title="New worktree" onClick={addWorktree}>+</button>
+              </span>
+            </div>
+            {worktrees?.map((wt) => {
+              const name = wt.path.split("/").pop() || wt.path;
+              return (
+                <div key={wt.path} className="scm-row" title={wt.path}>
+                  <span className="scm-fic wt" />
+                  <span className="scm-name">{name}</span>
+                  <span className="scm-dir">{wt.branch ? `⎇ ${wt.branch}` : wt.detached ? "detached" : ""}{wt.main ? " · main" : ""}{wt.locked ? " · 🔒" : ""}{wt.prunable ? " · stale" : ""}</span>
+                  {!wt.main && <span className="scm-actions"><button title="Remove worktree" onClick={() => removeWorktree(wt)}>×</button></span>}
+                </div>
+              );
+            })}
+          </div>
         </div>
-        <div style={{ overflow: "auto", fontFamily: "var(--font-mono)", fontSize: 12 }}>
+        <div className="scm-diff mln-scroll" style={{ overflow: "auto", fontFamily: "var(--font-mono)", fontSize: 12 }}>
+          {selected && diff && <div className="scm-diff-hdr">{selected}</div>}
           {!diff && <div className="muted" style={{ padding: 12 }}>Select a file to see its diff.</div>}
           {diff?.map((f) => (
             <div key={f.path}>
@@ -237,4 +277,36 @@ const CSS = `
 .git-secact:hover{text-decoration:underline}
 .git-rowact{cursor:pointer;padding:0 4px;color:var(--text-muted,#9a9b9f)}
 .git-rowact:hover{color:#fff}
+/* ── VS Code-style Source Control panel ─────────────────────────────────────────────────────── */
+.scm{border-right:1px solid var(--border-subtle,#26272b);overflow:auto;display:flex;flex-direction:column;padding-bottom:14px}
+.scm-err{margin:8px;padding:7px 9px;font-size:11.5px;color:#ff8a8a;background:rgba(255,80,80,.08);border-radius:7px}
+.scm-commit{padding:10px;display:flex;flex-direction:column;gap:8px}
+.scm-msg{width:100%;resize:vertical;min-height:46px;background:var(--bg-sunken,#15161a);border:1px solid var(--border,#34353a);border-radius:8px;color:var(--text,#e6e7ea);font:inherit;font-size:12.5px;line-height:1.45;padding:8px 10px;outline:none;box-sizing:border-box}
+.scm-msg:focus{border-color:#4f8ff7}
+.scm-commit-btn{width:100%;border:1px solid #2f7d4f;background:#2f7d4f;color:#fff;font:inherit;font-size:12.5px;font-weight:600;padding:7px;border-radius:8px;cursor:pointer}
+.scm-commit-btn:hover:not(:disabled){background:#368a58}
+.scm-commit-btn:disabled{opacity:.45;cursor:default}
+.scm-group{margin-top:4px}
+.scm-grouphdr{display:flex;align-items:center;gap:6px;padding:5px 10px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--text-muted,#9a9b9f)}
+.scm-groupname{flex:1}
+.scm-count{background:var(--bg-raised,#2a2b30);border-radius:9px;padding:0 7px;font-size:10.5px;font-weight:700;color:var(--text-muted,#b3b4b9)}
+.scm-groupacts{display:none;gap:2px}
+.scm-grouphdr:hover .scm-groupacts{display:inline-flex}
+.scm-groupacts button{border:0;background:transparent;color:var(--text-muted,#9a9b9f);font:inherit;font-size:13px;width:20px;height:18px;border-radius:5px;cursor:pointer}
+.scm-groupacts button:hover{background:var(--bg-raised,#2f3036);color:#fff}
+.scm-clean{padding:5px 12px;font-size:12px;color:var(--text-faint,#73747a)}
+.scm-row{display:flex;align-items:center;gap:7px;padding:4px 10px 4px 12px;cursor:pointer;user-select:none}
+.scm-row:hover{background:var(--bg-raised,#202126)}
+.scm-row.sel{background:#26323f;box-shadow:inset 2px 0 0 #4f8ff7}
+.scm-fic{width:14px;height:14px;flex:0 0 auto;border-radius:2px;background:#9aa0a6;clip-path:polygon(0 0,68% 0,100% 26%,100% 100%,0 100%)}
+.scm-fic.wt{background:#7fb0ff;clip-path:polygon(0 18%,38% 18%,48% 34%,100% 34%,100% 100%,0 100%)}
+.scm-name{font-size:12.5px;color:var(--text,#e6e7ea);white-space:nowrap}
+.scm-dir{flex:1;font-size:11px;color:var(--text-faint,#73747a);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scm-actions{display:none;align-items:center;gap:1px}
+.scm-row:hover .scm-actions{display:inline-flex}
+.scm-actions button{border:0;background:transparent;color:var(--text-muted,#b3b4b9);font:inherit;font-size:14px;width:22px;height:20px;border-radius:5px;cursor:pointer;line-height:1}
+.scm-actions button:hover{background:#2f5b97;color:#fff}
+.scm-st{width:16px;text-align:center;font-family:var(--font-mono,monospace);font-size:11.5px;font-weight:700;flex:0 0 auto}
+.scm-st.s-m{color:#e2c08d}.scm-st.s-a,.scm-st.s-u{color:#73c991}.scm-st.s-d{color:#c74e39}.scm-st.s-r{color:#6cb6ff}.scm-st.s-c{color:#e4676b}
+.scm-diff-hdr{position:sticky;top:0;background:var(--bg-sunken,#161719);border-bottom:1px solid var(--border-subtle,#26272b);padding:7px 12px;font-size:11.5px;color:var(--text-muted,#9a9b9f);z-index:1}
 `;
