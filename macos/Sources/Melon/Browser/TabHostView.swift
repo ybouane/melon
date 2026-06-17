@@ -319,7 +319,8 @@ private struct EmptyContentView: View {
         ZStack {
             Color.clear
             VStack(spacing: 13) {
-                Text("🍉").font(.system(size: 58)).shadow(color: .green.opacity(0.18), radius: 18, y: 6)
+                Image(nsImage: Branding.logoImage).resizable().scaledToFit()
+                    .frame(width: 64, height: 64).shadow(color: .green.opacity(0.18), radius: 18, y: 6)
                 Text("Melon").font(.system(size: 24, weight: .semibold))
                 Text("Your project-centric, AI-first browser.").font(.system(size: 13)).foregroundStyle(Theme.textMuted)
                 HStack(spacing: 7) {

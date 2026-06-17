@@ -17,7 +17,7 @@ enum StartPage {
         -webkit-font-smoothing: antialiased;
       }
       .wrap { text-align:center; transform: translateY(-6%); }
-      .mark { font-size:64px; line-height:1; filter: drop-shadow(0 6px 24px rgba(120,200,90,.25)); }
+      .mark { width:92px; height:92px; object-fit:contain; filter: drop-shadow(0 8px 26px rgba(120,200,90,.22)); }
       h1 { font-size:26px; font-weight:600; margin-top:18px; letter-spacing:-.4px; }
       p { color:#8b90a3; margin-top:8px; font-size:13px; }
       .hint { margin-top:28px; display:inline-flex; gap:8px; align-items:center;
@@ -27,7 +27,7 @@ enum StartPage {
             background:rgba(255,255,255,.09); border:1px solid rgba(255,255,255,.12); }
     </style></head>
     <body><div class="wrap">
-      <div class="mark">🍉</div>
+      <img class="mark" src="\(Branding.logoDataURI)" alt="Melon" />
       <h1>Melon</h1>
       <p>Your project-centric, AI-first browser.</p>
       <div class="hint">Press <kbd>⌘ T</kbd> to go somewhere · <kbd>⌘ L</kbd> to type a URL</div>
