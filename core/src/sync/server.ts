@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { ClientFrame, ServerFrame } from "@melon/rpc-protocol";
-import { isAllowed, toolFromReferer } from "../capabilities.js";
+import { isAllowed, toolFromOrigin } from "../capabilities.js";
 import type { CoreContext } from "../ctx.js";
 import type { Router } from "../router.js";
 
@@ -246,9 +246,10 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
       try {
         const { method: rpcMethod, params } = JSON.parse(body.toString("utf8") || "{}");
         // Capability gating (PLAN.md §10): restrict each workspace tool to the methods it needs, derived
-        // from the forwarded Referer. Trusted callers (native shell / full chrome UI, no tool identity)
-        // are unrestricted. See core/src/capabilities.ts.
-        const callerTool = toolFromReferer(headers["referer"] ?? headers["Referer"]);
+        // from the engine-relayed `x-melon-origin` (the requesting page's UNFORGEABLE origin — e.g.
+        // melon://terminal). Falls back to the forgeable Referer for the dev/TCP transport, which has no
+        // engine relay. Trusted callers (native shell / full chrome UI, no tool identity) are unrestricted.
+        const callerTool = toolFromOrigin(headers["x-melon-origin"], headers["referer"] ?? headers["Referer"]);
         if (!isAllowed(callerTool, rpcMethod)) {
           w.head(200, { "content-type": "application/json", ...CORS });
           w.write(Buffer.from(JSON.stringify({ ok: false, error: { message: `capability denied: ${callerTool} may not call ${rpcMethod}` } })));
@@ -478,7 +479,7 @@ function serveFramedConn(
   let phase: "headlen" | "head" | "body" | "done" = "headlen";
   let headLen = 0;
   let bodyLen = 0;
-  let head: { method?: string; url?: string; headers?: Record<string, string>; bodyLen?: number } = {};
+  let head: { method?: string; url?: string; origin?: string; headers?: Record<string, string>; bodyLen?: number } = {};
 
   const writer: RespWriter = {
     ended: false,
@@ -548,6 +549,11 @@ function serveFramedConn(
         phase = "done";
         const headers: Record<string, string> = {};
         for (const [k, v] of Object.entries(head.headers ?? {})) headers[k.toLowerCase()] = String(v);
+        // The engine relays the requesting page's origin as a TOP-LEVEL head field (not a request header),
+        // so a compromised renderer cannot forge it. Surface it as `x-melon-origin`, OVERWRITING any
+        // page-supplied value — this is the unforgeable identity capability gating keys on (capabilities.ts).
+        if (head.origin) headers["x-melon-origin"] = head.origin;
+        else delete headers["x-melon-origin"];
         void serve(head.method ?? "GET", head.url ?? "/", headers, body, writer);
         return;
       } else {

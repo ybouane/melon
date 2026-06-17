@@ -167,9 +167,16 @@ class MelonURLLoader : public network::mojom::URLLoader {
       path_and_query += "?";
       path_and_query += std::string(url.query());
     }
+    // The UNFORGEABLE identity of the requesting page: its origin (e.g. "melon://terminal"). The renderer
+    // cannot spoof this (Chromium sets request_initiator), so the Core gates capabilities on it (PLAN.md
+    // §10). A top-level head field — NOT a request header — so in-page JS can never inject/override it.
+    std::string origin = request.request_initiator
+                             ? request.request_initiator->Serialize()
+                             : std::string();
     std::string h =
         base::StrCat({"{\"method\":\"", JsonEscape(request.method),
                       "\",\"url\":\"", JsonEscape(path_and_query),
+                      "\",\"origin\":\"", JsonEscape(origin),
                       "\",\"bodyLen\":", base::NumberToString(body_len),
                       ",\"headers\":{"});
     bool first = true;

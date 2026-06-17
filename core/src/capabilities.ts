@@ -1,14 +1,15 @@
 /**
- * Capability gating for the RPC bridge (PLAN.md §10 "capability-scoped"). Each workspace tool runs as a
- * web page (`melon://app/?tool=<kind>` today; ideally a per-tool origin `melon://<kind>/` for an
- * UNFORGEABLE identity — see the architecture note). The engine forwards the page's `Referer`, so the
- * Core can tell which tool made a call and restrict it to the methods that tool legitimately needs — so a
- * compromised dependency inside, say, the editor pane cannot read secrets or spawn terminals.
+ * Capability gating for the RPC bridge (PLAN.md §10 "capability-scoped"). Each workspace tool runs as its
+ * own web origin (`melon://<kind>/` — terminal, editor, files, …). The engine relays that page's origin as
+ * an UNFORGEABLE top-level field (surfaced to the Core as `x-melon-origin`; the renderer cannot spoof it —
+ * `history.replaceState` cannot cross origins), so the Core can tell which tool made a call and restrict it
+ * to the methods that tool legitimately needs — a compromised dependency inside, say, the editor pane
+ * cannot read secrets or spawn terminals.
  *
  * Trust model: requests with NO tool identity (the native Swift shell, or the full first-party chrome UI
- * which loads `melon://app/` without `?tool`) are TRUSTED and get full access. A request that DOES carry a
- * tool identity is restricted to that tool's allowlist. Unknown tools fail OPEN (forward-compat — a new
- * tool is never broken by an out-of-date allowlist here); only KNOWN tools are enforced.
+ * at `melon://app/`) are TRUSTED and get full access. A request that DOES carry a tool identity is
+ * restricted to that tool's allowlist. Unknown tools fail OPEN (forward-compat — a new tool is never broken
+ * by an out-of-date allowlist here); only KNOWN tools are enforced.
  */
 import type { RpcMethodName } from "@melon/rpc-protocol";
 
@@ -35,12 +36,30 @@ const TOOL_CAPS: Record<string, Cap[]> = {
   preview:  [/^fs\./, "pty.create"],
 };
 
+/**
+ * Derive the calling tool from the engine-relayed origin (UNFORGEABLE) — a per-tool origin encodes the
+ * tool as the host (`melon://terminal` → "terminal"). Host `app` (the trusted full chrome UI) → null.
+ * Falls back to the forgeable Referer for the dev/TCP transport, which has no engine origin relay.
+ * null = trusted/chrome.
+ */
+export function toolFromOrigin(origin?: string, referer?: string): string | null {
+  if (origin) {
+    try {
+      const u = new URL(origin);
+      if (u.protocol === "melon:") return u.hostname && u.hostname !== "app" ? u.hostname : null;
+    } catch {
+      /* malformed — fall through to Referer */
+    }
+  }
+  return toolFromReferer(referer);
+}
+
 /** Derive the calling tool from the forwarded Referer (the requesting page's URL). null = trusted/chrome. */
 export function toolFromReferer(referer?: string): string | null {
   if (!referer) return null;
   try {
     const u = new URL(referer);
-    // Future-proof: a per-tool origin encodes the tool as the host (melon://terminal/…).
+    // A per-tool origin encodes the tool as the host (melon://terminal/…).
     if (u.protocol === "melon:" && u.hostname && u.hostname !== "app") return u.hostname;
     return u.searchParams.get("tool") || null;
   } catch {
