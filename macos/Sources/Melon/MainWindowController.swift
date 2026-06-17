@@ -633,6 +633,10 @@ final class MainWindowController: NSWindowController {
             // "open a new terminal / agent / files" launchers.
             action("terminal", "New Terminal") { [weak self] in self?.browser.newToolTab("terminal") }
             action("sparkles", "New Agent") { [weak self] in self?.browser.newToolTab("agents") }
+            action("arrow.triangle.branch", "Source Control (Git)") { [weak self] in self?.browser.newToolTab("git") }
+            action("folder.fill", "File Explorer") { [weak self] in self?.browser.newToolTab("files") }
+            action("note.text", "Notes") { [weak self] in self?.browser.newToolTab("notes") }
+            action("checklist", "Tasks") { [weak self] in self?.browser.newToolTab("tasks") }
             action("folder", "Find File…") { [weak self] in
                 guard let self, let window = self.window else { return }
                 FilePickerController.shared.present(model: self.model, browser: self.browser, over: window)

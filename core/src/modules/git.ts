@@ -196,6 +196,13 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         await gitRaw(space, ["reset", "-q", "--", ...paths]);
         await emitStatus(space);
       },
+      "git.discard": async ({ spaceId, paths }) => {
+        const space = await ctx.requireSpace(spaceId);
+        // Revert tracked changes to HEAD, then remove any untracked files among the given paths.
+        await gitRaw(space, ["checkout", "--", ...paths]).catch(() => {});
+        await gitRaw(space, ["clean", "-fd", "--", ...paths]).catch(() => {});
+        await emitStatus(space);
+      },
       "git.commit": async ({ spaceId, message }) => {
         const space = await ctx.requireSpace(spaceId);
         await gitRaw(space, ["commit", "-m", message]);

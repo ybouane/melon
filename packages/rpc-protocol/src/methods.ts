@@ -79,6 +79,8 @@ export interface RpcMethods {
   };
   "git.stage": { params: { spaceId: SpaceId; paths: string[] }; result: void };
   "git.unstage": { params: { spaceId: SpaceId; paths: string[] }; result: void };
+  /** Discard working-tree changes for the given paths (revert tracked to HEAD, remove untracked). */
+  "git.discard": { params: { spaceId: SpaceId; paths: string[] }; result: void };
   "git.commit": { params: { spaceId: SpaceId; message: string }; result: GitCommitInfo };
   "git.branches": { params: { spaceId: SpaceId }; result: GitBranch[] };
   "git.checkout": { params: { spaceId: SpaceId; branch: string; create?: boolean }; result: void };
