@@ -11,9 +11,10 @@
  * for the confirm-on-close path). ⌘S still works inside Monaco.
  */
 import Editor, { type OnMount, type Monaco } from "@monaco-editor/react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import type { editor as MonacoEditor } from "monaco-editor";
+import type { FsEntry } from "@melon/types";
 import { useClient } from "@melon/client";
 import { languageForPath, paneParams } from "./util.js";
 import { attachLsp } from "./lspClient.js";
@@ -55,6 +56,10 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
   const [mounted, setMounted] = useState(false);
+  // Breadcrumb dropdown (VS Code-style): clicking a folder segment lists that folder's contents inline so
+  // you can open a sibling/child file WITHOUT switching to the Files tool.
+  const [crumb, setCrumb] = useState<{ dir: string; left: number; top: number } | null>(null);
+  const [crumbItems, setCrumbItems] = useState<FsEntry[] | null>(null);
 
   const filename = path ? path.split("/").pop() || path : "Editor";
   const isMedia = MEDIA_KINDS.includes(kind);
@@ -167,6 +172,31 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
 
   const openFilesAt = (dir: string) => window.open(toolURL("files", spaceId ? { spaceId, dir } : { dir }), "_blank");
 
+  // ── Breadcrumb dropdown: fetch the folder's contents on open/drill; close on outside-click / Escape.
+  useEffect(() => {
+    if (!crumb || !spaceId) { setCrumbItems(null); return; }
+    let alive = true;
+    setCrumbItems(null);
+    client.call("fs.tree", { spaceId, dir: crumb.dir || "." })
+      .then((t) => { if (alive) setCrumbItems(t); })
+      .catch(() => { if (alive) setCrumbItems([]); });
+    return () => { alive = false; };
+  }, [crumb, spaceId, client]);
+  useEffect(() => {
+    if (!crumb) return;
+    const close = () => setCrumb(null);
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setCrumb(null); };
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", esc);
+    return () => { window.removeEventListener("click", close); window.removeEventListener("keydown", esc); };
+  }, [crumb]);
+  const openCrumb = (dir: string, ev: ReactMouseEvent) => {
+    ev.stopPropagation();
+    const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+    setCrumb((c) => (c && c.dir === dir ? null : { dir, left: r.left, top: r.bottom + 3 }));
+  };
+  const openFileInEditor = (p: string) => { setCrumb(null); window.open(toolURL("editor", spaceId ? { spaceId, path: p } : { path: p }), "_blank"); };
+
   if (!spaceId || !path) return <div className="ed-root"><div className="ed-empty">No file.</div><style>{CSS}</style></div>;
 
   const crumbs = path.split("/");
@@ -203,18 +233,19 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
       </div>
 
       <div className="ed-status" onClick={(e) => e.stopPropagation()}>
-        {/* breadcrumb — folders open the Files tool at that level */}
+        {/* breadcrumb — clicking a segment opens a dropdown of that folder's contents (VS Code-style) */}
         <div className="ed-crumbs">
-          <button className="ed-crumb" onClick={() => openFilesAt(".")}>Project</button>
+          <button className="ed-crumb" onClick={(e) => openCrumb(".", e)}>Project</button>
           {crumbs.map((c, i) => {
             const isLast = i === crumbs.length - 1;
-            const dir = crumbs.slice(0, i + 1).join("/");
+            const segDir = crumbs.slice(0, i + 1).join("/");       // the folder this segment represents
+            const parentDir = crumbs.slice(0, i).join("/") || "."; // the file segment lists its siblings
             return (
               <span key={i} className="ed-crumb-seg">
                 <span className="ed-crumb-sep">›</span>
                 {isLast
-                  ? <span className="ed-crumb-file">{c}{dirty ? " •" : ""}</span>
-                  : <button className="ed-crumb" onClick={() => openFilesAt(dir)}>{c}</button>}
+                  ? <button className="ed-crumb ed-crumb-file" onClick={(e) => openCrumb(parentDir, e)}>{c}{dirty ? " •" : ""}</button>
+                  : <button className="ed-crumb" onClick={(e) => openCrumb(segDir, e)}>{c}</button>}
               </span>
             );
           })}
@@ -276,6 +307,30 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
           </>
         )}
       </div>
+
+      {crumb && (
+        <div className="ed-crumb-menu" style={{ left: crumb.left, top: crumb.top }} onClick={(e) => e.stopPropagation()}>
+          {crumbItems === null ? (
+            <div className="ed-crumb-msg"><span className="ed-spin" /></div>
+          ) : crumbItems.length === 0 ? (
+            <div className="ed-crumb-msg">Empty folder</div>
+          ) : (
+            [...crumbItems]
+              .sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "dir" ? -1 : 1))
+              .map((it) => (
+                <button key={it.path} className={`ed-ci ${it.path === path ? "on" : ""}`}
+                  onClick={() => (it.kind === "dir" ? setCrumb((c) => (c ? { ...c, dir: it.path } : c)) : openFileInEditor(it.path))}>
+                  <span className={`ed-ci-ic ${it.kind}`} />
+                  <span className="ed-ci-name">{it.name}</span>
+                  {it.kind === "dir" && <span className="ed-ci-arrow">›</span>}
+                </button>
+              ))
+          )}
+          <div className="ed-ci-foot">
+            <button className="ed-ci ed-ci-reveal" onClick={() => { const d = crumb.dir; setCrumb(null); openFilesAt(d); }}>Reveal in Files</button>
+          </div>
+        </div>
+      )}
       <style>{CSS}</style>
     </div>
   );
@@ -345,4 +400,17 @@ const CSS = `
 .ed-menu button{text-align:left;border:0;background:transparent;color:var(--text,#e6e7ea);font:inherit;font-size:11.5px;padding:5px 9px;border-radius:6px;cursor:pointer}
 .ed-menu button:hover{background:#2f5b97;color:#fff}
 .ed-menu button.on{color:#6ca8ff}
+/* breadcrumb dropdown (VS Code-style folder peek) */
+.ed-crumb-menu{position:fixed;z-index:40;min-width:200px;max-width:340px;max-height:60vh;overflow:auto;background:var(--bg-raised,#202126);border:1px solid var(--border,#34353a);border-radius:10px;box-shadow:0 16px 40px rgba(0,0,0,.55);padding:5px}
+.ed-crumb-msg{display:flex;align-items:center;justify-content:center;gap:8px;padding:14px;color:var(--text-faint,#8a8b90);font-size:12px}
+.ed-ci{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:0;background:transparent;color:var(--text,#e6e7ea);font:inherit;font-size:12.5px;padding:6px 9px;border-radius:7px;cursor:pointer}
+.ed-ci:hover{background:#2f5b97;color:#fff}
+.ed-ci.on{color:#6ca8ff}
+.ed-ci-name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ed-ci-arrow{color:var(--text-faint,#8a8b90)}
+.ed-ci-ic{width:13px;height:13px;flex:0 0 auto;border-radius:2px}
+.ed-ci-ic.dir{background:#7fb0ff;clip-path:polygon(0 18%,38% 18%,48% 34%,100% 34%,100% 100%,0 100%)}
+.ed-ci-ic.file{background:#9aa0a6;clip-path:polygon(0 0,70% 0,100% 26%,100% 100%,0 100%)}
+.ed-ci-foot{border-top:1px solid var(--border-subtle,#26272b);margin-top:4px;padding-top:4px}
+.ed-ci-reveal{color:var(--text-muted,#9a9b9f);font-size:12px}
 `;
