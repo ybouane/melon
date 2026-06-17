@@ -10,6 +10,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { SearchAddon } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
+import { SerializeAddon } from "@xterm/addon-serialize";
 import { Terminal, type IDisposable, type ILink } from "@xterm/xterm";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
@@ -34,7 +35,7 @@ const FILE_RE = /(?:\.{0,2}\/)?(?:[\w.\-]+\/)+[\w.\-]+\.[A-Za-z][\w]{0,8}(?::\d+
 
 export function TerminalPane(props: IDockviewPanelProps): ReactNode {
   const client = useClient();
-  const { spaceId, command } = paneParams(props);
+  const { spaceId, command, sid } = paneParams(props);
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const searchRef = useRef<SearchAddon | null>(null);
@@ -62,9 +63,11 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
 
     const fit = new FitAddon();
     const search = new SearchAddon();
+    const serialize = new SerializeAddon();
     searchRef.current = search;
     term.loadAddon(fit);
     term.loadAddon(search);
+    term.loadAddon(serialize);
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
     // Clickable web links → open in a new Melon tab.
@@ -76,6 +79,38 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       webgl.onContextLoss(() => webgl.dispose());
       term.loadAddon(webgl);
     } catch { /* DOM renderer */ }
+
+    // ── Scrollback revival (VSCode-style): the Core's PTY dies when the app quits, so we persist the
+    // rendered buffer (keyed by the tab's stable session id) and write it back on reopen, then start a
+    // fresh PTY. Works for remote ssh sessions too — it's just the captured output.
+    const sbKey = sid ? "melon.term." + sid : null;
+    let restored = false;
+    if (sbKey) {
+      try {
+        const savedBuf = localStorage.getItem(sbKey);
+        if (savedBuf) { term.write(savedBuf); term.write("\r\n\x1b[90m── history restored · new session ──\x1b[0m\r\n"); restored = true; }
+      } catch { /* ignore */ }
+    }
+    const saveScrollback = () => {
+      if (!sbKey) return;
+      try {
+        let snap = serialize.serialize({ scrollback: 1500 });
+        if (snap.length > 200_000) snap = snap.slice(snap.length - 200_000);
+        localStorage.setItem(sbKey, snap);
+      } catch {
+        // localStorage full → drop OTHER terminals' buffers, then retry smaller.
+        try {
+          for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k?.startsWith("melon.term.") && k !== sbKey) localStorage.removeItem(k); }
+          localStorage.setItem(sbKey, serialize.serialize({ scrollback: 600 }));
+        } catch { /* give up */ }
+      }
+    };
+    let saveTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleSave = () => { if (saveTimer) clearTimeout(saveTimer); saveTimer = setTimeout(saveScrollback, 1500); };
+    // Persist immediately when the app/tab is backgrounded or unloaded (covers quitting the browser).
+    const onHide = () => { if (document.visibilityState === "hidden") saveScrollback(); };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", saveScrollback);
 
     // file:line detection → open the file in an editor tab.
     const fileLinks: IDisposable = term.registerLinkProvider({
@@ -118,7 +153,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
         // work.) Returning false stops xterm from also inserting the keystroke.
         case "v": void navigator.clipboard.readText().then((t) => { if (t) term.paste(t); }).catch(() => {}); return false;
         case "a": term.selectAll(); return false;
-        case "k": term.clear(); return false;           // clear screen + scrollback (iTerm/VSCode ⌘K)
+        case "k": term.clear(); if (sbKey) { try { localStorage.removeItem(sbKey); } catch { /* ignore */ } } return false; // clear + forget history (⌘K)
         case "f": setFindOpen((o) => !o); return false;
         default: return true;
       }
@@ -151,14 +186,16 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
         .then((session: TerminalSession) => {
           if (disposed) return;
           termId = session.id;
-          unsub = client.onStream(session.id, (data) => term.write(data));
+          unsub = client.onStream(session.id, (data) => { term.write(data); scheduleSave(); });
           unsubClose = client.onStreamClose(session.id, () => {
             disconnected = true;
             termId = null;
             term.writeln("\r\n\x1b[90m── session ended · press ⏎ to reconnect ──\x1b[0m");
           });
           term.onTitleChange((t) => { if (t) document.title = t; });   // OSC 0/2 → tab title
-          if (firstConnect && command) client.sendStream(session.id, command + "\n");
+          // Don't re-run the launch command when the session is being REVIVED (its output is already in
+          // the restored buffer) — only on the very first open.
+          if (firstConnect && command && !restored) client.sendStream(session.id, command + "\n");
           firstConnect = false;
         })
         .catch((e) => { disconnected = true; term.writeln(`\r\n[failed to start terminal: ${String(e)}]`); });
@@ -198,6 +235,10 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
       window.removeEventListener("pageshow", onVisible);
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", saveScrollback);
+      if (saveTimer) clearTimeout(saveTimer);
+      saveScrollback();                 // persist the final buffer for revival on reopen
       fileLinks.dispose();
       unsub?.();
       unsubClose?.();
@@ -205,7 +246,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       termRef.current = null;
       // Intentionally NOT killing the PTY — it survives the view (resource, §1.3).
     };
-  }, [client, spaceId, command]);
+  }, [client, spaceId, command, sid]);
 
   // Right-click → copy selection / paste (the terminal isn't a text field, so the generic menu skips it).
   const onContextMenu = (e: React.MouseEvent) => {

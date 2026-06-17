@@ -11,6 +11,8 @@ export interface PaneParams {
   url?: string;
   command?: string;
   resourceId?: string;
+  /** Stable terminal session id — keys the persisted scrollback so history is revived on reopen. */
+  sid?: string;
 }
 
 export function paneParams(props: IDockviewPanelProps): PaneParams {

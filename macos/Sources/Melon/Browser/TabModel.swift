@@ -262,6 +262,9 @@ final class BrowserModel: ObservableObject {
     func newToolTab(_ kind: String, params: [String: String] = [:], activate: Bool = true) -> UUID {
         var p = params
         if p["spaceId"] == nil, let sid = currentSpaceId { p["spaceId"] = sid }
+        // Terminals get a STABLE session id baked into the URL so their scrollback can be revived on
+        // reopen (the URL is what session-restore persists). A restored terminal already carries its sid.
+        if kind == "terminal", p["sid"] == nil { p["sid"] = UUID().uuidString }
         let id = newTab(url: Self.toolURL(kind, params: p), kind: .tool, activate: activate)
         if let idx = tabs.firstIndex(where: { $0.id == id }) { tabs[idx].toolKind = kind }
         return id
@@ -711,10 +714,19 @@ final class BrowserModel: ObservableObject {
 
     // MARK: - Session restore
 
+    /// Tool tabs that DON'T make sense to restore (they reference a transient captured image/clip).
+    private static let nonRestorableTools: Set<String> = ["screenshot", "videostudio"]
+
     func persistSession() {
         let saved = tabs.compactMap { t -> SavedTab? in
-            guard !t.incognito,   // private tabs are never persisted
-                  let u = URL(string: t.url), u.scheme == "http" || u.scheme == "https" else { return nil }
+            guard !t.incognito, let u = URL(string: t.url) else { return nil }   // private tabs never persist
+            let isWeb = u.scheme == "http" || u.scheme == "https"
+            // Restore web tabs AND workspace TOOL tabs (terminal/editor/files/git/… so the workspace comes
+            // back like VSCode), but skip the transient capture studios. The tool is read from the URL so
+            // it's correct regardless of when `toolKind` was assigned.
+            let tool = URLComponents(string: t.url)?.queryItems?.first(where: { $0.name == "tool" })?.value
+            let isTool = u.scheme == "melon" && u.host == "app" && tool != nil && !Self.nonRestorableTools.contains(tool!)
+            guard isWeb || isTool else { return nil }
             return SavedTab(url: t.url, pinned: t.pinned, folderId: t.folderId?.uuidString, spaceId: t.spaceId)
         }
         session?.save(saved)
