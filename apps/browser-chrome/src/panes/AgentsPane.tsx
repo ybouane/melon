@@ -90,7 +90,21 @@ const SLASH_COMMANDS = [
   { cmd: "/test", desc: "Run the project's tests" },
   { cmd: "/diff", desc: "Show the working-tree diff" },
 ];
-const IMG_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 16l-5-5L5 20"/></svg>';
+// Composer control icons (premium footer).
+const ICON = {
+  plus: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  send: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',
+  stop: '<svg viewBox="0 0 24 24" width="13" height="13"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></svg>',
+  shield: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.4-3 7.6-7 9-4-1.4-7-4.6-7-9V6z"/></svg>',
+  warn: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg>',
+};
+const PERM_MODES = [
+  { id: "plan", label: "Plan", desc: "Read-only — proposes a plan first" },
+  { id: "default", label: "Ask", desc: "Asks before each action" },
+  { id: "acceptEdits", label: "Accept edits", desc: "Auto-approves file edits" },
+  { id: "bypassPermissions", label: "Full access", desc: "No prompts — use with care" },
+];
+const PERM_LABEL: Record<string, string> = Object.fromEntries(PERM_MODES.map((m) => [m.id, m.label]));
 
 /** A square SVG dot data-URI in the state colour — used as the live tab favicon. */
 function faviconFor(state: AgentState): string {
@@ -186,7 +200,9 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const [backend, setBackend] = useState<"sdk" | "dashp">("sdk");
   const [effort, setEffort] = useState<"low" | "medium" | "high">("medium");
   const [thinking, setThinking] = useState(true);
-  const [slashOpen, setSlashOpen] = useState(false);
+  const [slashSel, setSlashSel] = useState(0);          // highlighted inline slash item
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const [menuOpen, setMenuOpen] = useState<"perm" | "model" | null>(null); // footer popover
   const [attachments, setAttachments] = useState<{ name: string; dataUrl: string }[]>([]);
   const imgInput = useRef<HTMLInputElement>(null);
 
@@ -292,10 +308,17 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     void withAttachments(text).then((msg) => client.call("agents.sendMessage", { runId: activeRun, text: msg })).catch(() => {});
   };
 
-  const slashCmd = (cmd: string) => {
-    setSlashOpen(false);
-    if (activeRun && !creating) void client.call("agents.sendMessage", { runId: activeRun, text: cmd }).catch(() => {});
-    else setComposer((c) => (c ? c + " " : "") + cmd);
+  // Inline slash autocomplete (Claude Code-style): the menu is derived from the composer text when it
+  // starts with "/" and has no space yet. Selecting inserts the command + a space (ready for args / ⏎).
+  const slashMatch = /^\/(\S*)$/.exec(composer);
+  const slashItems = slashMatch ? SLASH_COMMANDS.filter((s) => s.cmd.slice(1).toLowerCase().startsWith(slashMatch[1]!.toLowerCase())) : [];
+  const showSlash = slashItems.length > 0 && !slashDismissed;
+  const slashIdx = Math.min(slashSel, Math.max(0, slashItems.length - 1));
+  const selectSlash = (cmd: string) => {
+    setComposer(cmd + " ");
+    setSlashDismissed(true);
+    setSlashSel(0);
+    requestAnimationFrame(() => taRef.current?.focus());
   };
   const attachImages = async (files: FileList | File[]) => {
     const add: { name: string; dataUrl: string }[] = [];
@@ -328,6 +351,13 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   };
 
   const onComposerKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // The inline slash menu owns the arrow/enter/tab keys while it's open.
+    if (showSlash) {
+      if (e.key === "ArrowDown") { e.preventDefault(); setSlashSel((s) => (s + 1) % slashItems.length); return; }
+      if (e.key === "ArrowUp") { e.preventDefault(); setSlashSel((s) => (s - 1 + slashItems.length) % slashItems.length); return; }
+      if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); selectSlash(slashItems[slashIdx]!.cmd); return; }
+      if (e.key === "Escape") { e.preventDefault(); setSlashDismissed(true); return; }
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       send();
@@ -371,10 +401,20 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     };
   }, []);
 
+  // Close the footer popover (permission / model) on any outside click.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const close = () => setMenuOpen(null);
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
+  }, [menuOpen]);
+
   if (!spaceId) return <div className="agent"><div className="agent-empty">Agents run in a folder-backed Space.</div><style>{CSS}</style></div>;
 
   const activePlatform = platforms.find((p) => p.id === (current?.adapter ?? draftPlatform));
   const models = activePlatform?.models ?? [];
+  const curModelId = creating ? draftModel : (current?.model ?? draftModel);
+  const modelShort = (models.find((m) => m.id === curModelId)?.label ?? "Model").replace(/^Claude\s+/, "");
 
   return (
     <div className="agent">
@@ -420,8 +460,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           </div>
         )}
 
-        {/* Composer */}
-        <div className="agent-composer">
+        {/* Composer — the field is the focal point; controls are a slim premium bar beneath it. */}
+        <div className={`agent-composer ${busy ? "busy" : ""}`}>
           {attachments.length > 0 && (
             <div className="agent-attachments">
               {attachments.map((a, i) => (
@@ -432,59 +472,82 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
               ))}
             </div>
           )}
+          {/* Inline slash autocomplete — appears as you type "/" right inside the field (no separate button). */}
+          {showSlash && (
+            <div className="agent-slash-inline">
+              {slashItems.map((s, i) => (
+                <button key={s.cmd} className={`agent-slash-item ${i === slashIdx ? "on" : ""}`}
+                  onMouseEnter={() => setSlashSel(i)} onMouseDown={(e) => { e.preventDefault(); selectSlash(s.cmd); }}>
+                  <span className="agent-slash-cmd">{s.cmd}</span>
+                  <span className="agent-slash-desc">{s.desc}</span>
+                </button>
+              ))}
+            </div>
+          )}
           <textarea
             ref={taRef}
             value={composer}
-            onChange={(e) => setComposer(e.target.value)}
+            onChange={(e) => { setComposer(e.target.value); setSlashDismissed(false); }}
             onKeyDown={onComposerKey}
             onPaste={(e) => { const imgs = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith("image/")); if (imgs.length) { e.preventDefault(); void attachImages(imgs); } }}
-            placeholder={creating ? `Describe a task for ${platforms.find((p) => p.id === draftPlatform)?.label ?? "the agent"}…  (↑ for history)` : "Reply…  (Enter to send · Shift+Enter newline · ↑ history · / for commands)"}
+            placeholder={creating ? `Describe a task for ${platforms.find((p) => p.id === draftPlatform)?.label ?? "the agent"}…` : "Reply…    /  for commands  ·  ↑ history  ·  ⏎ to send"}
             rows={1}
           />
-          <div className="agent-footer">
-            <div className="agent-controls">
-              <label className="agent-pill">
-                <span className="agent-pill-k">Mode</span>
-                <select value={permMode} onChange={(e) => changePerm(e.target.value)}>
-                  <option value="plan">Plan</option>
-                  <option value="default">Ask</option>
-                  <option value="acceptEdits">Accept edits</option>
-                  <option value="bypassPermissions">Full access</option>
-                </select>
-              </label>
-              <label className="agent-pill">
-                <span className="agent-pill-k">Model</span>
-                <select value={creating ? draftModel : current?.model ?? draftModel} onChange={(e) => changeModel(e.target.value)}>
-                  {models.map((m) => <option key={m.id} value={m.id} disabled={!m.available}>{m.label}{m.available ? "" : " — n/a"}</option>)}
-                </select>
-              </label>
-              <label className="agent-pill">
-                <span className="agent-pill-k">Effort</span>
-                <select value={effort} onChange={(e) => setEffort(e.target.value as "low" | "medium" | "high")}>
-                  <option value="low">Low</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High</option>
-                </select>
-              </label>
-              <button className={`agent-toggle ${thinking ? "on" : ""}`} title="Extended thinking" onClick={() => setThinking((t) => !t)}>Thinking</button>
-              <div className="agent-slashwrap">
-                <button className="agent-iconbtn" title="Slash commands" onClick={() => setSlashOpen((o) => !o)}>/</button>
-                {slashOpen && (
-                  <div className="agent-slashmenu" onMouseLeave={() => setSlashOpen(false)}>
-                    {SLASH_COMMANDS.map((s) => (
-                      <button key={s.cmd} onClick={() => slashCmd(s.cmd)}><span className="agent-slash-cmd">{s.cmd}</span><span className="agent-slash-desc">{s.desc}</span></button>
+          <div className="agent-bar">
+            <button className="agent-circ ghost" title="Attach images" onClick={() => imgInput.current?.click()}><span dangerouslySetInnerHTML={{ __html: ICON.plus }} /></button>
+            <input ref={imgInput} type="file" accept="image/*" multiple hidden onChange={(e) => { if (e.target.files) void attachImages(e.target.files); e.currentTarget.value = ""; }} />
+
+            {/* permission mode (turns amber for Full access) */}
+            <div className="agent-menuwrap">
+              <button className={`agent-modebtn ${permMode === "bypassPermissions" ? "warn" : ""}`} onClick={(e) => { e.stopPropagation(); setMenuOpen(menuOpen === "perm" ? null : "perm"); }}>
+                <span className="agent-mode-ic" dangerouslySetInnerHTML={{ __html: permMode === "bypassPermissions" ? ICON.warn : ICON.shield }} />
+                <span>{PERM_LABEL[permMode] ?? "Ask"}</span><span className="agent-caret">▾</span>
+              </button>
+              {menuOpen === "perm" && (
+                <div className="agent-popmenu" onClick={(e) => e.stopPropagation()}>
+                  {PERM_MODES.map((m) => (
+                    <button key={m.id} className={permMode === m.id ? "on" : ""} onClick={() => { changePerm(m.id); setMenuOpen(null); }}>
+                      <span className="agent-pm-l">{m.label}</span><span className="agent-pm-d">{m.desc}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <span className="agent-spacer" />
+
+            {/* model + reasoning effort + extended thinking, consolidated */}
+            <div className="agent-menuwrap right">
+              <button className="agent-modelbtn" onClick={(e) => { e.stopPropagation(); setMenuOpen(menuOpen === "model" ? null : "model"); }}>
+                <span className="agent-mm">{modelShort}</span>
+                <span className="agent-eff">{effort[0]!.toUpperCase() + effort.slice(1)}</span>
+                <span className="agent-caret">▾</span>
+              </button>
+              {menuOpen === "model" && (
+                <div className="agent-popmenu wide" onClick={(e) => e.stopPropagation()}>
+                  <div className="agent-pm-h">Model</div>
+                  {models.map((m) => (
+                    <button key={m.id} className={curModelId === m.id ? "on" : ""} disabled={!m.available} onClick={() => changeModel(m.id)}>
+                      <span className="agent-pm-l">{m.label}</span>{!m.available && <span className="agent-pm-d">not installed</span>}
+                    </button>
+                  ))}
+                  <div className="agent-pm-h">Reasoning effort</div>
+                  <div className="agent-effseg">
+                    {(["low", "medium", "high"] as const).map((x) => (
+                      <button key={x} className={effort === x ? "on" : ""} onClick={() => setEffort(x)}>{x[0]!.toUpperCase() + x.slice(1)}</button>
                     ))}
                   </div>
-                )}
-              </div>
-              <button className="agent-iconbtn" title="Attach images" onClick={() => imgInput.current?.click()}><span dangerouslySetInnerHTML={{ __html: IMG_SVG }} /></button>
-              <input ref={imgInput} type="file" accept="image/*" multiple hidden onChange={(e) => { if (e.target.files) void attachImages(e.target.files); e.currentTarget.value = ""; }} />
-              {usage && <span className="agent-usage" title="tokens in / out">↑{usage.i.toLocaleString()} ↓{usage.o.toLocaleString()}</span>}
+                  <button className={`agent-thinkrow ${thinking ? "on" : ""}`} onClick={() => setThinking((t) => !t)}>
+                    Extended thinking<span className="agent-think-state">{thinking ? "On" : "Off"}</span>
+                  </button>
+                </div>
+              )}
             </div>
+
             {busy ? (
-              <button className="agent-send stop" onClick={stop}>■ Stop</button>
+              <button className="agent-circ send stop" title="Stop" onClick={stop}><span dangerouslySetInnerHTML={{ __html: ICON.stop }} /></button>
             ) : (
-              <button className="agent-send" onClick={send} disabled={!composer.trim() && !attachments.length}>{creating ? "Start ▸" : "Send ▸"}</button>
+              <button className="agent-circ send" title={creating ? "Start" : "Send (⏎)"} onClick={send} disabled={!composer.trim() && !attachments.length}><span dangerouslySetInnerHTML={{ __html: ICON.send }} /></button>
             )}
           </div>
         </div>
@@ -810,20 +873,53 @@ const CSS = `
 .agent-allow,.agent-deny{padding:6px 16px;border-radius:8px;border:1px solid;cursor:pointer;font-size:12.5px;font-weight:600}
 .agent-allow{background:#1f6f43;border-color:#2a8a55;color:#fff}
 .agent-deny{background:transparent;border-color:#444;color:var(--text,#ddd)}
-.agent-composer{border-top:1px solid var(--border-subtle,#26272b);padding:10px 12px;background:var(--bg,#191a1d)}
-.agent-composer textarea{width:100%;resize:none;background:var(--bg-raised,#232327);border:1px solid var(--border,#34353a);border-radius:11px;color:var(--text,#e6e7ea);padding:10px 12px;font:inherit;font-size:13px;line-height:1.5;outline:none;box-sizing:border-box}
+.agent-composer{border-top:1px solid var(--border-subtle,#26272b);padding:10px 12px 12px;background:var(--bg,#191a1d);position:relative}
+.agent-composer textarea{width:100%;resize:none;background:var(--bg-raised,#232327);border:1px solid var(--border,#34353a);border-radius:13px;color:var(--text,#e6e7ea);padding:11px 13px;font:inherit;font-size:13px;line-height:1.5;outline:none;box-sizing:border-box}
 .agent-composer textarea:focus{border-color:#3f6fb0}
-.agent-footer{display:flex;align-items:center;gap:10px;margin-top:8px}
-.agent-controls{display:flex;align-items:center;gap:8px;flex:1;flex-wrap:wrap}
-.agent-pill{display:flex;align-items:center;gap:5px;background:var(--bg-raised,#232327);border:1px solid var(--border,#313238);border-radius:8px;padding:2px 4px 2px 8px}
-.agent-pill-k{font-size:10.5px;color:var(--text-faint,#83848a);text-transform:uppercase;letter-spacing:.04em;font-weight:700}
-.agent-pill select,.agent-model-row select{background:transparent;border:0;color:var(--text,#e6e7ea);font:inherit;font-size:12px;outline:none;cursor:pointer;padding:3px}
-.agent-pill select option,.agent-model-row select option{background:#232327}
-.agent-usage{font-size:11px;color:var(--text-faint,#83848a)}
-.agent-send{padding:8px 18px;border-radius:9px;border:1px solid #3a6fb5;background:#3a6fb5;color:#fff;font-weight:700;cursor:pointer;font-size:12.5px}
-.agent-send:hover{background:#4279c4}
-.agent-send:disabled{opacity:.45;cursor:default}
-.agent-send.stop{background:#5a2d2d;border-color:#7a3a3a}
+.agent-composer.busy textarea{border-color:#7a3a3a}
+/* inline slash autocomplete — rendered just above the field as you type "/" */
+.agent-slash-inline{position:absolute;left:12px;right:12px;bottom:calc(100% - 4px);background:var(--bg-raised,#202126);border:1px solid var(--border,#34353a);border-radius:11px;box-shadow:0 -14px 36px rgba(0,0,0,.5);padding:5px;z-index:20;max-height:230px;overflow:auto}
+.agent-slash-item{display:flex;align-items:baseline;gap:10px;width:100%;text-align:left;border:0;background:transparent;color:var(--text,#e6e7ea);font:inherit;padding:7px 10px;border-radius:8px;cursor:pointer}
+.agent-slash-item.on{background:#2f5b97;color:#fff}
+.agent-slash-cmd{font-family:var(--font-mono,monospace);font-size:12.5px;font-weight:700;min-width:74px}
+.agent-slash-desc{font-size:11.5px;color:var(--text-faint,#9a9b9f)}
+.agent-slash-item.on .agent-slash-desc{color:#cfe3ff}
+/* premium control bar */
+.agent-bar{display:flex;align-items:center;gap:8px;margin-top:9px}
+.agent-spacer{flex:1}
+.agent-menuwrap{position:relative}
+.agent-circ{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:50%;border:1px solid var(--border,#34353a);background:var(--bg-raised,#232327);color:var(--text-muted,#b3b4b9);cursor:pointer;flex:0 0 auto}
+.agent-circ.ghost:hover{border-color:#4f8ff7;color:var(--text)}
+.agent-circ.send{background:#3a6fb5;border-color:#3a6fb5;color:#fff}
+.agent-circ.send:hover{background:#4279c4}
+.agent-circ.send:disabled{opacity:.4;cursor:default}
+.agent-circ.send.stop{background:#d6453f;border-color:#d6453f}
+.agent-modebtn,.agent-modelbtn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 11px;border-radius:9px;border:1px solid var(--border,#313238);background:var(--bg-raised,#232327);color:var(--text,#e6e7ea);font:inherit;font-size:12px;cursor:pointer}
+.agent-modebtn:hover,.agent-modelbtn:hover{border-color:#4279c4}
+.agent-modebtn.warn{color:#e2b340;border-color:#5e4a1e;background:#2a2415}
+.agent-mode-ic{display:inline-flex;opacity:.85}
+.agent-caret{color:var(--text-faint,#83848a);font-size:9px}
+.agent-mm{font-weight:600}
+.agent-eff{font-size:11px;color:var(--text-faint,#9a9b9f);border-left:1px solid var(--border,#34353a);padding-left:7px}
+.agent-popmenu{position:absolute;bottom:38px;min-width:210px;background:var(--bg-raised,#202126);border:1px solid var(--border,#34353a);border-radius:11px;box-shadow:0 -14px 40px rgba(0,0,0,.55);padding:5px;z-index:25;display:flex;flex-direction:column;gap:1px}
+.agent-menuwrap .agent-popmenu{left:0}
+.agent-menuwrap.right .agent-popmenu{right:0;left:auto}
+.agent-popmenu.wide{min-width:248px;max-height:340px;overflow:auto}
+.agent-popmenu>button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;border:0;background:transparent;color:var(--text,#e6e7ea);font:inherit;font-size:12.5px;padding:7px 10px;border-radius:8px;cursor:pointer}
+.agent-popmenu>button:hover:not(:disabled){background:#2f5b97;color:#fff}
+.agent-popmenu>button.on{color:#6ca8ff}
+.agent-popmenu>button:disabled{opacity:.4;cursor:default}
+.agent-pm-l{font-weight:600}
+.agent-pm-d{font-size:11px;color:var(--text-faint,#9a9b9f)}
+.agent-popmenu>button:hover:not(:disabled) .agent-pm-d{color:#cfe3ff}
+.agent-pm-h{font-size:9.5px;text-transform:uppercase;letter-spacing:.5px;color:var(--text-faint,#73747a);padding:7px 8px 3px}
+.agent-effseg{display:flex;gap:4px;padding:2px 6px 6px}
+.agent-effseg button{flex:1;border:1px solid var(--border,#34353a);background:transparent;color:var(--text-muted,#9a9b9f);font:inherit;font-size:11.5px;padding:5px 0;border-radius:7px;cursor:pointer}
+.agent-effseg button.on{background:#3a6fb5;color:#fff;border-color:#3a6fb5}
+.agent-thinkrow{flex-direction:row!important;align-items:center!important;justify-content:space-between;margin:4px 6px 2px;border:1px solid var(--border,#34353a)!important;border-radius:8px!important}
+.agent-thinkrow .agent-think-state{font-size:11px;color:var(--text-faint,#9a9b9f);font-weight:600}
+.agent-thinkrow.on{color:#6ca8ff!important;border-color:#3a6fb5!important}
+.agent-thinkrow.on .agent-think-state{color:#6ca8ff}
 .agent-new-flow{flex:1;overflow:auto;padding:34px 28px;display:flex;flex-direction:column;gap:20px}
 .agent-new-title{font-size:18px;font-weight:700}
 .agent-new-sub{color:var(--text-faint,#8a8b90);font-size:12.5px;margin-top:4px}
