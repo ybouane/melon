@@ -85,8 +85,10 @@ export class CodexAdapter implements AgentAdapter {
     void (async () => {
       try {
         const { Codex } = await import("@openai/codex-sdk");
-        // Reasoning effort (low/medium/high) is a real Codex/GPT-5 knob — pass it through from the UI.
-        const effort = typeof req.extra?.["effort"] === "string" ? (req.extra["effort"] as string) : undefined;
+        // Reasoning effort is a real Codex/GPT-5 knob — pass it through from the UI. Codex tops out at
+        // "high", so the UI's "max" maps to "high".
+        const rawEffort = typeof req.extra?.["effort"] === "string" ? (req.extra["effort"] as string) : undefined;
+        const effort = rawEffort === "max" ? "high" : rawEffort;
         const config: Record<string, string> = {};
         if (req.model) config["model"] = req.model;
         if (effort) config["model_reasoning_effort"] = effort;

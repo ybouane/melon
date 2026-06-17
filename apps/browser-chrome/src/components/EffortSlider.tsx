@@ -1,0 +1,61 @@
+/**
+ * EffortSlider — a discrete reasoning-effort slider modeled on Claude Code's (a track with dots + a
+ * draggable knob). Levels: Low · Medium · High · Max. Click a dot or drag the knob.
+ */
+import { useRef, type ReactNode } from "react";
+
+export type Effort = "low" | "medium" | "high" | "max";
+export const EFFORTS: Effort[] = ["low", "medium", "high", "max"];
+const LABEL: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", max: "Max" };
+
+export function EffortSlider({ value, onChange }: { value: Effort; onChange: (e: Effort) => void }): ReactNode {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const idx = Math.max(0, EFFORTS.indexOf(value));
+
+  const setFromX = (clientX: number) => {
+    const el = trackRef.current; if (!el) return;
+    const r = el.getBoundingClientRect();
+    const t = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+    onChange(EFFORTS[Math.round(t * (EFFORTS.length - 1))]!);
+  };
+  const onDown = (e: React.MouseEvent) => {
+    setFromX(e.clientX);
+    const move = (ev: MouseEvent) => setFromX(ev.clientX);
+    const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
+    window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
+  };
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowRight" || e.key === "ArrowUp") { e.preventDefault(); onChange(EFFORTS[Math.min(EFFORTS.length - 1, idx + 1)]!); }
+    else if (e.key === "ArrowLeft" || e.key === "ArrowDown") { e.preventDefault(); onChange(EFFORTS[Math.max(0, idx - 1)]!); }
+  };
+  const pct = (idx / (EFFORTS.length - 1)) * 100;
+
+  return (
+    <div className="eff">
+      <div className="eff-label">Effort <b>{LABEL[value]}</b></div>
+      <div className="eff-track" ref={trackRef} onMouseDown={onDown} tabIndex={0} role="slider"
+        aria-valuemin={0} aria-valuemax={EFFORTS.length - 1} aria-valuenow={idx} aria-label="Reasoning effort" onKeyDown={onKey}>
+        <div className="eff-fill" style={{ width: `${pct}%` }} />
+        {EFFORTS.map((e, i) => (
+          <span key={e} className={`eff-dot ${i <= idx ? "on" : ""}`} style={{ left: `${(i / (EFFORTS.length - 1)) * 100}%` }}
+            onMouseDown={(ev) => { ev.stopPropagation(); onChange(e); }} title={LABEL[e]} />
+        ))}
+        <span className="eff-knob" style={{ left: `${pct}%` }} />
+      </div>
+      <style>{CSS}</style>
+    </div>
+  );
+}
+
+const CSS = `
+.eff{display:flex;flex-direction:column;gap:7px}
+.eff-label{font-size:11.5px;color:var(--text-muted,#9a9b9f)}
+.eff-label b{color:var(--text,#e6e7ea);font-weight:600}
+.eff-track{position:relative;height:18px;margin:0 9px;cursor:pointer;outline:none}
+.eff-track::before{content:"";position:absolute;top:50%;left:-2px;right:-2px;height:4px;transform:translateY(-50%);background:var(--border,#34353a);border-radius:3px}
+.eff-fill{position:absolute;top:50%;left:-2px;height:4px;transform:translateY(-50%);background:#4f8ff7;border-radius:3px;pointer-events:none}
+.eff-dot{position:absolute;top:50%;width:8px;height:8px;border-radius:50%;background:var(--bg,#191a1d);border:2px solid var(--border,#4a4b50);transform:translate(-50%,-50%);cursor:pointer}
+.eff-dot.on{border-color:#4f8ff7}
+.eff-knob{position:absolute;top:50%;width:15px;height:15px;border-radius:50%;background:#fff;border:1px solid rgba(0,0,0,.25);box-shadow:0 1px 4px rgba(0,0,0,.4);transform:translate(-50%,-50%);pointer-events:none}
+.eff-track:focus .eff-knob{box-shadow:0 0 0 3px rgba(79,143,247,.35)}
+`;

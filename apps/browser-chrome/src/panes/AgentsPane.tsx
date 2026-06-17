@@ -16,6 +16,12 @@ import { useClient, useCoreEvent } from "@melon/client";
 import type { AgentEvent, AgentRun, AgentRunId, AgentState, PlatformInfo } from "@melon/types";
 import { paneParams } from "./util.js";
 import { toolURL } from "../toolUrl.js";
+import { Dropdown } from "../components/Dropdown.js";
+import { EffortSlider, type Effort } from "../components/EffortSlider.js";
+
+const lsGet = (k: string): string | null => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k: string, v: string): void => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
+const kfmt = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n));
 
 marked.setOptions({ gfm: true, breaks: true });
 
@@ -85,11 +91,19 @@ const STATE_GLYPH: Record<AgentState, string> = { thinking: "◍", running: "◍
 const SLASH_COMMANDS = [
   { cmd: "/compact", desc: "Summarise to free up context" },
   { cmd: "/clear", desc: "Start fresh (clears history)" },
+  { cmd: "/cost", desc: "Token usage & cost this session" },
+  { cmd: "/model", desc: "Switch the model" },
   { cmd: "/init", desc: "Generate an AGENTS/CLAUDE.md" },
   { cmd: "/review", desc: "Review the recent changes" },
-  { cmd: "/test", desc: "Run the project's tests" },
   { cmd: "/diff", desc: "Show the working-tree diff" },
+  { cmd: "/test", desc: "Run the project's tests" },
+  { cmd: "/memory", desc: "Edit project memory" },
+  { cmd: "/agents", desc: "Manage subagents" },
+  { cmd: "/mcp", desc: "MCP servers & tools" },
+  { cmd: "/help", desc: "List every command" },
 ];
+// Project-local custom slash commands (e.g. /goal) live in .claude/commands and aren't enumerable here,
+// but typing any "/name" still sends it through — the inline menu just autocompletes the known ones.
 // Composer control icons (premium footer).
 const ICON = {
   plus: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
@@ -193,12 +207,27 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const [resolved, setResolved] = useState<Set<string>>(new Set());
   const [composer, setComposer] = useState("");
   const [creating, setCreating] = useState(true); // start in the new-session flow
-  const [draftPlatform, setDraftPlatform] = useState<string | null>(null);
-  const [draftModel, setDraftModel] = useState<string>("");
+  // Defaults persist across sessions — the last platform/model/engine/effort becomes the new default.
+  const [draftPlatform, setDraftPlatform] = useState<string | null>(() => lsGet("melon.agent.platform"));
+  const [draftModel, setDraftModel] = useState<string>(() => lsGet("melon.agent.model") ?? "");
   const [permMode, setPermMode] = useState<string>("default");
-  // Claude backend: the official agent SDK by default; dash-p (the TUI scraper) is opt-in.
-  const [backend, setBackend] = useState<"sdk" | "dashp">("sdk");
-  const [effort, setEffort] = useState<"low" | "medium" | "high">("medium");
+  // Claude engine: dash-p (your Claude subscription via the TUI) is the DEFAULT; the official Agent SDK
+  // (API-token pricing) is opt-in.
+  const [backend, setBackend] = useState<"sdk" | "dashp">(() => (lsGet("melon.agent.backend") as "sdk" | "dashp") ?? "dashp");
+  const [effort, setEffort] = useState<Effort>(() => (lsGet("melon.agent.effort") as Effort) ?? "high");
+  // Persist the picks so they're the default next time.
+  useEffect(() => { if (draftPlatform) lsSet("melon.agent.platform", draftPlatform); }, [draftPlatform]);
+  useEffect(() => { if (draftModel) lsSet("melon.agent.model", draftModel); }, [draftModel]);
+  useEffect(() => { lsSet("melon.agent.backend", backend); }, [backend]);
+  useEffect(() => { lsSet("melon.agent.effort", effort); }, [effort]);
+  // When platforms load, default to a sensible platform/model if none (or an invalid one) is selected.
+  useEffect(() => {
+    if (platforms.length === 0) return;
+    let p = draftPlatform;
+    if (!p || !platforms.some((x) => x.id === p)) { p = (platforms.find((x) => x.available) ?? platforms[0])?.id ?? null; if (p) setDraftPlatform(p); }
+    const pl = platforms.find((x) => x.id === p);
+    if (pl && !pl.models.some((m) => m.id === draftModel)) { const m = pl.models.find((x) => x.available) ?? pl.models[0]; if (m) setDraftModel(m.id); }
+  }, [platforms, draftPlatform]); // eslint-disable-line react-hooks/exhaustive-deps
   const [thinking, setThinking] = useState(true);
   const [slashSel, setSlashSel] = useState(0);          // highlighted inline slash item
   const [slashDismissed, setSlashDismissed] = useState(false);
@@ -429,6 +458,10 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             </span>
             <span style={{ flex: 1 }} />
             <ContextMeter usage={usage} window={activePlatform?.contextWindow ?? 200_000} />
+            <button className="agent-head-btn" title={usage ? `Tokens — in ${usage.i.toLocaleString()} · out ${usage.o.toLocaleString()}${usage.cost != null ? ` · $${usage.cost.toFixed(3)}` : ""}\nClick to ask the agent for full usage (/cost)` : "Check usage & cost (/cost)"}
+              onClick={() => { if (activeRun) void client.call("agents.sendMessage", { runId: activeRun, text: "/cost" }).catch(() => {}); }}>
+              {usage ? `↑${kfmt(usage.i)} ↓${kfmt(usage.o)}${usage.cost != null ? ` · $${usage.cost.toFixed(2)}` : ""}` : "Usage"}
+            </button>
             <button className="agent-head-btn" title="Compact the conversation to free up context"
               onClick={() => { if (activeRun) { void client.call("agents.sendMessage", { runId: activeRun, text: "/compact" }).catch(() => {}); } }}>
               Compact
@@ -446,6 +479,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             setDraftModel={setDraftModel}
             backend={backend}
             setBackend={setBackend}
+            effort={effort}
+            setEffort={setEffort}
             recent={runs}
             onContinue={(id) => { setActiveRun(id); setCreating(false); }}
             spaceId={spaceId}
@@ -489,7 +524,14 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             value={composer}
             onChange={(e) => { setComposer(e.target.value); setSlashDismissed(false); }}
             onKeyDown={onComposerKey}
-            onPaste={(e) => { const imgs = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith("image/")); if (imgs.length) { e.preventDefault(); void attachImages(imgs); } }}
+            onPaste={(e) => {
+              // Attach pasted images. Some sources expose them as files, others only as clipboard items.
+              const dt = e.clipboardData;
+              const files = Array.from(dt.files).filter((f) => f.type.startsWith("image/"));
+              const items = files.length ? [] : Array.from(dt.items).filter((it) => it.type.startsWith("image/")).map((it) => it.getAsFile()).filter((f): f is File => !!f);
+              const imgs = files.length ? files : items;
+              if (imgs.length) { e.preventDefault(); void attachImages(imgs); }
+            }}
             placeholder={creating ? `Describe a task for ${platforms.find((p) => p.id === draftPlatform)?.label ?? "the agent"}…` : "Reply…    /  for commands  ·  ↑ history  ·  ⏎ to send"}
             rows={1}
           />
@@ -532,11 +574,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                     </button>
                   ))}
                   <div className="agent-pm-h">Reasoning effort</div>
-                  <div className="agent-effseg">
-                    {(["low", "medium", "high"] as const).map((x) => (
-                      <button key={x} className={effort === x ? "on" : ""} onClick={() => setEffort(x)}>{x[0]!.toUpperCase() + x.slice(1)}</button>
-                    ))}
-                  </div>
+                  <div className="agent-effwrap"><EffortSlider value={effort} onChange={setEffort} /></div>
                   <button className={`agent-thinkrow ${thinking ? "on" : ""}`} onClick={() => setThinking((t) => !t)}>
                     Extended thinking<span className="agent-think-state">{thinking ? "On" : "Off"}</span>
                   </button>
@@ -616,6 +654,8 @@ function NewSession(props: {
   setDraftModel: (m: string) => void;
   backend: "sdk" | "dashp";
   setBackend: (b: "sdk" | "dashp") => void;
+  effort: Effort;
+  setEffort: (e: Effort) => void;
   recent: AgentRun[];
   onContinue: (id: AgentRunId) => void;
   spaceId?: string;
@@ -625,95 +665,108 @@ function NewSession(props: {
   const runInTerminal = (command: string) => {
     window.open(toolURL("terminal", props.spaceId ? { spaceId: props.spaceId, command } : { command }), "_blank");
   };
+  const isClaude = props.draftPlatform === "claude";
+  const usesDashp = isClaude && props.backend === "dashp";
+  // An API key is only needed when NOT using a subscription-OAuth engine; dash-p uses your Claude
+  // subscription, so it needs none.
+  const showApiKey = !!pl?.apiKeyEnv && !usesDashp;
+  const modelOptions = (pl?.models ?? []).map((m) => ({ value: m.id, label: m.label, sub: m.available ? undefined : "n/a", disabled: !m.available }));
+
   return (
-    <div className="agent-new-flow">
-      <div className="agent-new-head">
-        <div className="agent-new-title">New agent session</div>
-        <div className="agent-new-sub">Pick a platform — it's fixed for the session. You can change the model anytime.</div>
+    <div className="agent-new">
+      <div className="agent-new-inner">
+        <div className="agent-new-head">
+          <div className="agent-new-title">New agent session</div>
+          <div className="agent-new-sub">Pick a platform — it's fixed for the session. You can change the model anytime.</div>
+        </div>
+
+        {props.recent.length > 0 && (
+          <div className="agent-continue">
+            <div className="agent-field-k">Continue a session</div>
+            <div className="agent-continue-row">
+              {props.recent.slice(0, 6).map((r) => {
+                const m = STATE_META[r.state];
+                return (
+                  <button key={r.id} className="agent-continue-card" onClick={() => props.onContinue(r.id)}>
+                    <PlatformLogo id={r.adapter} />
+                    <span className="agent-continue-title">{r.title || r.adapter}</span>
+                    <span className="dot" style={{ color: m.color }}>{r.state === "thinking" || r.state === "running" ? <Spinner size={11} color={m.color} /> : <span className="agent-statedot" style={{ background: m.color }} />}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Square platform tiles */}
+        <div className="agent-platgrid">
+          {props.platforms.map((p) => (
+            <button key={p.id} className={`agent-platcard ${props.draftPlatform === p.id ? "on" : ""} ${p.available ? "" : "off"}`} onClick={() => props.setDraftPlatform(p.id)}>
+              <span className="agent-platcard-logo"><PlatformLogo id={p.id} size={32} /></span>
+              <span className="agent-platcard-name">{p.label}</span>
+              <span className={`agent-platcard-meta ${p.available ? "ok" : "warn"}`}>{p.available ? `${p.models.length} model${p.models.length === 1 ? "" : "s"}` : "Not installed"}</span>
+            </button>
+          ))}
+        </div>
+
+        {pl && (
+          <div className="agent-setup">
+            {!pl.available ? (
+              <div className="agent-setup-row">
+                <div className="agent-setup-l">
+                  <div className="agent-setup-h">Install {pl.label}</div>
+                  {pl.installHint && <code className="agent-setup-cmd">{pl.installHint}</code>}
+                </div>
+                {pl.installHint && <button className="agent-btn primary" onClick={() => runInTerminal(pl.installHint!)}>Install in Terminal</button>}
+                <button className="agent-btn ghost" onClick={props.onRecheck}>Re-check</button>
+              </div>
+            ) : (
+              <div className="agent-setup-row">
+                <div className="agent-setup-l">
+                  <div className="agent-setup-h"><span className="agent-ok-dot" />{pl.label} installed</div>
+                  <div className="agent-setup-d">{usesDashp ? "dash-p uses your signed-in Claude CLI — run its /login once if needed." : pl.auth === "oauth" ? "Sign in to use your subscription, or paste an API key below." : "Sign in, or paste an API key below."}</div>
+                </div>
+                {pl.authHint && <button className="agent-btn" onClick={() => runInTerminal(pl.authHint!)}>Sign in</button>}
+                {pl.docsUrl && <a className="agent-setup-link" href={pl.docsUrl} target="_blank" rel="noreferrer">Docs ↗</a>}
+              </div>
+            )}
+
+            {isClaude && pl.available && (
+              <div className="agent-setup-row col">
+                <div className="agent-field-k">Engine</div>
+                <div className="agent-seg wide">
+                  <button className={props.backend === "dashp" ? "on" : ""} onClick={() => props.setBackend("dashp")}>dash-p</button>
+                  <button className={props.backend === "sdk" ? "on" : ""} onClick={() => props.setBackend("sdk")}>Agent SDK</button>
+                </div>
+                <div className="agent-engine-note">
+                  {props.backend === "dashp"
+                    ? "dash-p drives the Claude TUI under the hood, so you use your Claude subscription (no API charges)."
+                    : "The official Claude Agent SDK uses API-token pricing."}
+                </div>
+              </div>
+            )}
+
+            {showApiKey && pl.apiKeyEnv && (
+              <div className="agent-setup-row col">
+                <div className="agent-field-k">API key {pl.auth === "oauth" ? "(optional)" : ""}</div>
+                <SecretField envName={pl.apiKeyEnv} label="Stored securely as" />
+              </div>
+            )}
+
+            {pl.available && (
+              <div className="agent-setup-row gap">
+                <div className="agent-field">
+                  <div className="agent-field-k">Model</div>
+                  <Dropdown value={props.draftModel} options={modelOptions} onChange={props.setDraftModel} placeholder="Choose a model" minWidth={230} />
+                </div>
+                <div className="agent-field grow">
+                  <EffortSlider value={props.effort} onChange={props.setEffort} />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
-
-      {props.recent.length > 0 && (
-        <div className="agent-continue">
-          <div className="agent-pill-k">Continue a session</div>
-          <div className="agent-continue-row">
-            {props.recent.slice(0, 6).map((r) => {
-              const m = STATE_META[r.state];
-              return (
-                <button key={r.id} className="agent-continue-card" onClick={() => props.onContinue(r.id)}>
-                  <PlatformLogo id={r.adapter} />
-                  <span className="agent-continue-title">{r.title || r.adapter}</span>
-                  <span className="dot" style={{ color: m.color }}>{r.state === "thinking" || r.state === "running" ? <Spinner size={11} color={m.color} /> : <span className="agent-statedot" style={{ background: m.color }} />}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      <div className="agent-platforms">
-        {props.platforms.map((p) => (
-          <button key={p.id} className={`agent-platform ${props.draftPlatform === p.id ? "on" : ""} ${p.available ? "" : "off"}`} onClick={() => props.setDraftPlatform(p.id)}>
-            <PlatformLogo id={p.id} />
-            <span className="agent-platform-name">{p.label}</span>
-            <span className="agent-platform-meta">{p.available ? `${p.models.length} model${p.models.length === 1 ? "" : "s"}` : "not installed"}</span>
-          </button>
-        ))}
-      </div>
-
-      {pl && !pl.available && (
-        <div className="agent-onboard">
-          <div className="agent-onboard-title">Set up {pl.label}</div>
-          {pl.installHint && (
-            <div className="agent-onboard-row">
-              <code className="agent-onboard-cmd">{pl.installHint}</code>
-              <button className="agent-onboard-btn" onClick={() => runInTerminal(pl.installHint!)}>Install in Terminal</button>
-              <button className="agent-onboard-btn ghost" onClick={() => navigator.clipboard.writeText(pl.installHint!)}>Copy</button>
-            </div>
-          )}
-          {pl.auth === "oauth" && pl.authHint && (
-            <div className="agent-onboard-row">
-              <span className="agent-onboard-note">Then sign in:</span>
-              <button className="agent-onboard-btn" onClick={() => runInTerminal(pl.authHint!)}>Authenticate</button>
-            </div>
-          )}
-          {pl.auth === "apikey" && (
-            <div className="agent-onboard-row">
-              <span className="agent-onboard-note">Needs an API key{pl.apiKeyEnv ? ` (${pl.apiKeyEnv})` : ""}. Run its login:</span>
-              {pl.authHint && <button className="agent-onboard-btn" onClick={() => runInTerminal(pl.authHint!)}>Sign in</button>}
-            </div>
-          )}
-          <div className="agent-onboard-row">
-            <button className="agent-onboard-btn ghost" onClick={props.onRecheck}>Re-check</button>
-            {pl.docsUrl && <a className="agent-onboard-link" href={pl.docsUrl} target="_blank" rel="noreferrer">Docs ↗</a>}
-          </div>
-        </div>
-      )}
-
-      {pl?.apiKeyEnv && (
-        <div className="agent-onboard">
-          <div className="agent-onboard-title">API key {pl.auth === "oauth" ? "(optional — or sign in above)" : ""}</div>
-          <SecretField envName={pl.apiKeyEnv} label="Stored securely as" />
-        </div>
-      )}
-
-      {pl && pl.available && (
-        <div className="agent-model-row">
-          <span className="agent-pill-k">Model</span>
-          <select value={props.draftModel} onChange={(e) => props.setDraftModel(e.target.value)}>
-            {pl.models.map((m) => <option key={m.id} value={m.id} disabled={!m.available}>{m.label}{m.available ? "" : " — n/a"}</option>)}
-          </select>
-        </div>
-      )}
-      {props.draftPlatform === "claude" && pl?.available && (
-        <div className="agent-backend">
-          <span className="agent-pill-k">Engine</span>
-          <div className="agent-seg">
-            <button className={props.backend === "sdk" ? "on" : ""} onClick={() => props.setBackend("sdk")}>Official SDK</button>
-            <button className={props.backend === "dashp" ? "on" : ""} onClick={() => props.setBackend("dashp")}>dash-p</button>
-          </div>
-          <span className="agent-backend-note">{props.backend === "sdk" ? "Anthropic's claude-agent-sdk (robust JSON stream)" : "Drives the claude TUI via @ybouane/dash-p"}</span>
-        </div>
-      )}
     </div>
   );
 }
@@ -923,6 +976,41 @@ const CSS = `
 .agent-new-flow{flex:1;overflow:auto;padding:34px 28px;display:flex;flex-direction:column;gap:20px}
 .agent-new-title{font-size:18px;font-weight:700}
 .agent-new-sub{color:var(--text-faint,#8a8b90);font-size:12.5px;margin-top:4px}
+/* ── Redesigned new-agent-session (centered, square cards, premium controls) ─────────────────── */
+.agent-new{flex:1;overflow:auto;display:flex;justify-content:center;padding:40px 24px}
+.agent-new-inner{width:100%;max-width:640px;display:flex;flex-direction:column;gap:22px}
+.agent-new .agent-new-head{text-align:center}
+.agent-new .agent-new-sub{color:var(--text-muted,#9a9b9f)}
+.agent-platgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:12px}
+.agent-platcard{aspect-ratio:1/.86;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:14px;border:1px solid var(--border,#34353a);border-radius:14px;background:var(--bg-raised,#202126);cursor:pointer;transition:border-color .12s,background .12s}
+.agent-platcard:hover{border-color:#4279c4}
+.agent-platcard.on{border-color:#4f8ff7;background:#1f2a3d;box-shadow:0 0 0 1px #4f8ff7}
+.agent-platcard.off{opacity:.62}
+.agent-platcard-logo{display:flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:11px;background:rgba(255,255,255,.04)}
+.agent-platcard-name{font-size:14px;font-weight:600;color:var(--text,#e6e7ea)}
+.agent-platcard-meta{font-size:11px}
+.agent-platcard-meta.ok{color:#73c991}.agent-platcard-meta.warn{color:#e2c08d}
+.agent-setup{display:flex;flex-direction:column;gap:16px;padding:18px;border:1px solid var(--border,#34353a);border-radius:14px;background:var(--bg-raised,#1e1f23)}
+.agent-setup-row{display:flex;align-items:center;gap:12px}
+.agent-setup-row.col{flex-direction:column;align-items:stretch;gap:8px}
+.agent-setup-row.gap{gap:20px;align-items:flex-end}
+.agent-setup-l{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.agent-setup-h{font-size:13.5px;font-weight:600;color:var(--text,#e6e7ea);display:flex;align-items:center;gap:7px}
+.agent-setup-d{font-size:12px;color:var(--text-muted,#9a9b9f)}
+.agent-setup-cmd{font-family:var(--font-mono,monospace);font-size:11.5px;background:#15161a;border:1px solid var(--border,#34353a);border-radius:7px;padding:5px 9px;color:#cfe3ff;align-self:flex-start}
+.agent-ok-dot{width:8px;height:8px;border-radius:50%;background:#73c991;box-shadow:0 0 7px rgba(115,201,145,.6)}
+.agent-setup-link{font-size:12px;color:#6ca8ff;text-decoration:none;white-space:nowrap}
+.agent-btn{border:1px solid var(--border,#34353a);background:var(--bg-raised,#26272b);color:var(--text,#e6e7ea);font:inherit;font-size:12.5px;font-weight:600;padding:7px 13px;border-radius:9px;cursor:pointer;white-space:nowrap}
+.agent-btn:hover{filter:brightness(1.12)}
+.agent-btn.primary{background:#3a6fb5;border-color:#3a6fb5;color:#fff}
+.agent-btn.ghost{background:transparent}
+.agent-field{display:flex;flex-direction:column;gap:7px}
+.agent-field.grow{flex:1}
+.agent-field-k{font-size:11px;text-transform:uppercase;letter-spacing:.04em;font-weight:700;color:var(--text-faint,#83848a)}
+.agent-seg.wide{display:inline-flex}
+.agent-seg.wide button{padding:6px 16px}
+.agent-engine-note{font-size:11.5px;color:var(--text-muted,#9a9b9f);line-height:1.5}
+.agent-effwrap{padding:6px 8px 9px}
 .agent-platforms{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:11px;max-width:560px}
 .agent-platform{display:flex;flex-direction:column;gap:5px;align-items:flex-start;padding:14px;border:1px solid var(--border,#34353a);border-radius:13px;background:var(--bg-raised,#202126);cursor:pointer;text-align:left}
 .agent-platform:hover{border-color:#4279c4}
