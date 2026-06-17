@@ -11,6 +11,7 @@ import type { PaneKind } from "@melon/layout";
 import { PANE_COMPONENTS } from "./panes/index.js";
 import { ContextGuard } from "./ContextGuard.js";
 import { useApp } from "./store.js";
+import { currentTool } from "./toolUrl.js";
 
 const PARAM_KEYS = ["path", "dir", "url", "command", "resourceId", "image", "line", "sid"] as const;
 
@@ -32,7 +33,9 @@ const TOOL_TITLE: Record<string, string> = {
 export function SinglePane(): ReactNode {
   const { activeSpaceId } = useApp();
   const q = new URLSearchParams(window.location.search);
-  const tool = (q.get("tool") ?? "") as PaneKind;
+  // The tool kind is the URL HOST under a per-tool origin (melon://terminal/), or the ?tool= query in
+  // the dev host. Params still ride the query string in both modes.
+  const tool = (currentTool() ?? "") as PaneKind;
   const Comp = PANE_COMPONENTS[tool];
 
   // Name the tab after the tool (e.g. a file path for the editor) so it doesn't read "127.0.0.1".

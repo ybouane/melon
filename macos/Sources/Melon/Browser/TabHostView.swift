@@ -51,6 +51,23 @@ final class TabHostView: NSView {
         for pane in panes.values { pane.setCardCornersFlat(flat) }
     }
 
+    /// The live "Save password?" card (only one at a time).
+    private weak var passwordBanner: PasswordSaveBanner?
+
+    /// Present the password-manager save prompt over the top-right of the content area.
+    func showPasswordSavePrompt(host: String, username: String, isUpdate: Bool,
+                                onSave: @escaping () -> Void, onNever: @escaping () -> Void) {
+        passwordBanner?.removeFromSuperview()
+        let banner = PasswordSaveBanner(host: host, username: username, isUpdate: isUpdate,
+                                        onSave: onSave, onNever: onNever)
+        let m: CGFloat = 16
+        banner.frame.origin = NSPoint(x: bounds.maxX - banner.frame.width - m,
+                                      y: bounds.maxY - banner.frame.height - m)
+        banner.autoresizingMask = [.minXMargin, .minYMargin]   // pinned to the top-right corner
+        addSubview(banner, positioned: .above, relativeTo: nil)
+        passwordBanner = banner
+    }
+
     /// The pane-insertion index a drop at `sender`'s location maps to (along the split axis): 0 = before
     /// the first pane, order.count = after the last.
     private func dropIndex(_ sender: NSDraggingInfo) -> Int {
@@ -113,10 +130,11 @@ final class TabHostView: NSView {
                 panes[id] = p; addSubview(p); return p
             }()
             pv.isHidden = false
-            // Tool views have NO address bar. Force tool-mode for any `…?tool=` workspace URL too, so a
-            // melon://app tool page can never render as a regular web tab (even if its kind drifted).
+            // Tool views have NO address bar. Force tool-mode for any per-tool origin (or legacy `?tool=`)
+            // workspace URL too, so a `melon://<tool>/` page can never render as a regular web tab (even
+            // if its kind drifted).
             let info = browser.info(id)
-            let isToolURL = (URLComponents(string: info?.url ?? "")?.queryItems?.contains { $0.name == "tool" }) ?? false
+            let isToolURL = BrowserModel.toolKind(for: info?.url ?? "") != nil
             pv.setToolMode(info?.kind == .tool || isToolURL)
             pv.setContent(content)
             pv.setFocused(id == focused, split: ids.count >= 2)

@@ -1,11 +1,39 @@
 /**
  * Tool-tab URLs. Each Melon "tool" (terminal · agent · editor · files · screenshot · …) is a single
- * pane of THIS web app, opened as a native engine tab at `http://<core-host>/?tool=<kind>&…params`.
- * The Core serves the app and upgrades the same origin to the RPC WebSocket, so a tool tab connects
- * straight back to its Core. `window.open(toolURL(...))` from inside a tool routes to a NEW native tab
- * (the engine turns window.open into a Melon tab), which is how a file click opens an editor tab.
+ * pane of THIS web app, opened as a native engine tab on its OWN ORIGIN — `melon://<kind>/?…params`.
+ *
+ * Per-tool origins give each tool an UNFORGEABLE identity: the engine relays the requesting page's
+ * origin to the Core (which the page cannot spoof — `history.replaceState` can't cross origins), so the
+ * Core gates capabilities on it (capabilities.ts). The tool kind is the URL HOST, not a `?tool=` query.
+ *
+ * In the dev/Vite host there are no per-origin `melon://` hosts (everything is one `http://127.0.0.1`
+ * origin), so there we fall back to the legacy `?tool=<kind>` query form. `window.open(toolURL(...))`
+ * from inside a tool routes to a NEW native tab (the engine turns window.open into a Melon tab).
  */
+
+/** Tools that render as a single-pane native tab. The HOST of a `melon://<kind>/` tool URL. */
+export const TOOL_KINDS = [
+  "terminal", "agents", "editor", "files", "git", "notes", "tasks",
+  "search", "activity", "screenshot", "videostudio", "preview", "docs", "logs",
+] as const;
+
+const TOOL_SET = new Set<string>(TOOL_KINDS);
+
+/** Whether we're running on the portless `melon://` scheme (packaged app) vs dev http. */
+function onMelonScheme(): boolean {
+  return typeof window !== "undefined" && window.location.protocol === "melon:";
+}
+
 export function toolURL(tool: string, params: Record<string, unknown> = {}): string {
+  if (onMelonScheme()) {
+    // Per-tool origin: the tool kind is the host. `melon://terminal/?spaceId=…&sid=…`.
+    const u = new URL(`melon://${tool}/`);
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== null && v !== "") u.searchParams.set(k, String(v));
+    }
+    return u.toString();
+  }
+  // Dev/Vite single-origin host: encode the tool in the query.
   const base = typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:8787";
   const u = new URL(base + "/");
   u.searchParams.set("tool", tool);
@@ -15,7 +43,19 @@ export function toolURL(tool: string, params: Record<string, unknown> = {}): str
   return u.toString();
 }
 
+/** The tool kind this document is rendering, or null if it's the full dev-host chrome. */
+export function currentTool(): string | null {
+  if (typeof window === "undefined") return null;
+  // Per-tool origin (packaged app): the host IS the tool (melon://terminal/ → "terminal").
+  if (onMelonScheme()) {
+    const host = window.location.hostname;
+    return TOOL_SET.has(host) ? host : null;
+  }
+  // Dev host: the legacy ?tool= query.
+  return new URLSearchParams(window.location.search).get("tool");
+}
+
 /** Whether this document is a single-pane tool tab (vs the full dev-host chrome). */
 export function isSinglePane(): boolean {
-  return typeof window !== "undefined" && new URLSearchParams(window.location.search).has("tool");
+  return currentTool() !== null;
 }

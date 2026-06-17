@@ -999,9 +999,10 @@ private struct Favicon: View {
         case .tool: return Self.toolIcon(tab.toolKind ?? Self.toolName(for: tab.url))
         }
     }
-    /// The `?tool=` value from a tool URL (fallback when `toolKind` isn't set).
+    /// The tool kind from a tool URL — per-tool origin host or legacy `?tool=` (fallback when `toolKind`
+    /// isn't set).
     static func toolName(for url: String) -> String {
-        URLComponents(string: url)?.queryItems?.first(where: { $0.name == "tool" })?.value ?? ""
+        BrowserModel.toolKind(for: url) ?? ""
     }
     /// SF Symbol per internal tool so a terminal tab shows a terminal icon, screenshot a camera, etc.
     static func toolIcon(_ tool: String) -> String {

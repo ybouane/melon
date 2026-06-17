@@ -13,6 +13,7 @@ final class MainWindowController: NSWindowController {
     let history = HistoryStore()
     let bookmarks = BookmarksStore()
     let session = SessionStore()
+    let passwords = PasswordStore()
     private var keyMonitor: Any?
     private let commandBar = CommandBarController()
     private let littleArc = LittleArcController()
@@ -49,6 +50,7 @@ final class MainWindowController: NSWindowController {
         browser.history = history
         browser.bookmarks = bookmarks
         browser.session = session
+        browser.passwords = passwords
         buildUI()
         model.start()
         bind()
@@ -250,17 +252,16 @@ final class MainWindowController: NSWindowController {
         PermissionPromptController.shared.install()
     }
 
-    /// If `url` is a Melon TOOL url (`…/?tool=<kind>&…`), open it as a native TOOL tab (web-view tool
-    /// surface with the slim ToolHeader, no address bar, not reloadable) instead of a regular web tab —
-    /// so a file opened from the agent / file explorer is the proper native editor view. Returns true
-    /// when it handled the URL.
+    /// If `url` is a Melon TOOL url (a per-tool origin `melon://<kind>/…`, or the legacy `…/?tool=<kind>&…`),
+    /// open it as a native TOOL tab (web-view tool surface with the slim ToolHeader, no address bar, not
+    /// reloadable) instead of a regular web tab — so a file opened from the agent / file explorer is the
+    /// proper native editor view. Returns true when it handled the URL.
     @discardableResult
     private func openToolURL(_ url: URL, activate: Bool = true) -> Bool {
-        guard let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              let items = comps.queryItems,
-              let kind = items.first(where: { $0.name == "tool" })?.value, !kind.isEmpty else { return false }
+        guard let kind = BrowserModel.toolKind(for: url.absoluteString), !kind.isEmpty else { return false }
         var params: [String: String] = [:]
-        for it in items where it.name != "tool" { if let v = it.value { params[it.name] = v } }
+        for it in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        where it.name != "tool" { if let v = it.value { params[it.name] = v } }
         browser.newToolTab(kind, params: params, activate: activate)
         return true
     }
@@ -290,8 +291,8 @@ final class MainWindowController: NSWindowController {
         case "open-bg-tab":   if let u = URL(string: url) { if !openToolURL(u, activate: false) { browser.newTab(url: u, activate: false) } }
         // A web page opened a NEW browsing context (target=_blank / window.open) — peek it in a Little
         // Melon window (Arc parity) rather than cluttering the tab strip; "Open as Tab" promotes it.
-        // EXCEPT a `melon://app/?tool=…` URL (an editor/files/… opened via window.open): that must use the
-        // native web-view tool-tab system, never a peek window or a regular tab.
+        // EXCEPT a per-tool origin `melon://<tool>/…` URL (an editor/files/… opened via window.open): that
+        // must use the native web-view tool-tab system, never a peek window or a regular tab.
         case "open-peek", "open-window":
             if let u = URL(string: url) { if !openToolURL(u) { openLittleArc(u) } }
         case "view-source":   if let u = URL(string: "view-source:" + url) { browser.newTab(url: u) }
@@ -885,6 +886,7 @@ final class MainWindowController: NSWindowController {
     }
     @objc func showAllHistoryCommand(_ sender: Any?) { browser.newTab(url: URL(string: "melon://history")) }
     @objc func showBookmarksCommand(_ sender: Any?) { browser.newTab(url: URL(string: "melon://bookmarks")) }
+    @objc func showPasswordsCommand(_ sender: Any?) { browser.newTab(url: URL(string: "melon://passwords")) }
 
     private var settings: SettingsWindowController?
     @objc func showSettingsCommand(_ sender: Any?) {

@@ -152,12 +152,10 @@ struct PaneHeader: View {
         return URL(string: raw)?.host ?? raw
     }
 
-    /// The display name for a Core-served tool URL (`melon://app/?tool=terminal&…`, or the legacy
-    /// `http://127.0.0.1:<port>/?tool=…` dev form), or nil.
+    /// The display name for a Core-served tool URL (a per-tool origin `melon://terminal/…`, or the legacy
+    /// `melon://app/?tool=…` / dev `http://127.0.0.1/?tool=…` forms), or nil.
     static func toolName(for raw: String) -> String? {
-        guard let comps = URLComponents(string: raw),
-              comps.host == "app" || comps.host == "127.0.0.1",
-              let tool = comps.queryItems?.first(where: { $0.name == "tool" })?.value else { return nil }
+        guard let tool = BrowserModel.toolKind(for: raw) else { return nil }
         let names = ["terminal": "Terminal", "agents": "Agent", "editor": "Editor", "files": "Files",
                      "git": "Git", "notes": "Notes", "tasks": "Tasks", "search": "Search",
                      "activity": "Activity", "screenshot": "Screenshot"]
@@ -224,7 +222,7 @@ struct ToolHeader: View {
     private var info: TabInfo? { browser.info(tabId) }
     private var accent: String? { browser.accentHex }
     private var toolKind: String {
-        info?.toolKind ?? (URLComponents(string: info?.url ?? "")?.queryItems?.first { $0.name == "tool" }?.value ?? "")
+        info?.toolKind ?? BrowserModel.toolKind(for: info?.url ?? "") ?? ""
     }
     private var title: String {
         if let c = info?.customTitle, !c.isEmpty { return c }

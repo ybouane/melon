@@ -185,6 +185,14 @@ final class BrowserModel: ObservableObject {
     var history: HistoryStore?
     var bookmarks: BookmarksStore?
     var session: SessionStore?
+    /// Password manager (autofill + capture); nil disables the feature.
+    var passwords: PasswordStore?
+    /// Last URL we ran the password content script for, per tab (run once per navigation).
+    private var passwordRanURL: [UUID: String] = [:]
+    /// Whether the Core socket is up. Tool tabs (`melon://<tool>`) can only load once it is; ones navigated
+    /// before then are remembered in `pendingCoreTabs` and reloaded by `notifyCoreReady`.
+    private(set) var coreReady = false
+    private var pendingCoreTabs: Set<UUID> = []
 
     /// Recently closed tabs (url) for reopen (⇧⌘T), most-recent last.
     private var closed: [URL] = []
@@ -207,19 +215,35 @@ final class BrowserModel: ObservableObject {
 
     func host(for id: UUID) -> WebTabHosting? { hosts[id] }
 
-    /// Navigate a host. `melon://start|history|bookmarks` are NATIVE internal pages served as
-    /// generated HTML (the WK URL-scheme handler doesn't apply to Chromium's WebContents, so we serve
-    /// the HTML directly via loadHTML). `melon://app/…` is the PORTLESS web workspace — a real engine
-    /// navigation handled in-process by the engine's MelonURLLoaderFactory (relayed to the Core over a
-    /// unix socket, no TCP port). Everything else is a normal web load.
+    /// Navigate a host. `melon://start|history|bookmarks|settings|passwords` are NATIVE internal pages
+    /// served as generated HTML (the WK URL-scheme handler doesn't apply to Chromium's WebContents, so we
+    /// serve the HTML directly via loadHTML). `melon://app/…` and the per-tool origins `melon://<tool>/…`
+    /// are the PORTLESS web workspace — a real engine navigation handled in-process by the engine's
+    /// MelonURLLoaderFactory (relayed to the Core over a unix socket, no TCP port). Everything else is a
+    /// normal web load.
     private func navigate(_ host: WebTabHosting, to url: URL) {
-        if url.scheme == "melon" && url.host != "app" {
+        if url.scheme == "melon", let h = url.host, Self.nativePages.contains(h) {
             // Perform any history/bookmarks management action (?remove/?clear) and render the clean page.
             let clean = MelonScheme.applyAction(url)
             host.loadHTML(MelonScheme.html(for: clean), baseURL: clean)
         } else {
-            host.load(url)
+            // A `melon://<tool>/` page can only load once the Core socket is up. If it's not yet, remember
+            // the tab so `notifyCoreReady` reloads it (else the first load fails with ERR_CONNECTION_FAILED
+            // and tool tabs aren't user-reloadable).
+            if !coreReady, url.scheme == "melon", Self.isToolHost(url.host) { pendingCoreTabs.insert(host.info.id) }
+            host.load(url)   // http/https · melon://app/… · melon://<tool>/… all go through the engine
         }
+    }
+
+    /// Called when the Core socket becomes available — reload tool tabs that tried to load before then.
+    func notifyCoreReady() {
+        guard !coreReady else { return }
+        coreReady = true
+        for id in pendingCoreTabs {
+            guard let h = hosts[id], let t = info(id), let u = URL(string: t.url) else { continue }
+            navigate(h, to: u)
+        }
+        pendingCoreTabs.removeAll()
     }
     func info(_ id: UUID) -> TabInfo? { tabs.first { $0.id == id } }
     func underlyingWebView(_ id: UUID) -> WKWebView? { hosts[id]?.underlyingWebView }
@@ -245,15 +269,37 @@ final class BrowserModel: ObservableObject {
     /// `melon://` scheme. Web tool tabs use `toolURL` (below) instead.
     static var corePort: Int { Int(ProcessInfo.processInfo.environment["MELON_PORT"] ?? "") ?? 8787 }
 
-    /// Web tool tabs load over the PORTLESS `melon://app/` scheme: the engine's in-process
-    /// MelonURLLoaderFactory serves them by relaying to the Core over a unix socket (no TCP port for
-    /// the web workspace). `window.location.origin` inside a tool is then `melon://app`, so the web
-    /// client's fetch transport + `window.open(toolURL(...))` resolve back to the same portless origin.
+    /// The melon:// hosts that are WORKSPACE TOOLS (Core-served single-pane web apps) — each tool gets its
+    /// OWN ORIGIN (`melon://terminal/`, `melon://editor/`, …), which the engine relays to the Core as an
+    /// UNFORGEABLE identity for capability gating (capabilities.ts). Distinct from the NATIVE internal pages
+    /// (`nativePages`) served as generated HTML by MelonScheme.
+    static let toolKinds: Set<String> = [
+        "terminal", "agents", "editor", "files", "git", "notes", "tasks",
+        "search", "activity", "screenshot", "videostudio", "preview", "docs", "logs",
+    ]
+    /// Internal pages served as generated HTML (NOT the Core) — see MelonScheme.
+    static let nativePages: Set<String> = ["start", "history", "bookmarks", "settings", "passwords"]
+
+    static func isToolHost(_ host: String?) -> Bool { host.map { toolKinds.contains($0) } ?? false }
+
+    /// The tool kind a URL denotes — from the per-tool origin host (`melon://terminal/`) or, for older
+    /// sessions / the dev http host, the legacy `?tool=` query. nil if the URL is not a tool URL.
+    static func toolKind(for string: String) -> String? {
+        guard let comps = URLComponents(string: string) else { return nil }
+        if comps.scheme == "melon", let h = comps.host, toolKinds.contains(h) { return h }
+        return comps.queryItems?.first(where: { $0.name == "tool" })?.value
+    }
+
+    /// Web tool tabs load over the PORTLESS per-tool `melon://<kind>/` scheme: the engine's in-process
+    /// MelonURLLoaderFactory serves them by relaying to the Core over a unix socket (no TCP port for the
+    /// web workspace). `window.location.origin` inside a tool is then `melon://<kind>`, so the web client's
+    /// fetch transport + `window.open(toolURL(...))` resolve back to the same portless per-tool origin, and
+    /// the Core can gate that tool's capabilities by its (unforgeable) origin.
     static func toolURL(_ kind: String, params: [String: String] = [:]) -> URL {
         var comps = URLComponents()
-        comps.scheme = "melon"; comps.host = "app"; comps.path = "/"
-        comps.queryItems = [URLQueryItem(name: "tool", value: kind)]
-            + params.map { URLQueryItem(name: $0.key, value: $0.value) }
+        comps.scheme = "melon"; comps.host = kind; comps.path = "/"
+        let items = params.map { URLQueryItem(name: $0.key, value: $0.value) }
+        comps.queryItems = items.isEmpty ? nil : items
         return comps.url!
     }
 
@@ -282,11 +328,12 @@ final class BrowserModel: ObservableObject {
 
     @discardableResult
     func newTab(url: URL? = nil, kind: TabKind = .web, activate: Bool = true, incognito: Bool = false) -> UUID {
-        // A `melon://app/?tool=X` URL is ALWAYS a native web-view tool tab, no matter which path opened it
-        // (window.open, context menu, session restore, a plain newTab call) — never a regular web tab.
-        if kind == .web, let u = url, u.scheme == "melon", u.host == "app",
-           let comps = URLComponents(url: u, resolvingAgainstBaseURL: false),
-           let tool = comps.queryItems?.first(where: { $0.name == "tool" })?.value, !tool.isEmpty {
+        // A per-tool origin URL (`melon://terminal/…`) — or a legacy `melon://app/?tool=X` — is ALWAYS a
+        // native web-view tool tab, no matter which path opened it (window.open, context menu, session
+        // restore, a plain newTab call) — never a regular web tab.
+        if kind == .web, let u = url, u.scheme == "melon",
+           let tool = Self.toolKind(for: u.absoluteString), !tool.isEmpty,
+           let comps = URLComponents(url: u, resolvingAgainstBaseURL: false) {
             var params: [String: String] = [:]
             for it in comps.queryItems ?? [] where it.name != "tool" { if let v = it.value { params[it.name] = v } }
             return newToolTab(tool, params: params, activate: activate)
@@ -675,6 +722,7 @@ final class BrowserModel: ObservableObject {
             case "start":     info.url = ""; info.title = "New Tab"
             case "history":   info.title = "History"
             case "bookmarks": info.title = "Bookmarks"
+            case "passwords": info.title = "Passwords"
             case "settings":  info.title = "Settings"
             default: break
             }
@@ -710,8 +758,34 @@ final class BrowserModel: ObservableObject {
             history?.record(url: info.url, title: info.title, favicon: info.faviconURL, now: now)
             FaviconCache.shared.warm(for: info.url)   // so the back/forward history menu has its favicon
         }
+        // Password manager: once a web page settles, inject the autofill/capture content script. It fills a
+        // saved login and, if the user just submitted a NEW one, surfaces it so we can offer to save it.
+        if !info.isLoading, info.kind != .tool, let u = URL(string: info.url),
+           let origin = PasswordAutofill.origin(of: u), passwordRanURL[info.id] != info.url {
+            passwordRanURL[info.id] = info.url
+            runPasswordAutofill(tabId: info.id, origin: origin, host: u.host ?? origin)
+        }
         if urlChanged { persistSession() }
         extChanged(info.id)
+    }
+
+    /// Inject the password content script into a freshly-loaded page: autofill a saved credential, and if
+    /// the script reports a just-submitted login, offer to save it via the native banner.
+    private func runPasswordAutofill(tabId: UUID, origin: String, host: String) {
+        guard let store = passwords, let h = hosts[tabId] else { return }
+        let creds = store.matches(origin: origin).map { (username: $0.username, password: $0.password) }
+        h.evaluateJS(PasswordAutofill.script(creds: creds)) { [weak self] result in
+            guard let self, let pending = PasswordAutofill.parsePending(result) else { return }
+            if store.isNever(origin) { return }
+            let current = store.matches(origin: origin)
+            // Already stored with this exact password → nothing to offer.
+            if current.contains(where: { $0.username == pending.username && $0.password == pending.password }) { return }
+            let isUpdate = current.contains { $0.username == pending.username }
+            self.hostView?.showPasswordSavePrompt(
+                host: host, username: pending.username, isUpdate: isUpdate,
+                onSave: { store.save(origin: origin, username: pending.username, password: pending.password) },
+                onNever: { store.setNever(origin, true) })
+        }
     }
 
     // MARK: - Session restore
@@ -724,10 +798,11 @@ final class BrowserModel: ObservableObject {
             guard !t.incognito, let u = URL(string: t.url) else { return nil }   // private tabs never persist
             let isWeb = u.scheme == "http" || u.scheme == "https"
             // Restore web tabs AND workspace TOOL tabs (terminal/editor/files/git/… so the workspace comes
-            // back like VSCode), but skip the transient capture studios. The tool is read from the URL so
-            // it's correct regardless of when `toolKind` was assigned.
-            let tool = URLComponents(string: t.url)?.queryItems?.first(where: { $0.name == "tool" })?.value
-            let isTool = (u.scheme == "melon" && u.host == "app") && tool != nil && !Self.nonRestorableTools.contains(tool!)
+            // back like VSCode), but skip the transient capture studios. Tool identity comes from the
+            // authoritative `toolKind` (set at creation), falling back to the per-tool origin host / legacy
+            // `?tool=` query for older sessions.
+            let tool = t.toolKind ?? Self.toolKind(for: t.url)
+            let isTool = tool != nil && !Self.nonRestorableTools.contains(tool!)
             guard isWeb || isTool else { return nil }
             return SavedTab(url: t.url, pinned: t.pinned, folderId: t.folderId?.uuidString, spaceId: t.spaceId,
                             toolKind: isTool ? tool : nil)
