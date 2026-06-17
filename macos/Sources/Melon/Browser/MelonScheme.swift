@@ -27,6 +27,7 @@ enum MelonScheme {
         switch url.host {
         case "history":   return listPage("History", kind: "history", rows: HistoryStore().items)
         case "bookmarks": return listPage("Bookmarks", kind: "bookmarks", rows: BookmarksStore().items)
+        case "passwords": return passwordsPage()
         case "settings":  return settingsPage()
         default:          return StartPage.html
         }
@@ -35,9 +36,18 @@ enum MelonScheme {
     /// Perform any `?remove=`/`?clear=1` management action encoded in the URL, then return the CLEAN page
     /// URL to load. Called by BrowserModel.navigate before rendering an internal page.
     @MainActor static func applyAction(_ url: URL) -> URL {
-        guard let host = url.host, host == "history" || host == "bookmarks",
-              let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        guard let host = url.host, let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
         let q = comps.queryItems ?? []
+        if host == "passwords" {
+            let clean = URL(string: "melon://passwords")!
+            if q.contains(where: { $0.name == "clear" }) { PasswordStore().clear(); return clean }
+            if let origin = q.first(where: { $0.name == "remove" })?.value {
+                PasswordStore().remove(origin: origin, username: q.first(where: { $0.name == "u" })?.value ?? "")
+                return clean
+            }
+            return url
+        }
+        guard host == "history" || host == "bookmarks" else { return url }
         let clean = URL(string: "melon://\(host)")!
         if q.contains(where: { $0.name == "clear" }) {
             if host == "history" { HistoryStore().clear() } else { let s = BookmarksStore(); for e in s.items { s.remove(e) } }
@@ -49,6 +59,51 @@ enum MelonScheme {
             return clean
         }
         return url
+    }
+
+    /// The password manager page. Only ORIGIN + USERNAME (+ when last saved) are embedded — never the
+    /// password (so plaintext never enters the page DOM); each row shows a masked dot field. Delete rides
+    /// the URL like history/bookmarks (`?remove=<origin>&u=<username>`).
+    @MainActor private static func passwordsPage() -> String {
+        let store = PasswordStore()
+        let rows: [[String: Any]] = store.items
+            .sorted { $0.origin < $1.origin }
+            .map { ["origin": $0.origin, "username": $0.username, "updated": $0.updated] }
+        let json = (try? JSONSerialization.data(withJSONObject: rows)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        let inner = """
+        <div class='hd'>
+          <h1>Passwords</h1>
+          <div class='hd-r'>
+            <input id='q' class='search' placeholder='Search passwords…' autofocus>
+            <a class='clearbtn' href='melon://passwords?clear=1' onclick="return confirm('Delete ALL saved passwords?')">Clear all</a>
+          </div>
+        </div>
+        <div id='list'></div>
+        <p id='empty' class='empty' hidden>No saved passwords.</p>
+        <p id='none' class='empty' hidden>No passwords saved yet. Melon offers to save logins as you sign in to sites.</p>
+        <script>
+        const ROWS = \(json);
+        const esc = s => (s||'').replace(/[&<>\"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[c]));
+        const hostOf = o => { try { return new URL(o).host; } catch(e){ return o; } };
+        function render(filter){
+          filter=(filter||'').toLowerCase();
+          const list=document.getElementById('list'); list.innerHTML='';
+          const shown=ROWS.filter(r=>!filter || (r.origin||'').toLowerCase().includes(filter) || (r.username||'').toLowerCase().includes(filter));
+          document.getElementById('none').hidden = ROWS.length>0;
+          document.getElementById('empty').hidden = shown.length>0 || ROWS.length===0;
+          for(const r of shown){
+            const a=document.createElement('div'); a.className='row';
+            const fav=`<img src='https://www.google.com/s2/favicons?sz=64&domain=${esc(hostOf(r.origin))}'>`;
+            const del=`melon://passwords?remove=${encodeURIComponent(r.origin)}&u=${encodeURIComponent(r.username||'')}`;
+            a.innerHTML = `${fav}<span class='t'>${esc(hostOf(r.origin))}</span><span class='u'>${esc(r.username||'—')}</span><span class='pw'>••••••••••</span><a class='del' title='Remove' href='${del}'>✕</a>`;
+            list.appendChild(a);
+          }
+        }
+        document.getElementById('q').addEventListener('input', e=>render(e.target.value));
+        render('');
+        </script>
+        """
+        return shell("Passwords", inner)
     }
 
     private static func listPage(_ title: String, kind: String, rows: [LinkEntry]) -> String {
@@ -118,6 +173,7 @@ enum MelonScheme {
         .t{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:340px;text-decoration:none;color:#ececef}
         .t:hover{text-decoration:underline}
         .u{font-size:12px;color:#6c6c75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+        .pw{font-size:13px;color:#8a8b90;letter-spacing:1px;flex:none}
         .tm{font-size:11px;color:#6c6c75;flex:none}
         .del{visibility:hidden;color:#8a8b90;text-decoration:none;font-size:13px;padding:0 6px;border-radius:6px;flex:none}
         .row:hover .del{visibility:visible}
