@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import ScreenCaptureKit
 
 /// Coordinates "take a screenshot": when invoked it shows a small premium CHOOSER (Visible area · Full
 /// page · Selected region · Pick element), performs the chosen capture against the active tab's engine
@@ -61,19 +62,50 @@ final class ScreenshotCapture: NSObject {
     /// chooser panel isn't in the shot.
     private func captureWindow(window: NSWindow, browser: BrowserModel) {
         let winID = CGWindowID(window.windowNumber)
+        let scale = window.backingScaleFactor
+        // Deferred a beat so the dismissed chooser panel isn't in the shot.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-            // Capture the COMPOSITED window (NOT .boundsIgnoreFraming) so we get the window's true alpha
-            // shape — macOS masks the rounded corners to transparent and includes the soft drop shadow,
-            // exactly like the system ⌘⇧4-space window screenshot. (.boundsIgnoreFraming returned the
-            // square opaque content rect, which is why the corners came out as dark blocks.)
-            guard let cg = CGWindowListCreateImage(.null, .optionIncludingWindow, winID, [.bestResolution]) else {
-                NSLog("[Melon] window screenshot failed (screen-recording permission?)")
-                return
+            // Prefer ScreenCaptureKit (macOS 14+): it captures JUST the window's pixels — rounded corners
+            // stay transparent (its own alpha), and there is NO OS drop shadow. CGWindowListCreateImage's
+            // `.optionIncludingWindow` includes that soft shadow, which reads as a black halo/border around
+            // the capture; we use it only as a last-resort fallback.
+            if #available(macOS 14.0, *) {
+                Task { @MainActor in
+                    do {
+                        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                        guard let scWindow = content.windows.first(where: { $0.windowID == winID }) else {
+                            Self.fallbackWindowCapture(winID: winID, browser: browser); return
+                        }
+                        let filter = SCContentFilter(desktopIndependentWindow: scWindow)
+                        let cfg = SCStreamConfiguration()
+                        cfg.width = Int((scWindow.frame.width * scale).rounded())
+                        cfg.height = Int((scWindow.frame.height * scale).rounded())
+                        cfg.showsCursor = false
+                        cfg.ignoreShadowsSingleWindow = true   // belt-and-suspenders: never composite the shadow
+                        // No backgroundColor → transparent corners are preserved (not filled with black).
+                        let cg = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
+                        let rep = NSBitmapImageRep(cgImage: cg)
+                        guard let png = rep.representation(using: .png, properties: [:]) else { return }
+                        ScreenshotRelay.shared.open(pngData: png, browser: browser)
+                    } catch {
+                        NSLog("[Melon] SCScreenshotManager window capture failed: \(error.localizedDescription)")
+                        Self.fallbackWindowCapture(winID: winID, browser: browser)
+                    }
+                }
+            } else {
+                Self.fallbackWindowCapture(winID: winID, browser: browser)
             }
-            let rep = NSBitmapImageRep(cgImage: cg)
-            guard let png = rep.representation(using: .png, properties: [:]) else { return }
-            ScreenshotRelay.shared.open(pngData: png, browser: browser)
         }
+    }
+
+    /// Pre-macOS-14 fallback: the composited window (rounded alpha, but includes the OS drop shadow).
+    private static func fallbackWindowCapture(winID: CGWindowID, browser: BrowserModel) {
+        guard let cg = CGWindowListCreateImage(.null, .optionIncludingWindow, winID, [.bestResolution]) else {
+            NSLog("[Melon] window screenshot failed (screen-recording permission?)"); return
+        }
+        let rep = NSBitmapImageRep(cgImage: cg)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return }
+        ScreenshotRelay.shared.open(pngData: png, browser: browser)
     }
 
     // MARK: - Full page (scroll + stitch)
