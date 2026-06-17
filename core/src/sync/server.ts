@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { ClientFrame, ServerFrame } from "@melon/rpc-protocol";
+import { isAllowed, toolFromReferer } from "../capabilities.js";
 import type { CoreContext } from "../ctx.js";
 import type { Router } from "../router.js";
 
@@ -244,6 +245,16 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
     if (path === "/__melon/rpc" && method === "POST") {
       try {
         const { method: rpcMethod, params } = JSON.parse(body.toString("utf8") || "{}");
+        // Capability gating (PLAN.md §10): restrict each workspace tool to the methods it needs, derived
+        // from the forwarded Referer. Trusted callers (native shell / full chrome UI, no tool identity)
+        // are unrestricted. See core/src/capabilities.ts.
+        const callerTool = toolFromReferer(headers["referer"] ?? headers["Referer"]);
+        if (!isAllowed(callerTool, rpcMethod)) {
+          w.head(200, { "content-type": "application/json", ...CORS });
+          w.write(Buffer.from(JSON.stringify({ ok: false, error: { message: `capability denied: ${callerTool} may not call ${rpcMethod}` } })));
+          w.end();
+          return;
+        }
         try {
           const result = await router.dispatch(rpcMethod, params);
           w.head(200, { "content-type": "application/json", ...CORS });
