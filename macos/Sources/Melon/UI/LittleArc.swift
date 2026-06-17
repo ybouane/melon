@@ -14,6 +14,10 @@ final class LittleArcController: NSObject, NSWindowDelegate {
     private var url: URL = URL(string: "about:blank")!
     private var onPromote: ((URL) -> Void)?
     private let titleLabel = NSTextField(labelWithString: "")
+    /// Shown when the peeked content is a DIRTY editor (window.__melonDirty) — a quick-view edit can be
+    /// saved without promoting it to a full tab. Polled while the peek is open.
+    private let saveButton = NSButton(title: "Save", target: nil, action: nil)
+    private var dirtyTimer: Timer?
 
     func present(url: URL, over parent: NSWindow, spaceId: String?, onPromote: @escaping (URL) -> Void) {
         dismiss()
@@ -56,7 +60,19 @@ final class LittleArcController: NSObject, NSWindowDelegate {
         parent.addChildWindow(panel, ordered: .above)
         panel.makeKeyAndOrderFront(nil)
         self.panel = panel
+
+        // Surface a Save button while the peeked content reports unsaved editor changes.
+        dirtyTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.host?.evaluateJS("window.__melonDirty===true") { r in
+                    self.saveButton.isHidden = (r != "true")
+                }
+            }
+        }
     }
+
+    @objc private func saveTapped() { host?.evaluateJS("window.__melonSave&&window.__melonSave();true") { _ in } }
 
     private func makeToolbar() -> NSView {
         titleLabel.font = .systemFont(ofSize: 12, weight: .medium)
@@ -64,9 +80,13 @@ final class LittleArcController: NSObject, NSWindowDelegate {
         titleLabel.lineBreakMode = .byTruncatingMiddle
         let promote = NSButton(title: "Open as Tab", target: self, action: #selector(promoteTapped))
         promote.bezelStyle = .rounded; promote.controlSize = .small
+        saveButton.target = self; saveButton.action = #selector(saveTapped)
+        saveButton.bezelStyle = .rounded; saveButton.controlSize = .small
+        saveButton.keyEquivalent = "s"; saveButton.keyEquivalentModifierMask = .command
+        saveButton.isHidden = true   // shown only when the peeked editor is dirty
         let close = NSButton(title: "✕", target: self, action: #selector(closeTapped))
         close.bezelStyle = .circular; close.controlSize = .small
-        let stack = NSStackView(views: [close, titleLabel, NSView(), promote])
+        let stack = NSStackView(views: [close, titleLabel, NSView(), saveButton, promote])
         stack.orientation = .horizontal; stack.spacing = 10
         stack.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
         stack.setHuggingPriority(.defaultLow, for: .horizontal)
@@ -77,6 +97,7 @@ final class LittleArcController: NSObject, NSWindowDelegate {
     @objc private func closeTapped() { dismiss() }
 
     func dismiss() {
+        dirtyTimer?.invalidate(); dirtyTimer = nil
         if let panel { panel.parent?.removeChildWindow(panel); panel.orderOut(nil); self.panel = nil }
         if let dim { dim.parent?.removeChildWindow(dim); dim.orderOut(nil); self.dim = nil }
         host = nil   // release the peek's WebContents
