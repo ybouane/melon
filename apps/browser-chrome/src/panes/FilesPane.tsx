@@ -4,7 +4,7 @@
  * search (ripgrep/find — VS Code "Go to File" style), right-click context menu (open · run · rename ·
  * duplicate · move · delete), drag-and-drop upload, and inline (rename-mode) file/folder creation.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type MouseEvent as ReactMouseEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import { useClient, useCoreEvent } from "@melon/client";
 import type { FsEntry, GitFileState, GitStatus, SpaceId } from "@melon/types";
@@ -132,13 +132,19 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const client = useClient();
   const { spaceId, dir: initialDir } = paneParams(props);
   const [dir, setDir] = useState(initialDir || ".");
-  const [selected, setSelected] = useState<string | null>(null);
+  // Multi-selection (VS Code/Finder): `sel` = the selected paths, `cursor` = the keyboard-focused row,
+  // `anchor` = the shift-range pivot.
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [cursor, setCursor] = useState<string | null>(null);
+  const anchorRef = useRef<string | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const [entries, setEntries] = useState<FsEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<"list" | "grid">("list");
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<string[] | null>(null);      // recursive search hits (null = browse)
+  const [searchBusy, setSearchBusy] = useState(false);                 // a debounced search is in flight
   const [menu, setMenu] = useState<{ x: number; y: number; e: FsEntry } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [creating, setCreating] = useState<null | "file" | "dir">(null);
@@ -192,7 +198,8 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
 
   const load = useCallback((d: string) => {
     if (!spaceId) return;
-    setLoading(true); setDir(d); setEntries([]); setCreating(null); setSelected(null);
+    setLoading(true); setDir(d); setEntries([]); setCreating(null);
+    setSel(new Set()); setCursor(null); anchorRef.current = null;
     client.call("fs.tree", { spaceId, dir: d })
       .then((t) => { setEntries(t); setError(null); })
       .catch((e) => setError(String(e)))
@@ -211,9 +218,13 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   useEffect(() => {
     if (searchTimer.current) clearTimeout(searchTimer.current);
     const q = query.trim();
-    if (!q || !spaceId) { setResults(null); return; }
+    if (!q || !spaceId) { setResults(null); setSearchBusy(false); return; }
+    setSearchBusy(true);
     searchTimer.current = setTimeout(() => {
-      client.call("search.files", { spaceId, query: q, limit: 200 }).then((r) => setResults(r as string[])).catch(() => setResults([]));
+      client.call("search.files", { spaceId, query: q, limit: 200 })
+        .then((r) => setResults(r as string[]))
+        .catch(() => setResults([]))
+        .finally(() => setSearchBusy(false));
     }, 170);
   }, [query, spaceId, client]);
 
@@ -253,8 +264,63 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
 
   const sorted = useMemo(() => [...entries].sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "dir" ? -1 : 1)), [entries]);
 
+  // ── Selection: one-click selects; Cmd-click toggles; Shift-click extends a range (VS Code/Finder) ──
+  const onRowClick = (e: FsEntry, ev: ReactMouseEvent) => {
+    setCursor(e.path);
+    if (ev.metaKey || ev.ctrlKey) {
+      setSel((s) => { const n = new Set(s); if (n.has(e.path)) n.delete(e.path); else n.add(e.path); return n; });
+      anchorRef.current = e.path;
+    } else if (ev.shiftKey && anchorRef.current) {
+      const paths = sorted.map((x) => x.path);
+      const a = paths.indexOf(anchorRef.current), b = paths.indexOf(e.path);
+      if (a >= 0 && b >= 0) { const [lo, hi] = a < b ? [a, b] : [b, a]; setSel(new Set(paths.slice(lo, hi + 1))); }
+    } else {
+      setSel(new Set([e.path])); anchorRef.current = e.path;
+    }
+  };
+
+  /// Delete the whole selection (one or many), with a single confirm.
+  const deleteSelection = (override?: string[]) => {
+    const paths = override ?? [...sel];
+    if (paths.length === 0 || !spaceId) return;
+    const label = paths.length === 1 ? `“${paths[0]!.split("/").pop()}”` : `${paths.length} items`;
+    if (!window.confirm(`Delete ${label}?`)) return;
+    void (async () => {
+      for (const p of paths) { try { await client.call("fs.delete", { spaceId, path: p }); } catch (e) { setError(String(e)); } }
+      load(dir);
+    })();
+  };
+
+  // ── Keyboard navigation: ↑/↓ move, Enter opens, ⌫ up a dir, ⌘A select-all, Delete, F2 rename, Esc ──
+  const onBodyKeyDown = (ev: ReactKeyboardEvent) => {
+    if (renaming || creating || searching) return;     // an inline input / the search box owns keys
+    const paths = sorted.map((x) => x.path);
+    const idx = cursor ? paths.indexOf(cursor) : -1;
+    const focusAt = (i: number) => {
+      const p = paths[Math.max(0, Math.min(paths.length - 1, i))];
+      if (!p) return;
+      setCursor(p);
+      if (ev.shiftKey && anchorRef.current) {
+        const a = paths.indexOf(anchorRef.current), b = paths.indexOf(p);
+        const [lo, hi] = a < b ? [a, b] : [b, a]; setSel(new Set(paths.slice(lo, hi + 1)));
+      } else { setSel(new Set([p])); anchorRef.current = p; }
+      bodyRef.current?.querySelector(`[data-path="${window.CSS.escape(p)}"]`)?.scrollIntoView({ block: "nearest" });
+    };
+    switch (ev.key) {
+      case "ArrowDown": ev.preventDefault(); focusAt(idx < 0 ? 0 : idx + 1); break;
+      case "ArrowUp": ev.preventDefault(); focusAt(idx < 0 ? 0 : idx - 1); break;
+      case "Enter": { ev.preventDefault(); const e = sorted.find((x) => x.path === cursor); if (e) activate(e); break; }
+      case "Backspace": if (!ev.metaKey && dir !== ".") { ev.preventDefault(); const p = crumbs.slice(0, -1); load(p.length ? p.join("/") : "."); } break;
+      case "Delete": ev.preventDefault(); deleteSelection(); break;
+      case "F2": { ev.preventDefault(); const e = sorted.find((x) => x.path === cursor); if (e) startRename(e); break; }
+      case "Escape": setSel(new Set()); setCursor(null); break;
+      case "a": if (ev.metaKey || ev.ctrlKey) { ev.preventDefault(); setSel(new Set(paths)); } break;
+    }
+  };
+
   if (!spaceId) return <div className="pane"><div className="muted" style={{ padding: 12 }}>This Space has no project directory.</div></div>;
-  const searching = results !== null;
+  // Search mode is active whenever there's a query — so the spinner shows during the first (debounced) run.
+  const searching = query.trim().length > 0;
 
   return (
     <div
@@ -285,10 +351,11 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
 
       {error && <div className="fx-err">{error}</div>}
 
-      <div className={`fx-body mln-scroll ${view}`}>
+      <div ref={bodyRef} className={`fx-body mln-scroll ${view}`} tabIndex={0} onKeyDown={onBodyKeyDown}>
         {searching ? (
-          (results!.length === 0 ? <div className="fx-empty">No files match “{query}”</div> :
-            results!.map((p) => {
+          (searchBusy && !results ? <div className="fx-empty"><span className="fx-spin" /> Searching…</div> :
+           !results || results.length === 0 ? <div className="fx-empty">No files match “{query}”</div> :
+            results.map((p) => {
               const d = deco({ path: p, kind: "file" });
               return (
               <div key={p} className={`fx-row ${view} ${d.cls} ${d.dim ? "git-dim" : ""}`} onClick={() => openEditor(p)} title={p}
@@ -319,9 +386,10 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
               sorted.map((e) => {
                 const d = deco(e);
                 return (
-                <div key={e.path} className={`fx-row ${view} ${d.cls} ${d.dim ? "git-dim" : ""} ${selected === e.path ? "sel" : ""}`}
-                  onDoubleClick={() => activate(e)} onClick={() => setSelected(e.path)}
-                  onContextMenu={(ev) => { ev.preventDefault(); setSelected(e.path); setMenu({ x: ev.clientX, y: ev.clientY, e }); }} title={e.name}>
+                <div key={e.path} data-path={e.path}
+                  className={`fx-row ${view} ${d.cls} ${d.dim ? "git-dim" : ""} ${sel.has(e.path) ? "sel" : ""} ${cursor === e.path ? "cursor" : ""}`}
+                  onDoubleClick={() => activate(e)} onClick={(ev) => onRowClick(e, ev)}
+                  onContextMenu={(ev) => { ev.preventDefault(); if (!sel.has(e.path)) { setSel(new Set([e.path])); setCursor(e.path); anchorRef.current = e.path; } setMenu({ x: ev.clientX, y: ev.clientY, e }); }} title={e.name}>
                   {view === "grid" ? <Thumb spaceId={spaceId} e={e} /> : <FileIcon kind={iconKind(e)} />}
                   {renaming === e.path ? (
                     <RenameInput name={e.name} onCommit={(v) => commitRename(e, v)} onCancel={() => setRenaming(null)} />
@@ -345,7 +413,9 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
           <button onClick={() => { duplicate(menu.e); setMenu(null); }}>Duplicate</button>
           <button onClick={() => { move(menu.e); setMenu(null); }}>Move…</button>
           <div className="fx-menu-sep" />
-          <button className="danger" onClick={() => { del(menu.e); setMenu(null); }}>Delete</button>
+          <button className="danger" onClick={() => { const m = menu.e; setMenu(null); if (sel.size > 1 && sel.has(m.path)) deleteSelection(); else del(m); }}>
+            {sel.size > 1 && sel.has(menu.e.path) ? `Delete ${sel.size} items` : "Delete"}
+          </button>
         </div>
       )}
       {dragOver && <div className="fx-droplay">Drop to upload to {dir === "." ? "the project root" : dir}</div>}
@@ -406,9 +476,12 @@ const CSS = `
 .fx-row.git-conflicted .fx-name,.fx-row.git-conflicted .fx-badge{color:#e4676b}
 .fx-row.git-folder .fx-name{color:#c9a978}
 .fx-row.git-dim{opacity:.5}
-/* selection (one click) vs open (double click) */
+/* selection (one click) vs open (double click); cursor = keyboard focus */
+.fx-body:focus{outline:none}
 .fx-row.sel{background:#26323f}
 .fx-row.list.sel,.fx-row.grid.sel{background:#26323f;box-shadow:inset 0 0 0 1px #3a6fb5}
+.fx-row.cursor{box-shadow:inset 0 0 0 1px #4f8ff7}
+.fx-row.sel.cursor{box-shadow:inset 0 0 0 1px #6ca8ff}
 /* grid image thumbnails */
 .fx-thumb{width:46px;height:46px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;border-radius:7px;overflow:hidden;background:var(--bg-sunken,#15161a);border:1px solid var(--border-subtle,#26272b)}
 .fx-thumb img{max-width:100%;max-height:100%;object-fit:contain}
