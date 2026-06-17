@@ -22,13 +22,22 @@ export async function boot(): Promise<{ stop: () => Promise<void>; port: number 
   await router.init();
 
   const server = await startSyncServer(ctx, router, config.port);
-  return {
-    port: server.port,
-    stop: async () => {
-      await server.close();
-      await router.dispose();
-    },
+  const stop = async () => {
+    await server.close();
+    await router.dispose();
   };
+  // Graceful shutdown on quit (the shell sends SIGTERM): run module dispose() — which flushes terminal
+  // scrollback to disk — before exiting, with a safety timeout so a hung dispose can't block the quit.
+  let shuttingDown = false;
+  const onSignal = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const t = setTimeout(() => process.exit(0), 1500);
+    void stop().finally(() => { clearTimeout(t); process.exit(0); });
+  };
+  process.once("SIGTERM", onSignal);
+  process.once("SIGINT", onSignal);
+  return { port: server.port, stop };
 }
 
 // Run when invoked directly (node dist/index.js / tsx src/index.ts).

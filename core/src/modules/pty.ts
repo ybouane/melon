@@ -6,9 +6,13 @@
  */
 import { randomUUID } from "node:crypto";
 import { env as processEnv } from "node:process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { TerminalSession } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
+
+const SCROLLBACK_CAP = 256 * 1024; // keep the last ~256KB of each terminal's output
 
 interface IPtyLike {
   onData(cb: (data: string) => void): void;
@@ -27,9 +31,35 @@ interface NodePty {
 }
 
 export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
-  const terms = new Map<string, { pty: IPtyLike; session: TerminalSession; spaceId: string }>();
+  const terms = new Map<string, { pty: IPtyLike; session: TerminalSession; spaceId: string; sid?: string }>();
   let nodePty: NodePty | null = null;
   let loadAttempted = false;
+
+  // ── Scrollback persistence (PLAN.md §9.2): the Core's PTY dies with the app, so we persist each
+  // terminal's output to disk keyed by its STABLE session id (`sid`, from the tab URL) and replay it on
+  // reopen. Writing from the Core (Node fs) is reliable across an app quit — unlike the renderer's
+  // localStorage, whose melon://app origin storage may not survive a restart. Works for remote ssh too.
+  const scrollDir = join(ctx.config.home, "terminals");
+  const sbPath = (sid: string) => join(scrollDir, sid.replace(/[^A-Za-z0-9_-]/g, "") + ".log");
+  const rings = new Map<string, { buf: string; dirty: boolean; timer: ReturnType<typeof setTimeout> | null }>();
+  const flush = (sid: string) => {
+    const r = rings.get(sid);
+    if (!r || !r.dirty) return;
+    r.dirty = false;
+    if (r.timer) { clearTimeout(r.timer); r.timer = null; }
+    try { mkdirSync(scrollDir, { recursive: true }); writeFileSync(sbPath(sid), r.buf); } catch { /* best-effort */ }
+  };
+  const appendScroll = (sid: string, data: string) => {
+    const r = rings.get(sid) ?? { buf: "", dirty: false, timer: null };
+    r.buf += data;
+    if (r.buf.length > SCROLLBACK_CAP) r.buf = r.buf.slice(r.buf.length - SCROLLBACK_CAP);
+    r.dirty = true;
+    if (!r.timer) r.timer = setTimeout(() => flush(sid), 600);
+    rings.set(sid, r);
+  };
+  const loadScroll = (sid: string): string => {
+    try { return readFileSync(sbPath(sid), "utf8"); } catch { return ""; }
+  };
 
   async function ptyLib(): Promise<NodePty> {
     if (!loadAttempted) {
@@ -50,10 +80,13 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   return {
     name: "pty",
     handlers: {
-      "pty.create": async ({ spaceId, cwd, cols, rows, shell }) => {
+      "pty.create": async ({ spaceId, cwd, cols, rows, shell, sid }) => {
         const space = await ctx.requireSpace(spaceId);
         const lib = await ptyLib();
         const id = randomUUID();
+        // Seed the ring from any prior scrollback for this stable sid, so new output continues it.
+        const priorScrollback = sid ? loadScroll(sid) : "";
+        if (sid) rings.set(sid, { buf: priorScrollback, dirty: false, timer: null });
         const remote = space.folder?.ssh;
         let p: IPtyLike;
         let sessionCwd: string;
@@ -96,15 +129,20 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           alive: true,
           createdAt: Date.now(),
         };
-        terms.set(id, { pty: p, session, spaceId });
-        p.onData((data) => ctx.streamOut({ t: "stream.data", streamId: id, data }));
+        terms.set(id, { pty: p, session, spaceId, sid });
+        p.onData((data) => {
+          ctx.streamOut({ t: "stream.data", streamId: id, data });
+          if (sid) appendScroll(sid, data);
+        });
         p.onExit(() => {
           session.alive = false;
+          if (sid) flush(sid);
           ctx.streamOut({ t: "stream.close", streamId: id });
           terms.delete(id);
         });
         ctx.streamOut({ t: "stream.open", streamId: id, kind: "pty", meta: { cwd: sessionCwd } });
-        return session;
+        // Hand back the prior scrollback so the view can paint history before the fresh shell runs.
+        return priorScrollback ? { ...session, scrollback: priorScrollback } : session;
       },
       "pty.resize": ({ id, cols, rows }) => {
         const t = terms.get(id);
@@ -144,6 +182,7 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       terms.get(streamId)?.pty.write(data);
     },
     dispose() {
+      for (const sid of rings.keys()) flush(sid);   // persist scrollback before the Core exits
       for (const t of terms.values()) {
         try {
           t.pty.kill();

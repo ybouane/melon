@@ -10,12 +10,10 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { SearchAddon } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
-import { SerializeAddon } from "@xterm/addon-serialize";
 import { Terminal, type IDisposable, type ILink } from "@xterm/xterm";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import { useClient } from "@melon/client";
-import type { TerminalSession } from "@melon/types";
 import { paneParams } from "./util.js";
 import { toolURL } from "../toolUrl.js";
 
@@ -63,11 +61,9 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
 
     const fit = new FitAddon();
     const search = new SearchAddon();
-    const serialize = new SerializeAddon();
     searchRef.current = search;
     term.loadAddon(fit);
     term.loadAddon(search);
-    term.loadAddon(serialize);
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
     // Clickable web links → open in a new Melon tab.
@@ -80,37 +76,9 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       term.loadAddon(webgl);
     } catch { /* DOM renderer */ }
 
-    // ── Scrollback revival (VSCode-style): the Core's PTY dies when the app quits, so we persist the
-    // rendered buffer (keyed by the tab's stable session id) and write it back on reopen, then start a
-    // fresh PTY. Works for remote ssh sessions too — it's just the captured output.
-    const sbKey = sid ? "melon.term." + sid : null;
+    // Scrollback is persisted + replayed by the CORE (keyed by the tab's stable `sid`) — it returns the
+    // prior output in the pty.create response, which we paint before the fresh shell runs (see connect()).
     let restored = false;
-    if (sbKey) {
-      try {
-        const savedBuf = localStorage.getItem(sbKey);
-        if (savedBuf) { term.write(savedBuf); term.write("\r\n\x1b[90m── history restored · new session ──\x1b[0m\r\n"); restored = true; }
-      } catch { /* ignore */ }
-    }
-    const saveScrollback = () => {
-      if (!sbKey) return;
-      try {
-        let snap = serialize.serialize({ scrollback: 1500 });
-        if (snap.length > 200_000) snap = snap.slice(snap.length - 200_000);
-        localStorage.setItem(sbKey, snap);
-      } catch {
-        // localStorage full → drop OTHER terminals' buffers, then retry smaller.
-        try {
-          for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k?.startsWith("melon.term.") && k !== sbKey) localStorage.removeItem(k); }
-          localStorage.setItem(sbKey, serialize.serialize({ scrollback: 600 }));
-        } catch { /* give up */ }
-      }
-    };
-    let saveTimer: ReturnType<typeof setTimeout> | null = null;
-    const scheduleSave = () => { if (saveTimer) clearTimeout(saveTimer); saveTimer = setTimeout(saveScrollback, 1500); };
-    // Persist immediately when the app/tab is backgrounded or unloaded (covers quitting the browser).
-    const onHide = () => { if (document.visibilityState === "hidden") saveScrollback(); };
-    document.addEventListener("visibilitychange", onHide);
-    window.addEventListener("pagehide", saveScrollback);
 
     // file:line detection → open the file in an editor tab.
     const fileLinks: IDisposable = term.registerLinkProvider({
@@ -153,7 +121,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
         // work.) Returning false stops xterm from also inserting the keystroke.
         case "v": void navigator.clipboard.readText().then((t) => { if (t) term.paste(t); }).catch(() => {}); return false;
         case "a": term.selectAll(); return false;
-        case "k": term.clear(); if (sbKey) { try { localStorage.removeItem(sbKey); } catch { /* ignore */ } } return false; // clear + forget history (⌘K)
+        case "k": term.clear(); return false;           // clear screen + scrollback (iTerm/VSCode ⌘K)
         case "f": setFindOpen((o) => !o); return false;
         default: return true;
       }
@@ -182,11 +150,14 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       disconnected = false;
       unsub?.(); unsubClose?.();
       void client
-        .call("pty.create", { spaceId, cols: term.cols, rows: term.rows })
-        .then((session: TerminalSession) => {
+        .call("pty.create", { spaceId, cols: term.cols, rows: term.rows, sid })
+        .then((session) => {
           if (disposed) return;
           termId = session.id;
-          unsub = client.onStream(session.id, (data) => { term.write(data); scheduleSave(); });
+          // Paint the Core-persisted history before live output, on the FIRST connect only (a reconnect
+          // already shows it). The fresh shell's prompt then appends below the restored buffer.
+          if (firstConnect && session.scrollback) { term.write(session.scrollback); restored = true; }
+          unsub = client.onStream(session.id, (data) => term.write(data));
           unsubClose = client.onStreamClose(session.id, () => {
             disconnected = true;
             termId = null;
@@ -235,10 +206,6 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
       window.removeEventListener("pageshow", onVisible);
-      document.removeEventListener("visibilitychange", onHide);
-      window.removeEventListener("pagehide", saveScrollback);
-      if (saveTimer) clearTimeout(saveTimer);
-      saveScrollback();                 // persist the final buffer for revival on reopen
       fileLinks.dispose();
       unsub?.();
       unsubClose?.();

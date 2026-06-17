@@ -725,9 +725,10 @@ final class BrowserModel: ObservableObject {
             // back like VSCode), but skip the transient capture studios. The tool is read from the URL so
             // it's correct regardless of when `toolKind` was assigned.
             let tool = URLComponents(string: t.url)?.queryItems?.first(where: { $0.name == "tool" })?.value
-            let isTool = u.scheme == "melon" && u.host == "app" && tool != nil && !Self.nonRestorableTools.contains(tool!)
+            let isTool = (u.scheme == "melon" && u.host == "app") && tool != nil && !Self.nonRestorableTools.contains(tool!)
             guard isWeb || isTool else { return nil }
-            return SavedTab(url: t.url, pinned: t.pinned, folderId: t.folderId?.uuidString, spaceId: t.spaceId)
+            return SavedTab(url: t.url, pinned: t.pinned, folderId: t.folderId?.uuidString, spaceId: t.spaceId,
+                            toolKind: isTool ? tool : nil)
         }
         session?.save(saved)
         session?.saveFolders(folders.map {
@@ -748,7 +749,16 @@ final class BrowserModel: ObservableObject {
         var firstId: UUID?
         for s in saved {
             guard let u = URL(string: s.url) else { continue }
-            let id = newTab(url: u, activate: false)
+            // A TOOL tab is recreated as a native tool tab (NOT a regular web tab) — restore its kind
+            // explicitly from the saved toolKind, parsing the URL's params (sid/path/dir/command/…).
+            let id: UUID
+            if let tk = s.toolKind, let comps = URLComponents(url: u, resolvingAgainstBaseURL: false) {
+                var params: [String: String] = [:]
+                for it in comps.queryItems ?? [] where it.name != "tool" { if let v = it.value { params[it.name] = v } }
+                id = newToolTab(tk, params: params, activate: false)
+            } else {
+                id = newTab(url: u, activate: false)
+            }
             if firstId == nil { firstId = id }
             if let i = tabs.firstIndex(where: { $0.id == id }) {
                 // Restore the tab's ORIGINAL Space (it was saved) — otherwise the tab is unscoped and gets

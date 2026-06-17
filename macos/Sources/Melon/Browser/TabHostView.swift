@@ -113,7 +113,11 @@ final class TabHostView: NSView {
                 panes[id] = p; addSubview(p); return p
             }()
             pv.isHidden = false
-            pv.setToolMode(browser.info(id)?.kind == .tool)   // tool views have no address bar
+            // Tool views have NO address bar. Force tool-mode for any `…?tool=` workspace URL too, so a
+            // melon://app tool page can never render as a regular web tab (even if its kind drifted).
+            let info = browser.info(id)
+            let isToolURL = (URLComponents(string: info?.url ?? "")?.queryItems?.contains { $0.name == "tool" }) ?? false
+            pv.setToolMode(info?.kind == .tool || isToolURL)
             pv.setContent(content)
             pv.setFocused(id == focused, split: ids.count >= 2)
             // Mark the page visible — and (for the focused pane, called last below) give it page focus —

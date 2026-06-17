@@ -106,8 +106,9 @@ export interface RpcMethods {
 
   // ── pty (I/O flows over streams; these are control ops) ─────────────────────
   "pty.create": {
-    params: { spaceId: SpaceId; cwd?: string; cols: number; rows: number; shell?: string };
-    result: TerminalSession;
+    params: { spaceId: SpaceId; cwd?: string; cols: number; rows: number; shell?: string; sid?: string };
+    /** `scrollback` (when present) is the prior session's output to replay before the fresh shell. */
+    result: TerminalSession & { scrollback?: string };
   };
   "pty.resize": { params: { id: string; cols: number; rows: number }; result: void };
   "pty.kill": { params: { id: string }; result: void };
