@@ -290,8 +290,10 @@ final class MainWindowController: NSWindowController {
         case "open-bg-tab":   if let u = URL(string: url) { if !openToolURL(u, activate: false) { browser.newTab(url: u, activate: false) } }
         // A web page opened a NEW browsing context (target=_blank / window.open) — peek it in a Little
         // Melon window (Arc parity) rather than cluttering the tab strip; "Open as Tab" promotes it.
+        // EXCEPT a `melon://app/?tool=…` URL (an editor/files/… opened via window.open): that must use the
+        // native web-view tool-tab system, never a peek window or a regular tab.
         case "open-peek", "open-window":
-            if let u = URL(string: url) { openLittleArc(u) }
+            if let u = URL(string: url) { if !openToolURL(u) { openLittleArc(u) } }
         case "view-source":   if let u = URL(string: "view-source:" + url) { browser.newTab(url: u) }
         case "enter-fullscreen": enterHTMLFullscreen()
         case "exit-fullscreen":  exitHTMLFullscreen()
@@ -576,7 +578,10 @@ final class MainWindowController: NSWindowController {
         case (false, "d"): browser.toggleBookmarkActive()
         case (true,  "h"): browser.go("melon://start")
         case (false, "y"): browser.newTab(url: URL(string: "melon://history"))
-        case (false, "s"): toggleSidebarCommand(nil)
+        // ⌘S saves the focused editor (routes to the web pane's window.__melonSave). If the active tab
+        // isn't an editor, DON'T consume it — let the page handle ⌘S. Sidebar moved to ⌘/ ; screenshot ⌘⇧S.
+        case (false, "s"): return saveActiveDocument()
+        case (false, "/"): toggleSidebarCommand(nil)
         case (true,  "s"): screenshotCommand(nil)
         case (false, "\\"): browser.toggleSplit()
         case (false, ","): showSettingsCommand(nil)
@@ -730,6 +735,16 @@ final class MainWindowController: NSWindowController {
     @objc func closeTabCommand(_ sender: Any?) {
         if let id = browser.activeTabId { browser.requestCloseTab(id) }
         else { window?.performClose(sender) }
+    }
+
+    @objc func saveCommand(_ sender: Any?) { _ = saveActiveDocument() }
+    /// Save the focused EDITOR tab by invoking the web pane's `window.__melonSave` hook. Returns false
+    /// (event not handled) when the active tab isn't an editor, so ⌘S falls through to the page.
+    @discardableResult
+    private func saveActiveDocument() -> Bool {
+        guard let id = browser.activeTabId, browser.info(id)?.toolKind == "editor" else { return false }
+        browser.host(for: id)?.evaluateJS("window.__melonSave&&window.__melonSave();true", { _ in })
+        return true
     }
 
     @objc func forceReloadCommand(_ sender: Any?) { browser.reload() }

@@ -43,7 +43,11 @@ struct AgentLogEntry: Identifiable, Equatable {
 final class AppModel: ObservableObject {
     @Published var connected = false
     @Published var spaces: [Space] = []
-    @Published var activeSpaceId: String?
+    /// The active Space. Persisted so reopening the app returns to the LAST active Space (not the first),
+    /// and so the launch frame-color cache matches it (no neutral flash). See restore in `refresh()`.
+    @Published var activeSpaceId: String? {
+        didSet { if let id = activeSpaceId { UserDefaults.standard.set(id, forKey: "melon.lastActiveSpaceId") } }
+    }
     @Published var spaceStatus: [String: AmbientStatus] = [:]
     /// SSH hosts from ~/.ssh/config, for the remote-space picker (loaded lazily by the Space editor).
     @Published var sshHosts: [SshHost] = []
@@ -87,7 +91,9 @@ final class AppModel: ObservableObject {
             // Refresh the space→profile map so engine tabs partition by the right (possibly shared) profile.
             SpaceProfiles.map = Dictionary(list.map { ($0.id, $0.profileId) }, uniquingKeysWith: { a, _ in a })
             if activeSpaceId == nil || !list.contains(where: { $0.id == activeSpaceId }) {
-                activeSpaceId = list.first?.id
+                // Return to the LAST active Space if it still exists, else the first.
+                let saved = UserDefaults.standard.string(forKey: "melon.lastActiveSpaceId")
+                activeSpaceId = (saved != nil && list.contains { $0.id == saved }) ? saved : list.first?.id
             }
         } catch {
             NSLog("[Melon] spaces.list failed: \(error.localizedDescription)")

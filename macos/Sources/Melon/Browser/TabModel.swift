@@ -277,6 +277,15 @@ final class BrowserModel: ObservableObject {
 
     @discardableResult
     func newTab(url: URL? = nil, kind: TabKind = .web, activate: Bool = true, incognito: Bool = false) -> UUID {
+        // A `melon://app/?tool=X` URL is ALWAYS a native web-view tool tab, no matter which path opened it
+        // (window.open, context menu, session restore, a plain newTab call) — never a regular web tab.
+        if kind == .web, let u = url, u.scheme == "melon", u.host == "app",
+           let comps = URLComponents(url: u, resolvingAgainstBaseURL: false),
+           let tool = comps.queryItems?.first(where: { $0.name == "tool" })?.value, !tool.isEmpty {
+            var params: [String: String] = [:]
+            for it in comps.queryItems ?? [] where it.name != "tool" { if let v = it.value { params[it.name] = v } }
+            return newToolTab(tool, params: params, activate: activate)
+        }
         let id = UUID()
         let host = makeHost(id: id, spaceId: currentSpaceId, kind: kind, incognito: incognito)
         hosts[id] = host
@@ -730,6 +739,9 @@ final class BrowserModel: ObservableObject {
             let id = newTab(url: u, activate: false)
             if firstId == nil { firstId = id }
             if let i = tabs.firstIndex(where: { $0.id == id }) {
+                // Restore the tab's ORIGINAL Space (it was saved) — otherwise the tab is unscoped and gets
+                // adopted into whichever Space activates first, scrambling which tabs belong where.
+                tabs[i].spaceId = s.spaceId
                 if s.pinned { tabs[i].pinned = true }
                 if let fid = s.folderId, let fuid = UUID(uuidString: fid),
                    folders.contains(where: { $0.id == fuid }) {
@@ -737,7 +749,13 @@ final class BrowserModel: ObservableObject {
                 }
             }
         }
-        if let firstId { select(firstId) }
+        // Reopen in the LAST active Space (persisted by AppModel), selecting one of its tabs — not the
+        // first restored tab (which was scrambling the reopen onto the first Space). The Core's
+        // activeSpaceId arrives async with the same value, so there's no extra switch/flash.
+        let lastSpace = UserDefaults.standard.string(forKey: "melon.lastActiveSpaceId")
+        if let lastSpace { currentSpaceId = lastSpace }
+        let pick = tabs.first(where: { lastSpace != nil && $0.spaceId == lastSpace })?.id ?? firstId
+        if let pick { select(pick) }
         return firstId != nil
     }
 

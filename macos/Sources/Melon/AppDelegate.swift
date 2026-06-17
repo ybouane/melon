@@ -77,6 +77,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(file, "Open Location…", #selector(MainWindowController.focusAddressCommand(_:)), "l", target: wc)
         add(file, "Open File…", #selector(MainWindowController.openFileCommand(_:)), "o", target: wc)
         file.addItem(.separator())
+        add(file, "Save", #selector(MainWindowController.saveCommand(_:)), "s", target: wc)
+        file.addItem(.separator())
         add(file, "Print…", #selector(MainWindowController.printCommand(_:)), "p", target: wc)
         file.addItem(.separator())
         add(file, "Reopen Closed Tab", #selector(MainWindowController.reopenClosedTabCommand(_:)), "t", [.command, .shift], target: wc)
@@ -110,7 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(view, "Zoom In", #selector(MainWindowController.zoomInCommand(_:)), "+", target: wc)
         add(view, "Zoom Out", #selector(MainWindowController.zoomOutCommand(_:)), "-", target: wc)
         view.addItem(.separator())
-        add(view, "Toggle Sidebar", #selector(MainWindowController.toggleSidebarCommand(_:)), "s", target: wc)
+        add(view, "Toggle Sidebar", #selector(MainWindowController.toggleSidebarCommand(_:)), "/", target: wc)
         add(view, "Toggle Split View", #selector(MainWindowController.toggleSplitCommand(_:)), "\\", target: wc)
         add(view, "Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])
 
