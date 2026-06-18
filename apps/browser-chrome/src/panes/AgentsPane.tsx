@@ -8,7 +8,7 @@
  * history (↑/↓), Enter-to-send / Shift+Enter newline, and a control footer (mode · model · stop).
  * The tab title + favicon reflect the session state (processing · needs-you · done).
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
@@ -16,7 +16,6 @@ import { useClient, useCoreEvent } from "@melon/client";
 import type { AgentEvent, AgentRun, AgentRunId, AgentState, PlatformInfo } from "@melon/types";
 import { paneParams } from "./util.js";
 import { toolURL } from "../toolUrl.js";
-import { Dropdown } from "../components/Dropdown.js";
 import { EffortSlider, type Effort } from "../components/EffortSlider.js";
 
 const lsGet = (k: string): string | null => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -119,6 +118,18 @@ const PERM_MODES = [
   { id: "bypassPermissions", label: "Full access", desc: "No prompts — use with care" },
 ];
 const PERM_LABEL: Record<string, string> = Object.fromEntries(PERM_MODES.map((m) => [m.id, m.label]));
+
+/**
+ * Per-harness reasoning capabilities, so the effort/thinking controls match the selected model:
+ *  • Claude — a discrete effort scale (low…max, mapped to a thinking-token budget) PLUS a separate
+ *    "extended thinking" on/off toggle.
+ *  • Codex / OpenAI o-series — inherent reasoning effort (low/medium/high; no "max", no toggle).
+ *  • Others (Cursor/OpenCode) — a basic low/medium/high effort, no extended-thinking toggle.
+ */
+function modelCaps(harness?: string): { efforts: Effort[]; thinking: boolean } {
+  if (harness === "claude") return { efforts: ["low", "medium", "high", "max"], thinking: true };
+  return { efforts: ["low", "medium", "high"], thinking: false };
+}
 
 /** A square SVG dot data-URI in the state colour — used as the live tab favicon. */
 function faviconFor(state: AgentState): string {
@@ -424,12 +435,15 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     }
   };
 
-  // Autogrow the textarea.
-  useEffect(() => {
+  // Autogrow the textarea: ONE row when empty, growing to a 180px cap. useLayoutEffect runs pre-paint
+  // (no flash), and the scrollHeight>0 guard means a not-yet-laid-out element (opened in a background/
+  // hidden tab) keeps the CSS one-row base instead of mis-measuring into a full-height box.
+  useLayoutEffect(() => {
     const ta = taRef.current;
     if (!ta) return;
-    ta.style.height = "0px";
-    ta.style.height = Math.min(ta.scrollHeight, 180) + "px";
+    ta.style.height = "auto";
+    const sh = ta.scrollHeight;
+    if (sh > 0) ta.style.height = Math.min(Math.max(sh, 44), 180) + "px";
   }, [composer]);
 
   // Auto-focus the composer on mount and whenever this tab becomes visible/focused, so you can type
@@ -457,12 +471,25 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     return () => window.removeEventListener("click", close);
   }, [menuOpen]);
 
+  // Keep the reasoning controls valid for the selected model: clamp the effort to the model's scale and
+  // turn off extended thinking for models that don't have it (e.g. Codex/OpenAI).
+  useEffect(() => {
+    const ap = platforms.find((p) => p.id === (current?.adapter ?? draftPlatform));
+    const mid = creating ? draftModel : (current?.model ?? draftModel);
+    const caps = modelCaps(ap?.models.find((m) => m.id === mid)?.harness ?? ap?.id);
+    if (!caps.efforts.includes(effort)) setEffort(caps.efforts[caps.efforts.length - 1]!);
+    if (!caps.thinking && thinking) setThinking(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftModel, draftPlatform, current?.model, current?.adapter, creating, platforms]);
+
   if (!spaceId) return <div className="agent"><div className="agent-empty">Agents run in a folder-backed Space.</div><style>{CSS}</style></div>;
 
   const activePlatform = platforms.find((p) => p.id === (current?.adapter ?? draftPlatform));
   const models = activePlatform?.models ?? [];
   const curModelId = creating ? draftModel : (current?.model ?? draftModel);
   const modelShort = (models.find((m) => m.id === curModelId)?.label ?? "Model").replace(/^Claude\s+/, "");
+  const caps = modelCaps(models.find((m) => m.id === curModelId)?.harness ?? activePlatform?.id);
+  const shownEffort = caps.efforts.includes(effort) ? effort : caps.efforts[caps.efforts.length - 1]!;
 
   return (
     <div className="agent">
@@ -494,12 +521,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             platforms={platforms}
             draftPlatform={draftPlatform}
             setDraftPlatform={(p) => { setDraftPlatform(p); const pl = platforms.find((x) => x.id === p); const m = pl?.models.find((x) => x.available) ?? pl?.models[0]; if (m) setDraftModel(m.id); }}
-            draftModel={draftModel}
-            setDraftModel={setDraftModel}
             backend={backend}
             setBackend={setBackend}
-            effort={effort}
-            setEffort={setEffort}
             recent={runs}
             onContinue={(id) => { setActiveRun(id); setCreating(false); }}
             spaceId={spaceId}
@@ -582,7 +605,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             <div className="agent-menuwrap right">
               <button className="agent-modelbtn" onClick={(e) => { e.stopPropagation(); setMenuOpen(menuOpen === "model" ? null : "model"); }}>
                 <span className="agent-mm">{modelShort}</span>
-                <span className="agent-eff">{effort[0]!.toUpperCase() + effort.slice(1)}</span>
+                <span className="agent-eff">{shownEffort[0]!.toUpperCase() + shownEffort.slice(1)}</span>
                 <span className="agent-caret">▾</span>
               </button>
               {menuOpen === "model" && (
@@ -594,10 +617,12 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                     </button>
                   ))}
                   <div className="agent-pm-h">Reasoning effort</div>
-                  <div className="agent-effwrap"><EffortSlider value={effort} onChange={setEffort} /></div>
-                  <button className={`agent-thinkrow ${thinking ? "on" : ""}`} onClick={() => setThinking((t) => !t)}>
-                    Extended thinking<span className="agent-think-state">{thinking ? "On" : "Off"}</span>
-                  </button>
+                  <div className="agent-effwrap"><EffortSlider value={shownEffort} levels={caps.efforts} onChange={setEffort} /></div>
+                  {caps.thinking && (
+                    <button className={`agent-thinkrow ${thinking ? "on" : ""}`} onClick={() => setThinking((t) => !t)}>
+                      Extended thinking<span className="agent-think-state">{thinking ? "On" : "Off"}</span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -671,12 +696,8 @@ function NewSession(props: {
   platforms: PlatformInfo[];
   draftPlatform: string | null;
   setDraftPlatform: (p: string) => void;
-  draftModel: string;
-  setDraftModel: (m: string) => void;
   backend: "sdk" | "dashp";
   setBackend: (b: "sdk" | "dashp") => void;
-  effort: Effort;
-  setEffort: (e: Effort) => void;
   recent: AgentRun[];
   onContinue: (id: AgentRunId) => void;
   spaceId?: string;
@@ -692,7 +713,6 @@ function NewSession(props: {
   // An API key is only needed when NOT using a subscription-OAuth engine; dash-p uses your Claude
   // subscription, so it needs none.
   const showApiKey = !!pl?.apiKeyEnv && !usesDashp;
-  const modelOptions = (pl?.models ?? []).map((m) => ({ value: m.id, label: m.label, sub: m.available ? undefined : "n/a", disabled: !m.available }));
 
   return (
     <div className="agent-new">
@@ -776,15 +796,7 @@ function NewSession(props: {
             )}
 
             {pl.available && (
-              <div className="agent-setup-row gap">
-                <div className="agent-field">
-                  <div className="agent-field-k">Model</div>
-                  <Dropdown value={props.draftModel} options={modelOptions} onChange={props.setDraftModel} placeholder="Choose a model" minWidth={230} />
-                </div>
-                <div className="agent-field grow">
-                  <EffortSlider value={props.effort} onChange={props.setEffort} />
-                </div>
-              </div>
+              <div className="agent-setup-hint">Choose the model &amp; reasoning effort under the prompt, below.</div>
             )}
           </div>
         )}
@@ -912,8 +924,8 @@ const CSS = `
 .agent-session .dot{font-size:11px;width:12px;text-align:center}
 .agent-session-title{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px}
 .agent-session-plat{font-size:10px;color:var(--text-faint,#777);text-transform:capitalize}
-.agent-main{flex:1;display:flex;flex-direction:column;min-width:0}
-.agent-log{flex:1;overflow:auto;padding:18px 20px;display:flex;flex-direction:column;gap:14px}
+.agent-main{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+.agent-log{flex:1;min-height:0;overflow:auto;padding:18px 20px;display:flex;flex-direction:column;gap:14px}
 .agent-msg{display:flex;flex-direction:column;gap:3px;max-width:760px}
 .agent-msg.user{align-self:flex-end;align-items:flex-end}
 .agent-msg-role{font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text-faint,#7a7b80)}
@@ -949,7 +961,7 @@ const CSS = `
 .agent-allow{background:#1f6f43;border-color:#2a8a55;color:#fff}
 .agent-deny{background:transparent;border-color:#444;color:var(--text,#ddd)}
 .agent-composer{border-top:1px solid var(--border-subtle,#26272b);padding:10px 12px 12px;background:var(--bg,#191a1d);position:relative}
-.agent-composer textarea{width:100%;resize:none;background:var(--bg-raised,#232327);border:1px solid var(--border,#34353a);border-radius:13px;color:var(--text,#e6e7ea);padding:11px 13px;font:inherit;font-size:13px;line-height:1.5;outline:none;box-sizing:border-box}
+.agent-composer textarea{display:block;width:100%;resize:none;background:var(--bg-raised,#232327);border:1px solid var(--border,#34353a);border-radius:13px;color:var(--text,#e6e7ea);padding:11px 13px;font:inherit;font-size:13px;line-height:1.5;outline:none;box-sizing:border-box;min-height:44px;max-height:180px;height:44px;overflow-y:auto}
 .agent-composer textarea:focus{border-color:#3f6fb0}
 .agent-composer.busy textarea{border-color:#7a3a3a}
 /* inline slash autocomplete — rendered just above the field as you type "/" */
@@ -963,7 +975,9 @@ const CSS = `
 .agent-bar{display:flex;align-items:center;gap:8px;margin-top:9px}
 .agent-spacer{flex:1}
 .agent-menuwrap{position:relative}
-.agent-circ{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:50%;border:1px solid var(--border,#34353a);background:var(--bg-raised,#232327);color:var(--text-muted,#b3b4b9);cursor:pointer;flex:0 0 auto}
+.agent-circ{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:50%;border:1px solid var(--border,#34353a);background:var(--bg-raised,#232327);color:var(--text-muted,#b3b4b9);cursor:pointer;flex:0 0 auto;padding:0}
+.agent-circ span{display:flex;align-items:center;justify-content:center;line-height:0}
+.agent-circ svg{display:block}
 .agent-circ.ghost:hover{border-color:#4f8ff7;color:var(--text)}
 .agent-circ.send{background:#3a6fb5;border-color:#3a6fb5;color:#fff}
 .agent-circ.send:hover{background:#4279c4}
