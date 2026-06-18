@@ -47,9 +47,10 @@ cp "$BIN" "$APP/Contents/MacOS/Melon"
 # and its helpers resolvable. (install_name_tool may warn if it already exists — harmless.)
 install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/Melon" 2>/dev/null || true
 
-# App icon: generate AppIcon.icns from the brand logo (assets/melon-logo.png) so the Dock/Finder show
-# the watermelon. Uses sips + iconutil (always present on macOS); best-effort — a missing logo just skips.
-LOGO="$ROOT/assets/melon-logo.png"
+# App icon: generate AppIcon.icns from the brand logo (the soft-3D transparent mark) so the Dock/Finder
+# show the watermelon. Uses sips + iconutil (always present on macOS); best-effort — a missing logo skips.
+LOGO="$ROOT/assets/melon-logo-soft3d-transparent.png"
+[ -f "$LOGO" ] || LOGO="$ROOT/assets/melon-logo.png"
 if [ -f "$LOGO" ]; then
   ICONSET="$(mktemp -d)/AppIcon.iconset"; mkdir -p "$ICONSET"
   for s in 16 32 128 256 512; do
@@ -57,7 +58,7 @@ if [ -f "$LOGO" ]; then
     sips -z "$((s*2))" "$((s*2))" "$LOGO" --out "$ICONSET/icon_${s}x${s}@2x.png"  >/dev/null 2>&1
   done
   if iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns" 2>/dev/null; then
-    echo "==> app icon: AppIcon.icns generated from assets/melon-logo.png"
+    echo "==> app icon: AppIcon.icns generated from ${LOGO#$ROOT/}"
   else
     echo "==> app icon: iconutil failed (skipping)"
   fi
