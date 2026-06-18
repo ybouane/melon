@@ -234,7 +234,10 @@ final class BrowserModel: ObservableObject {
             let clean = MelonScheme.applyAction(url)
             host.loadHTML(MelonScheme.html(for: clean), baseURL: clean)
         } else if url.scheme == "chrome", !Self.safeChromeHosts.contains(url.host ?? "") {
-            // Block Browser-dependent chrome:// pages (they crash in Mode B) — show a notice instead.
+            // Browser-dependent chrome:// pages (chrome://settings, …) crash in Mode B (the page derefs a
+            // null Browser). Hosting them in a windowless host Browser is WIP — Browser::Create itself trips
+            // a Chromium CHECK in Mode B (see engine makeWebUIView, gated off pending a symbol-build debug).
+            // For now, show a safe notice instead of crashing.
             host.loadHTML(MelonScheme.chromePageUnavailable(url.host ?? ""), baseURL: URL(string: "melon://start")!)
         } else {
             // A `melon://<tool>/` page can only load once the Core socket is up. If it's not yet, remember
@@ -779,6 +782,30 @@ final class BrowserModel: ObservableObject {
         extChanged(info.id)
     }
 
+    /// Right-click ▸ AutoFill Password (relayed from the engine context menu): fill a saved login for the
+    /// page's origin into the active tab. One match → fill it; several → a native picker at the cursor.
+    func autofillFromContextMenu(pageURL: String) {
+        guard let store = passwords, let id = activeTabId, let h = hosts[id],
+              let u = URL(string: pageURL), let origin = PasswordAutofill.origin(of: u) else { return }
+        let matches = store.matches(origin: origin)
+        guard !matches.isEmpty else {
+            let a = NSAlert(); a.messageText = "No saved passwords"
+            a.informativeText = "Melon has no saved login for \(u.host ?? origin)."
+            a.runModal(); return
+        }
+        func fill(_ c: Credential) {
+            h.evaluateJS(PasswordAutofill.script(creds: [(username: c.username, password: c.password)])) { _ in }
+        }
+        if matches.count == 1 { fill(matches[0]); return }
+        // Several saved logins → a native picker at the cursor (popUp is modal, so `target` stays alive).
+        let target = ClosureMenuTarget()
+        let menu = NSMenu()
+        for c in matches {
+            menu.addItem(target.item(c.username.isEmpty ? "(no username)" : c.username) { fill(c) })
+        }
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+
     /// Inject the password content script into a freshly-loaded page: autofill a saved credential, and if
     /// the script reports a just-submitted login, offer to save it via the native banner.
     private func runPasswordAutofill(tabId: UUID, origin: String, host: String) {
@@ -941,4 +968,16 @@ final class BrowserModel: ObservableObject {
         }
         return Prefs.shared.searchURL(q)
     }
+}
+
+/// Builds NSMenuItems whose action runs a closure — used for the small AutoFill credential picker.
+@MainActor
+final class ClosureMenuTarget: NSObject {
+    private var actions: [() -> Void] = []
+    func item(_ title: String, _ run: @escaping () -> Void) -> NSMenuItem {
+        let i = NSMenuItem(title: title, action: #selector(fire(_:)), keyEquivalent: "")
+        i.target = self; i.tag = actions.count; actions.append(run)
+        return i
+    }
+    @objc private func fire(_ sender: NSMenuItem) { actions[sender.tag]() }
 }

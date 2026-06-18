@@ -295,6 +295,7 @@ final class MainWindowController: NSWindowController {
         // must use the native web-view tool-tab system, never a peek window or a regular tab.
         case "open-peek", "open-window":
             if let u = URL(string: url) { if !openToolURL(u) { openLittleArc(u) } }
+        case "autofill":      browser.autofillFromContextMenu(pageURL: url)
         case "view-source":   if let u = URL(string: "view-source:" + url) { browser.newTab(url: u) }
         case "enter-fullscreen": enterHTMLFullscreen()
         case "exit-fullscreen":  exitHTMLFullscreen()
@@ -884,6 +885,9 @@ final class MainWindowController: NSWindowController {
         a.addButton(withTitle: "Clear"); a.addButton(withTitle: "Cancel")
         if let window { a.beginSheetModal(for: window) { [weak self] r in if r == .alertFirstButtonReturn { self?.history.clear() } } }
     }
+    @objc func showChromeSettingsCommand(_ sender: Any?) { browser.go("chrome://settings") }
+    @objc func showChromeFlagsCommand(_ sender: Any?) { browser.newTab(url: URL(string: "chrome://flags")) }
+    @objc func showChromeExtensionsCommand(_ sender: Any?) { browser.go("chrome://extensions") }
     @objc func showAllHistoryCommand(_ sender: Any?) { browser.newTab(url: URL(string: "melon://history")) }
     @objc func showBookmarksCommand(_ sender: Any?) { browser.newTab(url: URL(string: "melon://bookmarks")) }
     @objc func showPasswordsCommand(_ sender: Any?) { browser.newTab(url: URL(string: "melon://passwords")) }

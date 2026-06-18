@@ -131,6 +131,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(develop, "Toggle Developer Tools", #selector(MainWindowController.toggleDevToolsCommand(_:)), "i", [.command, .option], target: wc)
         add(develop, "View Source", #selector(MainWindowController.viewSourceCommand(_:)), "u", [.command, .option], target: wc)
         develop.addItem(.separator())
+        add(develop, "Experimental Features (chrome://flags)", #selector(MainWindowController.showChromeFlagsCommand(_:)), target: wc)
+        develop.addItem(.separator())
         let inspectNote = NSMenuItem(title: "Inspect Element — right-click any page (opens DevTools)", action: nil, keyEquivalent: "")
         inspectNote.isEnabled = false
         develop.addItem(inspectNote)

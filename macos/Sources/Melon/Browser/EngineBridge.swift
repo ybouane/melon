@@ -166,6 +166,10 @@ final class EngineBridge {
     /// once the framework adds it (selectors makeExtensionOptionsViewForId: / closeExtensionOptionsView:).
     @objc optional func makeExtensionOptionsView(forId id: String) -> NSView?
     @objc(closeExtensionOptionsView:) optional func closeExtensionOptionsView(_ view: NSView)
+    /// Host a Browser-dependent chrome:// WebUI page (chrome://settings, …) in a windowless host Browser
+    /// (so it renders instead of crashing). Returns the view to put in a window; nil if unavailable.
+    @objc optional func makeWebUIView(_ urlString: String) -> NSView?
+    @objc(closeWebUIView:) optional func closeWebUIView(_ view: NSView)
     /// Trigger a keyless Web-Store install for a CRX/extension id (routes via the engine, §15).
     func installExtension(fromWebStoreId id: String)
     /// Register a callback fired when the installed-extension set changes.
