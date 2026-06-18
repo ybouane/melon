@@ -287,6 +287,12 @@ NS_ASSUME_NONNULL_BEGIN
 // shell shows the returned view in a window and calls -closeExtensionOptionsView: when it closes.
 - (nullable NSView*)makeExtensionOptionsViewForId:(NSString*)extId;
 - (void)closeExtensionOptionsView:(NSView*)view;
+
+// Host a Browser-DEPENDENT chrome:// WebUI page (chrome://settings, history, …) in a windowless host
+// Browser so it renders instead of crashing in Mode B; returns the view for the shell to put in a window.
+// The shell calls -closeWebUIView: when the window closes.
+- (nullable NSView*)makeWebUIView:(NSString*)urlString;
+- (void)closeWebUIView:(NSView*)view;
 // Trigger a keyless Web-Store install for an extension id (routes via the engine, §15). Downloads
 // the .crx from the Google CRX endpoint (prodversion=120.0.6099.0) and installs it via
 // extensions::CrxInstaller into the engine's Profile. The selector matches the Swift shell's

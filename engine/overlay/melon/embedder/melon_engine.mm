@@ -162,6 +162,9 @@
 #include "extensions/common/manifest_handlers/options_page_info.h"
 #include "chrome/browser/ui/webui/chrome_web_ui_controller_factory.h"
 #include "content/public/browser/web_ui_controller_factory.h"
+#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/cpp/simple_url_loader.h"
@@ -572,6 +575,7 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
   kMelonCtxViewSource,
   kMelonCtxInspectElement,
   kMelonCtxEmoji,           // macOS Emoji & Symbols palette ([NSApp orderFrontCharacterPalette:])
+  kMelonCtxAutoFill,        // AutoFill from Melon's password manager (relays "autofill" + page url)
   // Extension-provided items use tags >= this base; the offset from it indexes _extMenuIds.
   kMelonCtxExtensionItemBase = 100000,
 };
@@ -839,10 +843,13 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
                                   tag:kMelonCtxPasteAndMatchStyle
                               enabled:canPaste]];
     [menu addItem:[self itemWithTitle:@"Select All" tag:kMelonCtxSelectAll enabled:canSelectAll]];
-    // The macOS Emoji & Symbols palette, reusing the system picker exactly like Chrome does — it inserts
-    // into the focused web input via the standard insertText: path. (Full AutoFill for web fields needs
-    // Chrome's autofill stack, which a Mode-B bare WebContents doesn't have.)
     [menu addItem:[NSMenuItem separatorItem]];
+    // AutoFill from Melon's password manager — relays to the shell, which looks up saved logins for this
+    // page's origin and fills (or shows a picker for multiple). The shell owns the Keychain store, so the
+    // engine just triggers it with the page URL.
+    [menu addItem:[self itemWithTitle:@"AutoFill Password" tag:kMelonCtxAutoFill enabled:YES]];
+    // The macOS Emoji & Symbols palette, reusing the system picker exactly like Chrome does — it inserts
+    // into the focused web input via the standard insertText: path.
     [menu addItem:[self itemWithTitle:@"Emoji & Symbols" tag:kMelonCtxEmoji enabled:YES]];
     [menu addItem:[NSMenuItem separatorItem]];
   } else if (!hasSelection) {
@@ -1039,6 +1046,12 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
       // Open the system Emoji & Symbols palette; it inserts into the focused (web) input via the
       // standard insertText: path, exactly as it does for native fields.
       [NSApp orderFrontCharacterPalette:nil];
+      break;
+    case kMelonCtxAutoFill:
+      // Relay to the shell with the page URL; it fills from the Keychain password store for this origin.
+      if (melon::g_contextMenuObserver) {
+        melon::g_contextMenuObserver(@"autofill", base::SysUTF8ToNSString(_pageURL));
+      }
       break;
     case kMelonCtxCopyLinkAddress: {
       NSLog(@"[MelonEngine] context menu: Copy Link Address");
@@ -2771,6 +2784,17 @@ class MelonDevToolsDelegate : public DevToolsUIBindings::Delegate,
     if (!is_docked_) {
       return;
     }
+    // A docking request from the UNDOCKED window arrives as SetIsDocked(true) followed by this bounds
+    // update (which carries the side). Translate it into a "dock-<side>" action so the shell tears down
+    // the standalone window and rebuilds a DOCKED front-end in the pane — otherwise the front-end would
+    // just dock inside its own undocked window (the redock-does-nothing bug).
+    if (pending_dock_) {
+      pending_dock_ = false;
+      NSString* side = DockSideFromInspectedBounds(rect) ?: @"bottom";
+      NSLog(@"[MelonEngine] DEVTOOLS_DOCKCTL re-dock from undocked → dock-%@", side);
+      FireDockAction([NSString stringWithFormat:@"dock-%@", side]);
+      return;
+    }
     // Relay the EXACT geometry the front-end wants for the inspected page (its view fills the card; this
     // is the sub-rect, top-left origin, DIPs, it leaves blank for the page). The Swift shell positions
     // the page there — so there is no blank gap and the page tracks the front-end's panels/dock side.
@@ -2791,11 +2815,16 @@ class MelonDevToolsDelegate : public DevToolsUIBindings::Delegate,
   // learn the side (the front-end always follows a dock with a bounds update).
   void SetIsDocked(bool is_docked) override {
     NSLog(@"[MelonEngine] DEVTOOLS_DOCKCTL setIsDocked(%@)", is_docked ? @"YES" : @"NO");
+    const bool was_docked = is_docked_;
     is_docked_ = is_docked;
     if (!is_docked) {
       last_side_ = nil;
       NSLog(@"[MelonEngine] DEVTOOLS_DOCKCTL undock");
       FireDockAction(@"undock");
+    } else if (!was_docked) {
+      // Undocked → docked: the user clicked a dock side in the standalone window. The side arrives in the
+      // next SetInspectedPageBounds; flag it so we emit "dock-<side>" there (re-dock into the pane).
+      pending_dock_ = true;
     }
   }
 
@@ -2859,6 +2888,7 @@ class MelonDevToolsDelegate : public DevToolsUIBindings::Delegate,
   raw_ptr<content::WebContents> inspected_;  // cleared in WebContentsDestroyed().
   base::RepeatingCallback<void(NSString*)> on_dock_action_;
   bool is_docked_ = true;        // front-end is created docked (dockSide query param + can_dock=true).
+  bool pending_dock_ = false;    // set on undocked→docked; the next bounds update emits "dock-<side>".
   NSString* __strong last_side_ = nil;  // last dock side we reported, to de-dup repeated bounds.
 };
 
@@ -2967,6 +2997,13 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // page can't load in a bare tab → "blocked by client"). Retained for the app lifetime keyed by their
   // NSView; the shell releases one via -closeExtensionOptionsView: when its window closes.
   std::vector<std::unique_ptr<content::WebContents>> _extOptionsContents;
+  // A single windowless host `Browser` (skip_window_init) for Browser-DEPENDENT chrome:// WebUI pages
+  // (chrome://settings etc.). Their handlers call chrome::FindBrowserWithTab(wc) → which must find the
+  // WebContents in some Browser's TabStripModel, else it returns null and the page derefs it → crash. We
+  // park those WebContents in this host Browser's tab strip (it owns them) and host their NSView in a
+  // window. Raw pointer, intentionally leaked for the process lifetime (its destructor CHECKs an empty
+  // tab strip, which we can't guarantee at teardown). Created lazily on first use.
+  Browser* _webUIBrowser;
   // Latest renderer-reported preferred size for the live popup (NSZeroSize until the first report);
   // the Swift host reads it on appear so an already-sized popup opens at the right size immediately.
   NSSize _extPopupPreferredSize;
@@ -5142,6 +5179,64 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   std::erase_if(_extOptionsContents, [view](const std::unique_ptr<content::WebContents>& wc) {
     return wc && wc->GetNativeView().GetNativeNSView() == view;
   });
+}
+
+// The lazily-created windowless host Browser for Browser-dependent chrome:// WebUI. nil if no Profile yet.
+- (Browser*)webUIBrowser {
+  if (_webUIBrowser) {
+    return _webUIBrowser;
+  }
+  Profile* profile = [self profileForId:@"default"];
+  if (!profile) {
+    return nullptr;
+  }
+  // skip_window_init_for_testing → a real Browser with a working TabStripModel but NO BrowserView/Widget
+  // (no on-screen window). That's exactly enough for chrome::FindBrowserWithTab to resolve, without the
+  // Views UI we replaced with the native shell.
+  Browser::CreateParams params(Browser::TYPE_NORMAL, profile, /*user_gesture=*/false);
+  params.set_skip_window_init_for_testing(true);
+  _webUIBrowser = Browser::Create(params);
+  NSLog(@"[MelonEngine] created windowless WebUI host Browser (%p) for chrome:// pages", _webUIBrowser);
+  return _webUIBrowser;
+}
+
+// Host a Browser-DEPENDENT chrome:// WebUI page (chrome://settings, history, …) in the windowless host
+// Browser's tab strip so FindBrowserWithTab resolves (no crash). Returns the WebContents' NSView for the
+// shell to put in a window; nil if the browser isn't up or the URL isn't a chrome:// page.
+- (NSView*)makeWebUIView:(NSString*)urlString {
+  Browser* browser = [self webUIBrowser];
+  if (!browser) {
+    return nil;
+  }
+  GURL url(ToStd(urlString));
+  if (!url.is_valid() || !url.SchemeIs("chrome")) {
+    return nil;
+  }
+  content::WebContents::CreateParams params(browser->profile());
+  std::unique_ptr<content::WebContents> contents = content::WebContents::Create(params);
+  content::WebContents* raw = contents.get();
+  // Background insert (foreground=false) to avoid activation paths that might touch the (null) window.
+  browser->tab_strip_model()->AppendWebContents(std::move(contents), /*foreground=*/false);
+  raw->GetController().LoadURL(url, content::Referrer(), ui::PAGE_TRANSITION_TYPED, std::string());
+  raw->WasShown();
+  NSView* v = raw->GetNativeView().GetNativeNSView();
+  NSLog(@"[MelonEngine] makeWebUIView %@ -> hosted in windowless Browser", urlString);
+  return v;
+}
+
+// Close the WebUI WebContents backing `view` (its window closed) from the host Browser's tab strip.
+- (void)closeWebUIView:(NSView*)view {
+  if (!_webUIBrowser) {
+    return;
+  }
+  TabStripModel* tsm = _webUIBrowser->tab_strip_model();
+  for (int i = 0; i < tsm->count(); ++i) {
+    content::WebContents* wc = tsm->GetWebContentsAt(i);
+    if (wc && wc->GetNativeView().GetNativeNSView() == view) {
+      tsm->CloseWebContentsAt(i, TabCloseTypes::CLOSE_NONE);
+      return;
+    }
+  }
 }
 
 - (void)installExtensionFromWebStoreId:(NSString*)extId {
