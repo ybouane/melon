@@ -160,6 +160,8 @@
 #include "extensions/common/manifest_handlers/content_scripts_handler.h"
 #include "extensions/common/manifest_handlers/icons_handler.h"
 #include "extensions/common/manifest_handlers/options_page_info.h"
+#include "chrome/browser/ui/webui/chrome_web_ui_controller_factory.h"
+#include "content/public/browser/web_ui_controller_factory.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/cpp/simple_url_loader.h"
@@ -1403,6 +1405,21 @@ void InstallProcessKeepAlive() {
   NSLog(@"[MelonEngine] installed process-lifetime ScopedKeepAlive(BROWSER) — chrome will not "
         @"auto-quit when the last (e.g. DevTools) window closes; Melon's Swift shell owns the app "
         @"lifetime.");
+}
+
+// Register Chrome's WebUI controller factory so chrome:// pages (settings, password-manager, flags,
+// version, extensions, components, …) resolve to their real WebUI controllers and render. Normal Chrome
+// does this in ChromeBrowserMainParts; Mode B never runs that, so without it a chrome:// navigation finds
+// no factory and renders blank. Inert until a chrome:// page is actually visited. Idempotent.
+void RegisterChromeWebUIFactory() {
+  static bool registered = false;
+  if (registered) {
+    return;
+  }
+  registered = true;
+  content::WebUIControllerFactory::RegisterFactory(
+      ChromeWebUIControllerFactory::GetInstance());
+  NSLog(@"[MelonEngine] registered ChromeWebUIControllerFactory — chrome:// WebUI pages enabled.");
 }
 
 // ── Keep a single Melon-owned Profile alive for the process lifetime (TASK 1 crash fix) ─────────
@@ -3098,6 +3115,10 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     // lifetime. See InstallProcessKeepAlive. (This is what makes Inspect Element OPEN DevTools
     // rather than fire chrome::AttemptExit → [NSApp terminate:].)
     melon::InstallProcessKeepAlive();
+
+    // Enable Chrome's built-in chrome:// WebUI pages (settings, password-manager, flags, …) — Mode B
+    // doesn't run ChromeBrowserMainParts, which is what normally registers this factory.
+    melon::RegisterChromeWebUIFactory();
 
     // Unregister chrome's orphaned AppController from the notification centers so its window/app
     // handlers (windowDidBecomeMain → setLastProfile → BookmarkMenuBridge, etc.) can't fire/crash
@@ -5520,6 +5541,22 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     _extPopupDelegate.reset();
     _extPopupPreferredSize = NSZeroSize;
     NSLog(@"[MelonEngine] EXT_POPUP: dismissed");
+  }
+}
+
+// Re-assert the popup WebContents' visibility once the shell has placed its NSView in the on-screen
+// NSPopover (a real window + non-zero size). The WasShown() at CREATION time ran while the view was 0×0
+// and not yet in any window, so the compositor never attached a surface → blank popover. Calling it again
+// now — view in a real window, sized — attaches the surface so the popup actually paints. The shell calls
+// this from the popover's onAppear.
+- (void)presentExtensionPopupContents {
+  if (!_extPopupContents) {
+    return;
+  }
+  _extPopupContents->WasShown();
+  if (content::RenderWidgetHostView* rwhv =
+          _extPopupContents->GetRenderWidgetHostView()) {
+    rwhv->Show();
   }
 }
 

@@ -318,6 +318,10 @@ NS_ASSUME_NONNULL_BEGIN
 // Release the popup WebContents created above (call when the NSPopover closes).
 - (void)dismissExtensionPopup;
 
+// Re-assert the popup's visibility once the shell has placed its view in the on-screen NSPopover, so the
+// compositor attaches a surface and the popup paints (avoids the blank-popover race). Call from onAppear.
+- (void)presentExtensionPopupContents;
+
 // The live popup's latest renderer-reported preferred (content) size, or NSZeroSize before the first
 // report. The shell reads this when its popover appears so an already-loaded popup opens at the right
 // size; subsequent changes arrive via the "MelonExtensionPopupResized" NSNotification.
