@@ -161,7 +161,11 @@ final class EngineBridge {
     func listExtensions() -> [[String: Any]]
     func setExtension(_ id: String, enabled: Bool)
     func removeExtension(_ id: String)
-    func openExtensionOptions(_ id: String)
+    /// The extension's options page hosted in an extension-process WebContents (so it loads instead of
+    /// being blocked). Returns the view to put in a window; nil if no options page. Optional: present
+    /// once the framework adds it (selectors makeExtensionOptionsViewForId: / closeExtensionOptionsView:).
+    @objc optional func makeExtensionOptionsView(forId id: String) -> NSView?
+    @objc(closeExtensionOptionsView:) optional func closeExtensionOptionsView(_ view: NSView)
     /// Trigger a keyless Web-Store install for a CRX/extension id (routes via the engine, §15).
     func installExtension(fromWebStoreId id: String)
     /// Register a callback fired when the installed-extension set changes.

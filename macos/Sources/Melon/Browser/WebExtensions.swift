@@ -217,10 +217,13 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
 
     func openOptions(_ item: ExtItem) {
         if onEngine {
-            // The engine's openExtensionOptions only logs; open the options page (from listExtensions'
-            // optionsURL) as a normal Melon tab — that's exactly how chrome surfaces an options page.
-            if let s = item.optionsURL, let u = URL(string: s) { browser?.newTab(url: u) }
-            else { EngineBridge.shared.engine?.openExtensionOptions(item.id) }
+            // A chrome-extension:// options page can't load in a normal tab (ERR_BLOCKED_BY_CLIENT). Host it
+            // in an extension-process WebContents (returned by the engine) inside a standalone window.
+            if let v = EngineBridge.shared.engine?.makeExtensionOptionsView?(forId: item.id) ?? nil {
+                ExtensionOptionsWindow.show(v, title: "\(item.name) — Options") {
+                    EngineBridge.shared.engine?.closeExtensionOptionsView?(v)
+                }
+            }
             return
         }
         guard let ctx = contexts[item.id], let url = ctx.webExtension.hasOptionsPage ? ctx.optionsPageURL : nil else { return }
@@ -387,4 +390,38 @@ final class ExtWindowAdapter: NSObject, WKWebExtensionWindow {
     func isPrivate(for context: WKWebExtensionContext) -> Bool { false }
     func frame(for context: WKWebExtensionContext) -> CGRect { NSApp.mainWindow?.frame ?? .zero }
     func screenFrame(for context: WKWebExtensionContext) -> CGRect { NSApp.mainWindow?.screen?.frame ?? .zero }
+}
+
+/// Hosts an extension OPTIONS page (an engine-provided extension WebContents view) in its own window.
+@MainActor
+final class ExtensionOptionsWindow: NSObject, NSWindowDelegate {
+    static let shared = ExtensionOptionsWindow()
+    private var windows: [NSWindow] = []
+    private var closeHandlers: [ObjectIdentifier: () -> Void] = [:]
+
+    static func show(_ view: NSView, title: String, onClose: @escaping () -> Void) {
+        shared.present(view, title: title, onClose: onClose)
+    }
+
+    private func present(_ view: NSView, title: String, onClose: @escaping () -> Void) {
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 620),
+                           styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                           backing: .buffered, defer: false)
+        win.title = title
+        win.isReleasedWhenClosed = false
+        win.delegate = self
+        view.frame = win.contentView?.bounds ?? view.frame
+        view.autoresizingMask = [.width, .height]
+        win.contentView?.addSubview(view)
+        win.center()
+        win.makeKeyAndOrderFront(nil)
+        windows.append(win)
+        closeHandlers[ObjectIdentifier(win)] = onClose
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let win = notification.object as? NSWindow else { return }
+        windows.removeAll { $0 === win }
+        closeHandlers.removeValue(forKey: ObjectIdentifier(win))?()
+    }
 }

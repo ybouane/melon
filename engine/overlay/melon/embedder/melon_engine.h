@@ -283,7 +283,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSArray<NSDictionary<NSString*, id>*>*)listExtensions;
 - (void)setExtension:(NSString*)extId enabled:(BOOL)enabled;
 - (void)removeExtension:(NSString*)extId;
-- (void)openExtensionOptions:(NSString*)extId;
+// The extension's options page hosted in an extension-process WebContents (so it isn't blocked); the
+// shell shows the returned view in a window and calls -closeExtensionOptionsView: when it closes.
+- (nullable NSView*)makeExtensionOptionsViewForId:(NSString*)extId;
+- (void)closeExtensionOptionsView:(NSView*)view;
 // Trigger a keyless Web-Store install for an extension id (routes via the engine, §15). Downloads
 // the .crx from the Google CRX endpoint (prodversion=120.0.6099.0) and installs it via
 // extensions::CrxInstaller into the engine's Profile. The selector matches the Swift shell's

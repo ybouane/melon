@@ -569,6 +569,7 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
   kMelonCtxSavePageAs,
   kMelonCtxViewSource,
   kMelonCtxInspectElement,
+  kMelonCtxEmoji,           // macOS Emoji & Symbols palette ([NSApp orderFrontCharacterPalette:])
   // Extension-provided items use tags >= this base; the offset from it indexes _extMenuIds.
   kMelonCtxExtensionItemBase = 100000,
 };
@@ -836,6 +837,11 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
                                   tag:kMelonCtxPasteAndMatchStyle
                               enabled:canPaste]];
     [menu addItem:[self itemWithTitle:@"Select All" tag:kMelonCtxSelectAll enabled:canSelectAll]];
+    // The macOS Emoji & Symbols palette, reusing the system picker exactly like Chrome does — it inserts
+    // into the focused web input via the standard insertText: path. (Full AutoFill for web fields needs
+    // Chrome's autofill stack, which a Mode-B bare WebContents doesn't have.)
+    [menu addItem:[NSMenuItem separatorItem]];
+    [menu addItem:[self itemWithTitle:@"Emoji & Symbols" tag:kMelonCtxEmoji enabled:YES]];
     [menu addItem:[NSMenuItem separatorItem]];
   } else if (!hasSelection) {
     // Non-editable, no selection: still offer Copy/Select All (e.g. for selecting page text later).
@@ -1026,6 +1032,11 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
       break;
     case kMelonCtxSelectAll:
       wc->SelectAll();
+      break;
+    case kMelonCtxEmoji:
+      // Open the system Emoji & Symbols palette; it inserts into the focused (web) input via the
+      // standard insertText: path, exactly as it does for native fields.
+      [NSApp orderFrontCharacterPalette:nil];
       break;
     case kMelonCtxCopyLinkAddress: {
       NSLog(@"[MelonEngine] context menu: Copy Link Address");
@@ -2935,6 +2946,10 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // The popup's auto-sizing delegate (receives UpdatePreferredSize). Owned here so it outlives the
   // WebContents that points at it; reset alongside _extPopupContents.
   std::unique_ptr<melon::MelonPopupDelegate> _extPopupDelegate;
+  // Extension OPTIONS pages — each hosted in its own extension-process WebContents (a chrome-extension://
+  // page can't load in a bare tab → "blocked by client"). Retained for the app lifetime keyed by their
+  // NSView; the shell releases one via -closeExtensionOptionsView: when its window closes.
+  std::vector<std::unique_ptr<content::WebContents>> _extOptionsContents;
   // Latest renderer-reported preferred size for the live popup (NSZeroSize until the first report);
   // the Swift host reads it on appear so an already-sized popup opens at the right size immediately.
   NSSize _extPopupPreferredSize;
@@ -5059,23 +5074,53 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   }));
 }
 
-- (void)openExtensionOptions:(NSString*)extId {
+// Returns an NSView hosting the extension's options page in an extension-process WebContents (so its
+// chrome-extension:// page + bindings actually load — a bare tab gets ERR_BLOCKED_BY_CLIENT). The shell
+// puts the view in a standalone window. nil if the extension has no options page. The WebContents is
+// retained in _extOptionsContents; the shell calls -closeExtensionOptionsView: to release it.
+- (nullable NSView*)makeExtensionOptionsViewForId:(NSString*)extId {
+  Profile* profile = [self extensionProfile];
   extensions::ExtensionRegistry* registry = [self extensionRegistry];
-  if (!registry) {
-    return;
+  if (!profile || !registry) {
+    return nil;
   }
   const extensions::Extension* ext =
       registry->enabled_extensions().GetByID(ToStd(extId));
   if (!ext) {
-    return;
+    return nil;
   }
   GURL options = extensions::OptionsPageInfo::GetOptionsPage(ext);
   if (options.is_empty()) {
-    return;
+    NSLog(@"[MelonEngine] openExtensionOptions %@: no options page", extId);
+    return nil;
   }
-  // MELON_TODO(options-ui): open the options page in a Melon tab. We have the URL; routing it to
-  // a new WebContents/tab belongs to the shell, so this surfaces it rather than forcing a window.
-  NSLog(@"[MelonEngine] openExtensionOptions %@ -> %s", extId, options.spec().c_str());
+  // Same recipe as the action popup: the extension's SiteInstance (its dedicated process, where the
+  // chrome.* bindings live) + an extension WebContents observer, so the options page isn't blocked and
+  // its scripts run. View type kTabContents (it's a full page, not a popup).
+  scoped_refptr<content::SiteInstance> site_instance =
+      content::SiteInstance::CreateForURL(profile, options);
+  content::WebContents::CreateParams create_params(profile, std::move(site_instance));
+  std::unique_ptr<content::WebContents> wc = content::WebContents::Create(create_params);
+  content::WebContents* raw = wc.get();
+  extensions::SetViewType(raw, extensions::mojom::ViewType::kTabContents);
+  if (extensions::ExtensionsBrowserClient* ext_client =
+          extensions::ExtensionsBrowserClient::Get()) {
+    ext_client->CreateExtensionWebContentsObserver(raw);
+  }
+  raw->GetController().LoadURL(options, content::Referrer(),
+                              ui::PAGE_TRANSITION_AUTO_TOPLEVEL, std::string());
+  raw->WasShown();
+  NSView* v = raw->GetNativeView().GetNativeNSView();
+  _extOptionsContents.push_back(std::move(wc));
+  NSLog(@"[MelonEngine] openExtensionOptions %@ -> %s (hosted)", extId, options.spec().c_str());
+  return v;
+}
+
+// Release the options-page WebContents backing `view` (its window closed).
+- (void)closeExtensionOptionsView:(NSView*)view {
+  std::erase_if(_extOptionsContents, [view](const std::unique_ptr<content::WebContents>& wc) {
+    return wc && wc->GetNativeView().GetNativeNSView() == view;
+  });
 }
 
 - (void)installExtensionFromWebStoreId:(NSString*)extId {
@@ -5430,6 +5475,10 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 
   raw->GetController().LoadURL(popup_url, content::Referrer(),
                               ui::PAGE_TRANSITION_AUTO_TOPLEVEL, std::string());
+  // Mark the popup VISIBLE so its renderer actually composites frames. Mode B has no Browser/occlusion
+  // tracker to flip visibility when the NSView is placed in the popover, so without this the WebContents
+  // stays hidden and the popover renders BLANK.
+  raw->WasShown();
   NSView* v = raw->GetNativeView().GetNativeNSView();
   _extPopupContents = std::move(popup);   // single popup at a time; replaces/destroys the previous
   NSLog(@"[MelonEngine] EXT_POPUP %@: hosting popup %s (tabId=%d)", extId,
