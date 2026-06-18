@@ -1,0 +1,142 @@
+---
+name: updating-chromium
+description: Update Melon's Chromium base to a new ungoogled-chromium-macos release — pin the tag, re-sync source, re-apply ungoogled + Melon patches (fixing rejects), reconcile the engine overlay against changed Chromium APIs, rebuild the framework + app, and verify the engine still works. Use when bumping Chromium / ungoogled-chromium versions or when a new ungoogled-chromium-macos tag is released.
+---
+
+# Updating Chromium (Melon engine base)
+
+Melon embeds Chromium via the **ungoogled-chromium-macos** project, layered with **Melon's own patches**
+(`engine/patches/melon/`) and a compiled **engine overlay** (`engine/overlay/melon/embedder/`, Mode B —
+bare `WebContents`, no `Browser`). A version bump means: re-sync Chromium, re-apply both patch layers,
+**fix patch rejects and overlay compile breaks caused by Chromium API churn**, rebuild, and verify.
+
+This is a long, mostly-mechanical process with two judgement-heavy spots: **patch rejects** (step 4) and
+**overlay API breaks** (step 7). Budget hours; the full Chromium build is very large.
+
+## Before you start
+
+- Work on `main` (no worktrees). Commit/stash any in-progress work first.
+- Disk: the Chromium source is tens of GB; the build output is large. Ensure space.
+- All scripts live in `engine/build/` and are run from the `engine/` dir. `config.env` holds the pinned
+  ref (`UC_MACOS_REF`). The Melon patch layer is applied only when `MELON_INTEGRATE=1`.
+- The project owner usually runs the heavy compiles. Prefer to **print the command and the check** for
+  each long step rather than spawning multi-hour builds unprompted; resume verification once they finish.
+
+## Steps
+
+Run from `engine/`. Each step lists **what to check** and **likely corrections**.
+
+### 1. Pin the new release
+```bash
+./build/update-engine.sh [TAG]      # TAG omitted = latest tag on ungoogled-chromium-macos
+```
+- **Check:** `config.env` now has `UC_MACOS_REF="<TAG>"`. Note the Chromium milestone the tag targets
+  (the ungoogled-chromium-macos release notes / its `chromium_version` file) — you'll want it for judging
+  API changes.
+
+### 2. Checkout the tag + submodule
+```bash
+./build/00-bootstrap.sh             # add --install on a fresh machine for greadlink/ninja/etc.
+```
+- **Check:** `engine/ungoogled-chromium-macos` is at the new tag; submodules present.
+
+### 3. Re-sync Chromium source (huge download)
+```bash
+CLEAN=1 ./build/10-sync.sh          # CLEAN=1 wipes a partial/old tree first
+```
+- **Check:** completes; `build/src/.melon_synced` exists; `build/src/third_party` is populated.
+- **If it fails partway:** re-run with `CLEAN=1` (a partial gclient tree can't be reused).
+
+### 4. Apply patches — ungoogled + Melon (judgement-heavy)
+```bash
+MELON_INTEGRATE=1 ./build/20-apply.sh
+```
+Order matters: prune → ungoogled patch series → domain substitution → **Melon patches on top**
+(Melon re-enables extensions/Web-Store that ungoogled disables).
+- **Check:** no patch in the ungoogled series or `engine/patches/melon/` is rejected.
+- **NOT cleanly re-runnable** (domain substitution edits in place). If it fails, redo from a clean tree:
+  `CLEAN=1 ./build/10-sync.sh && MELON_INTEGRATE=1 ./build/20-apply.sh`.
+- **If a Melon patch rejects** (the new Chromium changed the lines it touches):
+  ```bash
+  cd engine/ungoogled-chromium-macos/build/src
+  quilt push -f          # force-apply, leaving .rej files
+  # hand-edit the target file(s) so the intent of the patch holds against the new code
+  quilt refresh          # regenerate the patch from your edits
+  ```
+  Then **re-export** the refreshed patch back into `engine/patches/melon/` (see that dir's README).
+  Read the `.rej` to understand what upstream changed; preserve the patch's *intent*, not its exact lines.
+
+### 5. Configure (gn)
+```bash
+./build/25-configure.sh
+```
+- **Check:** gn gen succeeds. New Chromium may add/rename/remove **GN args or deps**. If gn errors on an
+  unknown/!changed arg, reconcile `args.gn` / the configure script against upstream's current flags.
+
+### 6. Full Chromium build (very long)
+```bash
+./build/30-build.sh
+```
+- **Check:** builds to completion. First failures are usually in **Chromium itself** (toolchain/deps) —
+  rare if sync+configure were clean; if so it's typically a missing dep or a stale arg from step 5.
+
+### 7. Build the engine overlay + framework (overlay API reconciliation)
+```bash
+./build/35-build-framework.sh --check     # FAST compile-check of the overlay only — DO THIS FIRST
+```
+This compiles `engine/overlay/melon/embedder/` (`melon_engine.mm`, `melon_main_delegate.mm`, …) against
+the new Chromium headers. **This is where Chromium internal-API churn surfaces.**
+- **Check:** `--check` compiles with no errors.
+- **Likely corrections** (the overlay uses many non-stable Chromium APIs — expect some to move):
+  - **Renamed/moved classes or headers** — update the `#include` and the symbol (Chromium relocates
+    `chrome/browser/...`, `components/...`, `content/...` constantly). Search the new tree for the new name.
+  - **Changed method signatures** (extra params, `std::optional`, `base::span`, callback shapes) — update
+    call sites. The fork has its own quirks (`base::DictValue`/`base::ListValue`, `JSONReader::Read`
+    needing options, `extensions::mojom::ViewType`, `SiteInstance::CreateForURL`, …); match the new headers.
+  - **Removed APIs** — find the upstream replacement (check how current Chrome calls it).
+  - **`WebContents`/extension/devtools/autofill/password plumbing** — these are the most churn-prone
+    (see `memory/mode-b-input-and-capture-gotchas.md` and `engine-*` memories for the exact seams Melon
+    relies on: `MelonURLLoaderFactory`, the context menu, extension popup/options, DevTools front-end,
+    `WasShown`, `ChromeWebUIControllerFactory` registration).
+- Iterate `--check` until clean, **then** the full relink:
+  ```bash
+  ./build/35-build-framework.sh           # full framework link (incremental after --check)
+  ```
+  - **Check:** "Built + staged …/Melon.framework", no undefined symbols at link.
+
+### 8. Branding + assemble the app
+```bash
+./branding/apply-branding.sh             # if present — re-skins chrome:// / strings to Melon
+./tooling/build-app.sh                    # swift build + embed framework + sign → dist/Melon.app
+```
+- **Check:** app assembles + signs (stable "Melon Dev" identity). Re-skinning Chrome's WebUI is a
+  recurring cost — keep branding overrides thin (string/CSS), not page forks, so they survive bumps.
+
+## Verify it actually works (do not skip)
+
+Launch with the engine and smoke-test. Capture screenshots to confirm rendering.
+```bash
+pkill -f "Melon.app/Contents/MacOS/Melon"; rm -f /tmp/melon-shot.png
+MELON_FORCE_ENGINE=1 dist/Melon.app/Contents/MacOS/Melon --melon-shot /tmp/melon-shot.png &
+sleep 16; # then read /tmp/melon-shot.png   (or kill -USR1 <pid> with MELON_SHOT_PATH set)
+```
+Checklist (open each, screenshot, confirm it renders — not blank/crashed):
+1. **Boot** — log shows "engine live" + "Core launched … listening on unix socket"; window renders.
+2. **A real web page** loads (e.g. open a site) — compositing works.
+3. **Tool tabs** — `melon://terminal` (live shell), `melon://editor`, `melon://git` render in tool mode.
+4. **`chrome://` WebUI** — `chrome://version`, `chrome://settings`, `chrome://password-manager`,
+   `chrome://flags` render (they depend on `ChromeWebUIControllerFactory` being registered + profile
+   keyed services).
+5. **Extensions** — install one; its toolbar popup + options page render (not blank).
+6. **Context menu** — right-click a text field shows the items incl. Emoji & Symbols.
+7. **DevTools** — opens docked; undock into a window stays open.
+8. **No crash** in the run log (`grep -iE "crash|fatal|FATAL|undefined symbol"`).
+
+If a check regresses, it's almost always an overlay seam that moved in Chromium — fix the overlay
+(step 7) and rebuild. The relink is incremental after a `--check`.
+
+## Commit
+
+Commit in logical chunks, one-line messages, never mention AI. Typical split: the pinned ref +
+patch refreshes; the overlay API reconciliation; any branding updates. Record any non-obvious new
+Chromium-API seam in the agent memory dir so the next bump is faster.
