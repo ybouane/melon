@@ -255,9 +255,12 @@ final class TabHostView: NSView {
     /// React to a dock action invoked from WITHIN the DevTools front-end (its ⋮ menu / close button), or
     /// a relayed `bounds:x,y,w,h` telling us where to put the inspected page inside the docked layout.
     func applyDevToolsDockAction(_ action: String) {
-        // Actions coming from an UNDOCKED DevTools window: re-dock into the pane (close → dispose).
+        // Actions coming from an UNDOCKED DevTools window: re-dock into the pane (close → dispose). The
+        // front-end boots thinking it's docked and then reports `undocked` during init, firing a spurious
+        // "undock" (and `bounds:` layout) action; those must NOT tear the just-opened window down — only an
+        // explicit close (its × ) or a re-dock request acts. (This was the immediate auto-close bug.)
         if paneWithDevTools == nil, let tid = undockedTabId {
-            if action.hasPrefix("bounds:") { return }   // the popup manages its own layout
+            guard action == "close" || action.hasPrefix("dock-") else { return }
             undockedTabId = nil                          // clear FIRST (window-close re-fires "close")
             DevToolsWindowHost.closeAll()
             if let pv = panes[tid], let engine = EngineBridge.shared.engine, let inspected = pv.inspectedContentView {
@@ -290,7 +293,14 @@ final class TabHostView: NSView {
             let tid = pv.tabId
             closeDevTools(for: pv)   // dispose the docked front-end before making the undocked one
             if let win = engine.makeDevToolsView?(forInspectedView: inspected, dockSide: "undocked") ?? nil {
-                DevToolsWindowHost.show(win)
+                DevToolsWindowHost.show(win) { [weak self] in
+                    // Window closed by its × — drop the undocked front-end + state.
+                    guard let self, self.undockedTabId == tid else { return }
+                    self.undockedTabId = nil
+                    if let pv = self.panes[tid], let engine = EngineBridge.shared.engine, let inspected = pv.inspectedContentView {
+                        engine.closeDevTools?(forInspectedView: inspected)
+                    }
+                }
                 undockedTabId = tid
             }
         default:
@@ -557,20 +567,31 @@ final class PaneView: NSView {
     }
 }
 
-/// An NSHostingView whose empty (non-control) areas drag the window — so the integrated pane header
-/// doubles as the window's title-bar drag strip (the window is otherwise non-draggable).
+/// An NSHostingView whose TITLE-BAR STRIP (a slim band at the very top, above the address bar / tool
+/// name) drags the window and double-click-zooms — but the address-bar row itself does NOT, so clicking
+/// or dragging on/around the address bar never moves or maximizes the window. We drive dragging per-point
+/// (rather than `mouseDownCanMoveWindow`, which is all-or-nothing for the whole view).
 final class DragHostingView<V: View>: NSHostingView<V> {
-    override var mouseDownCanMoveWindow: Bool { true }
-    // Native title-bar behavior: double-click the top strip to zoom/maximize the window (like every other
-    // macOS app). The SwiftUI buttons still receive their own clicks; only a genuine double-click on the
-    // strip zooms. Skipped while a text field (address bar) is being edited so double-click-to-select-word
-    // still works there.
+    /// Height of the draggable/zoomable strip at the top of the header (the macOS title-bar zone).
+    private let titleStrip: CGFloat = 14
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    /// True when the event lands in the top strip (non-flipped view → the top is high-y).
+    private func inTitleStrip(_ event: NSEvent) -> Bool {
+        convert(event.locationInWindow, from: nil).y >= bounds.height - titleStrip
+    }
+
+    // The SwiftUI controls (buttons, address field) get their own clicks via hit-testing; this only fires
+    // for empty header background. In the top strip: double-click zooms, a drag moves the window. Below it
+    // (the address-bar / tool-name row), clicks pass through untouched.
     override func mouseDown(with event: NSEvent) {
+        guard inTitleStrip(event) else { super.mouseDown(with: event); return }
         if event.clickCount == 2, let w = window, w.styleMask.contains(.resizable), !(w.firstResponder is NSText) {
             w.performZoom(nil)
             return
         }
-        super.mouseDown(with: event)
+        window?.performDrag(with: event)
     }
 }
 
@@ -580,11 +601,18 @@ final class DevToolsWindowHost: NSObject, NSWindowDelegate {
     static let shared = DevToolsWindowHost()
     private var windows: [NSWindow] = []
 
-    static func show(_ view: NSView) { shared.present(view) }
-    /// Close all standalone DevTools windows (used when re-docking an undocked inspector).
-    static func closeAll() { shared.windows.forEach { $0.orderOut(nil) }; shared.windows.removeAll() }
+    private var closeHandlers: [ObjectIdentifier: () -> Void] = [:]
 
-    private func present(_ view: NSView) {
+    static func show(_ view: NSView, onClose: (() -> Void)? = nil) { shared.present(view, onClose: onClose) }
+    /// Close all standalone DevTools windows (used when re-docking an undocked inspector). This is a
+    /// programmatic teardown, so the per-window onClose handlers are dropped without firing.
+    static func closeAll() {
+        shared.closeHandlers.removeAll()
+        shared.windows.forEach { $0.orderOut(nil) }
+        shared.windows.removeAll()
+    }
+
+    private func present(_ view: NSView, onClose: (() -> Void)?) {
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 620),
                            styleMask: [.titled, .closable, .resizable, .miniaturizable],
                            backing: .buffered, defer: false)
@@ -597,10 +625,13 @@ final class DevToolsWindowHost: NSObject, NSWindowDelegate {
         win.center()
         win.makeKeyAndOrderFront(nil)
         windows.append(win)
+        if let onClose { closeHandlers[ObjectIdentifier(win)] = onClose }
     }
 
     func windowWillClose(_ notification: Notification) {
         guard let win = notification.object as? NSWindow else { return }
         windows.removeAll { $0 === win }
+        // User closed the window via its × — dispose the front-end (closeAll() already cleared handlers).
+        closeHandlers.removeValue(forKey: ObjectIdentifier(win))?()
     }
 }
