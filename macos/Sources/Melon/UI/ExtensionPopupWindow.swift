@@ -1,0 +1,112 @@
+import AppKit
+
+/// Hosts an extension action popup (a Chromium WebContents NSView from the engine) in a borderless child
+/// window — NOT an NSPopover. An NSPopover puts its content in a private `_NSPopoverWindow` that Chromium's
+/// RenderWidgetHostView never attaches a compositor surface to, so the popup renders BLANK. A real
+/// borderless window (what Chrome/Arc use for the action popup) gives the WebContents a stable window so it
+/// paints. Auto-sizes to the popup's reported content size, dismisses on outside click / Escape, and
+/// releases the popup WebContents on close.
+@MainActor
+final class ExtensionPopupWindow: NSObject, NSWindowDelegate {
+    static let shared = ExtensionPopupWindow()
+
+    private var panel: KeyPanel?
+    private var onClose: (() -> Void)?
+    private var sizeObserver: NSObjectProtocol?
+    private var clickMonitors: [Any] = []
+    private var anchor: NSPoint = .zero
+
+    /// Show `view` anchored just below `anchorScreenPoint` (a screen-coords point, e.g. the click).
+    static func show(_ view: NSView, anchorScreenPoint: NSPoint, onClose: @escaping () -> Void) {
+        shared.present(view, anchor: anchorScreenPoint, onClose: onClose)
+    }
+    static func dismiss() { shared.close() }
+
+    private func present(_ view: NSView, anchor: NSPoint, onClose: @escaping () -> Void) {
+        close()
+        self.onClose = onClose
+        self.anchor = anchor
+        let pref = EngineBridge.shared.engine?.extensionPopupPreferredSize?() ?? .zero
+        let size = (pref.width > 1 && pref.height > 1) ? pref : NSSize(width: 360, height: 420)
+
+        let p = KeyPanel(contentRect: NSRect(origin: .zero, size: size),
+                         styleMask: [.borderless], backing: .buffered, defer: false)
+        p.isFloatingPanel = true
+        p.level = .popUpMenu
+        p.hasShadow = true
+        p.isOpaque = true
+        p.backgroundColor = .white      // opaque backing so transparent popup pixels don't show the desktop
+        p.delegate = self
+
+        let container = NSView(frame: NSRect(origin: .zero, size: size))
+        container.wantsLayer = true
+        container.layer?.cornerRadius = 10
+        container.layer?.masksToBounds = true
+        container.layer?.backgroundColor = NSColor.white.cgColor
+        view.frame = container.bounds
+        view.autoresizingMask = [.width, .height]
+        container.addSubview(view)
+        p.contentView = container
+
+        position(p, size: size)
+        p.makeKeyAndOrderFront(nil)
+        // Re-assert visibility so the WebContents attaches a surface + paints in the new window.
+        DispatchQueue.main.async { EngineBridge.shared.engine?.presentExtensionPopupContents?() }
+
+        // Grow/shrink to the renderer's reported content size.
+        sizeObserver = NotificationCenter.default.addObserver(
+            forName: .melonExtensionPopupResized, object: nil, queue: .main) { [weak self] note in
+            Task { @MainActor in
+                guard let self, let w = note.userInfo?["width"] as? CGFloat,
+                      let h = note.userInfo?["height"] as? CGFloat, w > 1, h > 1 else { return }
+                self.resize(to: NSSize(width: w, height: h))
+            }
+        }
+        // Dismiss on a click outside the panel (local = inside the app, global = other apps).
+        clickMonitors.append(NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] e in
+            if e.window !== self?.panel { Task { @MainActor in self?.close() } }
+            return e
+        } as Any)
+        clickMonitors.append(NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor in self?.close() }
+        } as Any)
+        self.panel = p
+    }
+
+    private func position(_ p: NSPanel, size: NSSize) {
+        // Anchor the window's TOP edge just below the click, right edge near the click (drops down-left,
+        // like a menu). Clamp into the screen.
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(anchor) }) ?? NSScreen.main
+        var x = anchor.x - size.width
+        var y = anchor.y - size.height - 6
+        if let vis = screen?.visibleFrame {
+            x = min(max(x, vis.minX + 6), vis.maxX - size.width - 6)
+            y = max(y, vis.minY + 6)
+        }
+        p.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
+    }
+
+    private func resize(to size: NSSize) {
+        guard let p = panel else { return }
+        position(p, size: size)
+    }
+
+    private func close() {
+        guard panel != nil else { return }
+        clickMonitors.forEach { NSEvent.removeMonitor($0) }
+        clickMonitors.removeAll()
+        if let o = sizeObserver { NotificationCenter.default.removeObserver(o); sizeObserver = nil }
+        panel?.orderOut(nil)
+        panel = nil
+        let cb = onClose; onClose = nil
+        cb?()
+    }
+
+    func windowDidResignKey(_ notification: Notification) { close() }
+
+    /// A borderless panel that can still become key (so it receives keyboard + Escape).
+    final class KeyPanel: NSPanel {
+        override var canBecomeKey: Bool { true }
+        override func cancelOperation(_ sender: Any?) { ExtensionPopupWindow.dismiss() }
+    }
+}

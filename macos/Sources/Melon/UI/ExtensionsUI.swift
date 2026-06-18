@@ -65,14 +65,16 @@ struct ExtensionsBar: View {
 private struct EngineActionButton: View {
     let item: ExtItem
     @ObservedObject var browser: BrowserModel
-    @State private var popupView: NSView?
-    @State private var showPopup = false
 
     var body: some View {
         Button {
             guard let activeView = browser.activeTabId.flatMap({ browser.host(for: $0)?.view }) else { return }
+            // Host the popup in a borderless child WINDOW (an NSPopover renders the Chromium WebContents
+            // blank), anchored at the click.
             if let v = EngineBridge.shared.engine?.makeExtensionPopupView?(forId: item.id, inActiveView: activeView) ?? nil {
-                popupView = v; showPopup = true
+                ExtensionPopupWindow.show(v, anchorScreenPoint: NSEvent.mouseLocation) {
+                    EngineBridge.shared.engine?.dismissExtensionPopup?()
+                }
             }
             // else: onClicked was dispatched engine-side; nothing to present.
         } label: {
@@ -80,14 +82,6 @@ private struct EngineActionButton: View {
         }
         .buttonStyle(.plain)
         .help(item.name)
-        .popover(isPresented: $showPopup, arrowEdge: .bottom) {
-            // Reuse the size-tracking, visibility-asserting host (the same one the controls popover uses)
-            // so the popup auto-sizes and actually paints (not blank / fixed-size).
-            if let v = popupView { ExtensionPopupContainer(view: v) }
-        }
-        .onChange(of: showPopup) { _, shown in
-            if !shown { EngineBridge.shared.engine?.dismissExtensionPopup?(); popupView = nil }
-        }
         .contextMenu {
             if item.hasOptions { Button("Options") { WebExtensionsManager.shared.openOptions(item) } }
             Button("Remove", role: .destructive) { WebExtensionsManager.shared.remove(item) }

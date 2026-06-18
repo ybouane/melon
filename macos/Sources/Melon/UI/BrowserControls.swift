@@ -321,14 +321,15 @@ private struct ExtensionTile: View {
     let item: ExtItem
     @ObservedObject var browser: BrowserModel
     let tabId: UUID
-    @State private var popupView: NSView?
-    @State private var showPopup = false
 
     var body: some View {
         Button {
             guard let activeView = browser.host(for: tabId)?.view else { return }
+            // Borderless child window (an NSPopover renders the Chromium popup blank), anchored at the click.
             if let v = EngineBridge.shared.engine?.makeExtensionPopupView?(forId: item.id, inActiveView: activeView) ?? nil {
-                popupView = v; showPopup = true
+                ExtensionPopupWindow.show(v, anchorScreenPoint: NSEvent.mouseLocation) {
+                    EngineBridge.shared.engine?.dismissExtensionPopup?()
+                }
             }
         } label: {
             Group {
@@ -345,12 +346,6 @@ private struct ExtensionTile: View {
         }
         .buttonStyle(.plain)
         .help(item.name)
-        .popover(isPresented: $showPopup, arrowEdge: .bottom) {
-            if let v = popupView { ExtensionPopupContainer(view: v) }
-        }
-        .onChange(of: showPopup) { _, shown in
-            if !shown { EngineBridge.shared.engine?.dismissExtensionPopup?(); popupView = nil }
-        }
         .contextMenu {
             let m = WebExtensionsManager.shared
             Button(m.isPinned(item.id) ? "Unpin from Toolbar" : "Pin to Toolbar") { m.togglePinned(item.id) }
@@ -395,14 +390,15 @@ struct ExtensionToolbarButton: View {
     let item: ExtItem
     @ObservedObject var browser: BrowserModel
     let tabId: UUID
-    @State private var popupView: NSView?
-    @State private var showPopup = false
 
     var body: some View {
         Button {
             guard let activeView = browser.host(for: tabId)?.view else { return }
+            // Borderless child window (an NSPopover renders the Chromium popup blank), anchored at the click.
             if let v = EngineBridge.shared.engine?.makeExtensionPopupView?(forId: item.id, inActiveView: activeView) ?? nil {
-                popupView = v; showPopup = true
+                ExtensionPopupWindow.show(v, anchorScreenPoint: NSEvent.mouseLocation) {
+                    EngineBridge.shared.engine?.dismissExtensionPopup?()
+                }
             }
         } label: {
             Group {
@@ -412,12 +408,6 @@ struct ExtensionToolbarButton: View {
             .frame(width: 26, height: 26).contentShape(Rectangle())
         }
         .buttonStyle(.plain).help(item.name)
-        .popover(isPresented: $showPopup, arrowEdge: .bottom) {
-            if let v = popupView { ExtensionPopupContainer(view: v) }
-        }
-        .onChange(of: showPopup) { _, shown in
-            if !shown { EngineBridge.shared.engine?.dismissExtensionPopup?(); popupView = nil }
-        }
         .contextMenu {
             let m = WebExtensionsManager.shared
             Button("Unpin from Toolbar") { m.togglePinned(item.id) }
