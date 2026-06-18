@@ -92,8 +92,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(file, "Close Tab", #selector(MainWindowController.closeTabCommand(_:)), "w", target: wc)
         add(file, "Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift])
 
-        // Edit
-        let edit = sub(main, "Edit")
+        // Edit — a custom menu that lets ⌘A/⌘Z/⌘X/⌘C/⌘V flow to the focused WEB view (so web apps like
+        // Monaco / xterm / textareas handle them as keydowns) instead of being swallowed as menu actions.
+        let editItem = NSMenuItem(); main.addItem(editItem)
+        let edit = WebAwareEditMenu(title: "Edit"); editItem.submenu = edit
         add(edit, "Undo", Selector(("undo:")), "z")
         add(edit, "Redo", Selector(("redo:")), "z", [.command, .shift])
         edit.addItem(.separator())
@@ -221,5 +223,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         src.resume()
         signalSource = src
+    }
+}
+
+/// The Edit menu. Standard editing key equivalents (⌘A/⌘Z/⌘X/⌘C/⌘V, ⇧⌘Z) are normally turned into menu
+/// ACTIONS (selectAll:/undo:/…) before the keystroke reaches the page — which breaks web apps that handle
+/// these as keydowns (Monaco's select-all/undo, xterm, contentEditable). When the first responder is a WEB
+/// view (not a native NSText field), we decline the key equivalent so the keystroke flows to the page; the
+/// menu still SHOWS the shortcut and still works on click + in native fields.
+final class WebAwareEditMenu: NSMenu {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if let fr = NSApp.keyWindow?.firstResponder, !(fr is NSText) {
+            let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if mods == [.command], ["a", "z", "x", "c", "v"].contains(key) { return false }
+            if mods == [.command, .shift], key == "z" { return false }
+        }
+        return super.performKeyEquivalent(with: event)
     }
 }
