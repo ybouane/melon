@@ -81,7 +81,9 @@ private struct EngineActionButton: View {
         .buttonStyle(.plain)
         .help(item.name)
         .popover(isPresented: $showPopup, arrowEdge: .bottom) {
-            if let v = popupView { EnginePopupHost(view: v) }
+            // Reuse the size-tracking, visibility-asserting host (the same one the controls popover uses)
+            // so the popup auto-sizes and actually paints (not blank / fixed-size).
+            if let v = popupView { ExtensionPopupContainer(view: v) }
         }
         .onChange(of: showPopup) { _, shown in
             if !shown { EngineBridge.shared.engine?.dismissExtensionPopup?(); popupView = nil }
@@ -101,19 +103,6 @@ private struct EngineActionButton: View {
             }
         }
     }
-}
-
-/// Hosts an engine extension popup's WebContents NSView in a popover.
-@available(macOS 15.4, *)
-private struct EnginePopupHost: NSViewRepresentable {
-    let view: NSView
-    func makeNSView(context: Context) -> NSView {
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 380, height: 480))
-        view.frame = container.bounds; view.autoresizingMask = [.width, .height]
-        container.addSubview(view)
-        return container
-    }
-    func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
 @available(macOS 15.4, *)

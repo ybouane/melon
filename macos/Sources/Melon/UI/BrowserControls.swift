@@ -618,6 +618,10 @@ struct ExtensionPopupContainer: View {
             .onAppear {
                 if let s = EngineBridge.shared.engine?.extensionPopupPreferredSize?(),
                    s.width > 1, s.height > 1 { size = CGSize(width: s.width, height: s.height) }
+                // The view is now in the on-screen popover window — re-assert visibility so the popup's
+                // compositor attaches a surface and paints (the create-time WasShown ran while the view
+                // was 0×0 / window-less → blank). Deferred a runloop so layout has placed it in the window.
+                DispatchQueue.main.async { EngineBridge.shared.engine?.presentExtensionPopupContents?() }
             }
             .onReceive(NotificationCenter.default.publisher(for: .melonExtensionPopupResized)) { note in
                 if let w = note.userInfo?["width"] as? CGFloat, let h = note.userInfo?["height"] as? CGFloat,

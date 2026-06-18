@@ -185,6 +185,8 @@ final class EngineBridge {
     @objc optional func makeExtensionPopupView(forId id: String, inActiveView activeView: NSView) -> NSView?
     /// Release the popup WebContents created by makeExtensionPopupView (call on popover close).
     @objc optional func dismissExtensionPopup()
+    /// Re-assert the popup's visibility once it's in the on-screen popover, so it paints (not blank).
+    @objc optional func presentExtensionPopupContents()
     /// The live extension popup's latest renderer-reported preferred size (NSZeroSize before the first
     /// report). The host reads this on appear; later changes arrive via "MelonExtensionPopupResized".
     @objc optional func extensionPopupPreferredSize() -> NSSize
