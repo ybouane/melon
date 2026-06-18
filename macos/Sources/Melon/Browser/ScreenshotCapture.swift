@@ -82,7 +82,11 @@ final class ScreenshotCapture: NSObject {
                         cfg.height = Int((scWindow.frame.height * scale).rounded())
                         cfg.showsCursor = false
                         cfg.ignoreShadowsSingleWindow = true   // belt-and-suspenders: never composite the shadow
-                        // No backgroundColor → transparent corners are preserved (not filled with black).
+                        // Transparent background so the window's ROUNDED CORNERS stay clear instead of being
+                        // composited onto opaque black (the "black corners" artifact). The default config
+                        // background is NOT guaranteed clear across macOS versions, so set it explicitly.
+                        cfg.backgroundColor = .clear
+                        cfg.pixelFormat = kCVPixelFormatType_32BGRA   // keep an alpha channel in the capture
                         let cg = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
                         let rep = NSBitmapImageRep(cgImage: cg)
                         guard let png = rep.representation(using: .png, properties: [:]) else { return }
@@ -185,15 +189,23 @@ final class ScreenshotCapture: NSObject {
     // MARK: - Region (native overlay)
 
     private func captureRegion(host: WebTabHosting, view: NSView, browser: BrowserModel, over window: NSWindow) {
-        guard let screenFrame = view.window?.convertToScreen(view.convert(view.bounds, to: nil)) else { return }
-        let overlay = RegionSelectWindow(contentRect: screenFrame) { [weak self] rectInView in
+        guard let win = view.window, let screen = win.screen else { return }
+        // The web view's rect in screen coords (bottom-left origin) is the ALLOWED selection area; the
+        // overlay itself covers the WHOLE screen so the size badge can render OUTSIDE the web view (above
+        // the selection) without being clipped.
+        let viewScreenRect = win.convertToScreen(view.convert(view.bounds, to: nil))
+        let overlay = RegionSelectWindow(screenFrame: screen.frame, allowedScreenRect: viewScreenRect) { [weak self] rectInView in
             self?.regionOverlay = nil
             guard let rectInView else { return }   // cancelled
             guard let data = EngineBridge.shared.engine?.snapshotPNG?(for: view) ?? nil,
                   let img = NSImage(data: data) else { return }
-            // Map the view-point rect to snapshot pixels (snapshot = view size × backing scale).
-            let sx = img.size.width / view.bounds.width
-            let sy = img.size.height / view.bounds.height
+            // Map the view-point rect to snapshot PIXELS. Use the bitmap's real pixel dimensions — NSImage
+            // .size is in POINTS (DPI-dependent), which previously mis-scaled the crop on Retina.
+            let rep = img.representations.compactMap { $0 as? NSBitmapImageRep }.first
+            let pxW = Double(rep?.pixelsWide ?? Int(img.size.width))
+            let pxH = Double(rep?.pixelsHigh ?? Int(img.size.height))
+            let sx = pxW / Double(view.bounds.width)
+            let sy = pxH / Double(view.bounds.height)
             let cropPx = CGRect(x: rectInView.minX * sx, y: rectInView.minY * sy,
                                 width: rectInView.width * sx, height: rectInView.height * sy)
             if let cropped = img.cropped(toPixels: cropPx, flipY: true)?.pngData() {

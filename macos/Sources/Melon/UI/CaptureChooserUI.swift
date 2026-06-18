@@ -103,15 +103,22 @@ struct RecordChooserView: View {
 final class RegionSelectWindow: NSPanel {
     private let onDone: (CGRect?) -> Void
 
-    init(contentRect: NSRect, onDone: @escaping (CGRect?) -> Void) {
+    /// `screenFrame` — the overlay spans the whole screen (so the size badge can render OUTSIDE the web
+    /// view). `allowedScreenRect` — the web view's rect (screen coords); selection is restricted to it and
+    /// the returned rect is relative to it (top-left origin), so the caller crops the page snapshot cleanly.
+    init(screenFrame: NSRect, allowedScreenRect: NSRect, onDone: @escaping (CGRect?) -> Void) {
         self.onDone = onDone
-        super.init(contentRect: contentRect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        super.init(contentRect: screenFrame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isFloatingPanel = true
         level = .modalPanel
         backgroundColor = .clear
         isOpaque = false
         hasShadow = false
-        let v = RegionView(frame: NSRect(origin: .zero, size: contentRect.size))
+        // The allowed rect in the panel's LOCAL coords (the panel origin is screenFrame.origin).
+        let allowedLocal = NSRect(x: allowedScreenRect.minX - screenFrame.minX,
+                                  y: allowedScreenRect.minY - screenFrame.minY,
+                                  width: allowedScreenRect.width, height: allowedScreenRect.height)
+        let v = RegionView(frame: NSRect(origin: .zero, size: screenFrame.size), allowed: allowedLocal)
         v.onFinish = { [weak self] rectTopLeft in self?.finish(rectTopLeft) }
         v.onCancel = { [weak self] in self?.finish(nil) }
         contentView = v
@@ -129,46 +136,65 @@ final class RegionSelectWindow: NSPanel {
 private final class RegionView: NSView {
     var onFinish: ((CGRect) -> Void)?
     var onCancel: (() -> Void)?
+    /// The capturable area (local, bottom-left origin) — selection is clamped to this.
+    private let allowed: NSRect
     private var start: NSPoint?
     private var current: NSPoint?
 
+    init(frame: NSRect, allowed: NSRect) { self.allowed = allowed; super.init(frame: frame) }
+    required init?(coder: NSCoder) { fatalError() }
+
     override var acceptsFirstResponder: Bool { true }
     override func viewDidMoveToWindow() { window?.makeFirstResponder(self) }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
+    override func resetCursorRects() { addCursorRect(allowed, cursor: .crosshair) }
 
-    override func mouseDown(with event: NSEvent) { start = convert(event.locationInWindow, from: nil); current = start; needsDisplay = true }
-    override func mouseDragged(with event: NSEvent) { current = convert(event.locationInWindow, from: nil); needsDisplay = true }
+    /// Clamp a point into the allowed capture area.
+    private func clamp(_ p: NSPoint) -> NSPoint {
+        NSPoint(x: min(max(p.x, allowed.minX), allowed.maxX), y: min(max(p.y, allowed.minY), allowed.maxY))
+    }
+
+    override func mouseDown(with event: NSEvent) { start = clamp(convert(event.locationInWindow, from: nil)); current = start; needsDisplay = true }
+    override func mouseDragged(with event: NSEvent) { current = clamp(convert(event.locationInWindow, from: nil)); needsDisplay = true }
     override func mouseUp(with event: NSEvent) {
         guard let s = start, let c = current else { onCancel?(); return }
         let r = NSRect(x: min(s.x, c.x), y: min(s.y, c.y), width: abs(c.x - s.x), height: abs(c.y - s.y))
         // Enforce a 32×32 minimum (matches the editor's crop tool) — anything smaller is treated as cancel.
         if r.width < 32 || r.height < 32 { onCancel?(); return }
-        // Convert from this view's bottom-left origin to TOP-LEFT origin (web/snapshot space).
-        let topLeft = CGRect(x: r.minX, y: bounds.height - r.maxY, width: r.width, height: r.height)
+        // Return relative to the allowed (web view) rect, flipped to TOP-LEFT origin (web/snapshot space).
+        let topLeft = CGRect(x: r.minX - allowed.minX, y: allowed.maxY - r.maxY, width: r.width, height: r.height)
         onFinish?(topLeft)
     }
     override func keyDown(with event: NSEvent) { if event.keyCode == 53 { onCancel?() } else { super.keyDown(with: event) } }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.black.withAlphaComponent(0.28).setFill()
+        let ctx = NSGraphicsContext.current?.cgContext
+        // Dim everything; the area OUTSIDE the capturable region is dimmed a touch more so the web view
+        // reads as the active target.
+        NSColor.black.withAlphaComponent(0.45).setFill()
         bounds.fill()
-        guard let s = start, let c = current else {
-            drawHint(); return
-        }
+        NSColor.black.withAlphaComponent(0.0).setFill()
+        ctx?.setBlendMode(.clear); ctx?.fill(allowed); ctx?.setBlendMode(.normal)
+        NSColor.black.withAlphaComponent(0.28).setFill(); allowed.fill()
+        // A faint frame around the capturable area.
+        NSColor.white.withAlphaComponent(0.18).setStroke()
+        let edge = NSBezierPath(rect: allowed.insetBy(dx: 0.5, dy: 0.5)); edge.lineWidth = 1; edge.stroke()
+
+        guard let s = start, let c = current else { drawHint(); return }
         let sel = NSRect(x: min(s.x, c.x), y: min(s.y, c.y), width: abs(c.x - s.x), height: abs(c.y - s.y))
         // Punch a clear hole for the selection.
-        NSColor.clear.set()
-        let ctx = NSGraphicsContext.current?.cgContext
         ctx?.setBlendMode(.clear); ctx?.fill(sel); ctx?.setBlendMode(.normal)
-        // Border + dimensions.
         NSColor.white.withAlphaComponent(0.95).setStroke()
         let path = NSBezierPath(rect: sel); path.lineWidth = 1.5; path.stroke()
+        // Dimensions badge — above the selection, flipped below if it would clip the top of the screen.
         let dims = "\(Int(sel.width)) × \(Int(sel.height))"
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: NSColor.white]
         let sz = (dims as NSString).size(withAttributes: attrs)
-        let badge = NSRect(x: sel.minX, y: sel.maxY + 6, width: sz.width + 12, height: sz.height + 6)
-        NSColor.black.withAlphaComponent(0.75).setFill()
+        let bw = sz.width + 12, bh = sz.height + 6
+        var by = sel.maxY + 6
+        if by + bh > bounds.maxY - 2 { by = sel.minY - 6 - bh }          // flip below if it'd clip the top
+        let badge = NSRect(x: min(max(sel.minX, 2), bounds.maxX - bw - 2), y: by, width: bw, height: bh)
+        NSColor.black.withAlphaComponent(0.78).setFill()
         NSBezierPath(roundedRect: badge, xRadius: 5, yRadius: 5).fill()
         (dims as NSString).draw(at: NSPoint(x: badge.minX + 6, y: badge.minY + 3), withAttributes: attrs)
     }
@@ -178,7 +204,7 @@ private final class RegionView: NSView {
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.white]
         let sz = (hint as NSString).size(withAttributes: attrs)
-        let box = NSRect(x: bounds.midX - sz.width / 2 - 14, y: bounds.midY - 16, width: sz.width + 28, height: 32)
+        let box = NSRect(x: allowed.midX - sz.width / 2 - 14, y: allowed.midY - 16, width: sz.width + 28, height: 32)
         NSColor.black.withAlphaComponent(0.66).setFill()
         NSBezierPath(roundedRect: box, xRadius: 9, yRadius: 9).fill()
         (hint as NSString).draw(at: NSPoint(x: box.minX + 14, y: box.minY + 8), withAttributes: attrs)
