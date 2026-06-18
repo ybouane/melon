@@ -221,11 +221,21 @@ final class BrowserModel: ObservableObject {
     /// are the PORTLESS web workspace — a real engine navigation handled in-process by the engine's
     /// MelonURLLoaderFactory (relayed to the Core over a unix socket, no TCP port). Everything else is a
     /// normal web load.
+    /// Chrome's built-in WebUI pages that are SAFE in Mode B. Heavyweight pages (chrome://settings,
+    /// history, …) deref a (null) `Browser` during render and crash the whole app, so we ALLOWLIST the
+    /// Browser-independent ones we've verified and show a notice for everything else (deny-by-default,
+    /// because a crash is fatal and "looks safe" pages — like settings — proved otherwise). Extend only
+    /// after verifying a page renders without crashing.
+    static let safeChromeHosts: Set<String> = ["version", "flags", "password-manager", "gpu"]
+
     private func navigate(_ host: WebTabHosting, to url: URL) {
         if url.scheme == "melon", let h = url.host, Self.nativePages.contains(h) {
             // Perform any history/bookmarks management action (?remove/?clear) and render the clean page.
             let clean = MelonScheme.applyAction(url)
             host.loadHTML(MelonScheme.html(for: clean), baseURL: clean)
+        } else if url.scheme == "chrome", !Self.safeChromeHosts.contains(url.host ?? "") {
+            // Block Browser-dependent chrome:// pages (they crash in Mode B) — show a notice instead.
+            host.loadHTML(MelonScheme.chromePageUnavailable(url.host ?? ""), baseURL: URL(string: "melon://start")!)
         } else {
             // A `melon://<tool>/` page can only load once the Core socket is up. If it's not yet, remember
             // the tab so `notifyCoreReady` reloads it (else the first load fails with ERR_CONNECTION_FAILED

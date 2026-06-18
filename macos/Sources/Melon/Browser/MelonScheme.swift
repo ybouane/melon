@@ -153,6 +153,21 @@ enum MelonScheme {
         shell("Settings", "<h1>Settings</h1><p class='empty'>Open <b>Melon ▸ Settings (⌘,)</b> for preferences.</p>")
     }
 
+    /// A notice for a Chrome WebUI page that isn't safe to render in Melon's Mode-B engine (no Browser
+    /// object — pages like chrome://settings deref a null Browser and crash). Shows which built-in pages DO
+    /// work. Returned by BrowserModel.navigate for non-allowlisted chrome:// hosts.
+    static func chromePageUnavailable(_ host: String) -> String {
+        shell("Not available", """
+        <h1>chrome://\(host)</h1>
+        <p class='empty'>This Chrome page needs Chromium's browser window, which Melon doesn't use, so it
+        isn't available here.</p>
+        <p class='empty'>Built-in pages that do work: <a href='chrome://version'>chrome://version</a> ·
+        <a href='chrome://flags'>chrome://flags</a> ·
+        <a href='chrome://password-manager'>chrome://password-manager</a> ·
+        <a href='chrome://gpu'>chrome://gpu</a>.</p>
+        """)
+    }
+
     private static func shell(_ title: String, _ inner: String) -> String {
         """
         <!doctype html><html><head><meta charset='utf-8'><title>\(title)</title><style>

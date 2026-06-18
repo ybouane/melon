@@ -194,7 +194,13 @@ private struct CommandBarView: View {
     private func activate(_ r: CommandCandidate) { onPick(r.run) }
 
     private func looksLikeURL(_ q: String) -> Bool {
-        if let s = URL(string: q)?.scheme, s == "http" || s == "https" || s == "melon" { return true }
+        // Recognize the same explicit schemes BrowserModel.resolve handles — notably chrome:// and
+        // about:// (the built-in WebUI pages: chrome://settings, chrome://flags, chrome://password-manager
+        // …) — so typing one navigates instead of becoming a web search.
+        if let s = URL(string: q)?.scheme,
+           ["http", "https", "melon", "chrome", "about", "view-source", "file", "data", "devtools"].contains(s) {
+            return true
+        }
         return !q.contains(" ") && q.contains(".")
     }
 }
