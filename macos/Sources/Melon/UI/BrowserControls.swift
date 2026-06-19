@@ -200,13 +200,7 @@ private struct BrowserControlsPopover: View {
         }.padding(.horizontal, 14).padding(.vertical, 7)
     }
     private func tapRow(_ icon: String, _ title: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) {
-            HStack(spacing: 10) {
-                Image(systemName: icon).font(.system(size: 13)).foregroundStyle(Theme.textMuted).frame(width: 22)
-                Text(title).font(.system(size: 12)).foregroundStyle(Theme.text)
-                Spacer()
-            }.padding(.horizontal, 14).padding(.vertical, 7).contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        ControlsTapRow(icon: icon, title: title, run: run)
     }
     private func miniBtn(_ icon: String, _ run: @escaping () -> Void) -> some View {
         Button(action: run) {
@@ -414,6 +408,34 @@ struct ExtensionToolbarButton: View {
             if item.hasOptions { Button("Options") { m.openOptions(item) } }
             Button("Remove", role: .destructive) { m.remove(item) }
         }
+    }
+}
+
+/// A full-width tappable row in the controls popover (View Source, Print, Cast…). Shows an inset
+/// rounded highlight on hover so it reads as clickable, matching the command-bar rows.
+private struct ControlsTapRow: View {
+    let icon: String
+    let title: String
+    let run: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button(action: run) {
+            HStack(spacing: 10) {
+                Image(systemName: icon).font(.system(size: 13)).foregroundStyle(Theme.textMuted).frame(width: 22)
+                Text(title).font(.system(size: 12)).foregroundStyle(Theme.text)
+                Spacer()
+            }
+            .padding(.horizontal, 14).padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(hover ? Theme.elevatedHover : Color.clear)
+                    .padding(.horizontal, 6)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .animation(.easeOut(duration: 0.12), value: hover)
     }
 }
 

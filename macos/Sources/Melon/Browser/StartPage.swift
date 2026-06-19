@@ -19,10 +19,10 @@ enum StartPage {
       .wrap { text-align:center; transform: translateY(-6%); }
       .mark { width:92px; height:92px; object-fit:contain; filter: drop-shadow(0 8px 26px rgba(120,200,90,.22)); }
       h1 { font-size:26px; font-weight:600; margin-top:18px; letter-spacing:-.4px; }
-      p { color:#8b90a3; margin-top:8px; font-size:13px; }
+      p { color:rgba(255,255,255,.62); margin-top:8px; font-size:13px; }
       .hint { margin-top:28px; display:inline-flex; gap:8px; align-items:center;
               padding:9px 14px; border-radius:10px; background:rgba(255,255,255,.05);
-              border:1px solid rgba(255,255,255,.08); color:#aeb3c4; }
+              border:1px solid rgba(255,255,255,.08); color:rgba(255,255,255,.72); }
       kbd { font:inherit; font-size:12px; padding:2px 7px; border-radius:6px;
             background:rgba(255,255,255,.09); border:1px solid rgba(255,255,255,.12); }
     </style></head>

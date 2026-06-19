@@ -191,7 +191,7 @@ struct SidebarView: View {
     private var tabList: some View {
         GeometryReader { geo in
             ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1) {
                     newTabButton
                     // Folders (Arc-style groups) first, each collapsible with its tabs nested.
                     ForEach(browser.visibleFolders) { folder in
@@ -360,7 +360,7 @@ struct SidebarView: View {
                 Spacer()
             }
             .foregroundStyle(Theme.frameTextFaint(activeSpace?.accent))
-            .padding(.horizontal, 8).padding(.vertical, 7)
+            .padding(.horizontal, 8).padding(.vertical, 5)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -718,7 +718,7 @@ private struct TabRow: View {
             }
             .frame(width: 18, height: 18)
         }
-        .padding(.horizontal, 8).padding(.vertical, 7)
+        .padding(.horizontal, 8).padding(.vertical, 5)
         .padding(.leading, indented ? 14 : 0)                 // nested under a folder (Arc)
         .background(
             RoundedRectangle(cornerRadius: 8)

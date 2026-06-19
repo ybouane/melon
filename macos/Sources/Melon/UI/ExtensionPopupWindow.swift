@@ -9,6 +9,9 @@ import AppKit
 @MainActor
 final class ExtensionPopupWindow: NSObject, NSWindowDelegate {
     static let shared = ExtensionPopupWindow()
+    /// The popup's corner radius — applied to BOTH the container and the hosted web view so they share one
+    /// rounded edge (Chrome's action-popup bubble radius).
+    static let cornerRadius: CGFloat = 12
 
     private var panel: KeyPanel?
     private var onClose: (() -> Void)?
@@ -40,11 +43,18 @@ final class ExtensionPopupWindow: NSObject, NSWindowDelegate {
 
         let container = NSView(frame: NSRect(origin: .zero, size: size))
         container.wantsLayer = true
-        container.layer?.cornerRadius = 10
+        container.layer?.cornerRadius = Self.cornerRadius
         container.layer?.masksToBounds = true
         container.layer?.backgroundColor = NSColor.white.cgColor
         view.frame = container.bounds
         view.autoresizingMask = [.width, .height]
+        // Clip the Chromium WebContents surface to the SAME rounded rect as the container. Without this the
+        // compositor layer paints a square, so the container's rounded white backing peeks out at each
+        // corner — reading as a second, mismatched "inner" radius. Rounding the web view's own layer makes
+        // its corners flush with the container so there's a single, consistent popup radius.
+        view.wantsLayer = true
+        view.layer?.cornerRadius = Self.cornerRadius
+        view.layer?.masksToBounds = true
         container.addSubview(view)
         p.contentView = container
 

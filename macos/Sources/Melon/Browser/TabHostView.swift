@@ -354,11 +354,11 @@ private struct EmptyContentView: View {
                 Image(nsImage: Branding.logoImage).resizable().scaledToFit()
                     .frame(width: 64, height: 64).shadow(color: .green.opacity(0.18), radius: 18, y: 6)
                 Text("Melon").font(.system(size: 24, weight: .semibold))
-                Text("Your project-centric, AI-first browser.").font(.system(size: 13)).foregroundStyle(Theme.textMuted)
+                Text("Your project-centric, AI-first browser.").font(.system(size: 13)).foregroundStyle(Color.white.opacity(0.62))
                 HStack(spacing: 7) {
-                    Text("Press").foregroundStyle(Theme.textMuted)
-                    kbd("⌘ T"); Text("to go somewhere").foregroundStyle(Theme.textMuted)
-                    kbd("⌘ L"); Text("for a URL").foregroundStyle(Theme.textMuted)
+                    Text("Press").foregroundStyle(Color.white.opacity(0.62))
+                    kbd("⌘ T"); Text("to go somewhere").foregroundStyle(Color.white.opacity(0.62))
+                    kbd("⌘ L"); Text("for a URL").foregroundStyle(Color.white.opacity(0.62))
                 }.font(.system(size: 12)).padding(.top, 12)
             }
             .offset(y: -14)
