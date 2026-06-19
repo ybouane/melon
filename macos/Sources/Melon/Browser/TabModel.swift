@@ -128,6 +128,13 @@ enum TabFactory {
         }
         return WKWebTab(id: id, spaceId: spaceId, kind: kind, incognito: incognito)
     }
+
+    /// Wrap an EXISTING engine WebContents view (an extension-created tab the engine already built +
+    /// registered) without creating a new WebContents — used to peek extension-opened tabs while keeping
+    /// their chrome.tabs id valid. Engine-only (the WKWebView fallback has no such adoption path).
+    static func makeAdopting(view: NSView, id: UUID = UUID(), spaceId: String?, url: String) -> WebTabHosting {
+        return EngineWebTab(adopting: view, id: id, spaceId: spaceId, url: url)
+    }
 }
 
 /// Owns the set of tabs and the navigation surface for the active Space (PLAN.md §6). The SwiftUI
@@ -402,6 +409,14 @@ final class BrowserModel: ObservableObject {
     }
     func closeOthers(_ id: UUID) {
         for t in tabs where t.id != id { closeTab(t.id) }
+    }
+
+    /// Close the sidebar tab whose engine view is `view` — used when a tab's WebContents asks to close
+    /// itself (a page's window.close(), or an extension's chrome.tabs.remove on a regular tab). The engine
+    /// relays the view; we map it back to the owning tab and close it the normal way (which tears the
+    /// WebContents down, completing the renderer/extension's close request).
+    func closeTabHostingEngineView(_ view: NSView) {
+        if let id = hosts.first(where: { $0.value.view === view })?.key { closeTab(id) }
     }
 
     /// Select a tab from the sidebar: if it's already one of the visible split panes, just focus it

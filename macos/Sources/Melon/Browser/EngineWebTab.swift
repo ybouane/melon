@@ -45,6 +45,22 @@ final class EngineWebTab: NSObject, WebTabHosting {
         }
     }
 
+    /// Adopt an EXISTING engine WebContents view — an extension-created tab (chrome.tabs.create) the engine
+    /// already built and registered in its `_tabs`. Unlike the normal init we do NOT call
+    /// makeWebContentsView: we wrap the view the engine handed us, so the underlying tab and its
+    /// chrome.tabs id are preserved (later chrome.tabs.update / onUpdated keep working). Used for the
+    /// Little-Melon peek the shell shows for extension-opened tabs.
+    init(adopting adoptedView: NSView, id: UUID, spaceId: String?, url: String) {
+        self.info = TabInfo(id: id, kind: .web, spaceId: spaceId, incognito: false)
+        self.info.url = url
+        self.engine = EngineBridge.shared.engine!
+        self.contentsView = adoptedView
+        super.init()
+        engine.observe(contentsView) { [weak self] state in
+            Task { @MainActor in self?.applyEngineState(state) }
+        }
+    }
+
     func load(_ url: URL)   { exitWebUIIfNeeded(); engine.load(url, in: contentsView); info.url = url.absoluteString; onChange?(info) }
     func loadHTML(_ html: String, baseURL: URL?) { exitWebUIIfNeeded(); engine.loadHTML(html, baseURL: baseURL, in: contentsView) }
     func loadStartPage()    { exitWebUIIfNeeded(); engine.load(BrowserModel.startPage, in: contentsView) }

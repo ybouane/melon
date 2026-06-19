@@ -18,20 +18,46 @@ final class LittleArcController: NSObject, NSWindowDelegate {
     /// saved without promoting it to a full tab. Polled while the peek is open.
     private let saveButton = NSButton(title: "Save", target: nil, action: nil)
     private var dirtyTimer: Timer?
+    /// Whether the peek closes when it loses key focus. True for normal peeks (click-away to dismiss);
+    /// FALSE for an adopted extension tab (chrome.tabs.create) — that peek hosts a real tab, so it must
+    /// persist until explicitly closed (✕ / ⎋ / Open as Tab) or the extension removes the tab, not vanish
+    /// the moment the user clicks the main window.
+    private var autoCloseOnBlur = true
 
     func present(url: URL, over parent: NSWindow, spaceId: String?, onPromote: @escaping (URL) -> Void) {
-        dismiss()
-        self.url = url
-        self.onPromote = onPromote
-
         // Its own WebContents (same backend as a tab) — not added to the BrowserModel tab strip.
         let host = TabFactory.make(spaceId: spaceId)
+        host.load(url)
+        presentHost(host, url: url, over: parent, autoCloseOnBlur: true, onPromote: onPromote)
+    }
+
+    /// Peek an ALREADY-built host (no new WebContents, no reload) — used to ADOPT an extension-created tab
+    /// (chrome.tabs.create) so its underlying tab + chrome.tabs id are preserved while it shows as a peek.
+    /// It does NOT auto-close on blur (it's a real tab — only ✕/⎋/promote/extension-remove close it).
+    func present(adopting host: WebTabHosting, url: URL, over parent: NSWindow, onPromote: @escaping (URL) -> Void) {
+        presentHost(host, url: url, over: parent, autoCloseOnBlur: false, onPromote: onPromote)
+    }
+
+    /// Close the live peek IFF it is hosting `view`; returns true if it did. Used when a peeked tab's
+    /// WebContents asks to close (extension chrome.tabs.remove / window.close()).
+    @discardableResult
+    func dismissIfHosting(_ view: NSView) -> Bool {
+        guard host?.view === view else { return false }
+        dismiss()
+        return true
+    }
+
+    private func presentHost(_ host: WebTabHosting, url: URL, over parent: NSWindow,
+                             autoCloseOnBlur: Bool, onPromote: @escaping (URL) -> Void) {
+        dismiss()
+        self.autoCloseOnBlur = autoCloseOnBlur
+        self.url = url
+        self.onPromote = onPromote
         self.host = host
         host.onChange = { [weak self] info in
             self?.url = URL(string: info.url) ?? (self?.url ?? url)
             self?.titleLabel.stringValue = info.title.isEmpty ? info.url : info.title
         }
-        host.load(url)
 
         let pf = parent.frame
 
@@ -102,7 +128,7 @@ final class LittleArcController: NSObject, NSWindowDelegate {
         if let dim { dim.parent?.removeChildWindow(dim); dim.orderOut(nil); self.dim = nil }
         host = nil   // release the peek's WebContents
     }
-    func windowDidResignKey(_ notification: Notification) { dismiss() }
+    func windowDidResignKey(_ notification: Notification) { if autoCloseOnBlur { dismiss() } }
 }
 
 /// Borderless panel that closes on ⎋.

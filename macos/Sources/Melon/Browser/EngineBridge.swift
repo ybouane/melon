@@ -140,6 +140,13 @@ final class EngineBridge {
     /// ObjC selector `setContextMenuObserver:`.
     @objc optional func setContextMenuObserver(_ handler: @escaping (String, String) -> Void)
 
+    /// Register observers for EXTENSION-initiated tabs (chrome.tabs.create/remove, which drive the host
+    /// Browser strip directly). `adopt` fires `(view, url)` when an extension opens a tab — the shell
+    /// shows the view as a Little-Melon peek (the WebContents stays in the strip so the extension's tab id
+    /// keeps working). `drop` fires `(view)` when the extension closes it — the shell closes that peek.
+    @objc optional func setEngineTabAdoptObserver(_ handler: @escaping (NSView, String) -> Void)
+    @objc optional func setEngineTabDropObserver(_ handler: @escaping (NSView) -> Void)
+
     /// Register the per-Space permission observer: `(requestId, origin, kinds)` fired when a page
     /// requests a capability (clipboard / camera / mic / geolocation / …) that needs a user decision.
     /// `kinds` is a comma-separated list of permission keys. Respond once via `respondToPermission`.

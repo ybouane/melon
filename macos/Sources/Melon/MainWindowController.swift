@@ -267,9 +267,36 @@ final class MainWindowController: NSWindowController {
         EngineBridge.shared.engine?.setContextMenuObserver? { [weak self] action, url in
             DispatchQueue.main.async { self?.handleContextAction(action, url) }
         }
+        // EXTENSION-initiated tabs (chrome.tabs.create/remove drive the host Browser strip directly, not
+        // the context-menu path above). The engine ADOPTS the new tab (preserving its chrome.tabs id) and
+        // hands us its view to peek; on extension-remove it asks us to close that peek.
+        EngineBridge.shared.engine?.setEngineTabAdoptObserver? { [weak self] view, url in
+            DispatchQueue.main.async { self?.peekAdoptedEngineTab(view, url) }
+        }
+        EngineBridge.shared.engine?.setEngineTabDropObserver? { [weak self] view in
+            DispatchQueue.main.async { self?.closeEngineHostedView(view) }
+        }
         // Per-Space permission prompts (clipboard / camera / mic / geolocation / …): the engine relays
         // each request here; we show an Arc-style card and the decision is persisted per Space.
         PermissionPromptController.shared.install()
+    }
+
+    /// Show an EXTENSION-created tab (chrome.tabs.create) as a Little-Melon peek, hosting the engine view
+    /// the engine already adopted. "Open as Tab" promotes it into a real sidebar tab at the same URL.
+    private func peekAdoptedEngineTab(_ view: NSView, _ url: String) {
+        guard let window = self.window else { return }
+        let host = TabFactory.makeAdopting(view: view, spaceId: browser.currentSpaceId, url: url)
+        littleArc.present(adopting: host, url: URL(string: url) ?? BrowserModel.startPage, over: window) { [weak self] u in
+            self?.browser.newTab(url: u)
+        }
+    }
+
+    /// The engine asked to close the UI hosting `view` — a tab's WebContents requested close (an extension
+    /// chrome.tabs.remove, or a page's window.close()). Close the peek if it hosts it, else the sidebar tab.
+    /// Either path runs the host's teardown → destroyWebContentsView, which finally frees the WebContents.
+    private func closeEngineHostedView(_ view: NSView) {
+        if littleArc.dismissIfHosting(view) { return }
+        browser.closeTabHostingEngineView(view)
     }
 
     /// If `url` is a Melon TOOL url (a per-tool origin `melon://<kind>/…`, or the legacy `…/?tool=<kind>&…`),
