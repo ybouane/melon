@@ -34,6 +34,9 @@ struct TabInfo: Identifiable, Equatable {
     var incognito: Bool = false
     /// The sidebar folder this tab is grouped under (Arc-style), or nil if ungrouped.
     var folderId: UUID?
+    /// The split group this tab belongs to. Tabs sharing a non-nil `splitId` form one split view, so the
+    /// split is RESTORED when you focus any member (after switching tabs/Spaces) instead of collapsing.
+    var splitId: UUID?
     /// Page is currently playing audio (tab audio dot) and whether the user muted this tab.
     var audible: Bool = false
     var muted: Bool = false
@@ -162,7 +165,11 @@ final class BrowserModel: ObservableObject {
             // first tab, else open a fresh one.
             let pool = visibleTabs
             if let keep = pool.first(where: { $0.id == activeTabId }) {
-                paneOrder = [keep.id]; refreshContent()
+                // Restore the active tab's split (if any) when re-entering its Space, not just one pane.
+                let members = splitGroupMembers(of: keep.id)
+                if members.count >= 2 { wakeSplitMembers(members); paneOrder = members; splitFractions = [] }
+                else { paneOrder = [keep.id] }
+                refreshContent()
             } else if let first = pool.first {
                 paneOrder = []; select(first.id)
             } else {
@@ -227,6 +234,10 @@ final class BrowserModel: ObservableObject {
     /// because a crash is fatal and "looks safe" pages — like settings — proved otherwise). Extend only
     /// after verifying a page renders without crashing.
     static let safeChromeHosts: Set<String> = ["version", "flags", "password-manager", "gpu"]
+    /// Gate for hosting Browser-DEPENDENT chrome:// pages (settings/history/…) via the engine's windowless
+    /// host Browser. Off until that host Browser is given a stub BrowserWindow so its tab/UI machinery
+    /// doesn't deref a null window. Browser-INDEPENDENT pages above always load directly.
+    static let hostBrowserDependentWebUI = false
 
     private func navigate(_ host: WebTabHosting, to url: URL) {
         if url.scheme == "melon", let h = url.host, Self.nativePages.contains(h) {
@@ -234,11 +245,21 @@ final class BrowserModel: ObservableObject {
             let clean = MelonScheme.applyAction(url)
             host.loadHTML(MelonScheme.html(for: clean), baseURL: clean)
         } else if url.scheme == "chrome", !Self.safeChromeHosts.contains(url.host ?? "") {
-            // Browser-dependent chrome:// pages (chrome://settings, …) crash in Mode B (the page derefs a
-            // null Browser). Hosting them in a windowless host Browser is WIP — Browser::Create itself trips
-            // a Chromium CHECK in Mode B (see engine makeWebUIView, gated off pending a symbol-build debug).
-            // For now, show a safe notice instead of crashing.
-            host.loadHTML(MelonScheme.chromePageUnavailable(url.host ?? ""), baseURL: URL(string: "melon://start")!)
+            // Browser-dependent chrome:// pages (chrome://settings, …) need a `Browser` (FindBrowserWithTab)
+            // with a real BrowserWindow. Mode B has neither. The windowless host Browser
+            // (engine `makeWebUIView`) now constructs, but hosting its WebContents triggers Browser tab/UI
+            // machinery that derefs the null window — so until that host gets a stub BrowserWindow
+            // (`hostBrowserDependentWebUI`), show the safe notice instead of crashing.
+            let start = URL(string: "melon://start")!
+            if Self.hostBrowserDependentWebUI,
+               let v = EngineBridge.shared.engine?.makeWebUIView?(url.absoluteString) ?? nil {
+                ChromeWebUIWindow.show(v, title: url.absoluteString) {
+                    EngineBridge.shared.engine?.closeWebUIView?(v)
+                }
+                host.loadHTML(MelonScheme.html(for: start), baseURL: start)
+            } else {
+                host.loadHTML(MelonScheme.chromePageUnavailable(url.host ?? ""), baseURL: start)
+            }
         } else {
             // A `melon://<tool>/` page can only load once the Core socket is up. If it's not yet, remember
             // the tab so `notifyCoreReady` reloads it (else the first load fails with ERR_CONNECTION_FAILED
@@ -400,7 +421,14 @@ final class BrowserModel: ObservableObject {
         if paneOrder.contains(id) {
             activeTabId = id                      // already in the split → just focus it
         } else {
-            paneOrder = [id]; activeTabId = id    // a different tab → show it full (collapse the split)
+            // A tab that belongs to a persisted split restores the WHOLE split; a solo tab shows full.
+            let members = splitGroupMembers(of: id)
+            if members.count >= 2 {
+                wakeSplitMembers(members); paneOrder = members; splitFractions = []
+            } else {
+                paneOrder = [id]                  // a different solo tab → collapse the split
+            }
+            activeTabId = id
         }
         refreshContent()
         if prev != id { extActivated(id, prev) }
@@ -624,9 +652,48 @@ final class BrowserModel: ObservableObject {
         persistSession()
     }
 
+    // MARK: - Split-group membership (persists across tab/Space switches)
+
+    /// Stamp exactly `ids` with a fresh shared split-group id (clearing whatever groups they were in),
+    /// so focusing any of them later restores the whole split. Called whenever a split is (re)formed.
+    private func bindSplitGroup(_ ids: [UUID]) {
+        guard ids.count >= 2 else { return }
+        let gid = UUID()
+        let oldGids = Set(ids.compactMap { id in tabs.first { $0.id == id }?.splitId })
+        for i in tabs.indices {
+            if let s = tabs[i].splitId, oldGids.contains(s) { tabs[i].splitId = nil }
+            if ids.contains(tabs[i].id) { tabs[i].splitId = gid }
+        }
+    }
+
+    /// The ordered live pane members of `id`'s split group (sidebar order), or `[id]` if it has no group
+    /// or the group has decayed below 2 members.
+    private func splitGroupMembers(of id: UUID) -> [UUID] {
+        guard let gid = info(id)?.splitId else { return [id] }
+        let members = visibleTabs.filter { $0.splitId == gid }.map { $0.id }
+        return members.count >= 2 ? members : [id]
+    }
+
+    /// Drop `ids` from their split groups, then clear any group left with fewer than 2 members.
+    private func unbindFromSplit(_ ids: [UUID]) {
+        for i in tabs.indices where ids.contains(tabs[i].id) { tabs[i].splitId = nil }
+        healSplitGroups()
+    }
+
+    /// Clear any `splitId` whose group no longer has at least 2 live tabs (e.g. after a tab closed).
+    private func healSplitGroups() {
+        var counts: [UUID: Int] = [:]
+        for t in tabs { if let s = t.splitId { counts[s, default: 0] += 1 } }
+        for i in tabs.indices { if let s = tabs[i].splitId, (counts[s] ?? 0) < 2 { tabs[i].splitId = nil } }
+    }
+
+    /// Wake (un-hibernate) every member of a pane group so `refreshContent` can lay them all out.
+    private func wakeSplitMembers(_ ids: [UUID]) { for id in ids { wakeIfNeeded(id) } }
+
     func toggleSplit() {
         guard let active = activeTabId else { return }
         if paneOrder.count >= 2 {
+            unbindFromSplit(paneOrder)
             paneOrder = [active]   // un-split → back to the focused pane only
             splitFractions = []
         } else {
@@ -635,6 +702,7 @@ final class BrowserModel: ObservableObject {
             // is adjacent to it in the sidebar.
             let id = newTab(activate: false)
             paneOrder = [active, id]
+            bindSplitGroup(paneOrder)
             splitFractions = []
             activeTabId = active
         }
@@ -647,6 +715,7 @@ final class BrowserModel: ObservableObject {
         guard let active = activeTabId else { return }
         let id = newTab(activate: false)
         if paneOrder.contains(active) { paneOrder.append(id) } else { paneOrder = [active, id] }
+        bindSplitGroup(paneOrder)
         splitFractions = []   // re-equalize when the pane count changes
         activeTabId = active
         refreshContent()
@@ -657,6 +726,8 @@ final class BrowserModel: ObservableObject {
     func closePane(_ id: UUID) {
         guard let i = paneOrder.firstIndex(of: id), paneOrder.count >= 2 else { return }
         paneOrder.remove(at: i)
+        unbindFromSplit([id])              // the removed tab leaves the group; heal a now-singleton split
+        if paneOrder.count < 2 { unbindFromSplit(paneOrder) }
         splitFractions = []
         if activeTabId == id { activeTabId = paneOrder.first }
         refreshContent()
@@ -687,6 +758,7 @@ final class BrowserModel: ObservableObject {
         let at = max(0, min(index ?? panes.count, panes.count))
         panes.insert(id, at: at)
         paneOrder = panes
+        bindSplitGroup(paneOrder)
         splitFractions = []
         activeTabId = id
         refreshContent()
@@ -701,6 +773,7 @@ final class BrowserModel: ObservableObject {
         guard dragged != target, info(dragged) != nil, info(target) != nil else { return }
         wakeIfNeeded(target); wakeIfNeeded(dragged)
         paneOrder = [target, dragged]
+        bindSplitGroup(paneOrder)
         splitFractions = []
         splitAxis = .horizontal
         activeTabId = dragged
@@ -831,6 +904,7 @@ final class BrowserModel: ObservableObject {
     private static let nonRestorableTools: Set<String> = ["screenshot", "videostudio"]
 
     func persistSession() {
+        healSplitGroups()   // drop any split-group id whose partner tab is gone before saving
         let saved = tabs.compactMap { t -> SavedTab? in
             guard !t.incognito, let u = URL(string: t.url) else { return nil }   // private tabs never persist
             let isWeb = u.scheme == "http" || u.scheme == "https"
@@ -842,7 +916,7 @@ final class BrowserModel: ObservableObject {
             let isTool = tool != nil && !Self.nonRestorableTools.contains(tool!)
             guard isWeb || isTool else { return nil }
             return SavedTab(url: t.url, pinned: t.pinned, folderId: t.folderId?.uuidString, spaceId: t.spaceId,
-                            toolKind: isTool ? tool : nil)
+                            toolKind: isTool ? tool : nil, splitId: t.splitId?.uuidString)
         }
         session?.save(saved)
         session?.saveFolders(folders.map {
@@ -883,6 +957,9 @@ final class BrowserModel: ObservableObject {
                    folders.contains(where: { $0.id == fuid }) {
                     tabs[i].folderId = fuid
                 }
+                // Tabs that shared a split-group id keep it (same string → same UUID), so the split is
+                // rebuilt the moment one of its members is focused.
+                if let sid = s.splitId, let suid = UUID(uuidString: sid) { tabs[i].splitId = suid }
             }
         }
         // Reopen in the LAST active Space (persisted by AppModel), selecting one of its tabs — not the
