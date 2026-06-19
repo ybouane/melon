@@ -132,6 +132,7 @@
 #include "content/public/browser/global_request_id.h"
 #include "content/public/browser/site_instance.h"
 #include "melon/embedder/melon_content_browser_client.h"
+#include "melon/embedder/melon_stub_browser_window.h"
 #include "net/base/auth.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -5195,22 +5196,20 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   if (!profile) {
     return nullptr;
   }
-  // Browser::Create CHECK_EQs this == kOk (browser.cc) — if it isn't, creation would crash, so we check
-  // first and bail to nil (→ the shell shows the safe notice). The (int) tells us WHICH guard failed.
-  auto status = Browser::GetCreationStatusForProfile(profile);
-  if (status != Browser::CreationStatus::kOk) {
-    NSLog(@"[MelonEngine] webUIBrowser: creation NOT allowed (status=%d) — chrome:// WebUI host off",
-          (int)status);
+  // Browser::Create CHECK_EQs this == kOk (browser.cc) — if it isn't, creation crashes, so bail to nil
+  // (→ the shell shows the safe notice).
+  if (Browser::GetCreationStatusForProfile(profile) != Browser::CreationStatus::kOk) {
+    NSLog(@"[MelonEngine] webUIBrowser: creation not allowed for profile — chrome:// WebUI host off");
     return nullptr;
   }
-  // skip_window_init_for_testing → a real Browser with a working TabStripModel but NO BrowserView/Widget
-  // (no on-screen window). That's exactly enough for chrome::FindBrowserWithTab to resolve, without the
-  // Views UI we replaced with the native shell.
-  NSLog(@"[MelonEngine] webUIBrowser: status kOk; constructing windowless Browser…");
+  // Inject a no-op STUB BrowserWindow (melon::MelonStubBrowserWindow). Mode B has no Views BrowserView,
+  // but Browser's tab/UI machinery derefs window() unconditionally — a stub keeps the host Browser fully
+  // formed (window() + BrowserWindowFeatures) so chrome::FindBrowserWithTab resolves and the WebUI's
+  // handlers don't crash. Browser takes ownership of `params.window`.
   Browser::CreateParams params(Browser::TYPE_NORMAL, profile, /*user_gesture=*/false);
-  params.set_skip_window_init_for_testing(true);
+  params.window = new melon::MelonStubBrowserWindow();
   _webUIBrowser = Browser::Create(params);
-  NSLog(@"[MelonEngine] created windowless WebUI host Browser (%p) for chrome:// pages", _webUIBrowser);
+  NSLog(@"[MelonEngine] created chrome:// WebUI host Browser (%p) with stub window", _webUIBrowser);
   return _webUIBrowser;
 }
 
@@ -5229,12 +5228,15 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   content::WebContents::CreateParams params(browser->profile());
   std::unique_ptr<content::WebContents> contents = content::WebContents::Create(params);
   content::WebContents* raw = contents.get();
-  // Background insert (foreground=false) to avoid activation paths that might touch the (null) window.
-  browser->tab_strip_model()->AppendWebContents(std::move(contents), /*foreground=*/false);
+  // chrome attaches a SessionTabHelper to every tab via TabHelpers; our bare WebContents has none, so
+  // Browser::OnTabInsertedAt (SessionTabHelper::FromWebContents(...)->SetWindowID) would deref null.
+  // Give it the SessionTabHelper before inserting it into the host Browser's tab strip.
+  CreateSessionServiceTabHelper(raw);
+  browser->tab_strip_model()->AppendWebContents(std::move(contents), /*foreground=*/true);
   raw->GetController().LoadURL(url, content::Referrer(), ui::PAGE_TRANSITION_TYPED, std::string());
   raw->WasShown();
   NSView* v = raw->GetNativeView().GetNativeNSView();
-  NSLog(@"[MelonEngine] makeWebUIView %@ -> hosted in windowless Browser", urlString);
+  NSLog(@"[MelonEngine] makeWebUIView %@ -> hosted in WebUI host Browser", urlString);
   return v;
 }
 

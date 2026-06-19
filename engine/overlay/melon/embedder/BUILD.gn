@@ -36,6 +36,8 @@ source_set("melon_embedder") {
     "melon_engine.mm",
     "melon_main_delegate.h",
     "melon_main_delegate.mm",
+    "melon_stub_browser_window.cc",
+    "melon_stub_browser_window.h",
     "melon_url_loader_factory.cc",
     "melon_url_loader_factory.h",
   ]

@@ -234,10 +234,10 @@ final class BrowserModel: ObservableObject {
     /// because a crash is fatal and "looks safe" pages — like settings — proved otherwise). Extend only
     /// after verifying a page renders without crashing.
     static let safeChromeHosts: Set<String> = ["version", "flags", "password-manager", "gpu"]
-    /// Gate for hosting Browser-DEPENDENT chrome:// pages (settings/history/…) via the engine's windowless
-    /// host Browser. Off until that host Browser is given a stub BrowserWindow so its tab/UI machinery
-    /// doesn't deref a null window. Browser-INDEPENDENT pages above always load directly.
-    static let hostBrowserDependentWebUI = false
+    /// Gate for hosting Browser-DEPENDENT chrome:// pages (settings/history/…) via the engine's host
+    /// Browser. The host now has a stub BrowserWindow (engine `MelonStubBrowserWindow`) so its tab/UI
+    /// machinery doesn't deref a null window. Browser-INDEPENDENT pages above always load directly.
+    static let hostBrowserDependentWebUI = true
 
     private func navigate(_ host: WebTabHosting, to url: URL) {
         if url.scheme == "melon", let h = url.host, Self.nativePages.contains(h) {

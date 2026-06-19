@@ -1,0 +1,23 @@
+Melon: allow CreateParams::window for the embedder's windowless chrome:// WebUI host Browser. Upstream
+asserts `CHECK_IS_TEST()` when params.window is set (it's a test-only injection point), but Melon's Mode-B
+embed legitimately injects a no-op stub BrowserWindow (melon::MelonStubBrowserWindow) so Browser-dependent
+chrome:// pages (chrome://settings, …) get a fully-formed Browser without a Views BrowserView. Drop the
+test-only CHECK. Applied after ungoogled's series (engine/build/20-apply.sh).
+
+--- a/chrome/browser/ui/browser.cc
++++ b/chrome/browser/ui/browser.cc
+@@ -656,9 +656,11 @@ Browser::Browser(const CreateParams& params)
+   }
+ #endif  // BUILDFLAG(IS_OZONE)
+ 
+-  if (params.window) {
+-    CHECK_IS_TEST() << "Browser::CreateParams::window is a test-only param";
+-  }
++  // Melon: the embedder injects a no-op stub BrowserWindow (melon::MelonStubBrowserWindow) for the
++  // WINDOWLESS host Browser that parks Browser-dependent chrome:// WebUI (chrome://settings, …) in a tab
++  // strip — Mode B draws its own window chrome and has no Views BrowserView, but Browser's tab/UI
++  // machinery derefs window() unconditionally. That's a legitimate non-test use of CreateParams::window,
++  // so the test-only CHECK is dropped here (upstream keeps it `CHECK_IS_TEST()`).
+   window_ =
+       params.window
+           ? std::unique_ptr<BrowserWindow, BrowserWindowDeleter>(params.window)
