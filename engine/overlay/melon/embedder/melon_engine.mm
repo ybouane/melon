@@ -165,6 +165,10 @@
 #include "content/public/browser/web_ui_controller_factory.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/tabs/tab_model.h"
+#include "chrome/browser/ui/bookmarks/bookmark_tab_helper.h"
+#include "chrome/browser/ui/recently_audible_helper.h"
+#include "components/web_modal/web_contents_modal_dialog_manager.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
@@ -2713,6 +2717,13 @@ struct MelonTab {
   std::unique_ptr<MelonWebContentsObserver> observer;
   // TASK 3: watches for Chrome Web Store "Add to Chrome" clicks and routes the install to the engine.
   std::unique_ptr<MelonWebStoreInstallObserver> web_store_observer;
+  // OWNERSHIP: a regular web tab's WebContents lives in a per-profile host Browser's TabStripModel
+  // (so it's a real Browser tab — FindBrowserWithTab + chrome.tabs/windows resolve), and `contents_ref`
+  // points to it while `web_contents` stays null. INTERNAL tool views (terminal/editor/…) are NOT
+  // extension-addressable, so they stay bare and Melon OWNS them via `web_contents`. `contents()` returns
+  // whichever is live. For Browser-backed tabs, teardown removes the WebContents from the strip AFTER the
+  // MelonTab's observers/capture_lock are gone (see -destroyWebContentsView:), avoiding a UAF.
+  content::WebContents* contents_ref = nullptr;
   std::unique_ptr<content::WebContents> web_contents;
   // Held for the tab's lifetime to keep the renderer producing compositor frames REGARDLESS of the
   // host window's occlusion / off-Space state (PLAN.md §16: off-Space snapshots must capture the
@@ -2726,6 +2737,11 @@ struct MelonTab {
   // down while web_contents is still alive: declared LAST so it is destroyed FIRST (members destroy
   // in reverse declaration order).
   base::ScopedClosureRunner capture_lock;
+
+  // The live WebContents for this tab, whether Melon owns it (internal) or the host Browser does (web).
+  content::WebContents* contents() const {
+    return web_contents ? web_contents.get() : contents_ref;
+  }
 };
 
 // ── Docked DevTools front-end delegate (Mode B, TASK 1) ─────────────────────────────────────────
@@ -3009,7 +3025,12 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // park those WebContents in this host Browser's tab strip (it owns them) and host their NSView in a
   // window. Raw pointer, intentionally leaked for the process lifetime (its destructor CHECKs an empty
   // tab strip, which we can't guarantee at teardown). Created lazily on first use.
-  Browser* _webUIBrowser;
+  // Per-profile HOST Browser: every regular web tab's WebContents lives in its profile's host Browser's
+  // TabStripModel, so it's a real Browser tab — FindBrowserWithTab resolves AND chrome.tabs/windows +
+  // chrome:// pages work (Browser::Create auto-registers the WindowController + event routers). Each host
+  // Browser gets a no-op stub window (Mode B draws the real UI). Raw, intentionally process-lifetime
+  // (Browser's dtor CHECKs an empty tab strip, which we can't guarantee at teardown). Created lazily.
+  std::map<Profile*, Browser*> _hostBrowsers;
   // Latest renderer-reported preferred size for the live popup (NSZeroSize until the first report);
   // the Swift host reads it on appear so an already-sized popup opens at the right size immediately.
   NSSize _extPopupPreferredSize;
@@ -4204,6 +4225,16 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     }
   }
 
+  // Browser-backed web tabs (everything except internal tool views) live in the per-profile host
+  // Browser's TabStripModel. Browser::OnTabInsertedAt → SetAsDelegate touches these per-tab helpers, so
+  // attach them (the rest above are already attached) BEFORE inserting, else FromWebContents() derefs
+  // null. RecentlyAudibleHelper backs chrome.tabs' `audible` field.
+  if (!isInternal) {
+    web_modal::WebContentsModalDialogManager::CreateForWebContents(raw);
+    BookmarkTabHelper::CreateForWebContents(raw);
+    RecentlyAudibleHelper::CreateForWebContents(raw);
+  }
+
   // The NSView that hosts the renderer — exactly what content_shell adds as a subview
   // (shell_platform_delegate_mac.mm: web_contents()->GetNativeView().GetNativeNSView()).
   NSView* view = raw->GetNativeView().GetNativeNSView();
@@ -4215,12 +4246,41 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   raw->UpdateWebContentsVisibility(content::Visibility::VISIBLE);
 
   auto tab = std::make_unique<melon::MelonTab>();
-  // Install the WebContentsDelegate so right-click context menus + renderer OpenURL are handled
-  // (a bare embedded WebContents has no chrome Browser to provide these). The delegate is owned by
-  // the tab and outlives the WebContents-delegate pointer relationship for the tab's lifetime.
+  // The MelonWebContentsDelegate handles the Mode-B Browser-less behaviors: right-click context menus,
+  // renderer OpenURL / window.open, fullscreen, media permissions, file chooser, JS dialogs.
   tab->delegate = std::make_unique<melon::MelonWebContentsDelegate>();
-  raw->SetDelegate(tab->delegate.get());
-  tab->web_contents = std::move(contents);
+  if (isInternal) {
+    // Internal tool views (terminal/editor/…) are NOT extension-addressable — keep them bare + Melon-owned.
+    raw->SetDelegate(tab->delegate.get());
+    tab->web_contents = std::move(contents);
+  } else if (Browser* host = [self hostBrowserForProfile:profile]) {
+    // Real web tab → the host Browser's TabStripModel OWNS it (a real Browser tab: chrome.tabs/windows +
+    // chrome:// + FindBrowserWithTab all resolve). AppendWebContents makes the Browser the WebContents
+    // delegate (OnTabInsertedAt → SetAsDelegate); RE-SET ours right after so Melon keeps the behaviors
+    // above. `contents_ref` is the non-owning handle; teardown removes it from the strip in -destroy….
+    TabStripModel* tsm = host->tab_strip_model();
+    {
+      // Skip the Views-based per-tab TabFeatures (lens / read-anything / side-panel / tab-dialog-manager
+      // / …). Melon draws its own UI and never uses them, and their will-detach callbacks assume a real
+      // BrowserView — so they CRASH when the tab is later detached from the headless host Browser. The
+      // tab still gets its full TabHelpers (extension observer, session id, zoom, modal-dialog manager,
+      // …) and is a real TabInterface, so chrome.tabs/windows + chrome:// are unaffected.
+      tabs::TabModel::PreventFeatureInitializationForTesting prevent_features;
+      tsm->AppendWebContents(std::move(contents), /*foreground=*/false);
+    }
+    // The TabStripModel MUST always have an active tab (its detach/teardown CHECK_NEs it). An empty strip
+    // stays active-less after a background insert, so activate the first tab; the shell then drives the
+    // real focused tab via -setActiveContentView:.
+    if (tsm->active_index() == TabStripModel::kNoTab) {
+      tsm->ActivateTabAt(tsm->count() - 1);
+    }
+    raw->SetDelegate(tab->delegate.get());
+    tab->contents_ref = raw;
+  } else {
+    // No host Browser (creation disallowed) — fall back to bare so the tab still renders.
+    raw->SetDelegate(tab->delegate.get());
+    tab->web_contents = std::move(contents);
+  }
 
   // Keep this WebContents producing compositor frames even when its host window is occluded or on a
   // non-active macOS Space. macOS marks off-Space/occluded windows as not-visible and Chromium's mac
@@ -4266,7 +4326,71 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 
 - (content::WebContents*)contentsForView:(NSView*)view {
   melon::MelonTab* tab = [self tabForView:view];
-  return tab ? tab->web_contents.get() : nullptr;
+  return tab ? tab->contents() : nullptr;
+}
+
+// Tear down a tab's WebContents when the shell closes the tab (called from EngineWebTab.deinit). Without
+// this, a Browser-backed tab's WebContents would linger in the host Browser's tab strip forever. The
+// CLOSE ORDER for Browser-backed tabs is load-bearing — see the inline notes (UAF otherwise).
+- (void)destroyWebContentsView:(NSView*)view {
+  if (!view) {
+    return;
+  }
+  // A DevTools front-end inspecting this view observes its WebContents — drop it first.
+  _devToolsByInspectedView.erase(view);
+  auto it = _tabs.find(view);
+  if (it == _tabs.end()) {
+    return;
+  }
+  melon::MelonTab* tab = it->second.get();
+  if (content::WebContents* raw = tab->contents_ref) {
+    // Browser-backed: the host Browser OWNS the WebContents.
+    //   1) drop the Melon delegate so the wc no longer points at the about-to-be-freed delegate,
+    //   2) destroy the MelonTab — runs capture_lock's DecrementCapturerCount + detaches the observer
+    //      WHILE the wc is still alive (non-owning, so this does NOT free the wc),
+    //   3) DETACH+DELETE the wc from its strip. We use DetachAndDeleteWebContentsAt (not
+    //      CloseWebContentsAt) deliberately: CloseWebContentsAt runs the Browser's full close ceremony
+    //      (beforeunload / unload-controller / close-confirmation) which assumes a real window and trips
+    //      a CHECK with the stub. Detach-delete just removes the tab + frees the wc.
+    raw->SetDelegate(nullptr);
+    _tabs.erase(it);
+    for (auto& [profile, browser] : _hostBrowsers) {
+      TabStripModel* tsm = browser->tab_strip_model();
+      int idx = tsm->GetIndexOfWebContents(raw);
+      if (idx != TabStripModel::kNoTab) {
+        tsm->DetachAndDeleteWebContentsAt(idx);
+        break;
+      }
+    }
+  } else {
+    // Bare (internal tool view): Melon owns the wc; erasing the MelonTab frees it (capture_lock first,
+    // via member declaration order).
+    _tabs.erase(it);
+  }
+}
+
+// Sync the host Browser's ACTIVE tab to Melon's focused tab — the "one focused" among possibly several
+// visible split panes. This fires chrome.tabs.onActivated and makes `tab.active` correct. The other
+// visible panes keep rendering via their capture_lock (stay_hidden=false → they still report visible),
+// so split view is unaffected. No-op for bare internal views (not in any host Browser).
+- (void)setActiveContentView:(NSView*)view {
+  content::WebContents* wc = [self contentsForView:view];
+  if (!wc) {
+    wc = [self webUIContentsForView:view];
+  }
+  if (!wc) {
+    return;
+  }
+  for (auto& [profile, browser] : _hostBrowsers) {
+    TabStripModel* tsm = browser->tab_strip_model();
+    int idx = tsm->GetIndexOfWebContents(wc);
+    if (idx != TabStripModel::kNoTab) {
+      if (tsm->active_index() != idx) {
+        tsm->ActivateTabAt(idx);
+      }
+      return;
+    }
+  }
 }
 
 #pragma mark - Navigation
@@ -4595,7 +4719,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     return;
   }
   tab->observer = std::make_unique<melon::MelonWebContentsObserver>(
-      tab->web_contents.get(), onChange);
+      tab->contents(), onChange);
 }
 
 #pragma mark - JavaScript evaluation (test automation)
@@ -5193,29 +5317,36 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 }
 
 // The lazily-created windowless host Browser for Browser-dependent chrome:// WebUI. nil if no Profile yet.
-- (Browser*)webUIBrowser {
-  if (_webUIBrowser) {
-    return _webUIBrowser;
-  }
-  Profile* profile = [self profileForId:@"default"];
+// The host Browser that owns `profile`'s web tabs (created lazily, one per profile). Returns null only if
+// Chromium says creation isn't allowed for the profile (shutting down / disallowed).
+- (Browser*)hostBrowserForProfile:(Profile*)profile {
   if (!profile) {
     return nullptr;
   }
-  // Browser::Create CHECK_EQs this == kOk (browser.cc) — if it isn't, creation crashes, so bail to nil
-  // (→ the shell shows the safe notice).
+  auto it = _hostBrowsers.find(profile);
+  if (it != _hostBrowsers.end()) {
+    return it->second;
+  }
+  // Browser::Create CHECK_EQs this == kOk (browser.cc) — bail to nil if it isn't.
   if (Browser::GetCreationStatusForProfile(profile) != Browser::CreationStatus::kOk) {
-    NSLog(@"[MelonEngine] webUIBrowser: creation not allowed for profile — chrome:// WebUI host off");
+    NSLog(@"[MelonEngine] hostBrowserForProfile: creation not allowed for profile %p", profile);
     return nullptr;
   }
   // Inject a no-op STUB BrowserWindow (melon::MelonStubBrowserWindow). Mode B has no Views BrowserView,
   // but Browser's tab/UI machinery derefs window() unconditionally — a stub keeps the host Browser fully
-  // formed (window() + BrowserWindowFeatures) so chrome::FindBrowserWithTab resolves and the WebUI's
-  // handlers don't crash. Browser takes ownership of `params.window`.
+  // formed (window() + BrowserWindowFeatures) so FindBrowserWithTab + the chrome.tabs/windows APIs work.
+  // Browser takes ownership of `params.window`.
   Browser::CreateParams params(Browser::TYPE_NORMAL, profile, /*user_gesture=*/false);
   params.window = new melon::MelonStubBrowserWindow();
-  _webUIBrowser = Browser::Create(params);
-  NSLog(@"[MelonEngine] created chrome:// WebUI host Browser (%p) with stub window", _webUIBrowser);
-  return _webUIBrowser;
+  Browser* browser = Browser::Create(params);
+  _hostBrowsers[profile] = browser;
+  NSLog(@"[MelonEngine] created host Browser (%p) with stub window for profile %p", browser, profile);
+  return browser;
+}
+
+// Back-compat shim: the chrome:// WebUI path uses the default profile's host Browser.
+- (Browser*)webUIBrowser {
+  return [self hostBrowserForProfile:[self profileForId:@"default"]];
 }
 
 // Host a Browser-DEPENDENT chrome:// WebUI page (chrome://settings, history, …) in the windowless host
@@ -5251,14 +5382,13 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 // The host-Browser WebContents whose native view is `view`, or null. WebUI tabs live in the host
 // Browser's tab strip (it owns them), not `_tabs`, so we resolve them through the strip.
 - (content::WebContents*)webUIContentsForView:(NSView*)view {
-  if (!_webUIBrowser) {
-    return nullptr;
-  }
-  TabStripModel* tsm = _webUIBrowser->tab_strip_model();
-  for (int i = 0; i < tsm->count(); ++i) {
-    content::WebContents* wc = tsm->GetWebContentsAt(i);
-    if (wc && wc->GetNativeView().GetNativeNSView() == view) {
-      return wc;
+  for (auto& [profile, browser] : _hostBrowsers) {
+    TabStripModel* tsm = browser->tab_strip_model();
+    for (int i = 0; i < tsm->count(); ++i) {
+      content::WebContents* wc = tsm->GetWebContentsAt(i);
+      if (wc && wc->GetNativeView().GetNativeNSView() == view) {
+        return wc;
+      }
     }
   }
   return nullptr;
@@ -5299,15 +5429,14 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 // Close the WebUI WebContents backing `view` from the host Browser's tab strip (and drop its observer).
 - (void)closeWebUIView:(NSView*)view {
   _webUIObservers.erase(view);
-  if (!_webUIBrowser) {
-    return;
-  }
-  TabStripModel* tsm = _webUIBrowser->tab_strip_model();
-  for (int i = 0; i < tsm->count(); ++i) {
-    content::WebContents* wc = tsm->GetWebContentsAt(i);
-    if (wc && wc->GetNativeView().GetNativeNSView() == view) {
-      tsm->CloseWebContentsAt(i, TabCloseTypes::CLOSE_NONE);
-      return;
+  for (auto& [profile, browser] : _hostBrowsers) {
+    TabStripModel* tsm = browser->tab_strip_model();
+    for (int i = 0; i < tsm->count(); ++i) {
+      content::WebContents* wc = tsm->GetWebContentsAt(i);
+      if (wc && wc->GetNativeView().GetNativeNSView() == view) {
+        tsm->CloseWebContentsAt(i, TabCloseTypes::CLOSE_NONE);
+        return;
+      }
     }
   }
 }

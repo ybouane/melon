@@ -1028,6 +1028,11 @@ final class BrowserModel: ObservableObject {
         if paneOrder.isEmpty, let a = activeTabId { paneOrder = [a] }
         let panes: [(UUID, NSView)] = paneOrder.compactMap { id in hosts[id].map { (id, $0.view) } }
         hostView?.show(panes: panes, focused: activeTabId, axis: splitAxis, fractions: splitFractions)
+        // Mark the focused tab ACTIVE in its host Browser (the "one focused" among visible panes) so
+        // chrome.tabs.onActivated + tab.active stay correct. Other panes keep rendering (capture_lock).
+        if let aid = activeTabId, let h = hosts[aid] {
+            EngineBridge.shared.engine?.setActiveContentView?(h.view)
+        }
     }
 
     /// Turn an omnibar string into a URL: explicit scheme → as-is; looks like a host → https://;

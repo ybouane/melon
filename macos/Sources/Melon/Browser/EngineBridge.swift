@@ -79,6 +79,12 @@ final class EngineBridge {
     /// A trusted INTERNAL tool view (terminal/screenshot/…): no extension injection, no Web Store, no
     /// session tab id; permissions auto-allow. ObjC selector `makeInternalWebContentsViewWithProfileId:`.
     @objc optional func makeInternalWebContentsView(profileId: String) -> NSView
+    /// Tear down a tab's WebContents when the tab closes (removes it from the host Browser's tab strip /
+    /// frees a bare internal view). Call once, from the tab host's deinit. Optional (older frameworks).
+    @objc(destroyWebContentsView:) optional func destroyWebContentsView(_ view: NSView)
+    /// Make this tab the host Browser's ACTIVE tab (the one focused tab among visible split panes), so
+    /// chrome.tabs.onActivated fires and `tab.active` is correct. Call when the focused tab changes.
+    @objc(setActiveContentView:) optional func setActiveContentView(_ view: NSView)
     /// Navigation + lifecycle, addressed by the view returned above.
     func load(_ url: URL, in view: NSView)
     func loadHTML(_ html: String, baseURL: URL?, in view: NSView)

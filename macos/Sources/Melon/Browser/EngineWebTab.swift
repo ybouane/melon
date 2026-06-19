@@ -86,12 +86,16 @@ final class EngineWebTab: NSObject, WebTabHosting {
         return host.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
     }
 
-    /// Release the host-Browser WebContents if this tab is closed while showing an in-tab WebUI page,
-    /// so it doesn't linger in the host Browser's tab strip. Hops to the main actor (engine calls must).
+    /// Tear down this tab's WebContents when the tab closes — destroy the content view (removes it from
+    /// the host Browser's tab strip / frees a bare internal view) and any in-tab WebUI view. Hops to the
+    /// main actor (engine calls must run there); the views stay alive until the hop since they're captured.
     deinit {
-        if let v = webUIView {
-            let e = engine
-            Task { @MainActor in e.closeWebUIView?(v) }
+        let e = engine
+        let cv = contentsView
+        let wv = webUIView
+        Task { @MainActor in
+            if let wv { e.closeWebUIView?(wv) }
+            e.destroyWebContentsView?(cv)
         }
     }
 
