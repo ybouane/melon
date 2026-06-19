@@ -1,0 +1,54 @@
+Melon: also search Google Chrome's macOS native-messaging host directories. Many macOS hosts (iCloud
+Passwords / com.apple.passwordmanager, 1Password, …) install their manifest ONLY under Chrome's dirs
+because they target Chrome by name. Melon is Chromium-branded, so DIR_NATIVE_MESSAGING points at the
+(empty) Chromium dir and connectNative fails ("couldn't connect to a helper application"). Fall back to
+Chrome's system + per-user host dirs on macOS. The host manifest's allowed_origins still gates WHO may
+connect — this only widens WHERE we look. Applied after ungoogled's series (engine/build/20-apply.sh).
+
+--- a/chrome/browser/extensions/api/messaging/launch_context_posix.cc
++++ b/chrome/browser/extensions/api/messaging/launch_context_posix.cc
+@@ -7,6 +7,7 @@
+ #include <memory>
+ #include <utility>
+ 
++#include "base/base_paths.h"
+ #include "base/command_line.h"
+ #include "base/files/file_util.h"
+ #include "base/files/scoped_file.h"
+@@ -48,6 +49,36 @@ base::FilePath LaunchContext::FindManifest(const std::string& host_name,
+     result = FindManifestInDir(chrome::DIR_NATIVE_MESSAGING, host_name);
+   }
+ 
++#if BUILDFLAG(IS_MAC)
++  // Melon: macOS native-messaging hosts (iCloud Passwords / com.apple.passwordmanager, 1Password, …)
++  // ship their manifest ONLY under Google Chrome's directories — they target Chrome by name. Melon is
++  // Chromium-branded, so DIR_NATIVE_MESSAGING points at the (empty) Chromium dir and those hosts are
++  // never found ("couldn't connect to a helper application"). Fall back to Chrome's system and per-user
++  // host dirs so Chrome-targeted hosts work in Melon too. The host's manifest still gates which extension
++  // IDs may connect via `allowed_origins`, so this only widens WHERE we look, not WHO may connect.
++  if (result.empty()) {
++    const base::FilePath chrome_system(
++        FILE_PATH_LITERAL("/Library/Google/Chrome/NativeMessagingHosts"));
++    base::FilePath path = chrome_system.Append(host_name + ".json");
++    if (base::PathExists(path)) {
++      result = path;
++    }
++  }
++  if (result.empty() && allow_user_level_hosts) {
++    base::FilePath home;
++    if (base::PathService::Get(base::DIR_HOME, &home)) {
++      base::FilePath path =
++          home.Append(FILE_PATH_LITERAL(
++                  "Library/Application Support/Google/Chrome/"
++                  "NativeMessagingHosts"))
++              .Append(host_name + ".json");
++      if (base::PathExists(path)) {
++        result = path;
++      }
++    }
++  }
++#endif  // BUILDFLAG(IS_MAC)
++
+   if (result.empty()) {
+     error_message = "Can't find native messaging host " + host_name;
+   }
