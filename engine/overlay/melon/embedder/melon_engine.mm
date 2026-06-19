@@ -5299,8 +5299,12 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // formed (window() + BrowserWindowFeatures) so FindBrowserWithTab + the chrome.tabs/windows APIs work.
   // Browser takes ownership of `params.window`.
   Browser::CreateParams params(Browser::TYPE_NORMAL, profile, /*user_gesture=*/false);
-  params.window = new melon::MelonStubBrowserWindow();
+  auto* stubWindow = new melon::MelonStubBrowserWindow();
+  params.window = stubWindow;
   Browser* browser = Browser::Create(params);
+  // Let the stub resolve the active tab's real on-screen geometry/focus (Browser::Create has now wired
+  // window()→tab_strip_model()), so chrome.windows reports real bounds + focus instead of 0×0/inactive.
+  stubWindow->SetHostBrowser(browser);
   _hostBrowsers[profile] = browser;
   NSLog(@"[MelonEngine] created host Browser (%p) with stub window for profile %p", browser, profile);
   return browser;

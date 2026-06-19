@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "base/functional/callback_helpers.h"
+#include "base/memory/raw_ptr.h"
 #include "build/build_config.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window.h"
@@ -54,6 +55,13 @@ class MelonStubBrowserWindow : public BrowserWindow {
   MelonStubBrowserWindow(const MelonStubBrowserWindow&) = delete;
   MelonStubBrowserWindow& operator=(const MelonStubBrowserWindow&) = delete;
   ~MelonStubBrowserWindow() override;
+
+  // Melon: the host Browser this stub belongs to. Set right after Browser::Create so geometry/focus
+  // getters (GetBounds/IsActive — read by the extensions chrome.windows API) can resolve the active
+  // tab's real on-screen WebContents view instead of returning 0×0 / always-inactive. There is no Views
+  // BrowserView in Mode B, so the window's bounds are approximated by the active tab's content bounds
+  // (Melon draws the surrounding chrome natively); good enough for chrome.windows consumers.
+  void SetHostBrowser(Browser* browser) { browser_ = browser; }
 
   // BrowserWindow:
   void Show() override {}
@@ -310,7 +318,14 @@ class MelonStubBrowserWindow : public BrowserWindow {
     content::WebContents* contents_;
   };
 
+  // The active on-screen WebContents of the host Browser (the focused tab), or null. Used by the
+  // geometry/focus getters; computed on demand so it always reflects the current active tab.
+  content::WebContents* ActiveContents() const;
+
   StubLocationBar location_bar_;
+  // The host Browser that owns this window (set via SetHostBrowser, right after Browser::Create).
+  // Non-owning; the Browser outlives its window, so this is valid for the window's whole lifetime.
+  raw_ptr<Browser> browser_ = nullptr;
   // One modal-dialog host per WebContents that has needed one (the dialog manager keeps the pointer, so
   // it must outlive the call). Tiny; lives for the host Browser's process-lifetime.
   std::map<content::WebContents*, std::unique_ptr<TabModalDialogHost>>

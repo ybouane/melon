@@ -10,9 +10,11 @@
 
 #include "build/build_config.h"
 #include "chrome/browser/ui/find_bar/find_bar.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/bubble_anchor_util_views.h"
 #include "components/sharing_message/sharing_dialog_data.h"
 #include "content/public/browser/keyboard_event_processing_result.h"
+#include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/base/mojom/window_show_state.mojom.h"
 #include "ui/color/color_provider_key.h"
@@ -122,8 +124,19 @@ MelonStubBrowserWindow::~MelonStubBrowserWindow() = default;
 
 void MelonStubBrowserWindow::Close() {}
 
+content::WebContents* MelonStubBrowserWindow::ActiveContents() const {
+  return browser_ ? browser_->tab_strip_model()->GetActiveWebContents()
+                  : nullptr;
+}
+
 bool MelonStubBrowserWindow::IsActive() const {
-  return false;
+  // Mode B has no Views BrowserView; approximate "window is focused" by whether the active tab's
+  // content view holds focus (true when the user is interacting with the page in a frontmost window).
+  // Read by the extensions chrome.windows API (focused) and various Browser activation checks.
+  content::WebContents* wc = ActiveContents();
+  content::RenderWidgetHostView* view =
+      wc ? wc->GetRenderWidgetHostView() : nullptr;
+  return view && view->HasFocus();
 }
 
 ui::ZOrderLevel MelonStubBrowserWindow::GetZOrderLevel() const {
@@ -180,7 +193,7 @@ bool MelonStubBrowserWindow::CanDockDevTools() const {
 }
 
 gfx::Rect MelonStubBrowserWindow::GetRestoredBounds() const {
-  return gfx::Rect();
+  return GetBounds();
 }
 
 ui::mojom::WindowShowState MelonStubBrowserWindow::GetRestoredState() const {
@@ -188,6 +201,13 @@ ui::mojom::WindowShowState MelonStubBrowserWindow::GetRestoredState() const {
 }
 
 gfx::Rect MelonStubBrowserWindow::GetBounds() const {
+  // No Views BrowserView in Mode B — approximate the window bounds with the active tab's content
+  // bounds in screen coordinates (Melon draws the surrounding sidebar/omnibox natively, so this is the
+  // visible web area). Read by the extensions chrome.windows API (left/top/width/height) and by Browser
+  // code that positions things relative to the window. Empty until a tab is active.
+  if (content::WebContents* wc = ActiveContents()) {
+    return wc->GetContainerBounds();
+  }
   return gfx::Rect();
 }
 
