@@ -159,6 +159,26 @@ final class MainWindowController: NSWindowController {
                 if shape.contains("v") { self.browser.setSplitAxis(.vertical) }
             }
         }
+        // Dev: --melon-test-tabcycle stress-tests the Browser-backed tab lifecycle from cold start —
+        // open several tabs (a normal page, a chrome:// page that is Browser-hosted, and more), then
+        // close them all, then open one more. Verifies insert (AppendWebContents) + close
+        // (DestroyTabFeatures → DetachAndDelete) never crash. Each step NSLogs so the log proves survival.
+        if CommandLine.arguments.contains("--melon-test-tabcycle") {
+            var opened: [UUID] = []
+            func at(_ t: Double, _ body: @escaping () -> Void) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: body)
+            }
+            at(1.5) { NSLog("[Melon] tabcycle: open example.com");   opened.append(self.browser.newTab(url: URL(string: "https://example.com"))) }
+            at(3.5) { NSLog("[Melon] tabcycle: open chrome://settings"); opened.append(self.browser.newTab(url: URL(string: "chrome://settings"))) }
+            at(5.5) { NSLog("[Melon] tabcycle: open github.com");      opened.append(self.browser.newTab(url: URL(string: "https://github.com"))) }
+            at(7.5) { NSLog("[Melon] tabcycle: open wikipedia.org");   opened.append(self.browser.newTab(url: URL(string: "https://en.wikipedia.org"))) }
+            at(10.0) { NSLog("[Melon] tabcycle: CLOSE #1 (\(opened.count) open)"); if let id = opened.popLast() { self.browser.closeTab(id) } }
+            at(11.5) { NSLog("[Melon] tabcycle: CLOSE #2 (\(opened.count) open)"); if let id = opened.popLast() { self.browser.closeTab(id) } }
+            at(13.0) { NSLog("[Melon] tabcycle: CLOSE #3 (\(opened.count) open)"); if let id = opened.popLast() { self.browser.closeTab(id) } }
+            at(14.5) { NSLog("[Melon] tabcycle: CLOSE #4 (\(opened.count) open)"); if let id = opened.popLast() { self.browser.closeTab(id) } }
+            at(16.0) { NSLog("[Melon] tabcycle: re-open after closes"); _ = self.browser.newTab(url: URL(string: "https://example.org")) }
+            at(18.0) { NSLog("[Melon] tabcycle: COMPLETE — survived open+close cycle") }
+        }
         // Dev: --melon-selftest exercises the LOGIC behind the gesture-driven features (drag-to-split,
         // move-to-end, pin-persists, View-Source/Print/Open-in-new-tab context actions) through the same
         // model/engine paths the gestures call, and writes PASS/FAIL to /tmp/melon-selftest.txt. The
