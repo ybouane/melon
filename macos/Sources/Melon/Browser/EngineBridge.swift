@@ -170,6 +170,13 @@ final class EngineBridge {
     /// (so it renders instead of crashing). Returns the view to put in a window; nil if unavailable.
     @objc optional func makeWebUIView(_ urlString: String) -> NSView?
     @objc(closeWebUIView:) optional func closeWebUIView(_ view: NSView)
+    /// Observe an in-tab WebUI page's chrome state (title/url/favicon/loading), so the tab reflects it
+    /// like any other tab. The WebContents is owned by the host Browser; `view` is its native view.
+    @objc(observeWebUI:onChange:) optional func observeWebUI(_ view: NSView, onChange: @escaping ([String: Any]) -> Void)
+    /// Per-tab back/forward/reload for an in-tab WebUI page (acts on the host-Browser WebContents).
+    @objc(webUIGoBack:) optional func webUIGoBack(_ view: NSView)
+    @objc(webUIGoForward:) optional func webUIGoForward(_ view: NSView)
+    @objc(webUIReload:) optional func webUIReload(_ view: NSView)
     /// Trigger a keyless Web-Store install for a CRX/extension id (routes via the engine, §15).
     func installExtension(fromWebStoreId id: String)
     /// Register a callback fired when the installed-extension set changes.

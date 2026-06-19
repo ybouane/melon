@@ -2971,6 +2971,11 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // Maps the NSView handed to the shell -> the owning tab. Keyed by the raw NSView pointer
   // (the WebContents' native view), which the shell passes back on every call.
   std::map<NSView*, std::unique_ptr<melon::MelonTab>> _tabs;
+  // chrome:// WebUI tabs (settings/history/…) are hosted in the windowless host Browser's tab strip
+  // (which OWNS the WebContents), so they're NOT in `_tabs`. We keep just their state observer here,
+  // keyed by the WebContents' native view, so the WebUI page drives the same TabInfo (title/url/favicon)
+  // plumbing as a normal tab and renders in-tab rather than a separate window.
+  std::map<NSView*, std::unique_ptr<melon::MelonWebContentsObserver>> _webUIObservers;
   // Extension-registry change observers (one block per registered listener).
   NSMutableArray<void (^)(void)>* _extObservers;
   BOOL _browserStarted;
@@ -5232,6 +5237,9 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // Browser::OnTabInsertedAt (SessionTabHelper::FromWebContents(...)->SetWindowID) would deref null.
   // Give it the SessionTabHelper before inserting it into the host Browser's tab strip.
   CreateSessionServiceTabHelper(raw);
+  // Favicon driver so the in-tab WebUI page surfaces its icon through MelonWebContentsObserver (same as
+  // a normal tab) — the page renders inside a Melon tab, not a separate window.
+  favicon::CreateContentFaviconDriverForWebContents(raw);
   browser->tab_strip_model()->AppendWebContents(std::move(contents), /*foreground=*/true);
   raw->GetController().LoadURL(url, content::Referrer(), ui::PAGE_TRANSITION_TYPED, std::string());
   raw->WasShown();
@@ -5240,8 +5248,57 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   return v;
 }
 
-// Close the WebUI WebContents backing `view` (its window closed) from the host Browser's tab strip.
+// The host-Browser WebContents whose native view is `view`, or null. WebUI tabs live in the host
+// Browser's tab strip (it owns them), not `_tabs`, so we resolve them through the strip.
+- (content::WebContents*)webUIContentsForView:(NSView*)view {
+  if (!_webUIBrowser) {
+    return nullptr;
+  }
+  TabStripModel* tsm = _webUIBrowser->tab_strip_model();
+  for (int i = 0; i < tsm->count(); ++i) {
+    content::WebContents* wc = tsm->GetWebContentsAt(i);
+    if (wc && wc->GetNativeView().GetNativeNSView() == view) {
+      return wc;
+    }
+  }
+  return nullptr;
+}
+
+// Observe an in-tab WebUI page's chrome state (title/url/favicon/loading) so the shell's tab reflects
+// it exactly like a normal tab. Mirrors -observe:onChange: but for the host-Browser-owned WebContents.
+- (void)observeWebUI:(NSView*)view onChange:(void (^)(NSDictionary<NSString*, id>*))onChange {
+  content::WebContents* wc = [self webUIContentsForView:view];
+  if (!wc) {
+    return;
+  }
+  _webUIObservers[view] =
+      std::make_unique<melon::MelonWebContentsObserver>(wc, onChange);
+}
+
+// Per-tab navigation for an in-tab WebUI page (the tab's back/forward/reload buttons act on it).
+- (void)webUIGoBack:(NSView*)view {
+  if (content::WebContents* wc = [self webUIContentsForView:view]) {
+    if (wc->GetController().CanGoBack()) {
+      wc->GetController().GoBack();
+    }
+  }
+}
+- (void)webUIGoForward:(NSView*)view {
+  if (content::WebContents* wc = [self webUIContentsForView:view]) {
+    if (wc->GetController().CanGoForward()) {
+      wc->GetController().GoForward();
+    }
+  }
+}
+- (void)webUIReload:(NSView*)view {
+  if (content::WebContents* wc = [self webUIContentsForView:view]) {
+    wc->GetController().Reload(content::ReloadType::NORMAL, /*check_for_repost=*/false);
+  }
+}
+
+// Close the WebUI WebContents backing `view` from the host Browser's tab strip (and drop its observer).
 - (void)closeWebUIView:(NSView*)view {
+  _webUIObservers.erase(view);
   if (!_webUIBrowser) {
     return;
   }

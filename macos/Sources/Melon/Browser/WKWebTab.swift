@@ -10,6 +10,10 @@ final class WKWebTab: NSObject, WebTabHosting, WKNavigationDelegate, WKUIDelegat
     private(set) var info: TabInfo
     var onChange: ((TabInfo) -> Void)?
     var onHover: ((String) -> Void)?
+    var onViewChange: (() -> Void)?
+    /// The WKWebView fallback has no Chromium host Browser, so Browser-dependent chrome:// pages can't be
+    /// hosted in-tab — the caller falls back to the "unavailable" notice.
+    func enterChromeWebUI(_ url: URL) -> Bool { false }
 
     private let webView: WKWebView
     private var observations: [NSKeyValueObservation] = []

@@ -10,11 +10,15 @@ final class EngineWebTab: NSObject, WebTabHosting {
     private(set) var info: TabInfo
     var onChange: ((TabInfo) -> Void)?
     var onHover: ((String) -> Void)?
+    var onViewChange: (() -> Void)?
 
     private let engine: MelonEngineProtocol
     private let contentsView: NSView
+    /// When this tab shows a Browser-dependent chrome:// page (chrome://settings, …), its content is the
+    /// host-Browser WebContents view, not `contentsView`. nil when showing a normal page.
+    private var webUIView: NSView?
 
-    var view: NSView { contentsView }
+    var view: NSView { webUIView ?? contentsView }
     var underlyingWebView: WKWebView? { nil }
 
     init(id: UUID, spaceId: String?, kind: TabKind, incognito: Bool = false) {
@@ -41,15 +45,58 @@ final class EngineWebTab: NSObject, WebTabHosting {
         }
     }
 
-    func load(_ url: URL)   { engine.load(url, in: contentsView); info.url = url.absoluteString; onChange?(info) }
-    func loadHTML(_ html: String, baseURL: URL?) { engine.loadHTML(html, baseURL: baseURL, in: contentsView) }
-    func loadStartPage()    { engine.load(BrowserModel.startPage, in: contentsView) }
-    func goBack()           { engine.goBack(in: contentsView) }
-    func goForward()        { engine.goForward(in: contentsView) }
-    func reload()           { engine.reload(in: contentsView) }
-    func stop()             { engine.stop(in: contentsView) }
+    func load(_ url: URL)   { exitWebUIIfNeeded(); engine.load(url, in: contentsView); info.url = url.absoluteString; onChange?(info) }
+    func loadHTML(_ html: String, baseURL: URL?) { exitWebUIIfNeeded(); engine.loadHTML(html, baseURL: baseURL, in: contentsView) }
+    func loadStartPage()    { exitWebUIIfNeeded(); engine.load(BrowserModel.startPage, in: contentsView) }
+    func goBack()           { if let v = webUIView { engine.webUIGoBack?(v) } else { engine.goBack(in: contentsView) } }
+    func goForward()        { if let v = webUIView { engine.webUIGoForward?(v) } else { engine.goForward(in: contentsView) } }
+    func reload()           { if let v = webUIView { engine.webUIReload?(v) } else { engine.reload(in: contentsView) } }
+    func stop()             { if webUIView == nil { engine.stop(in: contentsView) } }
+
+    /// Render a Browser-dependent chrome:// page IN this tab. The engine hosts its WebContents in the host
+    /// Browser (so FindBrowserWithTab resolves) and hands back the view; we swap it in and observe its
+    /// state so the tab behaves like any other tab.
+    func enterChromeWebUI(_ url: URL) -> Bool {
+        guard let v = engine.makeWebUIView?(url.absoluteString) ?? nil else { return false }
+        if let old = webUIView, old !== v { engine.closeWebUIView?(old) }
+        webUIView = v
+        engine.observeWebUI?(v) { [weak self] state in
+            Task { @MainActor in self?.applyEngineState(state) }
+        }
+        info.url = url.absoluteString
+        info.title = Self.chromeTitle(for: url)
+        info.isLoading = false
+        onChange?(info)
+        onViewChange?()          // host view re-displays `view` (now the WebUI view)
+        return true
+    }
+
+    /// Leave in-tab WebUI mode (navigating to a normal page) — release the host-Browser WebContents and
+    /// restore the bare content view.
+    private func exitWebUIIfNeeded() {
+        guard let v = webUIView else { return }
+        engine.closeWebUIView?(v)
+        webUIView = nil
+        onViewChange?()
+    }
+
+    /// A friendly tab title for a chrome:// page until the page's own title arrives ("settings" → "Settings").
+    private static func chromeTitle(for url: URL) -> String {
+        let host = url.host ?? "Settings"
+        return host.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
+    }
+
+    /// Release the host-Browser WebContents if this tab is closed while showing an in-tab WebUI page,
+    /// so it doesn't linger in the host Browser's tab strip. Hops to the main actor (engine calls must).
+    deinit {
+        if let v = webUIView {
+            let e = engine
+            Task { @MainActor in e.closeWebUIView?(v) }
+        }
+    }
 
     func historyEntries() -> [HistoryNavEntry] {
+        if webUIView != nil { return [] }   // in-tab WebUI: its nav is internal; no back/forward menu
         guard let raw = engine.historyEntries?(in: contentsView) else { return [] }
         return raw.compactMap { d in
             guard let title = d["title"] as? String, let url = d["url"] as? String,

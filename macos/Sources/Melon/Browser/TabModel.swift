@@ -84,6 +84,13 @@ protocol WebTabHosting: AnyObject {
     var onChange: ((TabInfo) -> Void)? { get set }
     /// Pushed with the href of the link under the cursor ("" when none) — Arc hover preview.
     var onHover: ((String) -> Void)? { get set }
+    /// Pushed when the backing CONTENT VIEW changes (e.g. entering/leaving in-tab chrome:// WebUI mode,
+    /// which swaps the WebContents) so the host view re-displays this tab's `view`.
+    var onViewChange: (() -> Void)? { get set }
+
+    /// Render a Browser-dependent chrome:// page (chrome://settings, …) IN this tab, backed by the host
+    /// Browser. Returns true if it took over (the caller re-displays `view`); false if unsupported.
+    func enterChromeWebUI(_ url: URL) -> Bool
 
     func load(_ url: URL)
     func loadHTML(_ html: String, baseURL: URL?)
@@ -246,18 +253,10 @@ final class BrowserModel: ObservableObject {
             host.loadHTML(MelonScheme.html(for: clean), baseURL: clean)
         } else if url.scheme == "chrome", !Self.safeChromeHosts.contains(url.host ?? "") {
             // Browser-dependent chrome:// pages (chrome://settings, …) need a `Browser` (FindBrowserWithTab)
-            // with a real BrowserWindow. Mode B has neither. The windowless host Browser
-            // (engine `makeWebUIView`) now constructs, but hosting its WebContents triggers Browser tab/UI
-            // machinery that derefs the null window — so until that host gets a stub BrowserWindow
-            // (`hostBrowserDependentWebUI`), show the safe notice instead of crashing.
-            let start = URL(string: "melon://start")!
-            if Self.hostBrowserDependentWebUI,
-               let v = EngineBridge.shared.engine?.makeWebUIView?(url.absoluteString) ?? nil {
-                ChromeWebUIWindow.show(v, title: url.absoluteString) {
-                    EngineBridge.shared.engine?.closeWebUIView?(v)
-                }
-                host.loadHTML(MelonScheme.html(for: start), baseURL: start)
-            } else {
+            // backed by a BrowserWindow. The host Browser (with its stub window) provides both; the page
+            // renders IN this tab via the engine's host-Browser WebContents — just like regular Chrome.
+            if !(Self.hostBrowserDependentWebUI && host.enterChromeWebUI(url)) {
+                let start = URL(string: "melon://start")!
                 host.loadHTML(MelonScheme.chromePageUnavailable(url.host ?? ""), baseURL: start)
             }
         } else {
@@ -295,6 +294,7 @@ final class BrowserModel: ObservableObject {
         let host = TabFactory.make(id: id, spaceId: spaceId, kind: kind, incognito: incognito)
         host.onChange = { [weak self] info in self?.apply(info) }
         host.onHover = { [weak self] href in self?.hoveredLink = href }
+        host.onViewChange = { [weak self] in self?.refreshContent() }
         return host
     }
 
