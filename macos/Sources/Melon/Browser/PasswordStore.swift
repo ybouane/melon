@@ -30,7 +30,7 @@ final class PasswordStore: ObservableObject {
     private let keyService = "com.melon.browser.passwords"
     private let keyAccount = "master-key-v1"
 
-    init() { load(); loadNever() }
+    init() { loadNever(); loadAsync() }
 
     // MARK: - Query
 
@@ -81,13 +81,24 @@ final class PasswordStore: ObservableObject {
         } catch { NSLog("[Melon] password persist failed: \(error)") }
     }
 
-    private func load() {
-        guard let key = masterKey(), let blob = try? Data(contentsOf: file) else { return }
-        do {
-            let box = try AES.GCM.SealedBox(combined: blob)
-            let plain = try AES.GCM.open(box, using: key)
-            items = try JSONDecoder().decode([Credential].self, from: plain)
-        } catch { NSLog("[Melon] password load failed: \(error)") }
+    /// Decrypt saved logins OFF the main thread: the Keychain read can block on an ACL prompt and must
+    /// never stall window construction (the window must come up first). When there's no blob on disk we
+    /// skip the Keychain entirely, so a user who never saved a password is never prompted at launch.
+    private func loadAsync() {
+        let file = self.file
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self,
+                  let blob = try? Data(contentsOf: file), !blob.isEmpty,
+                  let key = self.masterKey(),
+                  let creds = Self.decrypt(blob, with: key) else { return }
+            Task { @MainActor [weak self] in self?.items = creds }
+        }
+    }
+
+    private nonisolated static func decrypt(_ blob: Data, with key: SymmetricKey) -> [Credential]? {
+        guard let box = try? AES.GCM.SealedBox(combined: blob),
+              let plain = try? AES.GCM.open(box, using: key) else { return nil }
+        return try? JSONDecoder().decode([Credential].self, from: plain)
     }
 
     private func loadNever() {
@@ -99,15 +110,16 @@ final class PasswordStore: ObservableObject {
 
     // MARK: - Master key (macOS Keychain)
 
-    /// Fetch (or, first run, generate + store) the 256-bit AES key from the login Keychain.
-    private func masterKey() -> SymmetricKey? {
+    /// Fetch (or, first run, generate + store) the 256-bit AES key from the login Keychain. `nonisolated`
+    /// so `loadAsync` can run it on a background queue (the Keychain call may block on an ACL prompt).
+    private nonisolated func masterKey() -> SymmetricKey? {
         if let existing = keychainRead() { return SymmetricKey(data: existing) }
         let key = SymmetricKey(size: .bits256)
         let raw = key.withUnsafeBytes { Data($0) }
         return keychainWrite(raw) ? key : nil
     }
 
-    private func keychainRead() -> Data? {
+    private nonisolated func keychainRead() -> Data? {
         let q: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keyService,
@@ -120,7 +132,7 @@ final class PasswordStore: ObservableObject {
     }
 
     @discardableResult
-    private func keychainWrite(_ data: Data) -> Bool {
+    private nonisolated func keychainWrite(_ data: Data) -> Bool {
         let add: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keyService,

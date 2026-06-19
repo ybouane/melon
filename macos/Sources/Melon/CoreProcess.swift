@@ -60,7 +60,9 @@ final class CoreProcess {
         if let sock = getenv("MELON_SOCK") { env["MELON_SOCK"] = String(cString: sock) }
         // Vend the secret-store master key from the macOS Keychain (PLAN.md §2.5, §7.4). The Core encrypts
         // its on-disk secret blob with this; it's passed in-memory via env and never written to disk by us.
-        if let key = Keychain.masterKeyBase64() { env["MELON_SECRET_KEY"] = key }
+        // An already-set MELON_SECRET_KEY wins (explicit override / test harness) — and crucially skips the
+        // Keychain read, which can block the main thread on an ACL prompt before the window is created.
+        if env["MELON_SECRET_KEY"] == nil, let key = Keychain.masterKeyBase64() { env["MELON_SECRET_KEY"] = key }
         // A GUI app launched from Finder/launchd inherits a minimal PATH (/usr/bin:/bin:…) that omits
         // where dev CLIs live — so the agent harness detection (`which claude`) and dash-p's `claude`
         // spawn fail ("not installed"). Prepend the usual user/dev bin dirs so the Core finds them.
