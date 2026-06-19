@@ -217,8 +217,14 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
 
     func openOptions(_ item: ExtItem) {
         if onEngine {
-            // A chrome-extension:// options page can't load in a normal tab (ERR_BLOCKED_BY_CLIENT). Host it
-            // in an extension-process WebContents (returned by the engine) inside a standalone window.
+            // Honor the extension's declared options surface (Chrome parity): `open_in_tab` extensions get a
+            // REAL tab on their own chrome-extension:// origin (the engine renders extension pages natively);
+            // all others get the embedded options panel in a standalone window.
+            if item.optionsInTab, let s = item.optionsURL, let url = URL(string: s) {
+                browser?.newTab(url: url)
+                return
+            }
+            // Host the embedded options page in an extension-process WebContents (returned by the engine).
             if let v = EngineBridge.shared.engine?.makeExtensionOptionsView?(forId: item.id) ?? nil {
                 ExtensionOptionsWindow.show(v, title: "\(item.name) — Options") {
                     EngineBridge.shared.engine?.closeExtensionOptionsView?(v)
@@ -246,7 +252,8 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
                                enabled: d["enabled"] as? Bool ?? true,
                                icon: icon,
                                hasOptions: opts?.isEmpty == false,
-                               optionsURL: opts)
+                               optionsURL: opts,
+                               optionsInTab: d["optionsInTab"] as? Bool ?? false)
             }.sorted { $0.name < $1.name }
             installing.subtract(items.map { $0.id })   // anything that appeared is no longer "installing"
             return
@@ -322,6 +329,8 @@ struct ExtItem: Identifiable, Equatable {
     var icon: NSImage?
     var hasOptions: Bool = false
     var optionsURL: String?
+    /// The extension declares its options page should open as a full TAB (Chrome's `open_in_tab`).
+    var optionsInTab: Bool = false
     static func == (l: ExtItem, r: ExtItem) -> Bool { l.id == r.id && l.enabled == r.enabled }
 }
 

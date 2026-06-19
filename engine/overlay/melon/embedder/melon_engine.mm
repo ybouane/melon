@@ -5063,6 +5063,11 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
       const GURL options = extensions::OptionsPageInfo::GetOptionsPage(ext.get());
       if (!options.is_empty()) {
         dict[@"optionsURL"] = base::SysUTF8ToNSString(options.spec());
+        // open_in_tab: some extensions declare their options page must render as a full TAB (Chrome's
+        // `options_ui.open_in_tab` / legacy `options_page`), not an embedded panel. The shell honors
+        // this to match Chrome — a real tab vs the inline options window.
+        dict[@"optionsInTab"] =
+            @(extensions::OptionsPageInfo::ShouldOpenInTab(ext.get()));
       }
       [result addObject:dict];
     }
@@ -5190,9 +5195,18 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   if (!profile) {
     return nullptr;
   }
+  // Browser::Create CHECK_EQs this == kOk (browser.cc) — if it isn't, creation would crash, so we check
+  // first and bail to nil (→ the shell shows the safe notice). The (int) tells us WHICH guard failed.
+  auto status = Browser::GetCreationStatusForProfile(profile);
+  if (status != Browser::CreationStatus::kOk) {
+    NSLog(@"[MelonEngine] webUIBrowser: creation NOT allowed (status=%d) — chrome:// WebUI host off",
+          (int)status);
+    return nullptr;
+  }
   // skip_window_init_for_testing → a real Browser with a working TabStripModel but NO BrowserView/Widget
   // (no on-screen window). That's exactly enough for chrome::FindBrowserWithTab to resolve, without the
   // Views UI we replaced with the native shell.
+  NSLog(@"[MelonEngine] webUIBrowser: status kOk; constructing windowless Browser…");
   Browser::CreateParams params(Browser::TYPE_NORMAL, profile, /*user_gesture=*/false);
   params.set_skip_window_init_for_testing(true);
   _webUIBrowser = Browser::Create(params);
