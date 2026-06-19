@@ -9,6 +9,7 @@
 #ifndef MELON_EMBEDDER_MELON_STUB_BROWSER_WINDOW_H_
 #define MELON_EMBEDDER_MELON_STUB_BROWSER_WINDOW_H_
 
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -20,6 +21,7 @@
 #include "chrome/browser/ui/dialogs/browser_dialogs.h"
 #include "chrome/browser/ui/location_bar/location_bar.h"
 #include "chrome/browser/ui/translate/partial_translate_bubble_model.h"
+#include "components/web_modal/web_contents_modal_dialog_host.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/base/mojom/window_show_state.mojom-forward.h"
 
@@ -291,7 +293,28 @@ class MelonStubBrowserWindow : public BrowserWindow {
     bool HasSecurityStateChanged() override;
   };
 
+  // Parents a native web-modal dialog (password/cert/chooser picker, beforeunload) over a tab's content.
+  // Without a real host, constrained_window's CHECK(dialog_host) crashes when such a dialog is shown over
+  // a host-Browser tab. We anchor to the tab's own WebContents view (each tab renders in Melon's card).
+  class TabModalDialogHost : public web_modal::WebContentsModalDialogHost {
+   public:
+    explicit TabModalDialogHost(content::WebContents* contents)
+        : contents_(contents) {}
+    gfx::NativeView GetHostView() const override;
+    gfx::Point GetDialogPosition(const gfx::Size& size) override;
+    gfx::Size GetMaximumDialogSize() override;
+    void AddObserver(web_modal::ModalDialogHostObserver* observer) override {}
+    void RemoveObserver(web_modal::ModalDialogHostObserver* observer) override {}
+
+   private:
+    content::WebContents* contents_;
+  };
+
   StubLocationBar location_bar_;
+  // One modal-dialog host per WebContents that has needed one (the dialog manager keeps the pointer, so
+  // it must outlive the call). Tiny; lives for the host Browser's process-lifetime.
+  std::map<content::WebContents*, std::unique_ptr<TabModalDialogHost>>
+      modal_hosts_;
   gfx::NativeWindow native_window_ = gfx::NativeWindow();
   std::string workspace_;
   bool is_tab_strip_editable_ = true;

@@ -5,6 +5,7 @@
 
 #include "melon/embedder/melon_stub_browser_window.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "build/build_config.h"
@@ -372,10 +373,36 @@ MelonStubBrowserWindow::GetWebContentsModalDialogHost() {
   return nullptr;
 }
 
+gfx::NativeView MelonStubBrowserWindow::TabModalDialogHost::GetHostView() const {
+  return contents_ ? contents_->GetNativeView() : gfx::NativeView();
+}
+
+gfx::Point MelonStubBrowserWindow::TabModalDialogHost::GetDialogPosition(
+    const gfx::Size& size) {
+  // Centered horizontally, near the top of the tab's content area.
+  const gfx::Size host = contents_ ? contents_->GetContainerBounds().size()
+                                   : gfx::Size();
+  return gfx::Point(std::max(0, (host.width() - size.width()) / 2), 0);
+}
+
+gfx::Size MelonStubBrowserWindow::TabModalDialogHost::GetMaximumDialogSize() {
+  return contents_ ? contents_->GetContainerBounds().size() : gfx::Size();
+}
+
 web_modal::WebContentsModalDialogHost*
 MelonStubBrowserWindow::GetWebContentsModalDialogHostFor(
     content::WebContents* web_contents) {
-  return nullptr;
+  if (!web_contents) {
+    return nullptr;
+  }
+  auto it = modal_hosts_.find(web_contents);
+  if (it == modal_hosts_.end()) {
+    it = modal_hosts_
+             .emplace(web_contents,
+                      std::make_unique<TabModalDialogHost>(web_contents))
+             .first;
+  }
+  return it->second.get();
 }
 
 ExclusiveAccessContext* MelonStubBrowserWindow::GetExclusiveAccessContext() {
