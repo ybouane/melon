@@ -29,6 +29,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -165,6 +166,7 @@
 #include "content/public/browser/web_ui_controller_factory.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/bookmarks/bookmark_tab_helper.h"
 #include "chrome/browser/ui/recently_audible_helper.h"
@@ -302,6 +304,57 @@ inline void MelonFireContextAction(NSString* action, NSString* url) {
     g_contextMenuObserver(action, url ?: @"");
   }
 }
+
+// EXTENSION-initiated tab sync. chrome.tabs.create inserts into the host Browser's TabStripModel
+// DIRECTLY (it never passes through MelonWebContentsDelegate, unlike window.open / target=_blank /
+// context-menu opens), so without this the shell would never learn of it. The engine observes each host
+// strip and, for a tab the shell did NOT itself push (deduped via _shellInitiatedInserts), ADOPTS it:
+// builds a MelonTab around the existing WebContents (so its tab id stays valid for later chrome.tabs
+// calls + onUpdated) and fires `g_engineTabAdoptObserver` with the tab's NSView so the shell shows it as
+// a Little-Melon peek.
+inline void (^g_engineTabAdoptObserver)(NSView* view, NSString* url) = nil;
+// "Close the UI hosting this view." Fired when a tab's WebContents asks to close — chrome.tabs.remove and
+// window.close() both route through WebContents::Close() → the delegate's CloseContents (below), which
+// hands the WebContents to `g_closeContentsHandler`; the engine maps it to its NSView and posts this so
+// the shell tears down the hosting peek OR sidebar tab (which destroys the WebContents, completing the
+// close). Also fired by the host-strip observer for a direct (non-shell) strip removal. Runs on main.
+inline void (^g_engineTabDropObserver)(NSView* view) = nil;
+// Set by the engine: maps a WebContents whose Close() was requested to the shell-close action above.
+// CloseContents (a per-tab delegate, with no access to the engine's view map) calls this; the engine
+// resolves the view and posts g_engineTabDropObserver.
+inline void (^g_closeContentsHandler)(content::WebContents* wc) = nil;
+
+// Observes one host Browser's TabStripModel and forwards inserts/removals to engine-provided callbacks.
+// Lives as long as its host Browser (stored on the engine). Only forwards the WebContents pointer; the
+// engine decides (via its dedup sets) whether a change was shell- or extension-initiated.
+// (Already inside `namespace melon` opened above — do NOT re-open it.)
+class MelonHostStripObserver : public TabStripModelObserver {
+ public:
+  using TabFn = std::function<void(content::WebContents*)>;
+  MelonHostStripObserver(TabFn on_insert, TabFn on_remove)
+      : on_insert_(std::move(on_insert)), on_remove_(std::move(on_remove)) {}
+  void OnTabStripModelChanged(TabStripModel* /*model*/,
+                              const TabStripModelChange& change,
+                              const TabStripSelectionChange& /*selection*/) override {
+    if (change.type() == TabStripModelChange::kInserted) {
+      for (const auto& c : change.GetInsert()->contents) {
+        if (c.contents) {
+          on_insert_(c.contents);
+        }
+      }
+    } else if (change.type() == TabStripModelChange::kRemoved) {
+      for (const auto& c : change.GetRemove()->contents) {
+        if (c.contents) {
+          on_remove_(c.contents);
+        }
+      }
+    }
+  }
+
+ private:
+  TabFn on_insert_;
+  TabFn on_remove_;
+};
 
 // MARK: - Per-Space permission prompt (clipboard / camera / mic / geolocation / …)
 //
@@ -2475,6 +2528,17 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
     return MelonJSDialogManager::GetInstance();
   }
 
+  // The page (window.close()) or an extension (chrome.tabs.remove → WebContents::Close()) asked to close
+  // this tab. The default WebContentsDelegate::CloseContents is a no-op, so without this the WebContents
+  // would never be destroyed — and chrome.tabs.remove, which WAITS for WebContentsDestroyed, would hang
+  // forever. Route to the engine, which maps `source` to its NSView and asks the shell to tear down the
+  // hosting peek / sidebar tab (that runs destroyWebContentsView → the WebContents is finally destroyed).
+  void CloseContents(content::WebContents* source) override {
+    if (melon::g_closeContentsHandler) {
+      melon::g_closeContentsHandler(source);
+    }
+  }
+
   // <input type=file> (and directory upload). The default no-ops, so file inputs did nothing — show a
   // native open/save panel on the UI thread and hand the chosen file(s) back to the renderer.
   void RunFileChooser(content::RenderFrameHost* render_frame_host,
@@ -2981,6 +3045,12 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 - (void)notifyExtensionObservers;
 - (BOOL)isExtensionInstalled:(NSString*)extId;
 - (void)extPopupDidUpdatePreferredSize:(NSSize)size;
+// Host-strip observer callbacks (extension-initiated chrome.tabs.create/remove → shell peek sync).
+- (void)onHostStripInserted:(content::WebContents*)wc;
+- (void)onHostStripRemoved:(content::WebContents*)wc;
+- (nullable NSView*)adoptStripWebContents:(content::WebContents*)raw;
+// WebContents::Close() (window.close() / chrome.tabs.remove) → close the hosting peek / sidebar tab.
+- (void)handleCloseContents:(content::WebContents*)wc;
 @end
 
 @implementation MelonEngine {
@@ -3031,6 +3101,14 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // Browser gets a no-op stub window (Mode B draws the real UI). Raw, intentionally process-lifetime
   // (Browser's dtor CHECKs an empty tab strip, which we can't guarantee at teardown). Created lazily.
   std::map<Profile*, Browser*> _hostBrowsers;
+  // One TabStripModelObserver per host Browser, watching for EXTENSION-initiated tab create/remove so
+  // the Swift shell can mirror them (see g_engineTabAdoptObserver). Owned here; lives with the engine.
+  std::map<Profile*, std::unique_ptr<melon::MelonHostStripObserver>> _hostStripObservers;
+  // Tabs the SHELL is about to push into / pull from a host strip — tagged just before AppendWebContents
+  // / DetachAndDeleteWebContentsAt so the strip observer can tell shell-driven changes (which the shell
+  // already tracks) apart from extension-driven ones (chrome.tabs.create/remove) that it must mirror.
+  std::set<content::WebContents*> _shellInitiatedInserts;
+  std::set<content::WebContents*> _shellInitiatedRemovals;
   // Latest renderer-reported preferred size for the live popup (NSZeroSize until the first report);
   // the Swift host reads it on appear so an already-sized popup opens at the right size immediately.
   NSSize _extPopupPreferredSize;
@@ -3040,6 +3118,12 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   if ((self = [super init])) {
     _extObservers = [NSMutableArray array];
     _browserStarted = NO;
+    // A tab's WebContents asked to close (window.close() / chrome.tabs.remove → WebContents::Close());
+    // resolve it to its NSView and route to the shell. weakSelf: a late call after teardown is a no-op.
+    __weak MelonEngine* weakSelf = self;
+    melon::g_closeContentsHandler = ^(content::WebContents* wc) {
+      [weakSelf handleCloseContents:wc];
+    };
   }
   return self;
 }
@@ -4215,6 +4299,9 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     // detached from the headless host Browser — so teardown tears the features down FIRST (via
     // TabModel::DestroyTabFeatures) before detaching. See -destroyWebContentsView:.
     TabStripModel* tsm = host->tab_strip_model();
+    // Tag this as a SHELL-initiated insert so the host-strip observer ignores it (the shell already owns
+    // this tab); only extension-initiated inserts get mirrored as peeks.
+    _shellInitiatedInserts.insert(raw);
     tsm->AppendWebContents(std::move(contents), /*foreground=*/false);
     // The TabStripModel MUST always have an active tab (its detach/teardown CHECK_NEs it). An empty strip
     // stays active-less after a background insert, so activate the first tab; the shell then drives the
@@ -4313,6 +4400,9 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     //      a CHECK with the stub. Detach-delete just removes the tab + frees the wc.
     raw->SetDelegate(nullptr);
     _tabs.erase(it);
+    // Tag as a SHELL-initiated removal so the host-strip observer ignores it (we are tearing it down
+    // ourselves); only extension-initiated removals (chrome.tabs.remove) drive a peek-close.
+    _shellInitiatedRemovals.insert(raw);
     for (auto& [profile, browser] : _hostBrowsers) {
       TabStripModel* tsm = browser->tab_strip_model();
       int idx = tsm->GetIndexOfWebContents(raw);
@@ -4324,6 +4414,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
         break;
       }
     }
+    _shellInitiatedRemovals.erase(raw);
   } else {
     // Bare (internal tool view): Melon owns the wc; erasing the MelonTab frees it (capture_lock first,
     // via member declaration order).
@@ -4353,6 +4444,142 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
       return;
     }
   }
+}
+
+#pragma mark - Extension-initiated tab sync (chrome.tabs.create / .remove → Little-Melon peek)
+
+// Register the observers the Swift shell uses to mirror extension-created/removed tabs. `adopt` fires
+// with (NSView, url) when an extension opens a tab → the shell shows it as a peek hosting that view;
+// `drop` fires with (NSView) when the extension closes such a tab → the shell closes the peek. Pass nil
+// to clear.
+- (void)setEngineTabAdoptObserver:(void (^)(NSView* view, NSString* url))handler {
+  melon::g_engineTabAdoptObserver = [handler copy];
+  NSLog(@"[MelonEngine] ENGINE_TAB_ADOPT observer %@", handler ? @"installed" : @"cleared");
+}
+- (void)setEngineTabDropObserver:(void (^)(NSView* view))handler {
+  melon::g_engineTabDropObserver = [handler copy];
+}
+
+// A WebContents was inserted into a host strip. If the shell pushed it (tagged below), ignore — the shell
+// already tracks it. Otherwise an EXTENSION created it (chrome.tabs.create) → adopt it (build a MelonTab
+// so its tab id stays valid) and ask the shell to peek it. The shell notification is POSTED (not called
+// inline) so the shell can't re-enter the engine mid-strip-mutation.
+- (void)onHostStripInserted:(content::WebContents*)wc {
+  if (!wc) {
+    return;
+  }
+  if (_shellInitiatedInserts.erase(wc) > 0) {
+    return;  // shell-driven insert — already mirrored
+  }
+  NSView* view = [self adoptStripWebContents:wc];
+  if (!view) {
+    return;
+  }
+  NSString* url = base::SysUTF8ToNSString(wc->GetVisibleURL().spec());
+  NSView* heldView = view;  // retained by the block
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (melon::g_engineTabAdoptObserver) {
+      melon::g_engineTabAdoptObserver(heldView, url);
+    }
+  });
+}
+
+// A WebContents was removed from a host strip. If the shell is tearing it down (tagged), ignore. If an
+// EXTENSION removed a tab we adopted (chrome.tabs.remove), tear down our MelonTab WHILE the WebContents
+// is still alive (it's deleted right after this returns) and ask the shell to close the peek.
+- (void)onHostStripRemoved:(content::WebContents*)wc {
+  if (!wc) {
+    return;
+  }
+  if (_shellInitiatedRemovals.erase(wc) > 0) {
+    return;  // shell-driven removal — already handled in -destroyWebContentsView:
+  }
+  NSView* foundView = nil;
+  for (auto& [view, tab] : _tabs) {
+    if (tab->contents_ref == wc) {
+      foundView = view;
+      break;
+    }
+  }
+  if (!foundView) {
+    return;  // not a tab we track (e.g. an internal view, or never adopted)
+  }
+  wc->SetDelegate(nullptr);
+  _tabs.erase(foundView);  // drops capture_lock + observers while wc is still alive (no UAF)
+  NSView* heldView = foundView;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (melon::g_engineTabDropObserver) {
+      melon::g_engineTabDropObserver(heldView);
+    }
+  });
+}
+
+// Build a MelonTab around an EXISTING host-strip WebContents (already inserted by an extension), mirroring
+// the per-tab setup -makeWebContentsView: does for shell tabs (Melon delegate, permission prompt factory,
+// capture lock, Web Store observer) MINUS the AppendWebContents (it's already in the strip). Returns the
+// WebContents' native view for the shell to host. The WebContents stays owned by the host Browser; our
+// MelonTab holds it via contents_ref and is torn down on peek-close (extension remove or shell close).
+- (NSView*)adoptStripWebContents:(content::WebContents*)raw {
+  if (!raw) {
+    return nil;
+  }
+  NSView* view = raw->GetNativeView().GetNativeNSView();
+  view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  raw->UpdateWebContentsVisibility(content::Visibility::VISIBLE);
+
+  auto tab = std::make_unique<melon::MelonTab>();
+  tab->delegate = std::make_unique<melon::MelonWebContentsDelegate>();
+  raw->SetDelegate(tab->delegate.get());
+  if (auto* prm = permissions::PermissionRequestManager::FromWebContents(raw)) {
+    prm->set_view_factory_for_testing(
+        base::BindRepeating(&melon::MelonPermissionPrompt::Create));
+  }
+  tab->contents_ref = raw;
+  tab->capture_lock = raw->IncrementCapturerCount(gfx::Size(),
+                                                  /*stay_hidden=*/false,
+                                                  /*stay_awake=*/true,
+                                                  /*is_activity=*/false);
+  __weak MelonEngine* weakSelf = self;
+  tab->web_store_observer = std::make_unique<melon::MelonWebStoreInstallObserver>(
+      raw,
+      base::BindRepeating(^(NSString* extId) {
+        if (MelonEngine* s = weakSelf) { [s installExtensionFromWebStoreId:extId]; }
+      }),
+      base::BindRepeating(^(NSString* extId) {
+        if (MelonEngine* s = weakSelf) { [s removeExtension:extId]; [s notifyExtensionObservers]; }
+      }),
+      base::BindRepeating(^bool(const std::string& id) {
+        MelonEngine* s = weakSelf;
+        return s ? [s isExtensionInstalled:base::SysUTF8ToNSString(id)] == YES : false;
+      }));
+  _tabs[view] = std::move(tab);
+  return view;
+}
+
+// A tab's WebContents requested close (window.close() / chrome.tabs.remove). Map it to its NSView and ask
+// the shell to tear down the hosting UI (peek or sidebar tab) — that runs -destroyWebContentsView:, which
+// finally destroys the WebContents (what WebContents::Close()/chrome.tabs.remove are waiting on). Posted
+// so we don't re-enter teardown synchronously inside the renderer/extension call.
+- (void)handleCloseContents:(content::WebContents*)wc {
+  if (!wc) {
+    return;
+  }
+  NSView* view = nil;
+  for (auto& [v, tab] : _tabs) {
+    if (tab->contents() == wc) {
+      view = v;
+      break;
+    }
+  }
+  if (!view) {
+    return;
+  }
+  NSView* heldView = view;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (melon::g_engineTabDropObserver) {
+      melon::g_engineTabDropObserver(heldView);
+    }
+  });
 }
 
 #pragma mark - Navigation
@@ -5306,6 +5533,15 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // window()→tab_strip_model()), so chrome.windows reports real bounds + focus instead of 0×0/inactive.
   stubWindow->SetHostBrowser(browser);
   _hostBrowsers[profile] = browser;
+  // Watch this host strip for EXTENSION-initiated tab create/remove (chrome.tabs.create/remove bypass the
+  // WebContentsDelegate) so the shell can mirror them as Little-Melon peeks. weakSelf: a late callback
+  // after engine teardown is a safe no-op.
+  __weak MelonEngine* weakObserverSelf = self;
+  auto stripObserver = std::make_unique<melon::MelonHostStripObserver>(
+      [weakObserverSelf](content::WebContents* wc) { [weakObserverSelf onHostStripInserted:wc]; },
+      [weakObserverSelf](content::WebContents* wc) { [weakObserverSelf onHostStripRemoved:wc]; });
+  browser->tab_strip_model()->AddObserver(stripObserver.get());
+  _hostStripObservers[profile] = std::move(stripObserver);
   NSLog(@"[MelonEngine] created host Browser (%p) with stub window for profile %p", browser, profile);
   return browser;
 }

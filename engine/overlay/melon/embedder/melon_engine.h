@@ -107,6 +107,16 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setContextMenuObserver:(nullable void (^)(NSString* action, NSString* url))handler
     NS_SWIFT_NAME(setContextMenuObserver(_:));
 
+// EXTENSION-initiated tab sync. chrome.tabs.create/.remove drive a host Browser's tab strip directly
+// (not via the context-menu/renderer path above), so the shell mirrors them through these. `adopt` fires
+// on the main thread with (NSView, url) when an extension opens a tab — the shell shows the view as a
+// Little-Melon peek (the WebContents stays in the strip so the extension's tab id keeps working). `drop`
+// fires with (NSView) when the extension closes that tab — the shell closes the peek. Pass nil to clear.
+- (void)setEngineTabAdoptObserver:(nullable void (^)(NSView* view, NSString* url))handler
+    NS_SWIFT_NAME(setEngineTabAdoptObserver(_:));
+- (void)setEngineTabDropObserver:(nullable void (^)(NSView* view))handler
+    NS_SWIFT_NAME(setEngineTabDropObserver(_:));
+
 // Per-Space permission prompts (clipboard / camera / mic / geolocation / …), like Chrome/Arc. The
 // observer fires on the main/UI thread when a page requests a capability that needs a user decision;
 // it receives an opaque requestId, the requesting origin (e.g. "https://example.com/"), and a
