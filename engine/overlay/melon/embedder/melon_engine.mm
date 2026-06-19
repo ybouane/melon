@@ -4166,73 +4166,22 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   std::unique_ptr<content::WebContents> contents = content::WebContents::Create(params);
   content::WebContents* raw = contents.get();
 
-  // CRITICAL for extensions: attach the (Chrome) ExtensionWebContentsObserver to this WebContents.
-  // chrome normally does this via TabHelpers::AttachTabHelpers for every tab; Melon hosts a BARE
-  // WebContents with no TabHelpers, so without this the renderer is never set up as an
-  // extensions-capable frame and CONTENT SCRIPTS DO NOT INJECT (the extension loads + is enabled,
-  // but its <all_urls> content script never runs on the page). CreateExtensionWebContentsObserver
-  // wires the per-WebContents extension state (frame registration, script injection plumbing) so
-  // loaded extensions' content scripts run on the pages this view shows.
-  // INTERNAL views deliberately SKIP this — an installed ad-blocker/password-manager must never
-  // inject its content scripts into the terminal/screenshot/editor UI.
-  if (!isInternal) {
-    if (extensions::ExtensionsBrowserClient* ext_client =
-            extensions::ExtensionsBrowserClient::Get()) {
-      ext_client->CreateExtensionWebContentsObserver(raw);
-    }
-  }
-
-  // Favicon: attach the per-WebContents ContentFaviconDriver (chrome normally does this via
-  // TabHelpers::AttachTabHelpers; our bare WebContents has none). It listens for the page's
-  // <link rel="icon"> + manifest icons, fetches/decodes them via the Profile's FaviconService, and
-  // notifies FaviconDriverObservers — which is how MelonWebContentsObserver picks up the favicon to
-  // put in the state dict pushed to Swift. Safe no-op if the driver already exists. Internal views get
-  // a shell-assigned icon instead, so skip the driver.
-  if (!isInternal) {
-    favicon::CreateContentFaviconDriverForWebContents(raw);
-  }
-
-  // Give the WebContents a stable tab id (SessionID). chrome attaches this via TabHelpers for every
-  // tab; a bare embedded WebContents has none, so ExtensionTabUtil::CreateTabObject would report tab
-  // id -1 and the extension action onClicked dispatch (performExtensionAction:) would have no tab to
-  // hand the extension. CreateSessionServiceTabHelper assigns the SessionTabHelper that backs
-  // ExtensionTabUtil::GetTabId. It is also harmless for pages that never touch extensions. Internal
-  // views are not extension-addressable, so skip it.
-  if (!isInternal) {
-    CreateSessionServiceTabHelper(raw);
-  }
-
-  // Page zoom (⌘+/-/0): chrome attaches the ZoomController via TabHelpers; a bare WebContents has none,
-  // so zoom::ZoomController::FromWebContents() returned null and -setZoom:in: silently no-oped. Create
-  // it here so SetZoomLevel actually takes effect.
-  zoom::ZoomController::CreateForWebContents(raw);
-
-  // Find-in-page (⌘F): FindTabHelper is normally attached via TabHelpers; without it
-  // FindTabHelper::FromWebContents() was null so -find:forward:in: silently did NOTHING (no search, no
-  // match highlight). Attach it so Cmd+F actually searches + highlights matches.
-  find_in_page::FindTabHelper::CreateForWebContents(raw);
-
-  // Permissions: regular pages get the per-Space prompt+persist (PermissionRequestManager + our
-  // factory). INTERNAL tool views are our own trusted UI — auto-allow (e.g. the studio reads the
-  // clipboard) instead of prompting ourselves.
-  permissions::PermissionRequestManager::CreateForWebContents(raw);
-  if (auto* prm = permissions::PermissionRequestManager::FromWebContents(raw)) {
-    if (isInternal) {
+  // TAB HELPERS. A WEB tab is inserted into the host Browser's TabStripModel below; its TabModel ctor
+  // runs `TabHelpers::AttachTabHelpers` — the SAME full Chrome set (extension observer → content scripts,
+  // favicon, SessionTabHelper → chrome.tabs id, zoom, find, permissions, modal-dialog manager, bookmark,
+  // RecentlyAudible, …). So we must NOT pre-attach them here: doing so duplicates + races AttachTabHelpers
+  // and crashes it (the per-Space permission prompt factory is set on the AttachTabHelpers-created manager
+  // AFTER insertion, below). INTERNAL tool views are bare (no Browser, no AttachTabHelpers), so attach the
+  // few Melon drives itself — zoom (⌘+/-), find (⌘F), permissions (auto-allowed: our own trusted UI must
+  // never prompt itself). No extension observer / favicon / session id for internal views (not web pages,
+  // not extension-addressable).
+  if (isInternal) {
+    zoom::ZoomController::CreateForWebContents(raw);
+    find_in_page::FindTabHelper::CreateForWebContents(raw);
+    permissions::PermissionRequestManager::CreateForWebContents(raw);
+    if (auto* prm = permissions::PermissionRequestManager::FromWebContents(raw)) {
       prm->set_auto_response_for_test(permissions::PermissionRequestManager::ACCEPT_ALL);
-    } else {
-      prm->set_view_factory_for_testing(
-          base::BindRepeating(&melon::MelonPermissionPrompt::Create));
     }
-  }
-
-  // Browser-backed web tabs (everything except internal tool views) live in the per-profile host
-  // Browser's TabStripModel. Browser::OnTabInsertedAt → SetAsDelegate touches these per-tab helpers, so
-  // attach them (the rest above are already attached) BEFORE inserting, else FromWebContents() derefs
-  // null. RecentlyAudibleHelper backs chrome.tabs' `audible` field.
-  if (!isInternal) {
-    web_modal::WebContentsModalDialogManager::CreateForWebContents(raw);
-    BookmarkTabHelper::CreateForWebContents(raw);
-    RecentlyAudibleHelper::CreateForWebContents(raw);
   }
 
   // The NSView that hosts the renderer — exactly what content_shell adds as a subview
@@ -4258,16 +4207,15 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     // chrome:// + FindBrowserWithTab all resolve). AppendWebContents makes the Browser the WebContents
     // delegate (OnTabInsertedAt → SetAsDelegate); RE-SET ours right after so Melon keeps the behaviors
     // above. `contents_ref` is the non-owning handle; teardown removes it from the strip in -destroy….
+    //
+    // TabFeatures stay ON: the full per-tab feature set (extension observer, session id, zoom, modal
+    // dialog manager, lens, side-panel, tab-dialog-manager, …) is Init'd so chrome.tabs/windows + every
+    // extension API + chrome:// behave exactly as in real Chrome. Some of those features register
+    // will-detach callbacks that assume a real BrowserView; they would CRASH when the tab is later
+    // detached from the headless host Browser — so teardown tears the features down FIRST (via
+    // TabModel::DestroyTabFeatures) before detaching. See -destroyWebContentsView:.
     TabStripModel* tsm = host->tab_strip_model();
-    {
-      // Skip the Views-based per-tab TabFeatures (lens / read-anything / side-panel / tab-dialog-manager
-      // / …). Melon draws its own UI and never uses them, and their will-detach callbacks assume a real
-      // BrowserView — so they CRASH when the tab is later detached from the headless host Browser. The
-      // tab still gets its full TabHelpers (extension observer, session id, zoom, modal-dialog manager,
-      // …) and is a real TabInterface, so chrome.tabs/windows + chrome:// are unaffected.
-      tabs::TabModel::PreventFeatureInitializationForTesting prevent_features;
-      tsm->AppendWebContents(std::move(contents), /*foreground=*/false);
-    }
+    tsm->AppendWebContents(std::move(contents), /*foreground=*/false);
     // The TabStripModel MUST always have an active tab (its detach/teardown CHECK_NEs it). An empty strip
     // stays active-less after a background insert, so activate the first tab; the shell then drives the
     // real focused tab via -setActiveContentView:.
@@ -4275,6 +4223,12 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
       tsm->ActivateTabAt(tsm->count() - 1);
     }
     raw->SetDelegate(tab->delegate.get());
+    // AttachTabHelpers (TabModel ctor) created the PermissionRequestManager; point it at Melon's per-Space
+    // prompt UI (else permission requests would use Chrome's Views bubble, which Mode B can't anchor).
+    if (auto* prm = permissions::PermissionRequestManager::FromWebContents(raw)) {
+      prm->set_view_factory_for_testing(
+          base::BindRepeating(&melon::MelonPermissionPrompt::Create));
+    }
     tab->contents_ref = raw;
   } else {
     // No host Browser (creation disallowed) — fall back to bare so the tab still renders.
@@ -4348,7 +4302,12 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     //   1) drop the Melon delegate so the wc no longer points at the about-to-be-freed delegate,
     //   2) destroy the MelonTab — runs capture_lock's DecrementCapturerCount + detaches the observer
     //      WHILE the wc is still alive (non-owning, so this does NOT free the wc),
-    //   3) DETACH+DELETE the wc from its strip. We use DetachAndDeleteWebContentsAt (not
+    //   3) TEAR DOWN the tab's TabFeatures (DestroyTabFeatures) BEFORE detaching. The Views-based
+    //      features (lens / side-panel / tab-dialog-manager / …) registered will-detach callbacks that
+    //      assume a real BrowserView and would CRASH when the strip fires WillDetach; destroying the
+    //      features first removes those subscriptions so the detach is a clean no-op for them. The tab's
+    //      TabHelpers (extension observer, session id, …) are unaffected — they live on the WebContents.
+    //   4) DETACH+DELETE the wc from its strip. We use DetachAndDeleteWebContentsAt (not
     //      CloseWebContentsAt) deliberately: CloseWebContentsAt runs the Browser's full close ceremony
     //      (beforeunload / unload-controller / close-confirmation) which assumes a real window and trips
     //      a CHECK with the stub. Detach-delete just removes the tab + frees the wc.
@@ -4358,6 +4317,9 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
       TabStripModel* tsm = browser->tab_strip_model();
       int idx = tsm->GetIndexOfWebContents(raw);
       if (idx != TabStripModel::kNoTab) {
+        if (tabs::TabInterface* ti = tsm->GetTabAtIndex(idx)) {
+          static_cast<tabs::TabModel*>(ti)->DestroyTabFeatures();
+        }
         tsm->DetachAndDeleteWebContentsAt(idx);
         break;
       }

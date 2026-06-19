@@ -251,20 +251,14 @@ final class BrowserModel: ObservableObject {
             // Perform any history/bookmarks management action (?remove/?clear) and render the clean page.
             let clean = MelonScheme.applyAction(url)
             host.loadHTML(MelonScheme.html(for: clean), baseURL: clean)
-        } else if url.scheme == "chrome", !Self.safeChromeHosts.contains(url.host ?? "") {
-            // Browser-dependent chrome:// pages (chrome://settings, …) need a `Browser` (FindBrowserWithTab)
-            // backed by a BrowserWindow. The host Browser (with its stub window) provides both; the page
-            // renders IN this tab via the engine's host-Browser WebContents — just like regular Chrome.
-            if !(Self.hostBrowserDependentWebUI && host.enterChromeWebUI(url)) {
-                let start = URL(string: "melon://start")!
-                host.loadHTML(MelonScheme.chromePageUnavailable(url.host ?? ""), baseURL: start)
-            }
         } else {
-            // A `melon://<tool>/` page can only load once the Core socket is up. If it's not yet, remember
-            // the tab so `notifyCoreReady` reloads it (else the first load fails with ERR_CONNECTION_FAILED
-            // and tool tabs aren't user-reloadable).
+            // chrome:// pages (settings/history/downloads/version/flags/…) load IN this tab like any page:
+            // every web tab's WebContents now lives in a per-profile host Browser, so FindBrowserWithTab +
+            // the WebUI handlers resolve — no separate window / WebUI-swap needed (just like regular Chrome).
+            // A `melon://<tool>/` page can only load once the Core socket is up; if it's not yet, remember
+            // the tab so `notifyCoreReady` reloads it (else the first load fails with ERR_CONNECTION_FAILED).
             if !coreReady, url.scheme == "melon", Self.isToolHost(url.host) { pendingCoreTabs.insert(host.info.id) }
-            host.load(url)   // http/https · melon://app/… · melon://<tool>/… all go through the engine
+            host.load(url)   // http/https · chrome://… · melon://app/… · melon://<tool>/… → the engine
         }
     }
 
