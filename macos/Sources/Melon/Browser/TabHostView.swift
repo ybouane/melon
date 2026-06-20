@@ -315,7 +315,7 @@ final class TabHostView: NSView {
             p.frame = bounds
             return
         }
-        let dw: CGFloat = 4   // divider gutter (the space-color frame shows through, Arc) — tight gap
+        let dw: CGFloat = 2   // divider gutter (the space-color frame shows through, Arc) — tight gap
         let n = order.count
         let totalDiv = dw * CGFloat(n - 1)
         let fr = (fractions.count == n) ? fractions : Array(repeating: 1.0 / CGFloat(n), count: n)

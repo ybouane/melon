@@ -174,6 +174,9 @@ final class BrowserModel: ObservableObject {
     @Published var currentSpaceId: String? {
         didSet {
             guard oldValue != currentSpaceId else { return }
+            // Remember the tab that was active in the Space we're LEAVING, so returning to it restores
+            // that tab instead of jumping to the list's first tab.
+            if let old = oldValue, let a = activeTabId { lastActiveTabBySpace[old] = a }
             // The active Space arrives ASYNC from the Core, after the launch flow already opened the
             // initial tab(s) with spaceId == nil. The first time we learn a real Space, ADOPT those
             // unscoped tabs/folders into it — otherwise they have no Space and `visibleTabs` (now
@@ -183,14 +186,17 @@ final class BrowserModel: ObservableObject {
                 for i in folders.indices where folders[i].spaceId == nil { folders[i].spaceId = sid }
             }
             guard !tabs.isEmpty else { return }
-            // Content follows the Space: keep the active tab if it lives here, else show this Space's
-            // first tab, else open a fresh one.
+            // Content follows the Space: prefer the tab that was last active in THIS Space, else the
+            // current active if it lives here, else this Space's first tab, else the empty state.
             let pool = visibleTabs
-            if let keep = pool.first(where: { $0.id == activeTabId }) {
-                // Restore the active tab's split (if any) when re-entering its Space, not just one pane.
-                let members = splitGroupMembers(of: keep.id)
-                if members.count >= 2 { wakeSplitMembers(members); paneOrder = members; splitFractions = [] }
-                else { paneOrder = [keep.id] }
+            let remembered = currentSpaceId.flatMap { lastActiveTabBySpace[$0] }
+                .flatMap { id in pool.first(where: { $0.id == id })?.id }
+            if let keepId = remembered ?? pool.first(where: { $0.id == activeTabId })?.id {
+                // Restore the kept tab's split (if any) when re-entering its Space, not just one pane.
+                let members = splitGroupMembers(of: keepId)
+                if members.count >= 2 { wakeSplitMembers(members); paneOrder = members; restoreSplitLayout(for: keepId) }
+                else { paneOrder = [keepId] }
+                activeTabId = keepId
                 refreshContent()
             } else if let first = pool.first {
                 paneOrder = []; select(first.id)
@@ -208,6 +214,8 @@ final class BrowserModel: ObservableObject {
     @Published var hoveredLink: String = ""
 
     private var hosts: [UUID: WebTabHosting] = [:]
+    /// The last active tab per Space (keyed by spaceId), so returning to a Space restores its tab.
+    private var lastActiveTabBySpace: [String: UUID] = [:]
     weak var hostView: TabHostView?
 
     /// Stores (set by the window controller) so navigation feeds history and ⌘D toggles bookmarks.
@@ -806,9 +814,19 @@ final class BrowserModel: ObservableObject {
         refreshContent()
     }
 
-    /// Remove `id` from its split but keep the tab open in the sidebar (Separate Tab from Split). Same
-    /// effect as closing the pane slot; the split continues with the remaining panes.
-    func separateFromSplit(_ id: UUID) { closePane(id) }
+    /// Remove `id` from its split AND switch to it as a standalone full tab (Separate Tab from Split):
+    /// the tab leaves the split, the split continues with the rest, and the separated tab becomes active.
+    func separateFromSplit(_ id: UUID) {
+        guard paneOrder.contains(id), paneOrder.count >= 2 else { return }
+        var rest = paneOrder
+        rest.removeAll { $0 == id }
+        unbindFromSplit([id])           // it leaves the group
+        if rest.count < 2 { unbindFromSplit(rest) }  // a now-singleton split collapses
+        splitFractions = []
+        paneOrder = [id]                // show the separated tab full…
+        activeTabId = id                // …and focused
+        refreshContent()
+    }
 
     /// Switch the split orientation (columns ⇄ rows) — Arc lets you flip a split between left/right and
     /// top/bottom.

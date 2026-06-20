@@ -105,26 +105,30 @@ struct PaneHeader: View {
 
     private var capsule: some View {
         HStack(spacing: 7) {
-            // No icon for plain https (it's the norm); a RED open-lock flags an insecure page; the search
-            // glyph shows on an empty omnibar.
-            if !hasURL {
-                Image(systemName: "magnifyingglass").font(.system(size: 10)).foregroundStyle(Theme.frameTextMuted(accent))
-            } else if insecure {
-                Image(systemName: "lock.open.fill").font(.system(size: 10)).foregroundStyle(.red)
-            }
+            // Leading slot (FIXED width) — security/search glyph. Fixed so the centered URL never shifts
+            // when the glyph or the trailing copy icon appears/disappears.
+            ZStack {
+                if !hasURL {
+                    Image(systemName: "magnifyingglass").font(.system(size: 10)).foregroundStyle(Theme.frameTextMuted(accent))
+                } else if insecure {
+                    Image(systemName: "lock.open.fill").font(.system(size: 10)).foregroundStyle(.red)
+                }
+            }.frame(width: 18)
             Text(addressText)
                 .font(.system(size: 13))
                 .foregroundStyle(hasURL ? Theme.frameText(accent) : Theme.frameTextFaint(accent))
                 .lineLimit(1).truncationMode(.middle)
                 .frame(maxWidth: .infinity)
-            // Quick copy-link button — only while the address field is hovered (keeps the bar clean).
-            if hasURL && capsuleHover {
-                Button { copyURL() } label: {
-                    Image(systemName: "link").font(.system(size: 11))
-                        .foregroundStyle(Theme.frameTextMuted(accent)).frame(width: 18, height: 18)
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain).help("Copy link")
-            }
+            // Trailing slot (FIXED width) — copy-link on hover. Reserving the slot keeps the URL centered
+            // and stops it from jumping when the icon reveals on hover.
+            ZStack {
+                if hasURL && capsuleHover {
+                    Button { copyURL() } label: {
+                        Image(systemName: "link").font(.system(size: 11))
+                            .foregroundStyle(Theme.frameTextMuted(accent)).contentShape(Rectangle())
+                    }.buttonStyle(.plain).help("Copy link")
+                }
+            }.frame(width: 18)
         }
         .padding(.horizontal, 12).padding(.vertical, 6)
         .background(Theme.framePill(accent, active: focused), in: Capsule())
@@ -231,7 +235,7 @@ struct PaneHeader: View {
             Button { browser.separateFromSplit(tabId) } label: { Label("Separate Tab from Split", systemImage: "rectangle.badge.minus") }
             Button(role: .destructive) { browser.closeTab(tabId) } label: { Label("Close", systemImage: "xmark") }
         } label: {
-            Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold))
+            Image(systemName: "rectangle.split.2x1").font(.system(size: 13, weight: .medium))
                 .frame(width: 30, height: 30).foregroundStyle(Theme.frameText(accent).opacity(0.82))
                 .contentShape(Rectangle())
         }
@@ -259,71 +263,71 @@ struct ToolHeader: View {
         return (t.isEmpty || t == "Melon") ? toolKind.capitalized : t
     }
 
+    private var focused: Bool { browser.activeTabId == tabId }
+    @State private var showControls = false
+
     var body: some View {
         HStack(spacing: 8) {
+            // Title cluster — dimmed when this pane isn't focused (mirrors the web pane's collapsed bar).
             Image(systemName: ToolHeader.icon(toolKind))
-                .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.frameText(accent).opacity(0.85))
-            Text(title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.frameText(accent))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Theme.frameText(accent).opacity(focused ? 0.85 : 0.45))
+            Text(title).font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(focused ? Theme.frameText(accent) : Theme.frameTextFaint(accent))
                 .lineLimit(1)
             Spacer(minLength: 8)
-            // The editor's Save lives in this native title bar (the web pane has none) — it calls the
-            // page's window.__melonSave hook; highlighted while the document is dirty (title shows "•").
-            if toolKind == "editor" {
-                let dirty = (info?.title ?? "").hasPrefix("•")
-                Button { browser.focusPane(tabId); browser.host(for: tabId)?.evaluateJS("window.__melonSave&&window.__melonSave();true", { _ in }) } label: {
-                    Image(systemName: dirty ? "square.and.arrow.down.fill" : "square.and.arrow.down")
-                        .font(.system(size: 12)).frame(width: 26, height: 26)
-                        .foregroundStyle(dirty ? Theme.frameText(accent) : Theme.frameTextMuted(accent)).contentShape(Rectangle())
-                }.buttonStyle(.plain).help("Save (⌘S)")
-                Divider().frame(height: 16).padding(.horizontal, 2)
-            }
-            // Tools (like a regular tab): screenshot + screen recording of this view (the timed stop pill is
-            // shared with regular tabs so the recording UI is identical everywhere).
-            iconBtn("camera") { browser.focusPane(tabId); screenshot() }
-            if #available(macOS 13.0, *) {
-                ToolRecordButton(browser: browser, tabId: tabId)
-                RecordingStopPill()
-            }
-            Divider().frame(height: 16).padding(.horizontal, 2)
-            // Zoom out / current % / zoom in.
-            iconBtn("minus") { browser.focusPane(tabId); browser.zoomOut() }
-            Text("\(browser.activeZoomPercent)%")
-                .font(.system(size: 11, weight: .medium, design: .rounded))
-                .foregroundStyle(Theme.frameTextMuted(accent)).frame(minWidth: 38)
-                .contentShape(Rectangle()).onTapGesture { browser.focusPane(tabId); browser.zoomReset() }
-            iconBtn("plus") { browser.focusPane(tabId); browser.zoomIn() }
-            if split {
-                Menu {
-                    Button { browser.movePaneSide(tabId, by: -1) } label: { Label("Move Left", systemImage: "arrow.left") }
-                        .disabled(!browser.canMovePane(tabId, by: -1))
-                    Button { browser.movePaneSide(tabId, by: 1) } label: { Label("Move Right", systemImage: "arrow.right") }
-                        .disabled(!browser.canMovePane(tabId, by: 1))
-                    Divider()
-                    Button { browser.addPaneBeside(tabId, before: false) } label: { Label("Add Right Split", systemImage: "rectangle.righthalf.inset.filled") }
-                    Button { browser.addPaneBeside(tabId, before: true) } label: { Label("Add Left Split", systemImage: "rectangle.lefthalf.inset.filled") }
-                    Divider()
-                    Button { browser.separateFromSplit(tabId) } label: { Label("Separate Tab from Split", systemImage: "rectangle.badge.minus") }
-                    Button(role: .destructive) { browser.closeTab(tabId) } label: { Label("Close", systemImage: "xmark") }
-                } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 12)).frame(width: 26, height: 26)
-                        .foregroundStyle(Theme.frameTextMuted(accent)).contentShape(Rectangle())
+            // A recording in progress is always stoppable, even on an inactive pane.
+            if #available(macOS 13.0, *) { RecordingStopPill() }
+            if focused {
+                // The editor's Save lives in this native title bar (the web pane has none) — calls the
+                // page's window.__melonSave hook; highlighted while the document is dirty (title shows "•").
+                if toolKind == "editor" {
+                    let dirty = (info?.title ?? "").hasPrefix("•")
+                    Button { browser.focusPane(tabId); browser.host(for: tabId)?.evaluateJS("window.__melonSave&&window.__melonSave();true", { _ in }) } label: {
+                        Image(systemName: dirty ? "square.and.arrow.down.fill" : "square.and.arrow.down")
+                            .font(.system(size: 12)).frame(width: 26, height: 26)
+                            .foregroundStyle(dirty ? Theme.frameText(accent) : Theme.frameTextMuted(accent)).contentShape(Rectangle())
+                    }.buttonStyle(.plain).help("Save (⌘S)")
+                    Divider().frame(height: 16).padding(.horizontal, 2)
                 }
-                .buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 26)
-                .help("Split options")
+                // Zoom + screenshot + record collapse into a control-center popover (like a regular app),
+                // instead of crowding the title bar.
+                Button { showControls.toggle() } label: {
+                    Image(systemName: "slider.horizontal.3").font(.system(size: 12)).frame(width: 26, height: 26)
+                        .foregroundStyle(Theme.frameTextMuted(accent)).contentShape(Rectangle())
+                }.buttonStyle(.plain).help("View controls")
+                .popover(isPresented: $showControls, arrowEdge: .bottom) {
+                    ToolControlsPopover(browser: browser, tabId: tabId, screenshot: screenshot)
+                }
             }
+            if split { toolSplitMenu }
         }
         .padding(.horizontal, 12).frame(height: 34).frame(maxWidth: .infinity)
+    }
+
+    private var toolSplitMenu: some View {
+        Menu {
+            Button { browser.movePaneSide(tabId, by: -1) } label: { Label("Move Left", systemImage: "arrow.left") }
+                .disabled(!browser.canMovePane(tabId, by: -1))
+            Button { browser.movePaneSide(tabId, by: 1) } label: { Label("Move Right", systemImage: "arrow.right") }
+                .disabled(!browser.canMovePane(tabId, by: 1))
+            Divider()
+            Button { browser.addPaneBeside(tabId, before: false) } label: { Label("Add Right Split", systemImage: "rectangle.righthalf.inset.filled") }
+            Button { browser.addPaneBeside(tabId, before: true) } label: { Label("Add Left Split", systemImage: "rectangle.lefthalf.inset.filled") }
+            Divider()
+            Button { browser.separateFromSplit(tabId) } label: { Label("Separate Tab from Split", systemImage: "rectangle.badge.minus") }
+            Button(role: .destructive) { browser.closeTab(tabId) } label: { Label("Close", systemImage: "xmark") }
+        } label: {
+            Image(systemName: "rectangle.split.2x1").font(.system(size: 12)).frame(width: 26, height: 26)
+                .foregroundStyle(Theme.frameTextMuted(accent)).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 26)
+        .help("Split options")
     }
 
     private func screenshot() {
         guard let window = browser.hostView?.window ?? NSApp.keyWindow else { return }
         ScreenshotCapture.shared.begin(browser: browser, over: window)
-    }
-    private func iconBtn(_ name: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) {
-            Image(systemName: name).font(.system(size: 12)).frame(width: 26, height: 26)
-                .foregroundStyle(Theme.frameTextMuted(accent)).contentShape(Rectangle())
-        }.buttonStyle(.plain)
     }
 
     /// SF Symbol per tool kind (mirrors the sidebar favicon mapping).
@@ -344,31 +348,53 @@ struct ToolHeader: View {
     }
 }
 
-/// The tool-tab header's record control: a record dot that becomes a RED STOP button while a recording is
-/// in progress (so recording from a terminal/agent/files web view shows the stop affordance).
+/// A tool tab's "control center" — zoom, screenshot and screen-record collapsed into a popover off the
+/// header, so the title bar stays clean (like a regular app's control center).
+private struct ToolControlsPopover: View {
+    @ObservedObject var browser: BrowserModel
+    let tabId: UUID
+    var screenshot: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text("Zoom").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                Spacer()
+                Button { browser.focusPane(tabId); browser.zoomOut() } label: { Image(systemName: "minus").frame(width: 16) }
+                Text("\(browser.activeZoomPercent)%").font(.system(size: 12, weight: .medium, design: .rounded)).frame(minWidth: 42)
+                    .contentShape(Rectangle()).onTapGesture { browser.focusPane(tabId); browser.zoomReset() }
+                Button { browser.focusPane(tabId); browser.zoomIn() } label: { Image(systemName: "plus").frame(width: 16) }
+            }
+            Divider()
+            Button { browser.focusPane(tabId); screenshot() } label: {
+                Label("Screenshot", systemImage: "camera").frame(maxWidth: .infinity, alignment: .leading)
+            }.buttonStyle(.plain)
+            if #available(macOS 13.0, *) { ToolRecordRow(browser: browser, tabId: tabId) }
+        }
+        .padding(14).frame(width: 232)
+    }
+}
+
+/// A labeled Record/Stop row for the tool control-center popover.
 @available(macOS 13.0, *)
-private struct ToolRecordButton: View {
+private struct ToolRecordRow: View {
     @ObservedObject var browser: BrowserModel
     let tabId: UUID
     @ObservedObject private var recorder = ScreenRecorder.shared
-
     var body: some View {
-        // Idle only — the shared RecordingStopPill renders the timed stop control while recording, so the
-        // tool-tab recording UI matches regular tabs exactly.
-        if !recorder.isRecording {
-            Button {
-                browser.focusPane(tabId)
-                if let window = browser.hostView?.window ?? NSApp.keyWindow {
-                    RecordingController.shared.begin(tabId: tabId, browser: browser, over: window)
-                }
-            } label: {
-                Image(systemName: "record.circle")
-                    .font(.system(size: 12)).frame(width: 26, height: 26)
-                    .foregroundStyle(Theme.frameTextMuted(browser.accentHex))
-                    .contentShape(Rectangle())
+        Button {
+            browser.focusPane(tabId)
+            if recorder.isRecording {
+                Task { await RecordingController.shared.stopAndSave() }
+            } else if let window = browser.hostView?.window ?? NSApp.keyWindow {
+                RecordingController.shared.begin(tabId: tabId, browser: browser, over: window)
             }
-            .buttonStyle(.plain).help("Record this view")
-        }
+        } label: {
+            Label(recorder.isRecording ? "Stop Recording" : "Record View",
+                  systemImage: recorder.isRecording ? "stop.circle.fill" : "record.circle")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .foregroundStyle(recorder.isRecording ? Color.red : Color.primary)
+        }.buttonStyle(.plain)
     }
 }
 

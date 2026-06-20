@@ -211,7 +211,10 @@ final class MainWindowController: NSWindowController {
         split.splitView = SeamlessSplitView()   // invisible dividers — the sidebar/content/rail read as one frame
         self.splitVC = split
 
-        let sidebar = NSHostingController(rootView: makeSidebarRoot())
+        // Wrap the sidebar in a DragHostingView so its TOP strip (the traffic-light / title-bar zone)
+        // drags the window and double-click-ZOOMS — the natural place a user double-clicks to maximize.
+        let sidebar = NSViewController()
+        sidebar.view = DragHostingView(rootView: makeSidebarRoot())
         // Plain item (not `sidebarWithViewController`): the SwiftUI view paints its own opaque
         // Arc-dark background — no system vibrancy (which also wouldn't snapshot for dev capture).
         let sidebarItem = NSSplitViewItem(viewController: sidebar)
@@ -543,8 +546,12 @@ final class MainWindowController: NSWindowController {
             .receive(on: RunLoop.main)
             .sink { [weak self] id in
                 guard let self else { return }
-                self.browser.currentSpaceId = id
+                // Apply the new Space's accent FIRST, then switch the content. The focused-pane border in
+                // TabHostView is AppKit and only re-reads browser.accentHex when refreshContent re-lays the
+                // panes — which currentSpaceId triggers — so the accent must already be updated by then, or
+                // the active pane's outline keeps the previous Space's colour.
                 self.syncActiveSpaceAccent()
+                self.browser.currentSpaceId = id
             }
             .store(in: &cancellables)
         // ALSO react to the spaces list changing (e.g. a Space's color edited, or spaces arriving from
