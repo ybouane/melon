@@ -144,8 +144,12 @@ final class EngineBridge {
     /// Browser strip directly). `adopt` fires `(view, url)` when an extension opens a tab — the shell
     /// shows the view as a Little-Melon peek (the WebContents stays in the strip so the extension's tab id
     /// keeps working). `drop` fires `(view)` when the extension closes it — the shell closes that peek.
-    @objc optional func setEngineTabAdoptObserver(_ handler: @escaping (NSView, String) -> Void)
+    @objc optional func setEngineTabAdoptObserver(_ handler: @escaping (NSView, String, Bool) -> Void)
     @objc optional func setEngineTabDropObserver(_ handler: @escaping (NSView) -> Void)
+
+    /// Fired (with the page's NSView) when a WebContents gains focus — e.g. the user clicked inside the
+    /// page. The shell maps the view to its tab and focuses that pane (so an in-page click focuses the tab).
+    @objc optional func setWebContentsFocusedObserver(_ handler: @escaping (NSView) -> Void)
 
     /// Register the per-Space permission observer: `(requestId, origin, kinds)` fired when a page
     /// requests a capability (clipboard / camera / mic / geolocation / …) that needs a user decision.

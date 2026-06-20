@@ -312,7 +312,7 @@ inline void MelonFireContextAction(NSString* action, NSString* url) {
 // builds a MelonTab around the existing WebContents (so its tab id stays valid for later chrome.tabs
 // calls + onUpdated) and fires `g_engineTabAdoptObserver` with the tab's NSView so the shell shows it as
 // a Little-Melon peek.
-inline void (^g_engineTabAdoptObserver)(NSView* view, NSString* url) = nil;
+inline void (^g_engineTabAdoptObserver)(NSView* view, NSString* url, BOOL asPeek) = nil;
 // "Close the UI hosting this view." Fired when a tab's WebContents asks to close — chrome.tabs.remove and
 // window.close() both route through WebContents::Close() → the delegate's CloseContents (below), which
 // hands the WebContents to `g_closeContentsHandler`; the engine maps it to its NSView and posts this so
@@ -323,6 +323,11 @@ inline void (^g_engineTabDropObserver)(NSView* view) = nil;
 // CloseContents (a per-tab delegate, with no access to the engine's view map) calls this; the engine
 // resolves the view and posts g_engineTabDropObserver.
 inline void (^g_closeContentsHandler)(content::WebContents* wc) = nil;
+// "The user gave keyboard/mouse focus to this view's page." Fired (with the page's NSView) when a
+// WebContents gains focus — e.g. the user clicked INSIDE the page. The shell maps the view to its tab and
+// makes that the active/focused pane, so clicking within a webview (not just its chrome) focuses the tab
+// — important in split view where several panes are visible at once.
+inline void (^g_webContentsFocusedObserver)(NSView* view) = nil;
 
 // Observes one host Browser's TabStripModel and forwards inserts/removals to engine-provided callbacks.
 // Lives as long as its host Browser (stored on the engine). Only forwards the WebContents pointer; the
@@ -354,6 +359,32 @@ class MelonHostStripObserver : public TabStripModelObserver {
  private:
   TabFn on_insert_;
   TabFn on_remove_;
+};
+
+// Watches the profile's ExtensionRegistry so the shell's extension list refreshes the moment an
+// extension finishes loading / is unloaded / installed / uninstalled — instead of relying only on the
+// explicit notifyExtensionObservers calls (which missed e.g. a large extension like uBlock that loads
+// asynchronously a beat after the install callback returned).
+class MelonExtensionRegistryObserver : public extensions::ExtensionRegistryObserver {
+ public:
+  using Fn = std::function<void()>;
+  explicit MelonExtensionRegistryObserver(Fn on_change) : on_change_(std::move(on_change)) {}
+  void OnExtensionLoaded(content::BrowserContext*,
+                         const extensions::Extension*) override { on_change_(); }
+  void OnExtensionReady(content::BrowserContext*,
+                        const extensions::Extension*) override { on_change_(); }
+  void OnExtensionUnloaded(content::BrowserContext*,
+                           const extensions::Extension*,
+                           extensions::UnloadedExtensionReason) override { on_change_(); }
+  void OnExtensionInstalled(content::BrowserContext*,
+                            const extensions::Extension*,
+                            bool /*is_update*/) override { on_change_(); }
+  void OnExtensionUninstalled(content::BrowserContext*,
+                              const extensions::Extension*,
+                              extensions::UninstallReason) override { on_change_(); }
+
+ private:
+  Fn on_change_;
 };
 
 // MARK: - Per-Space permission prompt (clipboard / camera / mic / geolocation / …)
@@ -2014,6 +2045,15 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
   void DidStartLoading() override { Emit(); }
   void DidStopLoading() override { Emit(); }
   void OnAudioStateChanged(bool audible) override { Emit(); }   // tab audio indicator
+  // The page got focus (e.g. the user clicked inside the webview). Tell the shell so it makes this the
+  // active/focused tab — clicking page content focuses the pane, not just clicking its address bar.
+  void OnWebContentsFocused(content::RenderWidgetHost*) override {
+    if (melon::g_webContentsFocusedObserver && web_contents()) {
+      if (NSView* v = web_contents()->GetNativeView().GetNativeNSView()) {
+        melon::g_webContentsFocusedObserver(v);
+      }
+    }
+  }
   void LoadProgressChanged(double progress) override { Emit(progress); }
   void NavigationEntryCommitted(
       const content::LoadCommittedDetails& details) override {
@@ -3064,6 +3104,9 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   std::map<NSView*, std::unique_ptr<melon::MelonWebContentsObserver>> _webUIObservers;
   // Extension-registry change observers (one block per registered listener).
   NSMutableArray<void (^)(void)>* _extObservers;
+  // A single ExtensionRegistryObserver that fans registry changes (load/ready/unload/install/uninstall)
+  // out to _extObservers, so the shell list refreshes even for async loads (large extensions).
+  std::unique_ptr<melon::MelonExtensionRegistryObserver> _registryObserver;
   BOOL _browserStarted;
   // Per-Melon-profileId -> resolved Chromium Profile* (PLAN.md §1.2: Space -> web identity).
   // Created once per id by -profileForId: so each Space resolves to the SAME isolated Profile on
@@ -4452,12 +4495,15 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 // with (NSView, url) when an extension opens a tab → the shell shows it as a peek hosting that view;
 // `drop` fires with (NSView) when the extension closes such a tab → the shell closes the peek. Pass nil
 // to clear.
-- (void)setEngineTabAdoptObserver:(void (^)(NSView* view, NSString* url))handler {
+- (void)setEngineTabAdoptObserver:(void (^)(NSView* view, NSString* url, BOOL asPeek))handler {
   melon::g_engineTabAdoptObserver = [handler copy];
   NSLog(@"[MelonEngine] ENGINE_TAB_ADOPT observer %@", handler ? @"installed" : @"cleared");
 }
 - (void)setEngineTabDropObserver:(void (^)(NSView* view))handler {
   melon::g_engineTabDropObserver = [handler copy];
+}
+- (void)setWebContentsFocusedObserver:(void (^)(NSView* view))handler {
+  melon::g_webContentsFocusedObserver = [handler copy];
 }
 
 // A WebContents was inserted into a host strip. If the shell pushed it (tagged below), ignore — the shell
@@ -4475,11 +4521,15 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   if (!view) {
     return;
   }
-  NSString* url = base::SysUTF8ToNSString(wc->GetVisibleURL().spec());
+  const GURL gurl = wc->GetVisibleURL();
+  NSString* url = base::SysUTF8ToNSString(gurl.spec());
+  // A chrome-extension:// page (an extension popup/options/page opened via chrome.tabs.create) → a
+  // Little-Melon peek; anything else (a normal http(s) URL the extension opened) → a regular Melon tab.
+  const BOOL asPeek = gurl.SchemeIs("chrome-extension");
   NSView* heldView = view;  // retained by the block
   dispatch_async(dispatch_get_main_queue(), ^{
     if (melon::g_engineTabAdoptObserver) {
-      melon::g_engineTabAdoptObserver(heldView, url);
+      melon::g_engineTabAdoptObserver(heldView, url, asPeek);
     }
   });
 }
@@ -5782,9 +5832,17 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   if (onChange) {
     [_extObservers addObject:[onChange copy]];
   }
-  // MELON_TODO(registry-observer): attach a single extensions::ExtensionRegistryObserver to the
-  // profile's registry and fan changes out to _extObservers, instead of relying on the explicit
-  // notifyExtensionObservers calls above. Functionally correct for set/remove today.
+  // Attach the registry observer once (on first listener, when the profile/registry exists) so the shell
+  // refreshes whenever ANY extension loads/unloads — covers async loads the explicit notify calls miss.
+  if (!_registryObserver) {
+    if (extensions::ExtensionRegistry* registry = [self extensionRegistry]) {
+      __weak MelonEngine* weakSelf = self;
+      _registryObserver = std::make_unique<melon::MelonExtensionRegistryObserver>([weakSelf] {
+        if (MelonEngine* s = weakSelf) { [s notifyExtensionObservers]; }
+      });
+      registry->AddObserver(_registryObserver.get());
+    }
+  }
 }
 
 - (void)notifyExtensionObservers {
@@ -5810,27 +5868,36 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // button shows. (chrome's ExtensionActionManager::GetExtensionAction also exposes this action, but
   // its GetDefaultIconImage() requires the chrome UI's ExtensionActionIconFactory to have populated
   // the IconImage first — not available in a bare embed; the manifest icon set is the robust path.)
+  const int want = px > 0 ? static_cast<int>(px) : extension_misc::EXTENSION_ICON_BITTY;
+  // Read the closest-or-bigger icon out of an icon set straight off the extension's own directory.
+  auto readFromSet = [&](const ExtensionIconSet& set) -> NSData* {
+    if (set.empty()) {
+      return nil;
+    }
+    const std::string rel = set.Get(want, ExtensionIconSet::Match::kBigger);
+    if (rel.empty()) {
+      return nil;
+    }
+    base::FilePath p = ext->path().Append(base::FilePath::FromUTF8Unsafe(rel));
+    NSData* d = [NSData dataWithContentsOfFile:base::SysUTF8ToNSString(p.value())];
+    return d.length ? d : nil;
+  };
+  // Prefer the action's declared default_icon ("action"/"browser_action"/"page_action"); fall back to
+  // the manifest ROOT "icons" set — MANY extensions (uBlock Origin, etc.) declare only root icons and no
+  // action icon, so without this fallback their toolbar button shows the generic puzzle piece.
   const extensions::ActionInfo* action_info =
       extensions::ActionInfo::GetExtensionActionInfo(ext);
-  if (!action_info || action_info->default_icon.empty()) {
-    NSLog(@"[MelonEngine] extensionActionIconPNG %@: no action default_icon declared", extId);
-    return nil;
+  NSData* data = nil;
+  if (action_info) {
+    data = readFromSet(action_info->default_icon);
   }
-  int want = px > 0 ? static_cast<int>(px) : extension_misc::EXTENSION_ICON_BITTY;
-  const std::string rel =
-      action_info->default_icon.Get(want, ExtensionIconSet::Match::kBigger);
-  if (rel.empty()) {
-    return nil;
+  if (!data) {
+    data = readFromSet(extensions::IconsInfo::GetIcons(ext));
   }
-  base::FilePath icon_path =
-      ext->path().Append(base::FilePath::FromUTF8Unsafe(rel));
-  NSString* nsPath = base::SysUTF8ToNSString(icon_path.value());
-  NSData* data = [NSData dataWithContentsOfFile:nsPath];
-  if (!data.length) {
-    NSLog(@"[MelonEngine] extensionActionIconPNG %@: could not read %@", extId, nsPath);
-    return nil;
+  if (!data) {
+    NSLog(@"[MelonEngine] extensionActionIconPNG %@: no readable action/root icon", extId);
   }
-  return data;  // The on-disk asset is already PNG (MV3 action icons are PNG).
+  return data;  // PNG bytes (MV3 icons are PNG), or nil if the extension declares no usable icon.
 }
 
 - (void)performExtensionAction:(NSString*)extId inView:(NSView*)view {
@@ -6056,7 +6123,11 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   if (content::RenderWidgetHostView* rwhv =
           _extPopupContents->GetRenderWidgetHostView()) {
     rwhv->Show();
+    // Some renderers only composite the first frame once the widget is BOTH shown AND focused; without
+    // this a popup could stay blank until the user moused over it. Focus also makes the popup typeable.
+    rwhv->Focus();
   }
+  _extPopupContents->Focus();
 }
 
 @end

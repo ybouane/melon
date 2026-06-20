@@ -270,11 +270,18 @@ final class MainWindowController: NSWindowController {
         // EXTENSION-initiated tabs (chrome.tabs.create/remove drive the host Browser strip directly, not
         // the context-menu path above). The engine ADOPTS the new tab (preserving its chrome.tabs id) and
         // hands us its view to peek; on extension-remove it asks us to close that peek.
-        EngineBridge.shared.engine?.setEngineTabAdoptObserver? { [weak self] view, url in
-            DispatchQueue.main.async { self?.peekAdoptedEngineTab(view, url) }
+        EngineBridge.shared.engine?.setEngineTabAdoptObserver? { [weak self] view, url, asPeek in
+            DispatchQueue.main.async {
+                if asPeek { self?.peekAdoptedEngineTab(view, url) }   // chrome-extension:// → Little Melon
+                else { self?.browser.adoptEngineViewAsTab(view: view, url: url) }  // http(s) → regular tab
+            }
         }
         EngineBridge.shared.engine?.setEngineTabDropObserver? { [weak self] view in
             DispatchQueue.main.async { self?.closeEngineHostedView(view) }
+        }
+        // Clicking INSIDE a webview focuses its pane (not just clicking the address bar) — key in split view.
+        EngineBridge.shared.engine?.setWebContentsFocusedObserver? { [weak self] view in
+            DispatchQueue.main.async { self?.browser.focusPaneHostingEngineView(view) }
         }
         // Per-Space permission prompts (clipboard / camera / mic / geolocation / …): the engine relays
         // each request here; we show an Arc-style card and the decision is persisted per Space.

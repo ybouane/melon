@@ -60,8 +60,13 @@ final class ExtensionPopupWindow: NSObject, NSWindowDelegate {
 
         position(p, size: size)
         p.makeKeyAndOrderFront(nil)
-        // Re-assert visibility so the WebContents attaches a surface + paints in the new window.
-        DispatchQueue.main.async { EngineBridge.shared.engine?.presentExtensionPopupContents?() }
+        // Re-assert visibility so the WebContents attaches a surface + paints in the new window. Done now
+        // AND on the next runloop ticks — the surface attaches once the view is really on-screen, and a
+        // single early call sometimes lands before that (→ a blank popup until the user moused over it).
+        let reassert: () -> Void = { _ = EngineBridge.shared.engine?.presentExtensionPopupContents?() }
+        reassert()
+        DispatchQueue.main.async(execute: reassert)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: reassert)
 
         // Grow/shrink to the renderer's reported content size.
         sizeObserver = NotificationCenter.default.addObserver(

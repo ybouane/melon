@@ -427,6 +427,33 @@ final class BrowserModel: ObservableObject {
         if let id = hosts.first(where: { $0.value.view === view })?.key { closeTab(id) }
     }
 
+    /// Focus the split pane whose engine view is `view` — the engine relays this when the user clicks
+    /// INSIDE a webview, so clicking page content (not just the address bar) focuses that pane. A no-op
+    /// if the view isn't a currently-visible pane (focusPane self-guards when it's already active).
+    func focusPaneHostingEngineView(_ view: NSView) {
+        guard let id = hosts.first(where: { $0.value.view === view })?.key, paneOrder.contains(id) else { return }
+        focusPane(id)
+    }
+
+    /// Adopt an EXTENSION-created tab (chrome.tabs.create on an http(s) URL) as a REGULAR sidebar tab —
+    /// wrapping the engine view the engine already built (so the tab id stays valid), inserted after the
+    /// active tab and focused. (chrome-extension:// URLs take the Little-Melon peek path instead.)
+    func adoptEngineViewAsTab(view: NSView, url: String) {
+        let id = UUID()
+        let host = TabFactory.makeAdopting(view: view, id: id, spaceId: currentSpaceId, url: url)
+        host.onChange = { [weak self] info in self?.apply(info) }
+        host.onHover = { [weak self] href in self?.hoveredLink = href }
+        host.onViewChange = { [weak self] in self?.refreshContent() }
+        hosts[id] = host
+        if let aid = activeTabId, let ai = tabs.firstIndex(where: { $0.id == aid }) {
+            tabs.insert(host.info, at: ai + 1)
+        } else {
+            tabs.append(host.info)
+        }
+        select(id)
+        persistSession()
+    }
+
     /// Select a tab from the sidebar: if it's already one of the visible split panes, just focus it
     /// (keep the split); otherwise NAVIGATE to it as a single full pane, collapsing any split. Clicking
     /// a sidebar tab must NOT silently swap it into a split slot (that was the confusing split bug).

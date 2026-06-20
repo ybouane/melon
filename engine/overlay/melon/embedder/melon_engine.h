@@ -112,10 +112,16 @@ NS_ASSUME_NONNULL_BEGIN
 // on the main thread with (NSView, url) when an extension opens a tab — the shell shows the view as a
 // Little-Melon peek (the WebContents stays in the strip so the extension's tab id keeps working). `drop`
 // fires with (NSView) when the extension closes that tab — the shell closes the peek. Pass nil to clear.
-- (void)setEngineTabAdoptObserver:(nullable void (^)(NSView* view, NSString* url))handler
+- (void)setEngineTabAdoptObserver:(nullable void (^)(NSView* view, NSString* url, BOOL asPeek))handler
     NS_SWIFT_NAME(setEngineTabAdoptObserver(_:));
 - (void)setEngineTabDropObserver:(nullable void (^)(NSView* view))handler
     NS_SWIFT_NAME(setEngineTabDropObserver(_:));
+
+// Fired (with the page's NSView) when a WebContents gains focus — e.g. the user clicked inside the page.
+// The shell maps the view to its tab and makes it the active/focused pane, so an in-page click focuses
+// the tab (important in split view). Pass nil to clear.
+- (void)setWebContentsFocusedObserver:(nullable void (^)(NSView* view))handler
+    NS_SWIFT_NAME(setWebContentsFocusedObserver(_:));
 
 // Per-Space permission prompts (clipboard / camera / mic / geolocation / …), like Chrome/Arc. The
 // observer fires on the main/UI thread when a page requests a capability that needs a user decision;

@@ -217,19 +217,10 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
 
     func openOptions(_ item: ExtItem) {
         if onEngine {
-            // Honor the extension's declared options surface (Chrome parity): `open_in_tab` extensions get a
-            // REAL tab on their own chrome-extension:// origin (the engine renders extension pages natively);
-            // all others get the embedded options panel in a standalone window.
-            if item.optionsInTab, let s = item.optionsURL, let url = URL(string: s) {
-                browser?.newTab(url: url)
-                return
-            }
-            // Host the embedded options page in an extension-process WebContents (returned by the engine).
-            if let v = EngineBridge.shared.engine?.makeExtensionOptionsView?(forId: item.id) ?? nil {
-                ExtensionOptionsWindow.show(v, title: "\(item.name) — Options") {
-                    EngineBridge.shared.engine?.closeExtensionOptionsView?(v)
-                }
-            }
+            // Always open the extension's options page as a REAL Melon tab on its chrome-extension://
+            // origin — NEVER a standalone Chrome-style window. The host-Browser tab gets the extension's
+            // bindings (via TabHelpers) so the page works, whether it declared open_in_tab or options_ui.
+            if let s = item.optionsURL, let url = URL(string: s) { browser?.newTab(url: url) }
             return
         }
         guard let ctx = contexts[item.id], let url = ctx.webExtension.hasOptionsPage ? ctx.optionsPageURL : nil else { return }
