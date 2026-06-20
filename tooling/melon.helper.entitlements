@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Entitlements for Melon's engine HELPER processes (renderer / GPU / utility), mirroring Chrome's helper
+  entitlements. Only the JIT / executable-memory / library-validation exemptions — NOT the device or
+  web-browser entitlements (those belong to the main app). Applied by tooling/build-app.sh on a release
+  (MELON_RELEASE_IDENTITY) build.
+-->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.cs.allow-jit</key><true/>
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/>
+  <key>com.apple.security.cs.disable-library-validation</key><true/>
+</dict>
+</plist>

@@ -82,6 +82,27 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSSupportsAutomaticTermination</key><true/>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <!-- Declare Melon as a WEB BROWSER (handles http/https) so macOS lets it be the default browser AND so
+       system services that gate on "is a real browser" recognize it — notably iCloud Passwords' native-
+       messaging helper (com.apple.passwordmanager), which only talks to apps it accepts as browsers. A
+       RELEASE build must ALSO be Developer-ID-signed + notarized + carry the web-browser entitlement
+       (tooling/melon.entitlements) — exactly what Arc/Chrome do — for the iCloud helper to connect. -->
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>Web site URL</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array>
+    </dict>
+  </array>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>CFBundleTypeName</key><string>HTML document</string>
+      <key>LSItemContentTypes</key><array><string>public.html</string><string>public.xhtml</string></array>
+    </dict>
+  </array>
   <!-- TCC usage strings: macOS BLOCKS camera/mic/screen capture without these, so getUserMedia and the
        recorder silently fail. Required even for a self-signed dev build. -->
   <key>NSCameraUsageDescription</key><string>Melon needs camera access for video calls and sites you use it on.</string>
@@ -122,30 +143,56 @@ else
 fi
 
 # ── Code-sign ─────────────────────────────────────────────────────────────────────────────────
-# Prefer a STABLE self-signed identity ("Melon Dev", from tooling/setup-signing.sh) so the app's
-# designated requirement is constant across rebuilds → macOS/TCC keeps granted permissions (you
-# accept disk access etc. ONCE). Falls back to ad-hoc ("-") if the identity isn't set up.
-# The Mach-port rendezvous between the browser process and its renderer/GPU/utility children is
-# gated on code signing; sign inside-out (helpers, dylibs, framework, then the app) with one identity.
-SIGN_ID="-"
-if security find-certificate -c "Melon Dev" >/dev/null 2>&1; then
-  SIGN_ID="Melon Dev"; echo "==> signing with stable identity: $SIGN_ID"
+# DEV (default): a STABLE self-signed identity ("Melon Dev", from tooling/setup-signing.sh) so the app's
+# designated requirement is constant across rebuilds → macOS/TCC keeps granted permissions (accept disk
+# access etc. ONCE). Falls back to ad-hoc ("-") if not set up.
+#
+# RELEASE: set MELON_RELEASE_IDENTITY="Developer ID Application: <You> (TEAMID)" to sign with the hardened
+# runtime + the browser entitlements (tooling/melon.entitlements). That + notarization is what makes
+# iCloud Passwords' helper accept Melon (it only talks to a real, signed web browser — Arc/Chrome work for
+# exactly this reason). The web-browser entitlement is MANAGED: request "WebBrowserPublicKeyCredential"
+# for your App ID and sign with a provisioning profile that grants it. After building: notarize + staple.
+#
+# The Mach-port rendezvous between the browser process and its renderer/GPU/utility children is gated on
+# code signing; sign inside-out (helpers, dylibs, framework, then the app) with one identity.
+ENT_MAIN="$ROOT/tooling/melon.entitlements"
+ENT_HELPER="$ROOT/tooling/melon.helper.entitlements"
+if [ -n "${MELON_RELEASE_IDENTITY:-}" ]; then
+  SIGN_ID="$MELON_RELEASE_IDENTITY"; RELEASE=1; RT=(--options runtime --timestamp)
+  echo "==> RELEASE signing with: $SIGN_ID (hardened runtime + entitlements)"
 else
-  echo "==> signing ad-hoc (run ./tooling/setup-signing.sh once for stable permissions)"
+  SIGN_ID="-"; RELEASE=0; RT=(--timestamp=none)
+  if security find-certificate -c "Melon Dev" >/dev/null 2>&1; then
+    SIGN_ID="Melon Dev"; echo "==> signing with stable identity: $SIGN_ID"
+  else
+    echo "==> signing ad-hoc (run ./tooling/setup-signing.sh once for stable permissions)"
+  fi
 fi
 if [ "$EMBEDDED_ENGINE" = "1" ]; then
   FW="$APP/Contents/Frameworks/Melon.framework"
   V="$FW/Versions/C"
   echo "==> signing engine helpers + libraries + framework"
   for h in "Melon Helper" "Melon Helper (Renderer)" "Melon Helper (GPU)"; do
-    [ -d "$V/Helpers/$h.app" ] && codesign --force --sign "$SIGN_ID" --timestamp=none "$V/Helpers/$h.app" 2>/dev/null || true
+    [ -d "$V/Helpers/$h.app" ] || continue
+    if [ "$RELEASE" = "1" ]; then
+      codesign --force "${RT[@]}" --entitlements "$ENT_HELPER" --sign "$SIGN_ID" "$V/Helpers/$h.app"
+    else
+      codesign --force --sign "$SIGN_ID" --timestamp=none "$V/Helpers/$h.app" 2>/dev/null || true
+    fi
   done
-  [ -f "$V/Helpers/chrome_crashpad_handler" ] && codesign --force --sign "$SIGN_ID" "$V/Helpers/chrome_crashpad_handler" 2>/dev/null || true
-  for lib in "$V/Libraries/"*.dylib; do [ -f "$lib" ] && codesign --force --sign "$SIGN_ID" "$lib" 2>/dev/null || true; done
-  codesign --force --sign "$SIGN_ID" "$FW" 2>/dev/null || true
+  [ -f "$V/Helpers/chrome_crashpad_handler" ] && codesign --force "${RT[@]}" --sign "$SIGN_ID" "$V/Helpers/chrome_crashpad_handler" 2>/dev/null || true
+  for lib in "$V/Libraries/"*.dylib; do [ -f "$lib" ] && codesign --force "${RT[@]}" --sign "$SIGN_ID" "$lib" 2>/dev/null || true; done
+  codesign --force "${RT[@]}" --sign "$SIGN_ID" "$FW" 2>/dev/null || true
 fi
-# Finally sign the whole app. --deep re-signs the SwiftPM binary + nested resources with the same id.
-codesign --force --deep --sign "$SIGN_ID" "$APP" >/dev/null 2>&1 || echo "   (codesign skipped)"
+if [ "$RELEASE" = "1" ]; then
+  # Sign inside-out (no --deep, which Apple discourages + would push the main entitlements onto helpers).
+  codesign --force "${RT[@]}" --entitlements "$ENT_MAIN" --sign "$SIGN_ID" "$APP/Contents/MacOS/Melon"
+  codesign --force "${RT[@]}" --entitlements "$ENT_MAIN" --sign "$SIGN_ID" "$APP"
+  echo "    Next: xcrun notarytool submit + xcrun stapler staple \"$APP\""
+else
+  # DEV: --deep re-signs the SwiftPM binary + nested resources with the same id (no entitlements).
+  codesign --force --deep --sign "$SIGN_ID" "$APP" >/dev/null 2>&1 || echo "   (codesign skipped)"
+fi
 
 echo "==> built $APP  (engine embedded: $EMBEDDED_ENGINE)"
 echo "    Launch:  open \"$APP\"   (or ./tooling/run-melon.sh to also start the Core)"

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Melon main-app entitlements for a RELEASE (Developer-ID-signed + notarized) build.
+
+  These are applied by tooling/build-app.sh ONLY when a real signing identity is provided via
+  MELON_RELEASE_IDENTITY (the dev "Melon Dev" build is signed without them). They mirror what Google
+  Chrome / Arc ship.
+
+  WHY THIS MATTERS — iCloud Passwords: Apple's native-messaging helper
+  (com.apple.passwordmanager / PasswordManagerBrowserExtensionHelper) only talks to a process it accepts
+  as a real web browser — it verifies the caller's code signature + the web-browser entitlement. A
+  dev/ad-hoc-signed Melon is rejected (the pipe closes with error -101). With a Developer-ID signature,
+  notarization, this entitlement, and the CFBundleURLTypes browser declaration in Info.plist, Melon is
+  accepted exactly like Arc/Chrome.
+
+  com.apple.developer.web-browser.public-key-credential is a MANAGED entitlement: request
+  "WebBrowserPublicKeyCredential" capability for your App ID in the Apple Developer portal, then sign with
+  a provisioning profile that grants it (or Apple's emailed approval for Developer-ID distribution).
+-->
+<plist version="1.0">
+<dict>
+  <!-- Chromium/V8 need JIT + W^X-exempt executable memory, and must load the embedded Melon.framework +
+       its dylibs/helpers, under the hardened runtime that notarization requires. -->
+  <key>com.apple.security.cs.allow-jit</key><true/>
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/>
+  <key>com.apple.security.cs.disable-library-validation</key><true/>
+
+  <!-- Device + privacy access, like Chrome (also covered by the Info.plist usage strings). -->
+  <key>com.apple.security.device.camera</key><true/>
+  <key>com.apple.security.device.audio-input</key><true/>
+  <key>com.apple.security.device.bluetooth</key><true/>
+  <key>com.apple.security.personal-information.location</key><true/>
+
+  <!-- The WEB BROWSER declaration iCloud Passwords (and other "is a browser" system gates) check for —
+       exactly as Arc + Chrome declare it. MANAGED: see the header note. -->
+  <key>com.apple.developer.web-browser.public-key-credential</key><true/>
+</dict>
+</plist>
