@@ -330,6 +330,13 @@ inline void (^g_closeContentsHandler)(content::WebContents* wc) = nil;
 // makes that the active/focused pane, so clicking within a webview (not just its chrome) focuses the tab
 // — important in split view where several panes are visible at once.
 inline void (^g_webContentsFocusedObserver)(NSView* view) = nil;
+// The live extension action popup's WebContents (set while a popup is shown), so the context-menu
+// "Inspect Element" can tell it apart from a normal page and (a) target DevTools at the POPUP (not the
+// active tab) and (b) ask the shell to keep the popover open while its DevTools is up.
+inline content::WebContents* g_extPopupWebContents = nullptr;
+// Fired when the user inspects the extension popup — the shell pins the popover open so it (and its
+// DevTools target) survive the outside-clicks that DevTools generates.
+inline void (^g_extPopupInspectObserver)(void) = nil;
 
 // Observes one host Browser's TabStripModel and forwards inserts/removals to engine-provided callbacks.
 // Lives as long as its host Browser (stored on the engine). Only forwards the WebContents pointer; the
@@ -1300,10 +1307,19 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
       }
       break;
     case kMelonCtxInspectElement:
-      // Prefer the DOCKED DevTools (same as ⌥⌘I): route through the shell so right-click → Inspect
-      // Element docks like Chrome instead of opening a separate undocked window. Fall back to the
-      // standalone window helper only if no shell observer is installed.
-      if (melon::g_contextMenuObserver) {
+      if (wc == melon::g_extPopupWebContents) {
+        // Inspecting the EXTENSION POPUP: open DevTools for the POPUP's own frame (the shell's "inspect"
+        // action targets the active TAB, which is the bug being fixed). The popup has no Browser so
+        // OpenInspectorForFrame opens it UNDOCKED. Pin the popover open first so it (and DevTools' target)
+        // survives the outside-clicks DevTools generates.
+        if (melon::g_extPopupInspectObserver) {
+          melon::g_extPopupInspectObserver();
+        }
+        if (_frame) {
+          melon::OpenInspectorForFrame(_frame, _x, _y);
+        }
+      } else if (melon::g_contextMenuObserver) {
+        // A normal page: route through the shell so right-click → Inspect docks like Chrome (⌥⌘I).
         melon::MelonFireContextAction(@"inspect", @"");
       } else if (_frame) {
         melon::OpenInspectorForFrame(_frame, _x, _y);
@@ -4582,6 +4598,9 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 - (void)setWebContentsFocusedObserver:(void (^)(NSView* view))handler {
   melon::g_webContentsFocusedObserver = [handler copy];
 }
+- (void)setExtensionPopupInspectObserver:(void (^)(void))handler {
+  melon::g_extPopupInspectObserver = [handler copy];
+}
 
 // A WebContents was inserted into a host strip. If the shell pushed it (tagged below), ignore — the shell
 // already tracks it. Otherwise an EXTENSION created it (chrome.tabs.create) → adopt it (build a MelonTab
@@ -6151,6 +6170,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   raw->WasShown();
   NSView* v = raw->GetNativeView().GetNativeNSView();
   _extPopupContents = std::move(popup);   // single popup at a time; replaces/destroys the previous
+  melon::g_extPopupWebContents = raw;     // so context-menu Inspect can target the popup, not a tab
   NSLog(@"[MelonEngine] EXT_POPUP %@: hosting popup %s (tabId=%d)", extId,
         popup_url.spec().c_str(), tab_id);
   return v;
@@ -6186,6 +6206,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 // WebContents holds a raw pointer to the delegate, so it must drop FIRST.
 - (void)dismissExtensionPopup {
   if (_extPopupContents) {
+    melon::g_extPopupWebContents = nullptr;
     _extPopupContents.reset();
     _extPopupDelegate.reset();
     _extPopupPreferredSize = NSZeroSize;

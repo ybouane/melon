@@ -286,6 +286,10 @@ final class MainWindowController: NSWindowController {
         EngineBridge.shared.engine?.setWebContentsFocusedObserver? { [weak self] view in
             DispatchQueue.main.async { self?.browser.focusPaneHostingEngineView(view) }
         }
+        // Inspecting an extension popup pins the popover open so it survives DevTools stealing focus.
+        EngineBridge.shared.engine?.setExtensionPopupInspectObserver? {
+            DispatchQueue.main.async { ExtensionPopupWindow.pinOpenForInspect() }
+        }
         // Per-Space permission prompts (clipboard / camera / mic / geolocation / …): the engine relays
         // each request here; we show an Arc-style card and the decision is persisted per Space.
         PermissionPromptController.shared.install()

@@ -18,6 +18,13 @@ final class ExtensionPopupWindow: NSObject, NSWindowDelegate {
     private var sizeObserver: NSObjectProtocol?
     private var clickMonitors: [Any] = []
     private var anchor: NSPoint = .zero
+    /// When true, the popover stays open through outside-clicks AND resign-key — set while the user is
+    /// inspecting the popup (its DevTools window steals focus + generates clicks that would dismiss it).
+    private var pinnedOpen = false
+
+    /// Pin the live popover open (called when the user inspects it) so it and its DevTools target survive.
+    func pinOpenForInspect() { pinnedOpen = true }
+    static func pinOpenForInspect() { shared.pinOpenForInspect() }
 
     /// Show `view` anchored just below `anchorScreenPoint` (a screen-coords point, e.g. the click).
     static func show(_ view: NSView, anchorScreenPoint: NSPoint, onClose: @escaping () -> Void) {
@@ -27,6 +34,7 @@ final class ExtensionPopupWindow: NSObject, NSWindowDelegate {
 
     private func present(_ view: NSView, anchor: NSPoint, onClose: @escaping () -> Void) {
         close()
+        pinnedOpen = false   // a fresh popover starts unpinned
         self.onClose = onClose
         self.anchor = anchor
         let pref = EngineBridge.shared.engine?.extensionPopupPreferredSize?() ?? .zero
@@ -77,13 +85,14 @@ final class ExtensionPopupWindow: NSObject, NSWindowDelegate {
                 self.resize(to: NSSize(width: w, height: h))
             }
         }
-        // Dismiss on a click outside the panel (local = inside the app, global = other apps).
+        // Dismiss on a click outside the panel (local = inside the app, global = other apps) — UNLESS the
+        // popover is pinned open for inspection (its DevTools window is a separate window the user clicks).
         clickMonitors.append(NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] e in
-            if e.window !== self?.panel { Task { @MainActor in self?.close() } }
+            if e.window !== self?.panel, !(self?.pinnedOpen ?? false) { Task { @MainActor in self?.close() } }
             return e
         } as Any)
         clickMonitors.append(NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            Task { @MainActor in self?.close() }
+            if !(self?.pinnedOpen ?? false) { Task { @MainActor in self?.close() } }
         } as Any)
         self.panel = p
     }
@@ -117,7 +126,7 @@ final class ExtensionPopupWindow: NSObject, NSWindowDelegate {
         cb?()
     }
 
-    func windowDidResignKey(_ notification: Notification) { close() }
+    func windowDidResignKey(_ notification: Notification) { if !pinnedOpen { close() } }
 
     /// A borderless panel that can still become key (so it receives keyboard + Escape).
     final class KeyPanel: NSPanel {

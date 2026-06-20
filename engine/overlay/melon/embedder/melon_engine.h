@@ -123,6 +123,12 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setWebContentsFocusedObserver:(nullable void (^)(NSView* view))handler
     NS_SWIFT_NAME(setWebContentsFocusedObserver(_:));
 
+// Fired when the user picks "Inspect Element" inside an extension action popup. The shell pins the
+// popover open (so it + its DevTools target survive the outside-clicks DevTools generates). Pass nil to
+// clear.
+- (void)setExtensionPopupInspectObserver:(nullable void (^)(void))handler
+    NS_SWIFT_NAME(setExtensionPopupInspectObserver(_:));
+
 // Per-Space permission prompts (clipboard / camera / mic / geolocation / …), like Chrome/Arc. The
 // observer fires on the main/UI thread when a page requests a capability that needs a user decision;
 // it receives an opaque requestId, the requesting origin (e.g. "https://example.com/"), and a

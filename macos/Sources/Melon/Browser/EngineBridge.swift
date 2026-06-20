@@ -151,6 +151,10 @@ final class EngineBridge {
     /// page. The shell maps the view to its tab and focuses that pane (so an in-page click focuses the tab).
     @objc optional func setWebContentsFocusedObserver(_ handler: @escaping (NSView) -> Void)
 
+    /// Fired when the user inspects an extension action popup — the shell pins the popover open so it and
+    /// its DevTools target survive the outside-clicks DevTools generates.
+    @objc optional func setExtensionPopupInspectObserver(_ handler: @escaping () -> Void)
+
     /// Register the per-Space permission observer: `(requestId, origin, kinds)` fired when a page
     /// requests a capability (clipboard / camera / mic / geolocation / …) that needs a user decision.
     /// `kinds` is a comma-separated list of permission keys. Respond once via `respondToPermission`.
