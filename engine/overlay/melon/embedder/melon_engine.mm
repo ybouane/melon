@@ -2181,22 +2181,32 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
   }
   function hideGoogle(root){
     if (!root || !root.querySelectorAll) return;
+    // Hide the "You and Google" / "Sync and Google services" account sections. In this ungoogled build the
+    // settings-section's `section` attribute is empty, so the reliable key is its `page-title` attribute (a
+    // single cheap attribute read -- NOT the whole subtree's textContent, which is large and, when re-read
+    // every frame, hangs and crashes the settings renderer). Match precise phrases so an unrelated title
+    // that merely mentions "Google" is never hidden.
     var secs = root.querySelectorAll('settings-section');
     for (var i = 0; i < secs.length; i++) {
-      var s = secs[i].getAttribute('section');
-      if (s === 'people' || s === 'googleServices') secs[i].style.display = 'none';
+      var attr = secs[i].getAttribute('section') || '';
+      var title = secs[i].getAttribute('page-title') || secs[i].getAttribute('pageTitle') || '';
+      if (attr === 'people' || attr === 'googleServices' || attr === 'syncSetup' ||
+          title.indexOf('You and Google') >= 0 || title.indexOf('Google services') >= 0 ||
+          title.indexOf('Sync and Google') >= 0) {
+        secs[i].style.display = 'none';
+      }
     }
-    var links = root.querySelectorAll('a[href$="people"], a[href*="/people"]');
-    for (var k = 0; k < links.length; k++) links[k].style.display = 'none';
+    // Hide the matching sidebar nav rows by href only (cheap; no textContent reads).
+    var navs = root.querySelectorAll('a[href*="people"], a[href*="googleServices"], a[href*="syncSetup"]');
+    for (var k = 0; k < navs.length; k++) navs[k].style.display = 'none';
     var els = root.querySelectorAll('*');
     for (var j = 0; j < els.length; j++) if (els[j].shadowRoot) hideGoogle(els[j].shadowRoot);
   }
   function apply(){ try { walkText(document.documentElement); hideGoogle(document.documentElement); if (hit(document.title)) document.title = rebrand(document.title); } catch (e) {} }
-  apply();
-  var pending = false;
-  var mo = new MutationObserver(function(){ if (pending) return; pending = true; requestAnimationFrame(function(){ pending = false; apply(); }); });
-  mo.observe(document.documentElement, { subtree: true, childList: true });
-  setTimeout(function(){ mo.disconnect(); }, 12000);
+  // A few bounded passes as the settings SPA renders its sections asynchronously. NO MutationObserver:
+  // settings fires a continuous mutation firehose during init, and re-walking the deep shadow DOM on every
+  // frame (with textContent reads + console logging) hangs and crashes the renderer.
+  [0, 250, 700, 1500, 3000].forEach(function(d){ setTimeout(apply, d); });
 })();
 )MELONJS";
     f->ExecuteJavaScriptForTests(kBrandJS, base::NullCallback(),
