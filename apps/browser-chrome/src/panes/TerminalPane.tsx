@@ -58,6 +58,15 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       drawBoldTextInBrightColors: true,
     });
     termRef.current = term;
+    // Expose terminal actions so the shared tool context menu (ContextGuard) can drive xterm — whose
+    // selection lives on a canvas, not the DOM, so the generic copy/paste path can't reach it.
+    window.__melonTerm = {
+      hasSelection: () => term.hasSelection(),
+      copy: () => { if (term.hasSelection()) { void navigator.clipboard.writeText(term.getSelection()); } },
+      paste: () => { void navigator.clipboard.readText().then((t) => { if (t) term.paste(t); }); },
+      selectAll: () => term.selectAll(),
+      clear: () => term.clear(),
+    };
 
     const fit = new FitAddon();
     const search = new SearchAddon();
@@ -216,17 +225,10 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       unsubClose?.();
       term.dispose();
       termRef.current = null;
+      if (window.__melonTerm) delete window.__melonTerm;
       // Intentionally NOT killing the PTY — it survives the view (resource, §1.3).
     };
   }, [client, spaceId, command, sid]);
-
-  // Right-click → copy selection / paste (the terminal isn't a text field, so the generic menu skips it).
-  const onContextMenu = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const term = termRef.current; if (!term) return;
-    if (term.hasSelection()) { void navigator.clipboard.writeText(term.getSelection()); term.clearSelection(); }
-    else void navigator.clipboard.readText().then((t) => t && term.paste(t));
-  };
 
   const runFind = (back = false) => {
     const s = searchRef.current; if (!s || !findText) return;
@@ -235,7 +237,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
 
   if (!spaceId) return <div className="pane"><div className="muted" style={{ padding: 12 }}>Terminal needs a folder-backed Space.</div></div>;
   return (
-    <div className="pane" style={{ position: "relative", background: THEME.background }} onMouseDown={() => termRef.current?.focus()} onContextMenu={onContextMenu}>
+    <div className="pane" style={{ position: "relative", background: THEME.background }} onMouseDown={() => termRef.current?.focus()}>
       {findOpen && (
         <div className="term-find">
           <input autoFocus value={findText} placeholder="Find"
