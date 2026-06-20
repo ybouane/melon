@@ -15,7 +15,7 @@ final class ContentContainerView: NSView {
          openEditURL: @escaping () -> Void,
          toggleSidebar: @escaping () -> Void,
          toggleSplit: @escaping () -> Void) {
-        self.hoverHost = NSHostingView(rootView: HoverLabel(browser: browser))
+        self.hoverHost = PassthroughHostingView(rootView: HoverLabel(browser: browser))
         super.init(frame: .zero)
         wantsLayer = true
         // Transparent: the SeamlessSplitView behind us paints the shared space-color frame + grain, so
@@ -48,6 +48,13 @@ extension Theme {
     /// Backing canvas behind the floating pane cards — slightly DARKER than the sidebar so the
     /// sidebar reads as a distinct surface (Arc separates them; they're not one flat tone).
     static var nsCardBackground: NSColor { NSColor(srgbRed: 0x10/255, green: 0x10/255, blue: 0x12/255, alpha: 1) }
+}
+
+/// An NSHostingView that NEVER intercepts mouse events — its content is a passive overlay (the hovered-
+/// link pill). Without this, the host view sits over the bottom-left of the web area and swallows clicks
+/// there even though the SwiftUI content sets `allowsHitTesting(false)` (the AppKit wrapper still hit-tests).
+private final class PassthroughHostingView<Content: View>: NSHostingView<Content> {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// Bottom-left hovered-link pill (Arc/Chrome). Hidden when nothing is hovered.
