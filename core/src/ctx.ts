@@ -3,6 +3,7 @@
  * Modules are independent (no orchestrator); this is just their common host: config, the
  * event bus, the Space store, an outbound stream channel, and Space/path helpers.
  */
+import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import type { StreamFrame } from "@melon/rpc-protocol";
 import type { AgentRun, Space, SpaceId, TerminalSession } from "@melon/types";
@@ -50,8 +51,10 @@ export function createContext(config: Config, bus: EventBus, store: SpaceStore):
       return space;
     },
     spaceRoot(space: Space): string {
-      if (!space.folder) throw new Error(`space ${space.id} has no folder (browse space)`);
-      return space.folder.path;
+      // A Space with no bound folder (a browse-only / un-configured project) defaults to the user's
+      // home directory, so the terminal, file tree, editor and agents all have a sensible cwd instead
+      // of failing. A real folder binding (local or remote) always wins.
+      return space.folder?.path ?? homedir();
     },
     resolveInSpace(space: Space, rel: string): string {
       const root = ctx.spaceRoot(space);

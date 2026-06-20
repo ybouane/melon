@@ -156,7 +156,12 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
           termId = session.id;
           // Paint the Core-persisted history before live output, on the FIRST connect only (a reconnect
           // already shows it). The fresh shell's prompt then appends below the restored buffer.
-          if (firstConnect && session.scrollback) { term.write(session.scrollback); restored = true; }
+          if (firstConnect && session.scrollback) {
+            term.write(session.scrollback);
+            // Visually separate the recovered buffer from the live session that resumes below.
+            term.writeln("\r\n\x1b[90m──────── session recovered · new output below ────────\x1b[0m");
+            restored = true;
+          }
           unsub = client.onStream(session.id, (data) => term.write(data));
           unsubClose = client.onStreamClose(session.id, () => {
             disconnected = true;

@@ -40,9 +40,8 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       "fs.tree": async ({ spaceId, dir }) => {
         const space = await ctx.requireSpace(spaceId);
         if (space.folder?.ssh) return remoteTree(space.folder.ssh, space.folder.path ?? "~", dir || ".");
-        // A folder-less (browse) space has no files to list — return empty instead of throwing, so the
-        // Files pane shows an empty state rather than an error popup.
-        if (!space.folder?.path) return [];
+        // A folder-less (browse) space defaults to the user's home dir (ctx.spaceRoot), so the Files pane
+        // shows ~/ instead of an empty state.
         ensureWatcher(space);
         const abs = ctx.resolveInSpace(space, dir || ".");
         const root = ctx.spaceRoot(space);
