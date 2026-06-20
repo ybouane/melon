@@ -68,6 +68,7 @@
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/context_menu_params.h"
 #include "content/public/browser/devtools_agent_host.h"
+#include "content/public/browser/global_routing_id.h"   // GlobalRenderFrameHostId (UAF-safe frame re-resolve)
 #include "content/public/browser/page_navigator.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_view_host.h"     // EnablePreferredSizeMode (popup auto-size)
@@ -695,6 +696,8 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
 @implementation MelonContextMenuController {
   content::WebContents* _webContents;  // not owned; valid while the menu is up (synchronous popup).
   content::RenderFrameHost* _frame;    // the frame the menu was invoked on (for Inspect Element).
+  content::GlobalRenderFrameHostId _frameId;  // stable id of _frame: re-resolved at action time so a frame
+                                              // torn down while the menu was up can't be dereferenced (UAF).
   std::string _linkURL;                // unfiltered link url, for "Copy Link Address" / open.
   std::string _srcURL;                 // media (image/video/...) source url, for image actions.
   std::string _pageURL;                // the top-level page url, for View Source.
@@ -874,7 +877,15 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
                     inView:(NSView*)nsview {
   _webContents = wc;
   _frame = frame;
+  _frameId = frame ? frame->GetGlobalId() : content::GlobalRenderFrameHostId();
   _params = params;  // snapshot for MenuManager::ExecuteCommand on an extension item click.
+  // If this menu is on the EXTENSION POPUP, pin the popover open NOW — BEFORE the menu's nested tracking
+  // loop starts — so the popover's own resign-key / outside-click dismissal can't tear down the popup's
+  // WebContents (and the frame the menu was invoked on) while the menu is up. Without this, picking
+  // "Inspect Element" dereferenced a freed frame and crashed the whole browser. Reset on the next popup.
+  if (wc && wc == melon::g_extPopupWebContents && melon::g_extPopupInspectObserver) {
+    melon::g_extPopupInspectObserver();
+  }
   _linkURL = params.unfiltered_link_url.is_valid()
                  ? params.unfiltered_link_url.spec()
                  : params.link_url.spec();
@@ -1306,25 +1317,28 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
         main->ViewSource();
       }
       break;
-    case kMelonCtxInspectElement:
+    case kMelonCtxInspectElement: {
+      // Re-resolve the frame from its id — it may have been torn down since the menu opened, and a stale
+      // RenderFrameHost* would crash DevTools. FromID returns null if it's gone → we simply no-op.
+      content::RenderFrameHost* f = content::RenderFrameHost::FromID(_frameId);
       if (wc == melon::g_extPopupWebContents) {
         // Inspecting the EXTENSION POPUP: open DevTools for the POPUP's own frame (the shell's "inspect"
-        // action targets the active TAB, which is the bug being fixed). The popup has no Browser so
-        // OpenInspectorForFrame opens it UNDOCKED. Pin the popover open first so it (and DevTools' target)
-        // survives the outside-clicks DevTools generates.
+        // action targets the active TAB, which is the bug being fixed). The popover was already pinned open
+        // at menu-show time so the frame is still alive; the popup has no Browser so this opens UNDOCKED.
         if (melon::g_extPopupInspectObserver) {
           melon::g_extPopupInspectObserver();
         }
-        if (_frame) {
-          melon::OpenInspectorForFrame(_frame, _x, _y);
+        if (f) {
+          melon::OpenInspectorForFrame(f, _x, _y);
         }
       } else if (melon::g_contextMenuObserver) {
         // A normal page: route through the shell so right-click → Inspect docks like Chrome (⌥⌘I).
         melon::MelonFireContextAction(@"inspect", @"");
-      } else if (_frame) {
-        melon::OpenInspectorForFrame(_frame, _x, _y);
+      } else if (f) {
+        melon::OpenInspectorForFrame(f, _x, _y);
       }
       break;
+    }
     case kMelonCtxExtensionItemBase:
       break;  // handled above; unreachable here.
   }
@@ -2179,30 +2193,33 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
     var els = root.querySelectorAll ? root.querySelectorAll('*') : [];
     for (var j = 0; j < els.length; j++) if (els[j].shadowRoot) walkText(els[j].shadowRoot);
   }
-  function hideGoogle(root){
+  // Sections Melon owns (so chrome://settings must not duplicate them) or that don't apply in Mode B:
+  //   - You and Google / Sync / Google services  → Melon is ungoogled, no Google account.
+  //   - Search engine                            → Melon's own omnibox + Settings pick the engine.
+  //   - Appearance                               → Melon controls theme/accent (per-Space) in Melon Settings.
+  //   - On startup                               → Melon owns session restore (its own tabs/spaces).
+  // Matched by the settings-section's section attribute when present, else its page-title attribute (a
+  // single cheap attribute read -- NOT the subtree textContent, which is large and crashes the renderer
+  // when re-read each frame). The matching `section` ids and the left-nav route hrefs are kept in sync.
+  var HIDE_SECTION = { people:1, googleServices:1, syncSetup:1, search:1, appearance:1, onStartup:1 };
+  var HIDE_TITLE = ['You and Google','Google services','Sync and Google','Search engine','Appearance','On startup'];
+  function titleHidden(t){ for (var h = 0; h < HIDE_TITLE.length; h++) if (t.indexOf(HIDE_TITLE[h]) >= 0) return true; return false; }
+  function hideSections(root){
     if (!root || !root.querySelectorAll) return;
-    // Hide the "You and Google" / "Sync and Google services" account sections. In this ungoogled build the
-    // settings-section's `section` attribute is empty, so the reliable key is its `page-title` attribute (a
-    // single cheap attribute read -- NOT the whole subtree's textContent, which is large and, when re-read
-    // every frame, hangs and crashes the settings renderer). Match precise phrases so an unrelated title
-    // that merely mentions "Google" is never hidden.
     var secs = root.querySelectorAll('settings-section');
     for (var i = 0; i < secs.length; i++) {
       var attr = secs[i].getAttribute('section') || '';
       var title = secs[i].getAttribute('page-title') || secs[i].getAttribute('pageTitle') || '';
-      if (attr === 'people' || attr === 'googleServices' || attr === 'syncSetup' ||
-          title.indexOf('You and Google') >= 0 || title.indexOf('Google services') >= 0 ||
-          title.indexOf('Sync and Google') >= 0) {
-        secs[i].style.display = 'none';
-      }
+      if (HIDE_SECTION[attr] || titleHidden(title)) secs[i].style.display = 'none';
     }
-    // Hide the matching sidebar nav rows by href only (cheap; no textContent reads).
-    var navs = root.querySelectorAll('a[href*="people"], a[href*="googleServices"], a[href*="syncSetup"]');
+    // Hide the matching left-nav rows by their route href (cheap; no textContent reads).
+    var navs = root.querySelectorAll('a[href$="/people"],a[href$="/googleServices"],a[href$="/syncSetup"],' +
+                                     'a[href$="/search"],a[href$="/appearance"],a[href$="/onStartup"]');
     for (var k = 0; k < navs.length; k++) navs[k].style.display = 'none';
     var els = root.querySelectorAll('*');
-    for (var j = 0; j < els.length; j++) if (els[j].shadowRoot) hideGoogle(els[j].shadowRoot);
+    for (var j = 0; j < els.length; j++) if (els[j].shadowRoot) hideSections(els[j].shadowRoot);
   }
-  function apply(){ try { walkText(document.documentElement); hideGoogle(document.documentElement); if (hit(document.title)) document.title = rebrand(document.title); } catch (e) {} }
+  function apply(){ try { walkText(document.documentElement); hideSections(document.documentElement); if (hit(document.title)) document.title = rebrand(document.title); } catch (e) {} }
   // A few bounded passes as the settings SPA renders its sections asynchronously. NO MutationObserver:
   // settings fires a continuous mutation firehose during init, and re-walking the deep shadow DOM on every
   // frame (with textContent reads + console logging) hangs and crashes the renderer.
