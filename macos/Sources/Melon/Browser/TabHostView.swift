@@ -517,7 +517,10 @@ final class PaneView: NSView {
     override func layout() {
         super.layout()
         let w = bounds.width, h = bounds.height
-        let inset = Theme.cardInset
+        // Split panes use a HALF inset on every edge, so the visible gutter between two cards (and from the
+        // window) is roughly halved (the user found the split gap too wide); a single floating card keeps
+        // the full Arc margin.
+        let inset = split ? (Theme.cardInset / 2) : Theme.cardInset
         // Header sits a little below the window top (clears the title-bar strip), and the card floats a
         // clear GAP below the header — so the space-color frame shows between the address bar and the
         // page (Arc); the header never overlaps the card.
