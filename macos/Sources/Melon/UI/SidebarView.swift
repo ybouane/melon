@@ -107,17 +107,22 @@ struct SidebarView: View {
 
     // MARK: - Pinned favicon tiles (Arc top grid of large icons)
 
-    /// Tabs currently shown as split panes — excluded from the regular list so they aren't duplicated
-    /// (they appear once in the Split View group). §8.
-    private var paneIds: Set<UUID> { browser.isSplit ? Set(browser.paneOrder) : [] }
+    /// PERSISTENT split groups in this Space's ungrouped list, keyed by splitId — any splitId shared by
+    /// 2+ open tabs. The sidebar groups them into one pill whether or not that split is the active view,
+    /// so switching tabs never flattens a split back into separate rows. §8/§11.
+    private var splitGroups: [UUID: [TabInfo]] {
+        var m: [UUID: [TabInfo]] = [:]
+        for t in ungrouped { if let s = t.splitId { m[s, default: []].append(t) } }
+        return m.filter { $0.value.count >= 2 }
+    }
+    /// Tabs that live inside a split pill (excluded from rendering as their own row).
+    private var paneIds: Set<UUID> { Set(splitGroups.values.flatMap { $0 }.map { $0.id }) }
 
     private var pinned: [TabInfo] { browser.visibleTabs.filter { $0.pinned } }
     // Open tabs INCLUDE split-pane tabs (so the split pill renders IN PLACE where those tabs sit, not
     // jumping above the New Tab button). The list rendering collapses the panes into one pill at the
     // first pane's position and skips the rest.
     private var open: [TabInfo] { browser.visibleTabs.filter { !$0.pinned } }
-    /// The first ungrouped open tab that's part of the split — where the split pill renders inline.
-    private var firstPaneTabId: UUID? { ungrouped.first { paneIds.contains($0.id) }?.id }
 
     @State private var pinDropTargeted = false
 
@@ -210,8 +215,9 @@ struct SidebarView: View {
                     // first pane tab's position (so a tab joining a split doesn't jump to the top); the
                     // other pane tabs are skipped here (they live in the pill).
                     ForEach(ungrouped) { tab in
-                        if paneIds.contains(tab.id) {
-                            if tab.id == firstPaneTabId { splitGroup }
+                        if let gid = tab.splitId, let members = splitGroups[gid] {
+                            // Render the group's combined pill once, at its first member's position.
+                            if tab.id == members.first?.id { splitGroupPill(members, gid: gid) }
                         } else {
                             tabRow(tab, indented: false)
                         }
@@ -240,24 +246,23 @@ struct SidebarView: View {
         }
     }
 
-    /// When the content is split, surface the panes in the sidebar as ONE combined pill with the tabs
-    /// side by side (Arc): each is a compact chip — favicon + truncated title + a ✕ that removes just
-    /// that pane. Tapping a chip focuses its pane.
-    @ViewBuilder private var splitGroup: some View {
-        if browser.isSplit {
-            HStack(spacing: 3) {
-                ForEach(browser.paneOrder, id: \.self) { pid in
-                    if let t = browser.info(pid) {
-                        SplitPaneChip(tab: t, active: pid == browser.activeTabId,
-                                      focus: { browser.focusPane(pid) },
-                                      closePane: { browser.closePane(pid) })
-                    }
-                }
+    /// A persistent split group, surfaced in the sidebar as ONE combined pill with its tabs side by side
+    /// (Arc): each is a compact chip — favicon + truncated title + a ✕ that removes just that pane.
+    /// Tapping a chip selects it (restoring the split + focusing that pane). Shown whether or not the
+    /// split is the active view, so switching tabs never flattens the group. The focused pane's chip is
+    /// highlighted; the whole pill is tinted when this split is the active content.
+    @ViewBuilder private func splitGroupPill(_ members: [TabInfo], gid: UUID) -> some View {
+        let isActiveSplit = browser.isSplit && members.contains { $0.id == browser.activeTabId }
+        HStack(spacing: 3) {
+            ForEach(members, id: \.id) { t in
+                SplitPaneChip(tab: t, active: t.id == browser.activeTabId,
+                              focus: { browser.select(t.id) },
+                              closePane: { browser.closePane(t.id) })
             }
-            .padding(3)
-            .background(RoundedRectangle(cornerRadius: 11).fill(Theme.framePill(activeSpace?.accent, active: false)))
-            .padding(.vertical, 3)
         }
+        .padding(3)
+        .background(RoundedRectangle(cornerRadius: 11).fill(Theme.framePill(activeSpace?.accent, active: isActiveSplit)))
+        .padding(.vertical, 3)
     }
 
     @State private var bookmarksCollapsed = false

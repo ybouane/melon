@@ -51,6 +51,10 @@ struct TabInfo: Identifiable, Equatable {
 /// The axis a split view is divided along (PLAN.md §11): side-by-side columns or stacked rows.
 enum SplitAxis { case horizontal, vertical }
 
+/// A split group's saved layout — its orientation + relative pane sizes — keyed by `splitId` so it
+/// survives tab switches and session restore. `axisVertical` avoids depending on SplitAxis's Codable-ness.
+struct SavedSplitLayout: Codable { var axisVertical: Bool; var fractions: [Double] }
+
 /// One entry in a tab's back/forward session history (PLAN.md §6) — drives the long-press history menu.
 /// `offset` is relative to the current entry: negative = back, 0 = current, positive = forward.
 struct HistoryNavEntry: Equatable {
@@ -153,6 +157,10 @@ final class BrowserModel: ObservableObject {
     /// Relative pane sizes along the split axis (parallel to `paneOrder`, summing to 1). Empty = equal.
     /// Updated live by dragging the dividers between panes (resizable splits, §11).
     @Published var splitFractions: [CGFloat] = []
+    /// Saved layout (divider sizes + orientation) PER split group, keyed by the group's `splitId`. A split
+    /// keeps its pane sizes + axis across tab switches and session restore instead of re-equalizing every
+    /// time it's re-shown. Reset for a group only when its pane COUNT changes (add/close pane).
+    @Published var splitLayouts: [UUID: SavedSplitLayout] = [:]
     /// The active Space's accent hex (e.g. "#7AC74F"), pushed from the window controller. Drives the
     /// per-pane header tint so the address bar reads as integrated chrome matching the space frame.
     @Published var accentHex: String?
@@ -433,7 +441,8 @@ final class BrowserModel: ObservableObject {
             // A tab that belongs to a persisted split restores the WHOLE split; a solo tab shows full.
             let members = splitGroupMembers(of: id)
             if members.count >= 2 {
-                wakeSplitMembers(members); paneOrder = members; splitFractions = []
+                wakeSplitMembers(members); paneOrder = members
+                restoreSplitLayout(for: id)       // keep the split's saved sizes + axis (don't re-equalize)
             } else {
                 paneOrder = [id]                  // a different solo tab → collapse the split
             }
@@ -742,11 +751,44 @@ final class BrowserModel: ObservableObject {
         refreshContent()
     }
 
+    /// Move a pane one slot toward the start (dir<0) or end (dir>0) of the split (Move Left / Move Right).
+    func movePaneSide(_ id: UUID, by dir: Int) {
+        guard let i = paneOrder.firstIndex(of: id) else { return }
+        let j = i + dir
+        guard j >= 0, j < paneOrder.count else { return }
+        paneOrder.swapAt(i, j)
+        if splitFractions.count == paneOrder.count { splitFractions.swapAt(i, j) }  // sizes follow the pane
+        refreshContent()
+    }
+
+    /// True if `id` can move toward the start (dir<0) / end (dir>0) of the split (drives menu enablement).
+    func canMovePane(_ id: UUID, by dir: Int) -> Bool {
+        guard let i = paneOrder.firstIndex(of: id) else { return false }
+        let j = i + dir
+        return j >= 0 && j < paneOrder.count
+    }
+
+    /// Add a fresh blank pane immediately to the left (`before`) or right of `id` (Add Left/Right Split).
+    func addPaneBeside(_ id: UUID, before: Bool) {
+        guard let i = paneOrder.firstIndex(of: id) else { addPane(); return }
+        let newId = newTab(activate: false)
+        paneOrder.insert(newId, at: before ? i : i + 1)
+        bindSplitGroup(paneOrder)
+        splitFractions = []   // re-equalize when the pane count changes
+        if activeTabId == nil { activeTabId = id }
+        refreshContent()
+    }
+
+    /// Remove `id` from its split but keep the tab open in the sidebar (Separate Tab from Split). Same
+    /// effect as closing the pane slot; the split continues with the remaining panes.
+    func separateFromSplit(_ id: UUID) { closePane(id) }
+
     /// Switch the split orientation (columns ⇄ rows) — Arc lets you flip a split between left/right and
     /// top/bottom.
     func setSplitAxis(_ axis: SplitAxis) {
         guard splitAxis != axis else { return }
         splitAxis = axis
+        saveSplitLayout()
         refreshContent()
     }
 
@@ -754,7 +796,33 @@ final class BrowserModel: ObservableObject {
     func setSplitFractions(_ fracs: [CGFloat]) {
         guard fracs.count == paneOrder.count else { return }
         splitFractions = fracs
+        saveSplitLayout()
         // No refreshContent(): the host view re-lays itself; we only persist the sizes for re-layout.
+    }
+
+    /// The split group currently shown (its shared splitId), or nil if not in a 2+ pane split.
+    private var currentSplitGid: UUID? {
+        guard paneOrder.count >= 2, let a = activeTabId else { return nil }
+        return info(a)?.splitId
+    }
+
+    /// Persist the live axis + fractions for the current split group (called on drag / axis flip).
+    private func saveSplitLayout() {
+        guard let gid = currentSplitGid else { return }
+        let fracs = splitFractions.count == paneOrder.count ? splitFractions.map(Double.init) : []
+        splitLayouts[gid] = SavedSplitLayout(axisVertical: splitAxis == .vertical, fractions: fracs)
+        persistSession()
+    }
+
+    /// Restore a split group's saved axis + fractions when it's re-shown (or after session restore).
+    /// Falls back to an equal split when there's no saved layout / the pane count changed.
+    private func restoreSplitLayout(for id: UUID) {
+        guard let gid = info(id)?.splitId, let l = splitLayouts[gid], l.fractions.count == paneOrder.count else {
+            splitFractions = []
+            return
+        }
+        splitAxis = l.axisVertical ? .vertical : .horizontal
+        splitFractions = l.fractions.map { CGFloat($0) }
     }
 
     /// Split the content by dropping a sidebar tab onto the page (Arc): add the dragged tab as a NEW
@@ -931,6 +999,10 @@ final class BrowserModel: ObservableObject {
         session?.saveFolders(folders.map {
             SavedFolder(id: $0.id.uuidString, name: $0.name, spaceId: $0.spaceId, collapsed: $0.collapsed)
         })
+        // Persist split layouts only for groups that still have a live partner (healSplitGroups ran above).
+        let liveGids = Set(tabs.compactMap { $0.splitId })
+        session?.saveSplits(Dictionary(uniqueKeysWithValues:
+            splitLayouts.filter { liveGids.contains($0.key) }.map { ($0.key.uuidString, $0.value) }))
     }
 
     /// Restore the previous session's tabs + folders. Returns true if any tabs were reopened.
@@ -941,6 +1013,10 @@ final class BrowserModel: ObservableObject {
             guard let id = UUID(uuidString: sf.id) else { return nil }
             return TabFolder(id: id, name: sf.name, spaceId: sf.spaceId, collapsed: sf.collapsed)
         }
+        // Saved split layouts (sizes + axis), keyed by splitId — applied when a split is re-shown.
+        splitLayouts = Dictionary(uniqueKeysWithValues: (session?.loadSplits() ?? [:]).compactMap { k, v in
+            UUID(uuidString: k).map { ($0, v) }
+        })
         let saved = session?.load() ?? []
         guard !saved.isEmpty else { return false }
         var firstId: UUID?

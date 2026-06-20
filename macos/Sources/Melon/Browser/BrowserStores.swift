@@ -92,6 +92,7 @@ struct SavedFolder: Codable { var id: String; var name: String; var spaceId: Str
 final class SessionStore: ObservableObject {
     private let file = AppPaths.support.appendingPathComponent("session.json")
     private let foldersFile = AppPaths.support.appendingPathComponent("folders.json")
+    private let splitsFile = AppPaths.support.appendingPathComponent("splits.json")
 
     func save(_ tabs: [SavedTab]) {
         try? JSONEncoder().encode(tabs).write(to: file)
@@ -108,6 +109,16 @@ final class SessionStore: ObservableObject {
         guard let data = try? Data(contentsOf: foldersFile),
               let list = try? JSONDecoder().decode([SavedFolder].self, from: data) else { return [] }
         return list
+    }
+    /// Per-split-group layout (sizes + axis), keyed by the group's splitId string, so a restored split
+    /// comes back with the same pane sizes and orientation.
+    func saveSplits(_ m: [String: SavedSplitLayout]) {
+        try? JSONEncoder().encode(m).write(to: splitsFile)
+    }
+    func loadSplits() -> [String: SavedSplitLayout] {
+        guard let data = try? Data(contentsOf: splitsFile),
+              let m = try? JSONDecoder().decode([String: SavedSplitLayout].self, from: data) else { return [:] }
+        return m
     }
 }
 
