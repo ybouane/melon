@@ -2147,6 +2147,61 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
       }
     }
   }
+  // Brand chrome://settings as Melon: rebrand "Chromium"/"Google Chrome" text and hide the Google
+  // sections ("You and Google" / sync). chrome://settings is a Polymer WebUI (nested shadow DOM that
+  // renders async), so we inject a script that walks shadow roots + re-applies on mutation. WebUI frames
+  // allow ExecuteJavaScriptForTests (CanExecuteJavaScript is true for HasWebUIBindings), so this is safe.
+  void DocumentOnLoadCompletedInPrimaryMainFrame() override {
+    content::WebContents* wc = web_contents();
+    if (!wc) {
+      return;
+    }
+    const GURL u = wc->GetLastCommittedURL();
+    if (!u.SchemeIs("chrome") || u.host() != "settings") {
+      return;
+    }
+    content::RenderFrameHost* f = wc->GetPrimaryMainFrame();
+    if (!f) {
+      return;
+    }
+    static const std::u16string kBrandJS = uR"MELONJS(
+(function(){
+  if (window.__melonSettingsBranded) return;
+  window.__melonSettingsBranded = true;
+  function hit(s){ return s.indexOf('Chromium') >= 0 || s.indexOf('Google Chrome') >= 0; }
+  function rebrand(s){ return s.split('Google Chrome').join('Melon').split('Chromium').join('Melon'); }
+  function walkText(root){
+    if (!root) return;
+    var tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+    var hits = [], n;
+    while ((n = tw.nextNode())) { if (hit(n.nodeValue)) hits.push(n); }
+    for (var i = 0; i < hits.length; i++) hits[i].nodeValue = rebrand(hits[i].nodeValue);
+    var els = root.querySelectorAll ? root.querySelectorAll('*') : [];
+    for (var j = 0; j < els.length; j++) if (els[j].shadowRoot) walkText(els[j].shadowRoot);
+  }
+  function hideGoogle(root){
+    if (!root || !root.querySelectorAll) return;
+    var secs = root.querySelectorAll('settings-section');
+    for (var i = 0; i < secs.length; i++) {
+      var s = secs[i].getAttribute('section');
+      if (s === 'people' || s === 'googleServices') secs[i].style.display = 'none';
+    }
+    var links = root.querySelectorAll('a[href$="people"], a[href*="/people"]');
+    for (var k = 0; k < links.length; k++) links[k].style.display = 'none';
+    var els = root.querySelectorAll('*');
+    for (var j = 0; j < els.length; j++) if (els[j].shadowRoot) hideGoogle(els[j].shadowRoot);
+  }
+  function apply(){ try { walkText(document.documentElement); hideGoogle(document.documentElement); if (hit(document.title)) document.title = rebrand(document.title); } catch (e) {} }
+  apply();
+  var pending = false;
+  var mo = new MutationObserver(function(){ if (pending) return; pending = true; requestAnimationFrame(function(){ pending = false; apply(); }); });
+  mo.observe(document.documentElement, { subtree: true, childList: true });
+  setTimeout(function(){ mo.disconnect(); }, 12000);
+})();
+)MELONJS";
+    f->ExecuteJavaScriptForTests(kBrandJS, base::NullCallback(),
+                                content::ISOLATED_WORLD_ID_GLOBAL);
+  }
   void LoadProgressChanged(double progress) override { Emit(progress); }
   void NavigationEntryCommitted(
       const content::LoadCommittedDetails& details) override {
