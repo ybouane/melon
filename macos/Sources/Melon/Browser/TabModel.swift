@@ -1025,7 +1025,14 @@ final class BrowserModel: ObservableObject {
     /// Tool tabs that DON'T make sense to restore (they reference a transient captured image/clip).
     private static let nonRestorableTools: Set<String> = ["screenshot", "videostudio"]
 
+    /// Set while restoreSession() rebuilds tabs, so the many newTab()/newToolTab() calls don't each persist
+    /// mid-restore. Crucially, healSplitGroups() would otherwise run while a split group has only ONE of its
+    /// members re-created (splitIds are reassigned one tab at a time during restore) and PERMANENTLY clear
+    /// the group — so splits never came back. We persist once, at the end of restore, instead.
+    private var restoring = false
+
     func persistSession() {
+        guard !restoring else { return }
         healSplitGroups()   // drop any split-group id whose partner tab is gone before saving
         let saved = tabs.compactMap { t -> SavedTab? in
             guard !t.incognito, let u = URL(string: t.url) else { return nil }   // private tabs never persist
@@ -1053,6 +1060,7 @@ final class BrowserModel: ObservableObject {
     /// Restore the previous session's tabs + folders. Returns true if any tabs were reopened.
     @discardableResult
     func restoreSession() -> Bool {
+        restoring = true                      // suppress per-tab persistence until every splitId is restored
         // Folders first, so restored tabs can be re-assigned into them.
         folders = (session?.loadFolders() ?? []).compactMap { sf in
             guard let id = UUID(uuidString: sf.id) else { return nil }
@@ -1063,7 +1071,7 @@ final class BrowserModel: ObservableObject {
             UUID(uuidString: k).map { ($0, v) }
         })
         let saved = session?.load() ?? []
-        guard !saved.isEmpty else { return false }
+        guard !saved.isEmpty else { restoring = false; return false }
         var firstId: UUID?
         for s in saved {
             guard let u = URL(string: s.url) else { continue }
@@ -1098,7 +1106,9 @@ final class BrowserModel: ObservableObject {
         let lastSpace = UserDefaults.standard.string(forKey: "melon.lastActiveSpaceId")
         if let lastSpace { currentSpaceId = lastSpace }
         let pick = tabs.first(where: { lastSpace != nil && $0.spaceId == lastSpace })?.id ?? firstId
-        if let pick { select(pick) }
+        restoring = false                     // re-enable persistence; the split groups are now complete
+        if let pick { select(pick) }          // reforms the active split (all members kept their splitId)
+        persistSession()                      // save the fully-restored state once
         return firstId != nil
     }
 
