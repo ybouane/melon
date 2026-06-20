@@ -154,7 +154,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
     let unsubClose: (() => void) | null = null;
     let termId: string | null = null;
     let firstConnect = true;
-    requestAnimationFrame(() => { fit.fit(); term.focus(); });
+    let connected = false;   // gates the first PTY connect on real layout + a measured font (startWhenReady)
 
     // Forward typed input to the current PTY. Registered ONCE — the Terminal persists across reconnects,
     // so it reads the live `termId` and always targets the active session (no stacked/duplicate handlers).
@@ -190,11 +190,13 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
           // the restored buffer) — only on the very first open.
           if (firstConnect && command && !restored) client.sendStream(session.id, command + "\n");
           firstConnect = false;
+          // Ensure the PTY winsize matches the grid we actually rendered at (belt-and-suspenders after a
+          // recovery/reconnect) so the shell wraps at the right column.
+          if (termId) void client.call("pty.resize", { id: termId, cols: term.cols, rows: term.rows });
         })
         .catch((e) => { disconnected = true; term.writeln(`\r\n[failed to start terminal: ${String(e)}]`); });
     };
     reconnect = connect;
-    connect();
 
     // xterm fits to a WHOLE number of rows, leaving a few leftover pixels at the bottom. Because the
     // host background is the terminal's own colour, that gap is invisible — so the bottom line is never
@@ -207,8 +209,24 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
     };
     // Coalesce rapid ResizeObserver bursts (window drag), and only reflow once the size SETTLES (a short
     // debounce) so the terminal snaps straight to the final grid instead of reflowing every frame.
+    // Defer the first fit + PTY connect until the host has real layout AND the monospace font is measured.
+    // xterm derives its column count from the measured cell width; fitting before the font loads (or before
+    // flex layout gives the host a width) computes a too-wide cell → far too few columns, so the recovered
+    // scrollback and the first prompt wrap every couple of characters (then "unwrap with gaps" on a later
+    // resize). Driven from rAF, the ResizeObserver, and re-show — whichever sizes the host first.
+    const sized = () => !!hostRef.current && hostRef.current.clientWidth >= 20 && hostRef.current.clientHeight >= 4;
+    const startWhenReady = () => {
+      if (disposed || connected || !sized()) return;
+      connected = true;
+      fit.fit();
+      term.focus();
+      connect();
+    };
+    void (document.fonts?.ready ?? Promise.resolve()).then(() => requestAnimationFrame(startWhenReady));
+
     let resizeTimer: ReturnType<typeof setTimeout> | null = null;
     const scheduleReflow = () => {
+      if (!connected) { startWhenReady(); return; }   // not connected yet → use the first real size to start
       if (resizeTimer) clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => { resizeTimer = null; reflow(); }, 60);
     };
@@ -216,7 +234,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
     ro.observe(hostRef.current);
     // The engine keeps this WebContents mounted on tab switch (no detach), but a redraw + refocus on
     // re-show is still nice.
-    const onVisible = () => { if (document.visibilityState === "visible") requestAnimationFrame(() => { reflow(); term.focus(); }); };
+    const onVisible = () => { if (document.visibilityState === "visible") requestAnimationFrame(() => { if (!connected) startWhenReady(); else reflow(); term.focus(); }); };
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", onVisible);
     window.addEventListener("pageshow", onVisible);
