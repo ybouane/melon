@@ -15,6 +15,7 @@ struct PaneHeader: View {
     var split = false
 
     @State private var showDownloads = false
+    @State private var capsuleHover = false
 
     private var info: TabInfo? { browser.info(tabId) }
     private var focused: Bool { browser.activeTabId == tabId }
@@ -22,11 +23,15 @@ struct PaneHeader: View {
 
     var body: some View {
         HStack(spacing: 1) {
-            backForward(forward: false)
-            backForward(forward: true)
-            navButton(reloadIcon, info != nil) {
-                browser.focusPane(tabId)
-                if info?.isLoading == true { browser.stop(tabId) } else { browser.reload(tabId) }
+            // Back/forward/reload are the FULL controls — shown only on the focused pane. An inactive
+            // split pane collapses to just its address field (+ the per-pane split menu).
+            if focused {
+                backForward(forward: false)
+                backForward(forward: true)
+                navButton(reloadIcon, info != nil) {
+                    browser.focusPane(tabId)
+                    if info?.isLoading == true { browser.stop(tabId) } else { browser.reload(tabId) }
+                }
             }
             capsule
             if #available(macOS 13.0, *) { RecordingStopPill() }
@@ -40,7 +45,7 @@ struct PaneHeader: View {
                     BrowserControlsButton(browser: browser, tabId: tabId, accentHex: accent, refreshKey: extKey)
                 }
             }
-            if split { navButton("xmark", true) { browser.closePane(tabId) } }
+            if split { splitPaneMenu }
         }
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity)
@@ -112,8 +117,8 @@ struct PaneHeader: View {
                 .foregroundStyle(hasURL ? Theme.frameText(accent) : Theme.frameTextFaint(accent))
                 .lineLimit(1).truncationMode(.middle)
                 .frame(maxWidth: .infinity)
-            // Quick copy-link button (replaces the now-removed https lock).
-            if hasURL {
+            // Quick copy-link button — only while the address field is hovered (keeps the bar clean).
+            if hasURL && capsuleHover {
                 Button { copyURL() } label: {
                     Image(systemName: "link").font(.system(size: 11))
                         .foregroundStyle(Theme.frameTextMuted(accent)).frame(width: 18, height: 18)
@@ -125,6 +130,7 @@ struct PaneHeader: View {
         .background(Theme.framePill(accent, active: focused), in: Capsule())
         .overlay(Capsule().stroke(Theme.framePill(accent, active: false), lineWidth: 1))
         .contentShape(Capsule())
+        .onHover { capsuleHover = $0 }
         .onTapGesture { browser.focusPane(tabId); openCommandBar() }
     }
 
@@ -209,6 +215,29 @@ struct PaneHeader: View {
         }
         .buttonStyle(.plain).disabled(!enabled)
     }
+
+    // MARK: - Per-pane split menu (replaces the old close-pane "X")
+
+    @ViewBuilder var splitPaneMenu: some View {
+        Menu {
+            Button { browser.movePaneSide(tabId, by: -1) } label: { Label("Move Left", systemImage: "arrow.left") }
+                .disabled(!browser.canMovePane(tabId, by: -1))
+            Button { browser.movePaneSide(tabId, by: 1) } label: { Label("Move Right", systemImage: "arrow.right") }
+                .disabled(!browser.canMovePane(tabId, by: 1))
+            Divider()
+            Button { browser.addPaneBeside(tabId, before: false) } label: { Label("Add Right Split", systemImage: "rectangle.righthalf.inset.filled") }
+            Button { browser.addPaneBeside(tabId, before: true) } label: { Label("Add Left Split", systemImage: "rectangle.lefthalf.inset.filled") }
+            Divider()
+            Button { browser.separateFromSplit(tabId) } label: { Label("Separate Tab from Split", systemImage: "rectangle.badge.minus") }
+            Button(role: .destructive) { browser.closeTab(tabId) } label: { Label("Close", systemImage: "xmark") }
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold))
+                .frame(width: 30, height: 30).foregroundStyle(Theme.frameText(accent).opacity(0.82))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 30)
+        .help("Split options")
+    }
 }
 
 /// The header for an INTERNAL tool tab (terminal / screenshot / editor / …): a slim title bar with the
@@ -263,7 +292,25 @@ struct ToolHeader: View {
                 .foregroundStyle(Theme.frameTextMuted(accent)).frame(minWidth: 38)
                 .contentShape(Rectangle()).onTapGesture { browser.focusPane(tabId); browser.zoomReset() }
             iconBtn("plus") { browser.focusPane(tabId); browser.zoomIn() }
-            if split { iconBtn("xmark") { browser.closePane(tabId) } }
+            if split {
+                Menu {
+                    Button { browser.movePaneSide(tabId, by: -1) } label: { Label("Move Left", systemImage: "arrow.left") }
+                        .disabled(!browser.canMovePane(tabId, by: -1))
+                    Button { browser.movePaneSide(tabId, by: 1) } label: { Label("Move Right", systemImage: "arrow.right") }
+                        .disabled(!browser.canMovePane(tabId, by: 1))
+                    Divider()
+                    Button { browser.addPaneBeside(tabId, before: false) } label: { Label("Add Right Split", systemImage: "rectangle.righthalf.inset.filled") }
+                    Button { browser.addPaneBeside(tabId, before: true) } label: { Label("Add Left Split", systemImage: "rectangle.lefthalf.inset.filled") }
+                    Divider()
+                    Button { browser.separateFromSplit(tabId) } label: { Label("Separate Tab from Split", systemImage: "rectangle.badge.minus") }
+                    Button(role: .destructive) { browser.closeTab(tabId) } label: { Label("Close", systemImage: "xmark") }
+                } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 12)).frame(width: 26, height: 26)
+                        .foregroundStyle(Theme.frameTextMuted(accent)).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 26)
+                .help("Split options")
+            }
         }
         .padding(.horizontal, 12).frame(height: 34).frame(maxWidth: .infinity)
     }
