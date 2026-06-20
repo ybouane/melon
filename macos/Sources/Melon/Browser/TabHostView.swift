@@ -404,7 +404,7 @@ final class PaneView: NSView {
     private var ringShown = false
     private var split = false
     private let headerHeight: CGFloat = 44
-    private let toolHeaderHeight: CGFloat = 34
+    private let toolHeaderHeight: CGFloat = 44
     /// Internal tool views (terminal / screenshot / editor …) show a slim TOOL header (icon + name +
     /// zoom) instead of the address bar.
     private var toolMode = false

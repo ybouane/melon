@@ -285,16 +285,16 @@ struct ToolHeader: View {
                     let dirty = (info?.title ?? "").hasPrefix("•")
                     Button { browser.focusPane(tabId); browser.host(for: tabId)?.evaluateJS("window.__melonSave&&window.__melonSave();true", { _ in }) } label: {
                         Image(systemName: dirty ? "square.and.arrow.down.fill" : "square.and.arrow.down")
-                            .font(.system(size: 12)).frame(width: 26, height: 26)
-                            .foregroundStyle(dirty ? Theme.frameText(accent) : Theme.frameTextMuted(accent)).contentShape(Rectangle())
+                            .font(.system(size: 13, weight: .medium)).frame(width: 30, height: 30)
+                            .foregroundStyle(dirty ? Theme.frameText(accent) : Theme.frameText(accent).opacity(0.82)).contentShape(Rectangle())
                     }.buttonStyle(.plain).help("Save (⌘S)")
                     Divider().frame(height: 16).padding(.horizontal, 2)
                 }
-                // Zoom + screenshot + record collapse into a control-center popover (like a regular app),
-                // instead of crowding the title bar.
+                // Zoom + screenshot + record collapse into a control-center popover (matching the web-tab
+                // controls button), instead of crowding the title bar.
                 Button { showControls.toggle() } label: {
-                    Image(systemName: "slider.horizontal.3").font(.system(size: 12)).frame(width: 26, height: 26)
-                        .foregroundStyle(Theme.frameTextMuted(accent)).contentShape(Rectangle())
+                    Image(systemName: "slider.horizontal.3").font(.system(size: 13, weight: .medium)).frame(width: 30, height: 30)
+                        .foregroundStyle(Theme.frameText(accent).opacity(0.82)).contentShape(Rectangle())
                 }.buttonStyle(.plain).help("View controls")
                 .popover(isPresented: $showControls, arrowEdge: .bottom) {
                     ToolControlsPopover(browser: browser, tabId: tabId, screenshot: screenshot)
@@ -302,7 +302,7 @@ struct ToolHeader: View {
             }
             if split { toolSplitMenu }
         }
-        .padding(.horizontal, 12).frame(height: 34).frame(maxWidth: .infinity)
+        .padding(.horizontal, 8).frame(height: 44).frame(maxWidth: .infinity)
     }
 
     private var toolSplitMenu: some View {
@@ -318,10 +318,10 @@ struct ToolHeader: View {
             Button { browser.separateFromSplit(tabId) } label: { Label("Separate Tab from Split", systemImage: "rectangle.badge.minus") }
             Button(role: .destructive) { browser.closeTab(tabId) } label: { Label("Close", systemImage: "xmark") }
         } label: {
-            Image(systemName: "rectangle.split.2x1").font(.system(size: 12)).frame(width: 26, height: 26)
-                .foregroundStyle(Theme.frameTextMuted(accent)).contentShape(Rectangle())
+            Image(systemName: "rectangle.split.2x1").font(.system(size: 13, weight: .medium)).frame(width: 30, height: 30)
+                .foregroundStyle(Theme.frameText(accent).opacity(0.82)).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 26)
+        .buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 30)
         .help("Split options")
     }
 
@@ -348,30 +348,65 @@ struct ToolHeader: View {
     }
 }
 
-/// A tool tab's "control center" — zoom, screenshot and screen-record collapsed into a popover off the
-/// header, so the title bar stays clean (like a regular app's control center).
+/// A tool tab's "control center" popover — styled to mirror a regular tab's controls menu
+/// (BrowserControlsPopover): a quick-action icon row on top, then a labelled Zoom section and the
+/// record row, so native web-app tabs read as the same browser chrome as web tabs.
 private struct ToolControlsPopover: View {
     @ObservedObject var browser: BrowserModel
     let tabId: UUID
     var screenshot: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 0) {
+            // Quick actions (Arc's top icon row, matching the web-tab control center).
             HStack(spacing: 8) {
-                Text("Zoom").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-                Spacer()
-                Button { browser.focusPane(tabId); browser.zoomOut() } label: { Image(systemName: "minus").frame(width: 16) }
-                Text("\(browser.activeZoomPercent)%").font(.system(size: 12, weight: .medium, design: .rounded)).frame(minWidth: 42)
-                    .contentShape(Rectangle()).onTapGesture { browser.focusPane(tabId); browser.zoomReset() }
-                Button { browser.focusPane(tabId); browser.zoomIn() } label: { Image(systemName: "plus").frame(width: 16) }
+                action("camera", "Screenshot") { browser.focusPane(tabId); screenshot() }
+                action("chevron.left.forwardslash.chevron.right", "Developer Tools") {
+                    browser.focusPane(tabId); browser.hostView?.toggleDevTools(for: tabId)
+                }
             }
-            Divider()
-            Button { browser.focusPane(tabId); screenshot() } label: {
-                Label("Screenshot", systemImage: "camera").frame(maxWidth: .infinity, alignment: .leading)
-            }.buttonStyle(.plain)
-            if #available(macOS 13.0, *) { ToolRecordRow(browser: browser, tabId: tabId) }
+            .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 10)
+
+            sectionLabel("Zoom")
+            HStack(spacing: 12) {
+                zoomButton("minus") { browser.focusPane(tabId); browser.zoomOut() }
+                Spacer()
+                Button { browser.focusPane(tabId); browser.zoomReset() } label: {
+                    Text("\(browser.activeZoomPercent)%")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded)).frame(minWidth: 54)
+                }.buttonStyle(.plain).help("Reset to 100%")
+                Spacer()
+                zoomButton("plus") { browser.focusPane(tabId); browser.zoomIn() }
+            }
+            .padding(.horizontal, 14).padding(.bottom, 12)
+
+            if #available(macOS 13.0, *) {
+                Divider().padding(.horizontal, 12)
+                ToolRecordRow(browser: browser, tabId: tabId).padding(.horizontal, 14).padding(.vertical, 9)
+            }
         }
-        .padding(14).frame(width: 232)
+        .frame(width: 250)
+    }
+
+    private func action(_ icon: String, _ help: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            Image(systemName: icon).font(.system(size: 14, weight: .medium))
+                .frame(width: 40, height: 34)
+                .background(Theme.elevatedHover, in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).help(help)
+    }
+    private func zoomButton(_ icon: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            Image(systemName: icon).font(.system(size: 12, weight: .semibold))
+                .frame(width: 32, height: 26)
+                .background(Theme.elevatedHover, in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+    private func sectionLabel(_ t: String) -> some View {
+        Text(t.uppercased()).font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+            .padding(.horizontal, 14).padding(.bottom, 5)
     }
 }
 
