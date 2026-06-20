@@ -42,6 +42,10 @@ final class OmniSearch: ObservableObject {
 @MainActor
 final class CommandBarController: NSObject, NSWindowDelegate {
     private var panel: KeyPanel?
+    /// When the omnibar opens, record the moment so a transient key-loss right after present (see
+    /// windowDidResignKey) doesn't instantly dismiss it.
+    private var presentedAt = Date.distantPast
+    private var reasserted = false
 
     func present(mode: CommandBarMode, initialText: String, candidates: [CommandCandidate],
                  over parent: NSWindow, onRun: @escaping (URL) -> Void,
@@ -70,13 +74,29 @@ final class CommandBarController: NSObject, NSWindowDelegate {
         parent.addChildWindow(panel, ordered: .above)
         panel.makeKeyAndOrderFront(nil)
         self.panel = panel
+        presentedAt = Date(); reasserted = false
     }
 
     func dismiss() {
         guard let panel else { return }
         panel.parent?.removeChildWindow(panel); panel.orderOut(nil); self.panel = nil
     }
-    func windowDidResignKey(_ notification: Notification) { dismiss() }
+
+    // Opening the omnibar by clicking the URL field of an UNFOCUSED split pane first switches the active
+    // pane, which defers a web-view focus onto the main window for the next runloop — that would steal key
+    // from the just-presented panel and instantly dismiss it (the user had to click twice). Within a short
+    // settling window after present, re-assert the panel's key status ONCE instead of dismissing, so a
+    // single click reliably opens and keeps the omnibar. Clicking the dim backdrop / Esc still dismiss
+    // (those go through onCancel, not this key path).
+    func windowDidResignKey(_ notification: Notification) {
+        guard let panel else { return }
+        if !reasserted, Date().timeIntervalSince(presentedAt) < 0.4 {
+            reasserted = true
+            DispatchQueue.main.async { [weak self] in self?.panel?.makeKeyAndOrderFront(nil) }
+            return
+        }
+        dismiss()
+    }
 }
 
 private final class KeyPanel: NSPanel {
