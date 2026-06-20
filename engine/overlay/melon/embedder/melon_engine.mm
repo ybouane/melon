@@ -137,6 +137,7 @@
 #include "net/base/auth.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "third_party/blink/public/common/input/web_input_event.h"
 #include "content/public/common/referrer.h"
 #include "third_party/blink/public/common/mediastream/media_stream_request.h"
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
@@ -164,6 +165,7 @@
 #include "extensions/common/manifest_handlers/options_page_info.h"
 #include "chrome/browser/ui/webui/chrome_web_ui_controller_factory.h"
 #include "content/public/browser/web_ui_controller_factory.h"
+#include "chrome/browser/sessions/exit_type_service.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
@@ -665,6 +667,11 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
   kMelonCtxInspectElement,
   kMelonCtxEmoji,           // macOS Emoji & Symbols palette ([NSApp orderFrontCharacterPalette:])
   kMelonCtxAutoFill,        // AutoFill from Melon's password manager (relays "autofill" + page url)
+  // Workspace-tool (melon://terminal/…) items routed back into the tool's JS via window.__melonTerm.
+  kMelonCtxTermCopy,
+  kMelonCtxTermPaste,
+  kMelonCtxTermSelectAll,
+  kMelonCtxTermClear,
   // Extension-provided items use tags >= this base; the offset from it indexes _extMenuIds.
   kMelonCtxExtensionItemBase = 100000,
 };
@@ -707,6 +714,18 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
   item.target = self;
   item.tag = tag;
   item.enabled = enabled;
+  return item;
+}
+
+// Same, but shows a ⌘-key shortcut next to the item (display only; the page itself handles the actual
+// keystroke). `key` is the lowercase letter (e.g. @"c"); modifiers default to ⌘.
+- (NSMenuItem*)itemWithTitle:(NSString*)title
+                         tag:(MelonContextMenuTag)tag
+                     enabled:(BOOL)enabled
+               keyEquivalent:(NSString*)key {
+  NSMenuItem* item = [self itemWithTitle:title tag:tag enabled:enabled];
+  item.keyEquivalent = key;
+  item.keyEquivalentModifierMask = NSEventModifierFlagCommand;
   return item;
 }
 
@@ -877,6 +896,37 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
   menu.autoenablesItems = NO;  // we set -enabled explicitly from the edit flags / nav state.
   menu.delegate = self;
 
+  // Workspace TOOLS (melon://terminal/editor/files/…) get a TAILORED native menu — no Back/Reload/
+  // Inspect/View-Source/etc., just the items that make sense for the surface. Terminal items route into
+  // xterm via window.__melonTerm (its selection lives on a canvas, not the DOM). Real web pages fall
+  // through to the full page menu in the else.
+  const GURL committedURL = wc->GetLastCommittedURL();
+  static NSSet<NSString*>* const toolHosts = [NSSet setWithArray:@[
+      @"terminal", @"agents", @"editor", @"files", @"git", @"notes", @"tasks",
+      @"search", @"activity", @"screenshot", @"videostudio", @"preview", @"docs", @"logs"]];
+  NSString* committedHost = base::SysUTF8ToNSString(committedURL.host());
+  const bool isTool = committedURL.SchemeIs("melon") && [toolHosts containsObject:committedHost];
+  const bool isTerminal = isTool && [committedHost isEqualToString:@"terminal"];
+  if (isTool) {
+    if (isTerminal) {
+      [menu addItem:[self itemWithTitle:@"Copy" tag:kMelonCtxTermCopy enabled:YES keyEquivalent:@"c"]];
+      [menu addItem:[self itemWithTitle:@"Paste" tag:kMelonCtxTermPaste enabled:YES keyEquivalent:@"v"]];
+      [menu addItem:[self itemWithTitle:@"Select All" tag:kMelonCtxTermSelectAll enabled:YES keyEquivalent:@"a"]];
+      [menu addItem:[NSMenuItem separatorItem]];
+      [menu addItem:[self itemWithTitle:@"Clear" tag:kMelonCtxTermClear enabled:YES keyEquivalent:@"k"]];
+    } else if (_isEditable) {
+      [menu addItem:[self itemWithTitle:@"Cut" tag:kMelonCtxCut enabled:canCut keyEquivalent:@"x"]];
+      [menu addItem:[self itemWithTitle:@"Copy" tag:kMelonCtxCopy enabled:canCopy keyEquivalent:@"c"]];
+      [menu addItem:[self itemWithTitle:@"Paste" tag:kMelonCtxPaste enabled:canPaste keyEquivalent:@"v"]];
+      [menu addItem:[NSMenuItem separatorItem]];
+      [menu addItem:[self itemWithTitle:@"Select All" tag:kMelonCtxSelectAll enabled:canSelectAll keyEquivalent:@"a"]];
+    } else if (hasSelection) {
+      [menu addItem:[self itemWithTitle:@"Copy" tag:kMelonCtxCopy enabled:canCopy keyEquivalent:@"c"]];
+      [menu addItem:[self itemWithTitle:@"Select All" tag:kMelonCtxSelectAll enabled:canSelectAll keyEquivalent:@"a"]];
+    } else {
+      return NO;  // empty, non-editable tool surface — nothing to offer
+    }
+  } else {
   content::NavigationController& nav = wc->GetController();
   [menu addItem:[self itemWithTitle:@"Back" tag:kMelonCtxBack enabled:nav.CanGoBack()]];
   [menu addItem:[self itemWithTitle:@"Forward" tag:kMelonCtxForward enabled:nav.CanGoForward()]];
@@ -970,6 +1020,7 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
   [menu addItem:[self itemWithTitle:@"Inspect Element"
                                 tag:kMelonCtxInspectElement
                             enabled:YES]];
+  }  // end page-menu (non-tool) branch
 
   // params.x/params.y are in the frame-view's coordinate space, origin top-left (web coords). Convert
   // to the NSView's (origin bottom-left) and pop up there. If conversion is unavailable, fall back to
@@ -1131,6 +1182,23 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
     case kMelonCtxSelectAll:
       wc->SelectAll();
       break;
+    case kMelonCtxTermCopy:
+    case kMelonCtxTermPaste:
+    case kMelonCtxTermSelectAll:
+    case kMelonCtxTermClear: {
+      // Terminal actions live in xterm (a canvas), so route them back into the tool's JS hook rather
+      // than the DOM clipboard path. The hook is window.__melonTerm (set by TerminalPane).
+      std::u16string fn = tag == kMelonCtxTermCopy        ? u"copy"
+                          : tag == kMelonCtxTermPaste     ? u"paste"
+                          : tag == kMelonCtxTermSelectAll ? u"selectAll"
+                                                          : u"clear";
+      if (_frame) {
+        _frame->ExecuteJavaScriptForTests(
+            u"window.__melonTerm&&window.__melonTerm." + fn + u"();",
+            base::NullCallback(), content::ISOLATED_WORLD_ID_GLOBAL);
+      }
+      break;
+    }
     case kMelonCtxEmoji:
       // Open the system Emoji & Symbols palette; it inserts into the focused (web) input via the
       // standard insertText: path, exactly as it does for native fields.
@@ -2045,9 +2113,18 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
   void DidStartLoading() override { Emit(); }
   void DidStopLoading() override { Emit(); }
   void OnAudioStateChanged(bool audible) override { Emit(); }   // tab audio indicator
-  // The page got focus (e.g. the user clicked inside the webview). Tell the shell so it makes this the
-  // active/focused tab — clicking page content focuses the pane, not just clicking its address bar.
-  void OnWebContentsFocused(content::RenderWidgetHost*) override {
+  // The user pressed inside the page (a real pointer/tap — NOT programmatic focus()). Tell the shell so
+  // it makes this the active/focused pane: clicking page content focuses the pane, not just the address
+  // bar. We deliberately use DidGetUserInteraction (user-gesture gated) rather than OnWebContentsFocused:
+  // a pane that focuses itself in JS (e.g. the agent composer on a visibilitychange) must NOT steal the
+  // active pane, or two visible split panes ping-pong focus forever.
+  void DidGetUserInteraction(const blink::WebInputEvent& event) override {
+    using Type = blink::WebInputEvent::Type;
+    const Type t = event.GetType();
+    if (t != Type::kMouseDown && t != Type::kGestureTapDown &&
+        t != Type::kGestureTap && t != Type::kTouchStart) {
+      return;  // keystrokes / scrolls don't change which pane is focused
+    }
     if (melon::g_webContentsFocusedObserver && web_contents()) {
       if (NSView* v = web_contents()->GetNativeView().GetNativeNSView()) {
         melon::g_webContentsFocusedObserver(v);
@@ -5582,6 +5659,12 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // Let the stub resolve the active tab's real on-screen geometry/focus (Browser::Create has now wired
   // window()→tab_strip_model()), so chrome.windows reports real bounds + focus instead of 0×0/inactive.
   stubWindow->SetHostBrowser(browser);
+  // Mark the profile's session CLEAN so the host Browser never raises Chrome's "Restore pages? Chromium
+  // didn't shut down correctly" bubble — Melon owns session restore in the Swift shell, and a Mode-B
+  // engine kill (or our test kills) would otherwise leak that bubble into the UI.
+  if (auto* ets = ExitTypeService::GetInstanceForProfile(profile)) {
+    ets->SetCurrentSessionExitType(ExitType::kClean);
+  }
   _hostBrowsers[profile] = browser;
   // Watch this host strip for EXTENSION-initiated tab create/remove (chrome.tabs.create/remove bypass the
   // WebContentsDelegate) so the shell can mirror them as Little-Melon peeks. weakSelf: a late callback

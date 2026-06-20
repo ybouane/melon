@@ -12,6 +12,14 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal, type IDisposable, type ILink } from "@xterm/xterm";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+
+// Exposed for the NATIVE tool context menu (engine, melon://terminal) to drive xterm — its selection
+// lives on a canvas, not the DOM, so the engine routes Copy/Paste/Select All/Clear back through here.
+declare global {
+  interface Window {
+    __melonTerm?: { hasSelection(): boolean; copy(): void; paste(): void; selectAll(): void; clear(): void };
+  }
+}
 import type { IDockviewPanelProps } from "dockview";
 import { useClient } from "@melon/client";
 import { paneParams } from "./util.js";
@@ -58,8 +66,8 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       drawBoldTextInBrightColors: true,
     });
     termRef.current = term;
-    // Expose terminal actions so the shared tool context menu (ContextGuard) can drive xterm — whose
-    // selection lives on a canvas, not the DOM, so the generic copy/paste path can't reach it.
+    // Expose terminal actions so the native tool context menu (engine, melon://terminal) can drive xterm
+    // — its selection lives on a canvas, not the DOM, so the generic copy/paste path can't reach it.
     window.__melonTerm = {
       hasSelection: () => term.hasSelection(),
       copy: () => { if (term.hasSelection()) { void navigator.clipboard.writeText(term.getSelection()); } },

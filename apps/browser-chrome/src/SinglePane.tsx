@@ -9,7 +9,6 @@ import { useEffect, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import type { PaneKind } from "@melon/layout";
 import { PANE_COMPONENTS } from "./panes/index.js";
-import { ContextGuard } from "./ContextGuard.js";
 import { useApp } from "./store.js";
 import { currentTool } from "./toolUrl.js";
 
@@ -61,7 +60,6 @@ export function SinglePane(): ReactNode {
   return (
     <div style={fill}>
       <Comp {...stub} />
-      <ContextGuard />
     </div>
   );
 }
