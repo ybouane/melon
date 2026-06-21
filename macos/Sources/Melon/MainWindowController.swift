@@ -43,9 +43,13 @@ final class MainWindowController: NSWindowController {
         window.isMovable = true
         window.backgroundColor = NSColor(srgbRed: 0x17/255, green: 0x17/255, blue: 0x19/255, alpha: 1)
         window.minSize = NSSize(width: 960, height: 640)
-        window.setContentSize(NSSize(width: 1380, height: 900))
-        window.center()
         window.setFrameAutosaveName("MelonMainWindowV4")
+        // Restore the last session's window frame; only fall back to a centered default on first launch
+        // (setFrameAutosaveName alone enables SAVING but doesn't RESTORE — that needs setFrameUsingName).
+        if !window.setFrameUsingName("MelonMainWindowV4") {
+            window.setContentSize(NSSize(width: 1380, height: 900))
+            window.center()
+        }
         self.init(window: window)
         browser.history = history
         browser.bookmarks = bookmarks
@@ -250,6 +254,8 @@ final class MainWindowController: NSWindowController {
         let cached = UserDefaults.standard.string(forKey: "melon.lastAccentHex")
         lastAccentHex = .some(cached)
         applyFrameColor(cached)
+        browser.accentHex = cached   // seed the per-pane header tint too, so the WHOLE chrome opens in the
+                                     // right tone instead of the headers snapping to color a beat later.
     }
 
     /// Called after the window is shown (frame restored), so the sidebar width isn't clobbered by
@@ -336,11 +342,15 @@ final class MainWindowController: NSWindowController {
         htmlFullscreenActive = true
         htmlFullscreenSidebarWasCollapsed = sidebarItem?.isCollapsed ?? false
         sidebarItem?.animator().isCollapsed = true
+        // Make the page's content card fill the window edge-to-edge (no header/inset) so the fullscreen
+        // ELEMENT fills the screen — not just the window switching to fullscreen with chrome still around it.
+        browser.hostView?.setHTMLFullscreen(browser.activeTabId)
         if window?.styleMask.contains(.fullScreen) == false { window?.toggleFullScreen(nil) }
     }
     private func exitHTMLFullscreen() {
         guard htmlFullscreenActive else { return }
         htmlFullscreenActive = false
+        browser.hostView?.setHTMLFullscreen(nil)
         if window?.styleMask.contains(.fullScreen) == true { window?.toggleFullScreen(nil) }
         sidebarItem?.animator().isCollapsed = htmlFullscreenSidebarWasCollapsed
     }
