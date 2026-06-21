@@ -4,6 +4,7 @@
  * incremental fs.changed events.
  */
 import { readFile, readdir, mkdir, rename, rm, stat, writeFile, cp } from "node:fs/promises";
+import { execFile } from "node:child_process";
 import type { Dirent } from "node:fs";
 import { remoteTree, remoteRead, remoteReadBase64, remoteWrite, remoteMkdir, remoteRename, remoteDelete, remoteCopy, remoteUpload } from "./remote-fs.js";
 import { dirname, relative } from "node:path";
@@ -124,6 +125,14 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const abs = ctx.resolveInSpace(space, path);
         await mkdir(dirname(abs), { recursive: true });
         await writeFile(abs, Buffer.from(dataBase64, "base64"));
+      },
+      // Reveal a LOCAL file/folder in macOS Finder. No-op for remote SSH spaces (can't reveal a remote path
+      // in the local Finder). `open -R` via execFile (no shell → no injection).
+      "fs.reveal": async ({ spaceId, path }) => {
+        const space = await ctx.requireSpace(spaceId);
+        if (space.folder?.ssh) return { ok: false, remote: true };
+        await new Promise<void>((res) => execFile("open", ["-R", ctx.resolveInSpace(space, path)], () => res()));
+        return { ok: true };
       },
     },
     async dispose() {

@@ -236,6 +236,27 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const del = (e: FsEntry) => { if (window.confirm(`Delete “${e.name}”?${e.kind === "dir" ? " This folder and its contents." : ""}`)) void mutate(() => client.call("fs.delete", { spaceId: spaceId!, path: e.path })); };
   const duplicate = (e: FsEntry) => { const dot = e.name.lastIndexOf("."); const copy = dot > 0 ? `${e.name.slice(0, dot)} copy${e.name.slice(dot)}` : `${e.name} copy`; void mutate(() => client.call("fs.copy", { spaceId: spaceId!, from: e.path, to: join(dir, copy) })); };
   const move = (e: FsEntry) => { const to = window.prompt(`Move “${e.name}” to (path relative to root):`, e.path); if (to && to !== e.path) void mutate(() => client.call("fs.rename", { spaceId: spaceId!, from: e.path, to })); };
+  const reveal = (e: FsEntry) => { void client.call("fs.reveal", { spaceId: spaceId!, path: e.path }); };
+  // Download a file to the user's local machine (works for both local AND remote SSH spaces — the Core reads
+  // the bytes, the browser saves them).
+  const download = async (e: FsEntry) => {
+    if (e.kind === "dir") return;
+    try {
+      const r = await client.call("fs.readBase64", { spaceId: spaceId!, path: e.path });
+      const bytes = Uint8Array.from(atob(r.dataBase64), (c) => c.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes]));
+      const a = document.createElement("a"); a.href = url; a.download = e.name; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    } catch (err) { setError(String(err)); }
+  };
+  // Drag-to-move WITHIN the explorer: move `fromPath` into `destDir`. Guards against moving onto itself or
+  // into its own subtree.
+  const moveInto = (fromPath: string, destDir: string) => {
+    const base = fromPath.split("/").pop()!;
+    const to = destDir === "." || destDir === "" ? base : join(destDir, base);
+    if (to === fromPath || to.startsWith(fromPath + "/")) return;
+    void mutate(() => client.call("fs.rename", { spaceId: spaceId!, from: fromPath, to }));
+  };
   const startRename = (e: FsEntry) => { setRenaming(e.path); };
   const commitRename = (e: FsEntry, raw: string) => { const nm = raw.trim(); setRenaming(null); if (nm && nm !== e.name) void mutate(() => client.call("fs.rename", { spaceId: spaceId!, from: e.path, to: join(dir, nm) })); };
 
@@ -327,7 +348,11 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       className={`fx ${dragOver ? "drag" : ""}`}
       onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
       onDragLeave={() => setDragOver(false)}
-      onDrop={(e) => { e.preventDefault(); setDragOver(false); if (e.dataTransfer.files.length) void upload(e.dataTransfer.files); }}
+      onDrop={(e) => { e.preventDefault(); setDragOver(false);
+        const from = e.dataTransfer.getData("application/x-melon-path");
+        if (from) { moveInto(from, dir); return; }   // internal drag → move to the current folder
+        if (e.dataTransfer.files.length) void upload(e.dataTransfer.files);   // external files → upload
+      }}
     >
       <style>{CSS}</style>
       <div className="fx-bar">
@@ -388,6 +413,10 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
                 return (
                 <div key={e.path} data-path={e.path}
                   className={`fx-row ${view} ${d.cls} ${d.dim ? "git-dim" : ""} ${sel.has(e.path) ? "sel" : ""} ${cursor === e.path ? "cursor" : ""}`}
+                  draggable
+                  onDragStart={(ev) => { ev.dataTransfer.setData("application/x-melon-path", e.path); ev.dataTransfer.effectAllowed = "move"; }}
+                  onDragOver={e.kind === "dir" ? (ev) => { if (ev.dataTransfer.types.includes("application/x-melon-path")) { ev.preventDefault(); ev.dataTransfer.dropEffect = "move"; } } : undefined}
+                  onDrop={e.kind === "dir" ? (ev) => { const from = ev.dataTransfer.getData("application/x-melon-path"); if (from) { ev.preventDefault(); ev.stopPropagation(); moveInto(from, e.path); } } : undefined}
                   onDoubleClick={() => activate(e)} onClick={(ev) => onRowClick(e, ev)}
                   onContextMenu={(ev) => { ev.preventDefault(); if (!sel.has(e.path)) { setSel(new Set([e.path])); setCursor(e.path); anchorRef.current = e.path; } setMenu({ x: ev.clientX, y: ev.clientY, e }); }} title={e.name}>
                   {view === "grid" ? <Thumb spaceId={spaceId} e={e} /> : <FileIcon kind={iconKind(e)} />}
@@ -412,6 +441,8 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
           <button onClick={() => { startRename(menu.e); setMenu(null); }}>Rename</button>
           <button onClick={() => { duplicate(menu.e); setMenu(null); }}>Duplicate</button>
           <button onClick={() => { move(menu.e); setMenu(null); }}>Move…</button>
+          {menu.e.kind === "file" && <button onClick={() => { void download(menu.e); setMenu(null); }}>Download…</button>}
+          <button onClick={() => { reveal(menu.e); setMenu(null); }}>Reveal in Finder</button>
           <div className="fx-menu-sep" />
           <button className="danger" onClick={() => { const m = menu.e; setMenu(null); if (sel.size > 1 && sel.has(m.path)) deleteSelection(); else del(m); }}>
             {sel.size > 1 && sel.has(menu.e.path) ? `Delete ${sel.size} items` : "Delete"}

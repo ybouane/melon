@@ -70,6 +70,7 @@ export interface RpcMethods {
   "fs.delete": { params: { spaceId: SpaceId; path: string }; result: void };
   "fs.copy": { params: { spaceId: SpaceId; from: string; to: string }; result: void };
   "fs.upload": { params: { spaceId: SpaceId; path: string; dataBase64: string }; result: void };
+  "fs.reveal": { params: { spaceId: SpaceId; path: string }; result: { ok: boolean; remote?: boolean } };
 
   // ── git (assumes the Space's folder IS the repo — PLAN.md §9.4) ──────────────
   "git.status": { params: { spaceId: SpaceId }; result: GitStatus };
