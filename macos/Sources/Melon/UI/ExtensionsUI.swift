@@ -85,8 +85,24 @@ private struct EngineActionButton: View {
         .buttonStyle(.plain)
         .help(item.name)
         .contextMenu {
+            if item.hasSidePanel {
+                Button(SidePanelWindow.shared.currentExtId == item.id ? "Close Side Panel" : "Open Side Panel") {
+                    openSidePanel()
+                }
+            }
             if item.hasOptions { Button("Options") { WebExtensionsManager.shared.openOptions(item) } }
             Button("Remove", role: .destructive) { WebExtensionsManager.shared.remove(item) }
+        }
+    }
+
+    private func openSidePanel() {
+        if SidePanelWindow.shared.currentExtId == item.id { SidePanelWindow.close(); return }
+        guard let activeView = browser.activeTabId.flatMap({ browser.host(for: $0)?.view }),
+              let win = activeView.window else { return }
+        if let v = EngineBridge.shared.engine?.makeExtensionSidePanelView?(forId: item.id, inActiveView: activeView) ?? nil {
+            SidePanelWindow.toggle(v, extId: item.id, title: item.name, over: win) {
+                EngineBridge.shared.engine?.dismissExtensionSidePanel?()
+            }
         }
     }
 

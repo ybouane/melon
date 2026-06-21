@@ -265,7 +265,8 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
                                icon: icon,
                                hasOptions: opts?.isEmpty == false,
                                optionsURL: opts,
-                               optionsInTab: d["optionsInTab"] as? Bool ?? false)
+                               optionsInTab: d["optionsInTab"] as? Bool ?? false,
+                               hasSidePanel: engine.extensionHasSidePanel?(id) ?? false)
             }.sorted { $0.name < $1.name }
             installing.subtract(items.map { $0.id })   // anything that appeared is no longer "installing"
             return
@@ -343,6 +344,8 @@ struct ExtItem: Identifiable, Equatable {
     var optionsURL: String?
     /// The extension declares its options page should open as a full TAB (Chrome's `open_in_tab`).
     var optionsInTab: Bool = false
+    /// The extension registers a side panel (chrome.sidePanel / manifest side_panel).
+    var hasSidePanel: Bool = false
     static func == (l: ExtItem, r: ExtItem) -> Bool { l.id == r.id && l.enabled == r.enabled }
 }
 
