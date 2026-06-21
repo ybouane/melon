@@ -56,6 +56,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
   const [mounted, setMounted] = useState(false);
+  const [loading, setLoading] = useState(false);   // true while fs.read/readBase64 downloads (esp. remote)
   // Breadcrumb dropdown (VS Code-style): clicking a folder segment lists that folder's contents inline so
   // you can open a sibling/child file WITHOUT switching to the Files tool.
   const [crumb, setCrumb] = useState<{ dir: string; left: number; top: number } | null>(null);
@@ -70,6 +71,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   useEffect(() => {
     if (!spaceId || !path) return;
     setError(null);
+    setLoading(true);
     const ext = classifyByExt(path);
     setLang(languageForPath(path));
     setView(PREVIEWABLE_TEXT.includes(ext) ? "preview" : "code");
@@ -82,21 +84,23 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
         : k;
       setKind(resolvedKind);
       setMedia({ mime: sniffed ?? mimeForExt(path), dataBase64: r.dataBase64, size: Math.floor((r.dataBase64.length * 3) / 4) });
+      setLoading(false);
     };
 
     if (MEDIA_KINDS.includes(ext) || ext === "binary") {
       setKind(ext);
-      void asMedia(ext).catch((e) => setError(String(e)));
+      void asMedia(ext).catch((e) => { setError(String(e)); setLoading(false); });
       return;
     }
     setKind(ext);
     client.call("fs.read", { spaceId, path })
       .then((res) => {
-        if (looksBinary(res.content)) { void asMedia("binary"); return; }
+        if (looksBinary(res.content)) { void asMedia("binary").catch((e) => { setError(String(e)); setLoading(false); }); return; }
         setMedia(null);
         setValue(res.content); savedRef.current = res.content; setDirty(false);
+        setLoading(false);
       })
-      .catch((e) => setError(String(e)));
+      .catch((e) => { setError(String(e)); setLoading(false); });
   }, [client, spaceId, path]);
 
   // Reflect saved/dirty in the (native) tab + window title, and expose the save hook + dirty flag the
@@ -207,6 +211,8 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
       <div className="ed-body">
         {error ? (
           <div className="ed-empty">{error}</div>
+        ) : loading ? (
+          <div className="ed-empty"><span className="ed-spin" /> Loading…</div>
         ) : isMedia && media ? (
           <MediaPreview kind={kind} mime={media.mime} dataBase64={media.dataBase64} name={filename} size={media.size} />
         ) : isMedia ? (
