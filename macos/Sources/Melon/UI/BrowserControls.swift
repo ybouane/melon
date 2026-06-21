@@ -318,6 +318,8 @@ private struct ExtensionTile: View {
 
     var body: some View {
         Button {
+            ExtensionPopupWindow.dismiss()   // tear down any existing popover BEFORE creating the new popup,
+                                             // else the old popover's dismiss frees the NEW popup's WebContents
             guard let activeView = browser.host(for: tabId)?.view else { return }
             // Borderless child window (an NSPopover renders the Chromium popup blank), anchored at the click.
             if let v = EngineBridge.shared.engine?.makeExtensionPopupView?(forId: item.id, inActiveView: activeView) ?? nil {
@@ -387,6 +389,8 @@ struct ExtensionToolbarButton: View {
 
     var body: some View {
         Button {
+            ExtensionPopupWindow.dismiss()   // tear down any existing popover BEFORE creating the new popup,
+                                             // else the old popover's dismiss frees the NEW popup's WebContents
             guard let activeView = browser.host(for: tabId)?.view else { return }
             // Borderless child window (an NSPopover renders the Chromium popup blank), anchored at the click.
             if let v = EngineBridge.shared.engine?.makeExtensionPopupView?(forId: item.id, inActiveView: activeView) ?? nil {

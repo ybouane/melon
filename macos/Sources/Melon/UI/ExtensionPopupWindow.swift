@@ -90,12 +90,16 @@ final class ExtensionPopupWindow: NSObject, NSWindowDelegate {
         }
         // Dismiss on a click outside the panel (local = inside the app, global = other apps) — UNLESS the
         // popover is pinned open for inspection (its DevTools window is a separate window the user clicks).
+        // The monitors capture THIS panel and only close if it's still the current one: re-opening the popup
+        // replaces `panel`, and a stale monitor's queued (async) close would otherwise tear down the NEW
+        // popup's WebContents → "GPU state invalid" crash.
+        let myPanel = p
         clickMonitors.append(NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] e in
-            if e.window !== self?.panel, !(self?.pinnedOpen ?? false) { Task { @MainActor in self?.close() } }
+            if e.window !== myPanel { Task { @MainActor in guard let self, self.panel === myPanel, !self.pinnedOpen else { return }; self.close() } }
             return e
         } as Any)
         clickMonitors.append(NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            if !(self?.pinnedOpen ?? false) { Task { @MainActor in self?.close() } }
+            Task { @MainActor in guard let self, self.panel === myPanel, !self.pinnedOpen else { return }; self.close() }
         } as Any)
         self.panel = p
     }
@@ -104,7 +108,7 @@ final class ExtensionPopupWindow: NSObject, NSWindowDelegate {
         // Anchor the window's TOP edge just below the click, right edge near the click (drops down-left,
         // like a menu). Clamp into the screen.
         let screen = NSScreen.screens.first(where: { $0.frame.contains(anchor) }) ?? NSScreen.main
-        var x = anchor.x - size.width
+        var x = anchor.x - size.width + 8   // nudge 8px right of the anchor (tab top-right)
         var y = anchor.y - size.height - 6
         if let vis = screen?.visibleFrame {
             x = min(max(x, vis.minX + 6), vis.maxX - size.width - 6)

@@ -68,6 +68,8 @@ private struct EngineActionButton: View {
 
     var body: some View {
         Button {
+            ExtensionPopupWindow.dismiss()   // tear down any existing popover BEFORE creating the new popup,
+                                             // else the old popover's dismiss frees the NEW popup's WebContents
             guard let activeView = browser.activeTabId.flatMap({ browser.host(for: $0)?.view }) else { return }
             // Host the popup in a borderless child WINDOW (an NSPopover renders the Chromium WebContents
             // blank), anchored at the click.
