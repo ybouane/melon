@@ -45,8 +45,11 @@ final class ExtensionPopupWindow: NSObject, NSWindowDelegate {
         p.isFloatingPanel = true
         p.level = .popUpMenu
         p.hasShadow = true
-        p.isOpaque = true
-        p.backgroundColor = .white      // opaque backing so transparent popup pixels don't show the desktop
+        // Transparent PANEL so only the rounded container shows — the panel was opaque white (square), so
+        // its corners peeked out behind the rounded container as a mismatched "outer square / inner radius".
+        // The white container below still backs any transparent popup pixels; the shadow follows its shape.
+        p.isOpaque = false
+        p.backgroundColor = .clear
         p.delegate = self
 
         let container = NSView(frame: NSRect(origin: .zero, size: size))

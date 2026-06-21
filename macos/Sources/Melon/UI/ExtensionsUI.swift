@@ -72,7 +72,7 @@ private struct EngineActionButton: View {
             // Host the popup in a borderless child WINDOW (an NSPopover renders the Chromium WebContents
             // blank), anchored at the click.
             if let v = EngineBridge.shared.engine?.makeExtensionPopupView?(forId: item.id, inActiveView: activeView) ?? nil {
-                ExtensionPopupWindow.show(v, anchorScreenPoint: NSEvent.mouseLocation) {
+                ExtensionPopupWindow.show(v, anchorScreenPoint: browser.activeCardTopRight ?? NSEvent.mouseLocation) {
                     EngineBridge.shared.engine?.dismissExtensionPopup?()
                 }
             }

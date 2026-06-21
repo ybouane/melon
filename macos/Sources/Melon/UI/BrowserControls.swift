@@ -321,7 +321,7 @@ private struct ExtensionTile: View {
             guard let activeView = browser.host(for: tabId)?.view else { return }
             // Borderless child window (an NSPopover renders the Chromium popup blank), anchored at the click.
             if let v = EngineBridge.shared.engine?.makeExtensionPopupView?(forId: item.id, inActiveView: activeView) ?? nil {
-                ExtensionPopupWindow.show(v, anchorScreenPoint: NSEvent.mouseLocation) {
+                ExtensionPopupWindow.show(v, anchorScreenPoint: browser.activeCardTopRight ?? NSEvent.mouseLocation) {
                     EngineBridge.shared.engine?.dismissExtensionPopup?()
                 }
             }
@@ -390,7 +390,7 @@ struct ExtensionToolbarButton: View {
             guard let activeView = browser.host(for: tabId)?.view else { return }
             // Borderless child window (an NSPopover renders the Chromium popup blank), anchored at the click.
             if let v = EngineBridge.shared.engine?.makeExtensionPopupView?(forId: item.id, inActiveView: activeView) ?? nil {
-                ExtensionPopupWindow.show(v, anchorScreenPoint: NSEvent.mouseLocation) {
+                ExtensionPopupWindow.show(v, anchorScreenPoint: browser.activeCardTopRight ?? NSEvent.mouseLocation) {
                     EngineBridge.shared.engine?.dismissExtensionPopup?()
                 }
             }
