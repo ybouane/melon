@@ -390,7 +390,9 @@ const CSS = `
 /* status bar — premium, unselectable, themed */
 .ed-status{display:flex;align-items:center;gap:3px;height:26px;padding:0 8px;font-size:11px;color:var(--text-muted,#9a9b9f);background:var(--bg-sunken,#161719);border-top:1px solid var(--border-subtle,#26272b);user-select:none;font-family:var(--font-ui,inherit)}
 .ed-spacer{flex:1}
-.ed-crumbs{display:flex;align-items:center;gap:1px;overflow:hidden;flex:0 1 auto;min-width:0}
+/* justify-content:flex-end packs the crumbs to the RIGHT, so when they overflow a narrow window the LEFT
+   (Project/parent folders) is clipped and the filename on the right stays visible — not the reverse. */
+.ed-crumbs{display:flex;align-items:center;gap:1px;overflow:hidden;flex:0 1 auto;min-width:0;justify-content:flex-end}
 .ed-crumb{border:0;background:transparent;color:var(--text-muted,#9a9b9f);font:inherit;font-size:11.5px;padding:2px 5px;border-radius:5px;cursor:pointer;white-space:nowrap}
 .ed-crumb:hover{background:var(--bg-raised,#26272b);color:var(--text)}
 .ed-crumb-seg{display:flex;align-items:center}
