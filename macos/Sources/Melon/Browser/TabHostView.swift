@@ -191,6 +191,10 @@ final class TabHostView: NSView {
         }
     }
 
+    /// Re-apply the active Space accent to every pane's focus outline (call after the accent changes — a
+    /// reused pane whose ring state didn't change won't otherwise re-read browser.accentHex).
+    func refreshPaneAccents() { panes.values.forEach { $0.applyAccentOutline() } }
+
     /// Enter/exit HTML5 element fullscreen for `id` (nil = exit): that pane's content card fills the window
     /// edge-to-edge so the page's fullscreen element actually fills the screen.
     func setHTMLFullscreen(_ id: UUID?) {
@@ -541,6 +545,9 @@ final class PaneView: NSView {
         card.layer?.borderColor = (ringShown ? accent.withAlphaComponent(0.7) : NSColor.clear).cgColor
         card.layer?.borderWidth = ringShown ? 2 : 0
     }
+    /// Re-read the Space accent and repaint the focus outline (public so the host can force a refresh on a
+    /// Space switch even when the ring/split state itself didn't change).
+    func applyAccentOutline() { updateBorder() }
 
     override func layout() {
         super.layout()

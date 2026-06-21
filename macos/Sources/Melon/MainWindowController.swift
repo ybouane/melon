@@ -566,13 +566,16 @@ final class MainWindowController: NSWindowController {
                 // the active pane's outline keeps the previous Space's colour.
                 self.syncActiveSpaceAccent()
                 self.browser.currentSpaceId = id
+                // Force EVERY pane's focus-outline to the new accent: a reused pane whose ring/split state
+                // didn't change skips updateBorder() in refreshContent, so its outline kept the old color.
+                self.browser.hostView?.refreshPaneAccents()
             }
             .store(in: &cancellables)
         // ALSO react to the spaces list changing (e.g. a Space's color edited, or spaces arriving from
         // the Core) so the frame tint stays correct without needing a Space switch.
         model.$spaces
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.syncActiveSpaceAccent() }
+            .sink { [weak self] _ in self?.syncActiveSpaceAccent(); self?.browser.hostView?.refreshPaneAccents() }
             .store(in: &cancellables)
         // Live colour preview while editing a Space — repaint the frame INSTANTLY (no animation) so it
         // tracks the wheel as the user drags; nil reverts to the saved colour.
