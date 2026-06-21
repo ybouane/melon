@@ -155,6 +155,9 @@ final class EngineBridge {
     /// its DevTools target survive the outside-clicks DevTools generates.
     @objc optional func setExtensionPopupInspectObserver(_ handler: @escaping () -> Void)
 
+    /// Fired when the inspected popup's DevTools CLOSES — the shell un-pins the popover (dismiss-on-blur resumes).
+    @objc optional func setExtensionPopupDevToolsClosedObserver(_ handler: @escaping () -> Void)
+
     /// Register the per-Space permission observer: `(requestId, origin, kinds)` fired when a page
     /// requests a capability (clipboard / camera / mic / geolocation / …) that needs a user decision.
     /// `kinds` is a comma-separated list of permission keys. Respond once via `respondToPermission`.

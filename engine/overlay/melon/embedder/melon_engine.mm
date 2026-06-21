@@ -68,6 +68,7 @@
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/context_menu_params.h"
 #include "content/public/browser/devtools_agent_host.h"
+#include "content/public/browser/devtools_agent_host_observer.h"   // unpin popover when its DevTools closes
 #include "content/public/browser/global_routing_id.h"   // GlobalRenderFrameHostId (UAF-safe frame re-resolve)
 #include "content/public/browser/page_navigator.h"
 #include "content/public/browser/render_frame_host.h"
@@ -338,6 +339,29 @@ inline content::WebContents* g_extPopupWebContents = nullptr;
 // Fired when the user inspects the extension popup — the shell pins the popover open so it (and its
 // DevTools target) survive the outside-clicks that DevTools generates.
 inline void (^g_extPopupInspectObserver)(void) = nil;
+// Fired when the inspected popup's DevTools CLOSES — the shell un-pins the popover so the normal
+// dismiss-on-blur behaviour resumes.
+inline void (^g_extPopupDevToolsClosedObserver)(void) = nil;
+
+// Watches DevTools detach app-wide; when the EXTENSION POPUP's DevTools window closes, fires the
+// closed-observer so the shell un-pins the popover. Registered once, lazily, the first time a popup is
+// inspected (the detach check is a cheap pointer compare).
+class MelonPopupDevToolsWatcher : public content::DevToolsAgentHostObserver {
+ public:
+  void DevToolsAgentHostDetached(content::DevToolsAgentHost* host) override {
+    if (host && g_extPopupWebContents && host->GetWebContents() == g_extPopupWebContents &&
+        g_extPopupDevToolsClosedObserver) {
+      g_extPopupDevToolsClosedObserver();
+    }
+  }
+};
+inline MelonPopupDevToolsWatcher* g_popup_devtools_watcher = nullptr;
+inline void EnsurePopupDevToolsWatcher() {
+  if (!g_popup_devtools_watcher) {
+    g_popup_devtools_watcher = new MelonPopupDevToolsWatcher();
+    content::DevToolsAgentHost::AddObserver(g_popup_devtools_watcher);
+  }
+}
 
 // Observes one host Browser's TabStripModel and forwards inserts/removals to engine-provided callbacks.
 // Lives as long as its host Browser (stored on the engine). Only forwards the WebContents pointer; the
@@ -1329,6 +1353,7 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
           melon::g_extPopupInspectObserver();
         }
         if (f) {
+          melon::EnsurePopupDevToolsWatcher();   // un-pin the popover when this DevTools later closes
           melon::OpenInspectorForFrame(f, _x, _y);
         }
       } else if (melon::g_contextMenuObserver) {
@@ -4682,6 +4707,9 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 }
 - (void)setExtensionPopupInspectObserver:(void (^)(void))handler {
   melon::g_extPopupInspectObserver = [handler copy];
+}
+- (void)setExtensionPopupDevToolsClosedObserver:(void (^)(void))handler {
+  melon::g_extPopupDevToolsClosedObserver = [handler copy];
 }
 
 // A WebContents was inserted into a host strip. If the shell pushed it (tagged below), ignore — the shell

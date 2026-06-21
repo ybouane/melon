@@ -129,6 +129,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setExtensionPopupInspectObserver:(nullable void (^)(void))handler
     NS_SWIFT_NAME(setExtensionPopupInspectObserver(_:));
 
+// Fired when the inspected extension popup's DevTools window CLOSES, so the shell un-pins the popover and
+// the normal dismiss-on-blur resumes. Pass nil to clear.
+- (void)setExtensionPopupDevToolsClosedObserver:(nullable void (^)(void))handler
+    NS_SWIFT_NAME(setExtensionPopupDevToolsClosedObserver(_:));
+
 // Per-Space permission prompts (clipboard / camera / mic / geolocation / …), like Chrome/Arc. The
 // observer fires on the main/UI thread when a page requests a capability that needs a user decision;
 // it receives an opaque requestId, the requesting origin (e.g. "https://example.com/"), and a

@@ -25,6 +25,13 @@ final class ExtensionPopupWindow: NSObject, NSWindowDelegate {
     /// Pin the live popover open (called when the user inspects it) so it and its DevTools target survive.
     func pinOpenForInspect() { pinnedOpen = true }
     static func pinOpenForInspect() { shared.pinOpenForInspect() }
+    /// The inspected popup's DevTools closed: stop pinning and restore dismiss-on-blur. If the popover is
+    /// already unfocused (DevTools/main window has key), dismiss it now — it has "lost focus".
+    func unpinAfterInspect() {
+        pinnedOpen = false
+        if panel != nil, panel?.isKeyWindow != true { close() }
+    }
+    static func unpinAfterInspect() { shared.unpinAfterInspect() }
 
     /// Show `view` anchored just below `anchorScreenPoint` (a screen-coords point, e.g. the click).
     static func show(_ view: NSView, anchorScreenPoint: NSPoint, onClose: @escaping () -> Void) {
