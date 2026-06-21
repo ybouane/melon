@@ -191,6 +191,20 @@ final class TabHostView: NSView {
         }
     }
 
+    /// Enter/exit HTML5 element fullscreen for `id` (nil = exit): that pane's content card fills the window
+    /// edge-to-edge so the page's fullscreen element actually fills the screen.
+    func setHTMLFullscreen(_ id: UUID?) {
+        for (k, v) in panes { v.setFullscreen(k == id) }
+        needsLayout = true
+    }
+
+    /// Screen rect of the FOCUSED pane's content card — for anchoring popovers (e.g. the extension popup)
+    /// to the top-right of the tab, the way Chrome anchors them under its toolbar.
+    func activeCardScreenRect() -> NSRect? {
+        let pv = (browser?.activeTabId.flatMap { panes[$0] }) ?? order.first.flatMap { panes[$0] } ?? panes.values.first
+        return pv?.cardScreenRect()
+    }
+
     /// Drag divider `i` (between pane i and i+1) by `delta` points along the axis: shift size between
     /// the two adjacent panes, clamped so neither collapses below a minimum.
     private func resizeDivider(at i: Int, by delta: CGFloat) {
@@ -316,6 +330,10 @@ final class TabHostView: NSView {
             return
         }
         let dw: CGFloat = 2   // divider gutter (the space-color frame shows through, Arc) — tight gap
+        // The DividerView is transparent (cursor + drag only), so make its HIT AREA span the whole visual
+        // gap (card-edge to card-edge) for an easy grab, while keeping `dw` — so the panes/cards stay the
+        // same size and only the resize handle gets thicker. Centered on the `dw` gutter.
+        let hw = dw + Theme.cardInset
         let n = order.count
         let totalDiv = dw * CGFloat(n - 1)
         let fr = (fractions.count == n) ? fractions : Array(repeating: 1.0 / CGFloat(n), count: n)
@@ -327,7 +345,7 @@ final class TabHostView: NSView {
                 let pw = (avail * fr[i] / sum).rounded()
                 panes[id]?.frame = NSRect(x: x, y: 0, width: pw, height: h)
                 x += pw
-                if i < n - 1 { dividers[i].frame = NSRect(x: x, y: 0, width: dw, height: h); x += dw }
+                if i < n - 1 { dividers[i].frame = NSRect(x: x + dw / 2 - hw / 2, y: 0, width: hw, height: h); x += dw }
             }
         } else {
             let avail = h - totalDiv
@@ -336,7 +354,7 @@ final class TabHostView: NSView {
                 let ph = (avail * fr[i] / sum).rounded()
                 panes[id]?.frame = NSRect(x: 0, y: yTop - ph, width: w, height: ph)
                 yTop -= ph
-                if i < n - 1 { dividers[i].frame = NSRect(x: 0, y: yTop - dw, width: w, height: dw); yTop -= dw }
+                if i < n - 1 { dividers[i].frame = NSRect(x: 0, y: yTop - dw / 2 - hw / 2, width: w, height: hw); yTop -= dw }
             }
         }
     }
@@ -413,6 +431,16 @@ final class PaneView: NSView {
         toolMode = on
         headerHost.isHidden = on
         toolHeaderHost.isHidden = !on
+        needsLayout = true
+    }
+    /// HTML5 element fullscreen (e.g. a YouTube video): lay the content card EDGE-TO-EDGE with no header /
+    /// inset / rounding, so the fullscreen element (which Blink sizes to fill the WebContents) fills the
+    /// window — previously the card kept its header + margins, so the "fullscreen" video had chrome around it.
+    private var fullscreen = false
+    func setFullscreen(_ on: Bool) {
+        guard fullscreen != on else { return }
+        fullscreen = on
+        card.layer?.cornerRadius = on ? 0 : Theme.cardRadius
         needsLayout = true
     }
 
@@ -517,6 +545,18 @@ final class PaneView: NSView {
     override func layout() {
         super.layout()
         let w = bounds.width, h = bounds.height
+        if fullscreen {
+            // Element fullscreen: card fills the pane edge-to-edge, headers hidden, no shadow.
+            headerHost.isHidden = true
+            toolHeaderHost.isHidden = true
+            card.frame = bounds
+            content?.frame = card.bounds
+            layer?.shadowPath = nil
+            return
+        }
+        // Restore the correct header on exit (fullscreen hid both; setToolMode set which one shows).
+        headerHost.isHidden = toolMode
+        toolHeaderHost.isHidden = !toolMode
         // Split panes use a HALF inset on every edge, so the visible gutter between two cards (and from the
         // window) is roughly halved (the user found the split gap too wide); a single floating card keeps
         // the full Arc margin.
@@ -591,10 +631,28 @@ final class DragHostingView<V: View>: NSHostingView<V> {
     override func mouseDown(with event: NSEvent) {
         guard inTitleStrip(event) else { super.mouseDown(with: event); return }
         if event.clickCount == 2, let w = window, w.styleMask.contains(.resizable), !(w.firstResponder is NSText) {
-            w.performZoom(nil)
+            MelonWindowZoom.toggle(w)   // maximize ⇄ restore (performZoom doesn't reliably toggle here)
             return
         }
         window?.performDrag(with: event)
+    }
+}
+
+/// Double-click-to-zoom that reliably TOGGLES (maximize ⇄ restore), like a normal macOS title bar — the
+/// window's transparent/full-size-content-view chrome makes -[NSWindow performZoom:] only ever maximize.
+/// Storage is non-generic (DragHostingView is generic, so a static there would be per-specialization).
+@MainActor
+enum MelonWindowZoom {
+    private static var restoreFrames: [ObjectIdentifier: NSRect] = [:]
+    static func toggle(_ w: NSWindow) {
+        let id = ObjectIdentifier(w)
+        if let saved = restoreFrames[id] {
+            restoreFrames[id] = nil
+            w.setFrame(saved, display: true, animate: true)          // restore the pre-maximize frame
+        } else {
+            restoreFrames[id] = w.frame
+            w.setFrame(w.screen?.visibleFrame ?? w.frame, display: true, animate: true)   // maximize
+        }
     }
 }
 
