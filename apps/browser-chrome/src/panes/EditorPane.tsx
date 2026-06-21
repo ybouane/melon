@@ -232,7 +232,10 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
         )}
       </div>
 
-      <div className="ed-status" onClick={(e) => e.stopPropagation()}>
+      {/* No blanket stopPropagation here: a click anywhere on the status bar that ISN'T one of the menu
+          toggles must bubble to ed-root and close an open menu (each toggle stops propagation itself so
+          opening/switching still works). */}
+      <div className="ed-status">
         {/* breadcrumb — clicking a segment opens a dropdown of that folder's contents (VS Code-style) */}
         <div className="ed-crumbs">
           <button className="ed-crumb" onClick={(e) => openCrumb(".", e)}>Project</button>
@@ -272,7 +275,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
             )}
             <span className="ed-stat ed-stat-static" title="Cursor">Ln {cursor.line}, Col {cursor.col}</span>
 
-            <button className="ed-stat" onClick={() => setMenu(menu === "indent" ? null : "indent")}>
+            <button className="ed-stat" onClick={(e) => { e.stopPropagation(); setMenu(menu === "indent" ? null : "indent"); }}>
               {indent.insertSpaces ? "Spaces" : "Tab Size"}: {indent.tabSize}
               {menu === "indent" && (
                 <div className="ed-menu">
@@ -285,7 +288,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
               )}
             </button>
 
-            <button className="ed-stat" onClick={() => setMenu(menu === "eol" ? null : "eol")}>
+            <button className="ed-stat" onClick={(e) => { e.stopPropagation(); setMenu(menu === "eol" ? null : "eol"); }}>
               {eol}
               {menu === "eol" && (
                 <div className="ed-menu">
@@ -296,7 +299,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
 
             <span className="ed-stat ed-stat-static">UTF-8</span>
 
-            <button className="ed-stat" onClick={() => setMenu(menu === "lang" ? null : "lang")}>
+            <button className="ed-stat" onClick={(e) => { e.stopPropagation(); setMenu(menu === "lang" ? null : "lang"); }}>
               {lang}
               {menu === "lang" && (
                 <div className="ed-menu ed-menu-tall">
