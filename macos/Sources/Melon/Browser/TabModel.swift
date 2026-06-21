@@ -218,6 +218,13 @@ final class BrowserModel: ObservableObject {
     private var lastActiveTabBySpace: [String: UUID] = [:]
     weak var hostView: TabHostView?
 
+    /// Top-right corner of the focused pane's content card, in screen coords — the anchor for the extension
+    /// popup (Chrome anchors it under the toolbar icon; Melon's extension icons live at the tab's top-right).
+    var activeCardTopRight: NSPoint? {
+        guard let r = hostView?.activeCardScreenRect() else { return nil }
+        return NSPoint(x: r.maxX, y: r.maxY)   // AppKit y is bottom-up → maxY is the top edge
+    }
+
     /// Stores (set by the window controller) so navigation feeds history and ⌘D toggles bookmarks.
     var history: HistoryStore?
     var bookmarks: BookmarksStore?
@@ -1068,6 +1075,12 @@ final class BrowserModel: ObservableObject {
     @discardableResult
     func restoreSession() -> Bool {
         restoring = true                      // suppress per-tab persistence until every splitId is restored
+        // Set the active Space UP FRONT (from the cached last space) so the sidebar partitions tabs from the
+        // very first render. Otherwise currentSpaceId is nil while tabs are recreated, and visibleTabs
+        // briefly returns EVERY Space's tabs → all tabs flash in the sidebar before snapping to their Space.
+        if let cachedSpace = UserDefaults.standard.string(forKey: "melon.lastActiveSpaceId") {
+            currentSpaceId = cachedSpace
+        }
         // Folders first, so restored tabs can be re-assigned into them.
         folders = (session?.loadFolders() ?? []).compactMap { sf in
             guard let id = UUID(uuidString: sf.id) else { return nil }
