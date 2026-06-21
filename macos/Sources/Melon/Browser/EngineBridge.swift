@@ -226,6 +226,18 @@ final class EngineBridge {
     /// report). The host reads this on appear; later changes arrive via "MelonExtensionPopupResized".
     @objc optional func extensionPopupPreferredSize() -> NSSize
 
+    /// Install-time permission warnings for an extension (shown after install: Keep / Remove).
+    @objc optional func permissionWarnings(forId id: String) -> [String]
+    /// Side panel: host an extension's side-panel page; returns its NSView to dock in a side pane, nil if
+    /// the extension has none. `extensionHasSidePanel` gates the "open side panel" affordance.
+    @objc optional func makeExtensionSidePanelView(forId id: String, inActiveView activeView: NSView) -> NSView?
+    @objc optional func dismissExtensionSidePanel()
+    @objc optional func extensionHasSidePanel(_ id: String) -> Bool
+    /// Extension keyboard commands: [{id,name,description,key,cmd,ctrl,alt,shift}] for the shell to match.
+    @objc optional func extensionCommands() -> [[String: Any]]
+    /// Fire a command by name (returns a popup NSView for action commands that open a popup).
+    @objc optional func fireExtensionCommand(_ id: String, name: String, inActiveView activeView: NSView) -> NSView?
+
     // MARK: - Cast (media router)
     /// Whether casting is available for `view`'s tab. Selector pinned to match the engine exactly.
     @objc(canCastView:) optional func canCast(view: NSView) -> Bool

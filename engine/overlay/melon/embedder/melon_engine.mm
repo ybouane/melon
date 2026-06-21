@@ -57,6 +57,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/version.h"   // periodic extension auto-update (set_expected_version)
 #include "base/task/single_thread_task_runner.h"
 #include "base/values.h"
 #include "base/json/json_writer.h"
@@ -166,6 +167,18 @@
 #include "extensions/common/manifest_handlers/content_scripts_handler.h"
 #include "extensions/common/manifest_handlers/icons_handler.h"
 #include "extensions/common/manifest_handlers/options_page_info.h"
+#include "extensions/common/permissions/permissions_data.h"        // install-time permission warnings
+#include "extensions/common/permissions/permission_message.h"
+#include "chrome/browser/extensions/api/side_panel/side_panel_service.h"  // host extension side panels
+#include "chrome/common/extensions/api/side_panel/side_panel_info.h"
+#include "chrome/browser/extensions/commands/command_service.h"     // extension keyboard commands
+#include "extensions/common/api/commands/commands_handler.h"
+#include "extensions/common/command.h"
+#include "extensions/browser/event_router.h"
+#include "extensions/browser/extension_event_histogram_value.h"   // events::COMMANDS_ON_COMMAND
+#include "ui/base/accelerators/accelerator.h"
+#include "ui/events/event_constants.h"           // EF_* modifier flags
+#include "ui/events/keycodes/keyboard_codes.h"   // ui::VKEY_*
 #include "chrome/browser/ui/webui/chrome_web_ui_controller_factory.h"
 #include "content/public/browser/web_ui_controller_factory.h"
 #include "chrome/browser/sessions/exit_type_service.h"
@@ -366,6 +379,24 @@ void MelonShowNativeToolMenu(content::WebContents* source, const std::string& js
     std::u16string js = u"window.__melonMenu&&window.__melonMenu.pick(" +
                         base::NumberToString16(reqId) + u",\"" + base::UTF8ToUTF16(esc) + u"\");";
     rfh->ExecuteJavaScriptForTests(js, base::NullCallback(), content::ISOLATED_WORLD_ID_GLOBAL);
+  }
+}
+
+// Map a ui::KeyboardCode to the US-layout character the shell matches against NSEvent
+// charactersIgnoringModifiers. Covers the keys extension commands actually bind (letters, digits, a few
+// punctuation); nil for keys we don't represent (the shell skips those bindings).
+static NSString* MelonCharForKeyCode(ui::KeyboardCode code) {
+  if (code >= ui::VKEY_A && code <= ui::VKEY_Z) {
+    return [NSString stringWithFormat:@"%c", 'a' + (code - ui::VKEY_A)];
+  }
+  if (code >= ui::VKEY_0 && code <= ui::VKEY_9) {
+    return [NSString stringWithFormat:@"%c", '0' + (code - ui::VKEY_0)];
+  }
+  switch (code) {
+    case ui::VKEY_OEM_COMMA: return @",";
+    case ui::VKEY_OEM_PERIOD: return @".";
+    case ui::VKEY_SPACE: return @" ";
+    default: return nil;
   }
 }
 
@@ -3380,6 +3411,8 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 @interface MelonEngine ()
 - (nullable NSString*)loadExtensionFromPath:(NSString*)path persist:(BOOL)persist;
 - (void)reloadPersistedUnpackedExtensions;
+- (void)checkExtensionUpdates;
+- (void)scheduleExtensionUpdateCheckAfter:(base::TimeDelta)delay;
 - (void)notifyExtensionObservers;
 - (BOOL)isExtensionInstalled:(NSString*)extId;
 - (void)extPopupDidUpdatePreferredSize:(NSSize)size;
@@ -3426,6 +3459,10 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // The popup's auto-sizing delegate (receives UpdatePreferredSize). Owned here so it outlives the
   // WebContents that points at it; reset alongside _extPopupContents.
   std::unique_ptr<melon::MelonPopupDelegate> _extPopupDelegate;
+  // Extension SIDE PANEL (one at a time): the WebContents hosting the current side-panel page, retained
+  // while the shell docks its NSView in a side pane. Released by -dismissExtensionSidePanel.
+  std::unique_ptr<content::WebContents> _extSidePanelContents;
+  std::unique_ptr<melon::MelonWebContentsDelegate> _extSidePanelDelegate;
   // Extension OPTIONS pages — each hosted in its own extension-process WebContents (a chrome-extension://
   // page can't load in a bare tab → "blocked by client"). Retained for the app lifetime keyed by their
   // NSView; the shell releases one via -closeExtensionOptionsView: when its window closes.
@@ -5689,6 +5726,16 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 // Replay the persisted set of unpacked-extension folders. Called once after the browser process is
 // up so developer-loaded extensions survive relaunch.
 - (void)reloadPersistedUnpackedExtensions {
+  // Kick off periodic web-store update checks (first ~30s after startup, then every few hours). This
+  // method runs during the SYNCHRONOUS Mode-B init, before [NSApplication run] — so we must NOT arm a
+  // delayed task here directly (that sets a CFRunLoop timer early and corrupts startup; see
+  // -scheduleExtensionUpdateCheckAfter:). Instead POST an immediate task: it runs once the run loop is
+  // actually pumping, where arming the delayed check is safe.
+  __weak MelonEngine* weakSelf = self;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(^{
+    [weakSelf scheduleExtensionUpdateCheckAfter:base::Seconds(30)];
+  }));
+
   NSArray<NSString*>* paths = melon::MelonLoadPersistedUnpackedPaths();
   if (!paths.count) {
     return;
@@ -6004,7 +6051,56 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 }
 
 - (void)installExtensionFromWebStoreId:(NSString*)extId {
-  NSLog(@"[MelonEngine] WEBSTORE_INSTALL %@", extId);
+  // Fresh install: no expected version, surface failures to the user.
+  [self fetchAndInstallCRXForId:extId expectedVersion:base::Version() suppressFailureUI:NO];
+}
+
+// Re-download + reinstall every web-store extension. CrxInstaller installs only a strictly newer version
+// (set_expected_version below makes a same/older CRX a silent no-op), so this is a safe periodic UPDATE —
+// ungoogled removed Chrome's own auto-update scheduler, so Melon runs its own. Re-arms itself ~every 5h.
+- (void)checkExtensionUpdates {
+  Profile* profile = [self extensionProfile];
+  if (extensions::ExtensionRegistry* registry =
+          profile ? extensions::ExtensionRegistry::Get(profile) : nullptr) {
+    int n = 0;
+    for (const extensions::ExtensionSet* set :
+         {&registry->enabled_extensions(), &registry->disabled_extensions()}) {
+      for (const auto& ext : *set) {
+        if (!ext->from_webstore() ||
+            extensions::Manifest::IsComponentLocation(ext->location())) {
+          continue;  // skip unpacked / built-in component extensions — they don't update from the store.
+        }
+        [self fetchAndInstallCRXForId:base::SysUTF8ToNSString(ext->id())
+                      expectedVersion:ext->version()
+                    suppressFailureUI:YES];
+        ++n;
+      }
+    }
+    NSLog(@"[MelonEngine] checkExtensionUpdates: re-checked %d web-store extension(s)", n);
+  }
+  [self scheduleExtensionUpdateCheckAfter:base::Hours(5)];  // re-arm
+}
+
+// Arm a single delayed extension-update check. NOTE: only call this once the run loop is actually pumping
+// (i.e. after [NSApplication run]). Arming a DELAYED task (which sets a CFRunLoop timer) during the
+// synchronous Mode-B init — before [NSApplication run] — perturbs startup so -[BrowserCrApplication
+// finishLaunching] runs before base::FeatureList::SetInstance, tripping the early-feature-access CHECK.
+- (void)scheduleExtensionUpdateCheckAfter:(base::TimeDelta)delay {
+  __weak MelonEngine* weakSelf = self;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, base::BindOnce(^{
+        [weakSelf checkExtensionUpdates];
+      }),
+      delay);
+}
+
+// Download a web-store extension's CRX and install it. `expectedVersion` (when valid) makes CrxInstaller
+// no-op a same/older package (used for updates); `suppressFailureUI` hides the failure banner (background
+// updates shouldn't nag the user).
+- (void)fetchAndInstallCRXForId:(NSString*)extId
+                expectedVersion:(base::Version)expectedVersion
+              suppressFailureUI:(BOOL)suppressFailureUI {
+  NSLog(@"[MelonEngine] WEBSTORE_INSTALL %@%@", extId, suppressFailureUI ? @" (update)" : @"");
   Profile* profile = [self extensionProfile];
   if (!profile) {
     NSLog(@"[MelonEngine] installExtensionFromWebStoreId: no Profile (browser not up) for %@", extId);
@@ -6071,17 +6167,19 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
       base::BindOnce(
           [](std::unique_ptr<network::SimpleURLLoader> owned_loader,
              Profile* install_profile, NSString* installExtId, MelonEngine* __weak engineWeak,
-             base::FilePath crx_path) {
+             base::Version expectedVer, BOOL suppressFailUI, base::FilePath crx_path) {
             if (crx_path.empty()) {
               int netErr = owned_loader->NetError();
               NSLog(@"[MelonEngine] installExtensionFromWebStoreId %@: CRX download FAILED "
                     @"(net error %d)", installExtId, netErr);
-              [[NSNotificationCenter defaultCenter]
-                  postNotificationName:@"MelonExtensionInstallFailed"
-                                object:nil
-                              userInfo:@{@"id" : installExtId,
-                                         @"message" : [NSString stringWithFormat:
-                                             @"Couldn't download the extension (network error %d).", netErr]}];
+              if (!suppressFailUI) {
+                [[NSNotificationCenter defaultCenter]
+                    postNotificationName:@"MelonExtensionInstallFailed"
+                                  object:nil
+                                userInfo:@{@"id" : installExtId,
+                                           @"message" : [NSString stringWithFormat:
+                                               @"Couldn't download the extension (network error %d).", netErr]}];
+              }
               return;
             }
             NSLog(@"[MelonEngine] installExtensionFromWebStoreId %@: CRX downloaded -> %s; installing",
@@ -6098,37 +6196,46 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
                 extensions::CrxInstaller::OffStoreInstallAllowedInTest);
             installer->set_delete_source(true);
             installer->set_expected_id(base::SysNSStringToUTF8(installExtId));
+            // For an UPDATE the caller passes the currently-installed version → a same/older downloaded CRX
+            // becomes a silent no-op (not a failure), so periodic re-checks don't churn or nag.
+            if (expectedVer.IsValid()) {
+              installer->set_expected_version(expectedVer, /*fail_install_if_unexpected=*/false);
+            }
             installer->AddInstallerCallback(base::BindOnce(
-                [](NSString* cbExtId, MelonEngine* __weak engineInner,
+                [](NSString* cbExtId, MelonEngine* __weak engineInner, BOOL cbSuppressFailUI,
                    const std::optional<extensions::CrxInstallError>& error) {
                   if (error.has_value()) {
                     NSString* msg = base::SysUTF16ToNSString(error->message());
-                    // Surface the REAL reason (type + message) instead of a silent fail — this is how
-                    // we diagnose extension-specific failures (e.g. an MV2 extension rejected, an
-                    // unpack/verify failure, or a version-incompatible manifest).
                     NSLog(@"[MelonEngine] installExtensionFromWebStoreId %@: CRX install FAILED "
                           @"(type=%d) %@", cbExtId, static_cast<int>(error->type()), msg);
-                    // Tell the shell so it can clear the install spinner and tell the user why.
-                    [[NSNotificationCenter defaultCenter]
-                        postNotificationName:@"MelonExtensionInstallFailed"
-                                      object:nil
-                                    userInfo:@{@"id" : cbExtId,
-                                               @"message" : (msg ?: @"Install failed.")}];
+                    if (!cbSuppressFailUI) {
+                      [[NSNotificationCenter defaultCenter]
+                          postNotificationName:@"MelonExtensionInstallFailed"
+                                        object:nil
+                                      userInfo:@{@"id" : cbExtId,
+                                                 @"message" : (msg ?: @"Install failed.")}];
+                    }
                     return;
                   }
-                  NSLog(@"[MelonEngine] installExtensionFromWebStoreId %@: CRX install OK",
-                        cbExtId);
-                  // Tell the shell to refresh its extension list — otherwise the install is INVISIBLE
-                  // (the toolbar/controls never learn about the new extension, so the user sees nothing
-                  // happen). This is the fix for "Add to Melon doesn't seem to do anything".
+                  NSLog(@"[MelonEngine] installExtensionFromWebStoreId %@: CRX install OK", cbExtId);
+                  // Refresh the shell's extension list (else a new/updated extension is invisible).
                   if (MelonEngine* engine = engineInner) {
                     [engine notifyExtensionObservers];
                   }
+                  if (!cbSuppressFailUI) {
+                    // Fresh user install (not a background update) → tell the shell so it can show the
+                    // permissions the extension was granted (Keep / Remove), like Chrome's install prompt.
+                    [[NSNotificationCenter defaultCenter]
+                        postNotificationName:@"MelonExtensionInstalled"
+                                      object:nil
+                                    userInfo:@{@"id" : cbExtId}];
+                  }
                 },
-                installExtId, engineWeak));
+                installExtId, engineWeak, suppressFailUI));
             installer->InstallCrx(crx_path);
           },
-          std::move(loader), profile_for_install, extIdCopy, weakSelf));
+          std::move(loader), profile_for_install, extIdCopy, weakSelf, std::move(expectedVersion),
+          suppressFailureUI));
 }
 
 // True if an extension with `extId` is currently installed (enabled or disabled) — drives the Web Store
@@ -6136,6 +6243,170 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 - (BOOL)isExtensionInstalled:(NSString*)extId {
   extensions::ExtensionRegistry* registry = [self extensionRegistry];
   return registry && registry->GetInstalledExtension(ToStd(extId)) != nullptr;
+}
+
+// The human-readable permission warnings for an installed extension (what Chrome's install prompt shows),
+// so the shell can present them after install (Keep / Remove).
+- (NSArray<NSString*>*)permissionWarningsForId:(NSString*)extId {
+  extensions::ExtensionRegistry* registry = [self extensionRegistry];
+  const extensions::Extension* ext =
+      registry ? registry->GetInstalledExtension(ToStd(extId)) : nullptr;
+  if (!ext) {
+    return @[];
+  }
+  NSMutableArray<NSString*>* out = [NSMutableArray array];
+  for (const extensions::PermissionMessage& m : ext->permissions_data()->GetPermissionMessages()) {
+    [out addObject:base::SysUTF16ToNSString(m.message())];
+  }
+  return out;
+}
+
+// Host an extension's SIDE PANEL page in its own extension-process WebContents (exactly like the action
+// popup) and hand the NSView to the shell to dock in a side pane. nil if the extension has no side panel.
+- (NSView*)makeExtensionSidePanelViewForId:(NSString*)extId inActiveView:(NSView*)activeView {
+  Profile* profile = [self extensionProfile];
+  extensions::ExtensionRegistry* registry = [self extensionRegistry];
+  if (!profile || !registry) {
+    return nil;
+  }
+  const extensions::Extension* ext = registry->enabled_extensions().GetByID(ToStd(extId));
+  if (!ext) {
+    return nil;
+  }
+  content::WebContents* active = [self contentsForView:activeView];
+  int tab_id = active ? extensions::ExtensionTabUtil::GetTabId(active)
+                      : extensions::ExtensionAction::kDefaultTabId;
+  // Resolve the side-panel URL: chrome.sidePanel.setOptions({path}) (per-tab/global), else the manifest
+  // side_panel.default_path. A relative path resolves against the extension origin (an http(s) path as-is).
+  GURL url;
+  if (extensions::SidePanelService* svc = extensions::SidePanelService::Get(profile)) {
+    extensions::api::side_panel::PanelOptions opts = svc->GetOptions(*ext, tab_id);
+    if (opts.enabled.value_or(false) && opts.path.has_value()) {
+      url = GURL(*opts.path);
+      if (!url.SchemeIsHTTPOrHTTPS()) {
+        url = ext->ResolveExtensionURL(*opts.path);
+      }
+    }
+  }
+  if (url.is_empty() && extensions::SidePanelInfo::HasSidePanel(ext)) {
+    url = ext->ResolveExtensionURL(extensions::SidePanelInfo::GetDefaultPath(ext));
+  }
+  if (url.is_empty()) {
+    NSLog(@"[MelonEngine] EXT_SIDEPANEL %@: no side panel", extId);
+    return nil;
+  }
+  scoped_refptr<content::SiteInstance> site_instance =
+      content::SiteInstance::CreateForURL(profile, url);
+  content::WebContents::CreateParams create_params(profile, std::move(site_instance));
+  std::unique_ptr<content::WebContents> panel = content::WebContents::Create(create_params);
+  content::WebContents* raw = panel.get();
+  extensions::SetViewType(raw, extensions::mojom::ViewType::kExtensionSidePanel);
+  if (extensions::ExtensionsBrowserClient* ext_client = extensions::ExtensionsBrowserClient::Get()) {
+    ext_client->CreateExtensionWebContentsObserver(raw);
+  }
+  _extSidePanelDelegate = std::make_unique<melon::MelonWebContentsDelegate>();
+  raw->SetDelegate(_extSidePanelDelegate.get());
+  raw->GetController().LoadURL(url, content::Referrer(), ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
+                               std::string());
+  raw->WasShown();
+  NSView* v = raw->GetNativeView().GetNativeNSView();
+  _extSidePanelContents = std::move(panel);
+  NSLog(@"[MelonEngine] EXT_SIDEPANEL %@: hosting %s (tabId=%d)", extId, url.spec().c_str(), tab_id);
+  return v;
+}
+
+- (void)dismissExtensionSidePanel {
+  if (_extSidePanelContents) {
+    _extSidePanelContents.reset();
+    _extSidePanelDelegate.reset();
+    NSLog(@"[MelonEngine] EXT_SIDEPANEL: dismissed");
+  }
+}
+
+// True if the extension declares a side panel (manifest default_path or a set enabled path) — drives the
+// shell's "open side panel" affordance.
+- (BOOL)extensionHasSidePanel:(NSString*)extId {
+  extensions::ExtensionRegistry* registry = [self extensionRegistry];
+  const extensions::Extension* ext =
+      registry ? registry->enabled_extensions().GetByID(ToStd(extId)) : nullptr;
+  return ext && extensions::SidePanelInfo::HasSidePanel(ext);
+}
+
+// Every enabled extension's keyboard commands, decomposed into a macOS-matchable {key + modifier flags},
+// so the Swift shell can match key events and call -fireExtensionCommand:. Skips unbound / unrepresentable
+// keys.
+- (NSArray<NSDictionary<NSString*, id>*>*)extensionCommands {
+  Profile* profile = [self extensionProfile];
+  extensions::ExtensionRegistry* registry = [self extensionRegistry];
+  extensions::CommandService* svc = profile ? extensions::CommandService::Get(profile) : nullptr;
+  if (!registry || !svc) {
+    return @[];
+  }
+  NSMutableArray<NSDictionary<NSString*, id>*>* out = [NSMutableArray array];
+  auto addCommand = [&](const std::string& extId, const ui::Command& cmd) {
+    const ui::Accelerator& a = cmd.accelerator();
+    NSString* chars = MelonCharForKeyCode(a.key_code());
+    if (a.key_code() == ui::VKEY_UNKNOWN || !chars) {
+      return;
+    }
+    [out addObject:@{
+      @"id" : base::SysUTF8ToNSString(extId),
+      @"name" : base::SysUTF8ToNSString(cmd.command_name()),
+      @"description" : base::SysUTF16ToNSString(cmd.description()),
+      @"key" : chars,
+      @"cmd" : @((a.modifiers() & ui::EF_COMMAND_DOWN) != 0),
+      @"ctrl" : @((a.modifiers() & ui::EF_CONTROL_DOWN) != 0),
+      @"alt" : @((a.modifiers() & ui::EF_ALT_DOWN) != 0),
+      @"shift" : @((a.modifiers() & ui::EF_SHIFT_DOWN) != 0),
+    }];
+  };
+  for (const auto& ext : registry->enabled_extensions()) {
+    ui::CommandMap named;
+    if (svc->GetNamedCommands(ext->id(), extensions::CommandService::ACTIVE,
+                              extensions::CommandService::ANY_SCOPE, &named)) {
+      for (const auto& [name, cmd] : named) {
+        addCommand(ext->id(), cmd);
+      }
+    }
+    for (extensions::ActionInfo::Type t :
+         {extensions::ActionInfo::Type::kAction, extensions::ActionInfo::Type::kBrowser,
+          extensions::ActionInfo::Type::kPage}) {
+      extensions::Command cmd;
+      bool active = false;
+      if (svc->GetExtensionActionCommand(ext->id(), t, extensions::CommandService::ACTIVE, &cmd,
+                                         &active)) {
+        addCommand(ext->id(), cmd);
+      }
+    }
+  }
+  return out;
+}
+
+// Fire a named extension command (commands.onCommand) — OR, for the action commands
+// (_execute_action/_execute_browser_action/_execute_page_action), open/click the action (returning a popup
+// NSView if it has one). Mirrors Chrome's ExtensionKeybindingRegistry::CommandExecuted.
+- (nullable NSView*)fireExtensionCommand:(NSString*)extId
+                                    name:(NSString*)cmdName
+                            inActiveView:(NSView*)activeView {
+  Profile* profile = [self extensionProfile];
+  extensions::ExtensionRegistry* registry = [self extensionRegistry];
+  if (!profile || !registry) {
+    return nil;
+  }
+  if (!registry->enabled_extensions().GetByID(ToStd(extId))) {
+    return nil;
+  }
+  std::string name = ToStd(cmdName);
+  if (extensions::Command::IsActionRelatedCommand(name)) {
+    return [self makeExtensionPopupViewForId:extId inActiveView:activeView];
+  }
+  base::ListValue args;
+  args.Append(name);
+  auto event = std::make_unique<extensions::Event>(
+      extensions::events::COMMANDS_ON_COMMAND, "commands.onCommand", std::move(args), profile);
+  event->user_gesture = extensions::EventRouter::UserGestureState::kEnabled;
+  extensions::EventRouter::Get(profile)->DispatchEventToExtension(ToStd(extId), std::move(event));
+  return nil;
 }
 
 - (void)observeExtensions:(void (^)(void))onChange {

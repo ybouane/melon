@@ -351,6 +351,26 @@ NS_ASSUME_NONNULL_BEGIN
 // Release the popup WebContents created above (call when the NSPopover closes).
 - (void)dismissExtensionPopup;
 
+// Install-time permission warnings for an installed extension (Chrome's install-prompt strings).
+- (NSArray<NSString*>*)permissionWarningsForId:(NSString*)extId
+    NS_SWIFT_NAME(permissionWarnings(forId:));
+
+// Side panel: host the extension's side-panel page in a WebContents and return its NSView for the shell to
+// dock in a side pane; nil if the extension has none. extensionHasSidePanel: gates the "open" affordance.
+- (nullable NSView*)makeExtensionSidePanelViewForId:(NSString*)extId
+                                       inActiveView:(NSView*)activeView
+    NS_SWIFT_NAME(makeExtensionSidePanelView(forId:inActiveView:));
+- (void)dismissExtensionSidePanel;
+- (BOOL)extensionHasSidePanel:(NSString*)extId NS_SWIFT_NAME(extensionHasSidePanel(_:));
+
+// Extension keyboard commands: a list of {id,name,description,key,cmd,ctrl,alt,shift} the shell matches
+// against key events; fire one by name (returns a popup NSView for action commands that open a popup).
+- (NSArray<NSDictionary<NSString*, id>*>*)extensionCommands;
+- (nullable NSView*)fireExtensionCommand:(NSString*)extId
+                                    name:(NSString*)cmdName
+                            inActiveView:(NSView*)activeView
+    NS_SWIFT_NAME(fireExtensionCommand(_:name:inActiveView:));
+
 // Re-assert the popup's visibility once the shell has placed its view in the on-screen NSPopover, so the
 // compositor attaches a surface and the popup paints (avoids the blank-popover race). Call from onAppear.
 - (void)presentExtensionPopupContents;
