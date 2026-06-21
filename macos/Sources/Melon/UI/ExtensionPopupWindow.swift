@@ -115,7 +115,7 @@ final class ExtensionPopupWindow: NSObject, NSWindowDelegate {
         // Anchor the window's TOP edge just below the click, right edge near the click (drops down-left,
         // like a menu). Clamp into the screen.
         let screen = NSScreen.screens.first(where: { $0.frame.contains(anchor) }) ?? NSScreen.main
-        var x = anchor.x - size.width + 8   // nudge 8px right of the anchor (tab top-right)
+        var x = anchor.x - size.width - 12   // sit 12px left of the anchor (tab top-right)
         var y = anchor.y - size.height - 6
         if let vis = screen?.visibleFrame {
             x = min(max(x, vis.minX + 6), vis.maxX - size.width - 6)
