@@ -1,0 +1,63 @@
+Melon: null-check side_panel_ui() in extension side-panel utils. Mode B's windowless host Browser
+uses melon::MelonStubBrowserWindow, which has no Views SidePanelUI, so GetFeatures().side_panel_ui()
+is null. An extension calling chrome.sidePanel.open()/close() dereferenced it and crashed the whole
+browser; guard every deref and bail (safe no-op). Applied after ungoogled's series (build/20-apply.sh).
+
+diff --git a/chrome/browser/ui/views/side_panel/extensions/extension_side_panel_utils.cc b/chrome/browser/ui/views/side_panel/extensions/extension_side_panel_utils.cc
+index 2523e8b9aa..c4021a78cf 100644
+--- a/chrome/browser/ui/views/side_panel/extensions/extension_side_panel_utils.cc
++++ b/chrome/browser/ui/views/side_panel/extensions/extension_side_panel_utils.cc
+@@ -39,6 +39,12 @@ bool IsKeyActiveInRegistry(SidePanelRegistry* registry,
+ void ToggleExtensionSidePanel(BrowserWindowInterface* browser_window,
+                               const ExtensionId& extension_id) {
+   SidePanelUI* side_panel_ui = browser_window->GetFeatures().side_panel_ui();
++  // Melon Mode B: the windowless host Browser (melon::MelonStubBrowserWindow) has no Views side-panel UI,
++  // so side_panel_ui() is null. Bail out instead of dereferencing it (an extension calling chrome.sidePanel
++  // otherwise crashed the whole browser).
++  if (!side_panel_ui) {
++    return;
++  }
+ 
+   SidePanelEntry::Key extension_key =
+       SidePanelEntry::Key(SidePanelEntry::Id::kExtension, extension_id);
+@@ -50,6 +56,9 @@ void OpenGlobalExtensionSidePanel(BrowserWindowInterface& browser_window,
+                                   content::WebContents* web_contents,
+                                   const ExtensionId& extension_id) {
+   SidePanelUI* side_panel_ui = browser_window.GetFeatures().side_panel_ui();
++  if (!side_panel_ui) {
++    return;  // Melon Mode B: no Views side-panel UI on the windowless host Browser.
++  }
+ 
+   SidePanelEntry::Key extension_key =
+       SidePanelEntry::Key(SidePanelEntry::Id::kExtension, extension_id);
+@@ -126,7 +135,9 @@ void OpenContextualExtensionSidePanel(BrowserWindowInterface& browser_window,
+       SidePanelEntry::Key(SidePanelEntry::Id::kExtension, extension_id);
+ 
+   if (browser_window.GetActiveTabInterface()->GetContents() == &web_contents) {
+-    browser_window.GetFeatures().side_panel_ui()->Show(extension_key);
++    if (SidePanelUI* side_panel_ui = browser_window.GetFeatures().side_panel_ui()) {
++      side_panel_ui->Show(extension_key);  // Melon Mode B: null when windowless → safe no-op.
++    }
+     return;
+   }
+ 
+@@ -142,6 +153,9 @@ void OpenContextualExtensionSidePanel(BrowserWindowInterface& browser_window,
+ void CloseGlobalExtensionSidePanel(BrowserWindowInterface* browser_window,
+                                    const ExtensionId& extension_id) {
+   SidePanelUI* side_panel_ui = browser_window->GetFeatures().side_panel_ui();
++  if (!side_panel_ui) {
++    return;  // Melon Mode B: no Views side-panel UI on the windowless host Browser.
++  }
+   SidePanelEntry::Key extension_key =
+       SidePanelEntry::Key(SidePanelEntry::Id::kExtension, extension_id);
+ 
+@@ -194,6 +208,9 @@ void CloseContextualExtensionSidePanel(BrowserWindowInterface* browser_window,
+       browser_window->GetActiveTabInterface()->GetContents();
+ 
+   SidePanelUI* side_panel_ui = browser_window->GetFeatures().side_panel_ui();
++  if (!side_panel_ui) {
++    return;  // Melon Mode B: no Views side-panel UI on the windowless host Browser.
++  }
+ 
+   // If the provided web_contents refers to the active tab’s WebContents, and
+   // the side panel in it was opened by this extension, then simply close the
