@@ -49,6 +49,21 @@ final class CoreProcess {
             NSLog("[Melon] Core entry not found — build it with `pnpm build:core`. Shell will keep retrying to connect.")
             return
         }
+        // Resolve the secret-store master key OFF the main thread, THEN launch the Core back on main. The
+        // Keychain read (SecItemCopyMatching) can block on a SecurityAgent ACL prompt — reading it on the
+        // main thread froze the whole window bring-up (the app launched windowless until approved). An
+        // already-set MELON_SECRET_KEY (override / test harness) wins and skips the Keychain entirely.
+        if let preset = ProcessInfo.processInfo.environment["MELON_SECRET_KEY"], !preset.isEmpty {
+            launch(entry: entry, secretKey: preset)
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let key = Keychain.masterKeyBase64()
+            DispatchQueue.main.async { self?.launch(entry: entry, secretKey: key) }
+        }
+    }
+
+    private func launch(entry: String, secretKey: String?) {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: Self.resolveNode())
         proc.arguments = [entry]
@@ -58,11 +73,9 @@ final class CoreProcess {
         // cached ProcessInfo snapshot — read it live). The Core listens on this socket and, because it's
         // set, skips the TCP port entirely.
         if let sock = getenv("MELON_SOCK") { env["MELON_SOCK"] = String(cString: sock) }
-        // Vend the secret-store master key from the macOS Keychain (PLAN.md §2.5, §7.4). The Core encrypts
-        // its on-disk secret blob with this; it's passed in-memory via env and never written to disk by us.
-        // An already-set MELON_SECRET_KEY wins (explicit override / test harness) — and crucially skips the
-        // Keychain read, which can block the main thread on an ACL prompt before the window is created.
-        if env["MELON_SECRET_KEY"] == nil, let key = Keychain.masterKeyBase64() { env["MELON_SECRET_KEY"] = key }
+        // The Core encrypts its on-disk secret blob with this master key; passed in-memory via env, never
+        // written to disk by us (read off the main thread in start()).
+        if env["MELON_SECRET_KEY"] == nil, let secretKey { env["MELON_SECRET_KEY"] = secretKey }
         // A GUI app launched from Finder/launchd inherits a minimal PATH (/usr/bin:/bin:…) that omits
         // where dev CLIs live — so the agent harness detection (`which claude`) and dash-p's `claude`
         // spawn fail ("not installed"). Prepend the usual user/dev bin dirs so the Core finds them.
