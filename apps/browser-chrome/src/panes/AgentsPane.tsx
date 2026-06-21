@@ -657,6 +657,16 @@ function ContextMeter({ usage, window: win }: { usage?: { i: number; o: number }
  * its env-var name — the agent layer injects it into the agent process (local + remote). Values are write-
  * only here: we only learn whether one is SAVED (via secrets.list), never read it back into the field.
  */
+/// Where to GET an API key for a given secret env var, so onboarding links straight to the provider's
+/// key page instead of leaving the user to hunt for it. (The default Claude path uses @ybouane/dash-p,
+/// which reuses your existing `claude` CLI login — no key needed there; this is for the API-key platforms.)
+function keyHelpURL(env: string): string | null {
+  if (env.includes("ANTHROPIC")) return "https://console.anthropic.com/settings/keys";
+  if (env.includes("OPENAI")) return "https://platform.openai.com/api-keys";
+  if (env.includes("GEMINI") || env.includes("GOOGLE")) return "https://aistudio.google.com/app/apikey";
+  return null;
+}
+
 function SecretField({ envName, label, onChanged }: { envName: string; label: string; onChanged?: () => void }): ReactNode {
   const client = useClient();
   const [value, setValue] = useState("");
@@ -678,7 +688,9 @@ function SecretField({ envName, label, onChanged }: { envName: string; label: st
   };
   return (
     <div className="agent-onboard-row">
-      <span className="agent-onboard-note">{label} <code className="agent-secret-env">{envName}</code></span>
+      <span className="agent-onboard-note">{label} <code className="agent-secret-env">{envName}</code>{keyHelpURL(envName) && (
+        <> · <a href={keyHelpURL(envName)!} target="_blank" rel="noreferrer">Get your key ↗</a></>
+      )}</span>
       <input
         className="agent-secret-input" type="password" autoComplete="off" spellCheck={false}
         placeholder={saved ? "•••••••• (saved — type to replace)" : "Paste API key"}
