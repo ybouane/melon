@@ -116,6 +116,7 @@ private struct CommandBarView: View {
 
     @State private var text = ""
     @State private var sel = 0
+    @State private var keyMonitor: Any?
     @FocusState private var focused: Bool
     @ObservedObject private var searchObserver: OmniSearch
 
@@ -139,7 +140,23 @@ private struct CommandBarView: View {
                     .padding(.top, max(80, geo.size.height * 0.16))
             }
         }
-        .onAppear { text = initialText; DispatchQueue.main.async { focused = true } }
+        .onAppear {
+            text = initialText
+            DispatchQueue.main.async { focused = true }
+            let t = $text
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+                // ⌥⏎ / ⌘⏎ are caught HERE rather than via onKeyPress/onSubmit: the focused text field (and,
+                // for ⌘, the menu key-equivalent path) swallow a modified Return before SwiftUI sees it —
+                // which is why ⌘⏎ never fired and ⌥⏎ was flaky over tool tabs. onRun reads the live modifier
+                // flags to route the result into a split (⌥) or a background tab (⌘).
+                guard e.keyCode == 36, !e.modifierFlags.intersection([.option, .command]).isEmpty else { return e }
+                let q = t.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !q.isEmpty else { return e }
+                onRun(looksLikeURL(q) ? BrowserModel.resolve(q) : Prefs.shared.searchURL(q))
+                return nil
+            }
+        }
+        .onDisappear { if let m = keyMonitor { NSEvent.removeMonitor(m); keyMonitor = nil } }
         .onChange(of: text) { _ in sel = 0; search?.query(text) }
         .onExitCommand(perform: onCancel)
     }
@@ -151,12 +168,6 @@ private struct CommandBarView: View {
         if #available(macOS 14, *) {
             v.onKeyPress(.downArrow) { sel = min(sel + 1, max(0, allRows.count - 1)); return .handled }
              .onKeyPress(.upArrow) { sel = max(sel - 1, 0); return .handled }
-             .onKeyPress(keys: [.return], phases: .down) { press in
-                 guard press.modifiers.contains(.option) || press.modifiers.contains(.command) else {
-                     return .ignored   // plain ⏎ → onSubmit
-                 }
-                 runSelected(); return .handled
-             }
         } else { v }
     }
 
