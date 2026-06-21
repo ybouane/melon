@@ -688,7 +688,13 @@ final class MainWindowController: NSWindowController {
             let u = h.url
             cands.append(CommandCandidate(icon: "clock", faviconURL: h.faviconURL,
                 title: h.title.isEmpty ? h.url : h.title, subtitle: h.url,
-                run: { [weak self] in self?.browser.go(u, newTab: true) }))
+                run: { [weak self] in
+                    guard let self else { return }
+                    // Editing a tab's address (⌘L / clicking the address bar) → a chosen suggestion REPLACES
+                    // that tab; ⌘T launcher → opens it as a new tab.
+                    if mode == .editURL, let id = targetId, let url = URL(string: u) { self.browser.load(id, url) }
+                    else { self.browser.go(u, newTab: true) }
+                }))
         }
 
         // Arc-style command actions — surfaced when you type their name (e.g. "split", "space",
