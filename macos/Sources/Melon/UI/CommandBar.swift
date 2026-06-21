@@ -144,11 +144,19 @@ private struct CommandBarView: View {
         .onExitCommand(perform: onCancel)
     }
 
-    /// ↑/↓ to move the selection, ⏎ to activate it (macOS 14+); otherwise ⏎ runs the first row.
+    /// ↑/↓ to move the selection, ⏎ to activate it (macOS 14+); otherwise ⏎ runs the first row. ⌥⏎ / ⌘⏎
+    /// also activate (plain ⏎ flows through the TextField's onSubmit) — the modifier is read in `onRun` to
+    /// route the result into a split (⌥) or a background tab (⌘).
     @ViewBuilder private func arrowKeys<V: View>(_ v: V) -> some View {
         if #available(macOS 14, *) {
             v.onKeyPress(.downArrow) { sel = min(sel + 1, max(0, allRows.count - 1)); return .handled }
              .onKeyPress(.upArrow) { sel = max(sel - 1, 0); return .handled }
+             .onKeyPress(keys: [.return], phases: .down) { press in
+                 guard press.modifiers.contains(.option) || press.modifiers.contains(.command) else {
+                     return .ignored   // plain ⏎ → onSubmit
+                 }
+                 runSelected(); return .handled
+             }
         } else { v }
     }
 

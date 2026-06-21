@@ -889,6 +889,13 @@ final class BrowserModel: ObservableObject {
     /// Back-compat shim for the older two-pane drop API (left/right half).
     func splitWithTab(_ id: UUID, onLeft: Bool) { splitWithTab(id, at: onLeft ? 0 : nil) }
 
+    /// Open a URL as a NEW pane split beside the current content (omnibar ⌥⏎). Creates the tab without
+    /// switching the sidebar selection, then adds it as a pane to the current split/active tab.
+    func openInSplitWithCurrent(_ url: URL) {
+        let id = newTab(url: url, activate: false)
+        splitWithTab(id)
+    }
+
     /// Split two specific tabs side by side (drag tab `dragged` onto tab `target` in the sidebar): the
     /// target stays on the left, the dragged tab joins on the right; both are woken if hibernated.
     func splitTabs(_ dragged: UUID, with target: UUID) {

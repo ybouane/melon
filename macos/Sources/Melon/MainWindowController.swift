@@ -742,11 +742,21 @@ final class MainWindowController: NSWindowController {
 
         commandBar.present(mode: mode, initialText: initial, candidates: cands, over: window, onRun: { [weak self] url in
             guard let self else { return }
-            switch mode {
-            case .newTab: self.browser.newTab(url: url)
-            case .editURL:
-                if let id = targetId { self.browser.load(id, url) }
-                else { self.browser.newTab(url: url) }
+            // Modifier overrides (apply in either mode): ⌥⏎ opens the result in a split beside the current
+            // tab; ⌘⏎ opens it in a separate background tab and stays on the current one. Read live so the
+            // same routing also works for a modifier-held mouse click on a result row.
+            let mods = NSEvent.modifierFlags
+            if mods.contains(.option) {
+                self.browser.openInSplitWithCurrent(url)
+            } else if mods.contains(.command) {
+                self.browser.newTab(url: url, activate: false)
+            } else {
+                switch mode {
+                case .newTab: self.browser.newTab(url: url)
+                case .editURL:
+                    if let id = targetId { self.browser.load(id, url) }
+                    else { self.browser.newTab(url: url) }
+                }
             }
         }, onPeek: { [weak self] url in self?.openLittleArc(url) }, search: omni)
     }
