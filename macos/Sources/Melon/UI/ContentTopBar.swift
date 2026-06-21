@@ -356,9 +356,10 @@ struct ToolHeader: View {
     }
 }
 
-/// A tool tab's "control center" popover — styled to mirror a regular tab's controls menu
-/// (BrowserControlsPopover): a quick-action icon row on top, then a labelled Zoom section and the
-/// record row, so native web-app tabs read as the same browser chrome as web tabs.
+/// A tool tab's "control center" popover — uses the SAME width, background, section labels and button
+/// styling as a regular tab's controls menu (BrowserControlsPopover) so native web-app tabs read as the
+/// exact same browser chrome: a quick-action icon row (Screenshot · Record · Developer Tools) over a
+/// labelled "Page" section with the zoom stepper.
 private struct ToolControlsPopover: View {
     @ObservedObject var browser: BrowserModel
     let tabId: UUID
@@ -366,61 +367,65 @@ private struct ToolControlsPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Quick actions (Arc's top icon row, matching the web-tab control center).
             HStack(spacing: 8) {
                 action("camera", "Screenshot") { browser.focusPane(tabId); screenshot() }
+                if #available(macOS 13.0, *) { ToolRecordAction(browser: browser, tabId: tabId) }
                 action("chevron.left.forwardslash.chevron.right", "Developer Tools") {
                     browser.focusPane(tabId); browser.hostView?.toggleDevTools(for: tabId)
                 }
             }
             .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 10)
 
-            sectionLabel("Zoom")
-            HStack(spacing: 12) {
-                zoomButton("minus") { browser.focusPane(tabId); browser.zoomOut() }
-                Spacer()
-                Button { browser.focusPane(tabId); browser.zoomReset() } label: {
-                    Text("\(browser.activeZoomPercent)%")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded)).frame(minWidth: 54)
-                }.buttonStyle(.plain).help("Reset to 100%")
-                Spacer()
-                zoomButton("plus") { browser.focusPane(tabId); browser.zoomIn() }
+            Divider().overlay(Theme.separator)
+            sectionLabel("Page").padding(.top, 4)
+            settingRow("textformat.size", "Zoom") {
+                HStack(spacing: 8) {
+                    miniBtn("minus") { browser.focusPane(tabId); browser.zoomOut() }
+                    Text("\(browser.activeZoomPercent)%").font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.textMuted).frame(width: 40)
+                        .contentShape(Rectangle()).onTapGesture { browser.focusPane(tabId); browser.zoomReset() }
+                    miniBtn("plus") { browser.focusPane(tabId); browser.zoomIn() }
+                }
             }
-            .padding(.horizontal, 14).padding(.bottom, 12)
-
-            if #available(macOS 13.0, *) {
-                Divider().padding(.horizontal, 12)
-                ToolRecordRow(browser: browser, tabId: tabId).padding(.horizontal, 14).padding(.vertical, 9)
-            }
+            .padding(.bottom, 6)
         }
-        .frame(width: 250)
+        .frame(width: 320)
+        .background(Theme.sidebarTop)
     }
 
+    // These mirror BrowserControlsPopover's private helpers verbatim so the two control centers match.
+    private func sectionLabel(_ s: String) -> some View {
+        Text(s.uppercased()).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textFaint)
+            .padding(.horizontal, 14).padding(.top, 2).padding(.bottom, 6)
+    }
     private func action(_ icon: String, _ help: String, _ run: @escaping () -> Void) -> some View {
         Button(action: run) {
-            Image(systemName: icon).font(.system(size: 14, weight: .medium))
-                .frame(width: 40, height: 34)
-                .background(Theme.elevatedHover, in: RoundedRectangle(cornerRadius: 8))
+            Image(systemName: icon).font(.system(size: 14)).foregroundStyle(Theme.text)
+                .frame(maxWidth: .infinity).frame(height: 38)
+                .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 9))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).help(help)
     }
-    private func zoomButton(_ icon: String, _ run: @escaping () -> Void) -> some View {
+    private func settingRow<T: View>(_ icon: String, _ title: String, @ViewBuilder trailing: () -> T) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).font(.system(size: 13)).foregroundStyle(Theme.textMuted).frame(width: 22)
+            Text(title).font(.system(size: 12)).foregroundStyle(Theme.text)
+            Spacer()
+            trailing()
+        }.padding(.horizontal, 14).padding(.vertical, 7)
+    }
+    private func miniBtn(_ icon: String, _ run: @escaping () -> Void) -> some View {
         Button(action: run) {
-            Image(systemName: icon).font(.system(size: 12, weight: .semibold))
-                .frame(width: 32, height: 26)
-                .background(Theme.elevatedHover, in: RoundedRectangle(cornerRadius: 7))
+            Image(systemName: icon).font(.system(size: 11, weight: .medium)).frame(width: 24, height: 24)
+                .foregroundStyle(Theme.text).background(Theme.elevated, in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
-    private func sectionLabel(_ t: String) -> some View {
-        Text(t.uppercased()).font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-            .padding(.horizontal, 14).padding(.bottom, 5)
-    }
 }
 
-/// A labeled Record/Stop row for the tool control-center popover.
+/// Record/Stop as an action button matching the popover's quick-action row (mirrors BrowserControls' record).
 @available(macOS 13.0, *)
-private struct ToolRecordRow: View {
+private struct ToolRecordAction: View {
     @ObservedObject var browser: BrowserModel
     let tabId: UUID
     @ObservedObject private var recorder = ScreenRecorder.shared
@@ -433,11 +438,12 @@ private struct ToolRecordRow: View {
                 RecordingController.shared.begin(tabId: tabId, browser: browser, over: window)
             }
         } label: {
-            Label(recorder.isRecording ? "Stop Recording" : "Record View",
-                  systemImage: recorder.isRecording ? "stop.circle.fill" : "record.circle")
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .foregroundStyle(recorder.isRecording ? Color.red : Color.primary)
-        }.buttonStyle(.plain)
+            Image(systemName: recorder.isRecording ? "stop.circle.fill" : "record.circle")
+                .font(.system(size: 14)).foregroundStyle(recorder.isRecording ? Color.red : Theme.text)
+                .frame(maxWidth: .infinity).frame(height: 38)
+                .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 9))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).help(recorder.isRecording ? "Stop Recording" : "Record View")
     }
 }
 
