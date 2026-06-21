@@ -37,7 +37,9 @@ struct PaneHeader: View {
             if #available(macOS 13.0, *) { RecordingStopPill() }
             if focused {
                 downloadsButton
-                splitMenu
+                // ONE split control: the create/axis menu when SOLO; the per-pane menu (below) when in a
+                // split — showing both at once was the duplicate split icon.
+                if !split { splitMenu }
                 // ONE Arc-style controls button (sliders): extensions (incl. unpinned), screenshot,
                 // share, dev tools, page settings, secure indicator — replaces the old two puzzle icons.
                 if #available(macOS 15.4, *) {
@@ -232,6 +234,9 @@ struct PaneHeader: View {
             Button { browser.addPaneBeside(tabId, before: false) } label: { Label("Add Right Split", systemImage: "rectangle.righthalf.inset.filled") }
             Button { browser.addPaneBeside(tabId, before: true) } label: { Label("Add Left Split", systemImage: "rectangle.lefthalf.inset.filled") }
             Divider()
+            Button { browser.setSplitAxis(.horizontal) } label: { Label("Side by Side", systemImage: browser.splitAxis == .horizontal ? "checkmark" : "rectangle.split.2x1") }
+            Button { browser.setSplitAxis(.vertical) } label: { Label("Stacked (Top / Bottom)", systemImage: browser.splitAxis == .vertical ? "checkmark" : "rectangle.split.1x2") }
+            Divider()
             Button { browser.separateFromSplit(tabId) } label: { Label("Separate Tab from Split", systemImage: "rectangle.badge.minus") }
             Button(role: .destructive) { browser.closeTab(tabId) } label: { Label("Close", systemImage: "xmark") }
         } label: {
@@ -314,6 +319,9 @@ struct ToolHeader: View {
             Divider()
             Button { browser.addPaneBeside(tabId, before: false) } label: { Label("Add Right Split", systemImage: "rectangle.righthalf.inset.filled") }
             Button { browser.addPaneBeside(tabId, before: true) } label: { Label("Add Left Split", systemImage: "rectangle.lefthalf.inset.filled") }
+            Divider()
+            Button { browser.setSplitAxis(.horizontal) } label: { Label("Side by Side", systemImage: browser.splitAxis == .horizontal ? "checkmark" : "rectangle.split.2x1") }
+            Button { browser.setSplitAxis(.vertical) } label: { Label("Stacked (Top / Bottom)", systemImage: browser.splitAxis == .vertical ? "checkmark" : "rectangle.split.1x2") }
             Divider()
             Button { browser.separateFromSplit(tabId) } label: { Label("Separate Tab from Split", systemImage: "rectangle.badge.minus") }
             Button(role: .destructive) { browser.closeTab(tabId) } label: { Label("Close", systemImage: "xmark") }
