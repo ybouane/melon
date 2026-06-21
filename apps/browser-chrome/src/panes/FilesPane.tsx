@@ -10,6 +10,7 @@ import { useClient, useCoreEvent } from "@melon/client";
 import type { FsEntry, GitFileState, GitStatus, SpaceId } from "@melon/types";
 import { paneParams } from "./util.js";
 import { toolURL } from "../toolUrl.js";
+import { nativeMenu, type MenuItem } from "../nativeMenu.js";
 
 // Git status → single-letter badge (VS Code's explorer decorations, PLAN.md §9.3). The class drives
 // the color (see CSS); ignored files are dimmed instead of badged.
@@ -145,7 +146,6 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<string[] | null>(null);      // recursive search hits (null = browse)
   const [searchBusy, setSearchBusy] = useState(false);                 // a debounced search is in flight
-  const [menu, setMenu] = useState<{ x: number; y: number; e: FsEntry } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [creating, setCreating] = useState<null | "file" | "dir">(null);
   const [draftName, setDraftName] = useState("");
@@ -257,6 +257,34 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     if (to === fromPath || to.startsWith(fromPath + "/")) return;
     void mutate(() => client.call("fs.rename", { spaceId: spaceId!, from: fromPath, to }));
   };
+
+  // Right-click → a NATIVE macOS context menu (the engine shows it; we run the picked action). Shared
+  // helper, so every web tool gets real NSMenus instead of fake HTML menus.
+  const showContextMenu = async (e: FsEntry, x: number, y: number) => {
+    const isFile = e.kind === "file";
+    const multi = sel.size > 1 && sel.has(e.path);
+    const items: MenuItem[] = [
+      { id: "open", label: isFile ? "Open in Editor" : "Open" },
+      ...(isFile && runCommandFor(e.name) ? [{ id: "run", label: "Run" } as MenuItem] : []),
+      { id: "rename", label: "Rename" },
+      { id: "duplicate", label: "Duplicate" },
+      { id: "move", label: "Move…" },
+      ...(isFile ? [{ id: "download", label: "Download…" } as MenuItem] : []),
+      { id: "reveal", label: "Reveal in Finder" },
+      { type: "separator" },
+      { id: "delete", label: multi ? `Delete ${sel.size} items` : "Delete" },
+    ];
+    switch (await nativeMenu(items, x, y)) {
+      case "open": activate(e); break;
+      case "run": run(e); break;
+      case "rename": startRename(e); break;
+      case "duplicate": duplicate(e); break;
+      case "move": move(e); break;
+      case "download": void download(e); break;
+      case "reveal": reveal(e); break;
+      case "delete": if (multi) deleteSelection(); else del(e); break;
+    }
+  };
   const startRename = (e: FsEntry) => { setRenaming(e.path); };
   const commitRename = (e: FsEntry, raw: string) => { const nm = raw.trim(); setRenaming(null); if (nm && nm !== e.name) void mutate(() => client.call("fs.rename", { spaceId: spaceId!, from: e.path, to: join(dir, nm) })); };
 
@@ -281,7 +309,6 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     load(dir);
   };
 
-  useEffect(() => { const close = () => setMenu(null); window.addEventListener("click", close); return () => window.removeEventListener("click", close); }, []);
 
   const sorted = useMemo(() => [...entries].sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "dir" ? -1 : 1)), [entries]);
 
@@ -384,7 +411,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
               const d = deco({ path: p, kind: "file" });
               return (
               <div key={p} className={`fx-row ${view} ${d.cls} ${d.dim ? "git-dim" : ""}`} onClick={() => openEditor(p)} title={p}
-                onContextMenu={(ev) => { ev.preventDefault(); setMenu({ x: ev.clientX, y: ev.clientY, e: { path: p, name: p.split("/").pop() || p, kind: "file" } }); }}>
+                onContextMenu={(ev) => { ev.preventDefault(); void showContextMenu({ path: p, name: p.split("/").pop() || p, kind: "file" }, ev.clientX, ev.clientY); }}>
                 <FileIcon kind={iconKind({ name: p, kind: "file" })} />
                 <span className="fx-name">{p.split("/").pop()}</span>
                 {d.badge && <span className="fx-badge">{d.badge}</span>}
@@ -418,7 +445,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
                   onDragOver={e.kind === "dir" ? (ev) => { if (ev.dataTransfer.types.includes("application/x-melon-path")) { ev.preventDefault(); ev.dataTransfer.dropEffect = "move"; } } : undefined}
                   onDrop={e.kind === "dir" ? (ev) => { const from = ev.dataTransfer.getData("application/x-melon-path"); if (from) { ev.preventDefault(); ev.stopPropagation(); moveInto(from, e.path); } } : undefined}
                   onDoubleClick={() => activate(e)} onClick={(ev) => onRowClick(e, ev)}
-                  onContextMenu={(ev) => { ev.preventDefault(); if (!sel.has(e.path)) { setSel(new Set([e.path])); setCursor(e.path); anchorRef.current = e.path; } setMenu({ x: ev.clientX, y: ev.clientY, e }); }} title={e.name}>
+                  onContextMenu={(ev) => { ev.preventDefault(); if (!sel.has(e.path)) { setSel(new Set([e.path])); setCursor(e.path); anchorRef.current = e.path; } void showContextMenu(e, ev.clientX, ev.clientY); }} title={e.name}>
                   {view === "grid" ? <Thumb spaceId={spaceId} e={e} /> : <FileIcon kind={iconKind(e)} />}
                   {renaming === e.path ? (
                     <RenameInput name={e.name} onCommit={(v) => commitRename(e, v)} onCancel={() => setRenaming(null)} />
@@ -434,21 +461,6 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         )}
       </div>
 
-      {menu && (
-        <div className="fx-menu" style={{ left: Math.min(menu.x, window.innerWidth - 180), top: Math.min(menu.y, window.innerHeight - 260) }} onClick={(e) => e.stopPropagation()}>
-          <button onClick={() => { activate(menu.e); setMenu(null); }}>{menu.e.kind === "dir" ? "Open" : "Open in Editor"}</button>
-          {menu.e.kind === "file" && runCommandFor(menu.e.name) && <button onClick={() => { run(menu.e); setMenu(null); }}>Run</button>}
-          <button onClick={() => { startRename(menu.e); setMenu(null); }}>Rename</button>
-          <button onClick={() => { duplicate(menu.e); setMenu(null); }}>Duplicate</button>
-          <button onClick={() => { move(menu.e); setMenu(null); }}>Move…</button>
-          {menu.e.kind === "file" && <button onClick={() => { void download(menu.e); setMenu(null); }}>Download…</button>}
-          <button onClick={() => { reveal(menu.e); setMenu(null); }}>Reveal in Finder</button>
-          <div className="fx-menu-sep" />
-          <button className="danger" onClick={() => { const m = menu.e; setMenu(null); if (sel.size > 1 && sel.has(m.path)) deleteSelection(); else del(m); }}>
-            {sel.size > 1 && sel.has(menu.e.path) ? `Delete ${sel.size} items` : "Delete"}
-          </button>
-        </div>
-      )}
       {dragOver && <div className="fx-droplay">Drop to upload to {dir === "." ? "the project root" : dir}</div>}
     </div>
   );

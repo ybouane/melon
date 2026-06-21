@@ -114,6 +114,7 @@
 // captureBeyondViewport, exactly how DevTools captures a full page (no scroll-and-stitch artifacts).
 #include "content/public/browser/devtools_agent_host_client.h"
 #include "base/json/json_reader.h"
+#include "third_party/blink/public/mojom/devtools/console_message.mojom.h"  // web→native tool menu bridge
 #include "base/containers/span.h"
 #include "ui/gfx/geometry/rect_f.h"
 #include "content/public/browser/navigation_controller.h"
@@ -289,6 +290,84 @@ std::string ToStd(NSString* s) {
 }
 
 }  // namespace
+
+#pragma mark - Web→native tool context menu
+
+// Target for a web-driven native tool menu: records the picked item's action id (its representedObject).
+@interface MelonToolMenuTarget : NSObject
+@property(nonatomic, copy) NSString* picked;
+@end
+@implementation MelonToolMenuTarget
+- (void)pick:(NSMenuItem*)item {
+  self.picked = item.representedObject;
+}
+@end
+
+// Show a NATIVE NSMenu for a Melon TOOL page from its JSON spec
+// ({id, x, y, items:[{id,label,enabled} | {type:"separator"}]}). Synchronous (the popUp blocks like any
+// context menu); returns the pick to the page via window.__melonMenu.pick(reqId, actionId). x,y are CSS px
+// (client coords) in the tool's viewport; AppKit's origin is bottom-left so the Y is flipped. Global (not in
+// namespace melon) so it can host the ObjC target class above.
+void MelonShowNativeToolMenu(content::WebContents* source, const std::string& json) {
+  int reqId = 0;
+  NSString* pickedId = nil;
+  do {
+    std::optional<base::Value> v = base::JSONReader::Read(json, base::JSON_PARSE_RFC);
+    if (!v || !v->is_dict()) {
+      break;
+    }
+    const base::DictValue& d = v->GetDict();
+    reqId = d.FindInt("id").value_or(0);
+    int x = d.FindInt("x").value_or(0);
+    int y = d.FindInt("y").value_or(0);
+    const base::ListValue* items = d.FindList("items");
+    NSView* view = source->GetNativeView().GetNativeNSView();
+    if (!items || !view || !view.window) {
+      break;
+    }
+    MelonToolMenuTarget* target = [[MelonToolMenuTarget alloc] init];
+    NSMenu* menu = [[NSMenu alloc] initWithTitle:@""];
+    menu.autoenablesItems = NO;
+    for (const base::Value& itv : *items) {
+      if (!itv.is_dict()) {
+        continue;
+      }
+      const base::DictValue& it = itv.GetDict();
+      const std::string* type = it.FindString("type");
+      if (type && *type == "separator") {
+        [menu addItem:[NSMenuItem separatorItem]];
+        continue;
+      }
+      const std::string* label = it.FindString("label");
+      const std::string* actionId = it.FindString("id");
+      NSMenuItem* mi =
+          [[NSMenuItem alloc] initWithTitle:(label ? base::SysUTF8ToNSString(*label) : @"")
+                                     action:@selector(pick:)
+                              keyEquivalent:@""];
+      mi.target = target;
+      mi.enabled = it.FindBool("enabled").value_or(true);
+      mi.representedObject = actionId ? base::SysUTF8ToNSString(*actionId) : @"";
+      [menu addItem:mi];
+    }
+    NSPoint where = NSMakePoint(x, view.bounds.size.height - y);
+    [menu popUpMenuPositioningItem:nil atLocation:where inView:view];
+    pickedId = target.picked;
+  } while (0);
+
+  // Resolve the page's promise — the picked id, or "" if dismissed / malformed.
+  if (content::RenderFrameHost* rfh = source->GetPrimaryMainFrame()) {
+    std::string esc;
+    for (char c : base::SysNSStringToUTF8(pickedId ?: @"")) {
+      if (c == '"' || c == '\\') {
+        esc += '\\';
+      }
+      esc += c;
+    }
+    std::u16string js = u"window.__melonMenu&&window.__melonMenu.pick(" +
+                        base::NumberToString16(reqId) + u",\"" + base::UTF8ToUTF16(esc) + u"\");";
+    rfh->ExecuteJavaScriptForTests(js, base::NullCallback(), content::ISOLATED_WORLD_ID_GLOBAL);
+  }
+}
 
 #pragma mark - Inspect Element (DevTools without a chrome Browser)
 
@@ -2906,6 +2985,25 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
                              params:params
                              inView:view];
     return true;  // We handled (showed) the menu.
+  }
+
+  // Web→native context menu bridge: a Melon TOOL page (melon://files, …) asks for a NATIVE NSMenu by
+  // logging a magic console line ("\x01MELONMENU\x01" + JSON{id,x,y,items}); we show it and return the pick
+  // via window.__melonMenu.pick(id, action). Gated to melon:// pages — a web page can't drive native UI.
+  // Returning true suppresses that console line; everything else logs normally.
+  bool DidAddMessageToConsole(content::WebContents* source,
+                              blink::mojom::ConsoleMessageLevel level,
+                              const std::u16string& message,
+                              int32_t line_no,
+                              const std::u16string& source_id) override {
+    static const std::u16string kPrefix = u"__MELON_NATIVE_MENU__";
+    if (source && message.size() > kPrefix.size() &&
+        message.compare(0, kPrefix.size(), kPrefix) == 0 &&
+        source->GetLastCommittedURL().SchemeIs("melon")) {
+      MelonShowNativeToolMenu(source, base::UTF16ToUTF8(message.substr(kPrefix.size())));
+      return true;
+    }
+    return false;
   }
 
   // Renderer-asked navigation (e.g. our "Open Link in New Tab" routes here, or a target=_blank).
