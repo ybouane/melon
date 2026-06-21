@@ -263,6 +263,21 @@ struct SidebarView: View {
         .padding(3)
         .background(RoundedRectangle(cornerRadius: 11).fill(Theme.framePill(activeSpace?.accent, active: isActiveSplit)))
         .padding(.vertical, 3)
+        .contextMenu {
+            // Per-pane focus (works for any group, active or not) …
+            ForEach(members, id: \.id) { t in
+                Button { browser.select(t.id) } label: {
+                    Label(t.title.isEmpty ? (t.url.isEmpty ? "Tab" : t.url) : t.title, systemImage: "rectangle.righthalf.inset.filled")
+                }
+            }
+            Divider()
+            // … and close, individually or the whole split.
+            ForEach(members, id: \.id) { t in
+                Button("Close \(t.title.isEmpty ? "Tab" : t.title)", role: .destructive) { browser.closeTab(t.id) }
+            }
+            Divider()
+            Button("Close Split", role: .destructive) { for m in members { browser.closeTab(m.id) } }
+        }
     }
 
     @State private var bookmarksCollapsed = false
