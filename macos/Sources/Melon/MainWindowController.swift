@@ -7,7 +7,7 @@ import PDFKit
 /// (Arc tabs + spaces) | AppKit tab-host content area (web views) | native SwiftUI right rail.
 /// The two chrome items are the fixed elements (§1.3); the center hosts the active tab(s).
 @MainActor
-final class MainWindowController: NSWindowController {
+final class MainWindowController: NSWindowController, NSWindowDelegate {
     let model = AppModel()
     let browser = BrowserModel()
     let history = HistoryStore()
@@ -51,6 +51,7 @@ final class MainWindowController: NSWindowController {
             window.center()
         }
         self.init(window: window)
+        window.delegate = self   // defines the zoom "standard frame" → reliable double-click maximize⇄restore
         browser.history = history
         browser.bookmarks = bookmarks
         browser.session = session
@@ -549,6 +550,13 @@ final class MainWindowController: NSWindowController {
     /// when its color is edited (so changing a Space's color updates the whole frame live, not only on
     /// the next Space switch). The FIRST application (and the launch-cached one) is INSTANT — only real
     /// Space switches animate, so the window opens already in the right color with no slate flash/delay.
+    // The "zoomed" frame the green button + double-click target. Returning the screen's full visible frame
+    // makes -[NSWindow zoom:] a clean maximize⇄restore toggle (without an explicit standard frame, the
+    // transparent/full-size-content-view chrome made it only ever maximize).
+    func windowWillUseStandardFrame(_ window: NSWindow, defaultFrame newFrame: NSRect) -> NSRect {
+        window.screen?.visibleFrame ?? newFrame
+    }
+
     private func syncActiveSpaceAccent() {
         let space = model.spaces.first { $0.id == model.activeSpaceId }
         browser.accentHex = space?.accent           // per-pane header tint follows the space

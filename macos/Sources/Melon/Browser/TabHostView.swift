@@ -637,29 +637,18 @@ final class DragHostingView<V: View>: NSHostingView<V> {
     // (the address-bar / tool-name row), clicks pass through untouched.
     override func mouseDown(with event: NSEvent) {
         guard inTitleStrip(event) else { super.mouseDown(with: event); return }
-        if event.clickCount == 2, let w = window, w.styleMask.contains(.resizable), !(w.firstResponder is NSText) {
-            MelonWindowZoom.toggle(w)   // maximize ⇄ restore (performZoom doesn't reliably toggle here)
+        if event.clickCount == 2, let w = window, !(w.firstResponder is NSText) {
+            // Hook the NATIVE title-bar double-click behaviour, respecting the macOS "double-click a window's
+            // title bar to" preference. `zoom(nil)` is a reliable maximize⇄restore TOGGLE now that the window
+            // delegate (MainWindowController) defines the standard frame in windowWillUseStandardFrame.
+            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+            case "Minimize": w.miniaturize(nil)
+            case "None":     break
+            default:         if w.styleMask.contains(.resizable) { w.zoom(nil) }
+            }
             return
         }
         window?.performDrag(with: event)
-    }
-}
-
-/// Double-click-to-zoom that reliably TOGGLES (maximize ⇄ restore), like a normal macOS title bar — the
-/// window's transparent/full-size-content-view chrome makes -[NSWindow performZoom:] only ever maximize.
-/// Storage is non-generic (DragHostingView is generic, so a static there would be per-specialization).
-@MainActor
-enum MelonWindowZoom {
-    private static var restoreFrames: [ObjectIdentifier: NSRect] = [:]
-    static func toggle(_ w: NSWindow) {
-        let id = ObjectIdentifier(w)
-        if let saved = restoreFrames[id] {
-            restoreFrames[id] = nil
-            w.setFrame(saved, display: true, animate: true)          // restore the pre-maximize frame
-        } else {
-            restoreFrames[id] = w.frame
-            w.setFrame(w.screen?.visibleFrame ?? w.frame, display: true, animate: true)   // maximize
-        }
     }
 }
 
