@@ -152,6 +152,11 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const [dragOver, setDragOver] = useState(false);
   const [git, setGit] = useState<GitStatus | null>(null);
   const [ignored, setIgnored] = useState<Set<string>>(new Set());
+  const [remote, setRemote] = useState(false);   // SSH-backed space → Download instead of Reveal in Finder
+  useEffect(() => {
+    if (!spaceId) return;
+    client.call("spaces.get", { id: spaceId }).then((s) => setRemote(!!s?.folder?.ssh)).catch(() => {});
+  }, [client, spaceId]);
   const fileInput = useRef<HTMLInputElement>(null);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -259,7 +264,8 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   };
 
   // Right-click → a NATIVE macOS context menu (the engine shows it; we run the picked action). Shared
-  // helper, so every web tool gets real NSMenus instead of fake HTML menus.
+  // helper, so every web tool gets real NSMenus instead of fake HTML menus. Reveal-in-Finder only makes
+  // sense for LOCAL spaces; a remote (SSH) space offers Download instead.
   const showContextMenu = async (e: FsEntry, x: number, y: number) => {
     const isFile = e.kind === "file";
     const multi = sel.size > 1 && sel.has(e.path);
@@ -269,8 +275,9 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       { id: "rename", label: "Rename" },
       { id: "duplicate", label: "Duplicate" },
       { id: "move", label: "Move…" },
-      ...(isFile ? [{ id: "download", label: "Download…" } as MenuItem] : []),
-      { id: "reveal", label: "Reveal in Finder" },
+      ...(remote
+        ? (isFile ? [{ id: "download", label: "Download…" } as MenuItem] : [])
+        : [{ id: "reveal", label: "Reveal in Finder" } as MenuItem]),
       { type: "separator" },
       { id: "delete", label: multi ? `Delete ${sel.size} items` : "Delete" },
     ];
