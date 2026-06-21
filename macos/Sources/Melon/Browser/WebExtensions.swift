@@ -56,6 +56,27 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
                     a.runModal()
                 }
             }
+            // After a fresh install, show the permissions the extension was granted (Chrome's install
+            // prompt), with a Remove option if the user objects.
+            NotificationCenter.default.addObserver(forName: Notification.Name("MelonExtensionInstalled"),
+                                                   object: nil, queue: .main) { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self, let id = note.userInfo?["id"] as? String else { return }
+                    self.installing.remove(id)
+                    let warnings = EngineBridge.shared.engine?.permissionWarnings?(forId: id) ?? []
+                    let a = NSAlert()
+                    a.messageText = "Extension added"
+                    a.informativeText = warnings.isEmpty
+                        ? "It didn't request any special permissions."
+                        : "It can:\n\n• " + warnings.joined(separator: "\n• ")
+                    a.alertStyle = .informational
+                    a.addButton(withTitle: "Keep")
+                    a.addButton(withTitle: "Remove")
+                    if a.runModal() == .alertSecondButtonReturn {
+                        EngineBridge.shared.engine?.removeExtension(id)   // declined → uninstall
+                    }
+                }
+            }
         } else {
             loadPersisted()
         }
