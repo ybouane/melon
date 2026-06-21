@@ -301,6 +301,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         EngineBridge.shared.engine?.setExtensionPopupDevToolsClosedObserver? {
             DispatchQueue.main.async { ExtensionPopupWindow.unpinAfterInspect() }
         }
+        installExtensionCommandMonitor()
         // Per-Space permission prompts (clipboard / camera / mic / geolocation / …): the engine relays
         // each request here; we show an Arc-style card and the decision is persisted per Space.
         PermissionPromptController.shared.install()
@@ -555,6 +556,40 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     // transparent/full-size-content-view chrome made it only ever maximize).
     func windowWillUseStandardFrame(_ window: NSWindow, defaultFrame newFrame: NSRect) -> NSRect {
         window.screen?.visibleFrame ?? newFrame
+    }
+
+    // MARK: - Extension keyboard commands (Bucket A)
+    private var extCommandMonitor: Any?
+    private var extCommands: [[String: Any]] = []
+    /// Match key events against installed extensions' registered shortcuts and fire the command in the
+    /// engine (action commands open the popup; named commands dispatch commands.onCommand).
+    private func installExtensionCommandMonitor() {
+        let refresh = { [weak self] in self?.extCommands = EngineBridge.shared.engine?.extensionCommands?() ?? [] }
+        refresh()
+        EngineBridge.shared.engine?.observeExtensions { DispatchQueue.main.async { refresh() } }
+        extCommandMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            guard let self, !self.extCommands.isEmpty else { return e }
+            let chars = e.charactersIgnoringModifiers?.lowercased() ?? ""
+            let m = e.modifierFlags
+            let cmd = m.contains(.command), ctrl = m.contains(.control), alt = m.contains(.option), shift = m.contains(.shift)
+            // Extension commands always carry a Cmd/Ctrl/Alt modifier — never intercept plain typing.
+            guard !chars.isEmpty, cmd || ctrl || alt else { return e }
+            for c in self.extCommands {
+                guard (c["key"] as? String) == chars,
+                      (c["cmd"] as? Bool ?? false) == cmd, (c["ctrl"] as? Bool ?? false) == ctrl,
+                      (c["alt"] as? Bool ?? false) == alt, (c["shift"] as? Bool ?? false) == shift,
+                      let id = c["id"] as? String, let name = c["name"] as? String else { continue }
+                guard let activeView = self.browser.activeTabId.flatMap({ self.browser.host(for: $0)?.view }) else { return nil }
+                ExtensionPopupWindow.dismiss()
+                if let v = EngineBridge.shared.engine?.fireExtensionCommand?(id, name: name, inActiveView: activeView) ?? nil {
+                    ExtensionPopupWindow.show(v, anchorScreenPoint: self.browser.activeCardTopRight ?? NSEvent.mouseLocation) {
+                        EngineBridge.shared.engine?.dismissExtensionPopup?()
+                    }
+                }
+                return nil   // matched → consume the key
+            }
+            return e
+        }
     }
 
     private func syncActiveSpaceAccent() {
