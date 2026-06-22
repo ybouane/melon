@@ -59,7 +59,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   const [loading, setLoading] = useState(false);   // true while fs.read/readBase64 downloads (esp. remote)
   // Breadcrumb dropdown (VS Code-style): clicking a folder segment lists that folder's contents inline so
   // you can open a sibling/child file WITHOUT switching to the Files tool.
-  const [crumb, setCrumb] = useState<{ dir: string; left: number; top: number } | null>(null);
+  const [crumb, setCrumb] = useState<{ dir: string; left: number; bottom: number } | null>(null);
   const [crumbItems, setCrumbItems] = useState<FsEntry[] | null>(null);
 
   const filename = path ? path.split("/").pop() || path : "Editor";
@@ -197,7 +197,11 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   const openCrumb = (dir: string, ev: ReactMouseEvent) => {
     ev.stopPropagation();
     const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-    setCrumb((c) => (c && c.dir === dir ? null : { dir, left: r.left, top: r.bottom + 3 }));
+    // The breadcrumb lives in the BOTTOM status bar, so the dropdown must open UPWARD (anchor its bottom
+    // just above the segment) — opening downward would render it off-screen below the viewport. Clamp the
+    // left edge so a right-packed crumb's menu stays fully on-screen.
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - 348));
+    setCrumb((c) => (c && c.dir === dir ? null : { dir, left, bottom: window.innerHeight - r.top + 3 }));
   };
   const openFileInEditor = (p: string) => { setCrumb(null); window.open(toolURL("editor", spaceId ? { spaceId, path: p } : { path: p }), "_blank"); };
 
@@ -318,7 +322,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
       </div>
 
       {crumb && (
-        <div className="ed-crumb-menu" style={{ left: crumb.left, top: crumb.top }} onClick={(e) => e.stopPropagation()}>
+        <div className="ed-crumb-menu" style={{ left: crumb.left, bottom: crumb.bottom }} onClick={(e) => e.stopPropagation()}>
           {crumbItems === null ? (
             <div className="ed-crumb-msg"><span className="ed-spin" /></div>
           ) : crumbItems.length === 0 ? (
