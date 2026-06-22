@@ -183,6 +183,7 @@
 #include "content/public/browser/web_ui_controller_factory.h"
 #include "chrome/browser/sessions/exit_type_service.h"
 #include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_finder.h"   // chrome::FindBrowserWithTab — anchor a popup to its tab's browser
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/browser/ui/tabs/tab_model.h"
@@ -3121,15 +3122,26 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
 
 // Delegate for an extension action popup's WebContents. Inherits the embedded-page behaviour (native
 // context menu + routing link clicks / window.open to real Melon tabs) and adds AUTO-SIZING: a popup
-// page (chrome-extension://…/popup.html) has an intrinsic content size, and with preferred-size mode
-// enabled the renderer reports it here via UpdatePreferredSize. We forward each size to the engine so
-// the host NSView and its NSPopover shrink/grow to fit instead of being stuck at a fixed guess.
+// page (chrome-extension://…/popup.html) has an intrinsic content size. Exactly like Chrome's
+// ExtensionViewHost, we turn on RenderWidgetHostView::EnableAutoResize(min,max): the renderer then lays
+// out at its NATURAL size (both width AND height) within those bounds and reports each change here via
+// ResizeDueToAutoResize. We forward the size to the engine so the host NSView + its window shrink/grow to
+// fit. (UpdatePreferredSize — the old preferred-size-mode path — only adjusts height for a FIXED width, so
+// popups never got their natural width; auto-resize is the mechanism vanilla Chrome actually uses.)
 class MelonPopupDelegate : public MelonWebContentsDelegate {
  public:
   using SizeFn = std::function<void(const gfx::Size&)>;
   explicit MelonPopupDelegate(SizeFn on_size) : on_size_(std::move(on_size)) {}
   ~MelonPopupDelegate() override = default;
 
+  void ResizeDueToAutoResize(content::WebContents* web_contents,
+                             const gfx::Size& new_size) override {
+    if (on_size_) {
+      on_size_(new_size);
+    }
+  }
+
+  // Kept as a fallback for any popup whose renderer reports via preferred-size mode instead.
   void UpdatePreferredSize(content::WebContents* web_contents,
                            const gfx::Size& pref_size) override {
     if (on_size_) {
@@ -6556,8 +6568,27 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 // nil. `activeView` is the active tab's content view (used to resolve the current tab_id so per-tab
 // setPopup/onClicked carry the right tab).
 - (NSView*)makeExtensionPopupViewForId:(NSString*)extId inActiveView:(NSView*)activeView {
+  content::WebContents* active = [self contentsForView:activeView];
+  // Run the popup in the profile of the tab it's acting on, when the extension is enabled there. Mode-B
+  // Spaces are SEPARATE profiles ([[profiles-and-partitions]]); an extension popup's chrome.tabs /
+  // chrome.windows / captureVisibleTab resolve the "current window" by iterating that profile's browsers,
+  // so the popup MUST run in the same profile as the on-screen tab or it finds no current window / no
+  // active tab (the "tab is undefined" symptom). Falls back to the extension's load profile.
   Profile* profile = [self extensionProfile];
-  extensions::ExtensionRegistry* registry = [self extensionRegistry];
+  if (active) {
+    if (Browser* ab = chrome::FindBrowserWithTab(active)) {
+      Profile* tp = ab->profile();
+      if (tp && tp != profile) {
+        if (auto* treg = extensions::ExtensionRegistry::Get(tp)) {
+          if (treg->enabled_extensions().GetByID(ToStd(extId))) {
+            profile = tp;
+          }
+        }
+      }
+    }
+  }
+  extensions::ExtensionRegistry* registry =
+      profile ? extensions::ExtensionRegistry::Get(profile) : nullptr;
   if (!profile || !registry) {
     return nil;
   }
@@ -6570,7 +6601,6 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
       extensions::ExtensionActionManager::Get(profile);
   extensions::ExtensionAction* action =
       action_manager ? action_manager->GetExtensionAction(*ext) : nullptr;
-  content::WebContents* active = [self contentsForView:activeView];
   int tab_id = active ? extensions::ExtensionTabUtil::GetTabId(active)
                       : extensions::ExtensionAction::kDefaultTabId;
 
@@ -6635,11 +6665,6 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
       });
   raw->SetDelegate(_extPopupDelegate.get());
   _extPopupPreferredSize = NSZeroSize;
-  if (content::RenderFrameHost* rfh = raw->GetPrimaryMainFrame()) {
-    if (content::RenderViewHost* rvh = rfh->GetRenderViewHost()) {
-      rvh->EnablePreferredSizeMode();
-    }
-  }
 
   raw->GetController().LoadURL(popup_url, content::Referrer(),
                               ui::PAGE_TRANSITION_AUTO_TOPLEVEL, std::string());
@@ -6647,6 +6672,12 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // tracker to flip visibility when the NSView is placed in the popover, so without this the WebContents
   // stays hidden and the popover renders BLANK.
   raw->WasShown();
+  // Turn on auto-resize (Chrome's extension-popup mechanism): the renderer lays out at its natural size
+  // within [25×25, 800×600] and reports each change via MelonPopupDelegate::ResizeDueToAutoResize → the
+  // host NSView + window follow. Must run after the RenderWidgetHostView exists (post-WasShown).
+  if (content::RenderWidgetHostView* rwhv = raw->GetRenderWidgetHostView()) {
+    rwhv->EnableAutoResize(gfx::Size(25, 25), gfx::Size(800, 600));
+  }
   NSView* v = raw->GetNativeView().GetNativeNSView();
   _extPopupContents = std::move(popup);   // single popup at a time; replaces/destroys the previous
   melon::g_extPopupWebContents = raw;     // so context-menu Inspect can target the popup, not a tab
