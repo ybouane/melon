@@ -253,7 +253,9 @@ final class BrowserModel: ObservableObject {
     /// from the Core (currentSpaceId == nil), show everything (only the startup tab exists then); once
     /// a Space is active, the didSet has adopted any unscoped tabs so this cleanly partitions.
     var visibleTabs: [TabInfo] {
-        guard let sid = currentSpaceId else { return tabs }
+        // No active Space yet (early startup): show only UNSCOPED tabs (the startup tab), NOT every Space's
+        // tabs — otherwise all spaces' restored tabs flash in the sidebar until currentSpaceId arrives.
+        guard let sid = currentSpaceId else { return tabs.filter { $0.spaceId == nil } }
         return tabs.filter { $0.spaceId == sid }
     }
 
@@ -1092,6 +1094,9 @@ final class BrowserModel: ObservableObject {
         })
         let saved = session?.load() ?? []
         guard !saved.isEmpty else { restoring = false; return false }
+        // Fallback when there's no cached active Space (first run / cleared prefs): adopt the first restored
+        // tab's Space up front, so visibleTabs partitions from the first render instead of showing all Spaces.
+        if currentSpaceId == nil { currentSpaceId = saved.first(where: { $0.spaceId != nil })?.spaceId }
         var firstId: UUID?
         for s in saved {
             guard let u = URL(string: s.url) else { continue }
@@ -1123,9 +1128,8 @@ final class BrowserModel: ObservableObject {
         // Reopen in the LAST active Space (persisted by AppModel), selecting one of its tabs — not the
         // first restored tab (which was scrambling the reopen onto the first Space). The Core's
         // activeSpaceId arrives async with the same value, so there's no extra switch/flash.
-        let lastSpace = UserDefaults.standard.string(forKey: "melon.lastActiveSpaceId")
-        if let lastSpace { currentSpaceId = lastSpace }
-        let pick = tabs.first(where: { lastSpace != nil && $0.spaceId == lastSpace })?.id ?? firstId
+        if let lastSpace = UserDefaults.standard.string(forKey: "melon.lastActiveSpaceId") { currentSpaceId = lastSpace }
+        let pick = tabs.first(where: { $0.spaceId == currentSpaceId })?.id ?? firstId
         restoring = false                     // re-enable persistence; the split groups are now complete
         if let pick { select(pick) }          // reforms the active split (all members kept their splitId)
         persistSession()                      // save the fully-restored state once
