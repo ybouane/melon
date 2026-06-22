@@ -64,6 +64,10 @@ export interface RpcMethods {
   "fs.tree": { params: { spaceId: SpaceId; dir: string }; result: FsEntry[] };
   "fs.read": { params: { spaceId: SpaceId; path: string }; result: { content: string } };
   "fs.readBase64": { params: { spaceId: SpaceId; path: string }; result: { dataBase64: string } };
+  // Archive a folder (recursively) and return it base64-encoded, for "Download" of a whole directory.
+  // Local spaces produce a .zip; remote (SSH) spaces produce a .tar.gz (universally available on the host).
+  // `filename` carries the right extension so the caller just saves it.
+  "fs.archiveBase64": { params: { spaceId: SpaceId; path: string }; result: { dataBase64: string; filename: string } };
   "fs.write": { params: { spaceId: SpaceId; path: string; content: string }; result: void };
   "fs.mkdir": { params: { spaceId: SpaceId; path: string }; result: void };
   "fs.rename": { params: { spaceId: SpaceId; from: string; to: string }; result: void };

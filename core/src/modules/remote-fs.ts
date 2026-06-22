@@ -53,6 +53,15 @@ export const remoteRead = (host: string, root: string, path: string): Promise<st
 export const remoteReadBase64 = (host: string, root: string, path: string): Promise<string> =>
   sshExec(host, `cd ${root} && base64 < ${q(path)}`).then((s) => s.replace(/\s+/g, ""));
 
+// Archive a remote folder (recursively) → base64 of a gzip'd tar. tar+gzip+base64 are universally present
+// on Linux/macOS hosts (unlike `zip`). The archive is rooted at the folder's basename (we cd into its
+// parent first), so extracting yields `<folder>/…` rather than the full remote path.
+export const remoteArchiveBase64 = (host: string, root: string, path: string): Promise<string> =>
+  sshExec(
+    host,
+    `cd ${root} && tar -czf - -C "$(dirname -- ${q(path)})" -- "$(basename -- ${q(path)})" | base64`,
+  ).then((s) => s.replace(/\s+/g, ""));
+
 export const remoteWrite = (host: string, root: string, path: string, content: string): Promise<unknown> =>
   sshExec(host, `cd ${root} && cat > ${q(path)}`, content);
 

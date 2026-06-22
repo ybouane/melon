@@ -4,10 +4,10 @@
  * incremental fs.changed events.
  */
 import { readFile, readdir, mkdir, rename, rm, stat, writeFile, cp } from "node:fs/promises";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import type { Dirent } from "node:fs";
-import { remoteTree, remoteRead, remoteReadBase64, remoteWrite, remoteMkdir, remoteRename, remoteDelete, remoteCopy, remoteUpload } from "./remote-fs.js";
-import { dirname, relative } from "node:path";
+import { remoteTree, remoteRead, remoteReadBase64, remoteArchiveBase64, remoteWrite, remoteMkdir, remoteRename, remoteDelete, remoteCopy, remoteUpload } from "./remote-fs.js";
+import { basename, dirname, relative } from "node:path";
 import chokidar, { type FSWatcher } from "chokidar";
 import type { FsEntry, Space } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
@@ -91,6 +91,30 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         if (space.folder?.ssh) return { dataBase64: await remoteReadBase64(space.folder.ssh, space.folder.path ?? "~", path) };
         const abs = ctx.resolveInSpace(space, path);
         return { dataBase64: (await readFile(abs)).toString("base64") };
+      },
+      // Archive a whole folder for download. Remote → .tar.gz over ssh; local → .zip via the `zip` CLI
+      // (ships with macOS) streamed to stdout (no temp file). Both return base64 + the suggested filename.
+      "fs.archiveBase64": async ({ spaceId, path }) => {
+        const space = await ctx.requireSpace(spaceId);
+        const name = basename(path) || "archive";
+        if (space.folder?.ssh) {
+          const dataBase64 = await remoteArchiveBase64(space.folder.ssh, space.folder.path ?? "~", path);
+          return { dataBase64, filename: `${name}.tar.gz` };
+        }
+        const abs = ctx.resolveInSpace(space, path);
+        // `zip -r -q - <basename>` with cwd = parent dir → archive rooted at the folder's basename.
+        const dataBase64 = await new Promise<string>((resolve, reject) => {
+          const p = spawn("zip", ["-r", "-q", "-", basename(abs)], { cwd: dirname(abs), stdio: ["ignore", "pipe", "pipe"] });
+          const chunks: Buffer[] = [];
+          let err = "";
+          p.stdout.on("data", (d: Buffer) => chunks.push(d));
+          p.stderr.setEncoding("utf8");
+          p.stderr.on("data", (d) => (err += d));
+          p.on("error", reject);
+          // zip exits 0 normally; 12 ("nothing to do") is fine for an empty dir — accept any archive bytes.
+          p.on("close", (code) => (chunks.length || code === 0 ? resolve(Buffer.concat(chunks).toString("base64")) : reject(new Error(err.trim() || `zip exit ${code}`))));
+        });
+        return { dataBase64, filename: `${name}.zip` };
       },
       "fs.write": async ({ spaceId, path, content }) => {
         const space = await ctx.requireSpace(spaceId);

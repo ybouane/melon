@@ -242,16 +242,25 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const duplicate = (e: FsEntry) => { const dot = e.name.lastIndexOf("."); const copy = dot > 0 ? `${e.name.slice(0, dot)} copy${e.name.slice(dot)}` : `${e.name} copy`; void mutate(() => client.call("fs.copy", { spaceId: spaceId!, from: e.path, to: join(dir, copy) })); };
   const move = (e: FsEntry) => { const to = window.prompt(`Move “${e.name}” to (path relative to root):`, e.path); if (to && to !== e.path) void mutate(() => client.call("fs.rename", { spaceId: spaceId!, from: e.path, to })); };
   const reveal = (e: FsEntry) => { void client.call("fs.reveal", { spaceId: spaceId!, path: e.path }); };
-  // Download a file to the user's local machine (works for both local AND remote SSH spaces — the Core reads
-  // the bytes, the browser saves them).
+  // Save base64 bytes to the user's machine via a transient blob URL + click.
+  const saveBase64 = (dataBase64: string, name: string) => {
+    const bytes = Uint8Array.from(atob(dataBase64), (c) => c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes]));
+    const a = document.createElement("a"); a.href = url; a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  };
+  // Download a file OR a whole folder to the user's local machine (works for both local AND remote SSH
+  // spaces — the Core reads/archives the bytes, the browser saves them). Folders come back as an archive
+  // (.zip local / .tar.gz remote) with the right filename from the Core.
   const download = async (e: FsEntry) => {
-    if (e.kind === "dir") return;
     try {
-      const r = await client.call("fs.readBase64", { spaceId: spaceId!, path: e.path });
-      const bytes = Uint8Array.from(atob(r.dataBase64), (c) => c.charCodeAt(0));
-      const url = URL.createObjectURL(new Blob([bytes]));
-      const a = document.createElement("a"); a.href = url; a.download = e.name; a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      if (e.kind === "dir") {
+        const r = await client.call("fs.archiveBase64", { spaceId: spaceId!, path: e.path });
+        saveBase64(r.dataBase64, r.filename);
+      } else {
+        const r = await client.call("fs.readBase64", { spaceId: spaceId!, path: e.path });
+        saveBase64(r.dataBase64, e.name);
+      }
     } catch (err) { setError(String(err)); }
   };
   // Drag-to-move WITHIN the explorer: move `fromPath` into `destDir`. Guards against moving onto itself or
@@ -276,7 +285,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       { id: "duplicate", label: "Duplicate" },
       { id: "move", label: "Move…" },
       ...(remote
-        ? (isFile ? [{ id: "download", label: "Download…" } as MenuItem] : [])
+        ? [{ id: "download", label: isFile ? "Download…" : "Download as Archive…" } as MenuItem]
         : [{ id: "reveal", label: "Reveal in Finder" } as MenuItem]),
       { type: "separator" },
       { id: "delete", label: multi ? `Delete ${sel.size} items` : "Delete" },
