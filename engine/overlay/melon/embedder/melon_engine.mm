@@ -1469,7 +1469,16 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
           melon::OpenInspectorForFrame(f, _x, _y);
         }
       } else if (melon::g_contextMenuObserver) {
-        // A normal page: route through the shell so right-click → Inspect docks like Chrome (⌥⌘I).
+        // A normal page: send the inspect-element hint to the page's agent FIRST (we have the frame +
+        // right-click coords HERE — the shell route loses them), THEN route through the shell to open the
+        // DOCKED DevTools like Chrome. The agent replays the pending element to the front-end as it
+        // attaches, so the Elements panel lands on the clicked node instead of just opening DevTools.
+        if (f) {
+          if (scoped_refptr<content::DevToolsAgentHost> agent =
+                  content::DevToolsAgentHost::GetOrCreateFor(wc)) {
+            agent->InspectElement(f, _x, _y);
+          }
+        }
         melon::MelonFireContextAction(@"inspect", @"");
       } else if (f) {
         melon::OpenInspectorForFrame(f, _x, _y);
