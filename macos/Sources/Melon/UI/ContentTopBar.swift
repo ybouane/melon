@@ -367,12 +367,11 @@ private struct ToolControlsPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            // Native web-app tools (terminal/editor/files/…) deliberately omit Developer Tools — they're
+            // Melon's own UI, not arbitrary web pages, so DevTools is reserved for regular web tabs.
             HStack(spacing: 8) {
                 action("camera", "Screenshot") { browser.focusPane(tabId); screenshot() }
                 if #available(macOS 13.0, *) { ToolRecordAction(browser: browser, tabId: tabId) }
-                action("chevron.left.forwardslash.chevron.right", "Developer Tools") {
-                    browser.focusPane(tabId); browser.hostView?.toggleDevTools(for: tabId)
-                }
             }
             .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 10)
 
