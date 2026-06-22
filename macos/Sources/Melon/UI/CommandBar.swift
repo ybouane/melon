@@ -9,6 +9,10 @@ struct CommandCandidate: Identifiable {
     var faviconURL: String?
     var title: String
     var subtitle: String
+    /// For a "Switch to tab" result whose tab lives in ANOTHER Space — its name + icon, shown as a chip so
+    /// it's clear selecting it will also switch Spaces.
+    var spaceName: String?
+    var spaceIcon: String?
     var run: () -> Void
 }
 
@@ -250,7 +254,7 @@ private struct Row: View {
     var run: () -> Void
     @State private var hover = false
 
-    private var isTabSwitch: Bool { candidate.subtitle == "Switch to tab" }
+    private var isTabSwitch: Bool { candidate.subtitle.hasPrefix("Switch to tab") }
     private var isCommand: Bool { candidate.subtitle == "Command" }
     private var titleColor: Color { highlighted ? .white : Theme.text }
     private var subColor: Color { highlighted ? Color.white.opacity(0.8) : Theme.textFaint }
@@ -270,9 +274,20 @@ private struct Row: View {
                 Spacer(minLength: 8)
                 // Right-aligned action hint, Arc-style.
                 if isTabSwitch {
-                    HStack(spacing: 4) {
-                        Text("Switch to Tab"); Image(systemName: "arrow.right")
-                    }.font(.system(size: 11)).foregroundStyle(subColor)
+                    HStack(spacing: 6) {
+                        // Cross-Space tab: a chip with the target Space's icon + name, so it's clear the
+                        // jump also switches Spaces.
+                        if let sn = candidate.spaceName {
+                            HStack(spacing: 3) {
+                                SpaceIconView(icon: candidate.spaceIcon, size: 11)
+                                Text(sn).font(.system(size: 10, weight: .medium)).lineLimit(1)
+                            }
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(highlighted ? Color.white.opacity(0.18) : Theme.elevated, in: Capsule())
+                        }
+                        HStack(spacing: 4) { Text("Switch to Tab"); Image(systemName: "arrow.right") }
+                            .font(.system(size: 11))
+                    }.foregroundStyle(subColor)
                 } else if isCommand {
                     Image(systemName: "return").font(.system(size: 10)).foregroundStyle(subColor)
                 }

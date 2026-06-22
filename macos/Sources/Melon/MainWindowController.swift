@@ -743,9 +743,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         var cands: [CommandCandidate] = []
         for t in browser.tabs where !t.url.isEmpty {
             let id = t.id
+            // A tab in a DIFFERENT Space: selecting it must also switch the active Space, and we show that
+            // Space's name + icon so it's clear the jump is cross-Space.
+            let crossSpace = t.spaceId != nil && t.spaceId != browser.currentSpaceId
+            let space = crossSpace ? model.spaces.first(where: { $0.id == t.spaceId }) : nil
             cands.append(CommandCandidate(icon: "square.on.square", faviconURL: t.faviconURL,
-                title: t.title.isEmpty ? t.url : t.title, subtitle: "Switch to tab",
-                run: { [weak self] in self?.browser.select(id) }))
+                title: t.title.isEmpty ? t.url : t.title,
+                subtitle: crossSpace ? "Switch to tab in \(space?.name ?? "another space")" : "Switch to tab",
+                spaceName: space?.name, spaceIcon: space?.icon,
+                run: { [weak self] in
+                    guard let self else { return }
+                    if let sid = t.spaceId, sid != self.browser.currentSpaceId {
+                        self.model.activeSpaceId = sid        // switch Space (sidebar/accent/extensions)
+                        self.browser.currentSpaceId = sid     // …synchronously, so select() sees the new scope
+                    }
+                    self.browser.select(id)
+                }))
         }
         var seen = Set(cands.map { $0.subtitle })
         for h in history.recent(40) where !seen.contains(h.url) {
