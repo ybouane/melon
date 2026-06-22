@@ -493,9 +493,14 @@ final class PaneView: NSView {
 
     /// Square off the card corners while recording so a screen-capture of the tab is a clean rectangle
     /// (the rounded card otherwise leaves the window's space-color bleeding into the recorded corners).
+    /// Also suppresses the accent focus ring for the duration — the 2px ring is painted on the card's
+    /// outer edge, so a tab recording would otherwise capture the colored outline around the active pane.
     func setCardCornersFlat(_ flat: Bool) {
         card.layer?.cornerRadius = flat ? 0 : Theme.cardRadius
+        recordingFlat = flat
+        updateBorder()
     }
+    private var recordingFlat = false
 
     // Show the accent focus ring only when split (with one pane there's nothing to disambiguate).
     func setFocused(_ f: Bool, split: Bool) {
@@ -542,8 +547,9 @@ final class PaneView: NSView {
         // Arc's content card is borderless — it floats on a soft drop shadow alone. Only the split
         // focus ring draws an accent border, to disambiguate which pane is active.
         let accent = Theme.nsAccent(browser?.accentHex)
-        card.layer?.borderColor = (ringShown ? accent.withAlphaComponent(0.7) : NSColor.clear).cgColor
-        card.layer?.borderWidth = ringShown ? 2 : 0
+        let show = ringShown && !recordingFlat   // hide the ring while recording so it isn't captured
+        card.layer?.borderColor = (show ? accent.withAlphaComponent(0.7) : NSColor.clear).cgColor
+        card.layer?.borderWidth = show ? 2 : 0
     }
     /// Re-read the Space accent and repaint the focus outline (public so the host can force a refresh on a
     /// Space switch even when the ring/split state itself didn't change).
