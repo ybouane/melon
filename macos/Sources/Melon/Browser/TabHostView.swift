@@ -337,7 +337,7 @@ final class TabHostView: NSView {
         // The DividerView is transparent (cursor + drag only), so make its HIT AREA span the whole visual
         // gap (card-edge to card-edge) for an easy grab, while keeping `dw` — so the panes/cards stay the
         // same size and only the resize handle gets thicker. Centered on the `dw` gutter.
-        let hw = dw + Theme.cardInset
+        let hw = dw + Theme.cardInset * 2   // hit area spans the FULL card-edge-to-card-edge gap (easy grab)
         let n = order.count
         let totalDiv = dw * CGFloat(n - 1)
         let fr = (fractions.count == n) ? fractions : Array(repeating: 1.0 / CGFloat(n), count: n)
@@ -405,6 +405,10 @@ final class DividerView: NSView {
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: axis == .horizontal ? .resizeLeftRight : .resizeUpDown)
     }
+    // CLAIM the mouse-down (don't call super) so the divider owns the whole drag gesture. Without this the
+    // event falls through to the adjacent PaneView's mouseDown → focusPane, which switches the active pane
+    // and aborts the resize when you start dragging near a pane edge.
+    override func mouseDown(with event: NSEvent) {}
     override func mouseDragged(with event: NSEvent) {
         // For vertical splits AppKit's +deltaY is upward but our rows grow downward, so invert.
         onDrag?(axis == .horizontal ? event.deltaX : -event.deltaY)
@@ -609,6 +613,17 @@ final class PaneView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        // Double-click in the top title-bar strip (the margin/gap around the header that the header's own
+        // DragHostingView doesn't cover) → maximize⇄restore, matching macOS title-bar behaviour.
+        if event.clickCount == 2, let w = window, !(w.firstResponder is NSText),
+           convert(event.locationInWindow, from: nil).y >= bounds.height - 56 {
+            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+            case "Minimize": w.miniaturize(nil)
+            case "None":     break
+            default:         MelonWindowZoom.toggle(w)
+            }
+            return
+        }
         browser?.focusPane(tabId)
         super.mouseDown(with: event)
     }
@@ -627,6 +642,27 @@ final class PaneView: NSView {
 /// name) drags the window and double-click-zooms — but the address-bar row itself does NOT, so clicking
 /// or dragging on/around the address bar never moves or maximizes the window. We drive dragging per-point
 /// (rather than `mouseDownCanMoveWindow`, which is all-or-nothing for the whole view).
+/// Explicit maximize⇄restore toggle for a double-clicked title bar. `NSWindow.zoom(nil)` proved
+/// unreliable here (its "is this the standard frame?" comparison vs the visibleFrame is fuzzy, so the
+/// first double-click sometimes restored instead of maximizing). We track the pre-maximize frame and
+/// toggle deterministically against the screen's visibleFrame.
+@MainActor
+enum MelonWindowZoom {
+    private static var saved: [ObjectIdentifier: NSRect] = [:]
+    static func toggle(_ w: NSWindow) {
+        guard w.styleMask.contains(.resizable), let vf = w.screen?.visibleFrame else { return }
+        let key = ObjectIdentifier(w)
+        let maximized = abs(w.frame.width - vf.width) < 6 && abs(w.frame.height - vf.height) < 6
+        if maximized, let prev = saved[key] {
+            saved[key] = nil
+            w.setFrame(prev, display: true, animate: true)
+        } else {
+            saved[key] = w.frame
+            w.setFrame(vf, display: true, animate: true)
+        }
+    }
+}
+
 final class DragHostingView<V: View>: NSHostingView<V> {
     /// Height of the draggable/zoomable strip at the top of the header (the macOS title-bar zone).
     private let titleStrip: CGFloat = 14
@@ -650,7 +686,7 @@ final class DragHostingView<V: View>: NSHostingView<V> {
             switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
             case "Minimize": w.miniaturize(nil)
             case "None":     break
-            default:         if w.styleMask.contains(.resizable) { w.zoom(nil) }
+            default:         MelonWindowZoom.toggle(w)
             }
             return
         }
