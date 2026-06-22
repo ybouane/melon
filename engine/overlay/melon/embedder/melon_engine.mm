@@ -137,6 +137,7 @@
 #include "content/public/browser/global_request_id.h"
 #include "content/public/browser/site_instance.h"
 #include "melon/embedder/melon_content_browser_client.h"
+#include "melon/embedder/melon_logo_data.h"   // embedded Melon logo for chrome:// page branding
 #include "melon/embedder/melon_stub_browser_window.h"
 #include "net/base/auth.h"
 #include "content/public/browser/web_contents.h"
@@ -2319,13 +2320,42 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
       return;
     }
     const GURL u = wc->GetLastCommittedURL();
-    if (!u.SchemeIs("chrome") || u.host() != "settings") {
+    if (!u.SchemeIs("chrome")) {
       return;
     }
     content::RenderFrameHost* f = wc->GetPrimaryMainFrame();
     if (!f) {
       return;
     }
+    // (1) Brand the product LOGO across EVERY chrome:// page (About, version, … otherwise show
+    // Chromium's logo). Swap any product-logo <img>/<picture> to the embedded Melon logo, walking shadow
+    // roots; bounded passes (no MutationObserver) so the WebUI doesn't hang.
+    const std::u16string kLogoDataURL =
+        u"data:image/png;base64," + base::UTF8ToUTF16(std::string(melon::kMelonLogoPngBase64));
+    std::u16string logoJS =
+        u"(function(){var L='" + kLogoDataURL +
+        uR"MELONLOGO(';function swap(r){if(!r||!r.querySelectorAll)return;var q=r.querySelectorAll('#product-logo,#logo,img.product-logo,picture img,img[src*="chrome://theme"],img[src*="product_logo"]');for(var i=0;i<q.length;i++){if(q[i].tagName==='IMG'){q[i].src=L;q[i].removeAttribute('srcset');}}var s=r.querySelectorAll('picture source');for(var k=0;k<s.length;k++)s[k].srcset=L;var e=r.querySelectorAll('*');for(var j=0;j<e.length;j++)if(e[j].shadowRoot)swap(e[j].shadowRoot);}[0,250,700,1500].forEach(function(d){setTimeout(function(){try{swap(document.documentElement);}catch(x){}},d);});})();)MELONLOGO";
+    f->ExecuteJavaScriptForTests(logoJS, base::NullCallback(),
+                                content::ISOLATED_WORLD_ID_GLOBAL);
+
+    if (u.host() != "settings") {
+      return;
+    }
+
+    // (2) The ABOUT page (chrome://settings/help): prepend an "About Melon" section above the (kept)
+    // "About Chromium" attribution. We do NOT run the Chromium→Melon rebrand here, so the underlying
+    // Chromium version/credits stay as an honest "About Chromium" section below the Melon one.
+    if (u.path() == "/help") {
+      std::u16string aboutJS =
+          u"(function(){var L='" + kLogoDataURL +
+          uR"MELONABOUT(';function findAbout(r){if(!r||!r.querySelector)return null;var p=r.querySelector('settings-about-page');if(p)return p;var e=r.querySelectorAll('*');for(var i=0;i<e.length;i++){if(e[i].shadowRoot){var f=findAbout(e[i].shadowRoot);if(f)return f;}}return null;}
+function inject(){var page=findAbout(document.documentElement);if(!page||!page.shadowRoot)return false;var sr=page.shadowRoot;if(sr.querySelector('#melon-about'))return true;var box=document.createElement('div');box.id='melon-about';box.setAttribute('data-melon-keep','1');box.style.cssText='display:flex;flex-direction:column;align-items:center;text-align:center;padding:28px 20px 22px;border-bottom:1px solid var(--cr-separator-color,rgba(0,0,0,.12));';box.innerHTML='<img src="'+L+'" style="width:72px;height:72px;margin-bottom:12px" alt="Melon">'+'<div style="font-size:22px;font-weight:600;line-height:1.2">Melon</div>'+'<div style="font-size:13px;opacity:.7;max-width:340px;margin-top:6px">An AI-first, project-centric browser built on real Chromium.</div>'+'<div style="font-size:11px;font-weight:600;letter-spacing:.6px;text-transform:uppercase;opacity:.55;margin-top:20px">About Chromium</div>';sr.insertBefore(box,sr.firstChild);return true;}
+[0,300,800,1600,3000].forEach(function(d){setTimeout(function(){try{inject();}catch(x){}},d);});})();)MELONABOUT";
+      f->ExecuteJavaScriptForTests(aboutJS, base::NullCallback(),
+                                  content::ISOLATED_WORLD_ID_GLOBAL);
+      return;
+    }
+
     static const std::u16string kBrandJS = uR"MELONJS(
 (function(){
   if (window.__melonSettingsBranded) return;
