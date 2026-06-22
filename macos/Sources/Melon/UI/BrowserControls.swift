@@ -29,7 +29,7 @@ struct BrowserControlsButton: View {
         .buttonStyle(.plain)
         .help("Controls & Extensions")
         .popover(isPresented: $show, arrowEdge: .bottom) {
-            BrowserControlsPopover(browser: browser, tabId: tabId).id(refreshKey)
+            BrowserControlsPopover(browser: browser, tabId: tabId, dismiss: { show = false }).id(refreshKey)
         }
         // A permission request for THIS (focused) tab pops the menu open so the user can decide right
         // where the address-bar tools live — the request UI is part of the same popover.
@@ -44,6 +44,8 @@ private struct BrowserControlsPopover: View {
     @ObservedObject var browser: BrowserModel
     @ObservedObject var manager = WebExtensionsManager.shared
     let tabId: UUID
+    var dismiss: () -> Void = {}
+    @State private var extHeaderHover = false
 
     private var info: TabInfo? { browser.info(tabId) }
     private var secure: Bool { info?.url.hasPrefix("https://") ?? false }
@@ -61,11 +63,12 @@ private struct BrowserControlsPopover: View {
                 recordAction
                 action("chevron.left.forwardslash.chevron.right", "Developer Tools") {
                     browser.hostView?.toggleDevTools(for: tabId)
+                    dismiss()   // close the control center — DevTools opens behind it
                 }
             }
             .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 10)
 
-            sectionLabel("Extensions")
+            extensionsHeader
             extensionsGrid
                 .padding(.horizontal, 12).padding(.bottom, 10)
 
@@ -172,6 +175,26 @@ private struct BrowserControlsPopover: View {
     private func sectionLabel(_ s: String) -> some View {
         Text(s.uppercased()).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textFaint)
             .padding(.horizontal, 14).padding(.top, 2).padding(.bottom, 6)
+    }
+    /// The "Extensions" section header doubles as a button: click it (or its hover "Manage" affordance) to
+    /// open the full chrome://extensions manager.
+    private var extensionsHeader: some View {
+        Button { browser.newTab(url: URL(string: "chrome://extensions")); dismiss() } label: {
+            HStack(spacing: 5) {
+                Text("EXTENSIONS").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textFaint)
+                if extHeaderHover {
+                    Image(systemName: "arrow.up.forward").font(.system(size: 8, weight: .semibold))
+                    Text("Manage").font(.system(size: 9.5, weight: .medium))
+                }
+                Spacer()
+            }
+            .foregroundStyle(extHeaderHover ? Theme.textMuted : Theme.textFaint)
+            .padding(.horizontal, 14).padding(.top, 2).padding(.bottom, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { extHeaderHover = $0 }
+        .help("Manage extensions — chrome://extensions")
     }
     private func action(_ icon: String, _ help: String, _ run: @escaping () -> Void) -> some View {
         Button(action: run) {
