@@ -153,6 +153,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const [git, setGit] = useState<GitStatus | null>(null);
   const [ignored, setIgnored] = useState<Set<string>>(new Set());
   const [remote, setRemote] = useState(false);   // SSH-backed space → Download instead of Reveal in Finder
+  const [downloading, setDownloading] = useState<Set<string>>(new Set());   // paths with a download in flight
   useEffect(() => {
     if (!spaceId) return;
     client.call("spaces.get", { id: spaceId }).then((s) => setRemote(!!s?.folder?.ssh)).catch(() => {});
@@ -253,6 +254,9 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   // spaces — the Core reads/archives the bytes, the browser saves them). Folders come back as an archive
   // (.zip local / .tar.gz remote) with the right filename from the Core.
   const download = async (e: FsEntry) => {
+    // Archiving a folder (remote: tar|base64 over SSH) can take a while; show a per-row spinner so it's
+    // clearly working rather than appearing frozen.
+    setDownloading((s) => new Set(s).add(e.path));
     try {
       if (e.kind === "dir") {
         const r = await client.call("fs.archiveBase64", { spaceId: spaceId!, path: e.path });
@@ -262,6 +266,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         saveBase64(r.dataBase64, e.name);
       }
     } catch (err) { setError(String(err)); }
+    finally { setDownloading((s) => { const n = new Set(s); n.delete(e.path); return n; }); }
   };
   // Drag-to-move WITHIN the explorer: move `fromPath` into `destDir`. Guards against moving onto itself or
   // into its own subtree.
@@ -462,7 +467,9 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
                   onDrop={e.kind === "dir" ? (ev) => { const from = ev.dataTransfer.getData("application/x-melon-path"); if (from) { ev.preventDefault(); ev.stopPropagation(); moveInto(from, e.path); } } : undefined}
                   onDoubleClick={() => activate(e)} onClick={(ev) => onRowClick(e, ev)}
                   onContextMenu={(ev) => { ev.preventDefault(); if (!sel.has(e.path)) { setSel(new Set([e.path])); setCursor(e.path); anchorRef.current = e.path; } void showContextMenu(e, ev.clientX, ev.clientY); }} title={e.name}>
-                  {view === "grid" ? <Thumb spaceId={spaceId} e={e} /> : <FileIcon kind={iconKind(e)} />}
+                  {downloading.has(e.path)
+                    ? <span className="fx-spin" title="Downloading…" />
+                    : (view === "grid" ? <Thumb spaceId={spaceId} e={e} /> : <FileIcon kind={iconKind(e)} />)}
                   {renaming === e.path ? (
                     <RenameInput name={e.name} onCommit={(v) => commitRename(e, v)} onCancel={() => setRenaming(null)} />
                   ) : (
