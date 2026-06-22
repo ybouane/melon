@@ -377,6 +377,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         case "enter-fullscreen": enterHTMLFullscreen()
         case "exit-fullscreen":  exitHTMLFullscreen()
         case "inspect":       if let id = browser.activeTabId { browser.hostView?.openDevTools(for: id) }
+        case "opensplit":     if let u = URL(string: url) { browser.openInSplitWithCurrent(u) }
         case "print":         printCommand(nil)
         default: break
         }

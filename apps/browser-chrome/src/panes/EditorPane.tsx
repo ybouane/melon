@@ -203,7 +203,15 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
     const left = Math.max(8, Math.min(r.left, window.innerWidth - 348));
     setCrumb((c) => (c && c.dir === dir ? null : { dir, left, bottom: window.innerHeight - r.top + 3 }));
   };
-  const openFileInEditor = (p: string) => { setCrumb(null); window.open(toolURL("editor", spaceId ? { spaceId, path: p } : { path: p }), "_blank"); };
+  // Open a breadcrumb file: DEFAULT opens it in THIS editor tab; ⌘-click opens a new tab; ⌥-click opens it
+  // as a split panel beside the current one (routed to the native shell via the melon:// console bridge).
+  const openFileInEditor = (p: string, ev?: ReactMouseEvent) => {
+    setCrumb(null);
+    const url = toolURL("editor", spaceId ? { spaceId, path: p } : { path: p });
+    if (ev?.metaKey) { window.open(url, "_blank"); return; }
+    if (ev?.altKey) { console.log("__MELON_OPEN_SPLIT__" + url); return; }
+    window.location.href = url;   // same tab
+  };
 
   if (!spaceId || !path) return <div className="ed-root"><div className="ed-empty">No file.</div><style>{CSS}</style></div>;
 
@@ -332,7 +340,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
               .sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "dir" ? -1 : 1))
               .map((it) => (
                 <button key={it.path} className={`ed-ci ${it.path === path ? "on" : ""}`}
-                  onClick={() => (it.kind === "dir" ? setCrumb((c) => (c ? { ...c, dir: it.path } : c)) : openFileInEditor(it.path))}>
+                  onClick={(ev) => (it.kind === "dir" ? setCrumb((c) => (c ? { ...c, dir: it.path } : c)) : openFileInEditor(it.path, ev))}>
                   <span className={`ed-ci-ic ${it.kind}`} />
                   <span className="ed-ci-name">{it.name}</span>
                   {it.kind === "dir" && <span className="ed-ci-arrow">›</span>}

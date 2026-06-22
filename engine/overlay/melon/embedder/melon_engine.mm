@@ -3086,6 +3086,16 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
       MelonShowNativeToolMenu(source, base::UTF16ToUTF8(message.substr(kPrefix.size())));
       return true;
     }
+    // A Melon TOOL page asks the shell to open a URL as a SPLIT pane (editor breadcrumb ⌥-click). Routed
+    // through the context-action observer as "opensplit" → BrowserModel.openInSplitWithCurrent.
+    static const std::u16string kSplit = u"__MELON_OPEN_SPLIT__";
+    if (source && message.size() > kSplit.size() &&
+        message.compare(0, kSplit.size(), kSplit) == 0 &&
+        source->GetLastCommittedURL().SchemeIs("melon")) {
+      melon::MelonFireContextAction(
+          @"opensplit", base::SysUTF8ToNSString(base::UTF16ToUTF8(message.substr(kSplit.size()))));
+      return true;
+    }
     return false;
   }
 
