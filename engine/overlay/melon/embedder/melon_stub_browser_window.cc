@@ -130,13 +130,21 @@ content::WebContents* MelonStubBrowserWindow::ActiveContents() const {
 }
 
 bool MelonStubBrowserWindow::IsActive() const {
-  // Mode B has no Views BrowserView; approximate "window is focused" by whether the active tab's
-  // content view holds focus (true when the user is interacting with the page in a frontmost window).
-  // Read by the extensions chrome.windows API (focused) and various Browser activation checks.
+  // Mode B has no Views BrowserView; "is this the current browser window" is read by the extensions
+  // chrome.windows API (focused) and the current-window resolution that extension POPUPS rely on. We
+  // report active whenever the host Browser has an active tab — NOT solely when that tab's RWHV holds
+  // focus: an open extension popup (or undocked DevTools) takes keyboard focus away from the tab, which
+  // would spuriously flip this false and make chrome.tabs.query({currentWindow:true}) /
+  // captureVisibleTab fail with "No current window" while the popup is up. A non-focused active tab is
+  // still the logically-current window for the extension APIs.
   content::WebContents* wc = ActiveContents();
-  content::RenderWidgetHostView* view =
-      wc ? wc->GetRenderWidgetHostView() : nullptr;
-  return view && view->HasFocus();
+  if (content::RenderWidgetHostView* view =
+          wc ? wc->GetRenderWidgetHostView() : nullptr) {
+    if (view->HasFocus()) {
+      return true;
+    }
+  }
+  return wc != nullptr;
 }
 
 ui::ZOrderLevel MelonStubBrowserWindow::GetZOrderLevel() const {
