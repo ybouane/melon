@@ -2178,12 +2178,24 @@ NSString* MelonUserDataDir() {
   }
   return [NSString stringWithFormat:@"%@/Library/Application Support/Melon", NSHomeDirectory()];
 }
-NSString* MelonUnpackedListPath() {
-  return [MelonUserDataDir() stringByAppendingPathComponent:@"melon_unpacked_extensions.json"];
+// Per-profile unpacked-extension list file. Extensions are SCOPED PER SPACE (each Space = its own
+// Chromium profile), so the persisted unpacked-paths list is keyed by the profile too. The "default"
+// profile keeps the legacy filename for backward-compat; other profiles get their own file.
+NSString* MelonUnpackedListPath(NSString* profileKey) {
+  NSString* file = @"melon_unpacked_extensions.json";
+  if (profileKey.length && ![profileKey isEqualToString:@"default"]) {
+    NSMutableString* safe = [NSMutableString string];
+    for (NSUInteger i = 0; i < profileKey.length; i++) {
+      unichar c = [profileKey characterAtIndex:i];
+      [safe appendFormat:@"%C", (unichar)((isalnum((int)c) || c == '.' || c == '-' || c == '_') ? c : '_')];
+    }
+    file = [NSString stringWithFormat:@"melon_unpacked_%@.json", safe];
+  }
+  return [MelonUserDataDir() stringByAppendingPathComponent:file];
 }
 // Read the persisted set of unpacked-extension folder paths (an array of strings). Empty on absence.
-NSMutableArray<NSString*>* MelonLoadPersistedUnpackedPaths() {
-  NSData* data = [NSData dataWithContentsOfFile:MelonUnpackedListPath()];
+NSMutableArray<NSString*>* MelonLoadPersistedUnpackedPaths(NSString* profileKey) {
+  NSData* data = [NSData dataWithContentsOfFile:MelonUnpackedListPath(profileKey)];
   if (!data.length) {
     return [NSMutableArray array];
   }
@@ -2199,9 +2211,9 @@ NSMutableArray<NSString*>* MelonLoadPersistedUnpackedPaths() {
   }
   return out;
 }
-// Add `path` to the persisted set (deduped) and write it back.
-void MelonPersistUnpackedPath(NSString* path) {
-  NSMutableArray<NSString*>* paths = MelonLoadPersistedUnpackedPaths();
+// Add `path` to the persisted set for `profileKey` (deduped) and write it back.
+void MelonPersistUnpackedPath(NSString* path, NSString* profileKey) {
+  NSMutableArray<NSString*>* paths = MelonLoadPersistedUnpackedPaths(profileKey);
   if (![paths containsObject:path]) {
     [paths addObject:path];
   }
@@ -2212,7 +2224,7 @@ void MelonPersistUnpackedPath(NSString* path) {
                             withIntermediateDirectories:YES
                                              attributes:nil
                                                   error:nil];
-  [data writeToFile:MelonUnpackedListPath() atomically:YES];
+  [data writeToFile:MelonUnpackedListPath(profileKey) atomically:YES];
 }
 
 // Sanitize a Melon profileId into a single, safe profile-directory base name (used by
@@ -3425,6 +3437,8 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 - (void)reloadPersistedUnpackedExtensions;
 - (void)checkExtensionUpdates;
 - (void)scheduleExtensionUpdateCheckAfter:(base::TimeDelta)delay;
+- (NSString*)activeProfileKey;
+- (void)replayUnpackedExtensionsForActiveProfile;
 - (void)notifyExtensionObservers;
 - (BOOL)isExtensionInstalled:(NSString*)extId;
 - (void)extPopupDidUpdatePreferredSize:(NSSize)size;
@@ -3447,6 +3461,10 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   std::map<NSView*, std::unique_ptr<melon::MelonWebContentsObserver>> _webUIObservers;
   // Extension-registry change observers (one block per registered listener).
   NSMutableArray<void (^)(void)>* _extObservers;
+  // The Melon profileId whose extensions are currently SHOWN/operated-on — set by the shell to the
+  // ACTIVE Space's profile so the toolbar, install, load, and popups all scope to that Space. nil ⇒
+  // the last-used (Default) profile. See -extensionProfile / -setActiveExtensionProfileId:.
+  NSString* _activeExtProfileId;
   // A single ExtensionRegistryObserver that fans registry changes (load/ready/unload/install/uninstall)
   // out to _extObservers, so the shell list refreshes even for async loads (large extensions).
   std::unique_ptr<melon::MelonExtensionRegistryObserver> _registryObserver;
@@ -5588,13 +5606,42 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 // The Profile the //extensions stack is hosted on. We use the SAME profile the WebContents use
 // (last-used) so a loaded extension's content scripts/background/action run on the pages the shell
 // shows. Returns nullptr before the browser process is up.
+// The profileId key for the active extension profile ("default" when unscoped) — used to key the
+// per-profile unpacked-extensions list file.
+- (NSString*)activeProfileKey {
+  return (_activeExtProfileId.length) ? _activeExtProfileId : @"default";
+}
+
+// Point extension operations (toolbar list, install, load, popups) at the ACTIVE Space's profile. The
+// shell calls this on every Space switch with the Space's profileId (same value its tabs use). Resolving
+// the profile inits its //extensions stack + loads its persisted CRX extensions; we then replay its
+// unpacked extensions and tell the shell to refresh the toolbar so it shows ONLY this Space's extensions.
+- (void)setActiveExtensionProfileId:(NSString*)profileId {
+  NSString* norm = profileId.length ? profileId : nil;
+  if (norm == _activeExtProfileId || [norm isEqualToString:_activeExtProfileId]) {
+    return;
+  }
+  _activeExtProfileId = [norm copy];
+  if ([self extensionProfile]) {        // resolves + inits the active profile (loads its CRX extensions)
+    [self replayUnpackedExtensionsForActiveProfile];
+  }
+  [self notifyExtensionObservers];      // → shell re-queries listExtensions for the new profile
+}
+
 - (Profile*)extensionProfile {
   if (!g_browser_process || !g_browser_process->profile_manager()) {
     return nullptr;
   }
-  Profile* profile = ProfileManager::GetLastUsedProfileIfLoaded();
+  // Follow the active Space's profile when the shell has set one; else the last-used (Default) profile.
+  Profile* profile = nil;
+  if (_activeExtProfileId.length) {
+    profile = [self profileForId:_activeExtProfileId];
+  }
   if (!profile) {
-    profile = ProfileManager::GetLastUsedProfile();
+    profile = ProfileManager::GetLastUsedProfileIfLoaded();
+    if (!profile) {
+      profile = ProfileManager::GetLastUsedProfile();
+    }
   }
   if (profile) {
     // CRITICAL: fully initialize the //extensions stack for this profile. chrome normally does this
@@ -5727,7 +5774,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   }
 
   if (loadedId && persist) {
-    melon::MelonPersistUnpackedPath(path);
+    melon::MelonPersistUnpackedPath(path, [self activeProfileKey]);
   }
   if (loadedId) {
     [self notifyExtensionObservers];
@@ -5748,17 +5795,24 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     [weakSelf scheduleExtensionUpdateCheckAfter:base::Seconds(30)];
   }));
 
-  NSArray<NSString*>* paths = melon::MelonLoadPersistedUnpackedPaths();
+  [self replayUnpackedExtensionsForActiveProfile];
+}
+
+// Re-load the ACTIVE profile's persisted unpacked extensions (idempotent — already-loaded ones are
+// skipped by the loader). Called at startup and on every Space switch so each Space's unpacked
+// extensions follow it.
+- (void)replayUnpackedExtensionsForActiveProfile {
+  NSArray<NSString*>* paths = melon::MelonLoadPersistedUnpackedPaths([self activeProfileKey]);
   if (!paths.count) {
     return;
   }
-  NSLog(@"[MelonEngine] reloadPersistedUnpackedExtensions: replaying %lu path(s)",
-        (unsigned long)paths.count);
+  NSLog(@"[MelonEngine] replayUnpackedExtensions (profile '%@'): replaying %lu path(s)",
+        [self activeProfileKey], (unsigned long)paths.count);
   for (NSString* p in paths) {
     if ([[NSFileManager defaultManager] fileExistsAtPath:p]) {
       [self loadExtensionFromPath:p persist:NO];
     } else {
-      NSLog(@"[MelonEngine] reloadPersistedUnpackedExtensions: '%@' no longer exists; skipping", p);
+      NSLog(@"[MelonEngine] replayUnpackedExtensions: '%@' no longer exists; skipping", p);
     }
   }
 }
@@ -6065,6 +6119,66 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 - (void)installExtensionFromWebStoreId:(NSString*)extId {
   // Fresh install: no expected version, surface failures to the user.
   [self fetchAndInstallCRXForId:extId expectedVersion:base::Version() suppressFailureUI:NO];
+}
+
+// Import every user extension from the Default profile into `targetProfileId` (a Space's own profile),
+// so a newly-scoped Space can start with the same extensions. Webstore extensions are re-fetched +
+// installed; unpacked ones are re-loaded by their on-disk path. We temporarily retarget the active
+// profile to the destination so the existing install paths (which scope to -extensionProfile, captured
+// synchronously) land there, then restore it. Failure UI is suppressed (this is a bulk copy, not a
+// user-initiated single install). Returns the count queued. No-op for the Default profile itself.
+- (NSInteger)importExtensionsIntoProfileId:(NSString*)targetProfileId {
+  if (!targetProfileId.length || [targetProfileId isEqualToString:@"default"]) {
+    return 0;
+  }
+  Profile* def = ProfileManager::GetLastUsedProfileIfLoaded();
+  if (!def) {
+    def = ProfileManager::GetLastUsedProfile();
+  }
+  Profile* target = [self profileForId:targetProfileId];
+  if (!def || !target || def == target) {
+    return 0;
+  }
+  extensions::ExtensionRegistry* defReg = extensions::ExtensionRegistry::Get(def);
+  extensions::ExtensionRegistry* tgtReg = extensions::ExtensionRegistry::Get(target);
+  if (!defReg || !tgtReg) {
+    return 0;
+  }
+  // Snapshot the source list FIRST (installing mutates registries / runs async).
+  struct Imp { std::string id; bool webstore; std::string path; };
+  std::vector<Imp> items;
+  for (const auto& ext : defReg->enabled_extensions()) {
+    if (extensions::Manifest::IsComponentLocation(ext->location())) {
+      continue;  // built-in component extensions aren't user-installable
+    }
+    if (tgtReg->GetExtensionById(ext->id(), extensions::ExtensionRegistry::EVERYTHING)) {
+      continue;  // already present in the destination
+    }
+    items.push_back({ext->id(), ext->from_webstore(), ext->path().value()});
+  }
+  if (items.empty()) {
+    return 0;
+  }
+  // Retarget the active profile so the install paths land in the destination; restore afterwards.
+  NSString* prev = [_activeExtProfileId copy];
+  _activeExtProfileId = [targetProfileId copy];
+  [self extensionProfile];  // ensure the destination's //extensions stack is inited
+  NSInteger n = 0;
+  for (const auto& it : items) {
+    if (it.webstore) {
+      [self fetchAndInstallCRXForId:base::SysUTF8ToNSString(it.id)
+                    expectedVersion:base::Version()
+                  suppressFailureUI:YES];
+    } else {
+      [self loadExtensionFromPath:base::SysUTF8ToNSString(it.path)];
+    }
+    ++n;
+  }
+  _activeExtProfileId = prev;
+  NSLog(@"[MelonEngine] importExtensionsIntoProfileId '%@': queued %ld extension(s)", targetProfileId,
+        (long)n);
+  [self notifyExtensionObservers];
+  return n;
 }
 
 // Re-download + reinstall every web-store extension. CrxInstaller installs only a strictly newer version

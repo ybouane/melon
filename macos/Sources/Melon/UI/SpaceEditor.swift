@@ -60,7 +60,7 @@ enum SpaceEditor {
         let view = SpaceEditorView(
             space: space, model: model,
             onLivePreview: { hex in if let space { model.previewAccent(space.id, hex) } },
-            onSave: { name, icon, accent, folder, ssh, profileId in
+            onSave: { name, icon, accent, folder, ssh, profileId, importExtensions in
                 if let space {
                     var patch: [String: Any] = ["name": name, "accent": accent, "icon": icon]
                     if let profileId, !profileId.isEmpty { patch["profileId"] = profileId }
@@ -72,8 +72,13 @@ enum SpaceEditor {
                         patch["folder"] = NSNull()    // cleared → folder-less (browse) space
                     }
                     model.updateSpace(space.id, patch)
+                    // Existing space: the profileId is already resolved (own == the space id), so import now.
+                    if importExtensions, let pid = profileId ?? (space.profileId.isEmpty ? nil : space.profileId) {
+                        _ = EngineBridge.shared.engine?.importExtensions?(intoProfileId: pid)
+                    }
                 } else {
-                    model.createSpace(name: name, folder: folder, icon: icon, accent: accent, ssh: ssh, profileId: profileId)
+                    model.createSpace(name: name, folder: folder, icon: icon, accent: accent, ssh: ssh,
+                                      profileId: profileId, importExtensionsFromDefault: importExtensions)
                 }
                 model.endLivePreview()
                 dismiss()
@@ -164,7 +169,7 @@ private struct SpaceEditorView: View {
     let space: Space?
     @ObservedObject var model: AppModel
     var onLivePreview: (_ hex: String) -> Void
-    var onSave: (_ name: String, _ icon: String, _ accent: String, _ folder: String?, _ ssh: String?, _ profileId: String?) -> Void
+    var onSave: (_ name: String, _ icon: String, _ accent: String, _ folder: String?, _ ssh: String?, _ profileId: String?, _ importExtensions: Bool) -> Void
     var onCancel: () -> Void
 
     @State private var name: String
@@ -183,11 +188,13 @@ private struct SpaceEditorView: View {
     @State private var sshStatus: (ok: Bool, msg: String)? = nil
     /// "" = the shared Default profile; "__own__" = an isolated own profile; else a named profile's id.
     @State private var profileId: String = ""
+    /// On save, copy the Default profile's extensions into this Space's (scoped) profile.
+    @State private var importExt: Bool = false
     /// Color: presets shown by default; the full picker is revealed on demand.
     @State private var showPicker = false
 
     init(space: Space?, model: AppModel, onLivePreview: @escaping (String) -> Void,
-         onSave: @escaping (String, String, String, String?, String?, String?) -> Void, onCancel: @escaping () -> Void) {
+         onSave: @escaping (String, String, String, String?, String?, String?, Bool) -> Void, onCancel: @escaping () -> Void) {
         self.space = space; self.model = model; self.onLivePreview = onLivePreview
         self.onSave = onSave; self.onCancel = onCancel
         // New spaces default to the shared "Default" profile (""); an existing space shows its actual
@@ -263,7 +270,7 @@ private struct SpaceEditorView: View {
                     if profileId == "__own__" { pid = space?.id ?? "__own__" }
                     else if profileId.isEmpty { pid = defaultProfileId }
                     else { pid = profileId }
-                    onSave(nm, icon, accentHex, f.folder, f.ssh, pid)
+                    onSave(nm, icon, accentHex, f.folder, f.ssh, pid, importExt && profileIsScoped)
                 } label: { Text(space == nil ? "Create Space" : "Save").frame(minWidth: 96) }
                     .buttonStyle(SoftButton(prominent: true)).keyboardShortcut(.defaultAction)
             }
@@ -285,6 +292,12 @@ private struct SpaceEditorView: View {
     /// The shared "Default" profile id (named "Default", else the first profile).
     private var defaultProfileId: String? {
         model.profiles.first { $0.name == "Default" }?.id ?? model.profiles.first?.id
+    }
+
+    /// True when the Space is on a SCOPED (non-Default) profile — the only case where importing the
+    /// Default profile's extensions makes sense (extensions are per-profile).
+    private var profileIsScoped: Bool {
+        profileId == "__own__" || (!profileId.isEmpty && profileId != defaultProfileId)
     }
 
     private var profilePicker: some View {
@@ -323,6 +336,13 @@ private struct SpaceEditorView: View {
             }.menuStyle(.borderlessButton)
             Text("Spaces on the same profile share cookies, logins, history & extensions.")
                 .font(.system(size: 10.5)).foregroundStyle(EditorTheme.label)
+            if profileIsScoped {
+                Toggle(isOn: $importExt) {
+                    Text("Import extensions from the Default profile")
+                        .font(.system(size: 11.5)).foregroundStyle(EditorTheme.text)
+                }
+                .toggleStyle(.checkbox).padding(.top, 4)
+            }
         }
     }
 

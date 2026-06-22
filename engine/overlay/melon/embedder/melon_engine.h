@@ -306,10 +306,22 @@ NS_ASSUME_NONNULL_BEGIN
 // load and waits briefly for completion), or nil on failure.
 - (nullable NSString*)loadExtensionFromPath:(NSString*)path;
 
-// Installed extensions as dicts: id, name, version, iconURL, enabled, optionsURL.
+// Installed extensions as dicts: id, name, version, iconURL, enabled, optionsURL. Scoped to the ACTIVE
+// extension profile (-setActiveExtensionProfileId:), so this reflects only the current Space's extensions.
 - (NSArray<NSDictionary<NSString*, id>*>*)listExtensions;
 - (void)setExtension:(NSString*)extId enabled:(BOOL)enabled;
 - (void)removeExtension:(NSString*)extId;
+
+// Scope extension operations (list/install/load/popup) to a Space's profile. The shell calls this on
+// every Space switch with the Space's profileId (the same value its tabs use); pass nil/"" for the
+// shared Default profile. Extensions are per-Space: an extension installed in one Space's profile does
+// not appear in another's.
+- (void)setActiveExtensionProfileId:(nullable NSString*)profileId
+    NS_SWIFT_NAME(setActiveExtensionProfileId(_:));
+// Copy every user extension from the Default profile into `profileId` (for a newly-scoped Space).
+// Returns the number queued for import.
+- (NSInteger)importExtensionsIntoProfileId:(NSString*)profileId
+    NS_SWIFT_NAME(importExtensions(intoProfileId:));
 // The extension's options page hosted in an extension-process WebContents (so it isn't blocked); the
 // shell shows the returned view in a window and calls -closeExtensionOptionsView: when it closes.
 - (nullable NSView*)makeExtensionOptionsViewForId:(NSString*)extId;

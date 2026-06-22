@@ -205,6 +205,11 @@ final class EngineBridge {
     func installExtension(fromWebStoreId id: String)
     /// Register a callback fired when the installed-extension set changes.
     func observeExtensions(_ onChange: @escaping () -> Void)
+    /// Scope extension operations to a Space's profile (extensions are per-Space). Called on every Space
+    /// switch with the Space's profileId; nil/"" = the shared Default profile.
+    @objc optional func setActiveExtensionProfileId(_ profileId: String?)
+    /// Copy the Default profile's extensions into `profileId` (for a newly-scoped Space). Returns the count.
+    @objc optional func importExtensions(intoProfileId profileId: String) -> Int
 
     // Engine-side extension loading (Chromium //extensions) — used when running on the engine
     // instead of WKWebExtension (which is WebKit-only). Optional: present once the framework adds them.

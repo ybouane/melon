@@ -613,6 +613,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 // the active pane's outline keeps the previous Space's colour.
                 self.syncActiveSpaceAccent()
                 self.browser.currentSpaceId = id
+                // Extensions are per-Space: point the engine at this Space's profile (same profileId its
+                // tabs use) so the toolbar shows only this Space's extensions. The engine notifies the
+                // WebExtensionsManager, which re-queries the scoped list.
+                let pid = id.flatMap { SpaceProfiles.map[$0] } ?? id ?? "default"
+                EngineBridge.shared.engine?.setActiveExtensionProfileId?(pid)
                 // Force EVERY pane's focus-outline to the new accent: a reused pane whose ring/split state
                 // didn't change skips updateBorder() in refreshContent, so its outline kept the old color.
                 self.browser.hostView?.refreshPaneAccents()

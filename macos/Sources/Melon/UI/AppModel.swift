@@ -194,7 +194,7 @@ final class AppModel: ObservableObject {
     }
 
     func createSpace(name: String, folder: String?, icon: String? = nil, accent: String? = nil, ssh: String? = nil,
-                     profileId: String? = nil) {
+                     profileId: String? = nil, importExtensionsFromDefault: Bool = false) {
         var params: [String: Any] = ["name": name]
         if let folder, !folder.isEmpty {
             var fb: [String: Any] = ["path": folder]
@@ -205,7 +205,12 @@ final class AppModel: ObservableObject {
         if let accent, !accent.isEmpty { params["accent"] = accent }
         if let profileId, !profileId.isEmpty { params["profileId"] = profileId }
         Task {
-            _ = try? await client.call("spaces.create", params: params, as: Space.self)
+            let created = try? await client.call("spaces.create", params: params, as: Space.self)
+            // The Core assigns the final profileId (an own profile == the new space's id). Import the
+            // Default profile's extensions into it now that we know it.
+            if importExtensionsFromDefault, let pid = created?.profileId {
+                _ = EngineBridge.shared.engine?.importExtensions?(intoProfileId: pid)
+            }
             await refresh()
         }
     }
