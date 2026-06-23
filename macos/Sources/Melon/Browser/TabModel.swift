@@ -785,6 +785,7 @@ final class BrowserModel: ObservableObject {
     /// not currently split, this just splits with a new blank tab (same as toggleSplit's split branch).
     func addPane() {
         guard let active = activeTabId else { return }
+        guard paneOrder.count < PaneNode.maxPanesPerAxis else { NSSound.beep(); return }   // ≤4 panes per row
         let id = newTab(activate: false)
         if paneOrder.contains(active) { paneOrder.append(id) } else { paneOrder = [active, id] }
         bindSplitGroup(paneOrder)
@@ -827,6 +828,7 @@ final class BrowserModel: ObservableObject {
     /// Add a fresh blank pane immediately to the left (`before`) or right of `id` (Add Left/Right Split).
     func addPaneBeside(_ id: UUID, before: Bool) {
         guard let i = paneOrder.firstIndex(of: id) else { addPane(); return }
+        guard paneOrder.count < PaneNode.maxPanesPerAxis else { NSSound.beep(); return }   // ≤4 panes per row
         let newId = newTab(activate: false)
         paneOrder.insert(newId, at: before ? i : i + 1)
         bindSplitGroup(paneOrder)
@@ -898,6 +900,7 @@ final class BrowserModel: ObservableObject {
         // Start from the current panes (or the active tab if not yet split), excluding the dragged tab.
         var panes = (paneOrder.isEmpty ? [activeTabId].compactMap { $0 } : paneOrder).filter { $0 != id }
         if panes.isEmpty, let other = visibleTabs.first(where: { $0.id != id })?.id { panes = [other] }
+        guard panes.count < PaneNode.maxPanesPerAxis else { NSSound.beep(); return }   // ≤4 panes per row
         let at = max(0, min(index ?? panes.count, panes.count))
         panes.insert(id, at: at)
         paneOrder = panes
@@ -910,24 +913,43 @@ final class BrowserModel: ObservableObject {
     /// Back-compat shim for the older two-pane drop API (left/right half).
     func splitWithTab(_ id: UUID, onLeft: Bool) { splitWithTab(id, at: onLeft ? 0 : nil) }
 
-    /// Drop a tab onto a pane EDGE — split THAT pane on that side, building/extending an arbitrary grid
-    /// (the flexible columns/rows/combination layout, e.g. `A B / C B`). `id` may be a fresh tab or an
-    /// existing pane being rearranged (removed from its old slot first).
-    func splitWithTab(_ id: UUID, onEdgeOf target: UUID, edge: PaneEdge) {
-        wakeIfNeeded(id)
-        guard hosts[id] != nil, hosts[target] != nil, id != target else { return }
+    /// Build the candidate grid for dropping `id` on `target`'s `edge` — `id` is removed from its old slot
+    /// first when it's already a pane (a rearrange), then inserted FLAT where the axes line up. Returns nil
+    /// for an unknown tab or a self-drop. Pure (no mutation) so the drag hint can preview legality.
+    private func paneTreeInserting(_ id: UUID, onEdgeOf target: UUID, edge: PaneEdge) -> PaneNode? {
+        guard info(id) != nil, info(target) != nil, id != target else { return nil }
         var base = effectivePaneTree()
         if let b = base, b.contains(id) { base = b.removing(id) }   // rearranging an existing pane
-        let newTree: PaneNode
-        if let b = base, b.contains(target) {
-            newTree = b.splittingLeaf(target, with: id, edge: edge)
-        } else {
-            let ax: SplitAxis = (edge == .left || edge == .right) ? .horizontal : .vertical
-            let kids = (edge == .left || edge == .top)
-                ? [PaneNode(leaf: id), PaneNode(leaf: target)] : [PaneNode(leaf: target), PaneNode(leaf: id)]
-            newTree = PaneNode(axis: ax, children: kids, fractions: [0.5, 0.5])
-        }
+        if let b = base, b.contains(target) { return b.splitInserting(target, with: id, edge: edge) }
+        let ax: SplitAxis = (edge == .left || edge == .right) ? .horizontal : .vertical
+        let kids = (edge == .left || edge == .top)
+            ? [PaneNode(leaf: id), PaneNode(leaf: target)] : [PaneNode(leaf: target), PaneNode(leaf: id)]
+        return PaneNode(axis: ax, children: kids, fractions: [0.5, 0.5])
+    }
+
+    /// Would dropping `id` on `target`'s `edge` stay within the 4-per-axis / depth-3 limits? Gates the
+    /// drop highlight during a drag so the user never sees an illegal target light up.
+    func canPlacePane(_ id: UUID, onEdgeOf target: UUID, edge: PaneEdge) -> Bool {
+        paneTreeInserting(id, onEdgeOf: target, edge: edge)?.withinLimits ?? false
+    }
+
+    /// Drop a tab onto a pane EDGE — split THAT pane on that side, building/extending an arbitrary grid
+    /// (the flexible columns/rows/combination layout, e.g. `A B / C B`). `id` may be a fresh tab or an
+    /// existing pane being rearranged. Refused (with a beep) if it would exceed 4 columns/rows or 3 levels.
+    func splitWithTab(_ id: UUID, onEdgeOf target: UUID, edge: PaneEdge) {
+        wakeIfNeeded(id)
+        guard let newTree = paneTreeInserting(id, onEdgeOf: target, edge: edge) else { return }
+        guard newTree.withinLimits else { NSSound.beep(); return }
         applyPaneTree(newTree, focus: id)
+    }
+
+    /// Pull a pane OUT of its split and reposition it in the sidebar as a standalone tab (drag a pane's
+    /// address bar onto the tab list). The remaining panes stay split; a detached pane from the CURRENT
+    /// split is shown full + focused (you grabbed it, so you land on it).
+    func pullPaneOut(_ id: UUID, before target: UUID?) {
+        if paneOrder.contains(id) && paneOrder.count >= 2 { separateFromSplit(id) }
+        else if info(id)?.splitId != nil { unbindFromSplit([id]) }
+        moveTab(id, before: target)
     }
 
     /// Adopt a new structure tree: sync membership/group/axis, focus a pane, persist + relayout.
