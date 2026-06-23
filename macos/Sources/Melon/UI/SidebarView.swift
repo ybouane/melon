@@ -958,25 +958,38 @@ private struct SplitPaneChip: View {
     @Environment(\.spaceAccentHex) private var accentHex
 
     var body: some View {
-        HStack(spacing: 6) {
-            Favicon(tab: tab, size: 15)
-            Text(tab.title.isEmpty ? "New Tab" : tab.title)
-                .font(.system(size: 12))
-                .foregroundStyle(active ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex))
-                .lineLimit(1).truncationMode(.tail)
-            Spacer(minLength: 0)
-            Button(action: closePane) {
-                Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: 16, height: 16)
-                    .contentShape(Rectangle())
-            }.buttonStyle(.plain).help("Remove from split").opacity(hover || active ? 1 : 0.65)
+        // Collapse progressively with the allotted width so chips in a dense/nested grid never overflow and
+        // clip the sidebar: full (icon + title + ✕) → icon + ✕ → icon only.
+        GeometryReader { geo in
+            let w = geo.size.width
+            let showTitle = w >= 80
+            let showClose = w >= 46
+            HStack(spacing: showTitle ? 6 : 0) {
+                Favicon(tab: tab, size: 15)
+                if showTitle {
+                    Text(tab.title.isEmpty ? "New Tab" : tab.title)
+                        .font(.system(size: 12))
+                        .foregroundStyle(active ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex))
+                        .lineLimit(1).truncationMode(.tail)
+                }
+                if showTitle || showClose { Spacer(minLength: 0) }
+                if showClose {
+                    Button(action: closePane) {
+                        Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: 16, height: 16)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain).help("Remove from split").opacity(hover || active ? 1 : 0.65)
+                }
+            }
+            .padding(.leading, showTitle ? 8 : 0).padding(.trailing, showClose ? 3 : 0).padding(.vertical, 6)
+            .frame(width: w, height: 30, alignment: showTitle || showClose ? .leading : .center)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.framePill(accentHex, active: active)))
+            .contentShape(Rectangle())
+            .onTapGesture(perform: focus)
+            .onHover { hover = $0 }
+            .help(tab.title.isEmpty ? "New Tab" : tab.title)
         }
-        .padding(.leading, 8).padding(.trailing, 3).padding(.vertical, 6)
-        .frame(maxWidth: .infinity)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.framePill(accentHex, active: active)))
-        .contentShape(Rectangle())
-        .onTapGesture(perform: focus)
-        .onHover { hover = $0 }
+        .frame(height: 30)
     }
 }
 
