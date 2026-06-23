@@ -17,6 +17,25 @@ final class PaneNode {
 
     var isLeaf: Bool { tabId != nil }
 
+    /// Hard limits on a split layout (premium grids stay legible — Arc tops out around the same):
+    /// at most 4 panes along any one axis (≤4 columns / ≤4 rows per split node) and at most 3 levels of
+    /// nesting. `splitInserting`/`canInsert` enforce these so a drag never builds an unreadable grid.
+    static let maxPanesPerAxis = 4
+    static let maxDepth = 3
+
+    /// Levels of nesting: a leaf is 0, a flat row/column is 1, `A B / C B` is 2, the deepest test grid is 3.
+    var depth: Int {
+        guard tabId == nil else { return 0 }
+        return 1 + (children.map(\.depth).max() ?? 0)
+    }
+    /// The widest split anywhere in the tree (most children of any one split node) — the "columns OR rows".
+    var widestSplit: Int {
+        guard tabId == nil else { return 0 }
+        return max(children.count, children.map(\.widestSplit).max() ?? 0)
+    }
+    /// Within both hard limits (≤4 per axis, ≤3 deep)?
+    var withinLimits: Bool { depth <= PaneNode.maxDepth && widestSplit <= PaneNode.maxPanesPerAxis }
+
     init(leaf id: UUID) { tabId = id; axis = .horizontal; children = []; fractions = [] }
     init(axis: SplitAxis, children: [PaneNode], fractions: [CGFloat]) {
         tabId = nil; self.axis = axis; self.children = children
@@ -64,6 +83,37 @@ final class PaneNode {
             return PaneNode(axis: ax, children: order, fractions: [0.5, 0.5])
         }
         return PaneNode(axis: axis, children: children.map { $0.splittingLeaf(target, with: newId, edge: edge) },
+                        fractions: fractions)
+    }
+
+    /// Insert `newId` next to leaf `target` on `edge`, preferring a FLAT grid: if `target`'s parent split
+    /// already runs along the drop axis, the new pane joins it as a sibling (a 3rd/4th column or row) rather
+    /// than nesting a fresh 2-pane split — so `A|B`, drop-right-of-B → `A|B|new` (flat), not `A|[B|new]`
+    /// (nested). Only nests (deepening the tree) when the axes differ. Returns the new root.
+    func splitInserting(_ target: UUID, with newId: UUID, edge: PaneEdge) -> PaneNode {
+        let newAxis: SplitAxis = (edge == .left || edge == .right) ? .horizontal : .vertical
+        let before = (edge == .left || edge == .top)
+        // A bare leaf root has no parent to merge into → make the 2-pane split here.
+        if let id = tabId {
+            guard id == target else { return self }
+            let pair = before ? [PaneNode(leaf: newId), PaneNode(leaf: target)]
+                              : [PaneNode(leaf: target), PaneNode(leaf: newId)]
+            return PaneNode(axis: newAxis, children: pair, fractions: [0.5, 0.5])
+        }
+        // A split node: if `target` is a DIRECT child leaf, decide here (merge vs nest) where we can see the
+        // parent axis. Otherwise recurse into the subtree that contains it.
+        if let idx = children.firstIndex(where: { $0.tabId == target }) {
+            var kids = children
+            if axis == newAxis {                              // same axis → flat sibling insert (re-equalize)
+                kids.insert(PaneNode(leaf: newId), at: before ? idx : idx + 1)
+                return PaneNode(axis: axis, children: kids, fractions: [])
+            }
+            let pair = before ? [PaneNode(leaf: newId), PaneNode(leaf: target)]   // cross axis → nest a 2-pane
+                              : [PaneNode(leaf: target), PaneNode(leaf: newId)]
+            kids[idx] = PaneNode(axis: newAxis, children: pair, fractions: [0.5, 0.5])
+            return PaneNode(axis: axis, children: kids, fractions: fractions)
+        }
+        return PaneNode(axis: axis, children: children.map { $0.splitInserting(target, with: newId, edge: edge) },
                         fractions: fractions)
     }
 
