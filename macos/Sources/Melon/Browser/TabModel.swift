@@ -808,35 +808,6 @@ final class BrowserModel: ObservableObject {
         saveSplitLayout()
     }
 
-    /// Move a pane one slot toward the start (dir<0) or end (dir>0) of the split (Move Left / Move Right).
-    func movePaneSide(_ id: UUID, by dir: Int) {
-        guard let i = paneOrder.firstIndex(of: id) else { return }
-        let j = i + dir
-        guard j >= 0, j < paneOrder.count else { return }
-        paneOrder.swapAt(i, j)
-        if splitFractions.count == paneOrder.count { splitFractions.swapAt(i, j) }  // sizes follow the pane
-        refreshContent()
-    }
-
-    /// True if `id` can move toward the start (dir<0) / end (dir>0) of the split (drives menu enablement).
-    func canMovePane(_ id: UUID, by dir: Int) -> Bool {
-        guard let i = paneOrder.firstIndex(of: id) else { return false }
-        let j = i + dir
-        return j >= 0 && j < paneOrder.count
-    }
-
-    /// Add a fresh blank pane immediately to the left (`before`) or right of `id` (Add Left/Right Split).
-    func addPaneBeside(_ id: UUID, before: Bool) {
-        guard let i = paneOrder.firstIndex(of: id) else { addPane(); return }
-        guard paneOrder.count < PaneNode.maxPanesPerAxis else { NSSound.beep(); return }   // ≤4 panes per row
-        let newId = newTab(activate: false)
-        paneOrder.insert(newId, at: before ? i : i + 1)
-        bindSplitGroup(paneOrder)
-        splitFractions = []   // re-equalize when the pane count changes
-        if activeTabId == nil { activeTabId = id }
-        refreshContent()
-    }
-
     /// Remove `id` from its split AND switch to it as a standalone full tab (Separate Tab from Split):
     /// the tab leaves the split, the split continues with the rest, and the separated tab becomes active.
     func separateFromSplit(_ id: UUID) {
@@ -920,7 +891,7 @@ final class BrowserModel: ObservableObject {
         guard info(id) != nil, info(target) != nil, id != target else { return nil }
         var base = effectivePaneTree()
         if let b = base, b.contains(id) { base = b.removing(id) }   // rearranging an existing pane
-        if let b = base, b.contains(target) { return b.splitInserting(target, with: id, edge: edge) }
+        if let b = base, b.contains(target) { return b.splitInserting(target, with: id, edge: edge).flattened() }
         let ax: SplitAxis = (edge == .left || edge == .right) ? .horizontal : .vertical
         let kids = (edge == .left || edge == .top)
             ? [PaneNode(leaf: id), PaneNode(leaf: target)] : [PaneNode(leaf: target), PaneNode(leaf: id)]
@@ -943,6 +914,20 @@ final class BrowserModel: ObservableObject {
         applyPaneTree(newTree, focus: id)
     }
 
+    /// Can a fresh pane be added on `edge` of pane `id` without breaking the 4-per-axis / depth-3 limits?
+    /// Drives the directional split menu's enablement (a grayed-out "Split Down" when the column is full).
+    func canSplitPane(_ id: UUID, on edge: PaneEdge) -> Bool {
+        guard let base = effectivePaneTree(), base.contains(id) else { return true }   // single pane → always ok
+        return base.splitInserting(id, with: UUID(), edge: edge).flattened().withinLimits
+    }
+
+    /// Add a fresh blank pane on `edge` of pane `id` — the directional "Split Left/Right/Up/Down" menu
+    /// actions, building the grid through the same edge-split path as drag-to-split (limit-checked).
+    func addPaneOnEdge(_ id: UUID, edge: PaneEdge) {
+        guard canSplitPane(id, on: edge) else { NSSound.beep(); return }
+        splitWithTab(newTab(activate: false), onEdgeOf: id, edge: edge)
+    }
+
     /// Pull a pane OUT of its split and reposition it in the sidebar as a standalone tab (drag a pane's
     /// address bar onto the tab list). The remaining panes stay split; a detached pane from the CURRENT
     /// split is shown full + focused (you grabbed it, so you land on it).
@@ -954,7 +939,7 @@ final class BrowserModel: ObservableObject {
 
     /// Adopt a new structure tree: sync membership/group/axis, focus a pane, persist + relayout.
     private func applyPaneTree(_ tree: PaneNode, focus: UUID?) {
-        paneTree = tree
+        paneTree = tree.flattened()   // keep stored grids normalized (no redundant same-axis nesting)
         paneOrder = tree.leaves
         if paneOrder.count >= 2 { bindSplitGroup(paneOrder) } else { unbindFromSplit(paneOrder); paneTree = nil }
         if let t = paneTree, !t.isLeaf { splitAxis = t.axis }
