@@ -137,7 +137,22 @@ struct PaneHeader: View {
         .overlay(Capsule().stroke(Theme.framePill(accent, active: false), lineWidth: 1))
         .contentShape(Capsule())
         .onHover { capsuleHover = $0 }
+        // CLICK the address pill → URL prompt; DRAG it → detach this tab and move it (to another pane
+        // position in the split grid, or out to the sidebar). A cancelled drag leaves the tab exactly where
+        // it was — the layout only changes on a committed drop. SwiftUI distinguishes tap vs drag for us.
         .onTapGesture { browser.focusPane(tabId); openCommandBar() }
+        .onDrag {
+            browser.focusPane(tabId)
+            return TabDragState.begin(tabId)
+        } preview: {
+            TabDragChip(title: dragTitle, iconURL: info?.url, systemIcon: nil)
+        }
+    }
+
+    /// Short label for the drag chip — the host (or tool name), never the full URL.
+    private var dragTitle: String {
+        if let t = info?.title, !t.isEmpty, t != "Melon" { return t }
+        return addressText
     }
 
     private func copyURL() {
@@ -274,12 +289,25 @@ struct ToolHeader: View {
     var body: some View {
         HStack(spacing: 8) {
             // Title cluster — dimmed when this pane isn't focused (mirrors the web pane's collapsed bar).
-            Image(systemName: ToolHeader.icon(toolKind))
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Theme.frameText(accent).opacity(focused ? 0.85 : 0.45))
-            Text(title).font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(focused ? Theme.frameText(accent) : Theme.frameTextFaint(accent))
-                .lineLimit(1)
+            // It doubles as the DRAG HANDLE for a native web-app tab (terminal/editor/…): drag the title to
+            // detach this pane and drop it elsewhere in the grid or out to the sidebar. A cancelled drag is a
+            // no-op (the pane returns to where it was).
+            HStack(spacing: 8) {
+                Image(systemName: ToolHeader.icon(toolKind))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Theme.frameText(accent).opacity(focused ? 0.85 : 0.45))
+                Text(title).font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(focused ? Theme.frameText(accent) : Theme.frameTextFaint(accent))
+                    .lineLimit(1)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { browser.focusPane(tabId) }
+            .onDrag {
+                browser.focusPane(tabId)
+                return TabDragState.begin(tabId)
+            } preview: {
+                TabDragChip(title: title, iconURL: nil, systemIcon: ToolHeader.icon(toolKind))
+            }
             Spacer(minLength: 8)
             // A recording in progress is always stoppable, even on an inactive pane.
             if #available(macOS 13.0, *) { RecordingStopPill() }
@@ -465,5 +493,34 @@ private struct RecordingStopPill: View {
             }
             .buttonStyle(.plain).help("Stop recording").padding(.leading, 2)
         }
+    }
+}
+
+/// The floating chip shown under the cursor while dragging a pane by its address bar / tool title — a
+/// compact favicon + title pill, so moving a tab between split slots (or to the sidebar) feels tactile and
+/// premium, matching the sidebar tab-drag affordance.
+struct TabDragChip: View {
+    let title: String
+    var iconURL: String? = nil
+    var systemIcon: String? = nil
+
+    var body: some View {
+        HStack(spacing: 7) {
+            if let systemIcon {
+                Image(systemName: systemIcon).font(.system(size: 12, weight: .medium))
+            } else if let iconURL, let img = FaviconCache.shared.image(for: iconURL) {
+                Image(nsImage: img).resizable().scaledToFit().frame(width: 15, height: 15)
+            } else {
+                Image(systemName: "globe").font(.system(size: 12))
+            }
+            Text(title.isEmpty ? "New Tab" : title)
+                .font(.system(size: 12.5, weight: .medium)).lineLimit(1).truncationMode(.tail)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 11).padding(.vertical, 7)
+        .frame(maxWidth: 240)
+        .background(Color(white: 0.16), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
+        .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
     }
 }
