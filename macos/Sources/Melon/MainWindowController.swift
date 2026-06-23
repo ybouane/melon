@@ -150,6 +150,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 self.browser.splitWithTab(e, onEdgeOf: c, edge: .right)              // (A/(C|E)) | (B/D)
                 let nm: [UUID: String] = [a: "A", b: "B", c: "C", d: "D", e: "E"]
                 NSLog("[Melon] grid-test: BUILT leaves=\(self.browser.paneTree?.leaves.count ?? -1) tree=\(self.browser.paneTree?.describe { nm[$0] ?? "?" } ?? "nil")")
+                // Limit probes — the layout already sits at depth 3, so a deeper split must be REFUSED and
+                // canPlacePane must agree. Splitting E vertically would nest a 4th level under split(h,[C,E]).
+                let f = self.browser.newTab(activate: false)
+                let canDeeper = self.browser.canPlacePane(f, onEdgeOf: e, edge: .bottom)
+                self.browser.splitWithTab(f, onEdgeOf: e, edge: .bottom)
+                NSLog("[Melon] grid-test: LIMIT depth>3 canPlace=\(canDeeper) leavesAfter=\(self.browser.paneTree?.leaves.count ?? -1) (expect canPlace=false leavesAfter=5)")
             }
         }
         // Dev: --melon-test-littlearc opens a Little Arc peek window (to screenshot it).
