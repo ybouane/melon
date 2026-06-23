@@ -251,7 +251,11 @@ final class TabHostView: NSView {
         let span = (horizontal ? frame.width : frame.height) - dw * CGFloat(n - 1)
         var pos = horizontal ? frame.minX : frame.maxY           // vertical lays out top→down (AppKit y up)
         for i in 0..<n {
-            let len = (span * fr[i]).rounded()
+            // Last child fills the exact remaining span to the parent's far edge, so per-child rounding
+            // never accumulates into a 1px gap/overlap on the final pane (clean grid at any depth).
+            let len = i == n - 1
+                ? max(0, horizontal ? frame.maxX - pos : pos - frame.minY)
+                : (span * fr[i]).rounded()
             let childFrame = horizontal
                 ? NSRect(x: pos, y: frame.minY, width: len, height: frame.height)
                 : NSRect(x: frame.minX, y: pos - len, width: frame.width, height: len)
