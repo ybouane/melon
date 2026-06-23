@@ -137,22 +137,9 @@ struct PaneHeader: View {
         .overlay(Capsule().stroke(Theme.framePill(accent, active: false), lineWidth: 1))
         .contentShape(Capsule())
         .onHover { capsuleHover = $0 }
-        // CLICK the address pill → URL prompt; DRAG it → detach this tab and move it (to another pane
-        // position in the split grid, or out to the sidebar). A cancelled drag leaves the tab exactly where
-        // it was — the layout only changes on a committed drop. SwiftUI distinguishes tap vs drag for us.
+        // CLICK the address pill → URL prompt. DRAGGING the header to move the tab is handled in AppKit by
+        // the hosting `DragHostingView` (so it can't fall through to a window move) — see TabHostView.swift.
         .onTapGesture { browser.focusPane(tabId); openCommandBar() }
-        .onDrag {
-            browser.focusPane(tabId)
-            return TabDragState.begin(tabId)
-        } preview: {
-            TabDragChip(title: dragTitle, iconURL: info?.url, systemIcon: nil)
-        }
-    }
-
-    /// Short label for the drag chip — the host (or tool name), never the full URL.
-    private var dragTitle: String {
-        if let t = info?.title, !t.isEmpty, t != "Melon" { return t }
-        return addressText
     }
 
     private func copyURL() {
@@ -206,16 +193,8 @@ struct PaneHeader: View {
 
     private var splitMenu: some View {
         Menu {
-            Button("Split Right / Add Pane") { browser.addPane() }
-            Divider()
-            Button { browser.setSplitAxis(.horizontal) } label: {
-                Label("Side by Side", systemImage: browser.splitAxis == .horizontal ? "checkmark" : "rectangle.split.2x1")
-            }.disabled(!browser.isSplit)
-            Button { browser.setSplitAxis(.vertical) } label: {
-                Label("Stacked (Top / Bottom)", systemImage: browser.splitAxis == .vertical ? "checkmark" : "rectangle.split.1x2")
-            }.disabled(!browser.isSplit)
-            Divider()
-            Button(browser.isSplit ? "Close Split" : "New Split View") { browser.toggleSplit() }
+            // Solo pane → start a grid by splitting THIS tab on a side (same path as drag-to-split).
+            directionalSplits(for: tabId, browser: browser)
         } label: {
             Image(systemName: "rectangle.split.2x1").font(.system(size: 13))
                 .frame(width: 30, height: 30).foregroundStyle(Theme.frameText(accent).opacity(0.8))
@@ -241,27 +220,34 @@ struct PaneHeader: View {
 
     @ViewBuilder var splitPaneMenu: some View {
         Menu {
-            Button { browser.movePaneSide(tabId, by: -1) } label: { Label("Move Left", systemImage: "arrow.left") }
-                .disabled(!browser.canMovePane(tabId, by: -1))
-            Button { browser.movePaneSide(tabId, by: 1) } label: { Label("Move Right", systemImage: "arrow.right") }
-                .disabled(!browser.canMovePane(tabId, by: 1))
+            // Add a pane on any side of THIS pane (builds the 2-D grid; disabled when the row/column is full
+            // or the layout is already 3 levels deep). Drag the address bar to MOVE a pane instead.
+            directionalSplits(for: tabId, browser: browser)
             Divider()
-            Button { browser.addPaneBeside(tabId, before: false) } label: { Label("Add Right Split", systemImage: "rectangle.righthalf.inset.filled") }
-            Button { browser.addPaneBeside(tabId, before: true) } label: { Label("Add Left Split", systemImage: "rectangle.lefthalf.inset.filled") }
-            Divider()
-            Button { browser.setSplitAxis(.horizontal) } label: { Label("Side by Side", systemImage: browser.splitAxis == .horizontal ? "checkmark" : "rectangle.split.2x1") }
-            Button { browser.setSplitAxis(.vertical) } label: { Label("Stacked (Top / Bottom)", systemImage: browser.splitAxis == .vertical ? "checkmark" : "rectangle.split.1x2") }
-            Divider()
-            Button { browser.separateFromSplit(tabId) } label: { Label("Separate Tab from Split", systemImage: "rectangle.badge.minus") }
-            Button(role: .destructive) { browser.closeTab(tabId) } label: { Label("Close", systemImage: "xmark") }
+            Button { browser.separateFromSplit(tabId) } label: { Label("Separate Tab", systemImage: "rectangle.badge.minus") }
+            Button(role: .destructive) { browser.closePane(tabId) } label: { Label("Close Pane", systemImage: "xmark") }
         } label: {
-            Image(systemName: "rectangle.split.2x1").font(.system(size: 13, weight: .medium))
+            Image(systemName: "square.split.2x2").font(.system(size: 13, weight: .medium))
                 .frame(width: 30, height: 30).foregroundStyle(Theme.frameText(accent).opacity(0.82))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 30)
         .help("Split options")
     }
+}
+
+/// The shared "Split Left / Right / Up / Down" block used by every split menu (regular tabs AND tool tabs).
+/// Each adds a blank pane on that side of `id` via the edge-split path, and disables itself when that side
+/// would push the grid past 4 panes on an axis or 3 levels deep — so the menu always reflects what's legal.
+@MainActor @ViewBuilder func directionalSplits(for id: UUID, browser: BrowserModel) -> some View {
+    Button { browser.addPaneOnEdge(id, edge: .left) } label: { Label("Split Left", systemImage: "rectangle.lefthalf.inset.filled") }
+        .disabled(!browser.canSplitPane(id, on: .left))
+    Button { browser.addPaneOnEdge(id, edge: .right) } label: { Label("Split Right", systemImage: "rectangle.righthalf.inset.filled") }
+        .disabled(!browser.canSplitPane(id, on: .right))
+    Button { browser.addPaneOnEdge(id, edge: .top) } label: { Label("Split Up", systemImage: "rectangle.tophalf.inset.filled") }
+        .disabled(!browser.canSplitPane(id, on: .top))
+    Button { browser.addPaneOnEdge(id, edge: .bottom) } label: { Label("Split Down", systemImage: "rectangle.bottomhalf.inset.filled") }
+        .disabled(!browser.canSplitPane(id, on: .bottom))
 }
 
 /// The header for an INTERNAL tool tab (terminal / screenshot / editor / …): a slim title bar with the
@@ -289,25 +275,13 @@ struct ToolHeader: View {
     var body: some View {
         HStack(spacing: 8) {
             // Title cluster — dimmed when this pane isn't focused (mirrors the web pane's collapsed bar).
-            // It doubles as the DRAG HANDLE for a native web-app tab (terminal/editor/…): drag the title to
-            // detach this pane and drop it elsewhere in the grid or out to the sidebar. A cancelled drag is a
-            // no-op (the pane returns to where it was).
-            HStack(spacing: 8) {
-                Image(systemName: ToolHeader.icon(toolKind))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Theme.frameText(accent).opacity(focused ? 0.85 : 0.45))
-                Text(title).font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(focused ? Theme.frameText(accent) : Theme.frameTextFaint(accent))
-                    .lineLimit(1)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture { browser.focusPane(tabId) }
-            .onDrag {
-                browser.focusPane(tabId)
-                return TabDragState.begin(tabId)
-            } preview: {
-                TabDragChip(title: title, iconURL: nil, systemIcon: ToolHeader.icon(toolKind))
-            }
+            // Dragging this header to move the tab is handled in AppKit by the hosting `DragHostingView`.
+            Image(systemName: ToolHeader.icon(toolKind))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Theme.frameText(accent).opacity(focused ? 0.85 : 0.45))
+            Text(title).font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(focused ? Theme.frameText(accent) : Theme.frameTextFaint(accent))
+                .lineLimit(1)
             Spacer(minLength: 8)
             // A recording in progress is always stoppable, even on an inactive pane.
             if #available(macOS 13.0, *) { RecordingStopPill() }
@@ -340,21 +314,12 @@ struct ToolHeader: View {
 
     private var toolSplitMenu: some View {
         Menu {
-            Button { browser.movePaneSide(tabId, by: -1) } label: { Label("Move Left", systemImage: "arrow.left") }
-                .disabled(!browser.canMovePane(tabId, by: -1))
-            Button { browser.movePaneSide(tabId, by: 1) } label: { Label("Move Right", systemImage: "arrow.right") }
-                .disabled(!browser.canMovePane(tabId, by: 1))
+            directionalSplits(for: tabId, browser: browser)
             Divider()
-            Button { browser.addPaneBeside(tabId, before: false) } label: { Label("Add Right Split", systemImage: "rectangle.righthalf.inset.filled") }
-            Button { browser.addPaneBeside(tabId, before: true) } label: { Label("Add Left Split", systemImage: "rectangle.lefthalf.inset.filled") }
-            Divider()
-            Button { browser.setSplitAxis(.horizontal) } label: { Label("Side by Side", systemImage: browser.splitAxis == .horizontal ? "checkmark" : "rectangle.split.2x1") }
-            Button { browser.setSplitAxis(.vertical) } label: { Label("Stacked (Top / Bottom)", systemImage: browser.splitAxis == .vertical ? "checkmark" : "rectangle.split.1x2") }
-            Divider()
-            Button { browser.separateFromSplit(tabId) } label: { Label("Separate Tab from Split", systemImage: "rectangle.badge.minus") }
-            Button(role: .destructive) { browser.closeTab(tabId) } label: { Label("Close", systemImage: "xmark") }
+            Button { browser.separateFromSplit(tabId) } label: { Label("Separate Tab", systemImage: "rectangle.badge.minus") }
+            Button(role: .destructive) { browser.closePane(tabId) } label: { Label("Close Pane", systemImage: "xmark") }
         } label: {
-            Image(systemName: "rectangle.split.2x1").font(.system(size: 13, weight: .medium)).frame(width: 30, height: 30)
+            Image(systemName: "square.split.2x2").font(.system(size: 13, weight: .medium)).frame(width: 30, height: 30)
                 .foregroundStyle(Theme.frameText(accent).opacity(0.82)).contentShape(Rectangle())
         }
         .buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 30)
@@ -493,34 +458,5 @@ private struct RecordingStopPill: View {
             }
             .buttonStyle(.plain).help("Stop recording").padding(.leading, 2)
         }
-    }
-}
-
-/// The floating chip shown under the cursor while dragging a pane by its address bar / tool title — a
-/// compact favicon + title pill, so moving a tab between split slots (or to the sidebar) feels tactile and
-/// premium, matching the sidebar tab-drag affordance.
-struct TabDragChip: View {
-    let title: String
-    var iconURL: String? = nil
-    var systemIcon: String? = nil
-
-    var body: some View {
-        HStack(spacing: 7) {
-            if let systemIcon {
-                Image(systemName: systemIcon).font(.system(size: 12, weight: .medium))
-            } else if let iconURL, let img = FaviconCache.shared.image(for: iconURL) {
-                Image(nsImage: img).resizable().scaledToFit().frame(width: 15, height: 15)
-            } else {
-                Image(systemName: "globe").font(.system(size: 12))
-            }
-            Text(title.isEmpty ? "New Tab" : title)
-                .font(.system(size: 12.5, weight: .medium)).lineLimit(1).truncationMode(.tail)
-        }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 11).padding(.vertical, 7)
-        .frame(maxWidth: 240)
-        .background(Color(white: 0.16), in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
-        .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
     }
 }
