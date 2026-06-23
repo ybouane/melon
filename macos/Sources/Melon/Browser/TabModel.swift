@@ -53,7 +53,13 @@ enum SplitAxis { case horizontal, vertical }
 
 /// A split group's saved layout — its orientation + relative pane sizes — keyed by `splitId` so it
 /// survives tab switches and session restore. `axisVertical` avoids depending on SplitAxis's Codable-ness.
-struct SavedSplitLayout: Codable { var axisVertical: Bool; var fractions: [Double] }
+struct SavedSplitLayout: Codable {
+    var axisVertical: Bool
+    var fractions: [Double]
+    /// The full layout tree (grids); when present it supersedes axisVertical/fractions on restore. Optional
+    /// for backward-compat with layouts saved before grids existed.
+    var tree: PaneNode.Saved?
+}
 
 /// One entry in a tab's back/forward session history (PLAN.md §6) — drives the long-press history menu.
 /// `offset` is relative to the current entry: negative = back, 0 = current, positive = forward.
@@ -157,9 +163,13 @@ final class BrowserModel: ObservableObject {
     /// Relative pane sizes along the split axis (parallel to `paneOrder`, summing to 1). Empty = equal.
     /// Updated live by dragging the dividers between panes (resizable splits, §11).
     @Published var splitFractions: [CGFloat] = []
-    /// Saved layout (divider sizes + orientation) PER split group, keyed by the group's `splitId`. A split
-    /// keeps its pane sizes + axis across tab switches and session restore instead of re-equalizing every
-    /// time it's re-shown. Reset for a group only when its pane COUNT changes (add/close pane).
+    /// The pane LAYOUT TREE (binary-space-partition) backing flexible grids — columns, rows, AND nested
+    /// combinations (e.g. `A B / C B`). When it's nil or a single leaf the content is one pane; `paneOrder`
+    /// stays the flat membership list. The tree is the source of STRUCTURE; `effectivePaneTree()` reconciles
+    /// it with `paneOrder` so flat ops (which only touch paneOrder) collapse to a simple row/column.
+    @Published var paneTree: PaneNode?
+    /// Saved layout (the structure tree + legacy sizes/orientation) PER split group, keyed by the group's
+    /// `splitId`. A split keeps its grid + pane sizes across tab switches and session restore.
     @Published var splitLayouts: [UUID: SavedSplitLayout] = [:]
     /// The active Space's accent hex (e.g. "#7AC74F"), pushed from the window controller. Drives the
     /// per-pane header tint so the address bar reads as integrated chrome matching the space frame.
@@ -787,12 +797,14 @@ final class BrowserModel: ObservableObject {
     /// sidebar — only the split slot is removed. Collapses back to a single pane when one is left.
     func closePane(_ id: UUID) {
         guard let i = paneOrder.firstIndex(of: id), paneOrder.count >= 2 else { return }
+        paneTree = effectivePaneTree()?.removing(id)   // collapse the grid around the removed pane
         paneOrder.remove(at: i)
         unbindFromSplit([id])              // the removed tab leaves the group; heal a now-singleton split
-        if paneOrder.count < 2 { unbindFromSplit(paneOrder) }
+        if paneOrder.count < 2 { unbindFromSplit(paneOrder); paneTree = nil }
         splitFractions = []
         if activeTabId == id { activeTabId = paneOrder.first }
         refreshContent()
+        saveSplitLayout()
     }
 
     /// Move a pane one slot toward the start (dir<0) or end (dir>0) of the split (Move Left / Move Right).
@@ -839,19 +851,12 @@ final class BrowserModel: ObservableObject {
 
     /// Switch the split orientation (columns ⇄ rows) — Arc lets you flip a split between left/right and
     /// top/bottom.
+    /// "Side by Side" / "Stacked" — FLATTEN any grid into a simple row/column along `axis`.
     func setSplitAxis(_ axis: SplitAxis) {
-        guard splitAxis != axis else { return }
         splitAxis = axis
+        paneTree = PaneNode.flat(paneOrder, axis: axis)
         saveSplitLayout()
         refreshContent()
-    }
-
-    /// Live divider drag: set the relative pane sizes (parallel to paneOrder, summing to ~1).
-    func setSplitFractions(_ fracs: [CGFloat]) {
-        guard fracs.count == paneOrder.count else { return }
-        splitFractions = fracs
-        saveSplitLayout()
-        // No refreshContent(): the host view re-lays itself; we only persist the sizes for re-layout.
     }
 
     /// The split group currently shown (its shared splitId), or nil if not in a 2+ pane split.
@@ -860,23 +865,30 @@ final class BrowserModel: ObservableObject {
         return info(a)?.splitId
     }
 
-    /// Persist the live axis + fractions for the current split group (called on drag / axis flip).
+    /// Persist the current split group's STRUCTURE (the grid tree) + legacy axis/fractions.
     private func saveSplitLayout() {
         guard let gid = currentSplitGid else { return }
         let fracs = splitFractions.count == paneOrder.count ? splitFractions.map(Double.init) : []
-        splitLayouts[gid] = SavedSplitLayout(axisVertical: splitAxis == .vertical, fractions: fracs)
+        splitLayouts[gid] = SavedSplitLayout(axisVertical: splitAxis == .vertical, fractions: fracs,
+                                             tree: paneTree?.saved)
         persistSession()
     }
 
-    /// Restore a split group's saved axis + fractions when it's re-shown (or after session restore).
-    /// Falls back to an equal split when there's no saved layout / the pane count changed.
+    /// Restore a split group's saved layout when it's re-shown (or after session restore): prefer the
+    /// structure tree (grids), falling back to legacy flat axis+fractions, else an equal split.
     private func restoreSplitLayout(for id: UUID) {
-        guard let gid = info(id)?.splitId, let l = splitLayouts[gid], l.fractions.count == paneOrder.count else {
-            splitFractions = []
-            return
+        guard let gid = info(id)?.splitId, let l = splitLayouts[gid] else {
+            splitFractions = []; paneTree = nil; return
         }
-        splitAxis = l.axisVertical ? .vertical : .horizontal
-        splitFractions = l.fractions.map { CGFloat($0) }
+        if let st = l.tree, let t = PaneNode.from(st, live: Set(paneOrder)), Set(t.leaves) == Set(paneOrder) {
+            paneTree = t
+            if !t.isLeaf { splitAxis = t.axis }
+            splitFractions = []
+        } else {
+            paneTree = nil
+            splitAxis = l.axisVertical ? .vertical : .horizontal
+            splitFractions = l.fractions.count == paneOrder.count ? l.fractions.map { CGFloat($0) } : []
+        }
     }
 
     /// Split the content by dropping a sidebar tab onto the page (Arc): add the dragged tab as a NEW
@@ -897,6 +909,51 @@ final class BrowserModel: ObservableObject {
 
     /// Back-compat shim for the older two-pane drop API (left/right half).
     func splitWithTab(_ id: UUID, onLeft: Bool) { splitWithTab(id, at: onLeft ? 0 : nil) }
+
+    /// Drop a tab onto a pane EDGE — split THAT pane on that side, building/extending an arbitrary grid
+    /// (the flexible columns/rows/combination layout, e.g. `A B / C B`). `id` may be a fresh tab or an
+    /// existing pane being rearranged (removed from its old slot first).
+    func splitWithTab(_ id: UUID, onEdgeOf target: UUID, edge: PaneEdge) {
+        wakeIfNeeded(id)
+        guard hosts[id] != nil, hosts[target] != nil, id != target else { return }
+        var base = effectivePaneTree()
+        if let b = base, b.contains(id) { base = b.removing(id) }   // rearranging an existing pane
+        let newTree: PaneNode
+        if let b = base, b.contains(target) {
+            newTree = b.splittingLeaf(target, with: id, edge: edge)
+        } else {
+            let ax: SplitAxis = (edge == .left || edge == .right) ? .horizontal : .vertical
+            let kids = (edge == .left || edge == .top)
+                ? [PaneNode(leaf: id), PaneNode(leaf: target)] : [PaneNode(leaf: target), PaneNode(leaf: id)]
+            newTree = PaneNode(axis: ax, children: kids, fractions: [0.5, 0.5])
+        }
+        applyPaneTree(newTree, focus: id)
+    }
+
+    /// Adopt a new structure tree: sync membership/group/axis, focus a pane, persist + relayout.
+    private func applyPaneTree(_ tree: PaneNode, focus: UUID?) {
+        paneTree = tree
+        paneOrder = tree.leaves
+        if paneOrder.count >= 2 { bindSplitGroup(paneOrder) } else { unbindFromSplit(paneOrder); paneTree = nil }
+        if let t = paneTree, !t.isLeaf { splitAxis = t.axis }
+        if let f = focus, paneOrder.contains(f) { activeTabId = f }
+        else if let a = activeTabId, !paneOrder.contains(a) { activeTabId = paneOrder.first }
+        refreshContent()
+        saveSplitLayout()
+    }
+
+    /// Persist the current grid after a live divider drag (the host view calls this on mouse-up; the tree's
+    /// fractions were mutated in place during the drag).
+    func persistSplitLayout() { saveSplitLayout() }
+
+    /// The layout tree for a split GROUP — the live tree for the active group, else the saved structure,
+    /// else a flat row. Lets the sidebar render a mini-map that mirrors the actual grid.
+    func paneTreeForGroup(_ gid: UUID, members: [UUID]) -> PaneNode? {
+        let want = Set(members)
+        if let a = activeTabId, info(a)?.splitId == gid, let t = paneTree, Set(t.leaves) == want { return t }
+        if let st = splitLayouts[gid]?.tree, let t = PaneNode.from(st, live: want), Set(t.leaves) == want { return t }
+        return PaneNode.flat(members, axis: (splitLayouts[gid]?.axisVertical ?? false) ? .vertical : .horizontal)
+    }
 
     /// Open a URL as a NEW pane split beside the current content (omnibar ⌥⏎). Creates the tab without
     /// switching the sidebar selection, then adds it as a pane to the current split/active tab.
@@ -1188,10 +1245,30 @@ final class BrowserModel: ObservableObject {
 
     private var activeHost: WebTabHosting? { activeTabId.flatMap { hosts[$0] } }
 
+    /// Reconcile the structure tree with the flat `paneOrder`: keep the tree when its members match (so a
+    /// resize / grid edit survives), else collapse to a simple flat row/column (so any flat membership op
+    /// stays consistent). A single pane has no tree.
+    private func effectivePaneTree() -> PaneNode? {
+        if paneOrder.count <= 1 { return paneOrder.first.map { PaneNode(leaf: $0) } }
+        if let t = paneTree {
+            let treeSet = Set(t.leaves), orderSet = Set(paneOrder)
+            if treeSet == orderSet { return t }                       // unchanged → keep the grid
+            if orderSet.isSubset(of: treeSet) {                       // some panes closed → prune, keep grid
+                var pruned: PaneNode? = t
+                for gone in treeSet.subtracting(orderSet) { pruned = pruned?.removing(gone) }
+                if let p = pruned, Set(p.leaves) == orderSet { return p }
+            }
+        }
+        return PaneNode.flat(paneOrder, axis: splitAxis, fractions: splitFractions)   // added pane / mismatch → flat
+    }
+
     private func refreshContent() {
         if paneOrder.isEmpty, let a = activeTabId { paneOrder = [a] }
-        let panes: [(UUID, NSView)] = paneOrder.compactMap { id in hosts[id].map { (id, $0.view) } }
-        hostView?.show(panes: panes, focused: activeTabId, axis: splitAxis, fractions: splitFractions)
+        let tree = effectivePaneTree()
+        paneTree = tree
+        let leaves = tree?.leaves ?? paneOrder        // the tree's visual order (== paneOrder for flat splits)
+        let panes: [(UUID, NSView)] = leaves.compactMap { id in hosts[id].map { (id, $0.view) } }
+        hostView?.show(panes: panes, focused: activeTabId, tree: tree)
         // Mark the focused tab ACTIVE in its host Browser (the "one focused" among visible panes) so
         // chrome.tabs.onActivated + tab.active stay correct. Other panes keep rendering (capture_lock).
         if let aid = activeTabId, let h = hosts[aid] {

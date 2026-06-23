@@ -127,6 +127,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-grid builds a 2-D grid `A B / C B` via the edge-split API (verifies the
+        // recursive pane-tree layout + dividers; the drag-to-edge gesture can't be driven synthetically).
+        if CommandLine.arguments.contains("--melon-test-grid") {
+            let names: [UUID: String] = [:]
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
+                guard let self else { NSLog("[Melon] grid-test: self gone"); return }
+                NSLog("[Melon] grid-test: START")
+                let a = self.browser.newTab(url: URL(string: "https://example.com/"))   // fresh active pane A
+                let b = self.browser.newTab(url: URL(string: "https://example.net/"), activate: false)
+                self.browser.splitWithTab(b, onEdgeOf: a, edge: .right)              // A | B
+                let c = self.browser.newTab(url: URL(string: "https://example.org/"), activate: false)
+                self.browser.splitWithTab(c, onEdgeOf: a, edge: .bottom)             // → A B / C B
+                var nm = names; nm[a] = "A"; nm[b] = "B"; nm[c] = "C"
+                NSLog("[Melon] grid-test: BUILT leaves=\(self.browser.paneTree?.leaves.count ?? -1) tree=\(self.browser.paneTree?.describe { nm[$0] ?? "?" } ?? "nil")")
+            }
+        }
         // Dev: --melon-test-littlearc opens a Little Arc peek window (to screenshot it).
         if let peek = Self.argValue("--melon-test-littlearc") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5.5) { [weak self] in

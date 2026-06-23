@@ -12,11 +12,14 @@ final class TabHostView: NSView {
     var toggleSplit: (() -> Void)?
 
     private var panes: [UUID: PaneView] = [:]
+    /// Leaves of `tree` in display order — drives the mount loop + drag hit-testing.
     private var order: [UUID] = []
-    private var axis: SplitAxis = .horizontal
-    /// Relative pane sizes along the axis (parallel to `order`, summing to 1). Equal when empty.
-    private var fractions: [CGFloat] = []
+    /// The pane LAYOUT TREE (binary-space-partition): supports columns, rows, AND nested grids. nil or a
+    /// single leaf means one pane. Shared with the model so a live divider drag mutates fractions in place.
+    private var tree: PaneNode?
     private var dividers: [DividerView] = []
+    /// Axis of the ROOT split (for the 1-D drag-to-split hint / index); horizontal when not split.
+    private var rootAxis: SplitAxis { (tree?.isLeaf == false ? tree?.axis : nil) ?? .horizontal }
     /// Translucent overlay highlighting where a dragged tab will drop in (Arc drag-to-split).
     private let splitHint = NSView()
     /// Shown when a Space has no open tabs — a start-page-like brand/hint instead of an auto-created tab.
@@ -68,34 +71,36 @@ final class TabHostView: NSView {
         passwordBanner = banner
     }
 
-    /// The pane-insertion index a drop at `sender`'s location maps to (along the split axis): 0 = before
-    /// the first pane, order.count = after the last.
-    private func dropIndex(_ sender: NSDraggingInfo) -> Int {
-        guard !order.isEmpty else { return 0 }
+    /// The leaf pane under the drop + which EDGE (quadrant) the cursor is in — so dropping near a pane's
+    /// left/right/top/bottom splits THAT pane on THAT side, enabling arbitrary grids (Arc / tmux style).
+    private func paneAndEdge(_ sender: NSDraggingInfo) -> (UUID, PaneEdge)? {
+        guard !order.isEmpty else { return nil }
         let p = convert(sender.draggingLocation, from: nil)
-        let pos = axis == .horizontal ? p.x : bounds.height - p.y   // top-down for vertical
-        let span = axis == .horizontal ? bounds.width : bounds.height
-        let step = span / CGFloat(order.count)
-        return max(0, min(order.count, Int((pos / step).rounded())))
+        let id = order.first(where: { panes[$0]?.frame.contains(p) == true }) ?? order.last!
+        guard let f = panes[id]?.frame, f.width > 1, f.height > 1 else { return nil }
+        let nx = (p.x - f.midX) / f.width      // −0.5 … 0.5
+        let ny = (p.y - f.midY) / f.height
+        if abs(nx) >= abs(ny) { return (id, nx < 0 ? .left : .right) }
+        return (id, ny < 0 ? .bottom : .top)   // AppKit y grows up → below centre = bottom edge
     }
-    private func showSplitHint(_ index: Int) {
+    private func showSplitHint(_ target: (UUID, PaneEdge)?) {
+        guard let (id, edge) = target, let f = panes[id]?.frame else { splitHint.isHidden = true; return }
         if splitHint.superview == nil { addSubview(splitHint, positioned: .above, relativeTo: nil) }
-        // Highlight the half that the new pane will occupy (the slot at `index`).
-        let n = max(1, order.count)
-        if axis == .horizontal {
-            let w = bounds.width / CGFloat(n + 1)
-            splitHint.frame = NSRect(x: CGFloat(index) * w, y: 0, width: w, height: bounds.height)
-        } else {
-            let h = bounds.height / CGFloat(n + 1)
-            splitHint.frame = NSRect(x: 0, y: bounds.height - CGFloat(index + 1) * h, width: bounds.width, height: h)
+        let half: NSRect
+        switch edge {
+        case .left:   half = NSRect(x: f.minX, y: f.minY, width: f.width / 2, height: f.height)
+        case .right:  half = NSRect(x: f.midX, y: f.minY, width: f.width / 2, height: f.height)
+        case .top:    half = NSRect(x: f.minX, y: f.midY, width: f.width, height: f.height / 2)
+        case .bottom: half = NSRect(x: f.minX, y: f.minY, width: f.width, height: f.height / 2)
         }
+        splitHint.frame = half.insetBy(dx: 3, dy: 3)
         splitHint.isHidden = false
     }
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        showSplitHint(dropIndex(sender)); return .copy
+        showSplitHint(paneAndEdge(sender)); return .copy
     }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        showSplitHint(dropIndex(sender)); return .copy
+        showSplitHint(paneAndEdge(sender)); return .copy
     }
     override func draggingExited(_ sender: NSDraggingInfo?) { splitHint.isHidden = true }
     override func draggingEnded(_ sender: NSDraggingInfo) { splitHint.isHidden = true }
@@ -103,11 +108,15 @@ final class TabHostView: NSView {
         splitHint.isHidden = true
         guard let data = sender.draggingPasteboard.data(forType: Self.tabDragType),
               let s = String(data: data, encoding: .utf8), let id = UUID(uuidString: s) else { return false }
-        browser?.splitWithTab(id, at: dropIndex(sender))
+        if let (target, edge) = paneAndEdge(sender), target != id {
+            browser?.splitWithTab(id, onEdgeOf: target, edge: edge)
+        } else {
+            browser?.splitWithTab(id, at: order.count)   // empty area / onto itself → append at the end
+        }
         return true
     }
 
-    func show(panes newPanes: [(UUID, NSView)], focused: UUID?, axis: SplitAxis, fractions: [CGFloat]) {
+    func show(panes newPanes: [(UUID, NSView)], focused: UUID?, tree: PaneNode?) {
         guard let browser else { return }
         let ids = newPanes.map { $0.0 }
         let live = Set(browser.tabs.map { $0.id })
@@ -155,12 +164,10 @@ final class TabHostView: NSView {
             emptyHost?.isHidden = true
         }
         order = ids
-        self.axis = axis
-        // Adopt the model's fractions if they match the pane count, else equal split.
-        self.fractions = (fractions.count == ids.count && !fractions.isEmpty)
-            ? fractions : Array(repeating: 1.0 / CGFloat(max(1, ids.count)), count: ids.count)
-        rebuildDividers()
-        layoutPanes()
+        // Adopt the layout tree when its leaves match the live panes; else fall back to a flat row so a
+        // membership change (close/add) can't desync the structure from the mounted panes.
+        self.tree = (tree?.leaves == ids && !ids.isEmpty) ? tree : PaneNode.flat(ids, axis: rootAxis)
+        layoutTree()
         // Give keyboard focus to the active tab's web content so a terminal/agent (or any page) is
         // typeable immediately on switch — without this you had to click the content first. The content
         // view IS the RenderWidgetHostViewCocoa; making it first responder routes keystrokes to the
@@ -178,17 +185,14 @@ final class TabHostView: NSView {
         }
     }
 
-    private func rebuildDividers() {
-        dividers.forEach { $0.removeFromSuperview() }
-        dividers = []
-        guard order.count >= 2 else { return }
-        for i in 0..<(order.count - 1) {
-            let d = DividerView()
-            d.axis = axis
-            d.onDrag = { [weak self] delta in self?.resizeDivider(at: i, by: delta) }
-            addSubview(d, positioned: .above, relativeTo: nil)
-            dividers.append(d)
-        }
+    /// Pull (or create) the next divider from the reuse pool, kept ABOVE the panes so it always wins the
+    /// hover/drag in the inter-card gap.
+    private func nextDivider(_ idx: inout Int) -> DividerView {
+        let d: DividerView
+        if idx < dividers.count { d = dividers[idx] } else { d = DividerView(); addSubview(d, positioned: .above, relativeTo: nil); dividers.append(d) }
+        d.isHidden = false
+        idx += 1
+        return d
     }
 
     /// Re-apply the active Space accent to every pane's focus outline (call after the accent changes — a
@@ -209,22 +213,65 @@ final class TabHostView: NSView {
         return pv?.cardScreenRect()
     }
 
-    /// Drag divider `i` (between pane i and i+1) by `delta` points along the axis: shift size between
-    /// the two adjacent panes, clamped so neither collapses below a minimum.
-    private func resizeDivider(at i: Int, by delta: CGFloat) {
-        guard i + 1 < fractions.count else { return }
-        let span = axis == .horizontal ? bounds.width : bounds.height
-        guard span > 0 else { return }
+    /// Drag the divider in `node` between children `gap` and `gap+1` by `delta` points: shift size between
+    /// the two adjacent children of THAT split node (any depth), clamped so neither collapses. Mutates the
+    /// shared tree in place and relays out live; the model persists on mouse-up.
+    private func resize(node: PaneNode, gap: Int, span: CGFloat, by delta: CGFloat) {
+        guard gap + 1 < node.children.count, span > 0 else { return }
+        var fr = PaneNode.normalized(node.fractions, count: node.children.count)
         let df = delta / span
-        let minF: CGFloat = 80 / span    // ~80pt minimum pane size
-        let a = fractions[i] + df, b = fractions[i + 1] - df
-        guard a >= minF, b >= minF else { return }
-        fractions[i] = a; fractions[i + 1] = b
-        browser?.setSplitFractions(fractions)
-        layoutPanes()
+        let minF: CGFloat = min(0.45, 90 / span)        // ~90pt minimum pane size (capped for tiny windows)
+        let total = fr[gap] + fr[gap + 1]
+        let a = max(minF, min(total - minF, fr[gap] + df))
+        fr[gap] = a; fr[gap + 1] = total - a
+        node.fractions = fr
+        layoutTree()
     }
 
-    override func layout() { super.layout(); layoutPanes() }
+    override func layout() { super.layout(); layoutTree() }
+
+    /// Lay the whole tree out into `bounds`, recursively. Hidden dividers beyond what the tree needs are
+    /// parked so the pool can be reused without churn.
+    private func layoutTree() {
+        var dIdx = 0
+        if let tree, !order.isEmpty { layoutNode(tree, in: bounds, dividerIndex: &dIdx) }
+        for i in dIdx..<dividers.count { dividers[i].isHidden = true }
+    }
+
+    /// Recursively place `node` in `frame`: a leaf fills it; a split divides it by `fractions` along its
+    /// axis, dropping a draggable divider in each gap and recursing into each child.
+    private func layoutNode(_ node: PaneNode, in frame: NSRect, dividerIndex dIdx: inout Int) {
+        if let id = node.tabId { panes[id]?.frame = frame; return }
+        let n = node.children.count
+        guard n > 0 else { return }
+        let horizontal = node.axis == .horizontal
+        let dw: CGFloat = 2                                       // visible gutter (space-color shows, Arc)
+        let hitW = dw + Theme.cardInset * 2                       // hit/cursor area spans the full card gap
+        let fr = PaneNode.normalized(node.fractions, count: n)
+        let span = (horizontal ? frame.width : frame.height) - dw * CGFloat(n - 1)
+        var pos = horizontal ? frame.minX : frame.maxY           // vertical lays out top→down (AppKit y up)
+        for i in 0..<n {
+            let len = (span * fr[i]).rounded()
+            let childFrame = horizontal
+                ? NSRect(x: pos, y: frame.minY, width: len, height: frame.height)
+                : NSRect(x: frame.minX, y: pos - len, width: frame.width, height: len)
+            layoutNode(node.children[i], in: childFrame, dividerIndex: &dIdx)
+            if horizontal { pos += len } else { pos -= len }
+            if i < n - 1 {
+                let d = nextDivider(&dIdx)
+                d.axis = node.axis
+                d.frame = horizontal
+                    ? NSRect(x: pos + dw / 2 - hitW / 2, y: frame.minY, width: hitW, height: frame.height)
+                    : NSRect(x: frame.minX, y: pos - dw / 2 - hitW / 2, width: frame.width, height: hitW)
+                d.onDrag = { [weak self, weak node] delta in
+                    if let self, let node { self.resize(node: node, gap: i, span: span, by: delta) }
+                }
+                d.onDragEnded = { [weak self] in self?.browser?.persistSplitLayout() }
+                window?.invalidateCursorRects(for: d)            // keep the resize cursor tracking the new frame
+                if horizontal { pos += dw } else { pos -= dw }
+            }
+        }
+    }
 
     /// Dock/undock DevTools (split inside the card) for a tab's pane — Develop ▸ Toggle Developer Tools.
     func toggleDevTools(for id: UUID) {
@@ -326,42 +373,6 @@ final class TabHostView: NSView {
         }
     }
 
-    private func layoutPanes() {
-        let w = bounds.width, h = bounds.height
-        guard !order.isEmpty else { return }
-        if order.count == 1, let p = panes[order[0]] {
-            p.frame = bounds
-            return
-        }
-        let dw: CGFloat = 2   // divider gutter (the space-color frame shows through, Arc) — tight gap
-        // The DividerView is transparent (cursor + drag only), so make its HIT AREA span the whole visual
-        // gap (card-edge to card-edge) for an easy grab, while keeping `dw` — so the panes/cards stay the
-        // same size and only the resize handle gets thicker. Centered on the `dw` gutter.
-        let hw = dw + Theme.cardInset * 2   // hit area spans the FULL card-edge-to-card-edge gap (easy grab)
-        let n = order.count
-        let totalDiv = dw * CGFloat(n - 1)
-        let fr = (fractions.count == n) ? fractions : Array(repeating: 1.0 / CGFloat(n), count: n)
-        let sum = max(0.0001, fr.reduce(0, +))
-        if axis == .horizontal {
-            let avail = w - totalDiv
-            var x: CGFloat = 0
-            for (i, id) in order.enumerated() {
-                let pw = (avail * fr[i] / sum).rounded()
-                panes[id]?.frame = NSRect(x: x, y: 0, width: pw, height: h)
-                x += pw
-                if i < n - 1 { dividers[i].frame = NSRect(x: x + dw / 2 - hw / 2, y: 0, width: hw, height: h); x += dw }
-            }
-        } else {
-            let avail = h - totalDiv
-            var yTop: CGFloat = h   // lay out top→bottom (AppKit y is bottom-up)
-            for (i, id) in order.enumerated() {
-                let ph = (avail * fr[i] / sum).rounded()
-                panes[id]?.frame = NSRect(x: 0, y: yTop - ph, width: w, height: ph)
-                yTop -= ph
-                if i < n - 1 { dividers[i].frame = NSRect(x: 0, y: yTop - dw / 2 - hw / 2, width: w, height: hw); yTop -= dw }
-            }
-        }
-    }
 }
 
 /// The content shown for a Space with no open tabs — a minimal, on-brand start state (mirrors the
@@ -401,10 +412,24 @@ private struct EmptyContentView: View {
 final class DividerView: NSView {
     var axis: SplitAxis = .horizontal
     var onDrag: ((CGFloat) -> Void)?
+    var onDragEnded: (() -> Void)?
 
-    override func resetCursorRects() {
-        addCursorRect(bounds, cursor: axis == .horizontal ? .resizeLeftRight : .resizeUpDown)
+    private var cursor: NSCursor { axis == .horizontal ? .resizeLeftRight : .resizeUpDown }
+
+    // Cursor reliability (the bug where the gap didn't always show "resize", esp. at the centre): cursor
+    // RECTS alone are flaky over a moving view that overlaps the web content's own cursor tracking. A
+    // `.cursorUpdate` tracking area + `cursorUpdate(with:)` deterministically wins whenever the pointer is
+    // over the divider — at any point along it, including the centre and grid junctions.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero,
+            options: [.cursorUpdate, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
     }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: cursor) }
+    override func cursorUpdate(with event: NSEvent) { cursor.set() }
+    override func mouseEntered(with event: NSEvent) { cursor.set() }
+
     // CLAIM the mouse-down (don't call super) so the divider owns the whole drag gesture. Without this the
     // event falls through to the adjacent PaneView's mouseDown → focusPane, which switches the active pane
     // and aborts the resize when you start dragging near a pane edge.
@@ -413,6 +438,7 @@ final class DividerView: NSView {
         // For vertical splits AppKit's +deltaY is upward but our rows grow downward, so invert.
         onDrag?(axis == .horizontal ? event.deltaX : -event.deltaY)
     }
+    override func mouseUp(with event: NSEvent) { onDragEnded?() }
 }
 
 /// One content pane: an integrated header (address bar) bound to THIS pane's tab on top, a rounded web
