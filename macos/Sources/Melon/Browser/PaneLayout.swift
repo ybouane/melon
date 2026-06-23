@@ -137,6 +137,29 @@ final class PaneNode {
         return PaneNode(axis: axis, children: kids, fractions: [0.5, 0.5])
     }
 
+    /// Collapse redundant SAME-AXIS nesting: a split whose child runs along the SAME axis is spliced into
+    /// the parent (the grandchildren become direct children, their fractions scaled by the child's share).
+    /// The visual layout is identical, but every straight "line" of panes becomes ONE split node — so
+    /// `widestSplit`/`depth` count true columns/rows and the 4-per-axis / depth-3 limits actually bite
+    /// (without this, `split(h,[split(h,[A,B]),C])` reads as a 2-wide node yet shows 3 columns). Idempotent.
+    func flattened() -> PaneNode {
+        guard tabId == nil else { return self }
+        let fr = PaneNode.normalized(fractions, count: children.count)
+        var kids: [PaneNode] = []
+        var fracs: [CGFloat] = []
+        for (i, child) in children.enumerated() {
+            let f = child.flattened()
+            if f.tabId == nil, f.axis == axis {                       // same axis → splice grandchildren in
+                let cf = PaneNode.normalized(f.fractions, count: f.children.count)
+                for (j, gk) in f.children.enumerated() { kids.append(gk); fracs.append(fr[i] * cf[j]) }
+            } else {
+                kids.append(f); fracs.append(fr[i])
+            }
+        }
+        if kids.count == 1 { return kids[0] }
+        return PaneNode(axis: axis, children: kids, fractions: fracs)
+    }
+
     /// Remove leaf `id`, collapsing any split left with a single child. Returns the new root (nil if empty).
     func removing(_ id: UUID) -> PaneNode? {
         if let leaf = tabId { return leaf == id ? nil : self }
