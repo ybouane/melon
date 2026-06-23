@@ -16,7 +16,7 @@ import type { IDockviewPanelProps } from "dockview";
 import type { editor as MonacoEditor } from "monaco-editor";
 import type { FsEntry } from "@melon/types";
 import { useClient } from "@melon/client";
-import { languageForPath, paneParams } from "./util.js";
+import { languageForPath, languageForContent, paneParams } from "./util.js";
 import { attachLsp } from "./lspClient.js";
 import {
   classifyByExt, extOf, imageMimeFromBase64, looksBinary, MediaPreview, mimeForExt,
@@ -25,9 +25,10 @@ import {
 import { toolURL } from "../toolUrl.js";
 
 const LANGS = [
-  "plaintext", "typescript", "javascript", "json", "html", "css", "scss", "markdown",
-  "python", "rust", "go", "c", "cpp", "java", "ruby", "php", "shell", "yaml", "toml",
-  "xml", "sql", "swift", "kotlin", "dockerfile",
+  "plaintext", "typescript", "javascript", "json", "html", "css", "scss", "less", "markdown",
+  "python", "rust", "go", "c", "cpp", "csharp", "java", "kotlin", "scala", "objective-c", "swift",
+  "ruby", "php", "perl", "lua", "r", "dart", "elixir", "shell", "powershell", "bat",
+  "yaml", "ini", "xml", "sql", "graphql", "dockerfile", "makefile", "hcl", "diff",
 ];
 
 type View = "code" | "preview" | "split";
@@ -98,6 +99,11 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
         if (looksBinary(res.content)) { void asMedia("binary").catch((e) => { setError(String(e)); setLoading(false); }); return; }
         setMedia(null);
         setValue(res.content); savedRef.current = res.content; setDirty(false);
+        // Filename gave no language (extension-less / unknown) → sniff the content (shebang, markers).
+        if (languageForPath(path) === "plaintext") {
+          const sniffed = languageForContent(res.content);
+          if (sniffed) setLang(sniffed);
+        }
         setLoading(false);
       })
       .catch((e) => { setError(String(e)); setLoading(false); });
