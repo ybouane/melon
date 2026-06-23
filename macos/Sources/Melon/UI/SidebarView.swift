@@ -7,7 +7,21 @@ enum CommandBarMode { case newTab, editURL }
 /// The id of the tab currently being dragged, set synchronously in `.onDrag`. Drops read this DIRECTLY
 /// instead of awaiting `NSItemProvider.loadDataRepresentation` (which is async and was firing too late /
 /// not at all → reorder silently did nothing). The async path remains a fallback for foreign drags.
-enum TabDragState { nonisolated(unsafe) static var dragged: UUID? }   // touched only on the main thread
+enum TabDragState {
+    nonisolated(unsafe) static var dragged: UUID?   // touched only on the main thread
+
+    /// Begin a tab drag: record the in-flight id (so drop targets resolve it synchronously) and return its
+    /// `com.melon.tab` item provider. Shared by the sidebar rows AND a pane's address-bar/header drag handle,
+    /// so ONE gesture feeds every destination — sidebar reorder/split + content-area grid rearrange.
+    @MainActor static func begin(_ id: UUID) -> NSItemProvider {
+        dragged = id
+        let p = NSItemProvider()
+        p.registerDataRepresentation(forTypeIdentifier: UTType.melonTab.identifier, visibility: .all) { completion in
+            completion(Data(id.uuidString.utf8), nil); return nil
+        }
+        return p
+    }
+}
 
 /// Catches ONLY the middle mouse button (button 2) — SwiftUI has no middle-click gesture. hitTest
 /// returns self only while a middle-click is being routed, so left/right clicks, drags and hover pass
@@ -235,8 +249,9 @@ struct SidebarView: View {
                             }
                         }
                         .onDrop(of: [.melonTab], isTargeted: $endDropTargeted) { providers in
-                            // Drop into the regular list ⇒ unpin (drag a pinned tab back to regular).
-                            TabRow.loadDraggedID(providers) { browser.setPinned($0, false); browser.setFolder($0, nil); browser.moveTab($0, before: nil) }
+                            // Drop into the regular list ⇒ unpin (drag a pinned tab back to regular), detach
+                            // from any split, and move to the end.
+                            TabRow.loadDraggedID(providers) { browser.setPinned($0, false); browser.setFolder($0, nil); browser.pullPaneOut($0, before: nil) }
                         }
                 }
                 .frame(minHeight: geo.size.height, alignment: .top)
@@ -340,7 +355,9 @@ struct SidebarView: View {
                moveDown: { browser.moveTab(tab.id, by: 1) },
                // Dropping a tab onto a regular row puts it in the regular list — so a PINNED tab
                // dragged here is unpinned (drag-to-unpin). A regular tab: setPinned(false) is a no-op.
-               move: { dragged in browser.setPinned(dragged, false); browser.moveTab(dragged, before: tab.id) },
+               // `pullPaneOut` also DETACHES the tab from any split it was in, so dragging a pane out of the
+               // grid to the sidebar leaves it standing alone (the rest of the split stays intact).
+               move: { dragged in browser.setPinned(dragged, false); browser.pullPaneOut(dragged, before: tab.id) },
                split: { dragged in browser.splitTabs(dragged, with: tab.id) },
                mute: { browser.toggleMute(tab.id) },
                addToNewFolder: { browser.newFolder(containing: tab.id) },
@@ -644,9 +661,15 @@ private struct TabDropDelegate: DropDelegate {
     func dropExited(info: DropInfo) { TabDropIndicator.shared.clear() }
 
     private func bandMode(_ info: DropInfo) -> TabDropMode {
-        // Sidebar drops always REORDER — the big center "split" band was hijacking most reorders. To
-        // split, drag a tab onto the page content area instead (that gesture is unchanged).
-        return .reorder
+        // Drop near the row's CENTER → combine into a side-by-side split with this tab ("add as a column");
+        // near the top/bottom EDGE → reorder. The split band is kept NARROW (center ~40%) so ordinary
+        // reorders aren't hijacked — and the row shows a ring vs an insertion bar so the intent is always
+        // visible before you let go. A self-drop is always a reorder (you can't split a tab with itself).
+        guard TabDragState.dragged != targetId else { return .reorder }
+        guard rowHeight > 1 else { return .reorder }
+        let edge = rowHeight * 0.3
+        let y = info.location.y
+        return (y > edge && y < rowHeight - edge) ? .split : .reorder
     }
     func performDrop(info: DropInfo) -> Bool {
         let isSplit = (TabDropIndicator.shared.mode(for: targetId) == .split)
