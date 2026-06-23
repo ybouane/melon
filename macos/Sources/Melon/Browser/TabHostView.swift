@@ -532,6 +532,10 @@ final class PaneView: NSView {
         addSubview(headerHost)
         addSubview(toolHeaderHost)
         toolHeaderHost.isHidden = true
+        // Both headers are tab DRAG HANDLES (drag the header → move the tab across panes / to the sidebar).
+        let tid = tabId
+        headerHost.dragTabID = { tid }
+        toolHeaderHost.dragTabID = { tid }
         updateBorder()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -723,8 +727,17 @@ enum MelonWindowZoom {
 }
 
 final class DragHostingView<V: View>: NSHostingView<V> {
-    /// Height of the draggable/zoomable strip at the top of the header (the macOS title-bar zone).
-    private let titleStrip: CGFloat = 14
+    /// Height of the draggable/zoomable strip at the very top of the header (the macOS title-bar zone) — a
+    /// drag here moves the WINDOW. Below it, the header is a TAB drag handle (see below).
+    private let titleStrip: CGFloat = 12
+
+    /// Set by the hosting `PaneView`: the tab this header represents. When non-nil, dragging the header
+    /// (below the title strip) past a small threshold detaches the tab and starts a `com.melon.tab` drag —
+    /// handled in AppKit so it can NEVER fall through to a window move (the SwiftUI `.onDrag` approach lost
+    /// to AppKit's title-bar window-dragging, which is the "the whole window moves" bug). Click still works.
+    var dragTabID: (() -> UUID?)?
+    private var pressOrigin: NSPoint?
+    private let dragSource = TabDragSource()
 
     override var mouseDownCanMoveWindow: Bool { false }
 
@@ -733,23 +746,72 @@ final class DragHostingView<V: View>: NSHostingView<V> {
         convert(event.locationInWindow, from: nil).y >= bounds.height - titleStrip
     }
 
-    // The SwiftUI controls (buttons, address field) get their own clicks via hit-testing; this only fires
-    // for empty header background. In the top strip: double-click zooms, a drag moves the window. Below it
-    // (the address-bar / tool-name row), clicks pass through untouched.
     override func mouseDown(with event: NSEvent) {
-        guard inTitleStrip(event) else { super.mouseDown(with: event); return }
-        if event.clickCount == 2, let w = window, !(w.firstResponder is NSText) {
-            // Hook the NATIVE title-bar double-click behaviour, respecting the macOS "double-click a window's
-            // title bar to" preference. `zoom(nil)` is a reliable maximize⇄restore TOGGLE now that the window
-            // delegate (MainWindowController) defines the standard frame in windowWillUseStandardFrame.
-            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
-            case "Minimize": w.miniaturize(nil)
-            case "None":     break
-            default:         MelonWindowZoom.toggle(w)
+        if inTitleStrip(event) {
+            if event.clickCount == 2, let w = window, !(w.firstResponder is NSText) {
+                // Native title-bar double-click behaviour (respects the macOS "double-click to" preference).
+                switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+                case "Minimize": w.miniaturize(nil)
+                case "None":     break
+                default:         MelonWindowZoom.toggle(w)
+                }
+                return
             }
+            window?.performDrag(with: event)       // empty strip → move the window
             return
         }
-        window?.performDrag(with: event)
+        // Below the strip: remember where the press began, then let SwiftUI handle the click (button taps,
+        // address-bar URL prompt). A real DRAG is promoted to a tab drag in mouseDragged.
+        pressOrigin = (dragTabID?() != nil) ? event.locationInWindow : nil
+        super.mouseDown(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if let origin = pressOrigin, let id = dragTabID?(),
+           hypot(event.locationInWindow.x - origin.x, event.locationInWindow.y - origin.y) >= 5 {
+            pressOrigin = nil
+            beginTabDrag(id, with: event)
+            return
+        }
+        super.mouseDragged(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) { pressOrigin = nil; super.mouseUp(with: event) }
+
+    /// Lift the tab out as a `com.melon.tab` drag carrying a snapshot of this header — the same drag every
+    /// existing target accepts (pane edges → grid rearrange, sidebar → reorder/detach/combine). Esc or a
+    /// drop on nothing animates it back to where it started (a committed drop is the only thing that moves it).
+    private func beginTabDrag(_ id: UUID, with event: NSEvent) {
+        TabDragState.dragged = id
+        let pb = NSPasteboardItem()
+        pb.setData(Data(id.uuidString.utf8), forType: NSPasteboard.PasteboardType("com.melon.tab"))
+        let item = NSDraggingItem(pasteboardWriter: pb)
+        let p = convert(event.locationInWindow, from: nil)
+        let size = NSSize(width: max(120, bounds.width * 0.8), height: bounds.height)
+        item.setDraggingFrame(NSRect(x: p.x - size.width / 2, y: p.y - size.height / 2,
+                                     width: size.width, height: size.height),
+                              contents: headerSnapshot())
+        let session = beginDraggingSession(with: [item], event: event, source: dragSource)
+        session.animatesToStartingPositionsOnCancelOrFail = true
+    }
+
+    /// A faded bitmap of the header bar, used as the floating drag image.
+    private func headerSnapshot() -> NSImage? {
+        guard bounds.width > 1, let rep = bitmapImageRepForCachingDisplay(in: bounds) else { return nil }
+        cacheDisplay(in: bounds, to: rep)
+        let img = NSImage(size: bounds.size)
+        img.addRepresentation(rep)
+        return img
+    }
+}
+
+/// The dragging-source for a pane header's tab drag. A dedicated (non-generic) object, since the generic
+/// `DragHostingView` can't add the `@objc` `NSDraggingSource` witnesses an extension would require.
+final class TabDragSource: NSObject, NSDraggingSource {
+    func draggingSession(_ session: NSDraggingSession,
+                         sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        TabDragState.dragged = nil
     }
 }
 
