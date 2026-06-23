@@ -7,21 +7,10 @@ enum CommandBarMode { case newTab, editURL }
 /// The id of the tab currently being dragged, set synchronously in `.onDrag`. Drops read this DIRECTLY
 /// instead of awaiting `NSItemProvider.loadDataRepresentation` (which is async and was firing too late /
 /// not at all → reorder silently did nothing). The async path remains a fallback for foreign drags.
-enum TabDragState {
-    nonisolated(unsafe) static var dragged: UUID?   // touched only on the main thread
-
-    /// Begin a tab drag: record the in-flight id (so drop targets resolve it synchronously) and return its
-    /// `com.melon.tab` item provider. Shared by the sidebar rows AND a pane's address-bar/header drag handle,
-    /// so ONE gesture feeds every destination — sidebar reorder/split + content-area grid rearrange.
-    @MainActor static func begin(_ id: UUID) -> NSItemProvider {
-        dragged = id
-        let p = NSItemProvider()
-        p.registerDataRepresentation(forTypeIdentifier: UTType.melonTab.identifier, visibility: .all) { completion in
-            completion(Data(id.uuidString.utf8), nil); return nil
-        }
-        return p
-    }
-}
+/// The id of the tab currently being dragged — set synchronously when a drag starts (in the sidebar rows'
+/// `.onDrag`, or in `DragHostingView` when a pane header is dragged) so drop targets resolve it instantly
+/// instead of awaiting the async item-provider load.
+enum TabDragState { nonisolated(unsafe) static var dragged: UUID? }   // touched only on the main thread
 
 /// Catches ONLY the middle mouse button (button 2) — SwiftUI has no middle-click gesture. hitTest
 /// returns self only while a middle-click is being routed, so left/right clicks, drags and hover pass
