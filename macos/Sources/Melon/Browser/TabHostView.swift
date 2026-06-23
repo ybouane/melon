@@ -168,6 +168,11 @@ final class TabHostView: NSView {
         // membership change (close/add) can't desync the structure from the mounted panes.
         self.tree = (tree?.leaves == ids && !ids.isEmpty) ? tree : PaneNode.flat(ids, axis: rootAxis)
         layoutTree()
+        // A pane added in THIS show() goes to the TOP of the stack; raise the dividers back above the panes
+        // so the gutter still owns its mouse-down (a pane over the gutter would steal it → focus the pane and
+        // abort the resize — the recurring "drag cancels" bug). Done here (not in layoutTree) to avoid any
+        // re-ordering churn during a live divider drag.
+        for d in dividers where !d.isHidden { addSubview(d, positioned: .above, relativeTo: nil) }
         // Give keyboard focus to the active tab's web content so a terminal/agent (or any page) is
         // typeable immediately on switch — without this you had to click the content first. The content
         // view IS the RenderWidgetHostViewCocoa; making it first responder routes keystrokes to the
@@ -246,7 +251,12 @@ final class TabHostView: NSView {
         guard n > 0 else { return }
         let horizontal = node.axis == .horizontal
         let dw: CGFloat = 2                                       // visible gutter (space-color shows, Arc)
-        let hitW = dw + Theme.cardInset * 2                       // hit/cursor area spans the full card gap
+        let hitW = dw + Theme.cardInset                           // hit/cursor area == the visible gap (no card intrusion)
+        // Card box within a split pane (mirror PaneView's split layout): half inset on the sides, and the
+        // address-bar + top margin + gap above each card. The divider is shrunk to this box so it tracks the
+        // cards it resizes — never bleeding up into the header/title-bar strip or out into the side margins.
+        let ci = Theme.cardInset / 2
+        let headerBox: CGFloat = 44 + 4 + ci                     // address-bar(44) + topMargin(4) + gap(ci)
         let fr = PaneNode.normalized(node.fractions, count: n)
         let span = (horizontal ? frame.width : frame.height) - dw * CGFloat(n - 1)
         var pos = horizontal ? frame.minX : frame.maxY           // vertical lays out top→down (AppKit y up)
@@ -265,8 +275,10 @@ final class TabHostView: NSView {
                 let d = nextDivider(&dIdx)
                 d.axis = node.axis
                 d.frame = horizontal
-                    ? NSRect(x: pos + dw / 2 - hitW / 2, y: frame.minY, width: hitW, height: frame.height)
-                    : NSRect(x: frame.minX, y: pos - dw / 2 - hitW / 2, width: frame.width, height: hitW)
+                    ? NSRect(x: pos + dw / 2 - hitW / 2, y: frame.minY + ci,
+                             width: hitW, height: max(0, frame.height - headerBox - ci))
+                    : NSRect(x: frame.minX + ci, y: pos - dw / 2 - hitW / 2,
+                             width: max(0, frame.width - 2 * ci), height: hitW)
                 d.onDrag = { [weak self, weak node] delta in
                     if let self, let node { self.resize(node: node, gap: i, span: span, by: delta) }
                 }
@@ -434,15 +446,21 @@ final class DividerView: NSView {
     override func cursorUpdate(with event: NSEvent) { cursor.set() }
     override func mouseEntered(with event: NSEvent) { cursor.set() }
 
+    private var lastDrag: NSPoint?
     // CLAIM the mouse-down (don't call super) so the divider owns the whole drag gesture. Without this the
     // event falls through to the adjacent PaneView's mouseDown → focusPane, which switches the active pane
-    // and aborts the resize when you start dragging near a pane edge.
-    override func mouseDown(with event: NSEvent) {}
+    // and aborts the resize. We track the pointer in WINDOW coords (where y grows up) and diff it, rather
+    // than `event.deltaY` whose sign is device-dependent — that was making the vertical resize run backwards.
+    override func mouseDown(with event: NSEvent) { lastDrag = event.locationInWindow }
     override func mouseDragged(with event: NSEvent) {
-        // For vertical splits AppKit's +deltaY is upward but our rows grow downward, so invert.
-        onDrag?(axis == .horizontal ? event.deltaX : -event.deltaY)
+        let p = event.locationInWindow
+        defer { lastDrag = p }
+        guard let prev = lastDrag else { return }
+        // horizontal split → fr[gap] is the LEFT pane, grows as the pointer moves right (+Δx);
+        // vertical split   → fr[gap] is the TOP pane, grows as the pointer moves down (−Δy, since y grows up).
+        onDrag?(axis == .horizontal ? p.x - prev.x : prev.y - p.y)
     }
-    override func mouseUp(with event: NSEvent) { onDragEnded?() }
+    override func mouseUp(with event: NSEvent) { lastDrag = nil; onDragEnded?() }
 }
 
 /// One content pane: an integrated header (address bar) bound to THIS pane's tab on top, a rounded web
