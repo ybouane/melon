@@ -96,11 +96,21 @@ final class TabHostView: NSView {
         splitHint.frame = half.insetBy(dx: 3, dy: 3)
         splitHint.isHidden = false
     }
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        showSplitHint(paneAndEdge(sender)); return .copy
-    }
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        showSplitHint(paneAndEdge(sender)); return .copy
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { hint(for: sender) }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { hint(for: sender) }
+
+    /// Show the drop highlight + report the drag operation, but ONLY when the drop is legal: if landing on
+    /// this edge would exceed the 4-per-axis / depth-3 grid limits, suppress the highlight and report
+    /// "no-drop" (the cursor shows it's blocked) so the user never drags into an illegal layout.
+    private func hint(for sender: NSDraggingInfo) -> NSDragOperation {
+        let target = paneAndEdge(sender)
+        if let (id, edge) = target, let dragged = TabDragState.dragged, dragged != id,
+           browser?.canPlacePane(dragged, onEdgeOf: id, edge: edge) == false {
+            splitHint.isHidden = true
+            return []
+        }
+        showSplitHint(target)
+        return .copy
     }
     override func draggingExited(_ sender: NSDraggingInfo?) { splitHint.isHidden = true }
     override func draggingEnded(_ sender: NSDraggingInfo) { splitHint.isHidden = true }
@@ -110,9 +120,10 @@ final class TabHostView: NSView {
               let s = String(data: data, encoding: .utf8), let id = UUID(uuidString: s) else { return false }
         if let (target, edge) = paneAndEdge(sender), target != id {
             browser?.splitWithTab(id, onEdgeOf: target, edge: edge)
-        } else {
-            browser?.splitWithTab(id, at: order.count)   // empty area / onto itself → append at the end
+        } else if !order.contains(id) {
+            browser?.splitWithTab(id, at: order.count)   // a NEW tab dropped on the content → add as a pane
         }
+        // else: an existing pane dropped back onto its OWN area → no-op (don't flatten the grid)
         return true
     }
 
