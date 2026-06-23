@@ -130,16 +130,25 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // Dev: --melon-test-grid builds a 2-D grid `A B / C B` via the edge-split API (verifies the
         // recursive pane-tree layout + dividers; the drag-to-edge gesture can't be driven synthetically).
         if CommandLine.arguments.contains("--melon-test-grid") {
-            let names: [UUID: String] = [:]
-            DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 7.0) { [weak self] in
                 guard let self else { NSLog("[Melon] grid-test: self gone"); return }
                 NSLog("[Melon] grid-test: START")
+                // Build a COMPLEX 5-pane, 3-level grid to stress the recursive layout for overlaps/gaps:
+                //   ┌───┬───┐   left column: A over (C | E);  right column: B over D
+                //   │ A │ B │   tree: split(h,[ split(v,[A, split(h,[C,E])]), split(v,[B,D]) ])
+                //   ├─┬─┼───┤
+                //   │C│E│ D │
+                //   └─┴─┴───┘
                 let a = self.browser.newTab(url: URL(string: "https://example.com/"))   // fresh active pane A
                 let b = self.browser.newTab(url: URL(string: "https://example.net/"), activate: false)
                 self.browser.splitWithTab(b, onEdgeOf: a, edge: .right)              // A | B
                 let c = self.browser.newTab(url: URL(string: "https://example.org/"), activate: false)
-                self.browser.splitWithTab(c, onEdgeOf: a, edge: .bottom)             // → A B / C B
-                var nm = names; nm[a] = "A"; nm[b] = "B"; nm[c] = "C"
+                self.browser.splitWithTab(c, onEdgeOf: a, edge: .bottom)             // (A/C) | B
+                let d = self.browser.newTab(url: URL(string: "https://example.edu/"), activate: false)
+                self.browser.splitWithTab(d, onEdgeOf: b, edge: .bottom)             // (A/C) | (B/D)
+                let e = self.browser.newTab(url: URL(string: "https://iana.org/"), activate: false)
+                self.browser.splitWithTab(e, onEdgeOf: c, edge: .right)              // (A/(C|E)) | (B/D)
+                let nm: [UUID: String] = [a: "A", b: "B", c: "C", d: "D", e: "E"]
                 NSLog("[Melon] grid-test: BUILT leaves=\(self.browser.paneTree?.leaves.count ?? -1) tree=\(self.browser.paneTree?.describe { nm[$0] ?? "?" } ?? "nil")")
             }
         }
