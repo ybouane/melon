@@ -253,11 +253,18 @@ struct SidebarView: View {
     /// highlighted; the whole pill is tinted when this split is the active content.
     @ViewBuilder private func splitGroupPill(_ members: [TabInfo], gid: UUID) -> some View {
         let isActiveSplit = browser.isSplit && members.contains { $0.id == browser.activeTabId }
-        HStack(spacing: 3) {
-            ForEach(members, id: \.id) { t in
-                SplitPaneChip(tab: t, active: t.id == browser.activeTabId,
-                              focus: { browser.select(t.id) },
-                              closePane: { browser.closePane(t.id) })
+        // Render the group as a MINI-MAP of the actual grid: nested rows/columns of chips mirroring the
+        // pane tree, so a 2-D layout (e.g. A B / C B) reads at a glance in the sidebar.
+        let tree = browser.paneTreeForGroup(gid, members: members.map { $0.id })
+        Group {
+            if let tree { SplitTreeView(node: tree, browser: browser) }
+            else {                                    // fallback: a simple row of chips
+                HStack(spacing: 3) {
+                    ForEach(members, id: \.id) { t in
+                        SplitPaneChip(tab: t, active: t.id == browser.activeTabId,
+                                      focus: { browser.select(t.id) }, closePane: { browser.closePane(t.id) })
+                    }
+                }
             }
         }
         .padding(3)
@@ -918,6 +925,30 @@ private struct PinnedTile: View {
 
 /// One pane chip inside the sidebar's combined split pill (Arc): favicon + truncated title + a ✕ that
 /// removes just this pane. Equal-width so the chips split the pill; tap focuses the pane.
+/// Recursively renders a pane-layout tree as nested rows (horizontal splits) / columns (vertical splits)
+/// of chips — a sidebar mini-map that mirrors the on-screen grid (so `A B / C B` reads as a column of
+/// [A over C] beside B).
+private struct SplitTreeView: View {
+    let node: PaneNode
+    @ObservedObject var browser: BrowserModel
+    var body: some View {
+        if let id = node.tabId {
+            if let tab = browser.info(id) {
+                SplitPaneChip(tab: tab, active: id == browser.activeTabId,
+                              focus: { browser.select(id) }, closePane: { browser.closePane(id) })
+            }
+        } else if node.axis == .horizontal {
+            HStack(spacing: 2) {
+                ForEach(node.children.indices, id: \.self) { i in SplitTreeView(node: node.children[i], browser: browser) }
+            }
+        } else {
+            VStack(spacing: 2) {
+                ForEach(node.children.indices, id: \.self) { i in SplitTreeView(node: node.children[i], browser: browser) }
+            }
+        }
+    }
+}
+
 private struct SplitPaneChip: View {
     let tab: TabInfo
     let active: Bool
