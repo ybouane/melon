@@ -156,6 +156,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 let canDeeper = self.browser.canPlacePane(f, onEdgeOf: e, edge: .bottom)
                 self.browser.splitWithTab(f, onEdgeOf: e, edge: .bottom)
                 NSLog("[Melon] grid-test: LIMIT depth>3 canPlace=\(canDeeper) leavesAfter=\(self.browser.paneTree?.leaves.count ?? -1) (expect canPlace=false leavesAfter=5)")
+                // Breadth probe: nested same-axis splits must FLATTEN so the per-axis count is real, and a
+                // 5-wide row must exceed the limit (the "columns max isn't applying" bug — too many nested
+                // same-axis splits each had ≤4 children yet showed >4 columns).
+                let row5 = PaneNode(axis: .horizontal, children: (0..<5).map { _ in PaneNode(leaf: UUID()) }, fractions: [])
+                let nested = PaneNode(axis: .horizontal, children: [
+                    PaneNode(axis: .horizontal, children: [PaneNode(leaf: UUID()), PaneNode(leaf: UUID())], fractions: []),
+                    PaneNode(leaf: UUID())], fractions: [])
+                NSLog("[Melon] grid-test: LIMIT breadth row5.within=\(row5.withinLimits) nestedFlat.widest=\(nested.flattened().widestSplit) (expect within=false widest=3)")
             }
         }
         // Dev: --melon-test-littlearc opens a Little Arc peek window (to screenshot it).
