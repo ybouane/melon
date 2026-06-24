@@ -216,6 +216,9 @@ final class TabHostView: NSView {
     /// reused pane whose ring state didn't change won't otherwise re-read browser.accentHex).
     func refreshPaneAccents() { panes.values.forEach { $0.applyAccentOutline() } }
 
+    /// A downscaled thumbnail of the mounted pane for `id` (⌃Tab switcher previews) — nil if not mounted.
+    func snapshotPane(_ id: UUID) -> NSImage? { panes[id]?.thumbnail() }
+
     /// Enter/exit HTML5 element fullscreen for `id` (nil = exit): that pane's content card fills the window
     /// edge-to-edge so the page's fullscreen element actually fills the screen.
     func setHTMLFullscreen(_ id: UUID?) {
@@ -711,6 +714,23 @@ final class PaneView: NSView {
               let data = engine.snapshotPNG?(for: content) ?? nil,
               let img = NSImage(data: data) else { return nil }
         return (img, card.convert(card.bounds, to: coord))
+    }
+
+    /// A DOWNSCALED content thumbnail (for the ⌃Tab switcher previews). nil if the engine can't capture this
+    /// pane (off-screen / not yet rendered) — the switcher then falls back to a favicon card.
+    func thumbnail(maxWidth: CGFloat = 360) -> NSImage? {
+        guard let content = card.subviews.first,
+              let data = EngineBridge.shared.engine?.snapshotPNG?(for: content) ?? nil,
+              let img = NSImage(data: data), img.size.width > 1 else { return nil }
+        let scale = min(1, maxWidth / img.size.width)
+        if scale > 0.999 { return img }
+        let size = NSSize(width: (img.size.width * scale).rounded(), height: (img.size.height * scale).rounded())
+        let out = NSImage(size: size)
+        out.lockFocus()
+        NSGraphicsContext.current?.imageInterpolation = .medium
+        img.draw(in: NSRect(origin: .zero, size: size))
+        out.unlockFocus()
+        return out
     }
 }
 
