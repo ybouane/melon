@@ -156,6 +156,7 @@ final class TabHostView: NSView {
             let info = browser.info(id)
             let isToolURL = BrowserModel.toolKind(for: info?.url ?? "") != nil
             pv.setToolMode(info?.kind == .tool || isToolURL)
+            pv.setHeaderHidden(info?.hideHeader ?? false)
             pv.setContent(content)
             pv.setFocused(id == focused, split: ids.count >= 2)
             // Mark the page visible — and (for the focused pane, called last below) give it page focus —
@@ -569,6 +570,15 @@ final class PaneView: NSView {
     }
     private var recordingFlat = false
 
+    private var headerHidden = false
+    /// Hide this pane's header (address bar / tool title) so the card fills the pane — a compact, chrome-less
+    /// view toggled per-tab from the sidebar. Works for both web and native-tool panes.
+    func setHeaderHidden(_ hidden: Bool) {
+        guard headerHidden != hidden else { return }
+        headerHidden = hidden
+        needsLayout = true
+    }
+
     // Show the accent focus ring only when split (with one pane there's nothing to disambiguate).
     func setFocused(_ f: Bool, split: Bool) {
         let ring = f && split
@@ -634,9 +644,10 @@ final class PaneView: NSView {
             layer?.shadowPath = nil
             return
         }
-        // Restore the correct header on exit (fullscreen hid both; setToolMode set which one shows).
-        headerHost.isHidden = toolMode
-        toolHeaderHost.isHidden = !toolMode
+        // Restore the correct header on exit (fullscreen hid both; setToolMode set which one shows). When
+        // the header is HIDDEN (compact view), both stay hidden and the card fills the pane.
+        headerHost.isHidden = toolMode || headerHidden
+        toolHeaderHost.isHidden = !toolMode || headerHidden
         // Split panes use a HALF inset on every edge, so the visible gutter between two cards (and from the
         // window) is roughly halved (the user found the split gap too wide); a single floating card keeps
         // the full Arc margin.
@@ -645,11 +656,13 @@ final class PaneView: NSView {
         // clear GAP below the header — so the space-color frame shows between the address bar and the
         // page (Arc); the header never overlaps the card.
         let topMargin: CGFloat = 4
-        let gap = inset
-        // Tool views show a slim tool header (icon + name + zoom); regular tabs show the address bar.
-        let hH = toolMode ? toolHeaderHeight : headerHeight
-        let activeHeader: NSView = toolMode ? toolHeaderHost : headerHost
-        activeHeader.frame = NSRect(x: inset, y: h - hH - topMargin, width: max(0, w - inset * 2), height: hH)
+        // Hidden header → no header height and no gap, so the card runs to the top inset.
+        let hH = headerHidden ? 0 : (toolMode ? toolHeaderHeight : headerHeight)
+        let gap = headerHidden ? 0 : inset
+        if !headerHidden {
+            let activeHeader: NSView = toolMode ? toolHeaderHost : headerHost
+            activeHeader.frame = NSRect(x: inset, y: h - hH - topMargin, width: max(0, w - inset * 2), height: hH)
+        }
         let cardTop = h - hH - topMargin - gap
         card.frame = NSRect(x: inset, y: inset, width: max(0, w - inset * 2), height: max(0, cardTop - inset))
         updateBorder()
@@ -727,14 +740,17 @@ enum MelonWindowZoom {
 }
 
 final class DragHostingView<V: View>: NSHostingView<V> {
-    /// Height of the draggable/zoomable strip at the very top of the header (the macOS title-bar zone) — a
-    /// drag here moves the WINDOW. Below it, the header is a TAB drag handle (see below).
-    private let titleStrip: CGFloat = 12
+    /// A THIN (~10px) strip at the very top of the header: double-click it to maximize⇄restore (the macOS
+    /// "title bar" affordance). For the SIDEBAR header a single-click drag here also moves the window; for a
+    /// PANE header it does NOT — the whole pane header is a tab handle and the window is moved from the
+    /// sidebar instead. The strip is kept small and sits ABOVE the address-bar content (so a click never
+    /// hits the pill) — fixing "the title bar is too large / dragging a tab moves the window".
+    private let titleStrip: CGFloat = 10
 
-    /// Set by the hosting `PaneView`: the tab this header represents. When non-nil, dragging the header
-    /// (below the title strip) past a small threshold detaches the tab and starts a `com.melon.tab` drag —
-    /// handled in AppKit so it can NEVER fall through to a window move (the SwiftUI `.onDrag` approach lost
-    /// to AppKit's title-bar window-dragging, which is the "the whole window moves" bug). Click still works.
+    /// Set by the hosting `PaneView`: the tab this header represents. When non-nil this header is a TAB drag
+    /// handle — dragging anywhere on it past a small threshold starts a `com.melon.tab` drag (handled in
+    /// AppKit so it can NEVER fall through to a window move — the "whole window moves" bug). Clicks pass
+    /// through to SwiftUI (URL prompt / buttons).
     var dragTabID: (() -> UUID?)?
     private var pressOrigin: NSPoint?
     private let dragSource = TabDragSource()
@@ -747,22 +763,24 @@ final class DragHostingView<V: View>: NSHostingView<V> {
     }
 
     override func mouseDown(with event: NSEvent) {
-        if inTitleStrip(event) {
-            if event.clickCount == 2, let w = window, !(w.firstResponder is NSText) {
-                // Native title-bar double-click behaviour (respects the macOS "double-click to" preference).
-                switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
-                case "Minimize": w.miniaturize(nil)
-                case "None":     break
-                default:         MelonWindowZoom.toggle(w)
-                }
-                return
+        // Double-click the thin top strip → maximize⇄restore (respects the macOS "double-click to" pref).
+        if inTitleStrip(event), event.clickCount == 2, let w = window, !(w.firstResponder is NSText) {
+            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+            case "Minimize": w.miniaturize(nil)
+            case "None":     break
+            default:         MelonWindowZoom.toggle(w)
             }
-            window?.performDrag(with: event)       // empty strip → move the window
             return
         }
-        // Below the strip: remember where the press began, then let SwiftUI handle the click (button taps,
-        // address-bar URL prompt). A real DRAG is promoted to a tab drag in mouseDragged.
-        pressOrigin = (dragTabID?() != nil) ? event.locationInWindow : nil
+        if dragTabID?() != nil {
+            // PANE header: the ENTIRE header drags the TAB (never the window). A click falls through to
+            // SwiftUI; a real drag is promoted to a tab drag in mouseDragged.
+            pressOrigin = event.locationInWindow
+            super.mouseDown(with: event)
+            return
+        }
+        // SIDEBAR header: the top strip drags the WINDOW; below it, clicks pass through.
+        if inTitleStrip(event) { window?.performDrag(with: event); return }
         super.mouseDown(with: event)
     }
 
