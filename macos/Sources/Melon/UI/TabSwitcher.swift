@@ -1,0 +1,192 @@
+import AppKit
+import SwiftUI
+
+/// The ⌃Tab tab switcher (macOS ⌘Tab-style): a floating row of recent tabs with thumbnail previews, ordered
+/// by how recently each was active. Hold ⌃ and tap Tab / ⇧Tab to step the selection through the history;
+/// release ⌃ to switch to the highlighted tab. Clicking a card switches immediately. Esc cancels.
+@MainActor
+final class TabSwitcher {
+    static let shared = TabSwitcher()
+
+    private var panel: NSPanel?
+    private weak var browser: BrowserModel?
+    private var items: [TabInfo] = []
+    private let sel = SwitcherSelection()
+    private var clickMonitor: Any?
+
+    // Card geometry (mirrors SwitcherRoot/SwitcherCard) so a click can be mapped to a card without relying
+    // on SwiftUI's tap — while ⌃ is held a click is a control-click (right-click), which `onTapGesture`
+    // wouldn't catch.
+    private let cardOuter: CGFloat = 184   // cardW(168) + card padding(8·2)
+    private let cardStep: CGFloat = 194    // cardOuter + HStack spacing(10)
+    private let firstLeft: CGFloat = 16    // panel padding
+
+    /// Up to this many recent tabs are shown / cycled (a switcher is for the recent few, not every tab).
+    private let maxItems = 8
+
+    var isOpen: Bool { panel != nil }
+
+    /// Open the switcher (if needed) and step the highlight by `dir` (+1 = older in history, −1 = newer).
+    /// The FIRST ⌃Tab opens it already highlighting the previously-active tab.
+    func step(_ dir: Int, browser: BrowserModel) {
+        if !isOpen {
+            guard open(browser: browser) else { return }
+            // First press lands on the previous tab (index 1); ⌃⇧Tab opens onto the oldest shown.
+            sel.index = items.count > 1 ? (dir >= 0 ? 1 : items.count - 1) : 0
+            return
+        }
+        guard !items.isEmpty else { return }
+        sel.index = (sel.index + dir + items.count) % items.count
+    }
+
+    /// Switch to the highlighted tab and dismiss (⌃ released, or Return).
+    func commit() {
+        let pick = items.indices.contains(sel.index) ? items[sel.index].id : nil
+        close()
+        if let pick { browser?.select(pick) }
+    }
+
+    /// Dismiss without switching (Esc).
+    func cancel() { close() }
+
+    // MARK: -
+
+    @discardableResult
+    private func open(browser: BrowserModel) -> Bool {
+        let mru = browser.mruVisibleTabs()
+        guard mru.count > 1 else { return false }            // nothing to switch between
+        self.browser = browser
+        // Use cached previews only (captured ~0.6s after each tab settled) — never snapshot synchronously
+        // from this key-handler path, since the engine snapshot pumps the run loop.
+        items = Array(mru.prefix(maxItems))
+        sel.index = 0
+
+        let root = SwitcherRoot(items: items, thumbs: browser.tabThumbnails, accent: browser.accentHex,
+                                sel: sel, pick: { [weak self] i in self?.sel.index = i; self?.commit() })
+        let host = NSHostingView(rootView: root)
+        host.layout()
+        let size = host.fittingSize
+
+        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isFloatingPanel = true
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.level = .floating
+        panel.hidesOnDeactivate = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.contentView = host
+        panel.ignoresMouseEvents = false
+        if let win = browser.hostView?.window {
+            let f = win.frame
+            panel.setFrameOrigin(NSPoint(x: f.midX - size.width / 2,
+                                         y: f.midY - size.height / 2 + 40))   // sit a touch above centre
+            win.addChildWindow(panel, ordered: .above)   // follows the window + composited in dev captures
+        } else {
+            panel.center()
+            panel.orderFrontRegardless()
+        }
+        self.panel = panel
+        // Click a card to switch to it — works whether or not ⌃ is still held (a control-click that
+        // `onTapGesture` would miss is caught here too).
+        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] e in
+            guard let self, let p = self.panel, e.window === p else { return e }
+            let i = Int((e.locationInWindow.x - self.firstLeft) / self.cardStep)
+            let within = (e.locationInWindow.x - self.firstLeft) - CGFloat(i) * self.cardStep <= self.cardOuter
+            if within, self.items.indices.contains(i) { self.sel.index = i; self.commit(); return nil }
+            return e
+        }
+        return true
+    }
+
+    private func close() {
+        if let m = clickMonitor { NSEvent.removeMonitor(m); clickMonitor = nil }
+        if let p = panel { p.parent?.removeChildWindow(p); p.orderOut(nil) }
+        panel = nil
+        items = []
+        browser = nil
+    }
+}
+
+/// The live selection index, observed by the SwiftUI row so stepping re-highlights without rebuilding.
+private final class SwitcherSelection: ObservableObject { @Published var index = 0 }
+
+private struct SwitcherRoot: View {
+    let items: [TabInfo]
+    let thumbs: [UUID: NSImage]
+    let accent: String?
+    @ObservedObject var sel: SwitcherSelection
+    let pick: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { i, tab in
+                SwitcherCard(tab: tab, image: thumbs[tab.id], selected: i == sel.index, accent: accent)
+                    .contentShape(RoundedRectangle(cornerRadius: 12))
+                    .onTapGesture { pick(i) }
+            }
+        }
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 18)
+                .fill(Color(white: 0.13).opacity(0.96))
+                .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
+        )
+        .fixedSize()
+    }
+}
+
+private struct SwitcherCard: View {
+    let tab: TabInfo
+    let image: NSImage?
+    let selected: Bool
+    let accent: String?
+
+    private let cardW: CGFloat = 168
+    private let cardH: CGFloat = 104
+
+    var body: some View {
+        VStack(spacing: 7) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.05))
+                if let image {
+                    Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+                        .frame(width: cardW, height: cardH)
+                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                } else {
+                    icon(size: 34).opacity(0.85)
+                }
+            }
+            .frame(width: cardW, height: cardH)
+            .overlay(
+                RoundedRectangle(cornerRadius: 9)
+                    .strokeBorder(selected ? Theme.accent(accent) : Color.white.opacity(0.08),
+                                  lineWidth: selected ? 2.5 : 1)
+            )
+            HStack(spacing: 6) {
+                icon(size: 14)
+                Text(tab.displayTitle)
+                    .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Color.white : Color.white.opacity(0.65))
+                    .lineLimit(1).truncationMode(.tail)
+            }
+            .frame(width: cardW, alignment: .leading)
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 12).fill(selected ? Color.white.opacity(0.10) : Color.clear))
+    }
+
+    /// Favicon when we have one; otherwise the tool icon (tool tabs) or a globe.
+    @ViewBuilder private func icon(size: CGFloat) -> some View {
+        if let tool = tab.toolKind ?? BrowserModel.toolKind(for: tab.url) {
+            Image(systemName: ToolHeader.icon(tool)).font(.system(size: size * 0.8, weight: .medium))
+                .foregroundStyle(.white.opacity(0.85)).frame(width: size, height: size)
+        } else if let img = FaviconCache.shared.image(for: tab.url) {
+            Image(nsImage: img).resizable().scaledToFit().frame(width: size, height: size)
+        } else {
+            Image(systemName: "globe").font(.system(size: size * 0.8))
+                .foregroundStyle(.white.opacity(0.7)).frame(width: size, height: size)
+        }
+    }
+}
