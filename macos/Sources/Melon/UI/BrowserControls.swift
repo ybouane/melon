@@ -12,6 +12,9 @@ struct BrowserControlsButton: View {
     let tabId: UUID
     var accentHex: String?
     var refreshKey: Int
+    /// True when the address bar is too narrow to show the nav cluster inline — the popover then hosts
+    /// back/forward/reload at the top so they stay reachable.
+    var compact: Bool = false
     @State private var show = false
 
     /// A pending permission request makes the sliders icon glow so it's obvious where to decide.
@@ -29,7 +32,7 @@ struct BrowserControlsButton: View {
         .buttonStyle(.plain)
         .help("Controls & Extensions")
         .popover(isPresented: $show, arrowEdge: .bottom) {
-            BrowserControlsPopover(browser: browser, tabId: tabId, dismiss: { show = false }).id(refreshKey)
+            BrowserControlsPopover(browser: browser, tabId: tabId, compact: compact, dismiss: { show = false }).id(refreshKey)
         }
         // A permission request for THIS (focused) tab pops the menu open so the user can decide right
         // where the address-bar tools live — the request UI is part of the same popover.
@@ -44,6 +47,7 @@ private struct BrowserControlsPopover: View {
     @ObservedObject var browser: BrowserModel
     @ObservedObject var manager = WebExtensionsManager.shared
     let tabId: UUID
+    var compact: Bool = false
     var dismiss: () -> Void = {}
     @State private var extHeaderHover = false
 
@@ -55,6 +59,19 @@ private struct BrowserControlsPopover: View {
         VStack(alignment: .leading, spacing: 0) {
             // A pending capability request (clipboard/camera/…) shows right here, at the top of the menu.
             PermissionRequestBanner()
+
+            // When the address bar collapsed the nav cluster (narrow pane), surface it here so back/forward/
+            // reload stay one tap away.
+            if compact {
+                HStack(spacing: 6) {
+                    navItem("chevron.backward", "Back", info?.canGoBack ?? false) { browser.back(tabId) }
+                    navItem("chevron.forward", "Forward", info?.canGoForward ?? false) { browser.forward(tabId) }
+                    navItem(info?.isLoading == true ? "xmark" : "arrow.clockwise", "Reload", true) {
+                        if info?.isLoading == true { browser.stop(tabId) } else { browser.reload(tabId) }
+                    }
+                }
+                .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 2)
+            }
 
             // Quick actions (Arc's top icon row).
             HStack(spacing: 8) {
@@ -203,6 +220,17 @@ private struct BrowserControlsPopover: View {
                 .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 9))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).help(help)
+    }
+
+    /// A compact nav button for the popover's collapsed-header nav row (back/forward/reload).
+    private func navItem(_ icon: String, _ help: String, _ enabled: Bool, _ run: @escaping () -> Void) -> some View {
+        Button { browser.focusPane(tabId); run() } label: {
+            Image(systemName: icon).font(.system(size: 13, weight: .medium))
+                .foregroundStyle(enabled ? Theme.text : Theme.textFaint)
+                .frame(maxWidth: .infinity).frame(height: 34)
+                .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(!enabled).help(help)
     }
 
     /// Screen-recording control: while idle it's a menu to pick the scope (this tab / window / full
