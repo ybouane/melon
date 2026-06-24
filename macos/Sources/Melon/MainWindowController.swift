@@ -166,6 +166,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 NSLog("[Melon] grid-test: LIMIT breadth row5.within=\(row5.withinLimits) nestedFlat.widest=\(nested.flattened().widestSplit) (expect within=false widest=3)")
             }
         }
+        // Dev: --melon-test-switcher builds a few tabs, visits them (populating MRU + thumbnails), then
+        // opens the ⌃Tab switcher so it can be screenshotted (the hold/release gesture isn't synthesizable).
+        if CommandLine.arguments.contains("--melon-test-switcher") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
+                guard let self else { return }
+                let a = self.browser.newTab(url: URL(string: "https://example.com/"))
+                let b = self.browser.newTab(url: URL(string: "https://example.net/"))
+                let c = self.browser.newTab(url: URL(string: "https://www.iana.org/"))
+                // Visit each tab with a pause so its thumbnail is captured (debounced ~0.6s) + MRU builds.
+                let visits: [(Double, UUID)] = [(4.0, a), (5.2, b), (6.4, c)]
+                for (t, id) in visits { DispatchQueue.main.asyncAfter(deadline: .now() + t) { self.browser.select(id) } }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 7.6) {
+                    TabSwitcher.shared.step(1, browser: self.browser)   // open onto the previous tab (b)
+                    NSLog("[Melon] switcher-test: OPEN mru=\(self.browser.mruVisibleTabs().map { $0.displayTitle })")
+                }
+            }
+        }
         // Dev: --melon-test-littlearc opens a Little Arc peek window (to screenshot it).
         if let peek = Self.argValue("--melon-test-littlearc") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5.5) { [weak self] in
@@ -697,8 +714,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // verified in-app). So every browser-chrome shortcut is driven from this local key monitor —
         // which DOES fire — returning nil to consume the event so the focused web view doesn't also
         // see it. Text-editing shortcuts (⌘C/V/X/A/Z) are deliberately left to the web view / field.
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.window?.isKeyWindow == true else { return event }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
+            guard let self else { return event }
+            // Releasing ⌃ while the ⌃Tab switcher is open commits the highlighted tab (⌘Tab-style). Handled
+            // before the key-window guard so it fires even if focus shifted.
+            if event.type == .flagsChanged {
+                if TabSwitcher.shared.isOpen, !event.modifierFlags.contains(.control) { TabSwitcher.shared.commit() }
+                return event
+            }
+            guard self.window?.isKeyWindow == true else { return event }
             return self.handleShortcut(event) ? nil : event
         }
     }
@@ -710,9 +734,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let ctrl = mods.contains(.control), opt = mods.contains(.option)
         let key = (event.charactersIgnoringModifiers ?? "").lowercased()
 
-        // ⌃Tab / ⌃⇧Tab — next / previous tab (keyCode 48 = Tab).
+        // While the ⌃Tab switcher is open: Esc cancels, Return commits, ←/→ step the highlight.
+        if TabSwitcher.shared.isOpen {
+            switch event.keyCode {
+            case 53: TabSwitcher.shared.cancel(); return true                    // Esc
+            case 36, 76: TabSwitcher.shared.commit(); return true                // Return / Enter
+            case 123: TabSwitcher.shared.step(-1, browser: browser); return true // ←
+            case 124: TabSwitcher.shared.step(1, browser: browser); return true  // →
+            default: break
+            }
+        }
+        // ⌃Tab / ⌃⇧Tab — step the switcher through tabs in MOST-RECENTLY-USED order (returns to the tab you
+        // were just on, like ⌘Tab between apps). The switcher commits when ⌃ is released. (keyCode 48 = Tab.)
         if ctrl && !cmd && event.keyCode == 48 {
-            shift ? browser.selectPrevTab() : browser.selectNextTab(); return true
+            TabSwitcher.shared.step(shift ? -1 : 1, browser: browser); return true
         }
         // ⌃⌘↑ / ⌃⌘↓ — move the active tab up / down the list (repeat ↓ to send it to the end). A
         // keyboard path for reordering that complements drag-to-reorder (keyCode 126=up, 125=down).
