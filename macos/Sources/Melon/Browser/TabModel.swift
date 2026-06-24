@@ -156,7 +156,36 @@ enum TabFactory {
 @MainActor
 final class BrowserModel: ObservableObject {
     @Published private(set) var tabs: [TabInfo] = []
-    @Published var activeTabId: UUID?
+    @Published var activeTabId: UUID? {
+        didSet {
+            guard oldValue != activeTabId, let id = activeTabId else { return }
+            // Most-recently-used order (front = current) — drives ⌃Tab's history-based switching + switcher.
+            mru.removeAll { $0 == id }
+            mru.insert(id, at: 0)
+            if mru.count > 64 { mru.removeLast(mru.count - 64) }
+            scheduleThumbnailCapture(id)   // cache a preview once it settles (off the switch hot-path)
+        }
+    }
+    /// Tab activation history, most-recent first (`mru[0]` == active). ⌃Tab steps through THIS, not the
+    /// sidebar order, so it returns to the tab you were just on (like ⌘Tab between apps).
+    private(set) var mru: [UUID] = []
+    /// Cached content thumbnails for the ⌃Tab switcher, captured ~0.6s after a tab settles (and on open).
+    var tabThumbnails: [UUID: NSImage] = [:]
+    private var capturingThumbnail = false
+    private var thumbCaptureWork: DispatchWorkItem?
+
+    /// Capture `id`'s preview a beat after it becomes active (so it's rendered) — debounced so rapid ⌃Tab
+    /// cycling doesn't snapshot every intermediate tab, and run OUTSIDE select() so the engine's run-loop
+    /// pump never re-enters a tab switch.
+    private func scheduleThumbnailCapture(_ id: UUID) {
+        thumbCaptureWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.activeTabId == id else { return }
+            self.captureThumbnail(id)
+        }
+        thumbCaptureWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+    }
     /// The tabs shown in the content area, in pane order (1…N — PLAN.md §11 split view). The focused
     /// pane is `activeTabId` (always one of these). Each pane has its OWN integrated header/address bar.
     @Published var paneOrder: [UUID] = []
@@ -496,6 +525,28 @@ final class BrowserModel: ObservableObject {
     /// (keep the split); otherwise NAVIGATE to it as a single full pane, collapsing any split. Clicking
     /// a sidebar tab must NOT silently swap it into a split slot (that was the confusing split bug).
     /// Wakes a hibernated (closed-but-kept) pinned tab.
+    /// Visible tabs (current Space) in MRU order — front is the active tab; never-activated tabs trail in
+    /// sidebar order. Drives the ⌃Tab switcher's row.
+    func mruVisibleTabs() -> [TabInfo] {
+        let vis = visibleTabs
+        let byId = Dictionary(vis.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var out: [TabInfo] = []
+        var seen = Set<UUID>()
+        for id in mru { if let t = byId[id], !seen.contains(id) { out.append(t); seen.insert(id) } }
+        for t in vis where !seen.contains(t.id) { out.append(t) }
+        return out
+    }
+
+    /// Snapshot a tab's content into the thumbnail cache (best-effort) while it's still mounted — called as
+    /// the tab is LEFT and when the switcher opens. Guarded against re-entrancy (the engine snapshot pumps
+    /// the run loop, so a queued event could otherwise re-enter this).
+    func captureThumbnail(_ id: UUID?) {
+        guard let id, !capturingThumbnail, hostView != nil else { return }
+        capturingThumbnail = true
+        defer { capturingThumbnail = false }
+        if let img = hostView?.snapshotPane(id) { tabThumbnails[id] = img }
+    }
+
     func select(_ id: UUID) {
         wakeIfNeeded(id)
         guard hosts[id] != nil else { return }
