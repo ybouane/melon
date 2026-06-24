@@ -273,6 +273,14 @@ struct SidebarView: View {
         }
         .padding(3)
         .background(RoundedRectangle(cornerRadius: 11).fill(Theme.framePill(activeSpace?.accent, active: isActiveSplit)))
+        .contentShape(Rectangle())
+        // Clicking the pill WRAPPER (anywhere not on a chip) switches to this split — restoring it + focusing
+        // a member. Chips keep their own tap (the inner gesture wins), so a chip still focuses just that pane.
+        .onTapGesture {
+            if !members.contains(where: { $0.id == browser.activeTabId }), let first = members.first {
+                browser.select(first.id)
+            }
+        }
         .padding(.vertical, 3)
         .contextMenu {
             // Per-pane focus (works for any group, active or not) …
@@ -349,6 +357,7 @@ struct SidebarView: View {
                move: { dragged in browser.setPinned(dragged, false); browser.pullPaneOut(dragged, before: tab.id) },
                split: { dragged in browser.splitTabs(dragged, with: tab.id) },
                mute: { browser.toggleMute(tab.id) },
+               toggleHeader: { browser.toggleHeader(tab.id) },
                addToNewFolder: { browser.newFolder(containing: tab.id) },
                moveToFolder: { browser.setFolder(tab.id, $0) },
                rename: { browser.renameTab(tab.id, to: $0) })
@@ -689,6 +698,7 @@ private struct TabRow: View {
     var move: (UUID) -> Void
     var split: (UUID) -> Void = { _ in }
     var mute: () -> Void = {}
+    var toggleHeader: () -> Void = {}
     var addToNewFolder: () -> Void = {}
     var moveToFolder: (UUID?) -> Void = { _ in }
     var rename: (String) -> Void = { _ in }
@@ -800,6 +810,7 @@ private struct TabRow: View {
             Button("Rename…") { startRename() }
             Button(tab.pinned ? "Unpin" : "Pin", action: pin)
             Button(tab.muted ? "Unmute Tab" : "Mute Tab", action: mute)
+            Button(tab.hideHeader ? "Show Address Bar" : "Hide Address Bar", action: toggleHeader)
             Button("Duplicate", action: duplicate)
             Button("Copy Link", action: copyLink)
             Divider()
