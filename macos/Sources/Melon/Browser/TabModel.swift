@@ -40,6 +40,9 @@ struct TabInfo: Identifiable, Equatable {
     /// Page is currently playing audio (tab audio dot) and whether the user muted this tab.
     var audible: Bool = false
     var muted: Bool = false
+    /// Hide this tab's header (address bar / tool title) so the web card fills the whole pane — for a more
+    /// compact, chrome-less view. Toggled from the sidebar context menu; works for web AND native-tool tabs.
+    var hideHeader: Bool = false
 
     /// The title to show in chrome: a user rename wins, else the page/tool title.
     var displayTitle: String {
@@ -394,6 +397,14 @@ final class BrowserModel: ObservableObject {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         tabs[idx].customTitle = trimmed.isEmpty ? nil : trimmed
         persistSession()
+    }
+
+    /// Show/hide a tab's header (address bar / tool title) — a compact, chrome-less card when hidden.
+    func toggleHeader(_ id: UUID) {
+        guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
+        tabs[idx].hideHeader.toggle()
+        persistSession()
+        if paneOrder.contains(id) || activeTabId == id { refreshContent() }
     }
 
     @discardableResult
@@ -1125,7 +1136,8 @@ final class BrowserModel: ObservableObject {
             let isTool = tool != nil && !Self.nonRestorableTools.contains(tool!)
             guard isWeb || isTool else { return nil }
             return SavedTab(url: t.url, pinned: t.pinned, folderId: t.folderId?.uuidString, spaceId: t.spaceId,
-                            toolKind: isTool ? tool : nil, splitId: t.splitId?.uuidString)
+                            toolKind: isTool ? tool : nil, splitId: t.splitId?.uuidString,
+                            hideHeader: t.hideHeader ? true : nil)
         }
         session?.save(saved)
         session?.saveFolders(folders.map {
@@ -1180,6 +1192,7 @@ final class BrowserModel: ObservableObject {
                 // adopted into whichever Space activates first, scrambling which tabs belong where.
                 tabs[i].spaceId = s.spaceId
                 if s.pinned { tabs[i].pinned = true }
+                if s.hideHeader == true { tabs[i].hideHeader = true }
                 if let fid = s.folderId, let fuid = UUID(uuidString: fid),
                    folders.contains(where: { $0.id == fuid }) {
                     tabs[i].folderId = fuid

@@ -82,7 +82,7 @@ final class BookmarksStore: ObservableObject {
 /// A persisted open tab for session restore.
 // `folderId`/`spaceId` are optional → older session files (without them) still decode (missing
 // optional keys decode to nil).
-struct SavedTab: Codable { var url: String; var pinned: Bool; var folderId: String?; var spaceId: String?; var toolKind: String?; var splitId: String? }
+struct SavedTab: Codable { var url: String; var pinned: Bool; var folderId: String?; var spaceId: String?; var toolKind: String?; var splitId: String?; var hideHeader: Bool? = nil }
 /// A persisted tab folder (Arc-style sidebar grouping).
 struct SavedFolder: Codable { var id: String; var name: String; var spaceId: String?; var collapsed: Bool }
 
