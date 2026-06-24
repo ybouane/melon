@@ -22,35 +22,47 @@ struct PaneHeader: View {
     private var accent: String? { browser.accentHex }
 
     var body: some View {
-        HStack(spacing: 1) {
-            // Back/forward/reload are the FULL controls — shown only on the focused pane. An inactive
-            // split pane collapses to just its address field (+ the per-pane split menu).
-            if focused {
-                backForward(forward: false)
-                backForward(forward: true)
-                navButton(reloadIcon, info != nil) {
-                    browser.focusPane(tabId)
-                    if info?.isLoading == true { browser.stop(tabId) } else { browser.reload(tabId) }
+        VStack(spacing: 0) {
+            // Thin window-control strip: double-click maximizes; dragging the header moves the TAB. Kept
+            // above the address row so a click here never hits the pill (see DragHostingView).
+            Color.clear.frame(height: 10).frame(maxWidth: .infinity)
+            GeometryReader { geo in
+                // When the pane gets narrow the secondary icons would overflow the address bar — so collapse
+                // them into the control-center button (back/forward/reload move into its popover). The pill +
+                // controls button always stay.
+                let compact = geo.size.width < 322
+                HStack(spacing: 1) {
+                    if focused && !compact {
+                        backForward(forward: false)
+                        backForward(forward: true)
+                        navButton(reloadIcon, info != nil) {
+                            browser.focusPane(tabId)
+                            if info?.isLoading == true { browser.stop(tabId) } else { browser.reload(tabId) }
+                        }
+                    }
+                    capsule
+                    if #available(macOS 13.0, *) { RecordingStopPill() }
+                    if focused {
+                        if !compact {
+                            downloadsButton
+                            // ONE split control: the create/axis menu when SOLO; the per-pane menu (below)
+                            // when in a split — showing both at once was the duplicate split icon.
+                            if !split { splitMenu }
+                            if #available(macOS 15.4, *) { PinnedExtensionsStrip(browser: browser, tabId: tabId) }
+                        }
+                        // ONE Arc-style controls button (sliders): extensions, screenshot, share, dev tools,
+                        // page settings, secure indicator — and, when compact, the nav cluster too.
+                        if #available(macOS 15.4, *) {
+                            BrowserControlsButton(browser: browser, tabId: tabId, accentHex: accent,
+                                                  refreshKey: extKey, compact: compact)
+                        }
+                    }
+                    if split { splitPaneMenu }
                 }
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            capsule
-            if #available(macOS 13.0, *) { RecordingStopPill() }
-            if focused {
-                downloadsButton
-                // ONE split control: the create/axis menu when SOLO; the per-pane menu (below) when in a
-                // split — showing both at once was the duplicate split icon.
-                if !split { splitMenu }
-                // ONE Arc-style controls button (sliders): extensions (incl. unpinned), screenshot,
-                // share, dev tools, page settings, secure indicator — replaces the old two puzzle icons.
-                if #available(macOS 15.4, *) {
-                    PinnedExtensionsStrip(browser: browser, tabId: tabId)
-                    BrowserControlsButton(browser: browser, tabId: tabId, accentHex: accent, refreshKey: extKey)
-                }
-            }
-            if split { splitPaneMenu }
         }
-        .padding(.horizontal, 8)
-        .frame(maxWidth: .infinity)
         .frame(height: 44)
         .overlay(alignment: .bottom) {
             if let t = info, t.isLoading, t.progress > 0.01, t.progress < 1 {
@@ -273,6 +285,15 @@ struct ToolHeader: View {
     @State private var showControls = false
 
     var body: some View {
+        VStack(spacing: 0) {
+            // Thin window-control strip (double-click maximizes; dragging the header moves the tab).
+            Color.clear.frame(height: 10).frame(maxWidth: .infinity)
+            toolRow
+        }
+        .frame(height: 44)
+    }
+
+    private var toolRow: some View {
         HStack(spacing: 8) {
             // Title cluster — dimmed when this pane isn't focused (mirrors the web pane's collapsed bar).
             // Dragging this header to move the tab is handled in AppKit by the hosting `DragHostingView`.
@@ -309,7 +330,7 @@ struct ToolHeader: View {
             }
             if split { toolSplitMenu }
         }
-        .padding(.horizontal, 8).frame(height: 44).frame(maxWidth: .infinity)
+        .padding(.horizontal, 8).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var toolSplitMenu: some View {
