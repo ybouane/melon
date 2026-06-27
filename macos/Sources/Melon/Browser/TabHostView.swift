@@ -20,8 +20,21 @@ final class TabHostView: NSView {
     private var dividers: [DividerView] = []
     /// Axis of the ROOT split (for the 1-D drag-to-split hint / index); horizontal when not split.
     private var rootAxis: SplitAxis { (tree?.isLeaf == false ? tree?.axis : nil) ?? .horizontal }
-    /// Translucent overlay highlighting where a dragged tab will drop in (Arc drag-to-split).
+    /// Translucent overlay highlighting where a dragged tab will drop in (Arc drag-to-split). It lives in
+    /// its OWN child window (not a subview) so it paints ABOVE the engine's GPU-composited web content — a
+    /// plain sibling NSView renders BEHIND that surface.
     private let splitHint = NSView()
+    private lazy var hintWindow: NSWindow = {
+        let w = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)
+        w.isOpaque = false
+        w.backgroundColor = .clear
+        w.hasShadow = false
+        w.ignoresMouseEvents = true          // the drag passes straight through to this view (the drop target)
+        splitHint.frame = NSRect(origin: .zero, size: w.frame.size)
+        splitHint.autoresizingMask = [.width, .height]
+        w.contentView = splitHint
+        return w
+    }()
     /// Shown when a Space has no open tabs — a start-page-like brand/hint instead of an auto-created tab.
     private var emptyHost: NSHostingView<EmptyContentView>?
 
@@ -41,7 +54,6 @@ final class TabHostView: NSView {
         splitHint.layer?.borderColor = NSColor.white.withAlphaComponent(0.6).cgColor
         splitHint.layer?.borderWidth = 2
         splitHint.layer?.cornerRadius = Theme.cardRadius
-        splitHint.isHidden = true
         registerForDraggedTypes([Self.tabDragType])
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -84,8 +96,7 @@ final class TabHostView: NSView {
         return (id, ny < 0 ? .bottom : .top)   // AppKit y grows up → below centre = bottom edge
     }
     private func showSplitHint(_ target: (UUID, PaneEdge)?) {
-        guard let (id, edge) = target, let f = panes[id]?.frame else { splitHint.isHidden = true; return }
-        if splitHint.superview == nil { addSubview(splitHint, positioned: .above, relativeTo: nil) }
+        guard let (id, edge) = target, let f = panes[id]?.frame, let win = window else { hideSplitHint(); return }
         let half: NSRect
         switch edge {
         case .left:   half = NSRect(x: f.minX, y: f.minY, width: f.width / 2, height: f.height)
@@ -93,29 +104,37 @@ final class TabHostView: NSView {
         case .top:    half = NSRect(x: f.minX, y: f.midY, width: f.width, height: f.height / 2)
         case .bottom: half = NSRect(x: f.minX, y: f.minY, width: f.width, height: f.height / 2)
         }
-        splitHint.frame = half.insetBy(dx: 3, dy: 3)
-        splitHint.isHidden = false
+        // The hint lives in a child window so it floats ABOVE the web content; place it (in screen coords)
+        // over the drop half.
+        let screenRect = win.convertToScreen(convert(half.insetBy(dx: 3, dy: 3), to: nil))
+        hintWindow.setFrame(screenRect, display: true)
+        if hintWindow.parent == nil { win.addChildWindow(hintWindow, ordered: .above) }
+    }
+    private func hideSplitHint() {
+        if let p = hintWindow.parent { p.removeChildWindow(hintWindow) }
+        hintWindow.orderOut(nil)
     }
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { hint(for: sender) }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { hint(for: sender) }
 
-    /// Show the drop highlight + report the drag operation, but ONLY when the drop is legal: if landing on
-    /// this edge would exceed the 4-per-axis / depth-3 grid limits, suppress the highlight and report
-    /// "no-drop" (the cursor shows it's blocked) so the user never drags into an illegal layout.
+    /// Show the drop highlight + report the drag operation — but ONLY for a LEGAL drop: not onto the dragged
+    /// tab's OWN pane (you can only split relative to ANOTHER tab), and not where it would exceed the
+    /// 4-per-axis / depth-3 grid limits. Otherwise hide the hint and report "no-drop" (the cursor shows it's
+    /// blocked) so the user never drags into an illegal layout.
     private func hint(for sender: NSDraggingInfo) -> NSDragOperation {
-        let target = paneAndEdge(sender)
-        if let (id, edge) = target, let dragged = TabDragState.dragged, dragged != id,
-           browser?.canPlacePane(dragged, onEdgeOf: id, edge: edge) == false {
-            splitHint.isHidden = true
+        guard let (id, edge) = paneAndEdge(sender) else { hideSplitHint(); return [] }
+        if let dragged = TabDragState.dragged,
+           dragged == id || browser?.canPlacePane(dragged, onEdgeOf: id, edge: edge) == false {
+            hideSplitHint()
             return []
         }
-        showSplitHint(target)
+        showSplitHint((id, edge))
         return .copy
     }
-    override func draggingExited(_ sender: NSDraggingInfo?) { splitHint.isHidden = true }
-    override func draggingEnded(_ sender: NSDraggingInfo) { splitHint.isHidden = true }
+    override func draggingExited(_ sender: NSDraggingInfo?) { hideSplitHint() }
+    override func draggingEnded(_ sender: NSDraggingInfo) { hideSplitHint() }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        splitHint.isHidden = true
+        hideSplitHint()
         guard let data = sender.draggingPasteboard.data(forType: Self.tabDragType),
               let s = String(data: data, encoding: .utf8), let id = UUID(uuidString: s) else { return false }
         if let (target, edge) = paneAndEdge(sender), target != id {
@@ -168,7 +187,7 @@ final class TabHostView: NSView {
             if emptyHost == nil {
                 let h = NSHostingView(rootView: EmptyContentView(browser: browser))
                 h.frame = bounds; h.autoresizingMask = [.width, .height]
-                addSubview(h, positioned: .below, relativeTo: splitHint)
+                addSubview(h, positioned: .below, relativeTo: nil)   // behind the panes
                 emptyHost = h
             }
             emptyHost?.isHidden = false
@@ -793,8 +812,10 @@ final class DragHostingView<V: View>: NSHostingView<V> {
             return
         }
         if dragTabID?() != nil {
-            // PANE header: the ENTIRE header drags the TAB (never the window). A click falls through to
-            // SwiftUI; a real drag is promoted to a tab drag in mouseDragged.
+            // PANE header: the thin top strip moves the WINDOW (a title-bar space that never drags the tab
+            // underneath); BELOW it the header drags the TAB. A click falls through to SwiftUI; a real drag
+            // below the strip is promoted to a tab drag in mouseDragged.
+            if inTitleStrip(event) { window?.performDrag(with: event); return }
             pressOrigin = event.locationInWindow
             super.mouseDown(with: event)
             return
