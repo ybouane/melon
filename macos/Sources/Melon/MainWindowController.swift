@@ -809,6 +809,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: - Command bar
 
+    /// Open a native tool tab (terminal / agent / files / editor …) honouring the omnibar modifier held at
+    /// activation — ⌥ opens it in a SPLIT beside the current tab, ⌘ in a BACKGROUND tab, else foreground.
+    /// Mirrors the URL routing in `showCommandBar`'s `onRun` so ⌥⏎/⌘⏎ behave the same for tool tabs.
+    private func openTool(_ kind: String, params: [String: String] = [:]) {
+        let mods = NSEvent.modifierFlags
+        if mods.contains(.option) {
+            browser.splitWithTab(browser.newToolTab(kind, params: params, activate: false))
+        } else if mods.contains(.command) {
+            _ = browser.newToolTab(kind, params: params, activate: false)
+        } else {
+            _ = browser.newToolTab(kind, params: params)
+        }
+    }
+
     private func showCommandBar(_ mode: CommandBarMode, target: UUID? = nil) {
         guard let window else { return }
         let targetId = target ?? browser.activeTabId
@@ -857,13 +871,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 cands.append(CommandCandidate(icon: icon, title: title, subtitle: "Command", run: run))
             }
             // Quick-launch the workspace tools as native tabs (PLAN.md §1.3) — these are the omnibar's
-            // "open a new terminal / agent / files" launchers.
-            action("terminal", "New Terminal") { [weak self] in self?.browser.newToolTab("terminal") }
-            action("sparkles", "New Agent") { [weak self] in self?.browser.newToolTab("agents") }
-            action("arrow.triangle.branch", "Source Control (Git)") { [weak self] in self?.browser.newToolTab("git") }
-            action("folder.fill", "File Explorer") { [weak self] in self?.browser.newToolTab("files") }
-            action("note.text", "Notes") { [weak self] in self?.browser.newToolTab("notes") }
-            action("checklist", "Tasks") { [weak self] in self?.browser.newToolTab("tasks") }
+            // "open a new terminal / agent / files" launchers. `openTool` honours ⌥⏎ (split) / ⌘⏎ (background),
+            // so the modifier-Enter routing works for native web-app tabs too — not just web pages.
+            action("terminal", "New Terminal") { [weak self] in self?.openTool("terminal") }
+            action("sparkles", "New Agent") { [weak self] in self?.openTool("agents") }
+            action("arrow.triangle.branch", "Source Control (Git)") { [weak self] in self?.openTool("git") }
+            action("folder.fill", "File Explorer") { [weak self] in self?.openTool("files") }
+            action("note.text", "Notes") { [weak self] in self?.openTool("notes") }
+            action("checklist", "Tasks") { [weak self] in self?.openTool("tasks") }
             action("folder", "Find File…") { [weak self] in
                 guard let self, let window = self.window else { return }
                 FilePickerController.shared.present(model: self.model, browser: self.browser, over: window)
@@ -894,7 +909,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 guard let data, let paths = try? JSONSerialization.jsonObject(with: data) as? [String] else { return [] }
                 return paths.map { path in
                     CommandCandidate(icon: "doc.text", title: (path as NSString).lastPathComponent, subtitle: path,
-                                     run: { [weak self] in self?.browser.newToolTab("editor", params: ["path": path]) })
+                                     run: { [weak self] in self?.openTool("editor", params: ["path": path]) })
                 }
             }
         }
