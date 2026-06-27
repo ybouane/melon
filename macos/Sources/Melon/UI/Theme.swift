@@ -39,6 +39,13 @@ enum Theme {
     static let radiusSmall: CGFloat = 7
     static let cardRadius: CGFloat = 10
     static let cardInset: CGFloat = 10
+    /// Height of the thin window-drag / double-click-maximize strip at the very top of a pane that sits at
+    /// the WINDOW's top edge. Panes lower in a stack get 0 (no title-bar strip there) so the only gap
+    /// between stacked tabs is the resize gutter, not an empty draggable band.
+    static let headerDragStrip: CGFloat = 6
+    /// Height of the address-bar / tool-title ROW itself (snug around the 30pt controls). The full header is
+    /// this plus the drag strip — so a stacked pane (no strip) has a short header and hugs the gutter.
+    static let addressRowHeight: CGFloat = 34
 
     /// Resolve a Space's accent (hex like "#7AC74F") into a Color, default melon green.
     static func accent(_ hex: String?) -> Color { Color(hex: accentHex(hex)) }

@@ -280,7 +280,13 @@ final class TabHostView: NSView {
     /// Recursively place `node` in `frame`: a leaf fills it; a split divides it by `fractions` along its
     /// axis, dropping a draggable divider in each gap and recursing into each child.
     private func layoutNode(_ node: PaneNode, in frame: NSRect, dividerIndex dIdx: inout Int) {
-        if let id = node.tabId { panes[id]?.frame = frame; return }
+        if let id = node.tabId {
+            // A pane whose top edge reaches the content's top edge keeps the window-drag strip; one below
+            // another pane (a stacked split) drops it so the inter-tab gap is just the gutter.
+            panes[id]?.atWindowTop = frame.maxY >= bounds.maxY - 0.5
+            panes[id]?.frame = frame
+            return
+        }
         let n = node.children.count
         guard n > 0 else { return }
         let horizontal = node.axis == .horizontal
@@ -511,8 +517,23 @@ final class PaneView: NSView {
     private var devToolsView: NSView?
     private var ringShown = false
     private var split = false
-    private let headerHeight: CGFloat = 44
-    private let toolHeaderHeight: CGFloat = 44
+    /// True when this pane sits at the WINDOW's top edge (a single tab, a side-by-side column, or the top row
+    /// of a stack). Only then does the header carry the window-drag strip + a top margin; a STACKED pane
+    /// (below another) drops both, so the gap between two stacked tabs is just the resize gutter — not an
+    /// empty draggable band. Set by `TabHostView` as it lays the panes out.
+    var atWindowTop = true {
+        didSet {
+            guard atWindowTop != oldValue else { return }
+            let s = atWindowTop ? Theme.headerDragStrip : 0
+            let hh = Theme.addressRowHeight + s
+            headerHost.titleStrip = s; toolHeaderHost.titleStrip = s
+            headerHost.rootView.topStrip = s; toolHeaderHost.rootView.topStrip = s
+            headerHost.rootView.headerH = hh; toolHeaderHost.rootView.headerH = hh
+            needsLayout = true
+        }
+    }
+    /// Full header height = the address row + the drag strip (strip only on a top-edge pane).
+    private var headerH: CGFloat { Theme.addressRowHeight + (atWindowTop ? Theme.headerDragStrip : 0) }
     /// Internal tool views (terminal / screenshot / editor …) show a slim TOOL header (icon + name +
     /// zoom) instead of the address bar.
     private var toolMode = false
@@ -674,13 +695,14 @@ final class PaneView: NSView {
         // window) is roughly halved (the user found the split gap too wide); a single floating card keeps
         // the full Arc margin.
         let inset = split ? (Theme.cardInset / 2) : Theme.cardInset
-        // Header sits a little below the window top (clears the title-bar strip), and the card floats a
-        // clear GAP below the header — so the space-color frame shows between the address bar and the
-        // page (Arc); the header never overlaps the card.
-        let topMargin: CGFloat = 4
+        // No margin above the header: a top-edge pane's drag strip then reaches the window's very top edge
+        // (so the whole top is draggable, no dead sliver), and a STACKED pane sits flush to the divider.
+        let topMargin: CGFloat = 0
         // Hidden header → no header height and no gap, so the card runs to the top inset.
-        let hH = headerHidden ? 0 : (toolMode ? toolHeaderHeight : headerHeight)
-        let gap = headerHidden ? 0 : inset
+        let hH = headerHidden ? 0 : headerH
+        // The clear gap between the address bar and its card (the Arc float). Tightened so the address bar
+        // hugs its page instead of leaving a wide band.
+        let gap = headerHidden ? 0 : min(inset, 4)
         if !headerHidden {
             let activeHeader: NSView = toolMode ? toolHeaderHost : headerHost
             activeHeader.frame = NSRect(x: inset, y: h - hH - topMargin, width: max(0, w - inset * 2), height: hH)
@@ -779,12 +801,11 @@ enum MelonWindowZoom {
 }
 
 final class DragHostingView<V: View>: NSHostingView<V> {
-    /// A THIN (~10px) strip at the very top of the header: double-click it to maximize⇄restore (the macOS
-    /// "title bar" affordance). For the SIDEBAR header a single-click drag here also moves the window; for a
-    /// PANE header it does NOT — the whole pane header is a tab handle and the window is moved from the
-    /// sidebar instead. The strip is kept small and sits ABOVE the address-bar content (so a click never
-    /// hits the pill) — fixing "the title bar is too large / dragging a tab moves the window".
-    private let titleStrip: CGFloat = 10
+    /// A THIN strip at the very top of the header: drag it to move the WINDOW, double-click to maximize. Set
+    /// to 0 by `PaneView` for a pane NOT at the window's top edge (a stacked pane), so there's no draggable
+    /// band between stacked tabs — only the resize gutter. Sits ABOVE the address-bar content so a click
+    /// never hits the pill.
+    var titleStrip: CGFloat = Theme.headerDragStrip
 
     /// Set by the hosting `PaneView`: the tab this header represents. When non-nil this header is a TAB drag
     /// handle — dragging anywhere on it past a small threshold starts a `com.melon.tab` drag (handled in
