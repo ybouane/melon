@@ -64,6 +64,11 @@ struct PaneHeader: View {
             }
         }
         .frame(height: 44)
+        // The TOP pane's header sits in the window's title-bar region; without this its content would be
+        // pushed DOWN by the title-bar safe-area inset (and appear to overlap the card) — but only there, not
+        // for a split-down pane. Ignoring the top safe area (as the sidebar already does) keeps the address
+        // bar at its proper height in every pane.
+        .ignoresSafeArea(.container, edges: .top)
         .overlay(alignment: .bottom) {
             if let t = info, t.isLoading, t.progress > 0.01, t.progress < 1 {
                 GeometryReader { g in
@@ -291,6 +296,7 @@ struct ToolHeader: View {
             toolRow
         }
         .frame(height: 44)
+        .ignoresSafeArea(.container, edges: .top)   // keep the title off the title-bar safe-area inset (top pane)
     }
 
     private var toolRow: some View {
