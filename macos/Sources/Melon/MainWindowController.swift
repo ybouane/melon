@@ -183,6 +183,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-vsplit stacks two tabs (A over B) to inspect the vertical gap + top spacing.
+        if CommandLine.arguments.contains("--melon-test-vsplit") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
+                guard let self else { return }
+                let a = self.browser.newTab(url: URL(string: "https://example.com/"))
+                let b = self.browser.newTab(url: URL(string: "https://example.net/"), activate: false)
+                self.browser.splitWithTab(b, onEdgeOf: a, edge: .bottom)
+                NSLog("[Melon] vsplit-test: built")
+            }
+        }
         // Dev: --melon-test-littlearc opens a Little Arc peek window (to screenshot it).
         if let peek = Self.argValue("--melon-test-littlearc") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5.5) { [weak self] in
