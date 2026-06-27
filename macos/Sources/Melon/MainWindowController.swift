@@ -21,6 +21,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var container: ContentContainerView!
     private var sidebarItem: NSSplitViewItem!
     private var splitVC: NSSplitViewController!
+    private var chromeBackground: ChromeBackgroundView!
     private var cancellables: Set<AnyCancellable> = []
 
     convenience init() {
@@ -314,13 +315,27 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
         // (The right rail was removed — it wasn't useful.)
 
-        window?.contentViewController = split
+        // Host the split OVER a single chrome-background view (the glass blur, when glass mode is on). The
+        // split is transparent in glass mode, so the background shows through every region + divider gap.
+        let bg = ChromeBackgroundView(frame: .zero)
+        self.chromeBackground = bg
+        let root = NSViewController()
+        let rootView = NSView()
+        root.view = rootView
+        bg.frame = rootView.bounds; bg.autoresizingMask = [.width, .height]
+        rootView.addSubview(bg)
+        split.view.frame = rootView.bounds; split.view.autoresizingMask = [.width, .height]
+        root.addChild(split)
+        rootView.addSubview(split.view)
+        window?.contentViewController = root
+        NotificationCenter.default.addObserver(self, selector: #selector(appearanceChanged),
+                                               name: .melonAppearanceChanged, object: nil)
 
         // Paint the LAST session's Space color immediately (before the window shows + before the Core
         // sends spaces) so the window opens already in the right tone — no slate flash / load delay.
         let cached = UserDefaults.standard.string(forKey: "melon.lastAccentHex")
         lastAccentHex = .some(cached)
-        applyFrameColor(cached)
+        applyAppearance()            // sets mode (noise/glass) + opacity + the cached frame color
         browser.accentHex = cached   // seed the per-pane header tint too, so the WHOLE chrome opens in the
                                      // right tone instead of the headers snapping to color a beat later.
     }
@@ -329,6 +344,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// the autosaved frame restore.
     func applyInitialLayout() {
         splitVC.splitView.setPosition(240, ofDividerAt: 0)   // Arc's default sidebar width
+        // Dev: --melon-open-settings pops the Settings window (to screenshot the appearance picker).
+        if CommandLine.arguments.contains("--melon-open-settings") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in self?.showSettingsCommand(nil) }
+        }
         // Connect the Web Extension controller to this window's tabs (announces existing tabs).
         if #available(macOS 15.4, *) { WebExtensionsManager.shared.attach(browser: browser) }
         // The DevTools front-end's own ⋮ "Dock side" menu + close button: when the user picks one
@@ -593,11 +612,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// When `animated`, the color eases from the current tone to the new one (Arc's smooth space switch).
     private func applyFrameColor(_ accentHex: String?, animated: Bool = false) {
         let target = Theme.nsFrame(accentHex)
+        chromeBackground?.frameColor = target          // tints the glass (used in glass mode)
+        // In GLASS mode the window stays clear (the blur shows the desktop); only NOISE paints an opaque bg.
+        let glass = (Prefs.shared.appearanceMode == .glass)
         frameAnim?.invalidate()
         guard let split = splitVC.splitView as? SeamlessSplitView else { window?.backgroundColor = target; return }
-        guard animated, let from = split.frameColor.usingColorSpace(.sRGB),
+        guard animated, !glass, let from = split.frameColor.usingColorSpace(.sRGB),
               let to = target.usingColorSpace(.sRGB) else {
-            split.frameColor = target; window?.backgroundColor = target; return
+            split.frameColor = target; window?.backgroundColor = glass ? .clear : target; return
         }
         let steps = 20; var i = 0
         func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat { a + (b - a) * t }
@@ -612,6 +634,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             self?.window?.backgroundColor = c
             if p >= 1 { t.invalidate() }
         }
+    }
+
+    @objc private func appearanceChanged() { applyAppearance() }
+
+    /// Apply the browser-wide appearance (noise vs glass) + per-mode intensity from Prefs to the chrome.
+    private func applyAppearance() {
+        let p = Prefs.shared
+        let glass = (p.appearanceMode == .glass)
+        if let split = splitVC.splitView as? SeamlessSplitView {
+            split.mode = p.appearanceMode
+            split.noiseAmount = CGFloat(p.noiseAmount)
+        }
+        chromeBackground?.glassFrost = CGFloat(p.glassFrost)
+        chromeBackground?.glassActive = glass
+        window?.isOpaque = !glass
+        applyFrameColor(lastAccentHex.flatMap { $0 })   // re-apply so the window bg / glass tint match the mode
     }
 
     /// Recompute the frame tint from the CURRENT active Space — call when the active Space changes OR
@@ -1188,6 +1226,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 /// continuous grain — so there are no lines or background seams anywhere. Updated per active Space.
 final class SeamlessSplitView: NSSplitView {
     var frameColor: NSColor = Theme.nsFrame(nil) { didSet { needsDisplay = true } }
+    /// Appearance mode + grain strength (0…1). In GLASS mode this view paints NOTHING — the translucent
+    /// `ChromeBackgroundView` behind it shows through instead.
+    var mode: AppearanceMode = .noise { didSet { needsDisplay = true } }
+    var noiseAmount: CGFloat = 0.5 { didSet { needsDisplay = true } }
 
     override var dividerColor: NSColor { .clear }
     override var dividerThickness: CGFloat { 0.5 }   // thin but draggable; the gap is painted over anyway
@@ -1196,18 +1238,49 @@ final class SeamlessSplitView: NSSplitView {
     private func commonInit() { isVertical = true; wantsLayer = true }   // side-by-side panes
 
     override func draw(_ dirtyRect: NSRect) {
+        guard mode == .noise else { return }   // glass: the ChromeBackgroundView behind paints the chrome
         frameColor.setFill()
         dirtyRect.fill()
         // Subtle film grain, TILED + continuous across the whole frame (same tile the sidebar used).
-        if let ctx = NSGraphicsContext.current?.cgContext {
+        if let ctx = NSGraphicsContext.current?.cgContext, noiseAmount > 0.001 {
             ctx.saveGState()
-            ctx.setAlpha(0.05)
+            ctx.setAlpha(noiseAmount * 0.10)              // 0…1 → a gentle 0…0.10 grain alpha
             ctx.setBlendMode(.plusLighter)
             NSColor(patternImage: Theme.grain).setFill()   // pattern fill tiles the image
             bounds.fill()
             ctx.restoreGState()
         }
     }
+}
+
+/// The GLASS chrome background: a translucent `NSVisualEffectView` (behind-window blur) washed with the
+/// active Space's color (the "frost"). It sits BEHIND the transparent split and is shown only in glass mode
+/// — the sidebar + the margins around the web cards are transparent, so the glass shows through them while
+/// the opaque pages stay solid. (Noise mode hides this; the split paints the grain frame itself.)
+final class ChromeBackgroundView: NSView {
+    private let glass = NSVisualEffectView()
+    private let tint = NSView()
+    var frameColor: NSColor = Theme.nsFrame(nil) { didSet { tint.layer?.backgroundColor = tintCG } }
+    var glassFrost: CGFloat = 0.5 { didSet { tint.layer?.backgroundColor = tintCG } }
+    var glassActive = false { didSet { isHidden = !glassActive } }
+
+    override init(frame f: NSRect) { super.init(frame: f); setup() }
+    required init?(coder: NSCoder) { super.init(coder: coder); setup() }
+    private func setup() {
+        wantsLayer = true
+        glass.blendingMode = .behindWindow
+        glass.state = .active
+        glass.material = .underWindowBackground
+        glass.frame = bounds; glass.autoresizingMask = [.width, .height]
+        addSubview(glass)
+        tint.wantsLayer = true
+        tint.frame = bounds; tint.autoresizingMask = [.width, .height]
+        tint.layer?.backgroundColor = tintCG
+        addSubview(tint)                                  // a color wash OVER the blur
+        isHidden = true
+    }
+    /// The Space color, alpha-scaled by the frost amount (kept below opaque so the blur always reads).
+    private var tintCG: CGColor { frameColor.withAlphaComponent(min(0.8, CGFloat(glassFrost) * 0.55)).cgColor }
 }
 
 /// Thin left-edge hover detector — while the sidebar is hidden, entering it reveals the floating
