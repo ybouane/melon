@@ -147,16 +147,17 @@ private struct CommandBarView: View {
         .onAppear {
             text = initialText
             DispatchQueue.main.async { focused = true }
-            let t = $text
+            let t = $text, s = $sel
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
                 // ⌥⏎ / ⌘⏎ are caught HERE rather than via onKeyPress/onSubmit: the focused text field (and,
                 // for ⌘, the menu key-equivalent path) swallow a modified Return before SwiftUI sees it —
-                // which is why ⌘⏎ never fired and ⌥⏎ was flaky over tool tabs. onRun reads the live modifier
-                // flags to route the result into a split (⌥) or a background tab (⌘).
+                // which is why ⌘⏎ never fired and ⌥⏎ was flaky. Run the HIGHLIGHTED row (a URL, a file, OR a
+                // "New Terminal"/native-app action) — its own `run` reads the live modifier flags to open in
+                // a split (⌥) or a background tab (⌘), so it works for tool tabs too, not just web pages.
                 guard e.keyCode == 36, !e.modifierFlags.intersection([.option, .command]).isEmpty else { return e }
-                let q = t.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !q.isEmpty else { return e }
-                onRun(looksLikeURL(q) ? BrowserModel.resolve(q) : Prefs.shared.searchURL(q))
+                let live = self.rows(for: t.wrappedValue)
+                guard !live.isEmpty else { return e }
+                self.onPick(live[min(max(s.wrappedValue, 0), live.count - 1)].run)
                 return nil
             }
         }
@@ -208,8 +209,11 @@ private struct CommandBarView: View {
     /// Multi-modal results (PLAN.md §5): a literal URL first; then matching open-tabs · history · the
     /// quick ACTIONS (new terminal / agent / open files …); then live PROJECT FILES (from the Core);
     /// then a web-search fallback. Empty query surfaces just the quick actions so ⌘T is a launcher.
-    private var allRows: [CommandCandidate] {
-        let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    private var allRows: [CommandCandidate] { rows(for: text) }
+    /// Build the result rows for a query — taken as a parameter (not `self.text`) so the ⌥⏎/⌘⏎ key monitor
+    /// can recompute them with the LIVE text without a stale `self`.
+    private func rows(for query: String) -> [CommandCandidate] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let actions = candidates.filter { $0.subtitle == "Command" }
         guard !q.isEmpty else { return Array(actions.prefix(8)) }   // launcher view
         var rows: [CommandCandidate] = []
