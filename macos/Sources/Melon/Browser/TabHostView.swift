@@ -522,18 +522,11 @@ final class PaneView: NSView {
     /// (below another) drops both, so the gap between two stacked tabs is just the resize gutter — not an
     /// empty draggable band. Set by `TabHostView` as it lays the panes out.
     var atWindowTop = true {
-        didSet {
-            guard atWindowTop != oldValue else { return }
-            let s = atWindowTop ? Theme.headerDragStrip : 0
-            let hh = Theme.addressRowHeight + s
-            headerHost.titleStrip = s; toolHeaderHost.titleStrip = s
-            headerHost.rootView.topStrip = s; toolHeaderHost.rootView.topStrip = s
-            headerHost.rootView.headerH = hh; toolHeaderHost.rootView.headerH = hh
-            needsLayout = true
-        }
+        didSet { if atWindowTop != oldValue { needsLayout = true } }   // re-lays the window-drag strip + header
     }
-    /// Full header height = the address row + the drag strip (strip only on a top-edge pane).
-    private var headerH: CGFloat { Theme.addressRowHeight + (atWindowTop ? Theme.headerDragStrip : 0) }
+    /// The header is JUST the address row — the window-drag strip is a SEPARATE band ABOVE it (owned by the
+    /// pane, not the header) so dragging the header never moves the window.
+    private var headerH: CGFloat { Theme.addressRowHeight }
     /// Internal tool views (terminal / screenshot / editor …) show a slim TOOL header (icon + name +
     /// zoom) instead of the address bar.
     private var toolMode = false
@@ -576,13 +569,24 @@ final class PaneView: NSView {
         addSubview(headerHost)
         addSubview(toolHeaderHost)
         toolHeaderHost.isHidden = true
-        // Both headers are tab DRAG HANDLES (drag the header → move the tab across panes / to the sidebar).
+        // Both headers are tab DRAG HANDLES (drag the header → move the tab across panes / to the sidebar),
+        // and the floating placeholder is the tab's sidebar entry — same as a sidebar drag.
         let tid = tabId
         headerHost.dragTabID = { tid }
         toolHeaderHost.dragTabID = { tid }
+        headerHost.dragImageProvider = { [weak self] in self?.tabEntryDragImage() }
+        toolHeaderHost.dragImageProvider = { [weak self] in self?.tabEntryDragImage() }
         updateBorder()
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    /// Render the tab's sidebar "tab entry" (favicon + title pill) to an image for the header drag.
+    private func tabEntryDragImage() -> NSImage? {
+        guard let info = browser?.info(tabId) else { return nil }
+        let renderer = ImageRenderer(content: TabEntryDragView(tab: info, accentHex: browser?.accentHex))
+        renderer.scale = window?.backingScaleFactor ?? 2
+        return renderer.nsImage
+    }
 
     func setContent(_ view: NSView) {
         guard content !== view else { return }
@@ -695,9 +699,10 @@ final class PaneView: NSView {
         // window) is roughly halved (the user found the split gap too wide); a single floating card keeps
         // the full Arc margin.
         let inset = split ? (Theme.cardInset / 2) : Theme.cardInset
-        // No margin above the header: a top-edge pane's drag strip then reaches the window's very top edge
-        // (so the whole top is draggable, no dead sliver), and a STACKED pane sits flush to the divider.
-        let topMargin: CGFloat = 0
+        // A pane at the WINDOW's top edge reserves a thin EMPTY band above its header — the window-drag /
+        // double-click-maximize strip (owned by the pane, see mouseDown). The header sits BELOW it, so
+        // dragging the header never moves the window. A stacked pane has no strip (sits flush to the divider).
+        let topMargin: CGFloat = atWindowTop ? Theme.headerDragStrip : 0
         // Hidden header → no header height and no gap, so the card runs to the top inset.
         let hH = headerHidden ? 0 : headerH
         // The clear gap between the address bar and its card (the Arc float). Tightened so the address bar
@@ -732,15 +737,24 @@ final class PaneView: NSView {
                                    cornerHeight: Theme.cardRadius, transform: nil)
     }
 
+    // The pane never auto-moves the window from its background — only the explicit top strip below does, so
+    // dragging anywhere else (margins, header) can't move the window.
+    override var mouseDownCanMoveWindow: Bool { false }
+
     override func mouseDown(with event: NSEvent) {
-        // Double-click in the top title-bar strip (the margin/gap around the header that the header's own
-        // DragHostingView doesn't cover) → maximize⇄restore, matching macOS title-bar behaviour.
-        if event.clickCount == 2, let w = window, !(w.firstResponder is NSText),
-           convert(event.locationInWindow, from: nil).y >= bounds.height - 56 {
-            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
-            case "Minimize": w.miniaturize(nil)
-            case "None":     break
-            default:         MelonWindowZoom.toggle(w)
+        // The thin EMPTY band at the very top of a top-edge pane (above the header) is the window-control
+        // strip: double-click maximizes, a drag moves the WINDOW. The header below is a separate view, so
+        // this never fires for a click on the address bar — dragging a tab can't move the window.
+        let y = convert(event.locationInWindow, from: nil).y
+        if atWindowTop, y >= bounds.height - Theme.headerDragStrip, let w = window {
+            if event.clickCount == 2, !(w.firstResponder is NSText) {
+                switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+                case "Minimize": w.miniaturize(nil)
+                case "None":     break
+                default:         MelonWindowZoom.toggle(w)
+                }
+            } else {
+                w.performDrag(with: event)   // drag the window from the strip
             }
             return
         }
@@ -801,17 +815,17 @@ enum MelonWindowZoom {
 }
 
 final class DragHostingView<V: View>: NSHostingView<V> {
-    /// A THIN strip at the very top of the header: drag it to move the WINDOW, double-click to maximize. Set
-    /// to 0 by `PaneView` for a pane NOT at the window's top edge (a stacked pane), so there's no draggable
-    /// band between stacked tabs — only the resize gutter. Sits ABOVE the address-bar content so a click
-    /// never hits the pill.
+    /// The window-drag strip height — used ONLY by the SIDEBAR header (its top band moves the window). A
+    /// PANE header has NONE: its window-control strip is a separate band ABOVE it, owned by `PaneView`.
     var titleStrip: CGFloat = Theme.headerDragStrip
 
-    /// Set by the hosting `PaneView`: the tab this header represents. When non-nil this header is a TAB drag
-    /// handle — dragging anywhere on it past a small threshold starts a `com.melon.tab` drag (handled in
-    /// AppKit so it can NEVER fall through to a window move — the "whole window moves" bug). Clicks pass
-    /// through to SwiftUI (URL prompt / buttons).
+    /// Set by the hosting `PaneView`: the tab this header represents. When non-nil this header is ENTIRELY a
+    /// TAB drag handle — dragging anywhere on it past a small threshold starts a `com.melon.tab` drag
+    /// (handled in AppKit so it NEVER moves the window). Clicks pass through to SwiftUI (URL prompt / buttons).
     var dragTabID: (() -> UUID?)?
+    /// Set by `PaneView`: the floating drag IMAGE — the tab's sidebar "tab entry" (favicon + title pill), so
+    /// dragging a tab from its header looks identical to dragging it from the sidebar.
+    var dragImageProvider: (() -> NSImage?)?
     private var pressOrigin: NSPoint?
     private let dragSource = TabDragSource()
 
@@ -823,26 +837,26 @@ final class DragHostingView<V: View>: NSHostingView<V> {
     }
 
     override func mouseDown(with event: NSEvent) {
-        // Double-click the thin top strip → maximize⇄restore (respects the macOS "double-click to" pref).
-        if inTitleStrip(event), event.clickCount == 2, let w = window, !(w.firstResponder is NSText) {
-            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
-            case "Minimize": w.miniaturize(nil)
-            case "None":     break
-            default:         MelonWindowZoom.toggle(w)
-            }
-            return
-        }
         if dragTabID?() != nil {
-            // PANE header: the thin top strip moves the WINDOW (a title-bar space that never drags the tab
-            // underneath); BELOW it the header drags the TAB. A click falls through to SwiftUI; a real drag
-            // below the strip is promoted to a tab drag in mouseDragged.
-            if inTitleStrip(event) { window?.performDrag(with: event); return }
+            // PANE header: the WHOLE header is a tab-drag handle — it never moves the window (that's the
+            // strip above it, owned by PaneView). A click falls through to SwiftUI; a real drag becomes a
+            // tab drag in mouseDragged.
             pressOrigin = event.locationInWindow
             super.mouseDown(with: event)
             return
         }
-        // SIDEBAR header: the top strip drags the WINDOW; below it, clicks pass through.
-        if inTitleStrip(event) { window?.performDrag(with: event); return }
+        // SIDEBAR header: the top strip drags the WINDOW / double-click maximizes; below it, clicks pass.
+        if inTitleStrip(event) {
+            if event.clickCount == 2, let w = window, !(w.firstResponder is NSText) {
+                switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+                case "Minimize": w.miniaturize(nil)
+                case "None":     break
+                default:         MelonWindowZoom.toggle(w)
+                }
+                return
+            }
+            window?.performDrag(with: event); return
+        }
         super.mouseDown(with: event)
     }
 
@@ -858,24 +872,25 @@ final class DragHostingView<V: View>: NSHostingView<V> {
 
     override func mouseUp(with event: NSEvent) { pressOrigin = nil; super.mouseUp(with: event) }
 
-    /// Lift the tab out as a `com.melon.tab` drag carrying a snapshot of this header — the same drag every
-    /// existing target accepts (pane edges → grid rearrange, sidebar → reorder/detach/combine). Esc or a
-    /// drop on nothing animates it back to where it started (a committed drop is the only thing that moves it).
+    /// Lift the tab out as a `com.melon.tab` drag — the SAME drag every target accepts (pane edges → grid
+    /// rearrange, sidebar → reorder/detach/combine), with the tab's sidebar-entry image as the placeholder.
+    /// Esc or a drop on nothing animates it back (only a committed drop moves it).
     private func beginTabDrag(_ id: UUID, with event: NSEvent) {
         TabDragState.dragged = id
         let pb = NSPasteboardItem()
         pb.setData(Data(id.uuidString.utf8), forType: NSPasteboard.PasteboardType("com.melon.tab"))
         let item = NSDraggingItem(pasteboardWriter: pb)
+        let img = dragImageProvider?() ?? headerSnapshot()
+        let size = img?.size ?? NSSize(width: max(120, bounds.width * 0.8), height: bounds.height)
         let p = convert(event.locationInWindow, from: nil)
-        let size = NSSize(width: max(120, bounds.width * 0.8), height: bounds.height)
         item.setDraggingFrame(NSRect(x: p.x - size.width / 2, y: p.y - size.height / 2,
                                      width: size.width, height: size.height),
-                              contents: headerSnapshot())
+                              contents: img)
         let session = beginDraggingSession(with: [item], event: event, source: dragSource)
         session.animatesToStartingPositionsOnCancelOrFail = true
     }
 
-    /// A faded bitmap of the header bar, used as the floating drag image.
+    /// A faded bitmap of the header bar — fallback drag image if no tab-entry image is provided.
     private func headerSnapshot() -> NSImage? {
         guard bounds.width > 1, let rep = bitmapImageRepForCachingDisplay(in: bounds) else { return nil }
         cacheDisplay(in: bounds, to: rep)

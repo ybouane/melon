@@ -13,12 +13,6 @@ struct PaneHeader: View {
     /// Set by the hosting PaneView: true when this pane is one of 2+ in a split (shows the close-pane
     /// control + keeps the focus affordance meaningful).
     var split = false
-    /// Height of the empty window-drag strip above the address row — `Theme.headerDragStrip` for a pane at
-    /// the window's top edge, 0 for a stacked pane (so the address bar sits tight at the pane's top).
-    var topStrip: CGFloat = Theme.headerDragStrip
-    /// Total header height (= the address row + the strip). Matches the host's frame so the address bar
-    /// fills it exactly with no extra padding.
-    var headerH: CGFloat = Theme.addressRowHeight + Theme.headerDragStrip
 
     @State private var showDownloads = false
     @State private var capsuleHover = false
@@ -28,10 +22,9 @@ struct PaneHeader: View {
     private var accent: String? { browser.accentHex }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Thin window-control strip (top-edge pane only): drag to move the window, double-click to
-            // maximize. Kept above the address row so a click here never hits the pill (see DragHostingView).
-            if topStrip > 0 { Color.clear.frame(height: topStrip).frame(maxWidth: .infinity) }
+        // The header is JUST the address row — the window-drag strip is a separate band ABOVE this header
+        // (owned by PaneView), so dragging the header only ever drags the TAB.
+        Group {
             GeometryReader { geo in
                 // When the pane gets narrow the secondary icons would overflow the address bar — so collapse
                 // them into the control-center button (back/forward/reload move into its popover). The pill +
@@ -69,11 +62,9 @@ struct PaneHeader: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .frame(height: headerH)
-        // The TOP pane's header sits in the window's title-bar region; without this its content would be
-        // pushed DOWN by the title-bar safe-area inset (and appear to overlap the card) — but only there, not
-        // for a split-down pane. Ignoring the top safe area (as the sidebar already does) keeps the address
-        // bar at its proper height in every pane.
+        .frame(height: Theme.addressRowHeight)
+        // Ignore the title-bar safe-area inset (as the sidebar does) so the address bar keeps its height on
+        // the top pane instead of being pushed down onto the card.
         .ignoresSafeArea(.container, edges: .top)
         .overlay(alignment: .bottom) {
             if let t = info, t.isLoading, t.progress > 0.01, t.progress < 1 {
@@ -280,8 +271,6 @@ struct ToolHeader: View {
     @ObservedObject var browser: BrowserModel
     let tabId: UUID
     var split = false
-    var topStrip: CGFloat = Theme.headerDragStrip
-    var headerH: CGFloat = Theme.addressRowHeight + Theme.headerDragStrip
 
     private var info: TabInfo? { browser.info(tabId) }
     private var accent: String? { browser.accentHex }
@@ -298,13 +287,10 @@ struct ToolHeader: View {
     @State private var showControls = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Thin window-control strip (top-edge pane only): drag to move the window, double-click maximize.
-            if topStrip > 0 { Color.clear.frame(height: topStrip).frame(maxWidth: .infinity) }
-            toolRow
-        }
-        .frame(height: headerH)
-        .ignoresSafeArea(.container, edges: .top)   // keep the title off the title-bar safe-area inset (top pane)
+        // Just the tool title row — the window-drag strip is a separate band above it (owned by PaneView).
+        toolRow
+            .frame(height: Theme.addressRowHeight)
+            .ignoresSafeArea(.container, edges: .top)
     }
 
     private var toolRow: some View {
