@@ -803,7 +803,9 @@ private struct TabRow: View {
         // First click selects; clicking the ALREADY-active tab again enters rename (Arc/Finder style).
         .onTapGesture { if editing { return } else if active { startRename() } else { select() } }
         .onHover { hover = $0 }
-        .onDrag { TabDragState.dragged = tab.id; return Self.dragProvider(for: tab.id) }
+        .onDrag { TabDragState.dragged = tab.id; return Self.dragProvider(for: tab.id) } preview: {
+            TabEntryDragView(tab: tab, accentHex: accentHex)
+        }
         .onDrop(of: [.melonTab], delegate: TabDropDelegate(rowHeight: rowHeight, targetId: tab.id,
                                                        reorder: move, split: split))
         .contextMenu {
@@ -937,7 +939,9 @@ private struct PinnedTile: View {
             .contentShape(Rectangle())
             .onTapGesture(perform: select)
             .onHover { hover = $0 }
-            .onDrag { TabRow.dragProvider(for: tab.id) }
+            .onDrag { TabDragState.dragged = tab.id; return TabRow.dragProvider(for: tab.id) } preview: {
+                TabEntryDragView(tab: tab, accentHex: accentHex)
+            }
             .help(tab.title.isEmpty ? "Pinned" : tab.title)
             .contextMenu {
                 Button("Unpin (keep as tab)", action: unpin)
@@ -1107,6 +1111,29 @@ private struct Favicon: View {
         case "videostudio": return "video"
         default: return "wrench.and.screwdriver"
         }
+    }
+}
+
+/// The floating placeholder shown while dragging a tab — its sidebar "tab entry" (favicon + title in a
+/// Space-tinted pill). Used for BOTH the sidebar-row drag and a pane-header drag (rendered to an image),
+/// so the drag always looks the same wherever it started.
+struct TabEntryDragView: View {
+    let tab: TabInfo
+    var accentHex: String?
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Favicon(tab: tab, size: 16)
+            Text(tab.displayTitle)
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.frameText(accentHex))
+                .lineLimit(1).truncationMode(.tail)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .frame(width: 210, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.frame(accentHex)))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.white.opacity(0.14), lineWidth: 1))
+        .environment(\.spaceAccentHex, accentHex)
     }
 }
 
