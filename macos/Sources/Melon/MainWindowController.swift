@@ -52,6 +52,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             window.center()
         }
         self.init(window: window)
+        // Keep the RESTORED frame: NSWindowController cascades (offsets) the window on showWindow by default,
+        // which was overriding the autosaved position so the window never reopened where it was left.
+        shouldCascadeWindows = false
         window.delegate = self   // defines the zoom "standard frame" → reliable double-click maximize⇄restore
         browser.history = history
         browser.bookmarks = bookmarks
@@ -328,6 +331,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         root.addChild(split)
         rootView.addSubview(split.view)
         window?.contentViewController = root
+        // Setting contentViewController RESIZES the window to fit the (empty) root view — so re-restore the
+        // saved frame here (the init's restore happens before this and gets clobbered). First launch → a
+        // sensible default size, centered.
+        if window?.setFrameUsingName("MelonMainWindowV4") != true {
+            window?.setContentSize(NSSize(width: 1380, height: 900)); window?.center()
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(appearanceChanged),
                                                name: .melonAppearanceChanged, object: nil)
 
