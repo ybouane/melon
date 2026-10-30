@@ -23,9 +23,32 @@ if [ "$ARCH" = "arm64" ]; then echo 'target_cpu = "arm64"' >> "$OUT/args.gn"; el
 
 # Platform-specific toolchain (clang / rust / node) — ungoogled fetches these via `-p`.
 mkdir -p "$SRC/third_party/llvm-build/Release+Asserts" "$SRC/third_party/rust-toolchain/bin"
-( cd "$HM" && ./retrieve_and_unpack_resource.sh -p "$ARCH" )
+( cd "$HM" && ./retrieve_and_unpack_resource.py -p "$ARCH" )
 
 cd "$SRC"
+# esbuild for devtools-frontend (upstream's build.sh does this from Homebrew's esbuild; we install the exact version
+# devtools-frontend pins, project-locally via npm — no system install).
+_esbuild_version="$(node -p 'require("./third_party/devtools-frontend/src/package.json").devDependencies.esbuild')"
+_esbuild_module="$HM/build/esbuild-node/node_modules/esbuild"
+if [ ! -f "$_esbuild_module/package.json" ] || [ "$(node -p 'require(process.argv[1]).version' "$_esbuild_module/package.json")" != "$_esbuild_version" ]; then
+  npm install --prefix "$HM/build/esbuild-node" --no-save --package-lock=false --no-bin-links --ignore-scripts --omit=optional --no-audit --no-fund "esbuild@$_esbuild_version"
+fi
+rm -rf third_party/devtools-frontend/src/node_modules/esbuild
+ln -s "$_esbuild_module" third_party/devtools-frontend/src/node_modules/esbuild
+# ungoogled's fix-esbuild/fix-typescript patches hard-code Homebrew's esbuild + tsc. Install the pinned versions
+# project-locally (full npm install: needs the native @esbuild/darwin-arm64 binary) and repoint those paths, so no
+# `brew install esbuild typescript` is needed.
+_ts_version="$(node -p 'require("./third_party/devtools-frontend/src/package.json").devDependencies.typescript')"
+if [ ! -x "$HM/build/esbuild-node/node_modules/@esbuild/darwin-arm64/bin/esbuild" ] || [ ! -f "$HM/build/esbuild-node/node_modules/typescript/bin/tsc6" ]; then
+  npm install --prefix "$HM/build/esbuild-node" --no-save --package-lock=false --no-audit --no-fund "esbuild@$_esbuild_version" "typescript@$_ts_version"
+  rm -rf third_party/devtools-frontend/src/node_modules/esbuild
+  ln -s "$_esbuild_module" third_party/devtools-frontend/src/node_modules/esbuild
+fi
+_esb_bin="$HM/build/esbuild-node/node_modules/@esbuild/darwin-arm64/bin/esbuild"
+_tsc_bin="$HM/build/esbuild-node/node_modules/typescript/bin/tsc6"
+for f in third_party/devtools-frontend/src/scripts/devtools_paths.py third_party/devtools-frontend/src/scripts/build/ninja/bundle.gni third_party/devtools-frontend/src/scripts/build/typescript/typescript_vars.gni; do
+  sed -i '' -e "s|/opt/homebrew/bin/esbuild|$_esb_bin|g" -e "s|/opt/homebrew/bin/tsc|$_tsc_bin|g" "$f"
+done
 # Build gn, build bindgen (ungoogled needs it), then generate the build.
 ./tools/gn/bootstrap/bootstrap.py -o out/Default/gn --skip-generate-buildfiles
 ./tools/rust/build_bindgen.py --skip-test

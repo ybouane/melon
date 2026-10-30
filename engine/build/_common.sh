@@ -31,6 +31,8 @@ _brewbin="$(brew --prefix 2>/dev/null)/bin"
 # Order matters: python@3.13 and Homebrew's STANDARD ninja must come BEFORE depot_tools (which
 # ships the same jobserver-pipe ninja that no-ops the gn bootstrap). gclient/gn/cipd/vpython3
 # exist only in depot_tools, so they still resolve.
+# Go (needed by upstream's Dawn setup since 156): a project-local toolchain under build/go, else whatever is on PATH.
+[ -x "$HM/build/go/bin/go" ] && export PATH="$HM/build/go/bin:$PATH"
 export PATH="${_pydir:+$_pydir:}${_brewbin:+$_brewbin:}$ENGINE/$DEPOT_TOOLS_DIR:$PATH"
 
 require_python() {
