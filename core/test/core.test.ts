@@ -70,6 +70,7 @@ before(async () => {
 
   process.env.MELON_HOME = home;
   process.env.MELON_PORT = String(PORT);
+  process.env.MELON_ENABLE_MOCK_AGENT = "1";
   ({ stop } = await boot());
 });
 
@@ -111,8 +112,7 @@ test("fs: tree lists files under the Space folder", async () => {
 test("agents: mock run streams normalized events ending done; activity sees it", async () => {
   const c = new TestClient();
   await c.connect(PORT);
-  const models = await c.call<{ id: string; available: boolean }[]>("agents.models", {});
-  assert.ok(models.some((m) => m.id === "mock" && m.available));
+  // The mock harness is no longer a selectable model; tests opt in explicitly (MELON_ENABLE_MOCK_AGENT).
   const space = await c.call<Space>("spaces.create", { name: "AgentProj", folder: { path: repoDir } });
   const run = await c.call<AgentRun>("agents.start", {
     spaceId: space.id,

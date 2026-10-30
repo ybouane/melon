@@ -14,19 +14,38 @@ import type { CoreContext } from "../ctx.js";
 import { computeSnapshot } from "./activity.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 import { allSecrets } from "../secrets-store.js";
+import { AgentStore } from "../remote/agentStore.js";
 
 export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   const runs = ctx.runtime.agentRuns; // shared with the activity module
   const instances = new Map<string, AgentAdapter>();
   const transcripts = new Map<string, WriteStream>();
+  const db = ctx.getDb();
+  const store = db ? new AgentStore(db) : null; // durable sessions + sequenced event log (survives Core restarts)
+  const providerSessions = new Map<string, string>();
 
-  function persist(runId: string, event: AgentEvent): void {
+  /** Append to the transcript + the durable sequenced log; returns the event's sequence number (0 if no store). */
+  function persist(runId: string, event: AgentEvent): number {
     const stream = transcripts.get(runId);
     stream?.write(JSON.stringify({ ts: Date.now(), ...event }) + "\n");
+    let seq = 0;
+    try {
+      seq = store?.appendEvent(runId, event) ?? 0;
+    } catch {
+      /* durable log is best-effort; the live stream must never break */
+    }
+    return seq;
   }
+  const publish = (runId: string, event: AgentEvent): void => {
+    const seq = persist(runId, event);
+    ctx.bus.emit("agent.event", { runId, event, ...(seq ? { seq } : {}) });
+  };
+
+  const AUTH_RE = /(unauthori[sz]ed|not logged in|please (run )?.*login|\/login|authentication|invalid (api )?key|credential|token (has )?expired|401|403)/i;
 
   function update(run: AgentRun): void {
     runs.set(run.id, run);
+    try { store?.upsertRun(run, providerSessions.get(run.id)); } catch { /* best-effort */ }
     ctx.bus.emit("agent.updated", { run });
     ctx.bus.emit("activity.updated", { snapshot: snapshot() });
   }
@@ -35,8 +54,69 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     return computeSnapshot(ctx);
   }
 
+
+  /** Run the normalized event stream in the background (shared by start + resume). The Core owns this loop:
+   *  clients attach/detach freely and the agent keeps running. */
+  function drive(run: AgentRun, instance: AgentAdapter, req: Parameters<AgentAdapter["start"]>[0], spaceId: string): void {
+    const runId = run.id as string;
+    void (async () => {
+      try {
+        for await (const event of instance.start(req)) {
+          publish(runId, event);
+          if (event.t === "session") {
+            providerSessions.set(runId, event.sessionId);
+            update(run);
+          } else if (event.t === "status") {
+            run.state = event.state;
+            // "done" here means the TURN finished; a multi-turn session stays alive (the favicon
+            // shows ready). endedAt is stamped only when the stream truly closes (finally) or errors.
+            if (event.state === "error") run.endedAt = Date.now();
+            update(run);
+          } else if (event.t === "permission_request") {
+            run.state = "waiting";
+            update(run);
+          } else if (event.t === "usage") {
+            run.usage = {
+              inputTokens: event.inputTokens,
+              outputTokens: event.outputTokens,
+              costUsd: event.costUsd,
+            };
+            update(run);
+          }
+        }
+      } catch (err) {
+        run.state = "error";
+        run.endedAt = Date.now();
+        update(run);
+        const msg = String(err);
+        if (AUTH_RE.test(msg)) {
+          // Expired / missing provider credentials: say so plainly and keep the session resumable.
+          publish(runId, { t: "message", role: "system", text: `The ${run.adapter} credentials are missing or expired. Sign in again on the machine running this session, then send a message to resume.` });
+          ctx.bus.emit("notify", { level: "warn", title: "Agent sign-in required", body: msg.slice(0, 200), spaceId });
+        } else {
+          ctx.bus.emit("notify", { level: "error", title: "Agent failed", body: msg, spaceId });
+        }
+        publish(runId, { t: "status", state: "error" });
+      } finally {
+        instances.delete(runId);
+        transcripts.get(runId)?.end();
+        transcripts.delete(runId);
+      }
+    })();
+  }
+
   return {
     name: "agents",
+    init() {
+      if (!store) return;
+      // Rehydrate durable sessions: a restarted Core still lists them; ones that were mid-flight are marked
+      // interrupted (never auto-re-run — a half-finished tool call may have had side effects).
+      for (const { run, providerSession } of store.listRuns()) {
+        runs.set(run.id, run);
+        if (providerSession) providerSessions.set(run.id, providerSession);
+      }
+      for (const r of store.markInterruptedOnStartup()) runs.set(r.id, r);
+    },
     handlers: {
       "agents.models": () => availableModels(),
       "agents.platforms": () => availablePlatforms(),
@@ -59,7 +139,7 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         // remote project path for remote, the local Space folder otherwise.
         const remote = space.folder?.ssh;
         const cwd = remote ? (space.folder?.path ?? "~") : ctx.spaceRoot(space);
-        const instance = remote ? new RemoteClaudeAdapter() : createAdapter(spec.harness);
+        const instance = remote ? new RemoteClaudeAdapter() : createAdapter(process.env.MELON_ENABLE_MOCK_AGENT && model === "mock" ? "mock" : spec.harness);
         // Inject stored secrets (e.g. API keys) as env for the agent process — local OR remote, for the
         // process lifetime only (never written to the remote disk). Anything the user typed in `extra.env`
         // wins over a stored secret of the same name (PLAN.md §7.4).
@@ -79,7 +159,7 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const run: AgentRun = {
           id: asAgentRunId(runId),
           spaceId: space.id,
-          adapter: spec.harness,
+          adapter: process.env.MELON_ENABLE_MOCK_AGENT && model === "mock" ? "mock" : spec.harness,
           model,
           permissionMode,
           cwd,
@@ -90,40 +170,7 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         };
         update(run);
 
-        // Drive the normalized stream in the background; cwd = the Space folder.
-        void (async () => {
-          try {
-            for await (const event of instance.start({ ...request, cwd, model: spec.modelArg })) {
-              persist(runId, event);
-              ctx.bus.emit("agent.event", { runId, event });
-              if (event.t === "status") {
-                run.state = event.state;
-                // "done" here means the TURN finished; a multi-turn session stays alive (the favicon
-                // shows ready). endedAt is stamped only when the stream truly closes (finally) or errors.
-                if (event.state === "error") run.endedAt = Date.now();
-                update(run);
-              } else if (event.t === "permission_request") {
-                run.state = "waiting";
-                update(run);
-              } else if (event.t === "usage") {
-                run.usage = {
-                  inputTokens: event.inputTokens,
-                  outputTokens: event.outputTokens,
-                  costUsd: event.costUsd,
-                };
-                update(run);
-              }
-            }
-          } catch (err) {
-            run.state = "error";
-            run.endedAt = Date.now();
-            update(run);
-            ctx.bus.emit("notify", { level: "error", title: "Agent failed", body: String(err), spaceId: space.id });
-          } finally {
-            transcripts.get(runId)?.end();
-            transcripts.delete(runId);
-          }
-        })();
+        drive(run, instance, { ...request, cwd, model: spec.modelArg }, space.id);
 
         return run;
       },
@@ -147,9 +194,30 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         instances.get(runId)?.interrupt();
       },
 
-      "agents.sendMessage": ({ runId, text }) => {
-        const instance = instances.get(runId);
+      "agents.sendMessage": async ({ runId, text }) => {
         const run = runs.get(runId);
+        let instance = instances.get(runId);
+        if (run && !instance) {
+          // The live process is gone (Core restart / earlier crash). Resume from the provider's own saved session
+          // when it supports that; otherwise say so. This is an explicit user action — never automatic.
+          const prov = providerSessions.get(runId) ?? store?.providerSession(runId) ?? undefined;
+          if (!prov) {
+            publish(runId, { t: "message", role: "system", text: "This session can no longer be resumed (no provider session was saved). Start a new session." });
+            return;
+          }
+          const space = await ctx.requireSpace(run.spaceId);
+          const spec = resolveModel(run.model ?? "");
+          const harness = process.env.MELON_ENABLE_MOCK_AGENT && run.adapter === "mock" ? "mock" : spec.harness;
+          const resumed = space.folder?.ssh ? new RemoteClaudeAdapter() : createAdapter(harness);
+          instances.set(runId, resumed);
+          if (run.transcriptPath) transcripts.set(runId, createWriteStream(run.transcriptPath, { flags: "a" }));
+          publish(runId, { t: "message", role: "user", text });
+          run.state = "thinking";
+          run.endedAt = undefined;
+          update(run);
+          drive(run, resumed, { cwd: run.cwd, prompt: text, model: spec.modelArg, resumeSessionId: prov, extra: { env: allSecrets(ctx.config.home) } }, space.id);
+          return;
+        }
         if (!instance || !run) return;
         if (!instance.send) {
           ctx.bus.emit("notify", {
@@ -160,9 +228,7 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           return;
         }
         // Echo the user turn into the transcript + live stream so every view shows it immediately.
-        const ev: AgentEvent = { t: "message", role: "user", text };
-        persist(runId, ev);
-        ctx.bus.emit("agent.event", { runId, event: ev });
+        publish(runId, { t: "message", role: "user", text });
         instance.send(text);
         run.state = "running";
         update(run);
@@ -184,6 +250,11 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         instance.setPermissionMode?.(mode);
         run.permissionMode = mode;
         update(run);
+      },
+
+      "agents.events": ({ runId, afterSeq }) => {
+        if (!store) return { events: [], headSeq: 0 };
+        return store.events(runId, afterSeq ?? 0);
       },
 
       "agents.history": async ({ runId }) => {

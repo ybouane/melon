@@ -31,7 +31,7 @@ interface NodePty {
 }
 
 export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
-  const terms = new Map<string, { pty: IPtyLike; session: TerminalSession; spaceId: string; sid?: string }>();
+  const terms = new Map<string, { pty: IPtyLike; session: TerminalSession; spaceId: string; sid?: string; ring: string }>();
   let nodePty: NodePty | null = null;
   let loadAttempted = false;
 
@@ -82,6 +82,19 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     handlers: {
       "pty.create": async ({ spaceId, cwd, cols, rows, shell, sid }) => {
         const space = await ctx.requireSpace(spaceId);
+        // A terminal is owned by the Core, not by whichever client opened it. If a live one already exists for
+        // this stable sid (a client reconnected / reopened the tab), re-attach to it instead of spawning a
+        // duplicate shell: the running process, its cwd and its scrollback all survive client disconnects.
+        if (sid) {
+          for (const [, t] of terms) {
+            if (t.sid === sid && t.spaceId === spaceId && t.session.alive) {
+              t.pty.resize(cols, rows);
+              t.session.cols = cols;
+              t.session.rows = rows;
+              return { ...t.session, scrollback: t.ring };
+            }
+          }
+        }
         const lib = await ptyLib();
         const id = randomUUID();
         // Seed the ring from any prior scrollback for this stable sid, so new output continues it.
@@ -129,8 +142,13 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           alive: true,
           createdAt: Date.now(),
         };
-        terms.set(id, { pty: p, session, spaceId, sid });
+        terms.set(id, { pty: p, session, spaceId, sid, ring: "" });
         p.onData((data) => {
+          const t = terms.get(id);
+          if (t) {
+            t.ring += data;
+            if (t.ring.length > SCROLLBACK_CAP) t.ring = t.ring.slice(t.ring.length - SCROLLBACK_CAP); // bounded
+          }
           ctx.streamOut({ t: "stream.data", streamId: id, data });
           if (sid) appendScroll(sid, data);
         });
@@ -143,6 +161,16 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         ctx.streamOut({ t: "stream.open", streamId: id, kind: "pty", meta: { cwd: sessionCwd } });
         // Hand back the prior scrollback so the view can paint history before the fresh shell runs.
         return priorScrollback ? { ...session, scrollback: priorScrollback } : session;
+      },
+      "pty.attach": ({ id, cols, rows }) => {
+        const t = terms.get(id);
+        if (!t || !t.session.alive) throw new Error(`terminal not found: ${id}`);
+        if (cols && rows) {
+          t.pty.resize(cols, rows);
+          t.session.cols = cols;
+          t.session.rows = rows;
+        }
+        return { ...t.session, scrollback: t.ring };
       },
       "pty.resize": ({ id, cols, rows }) => {
         const t = terms.get(id);

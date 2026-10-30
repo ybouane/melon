@@ -10,6 +10,7 @@ import type { AgentRun, Space, SpaceId, TerminalSession } from "@melon/types";
 import type { Config } from "./config.js";
 import type { EventBus } from "./bus.js";
 import type { SpaceStore } from "./store/spaceStore.js";
+import { openDb, type Db } from "./remote/db.js";
 
 /**
  * Shared live state for cross-module reads (kept minimal — modules stay independent, the
@@ -28,6 +29,8 @@ export interface CoreContext {
   bus: EventBus;
   store: SpaceStore;
   runtime: CoreRuntime;
+  /** The environment's SQLite state (devices, sessions, durable agent sessions/events); null if unavailable. */
+  getDb(): Db | null;
   /** Push a raw stream frame to connected views (terminal bytes, etc.). Wired by the server. */
   streamOut(frame: StreamFrame): void;
   /** Get a Space or throw. */
@@ -39,8 +42,20 @@ export interface CoreContext {
 }
 
 export function createContext(config: Config, bus: EventBus, store: SpaceStore): CoreContext {
+  let db: Db | null | undefined;
   const ctx: CoreContext = {
     config,
+    getDb() {
+      if (db === undefined) {
+        try {
+          db = openDb(config.home);
+        } catch (e) {
+          console.error(`[melon-core] durable state unavailable: ${(e as Error).message}`);
+          db = null;
+        }
+      }
+      return db;
+    },
     bus,
     store,
     runtime: { agentRuns: new Map(), listTerminals: () => [] },

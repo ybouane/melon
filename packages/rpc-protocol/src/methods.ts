@@ -122,6 +122,8 @@ export interface RpcMethods {
     /** `scrollback` (when present) is the prior session's output to replay before the fresh shell. */
     result: TerminalSession & { scrollback?: string };
   };
+  /** Re-attach a client to a live, Core-owned terminal: returns its bounded scrollback; output keeps streaming. */
+  "pty.attach": { params: { id: string; cols?: number; rows?: number }; result: TerminalSession & { scrollback: string } };
   "pty.resize": { params: { id: string; cols: number; rows: number }; result: void };
   "pty.kill": { params: { id: string }; result: void };
   "pty.list": { params: { spaceId: SpaceId }; result: TerminalSession[] };
@@ -143,6 +145,9 @@ export interface RpcMethods {
   };
   "agents.list": { params: { spaceId?: SpaceId }; result: AgentRun[] };
   "agents.history": { params: { runId: AgentRunId }; result: AgentEvent[] };
+  /** Sequenced event log for a run (durable, SQLite-backed): fetch everything after `afterSeq` to resync after a
+   *  reconnect or Core restart. `headSeq` is the newest sequence number for the run. */
+  "agents.events": { params: { runId: AgentRunId; afterSeq?: number }; result: { events: { seq: number; ts: number; event: AgentEvent }[]; headSeq: number } };
   "agents.permission": {
     params: { runId: AgentRunId; requestId: string; decision: PermissionDecision };
     result: void;

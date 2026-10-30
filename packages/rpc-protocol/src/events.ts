@@ -20,7 +20,7 @@ export interface CoreEvents {
   "git.changed": { spaceId: string; status: GitStatus };
   /** Server-pushed diagnostics for an open document (path is Space-relative). */
   "lsp.diagnostics": { spaceId: string; path: string; diagnostics: LspDiagnostic[] };
-  "agent.event": { runId: string; event: AgentEvent };
+  "agent.event": { runId: string; event: AgentEvent; /** Durable per-run sequence number (SQLite event log). */ seq?: number };
   "agent.updated": { run: AgentRun };
   "task.updated": { spaceId: string; task: Task };
   "notes.changed": { spaceId: string };
