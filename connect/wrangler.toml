@@ -1,0 +1,31 @@
+# Melon Connect control plane. Deploy: `npx wrangler deploy` (see docs/MELON-REMOTE.md for the one-time setup).
+name = "melon-connect"
+main = "src/index.ts"
+compatibility_date = "2024-09-23"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "melon-connect"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"      # wrangler d1 create melon-connect
+
+[[durable_objects.bindings]]
+name = "ENV_HUB"
+class_name = "EnvironmentHub"
+
+[[migrations]]
+tag = "v1"
+new_classes = ["EnvironmentHub"]
+
+[triggers]
+crons = ["17 */6 * * *"]   # abandoned-allocation + orphan-tunnel cleanup
+
+[vars]
+OIDC_ISSUER = "https://REPLACE.clerk.accounts.dev"      # any OIDC provider with Authorization Code+PKCE and Device Grant
+OIDC_AUDIENCE = "melon-connect"
+OAUTH_CLIENT_ID = "REPLACE_WITH_PUBLIC_OAUTH_CLIENT_ID"
+CONNECT_DOMAIN = "connect.example.com"                  # hostnames become m-<id>.connect.example.com (zone must be on this account)
+CF_ACCOUNT_ID = "REPLACE"
+CF_ZONE_ID = "REPLACE"
+ABANDON_DAYS = "30"
+
+# Secret (never in this file):  npx wrangler secret put CF_API_TOKEN     (scopes: Account > Cloudflare Tunnel:Edit, Zone > DNS:Edit)
