@@ -109,6 +109,15 @@ private struct SettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            Section("Connections") {
+                Button { ConnectionsWindowController.shared.present() } label: {
+                    HStack {
+                        Label("Remote environments, devices & Melon Connect…", systemImage: "network")
+                        Spacer()
+                        Image(systemName: "arrow.up.right").font(.system(size: 10)).foregroundStyle(.tertiary)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
             Section("Advanced") {
                 pageButton("Advanced Settings", "gearshape.2", "chrome://settings")
                 pageButton("Experimental Features", "flag", "chrome://flags")

@@ -547,6 +547,7 @@ private struct SpaceEditorView: View {
             }
             Text("Uses your ~/.ssh/config (keys, ProxyJump) — Melon stores no credentials. Terminals + the agent run on the host.")
                 .font(.system(size: 10.5)).foregroundStyle(EditorTheme.label).fixedSize(horizontal: false, vertical: true)
+            if !sshHost.isEmpty { SpaceConnectionStatus(sshHost: sshHost) }
         }
     }
 
