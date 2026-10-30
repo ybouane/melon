@@ -77,8 +77,9 @@ Updating the Chromium base: see the **`updating-chromium`** skill (`.claude/skil
 - **Commit** unstaged work in **multiple logical commits, one‑line messages, never mention AI/Claude.**
   Work on `main` directly; **no git worktrees**.
 - **Always test with the Chromium engine** (`MELON_FORCE_ENGINE=1`), never the WKWebView fallback.
-- **Heavy engine builds**: the owner often runs them; give the command rather than auto‑running brew/pip/
-  system‑Python installs. The framework relink is incremental after a `--check`.
+- **Heavy engine builds**: run the `--check` and the framework relink yourself when engine C++ changed, but
+  **batch engine changes** and relink as rarely as possible (long, resource-heavy). Still give the command rather
+  than auto‑running brew/pip/system‑Python installs. The framework relink is incremental after a `--check`.
 - **Review before claiming done**: grep *all* call sites + check edge transitions; verify with a smoke
   screenshot (`--melon-shot <path>` at launch, or `kill -USR1 <pid>` → `MELON_SHOT_PATH`).
 - Persistent agent memory lives in
