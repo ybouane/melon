@@ -33,7 +33,8 @@ private struct ConnectionsView: View {
                 thisComputerSection
                 devicesSection
                 serviceSection
-                connectSection
+                // Melon Connect (cloud control plane) is built but not shipping yet: opt in with MELON_ENABLE_CONNECT=1.
+                if ProcessInfo.processInfo.environment["MELON_ENABLE_CONNECT"] == "1" { connectSection }
             }
             .padding(22)
         }
