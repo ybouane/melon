@@ -90,6 +90,16 @@ class MelonChooserDialog : public permissions::ChooserController::View {
   void OnRescan() {
     if (controller_) controller_->RefreshOptions();
   }
+  void OnHelp() {
+    if (!controller_) return;
+    if (!adapter_authorized_) controller_->OpenPermissionPreferences();
+    else if (adapter_off_) controller_->OpenAdapterOffHelpUrl();
+    else controller_->OpenHelpCenterUrl();
+  }
+  void OnSelectAll(bool on) {
+    if (on) [table_ selectAll:nil];
+    else [table_ deselectAll:nil];
+  }
   // Frame went away / navigated: the chooser token was destroyed.
   void Dismiss() {
     if (!controller_) return;
@@ -104,11 +114,19 @@ class MelonChooserDialog : public permissions::ChooserController::View {
   void OnOptionAdded(size_t) override { Reload(); }
   void OnOptionRemoved(size_t) override { Reload(); }
   void OnOptionUpdated(size_t) override { Reload(); }
+  // As in Chrome's DeviceChooserContentView: a state change invalidates any selection (and so disables OK).
   void OnAdapterEnabledChanged(bool enabled) override {
+    [table_ deselectAll:nil];
     adapter_off_ = !enabled;
     Reload();
   }
+  void OnAdapterAuthorizationChanged(bool authorized) override {
+    [table_ deselectAll:nil];
+    adapter_authorized_ = authorized;
+    Reload();
+  }
   void OnRefreshStateChanged(bool refreshing) override {
+    if (refreshing) [table_ deselectAll:nil];
     refreshing_ = refreshing;
     if (refreshing) [spinner_ startAnimation:nil];
     else [spinner_ stopAnimation:nil];
@@ -131,7 +149,8 @@ class MelonChooserDialog : public permissions::ChooserController::View {
     title.frame = NSMakeRect(20, H - 40, W - 40, 20);
     [v addSubview:title];
 
-    NSScrollView* scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(20, 60, W - 40, H - 112)];
+    scroll_ = [[NSScrollView alloc] initWithFrame:NSMakeRect(20, 60, W - 40, H - 112)];
+    NSScrollView* scroll = scroll_;
     scroll.hasVerticalScroller = YES;
     scroll.borderType = NSBezelBorder;
     table_ = [[NSTableView alloc] initWithFrame:scroll.bounds];
@@ -159,9 +178,22 @@ class MelonChooserDialog : public permissions::ChooserController::View {
     [v addSubview:spinner_];
 
     if (controller_->ShouldShowReScanButton()) {
-      NSButton* rescan = [NSButton buttonWithTitle:@"Re-scan" target:target_ action:@selector(rescan:)];
-      rescan.frame = NSMakeRect(44, 8, 80, 28);
-      [v addSubview:rescan];
+      rescan_ = [NSButton buttonWithTitle:@"Re-scan" target:target_ action:@selector(rescan:)];
+      rescan_.frame = NSMakeRect(44, 8, 80, 28);
+      [v addSubview:rescan_];
+    }
+    help_ = [NSButton buttonWithTitle:@"" target:target_ action:@selector(help:)];
+    help_.bezelStyle = NSBezelStyleHelpButton;
+    help_.frame = NSMakeRect(W - 20 - 90 - 10 - 90 - 38, 11, 24, 24);
+    help_.hidden = !controller_->ShouldShowHelpButton();
+    [v addSubview:help_];
+
+    if (controller_->ShouldShowSelectAllCheckbox()) {
+      select_all_ = [NSButton checkboxWithTitle:NS(controller_->GetSelectAllCheckboxLabel())
+                                         target:target_
+                                         action:@selector(selectAll:)];
+      select_all_.frame = NSMakeRect(24, H - 64, W - 48, 18);
+      [v addSubview:select_all_];
     }
 
     cancel_ = [NSButton buttonWithTitle:NS(controller_->GetCancelButtonLabel()) target:target_ action:@selector(cancel:)];
@@ -179,13 +211,23 @@ class MelonChooserDialog : public permissions::ChooserController::View {
     if (!controller_) return;
     [table_ reloadData];
     size_t n = controller_->NumOptions();
-    if (controller_->ShouldShowAdapterOffView() || adapter_off_) {
+    const bool has_options = !adapter_off_ && adapter_authorized_ && n > 0;
+    scroll_.hidden = !has_options;
+    table_.enabled = has_options && !controller_->TableViewAlwaysDisabled();
+    select_all_.hidden = !(has_options && controller_->ShouldShowSelectAllCheckbox());
+    if (!adapter_authorized_) {
+      status_.stringValue = @"Melon doesn't have permission to use Bluetooth. Allow it in System Settings.";
+    } else if (adapter_off_) {
       status_.stringValue = @"Bluetooth is turned off.";
     } else if (n == 0) {
-      status_.stringValue = refreshing_ ? @"Searching…" : NS(controller_->GetNoOptionsText());
+      status_.stringValue = refreshing_ ? NS(controller_->GetThrobberLabelAndTooltip().first)
+                                        : NS(controller_->GetNoOptionsText());
     } else {
-      status_.stringValue = @"";
+      status_.stringValue = refreshing_ ? NS(controller_->GetThrobberLabelAndTooltip().first) : @"";
     }
+    // Re-scan only makes sense when it can run; a permission/adapter problem gets the help button instead.
+    rescan_.hidden = refreshing_ || adapter_off_ || !adapter_authorized_;
+    help_.hidden = !(controller_->ShouldShowHelpButton() || adapter_off_ || !adapter_authorized_);
     UpdateButtons();
   }
 
@@ -212,6 +254,11 @@ class MelonChooserDialog : public permissions::ChooserController::View {
   NSProgressIndicator* __strong spinner_;
   NSButton* __strong connect_;
   NSButton* __strong cancel_;
+  NSButton* __strong rescan_;
+  NSButton* __strong help_;
+  NSButton* __strong select_all_;
+  NSScrollView* __strong scroll_;
+  bool adapter_authorized_ = true;
   bool adapter_off_ = false;
   bool refreshing_ = false;
   base::WeakPtrFactory<MelonChooserDialog> weak_factory_{this};
@@ -329,4 +376,6 @@ void MelonBluetoothClient::ShowBluetoothDevicePairDialog(
 - (void)connect:(id)s { if (_dialog) _dialog->OnConnect(); }
 - (void)cancel:(id)s { if (_dialog) _dialog->OnCancel(); }
 - (void)rescan:(id)s { if (_dialog) _dialog->OnRescan(); }
+- (void)help:(id)s { if (_dialog) _dialog->OnHelp(); }
+- (void)selectAll:(NSButton*)s { if (_dialog) _dialog->OnSelectAll(s.state == NSControlStateValueOn); }
 @end
