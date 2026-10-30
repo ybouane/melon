@@ -10,19 +10,53 @@ import { createContext } from "./ctx.js";
 import { buildModules, Router } from "./router.js";
 import { SpaceStore } from "./store/spaceStore.js";
 import { startSyncServer } from "./sync/server.js";
+import { RemoteRuntime, type ListenOptions } from "./remote/runtime.js";
+import { CORE_VERSION } from "./version.js";
 
-export async function boot(): Promise<{ stop: () => Promise<void>; port: number }> {
+export interface BootOptions {
+  /** Listen for authenticated remote clients (standalone service / `melon-core serve`). Desktop-managed Cores
+   *  leave this off and stay on the unix socket until the user enables exposure. */
+  remote?: ListenOptions;
+  /** Skip the legacy local TCP/unix sync listener (standalone servers expose only the authenticated server). */
+  noLocalListener?: boolean;
+}
+
+export interface BootResult {
+  stop: () => Promise<void>;
+  port: number;
+  remote: RemoteRuntime | null;
+}
+
+export async function boot(opts: BootOptions = {}): Promise<BootResult> {
   const config = loadConfig();
   const bus = new EventBus();
   const store = new SpaceStore(config);
   await store.init();
 
   const ctx = createContext(config, bus, store);
-  const router = new Router(buildModules(ctx));
-  await router.init();
+  let runtime: RemoteRuntime | null = null;
+  try {
+    runtime = new RemoteRuntime(ctx, CORE_VERSION);
+  } catch (e) {
+    console.error(`[melon-core] remote disabled: ${(e as Error).message}`);
+  }
+  const router = new Router(buildModules(ctx, { runtime, client: null }));
+  runtime?.attachRouter(router);
 
-  const server = await startSyncServer(ctx, router, config.port);
+  const server = opts.noLocalListener
+    ? { port: 0, close: async () => {} }
+    : await startSyncServer(ctx, router, config.port);
+
+  // Listen BEFORE init so /v1/health answers while modules start and /v1/ready flips only when they are done.
+  const saved = runtime?.loadExposure();
+  if (runtime && (opts.remote || saved?.enabled)) {
+    await runtime.listen(opts.remote ?? { host: saved!.host, port: saved!.port, tls: saved!.tls });
+  }
+  await router.init();
+  runtime?.server?.setReady();
+
   const stop = async () => {
+    await runtime?.dispose();
     await server.close();
     await router.dispose();
   };
@@ -37,7 +71,7 @@ export async function boot(): Promise<{ stop: () => Promise<void>; port: number 
   };
   process.once("SIGTERM", onSignal);
   process.once("SIGINT", onSignal);
-  return { port: server.port, stop };
+  return { port: server.port, stop, remote: runtime };
 }
 
 // Run when invoked directly (node dist/index.js / tsx src/index.ts).

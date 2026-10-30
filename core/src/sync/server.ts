@@ -22,7 +22,8 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { ClientFrame, ServerFrame } from "@melon/rpc-protocol";
-import { isAllowed, toolFromOrigin } from "../capabilities.js";
+import { toolFromOrigin } from "../capabilities.js";
+import { authorize } from "../remote/authz.js";
 import type { CoreContext } from "../ctx.js";
 import type { Router } from "../router.js";
 
@@ -250,9 +251,12 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
         // melon://terminal). Falls back to the forgeable Referer for the dev/TCP transport, which has no
         // engine relay. Trusted callers (native shell / full chrome UI, no tool identity) are unrestricted.
         const callerTool = toolFromOrigin(headers["x-melon-origin"], headers["referer"] ?? headers["Referer"]);
-        if (!isAllowed(callerTool, rpcMethod)) {
+        try {
+          // The SAME authorization layer the remote HTTP/WS transport uses (remote/authz.ts).
+          authorize({ kind: "local", tool: callerTool }, rpcMethod);
+        } catch (denied) {
           w.head(200, { "content-type": "application/json", ...CORS });
-          w.write(Buffer.from(JSON.stringify({ ok: false, error: { message: `capability denied: ${callerTool} may not call ${rpcMethod}` } })));
+          w.write(Buffer.from(JSON.stringify({ ok: false, error: { message: (denied as Error).message, code: "permission_denied" } })));
           w.end();
           return;
         }

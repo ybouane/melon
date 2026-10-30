@@ -93,6 +93,9 @@ export interface PairRequest {
   deviceName: string;
   /** Environment the client believes it is pairing with (rejected on mismatch). */
   environmentId: string;
+  /** Ed25519 signature by the device key over `melon-pair|<environmentId>|<sha256(token)>|<devicePublicKey>`:
+   *  proves the client holds the private key and binds the token to this environment + identity. */
+  proof: string;
 }
 
 export interface SessionInfo {

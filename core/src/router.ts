@@ -19,8 +19,11 @@ import { secretsModule } from "./modules/secrets.js";
 import { spacesModule, profilesModule } from "./modules/spaces.js";
 import { sshModule } from "./modules/ssh.js";
 import { tasksModule } from "./modules/tasks.js";
+import { remoteModule } from "./modules/remote.js";
+import type { RemoteRuntime } from "./remote/runtime.js";
+import type { RemoteClientHandlers } from "./remote/clientHandlers.js";
 
-export function buildModules(ctx: CoreContext): CoreModule[] {
+export function buildModules(ctx: CoreContext, remote?: { runtime: RemoteRuntime | null; client: RemoteClientHandlers | null }): CoreModule[] {
   // activity first so agents can import its snapshot helper at module-eval time; runtime order
   // here only affects init()/handler registration.
   return [
@@ -38,6 +41,7 @@ export function buildModules(ctx: CoreContext): CoreModule[] {
     sshModule(ctx),
     secretsModule(ctx),
     activityModule(ctx),
+    remoteModule(ctx, remote?.runtime ?? null, remote?.client ?? null),
   ];
 }
 
