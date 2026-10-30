@@ -4,7 +4,9 @@
 
 #include "melon/embedder/melon_content_browser_client.h"
 
+#include "components/permissions/bluetooth_delegate_impl.h"
 #include "melon/embedder/melon_content_client.h"
+#include "melon/embedder/melon_device_chooser.h"
 #include "melon/embedder/melon_url_loader_factory.h"
 
 namespace melon {
@@ -31,6 +33,29 @@ void MelonContentBrowserClient::RegisterNonNetworkSubresourceURLLoaderFactories(
   ChromeContentBrowserClient::RegisterNonNetworkSubresourceURLLoaderFactories(
       render_process_id, render_frame_id, request_initiator_origin, factories);
   factories->emplace(kMelonScheme, MelonURLLoaderFactory::Create());
+}
+
+content::UsbDelegate* MelonContentBrowserClient::GetUsbDelegate() {
+  if (!usb_delegate_) usb_delegate_ = std::make_unique<MelonUsbDelegate>();
+  return usb_delegate_.get();
+}
+
+content::HidDelegate* MelonContentBrowserClient::GetHidDelegate() {
+  if (!hid_delegate_) hid_delegate_ = std::make_unique<MelonHidDelegate>();
+  return hid_delegate_.get();
+}
+
+content::SerialDelegate* MelonContentBrowserClient::GetSerialDelegate() {
+  if (!serial_delegate_) serial_delegate_ = std::make_unique<MelonSerialDelegate>();
+  return serial_delegate_.get();
+}
+
+content::BluetoothDelegate* MelonContentBrowserClient::GetBluetoothDelegate() {
+  if (!bluetooth_delegate_) {
+    bluetooth_delegate_ = std::make_unique<permissions::BluetoothDelegateImpl>(
+        std::make_unique<MelonBluetoothClient>());
+  }
+  return bluetooth_delegate_.get();
 }
 
 }  // namespace melon

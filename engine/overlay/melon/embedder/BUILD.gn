@@ -33,6 +33,8 @@ source_set("melon_embedder") {
     "melon_content_renderer_client.cc",
     "melon_content_renderer_client.h",
     "melon_engine.h",
+    "melon_device_chooser.h",
+    "melon_device_chooser.mm",
     "melon_engine.mm",
     "melon_main_delegate.h",
     "melon_main_delegate.mm",

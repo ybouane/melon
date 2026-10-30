@@ -39,7 +39,9 @@ cd "$SRC"
 if [ "${1:-}" = "--check" ]; then
   echo "==> Compile-checking the Melon embedding source_set (no full link)…"
   "$NINJA" -C out/Default obj/melon/embedder/melon_embedder/melon_engine.o \
-                         obj/melon/embedder/melon_embedder/melon_main_delegate.o
+                         obj/melon/embedder/melon_embedder/melon_main_delegate.o \
+                         obj/melon/embedder/melon_embedder/melon_device_chooser.o \
+                         obj/melon/embedder/melon_embedder/melon_content_browser_client.o
   echo "==> melon_embedder compiles. Re-run without --check for the full framework link."
   exit 0
 fi
