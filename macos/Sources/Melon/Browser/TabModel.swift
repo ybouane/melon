@@ -40,6 +40,11 @@ struct TabInfo: Identifiable, Equatable {
     /// Page is currently playing audio (tab audio dot) and whether the user muted this tab.
     var audible: Bool = false
     var muted: Bool = false
+    /// The page is using the camera / microphone / screen right now (engine capture indicator).
+    var capturingCamera: Bool = false
+    var capturingMic: Bool = false
+    var capturingScreen: Bool = false
+    var isCapturing: Bool { capturingCamera || capturingMic || capturingScreen }
     /// Hide this tab's header (address bar / tool title) so the web card fills the whole pane — for a more
     /// compact, chrome-less view. Toggled from the sidebar context menu; works for web AND native-tool tabs.
     var hideHeader: Bool = false
@@ -1099,6 +1104,9 @@ final class BrowserModel: ObservableObject {
         merged.canGoBack = info.canGoBack
         merged.canGoForward = info.canGoForward
         merged.audible = info.audible          // engine owns audible; model keeps `muted`
+        merged.capturingCamera = info.capturingCamera
+        merged.capturingMic = info.capturingMic
+        merged.capturingScreen = info.capturingScreen
         tabs[idx] = merged
         // Record a history visit; re-record when the title finally resolves (so entries don't get
         // stuck on the placeholder "New Tab"). history.record upserts by URL.

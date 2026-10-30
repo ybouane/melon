@@ -152,6 +152,9 @@ final class EngineWebTab: NSObject, WebTabHosting {
         if let b = s["canGoBack"] as? Bool { info.canGoBack = b }
         if let f = s["canGoForward"] as? Bool { info.canGoForward = f }
         if let a = s["audible"] as? Bool { info.audible = a }
+        if let c = s["capturingCamera"] as? Bool { info.capturingCamera = c }
+        if let m = s["capturingMic"] as? Bool { info.capturingMic = m }
+        if let d = s["capturingScreen"] as? Bool { info.capturingScreen = d }
         onChange?(info)
     }
 }

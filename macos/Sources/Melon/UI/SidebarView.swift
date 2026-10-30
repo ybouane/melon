@@ -740,6 +740,14 @@ private struct TabRow: View {
                     .lineLimit(1).truncationMode(.tail)
             }
             Spacer(minLength: 0)
+            // Camera / microphone / screen in-use indicator (privacy dot, like Chrome/Safari).
+            if tab.isCapturing {
+                Image(systemName: tab.capturingScreen ? "record.circle.fill" : (tab.capturingCamera ? "video.fill" : "mic.fill"))
+                    .font(.system(size: 9)).foregroundStyle(Color.red)
+                    .frame(width: 16, height: 16)
+                    .help([tab.capturingCamera ? "camera" : nil, tab.capturingMic ? "microphone" : nil,
+                           tab.capturingScreen ? "screen" : nil].compactMap { $0 }.joined(separator: ", ") + " in use")
+            }
             // Audio indicator / mute toggle — shows when the tab is playing audio or is muted (Arc/Chrome).
             if (tab.audible || tab.muted) && !hover {
                 Button(action: mute) {

@@ -470,6 +470,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         case "view-source":   if let u = URL(string: "view-source:" + url) { browser.newTab(url: u) }
         case "enter-fullscreen": enterHTMLFullscreen()
         case "exit-fullscreen":  exitHTMLFullscreen()
+        case "hover-url":        browser.hoveredLink = url   // engine UpdateTargetURL → bottom-left link pill
         case "inspect":       if let id = browser.activeTabId { browser.hostView?.openDevTools(for: id) }
         case "opensplit":     if let u = URL(string: url) { browser.openInSplitWithCurrent(u) }
         case "print":         printCommand(nil)
