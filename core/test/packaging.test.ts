@@ -1,0 +1,175 @@
+/** Service definitions, versioned/atomic/verified installs, rollback + data preservation, signature policy, route classification, LAN pairing. */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash, generateKeyPairSync, sign as edSign } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { EventBus } from "../src/bus.js";
+import { loadConfig } from "../src/config.js";
+import { createContext } from "../src/ctx.js";
+import { buildManifest, verifyManifest } from "../src/remote/manifest.js";
+import { RemoteRuntime } from "../src/remote/runtime.js";
+import { classifyUrl } from "../src/remote/routes.js";
+import { renderLaunchdPlist, renderSchtasksArgs, renderSystemdUnit, renderWinswXml, type ServiceSpec } from "../src/remote/service.js";
+import { EnvironmentSupervisor } from "../src/remote/supervisor.js";
+import { installArtifact, releaseMessage, rollback, verifyRelease, type IndexEntry } from "../src/remote/updater.js";
+import { buildModules, Router } from "../src/router.js";
+import { SpaceStore } from "../src/store/spaceStore.js";
+import { loadOrCreateIdentity } from "../src/remote/identity.js";
+
+const spec: ServiceSpec = { bin: "/home/u/.melon-core/current/bin/melon-core", prefixArgs: [], home: "/home/u/.melon-core/data", port: 43117, logFile: "/home/u/.melon-core/core.log", user: "u" };
+
+test("service definitions: systemd user unit, launchd LaunchAgent, Windows service (WinSW) and logon task", () => {
+  const unit = renderSystemdUnit(spec);
+  assert.match(unit, /ExecStart=\/home\/u\/\.melon-core\/current\/bin\/melon-core serve --home \/home\/u\/\.melon-core\/data --host 127\.0\.0\.1 --port 43117 --managed service/);
+  assert.match(unit, /Restart=on-failure/);
+  assert.match(unit, /WantedBy=default\.target/);
+  assert.doesNotMatch(unit, /--host 0\.0\.0\.0/, "services bind loopback unless the operator exposes them explicitly");
+
+  const plist = renderLaunchdPlist(spec);
+  assert.match(plist, /<key>Label<\/key><string>dev\.melon\.core<\/string>/);
+  assert.match(plist, /<string>--managed<\/string>\s*<string>service<\/string>/);
+  assert.match(plist, /<key>KeepAlive<\/key>/);
+  execFileSync("plutil", ["-lint", "-"], { input: plist, stdio: ["pipe", "ignore", "ignore"] }); // valid plist (macOS only; skipped elsewhere via catch below)
+}, { skip: process.platform !== "darwin" ? "plutil is macOS-only" : false });
+
+test("windows service + logon task definitions", () => {
+  const xml = renderWinswXml({ ...spec, bin: "C:\\Melon\\current\\bin\\melon-core.cmd", user: "DOMAIN\\dev", winPassword: "p&ss<word>" });
+  assert.match(xml, /<id>melon-core<\/id>/);
+  assert.match(xml, /<username>DOMAIN\\dev<\/username>/);
+  assert.match(xml, /<password>p&amp;ss&lt;word&gt;<\/password>/, "credentials are XML-escaped");
+  assert.match(xml, /<onfailure action="restart"/);
+  assert.doesNotMatch(renderWinswXml(spec), /<serviceaccount>/, "no credentials -> runs under the account configured at install time");
+  const args = renderSchtasksArgs(spec);
+  assert.deepEqual(args.slice(0, 6), ["/Create", "/F", "/TN", "MelonCore", "/SC", "ONLOGON"]);
+});
+
+function makeRelease(dir: string, version: string, files: Record<string, string>) {
+  const stage = join(dir, `stage-${version}`, `melon-core-${version}`);
+  for (const [f, c] of Object.entries(files)) { mkdirSync(join(stage, f, ".."), { recursive: true }); writeFileSync(join(stage, f), c); }
+  writeFileSync(join(stage, "manifest.json"), JSON.stringify(buildManifest(stage, { version, os: "linux", arch: "x64" })));
+  const tgz = join(dir, `melon-core-${version}.tar.gz`);
+  execFileSync("tar", ["-czf", tgz, "-C", join(dir, `stage-${version}`), `melon-core-${version}`]);
+  const entry: IndexEntry = { version, os: "linux", arch: "x64", path: tgz, sha256: createHash("sha256").update(readFileSync(tgz)).digest("hex") };
+  return { tgz, entry };
+}
+
+test("versioned installs are atomic, integrity-verified, keep the previous version, and never touch data", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "melon-upd-"));
+  const root = join(dir, ".melon-core");
+  const data = join(root, "data");
+  const v1 = makeRelease(dir, "1.0.0", { "bin/melon-core": "#!/bin/sh\necho v1\n", "app/x.js": "1" });
+  const v2 = makeRelease(dir, "1.1.0", { "bin/melon-core": "#!/bin/sh\necho v2\n", "app/x.js": "2" });
+
+  const i1 = await installArtifact(root, v1.tgz, v1.entry);
+  assert.equal(i1.changed, true);
+  assert.equal(readlinkSync(join(root, "current")), i1.dir);
+
+  // identity + project data live in <root>/data (outside every version dir)
+  const identity = loadOrCreateIdentity(data);
+  const idBefore = identity.file.environmentId;
+  writeFileSync(join(data, "project.txt"), "keep me");
+
+  const again = await installArtifact(root, v1.tgz, v1.entry);
+  assert.equal(again.changed, false, "re-installing the current version is a no-op");
+
+  const i2 = await installArtifact(root, v2.tgz, v2.entry);
+  assert.equal(readlinkSync(join(root, "current")), i2.dir);
+  assert.equal(readlinkSync(join(root, "previous")), i1.dir, "previous version kept for rollback");
+  assert.equal(loadOrCreateIdentity(data).file.environmentId, idBefore, "environment identity survives the upgrade");
+  assert.equal(readFileSync(join(data, "project.txt"), "utf8"), "keep me");
+  assert.ok(!existsSync(join(root, ".install.lock")));
+  assert.ok(lstatSync(join(root, "current")).isSymbolicLink());
+  assert.equal(verifyManifest(i2.dir).ok, true);
+
+  // tampering is detected
+  writeFileSync(join(i2.dir, "app", "x.js"), "evil");
+  const bad = verifyManifest(i2.dir);
+  assert.equal(bad.ok, false);
+  assert.match(bad.problems.join(" "), /modified: app\/x\.js/);
+
+  assert.equal(rollback(root), i1.dir);
+  assert.equal(readlinkSync(join(root, "current")), i1.dir);
+  assert.equal(readlinkSync(join(root, "previous")), i2.dir);
+});
+
+test("a corrupted or mismatched download is refused before anything is installed", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "melon-upd2-"));
+  const root = join(dir, ".melon-core");
+  const v = makeRelease(dir, "2.0.0", { "bin/melon-core": "x" });
+  await assert.rejects(() => installArtifact(root, v.tgz, { ...v.entry, sha256: "0".repeat(64) }), /checksum mismatch/);
+  assert.ok(!existsSync(join(root, "current")), "nothing was activated");
+});
+
+test("release signature policy: valid Ed25519 signature required once a release key is configured", () => {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const der = publicKey.export({ type: "spki", format: "der" }) as Buffer;
+  const pub = der.subarray(der.length - 32).toString("base64url");
+  const e: IndexEntry = { version: "1.2.3", os: "linux", arch: "x64", path: "x", sha256: "ab".repeat(32) };
+  assert.doesNotThrow(() => verifyRelease(e, ""), "unsigned dev builds allowed when no key is provisioned");
+  assert.throws(() => verifyRelease(e, pub), /signature/);
+  const sig = edSign(null, Buffer.from(releaseMessage(e)), privateKey).toString("base64url");
+  assert.doesNotThrow(() => verifyRelease({ ...e, sig }, pub));
+  assert.throws(() => verifyRelease({ ...e, sig, version: "9.9.9" }, pub), /signature/, "signature is bound to version/platform/hash");
+});
+
+test("route classification: LAN, Tailscale/VPN, relay, loopback", () => {
+  assert.equal(classifyUrl("https://192.168.1.20:8788"), "lan");
+  assert.equal(classifyUrl("https://10.0.0.5:8788"), "lan");
+  assert.equal(classifyUrl("https://100.101.102.103:8788"), "vpn");
+  assert.equal(classifyUrl("https://mac-studio.tail1234.ts.net"), "vpn");
+  assert.equal(classifyUrl("https://m-abcdef.connect.example.com"), "relay");
+  assert.equal(classifyUrl("http://127.0.0.1:43117"), "local");
+});
+
+test("LAN/VPN access without any cloud: explicit exposure -> TLS pairing URL -> pinned direct route, no downgrade", async () => {
+  const mk = async (label: string) => {
+    const home = await mkdtemp(join(tmpdir(), `melon-lan-${label}-`));
+    process.env.MELON_HOME = home;
+    delete process.env.MELON_SOCK;
+    const config = loadConfig();
+    const ctx = createContext(config, new EventBus(), new SpaceStore(config));
+    await ctx.store.init();
+    const runtime = new RemoteRuntime(ctx, "t");
+    const sup = new EnvironmentSupervisor(ctx, { watchNetwork: false, timings: { probeTimeoutMs: 1500 } });
+    const router = new Router(buildModules(ctx, { runtime, client: sup }));
+    router.interceptor = sup;
+    runtime.attachRouter(router);
+    await router.init();
+    return { runtime, sup, router, ctx };
+  };
+  const host = await mk("host");
+  // Exposure is OFF by default: no listener, nothing reachable.
+  assert.equal(host.runtime.server, null);
+  const exp = await host.router.dispatch("remote.exposure", { enable: true, host: "127.0.0.1", port: 0 });
+  assert.equal(exp.enabled, true);
+  assert.ok(exp.tlsFingerprint, "direct exposure always terminates TLS with a pinnable certificate");
+  host.runtime.server!.setReady();
+  const pair = await host.router.dispatch("remote.pairingCreate", { ttlSec: 60 });
+  assert.match(pair.url, /^melon-pair:\/\/127\.0\.0\.1:\d+\?/);
+  assert.match(pair.qrSvg, /<svg/);
+
+  const dev = await mk("dev");
+  const summary = await dev.router.dispatch("remote.pair", { url: pair.url, name: "host" });
+  assert.equal(summary.state, "connected");
+  assert.equal(summary.environmentId, host.runtime.identity.file.environmentId);
+  assert.ok(summary.routes[0]!.url?.startsWith("https://"));
+  assert.equal(summary.routes[0]!.tlsFingerprint, exp.tlsFingerprint);
+
+  // Tampering with the pinned certificate fingerprint in the URL makes pairing fail closed.
+  const evil = new URL((await host.router.dispatch("remote.pairingCreate", { ttlSec: 60 })).url);
+  evil.searchParams.set("tls", "0".repeat(64));
+  await assert.rejects(() => dev.router.dispatch("remote.pair", { url: evil.toString() }), /fingerprint|unavailable/i);
+
+  // Revoking the device (from the host) cuts the connection and blocks reconnection.
+  const devices = await host.router.dispatch("remote.devices", {});
+  for (const d of devices) await host.router.dispatch("remote.revokeDevice", { deviceId: d.deviceId });
+  await new Promise<void>((resolve, reject) => { const t0 = Date.now(); const i = setInterval(() => { if (dev.sup.list()[0]!.state !== "connected") { clearInterval(i); resolve(); } else if (Date.now() - t0 > 15_000) { clearInterval(i); reject(new Error("revoked device stayed connected")); } }, 100); });
+  await dev.sup.dispose();
+  await host.runtime.dispose();
+  await host.router.dispose(); await dev.router.dispose();
+  host.ctx.getDb()?.close(); dev.ctx.getDb()?.close();
+});
