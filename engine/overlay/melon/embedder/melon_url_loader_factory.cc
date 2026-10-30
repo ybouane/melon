@@ -105,9 +105,7 @@ class MelonURLLoader : public network::mojom::URLLoader {
   MelonURLLoader& operator=(const MelonURLLoader&) = delete;
 
   // network::mojom::URLLoader (a relay; redirects/priority are not used):
-  void FollowRedirect(const std::vector<std::string>&,
-                      const net::HttpRequestHeaders&,
-                      const net::HttpRequestHeaders&,
+  void FollowRedirect(network::HttpRequestHeadersUpdateParams,
                       const std::optional<GURL>&) override {}
   void SetPriority(net::RequestPriority, int32_t) override {}
 
@@ -446,12 +444,13 @@ MelonURLLoaderFactory::Create() {
 void MelonURLLoaderFactory::CreateOnIO(
     mojo::PendingReceiver<network::mojom::URLLoaderFactory> receiver) {
   // Self-owned: SelfDeletingURLLoaderFactory deletes itself when all receivers disconnect.
-  new MelonURLLoaderFactory(std::move(receiver));
+  base::MakeSelfDeleting<MelonURLLoaderFactory>(std::move(receiver));
 }
 
 MelonURLLoaderFactory::MelonURLLoaderFactory(
-    mojo::PendingReceiver<network::mojom::URLLoaderFactory> factory_receiver)
-    : network::SelfDeletingURLLoaderFactory(std::move(factory_receiver)) {
+    mojo::PendingReceiver<network::mojom::URLLoaderFactory> factory_receiver,
+    base::SelfDeletingPassKey key)
+    : network::SelfDeletingURLLoaderFactory(std::move(factory_receiver), key) {
   const char* s = std::getenv("MELON_SOCK");
   socket_path_ = s ? s : "";
 }

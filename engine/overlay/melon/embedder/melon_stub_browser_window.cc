@@ -196,9 +196,6 @@ std::vector<StatusBubble*> MelonStubBrowserWindow::GetStatusBubbles() {
   return {};
 }
 
-bool MelonStubBrowserWindow::CanDockDevTools() const {
-  return true;
-}
 
 gfx::Rect MelonStubBrowserWindow::GetRestoredBounds() const {
   return GetBounds();
@@ -233,9 +230,6 @@ bool MelonStubBrowserWindow::IsMinimized() const {
   return false;
 }
 
-bool MelonStubBrowserWindow::ShouldHideUIForFullscreen() const {
-  return false;
-}
 
 bool MelonStubBrowserWindow::GetCanResize() {
   return false;
@@ -249,13 +243,7 @@ bool MelonStubBrowserWindow::IsFullscreen() const {
   return false;
 }
 
-bool MelonStubBrowserWindow::IsFullscreenBubbleVisible() const {
-  return false;
-}
 
-bool MelonStubBrowserWindow::IsForceFullscreen() const {
-  return false;
-}
 
 bool MelonStubBrowserWindow::UpdateToolbarSecurityState() {
   return false;
@@ -285,13 +273,7 @@ bool MelonStubBrowserWindow::HandleKeyboardEvent(
   return false;
 }
 
-bool MelonStubBrowserWindow::IsBookmarkBarVisible() const {
-  return false;
-}
 
-bool MelonStubBrowserWindow::IsBookmarkBarAnimating() const {
-  return false;
-}
 
 bool MelonStubBrowserWindow::IsTabStripEditable() const {
   return is_tab_strip_editable_;
@@ -335,57 +317,6 @@ ShowTranslateBubbleResult MelonStubBrowserWindow::ShowTranslateBubble(
   return ShowTranslateBubbleResult::kSuccess;
 }
 
-void MelonStubBrowserWindow::StartPartialTranslate(
-    const std::string& source_language,
-    const std::string& target_language,
-    const std::u16string& text_selection) {}
-
-qrcode_generator::QRCodeGeneratorBubbleView*
-MelonStubBrowserWindow::ShowQRCodeGeneratorBubble(
-    content::WebContents* contents,
-    const GURL& url,
-    bool show_back_button) {
-  return nullptr;
-}
-
-SharingDialog* MelonStubBrowserWindow::ShowSharingDialog(
-    content::WebContents* web_contents,
-    SharingDialogData data) {
-  return nullptr;
-}
-
-#if !BUILDFLAG(IS_ANDROID)
-sharing_hub::ScreenshotCapturedBubble*
-MelonStubBrowserWindow::ShowScreenshotCapturedBubble(
-    content::WebContents* contents,
-    const gfx::Image& image) {
-  return nullptr;
-}
-#endif
-
-send_tab_to_self::SendTabToSelfBubbleView*
-MelonStubBrowserWindow::ShowSendTabToSelfDevicePickerBubble(
-    content::WebContents* contents) {
-  return nullptr;
-}
-
-send_tab_to_self::SendTabToSelfBubbleView*
-MelonStubBrowserWindow::ShowSendTabToSelfPromoBubble(
-    content::WebContents* contents,
-    bool show_signin_button) {
-  return nullptr;
-}
-
-#if BUILDFLAG(IS_CHROMEOS)
-void MelonStubBrowserWindow::ToggleMultitaskMenu() {
-  return;
-}
-#else
-sharing_hub::SharingHubBubbleView*
-MelonStubBrowserWindow::ShowSharingHubBubble(share::ShareAttempt attempt) {
-  return nullptr;
-}
-#endif  // BUILDFLAG(IS_CHROMEOS)
 
 DownloadBubbleUIController*
 MelonStubBrowserWindow::GetDownloadBubbleUIController() {
@@ -451,13 +382,6 @@ std::unique_ptr<content::EyeDropper> MelonStubBrowserWindow::OpenEyeDropper(
   return nullptr;
 }
 
-bool MelonStubBrowserWindow::IsTabModalPopupDeprecated() const {
-  return is_tab_modal_popup_deprecated_;
-}
 
-void MelonStubBrowserWindow::SetIsTabModalPopupDeprecated(
-    bool is_tab_modal_popup_deprecated) {
-  is_tab_modal_popup_deprecated_ = is_tab_modal_popup_deprecated;
-}
 
 }  // namespace melon

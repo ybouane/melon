@@ -27,7 +27,7 @@
 #include "ui/base/mojom/window_show_state.mojom-forward.h"
 
 #if !BUILDFLAG(IS_ANDROID)
-#include "chrome/browser/apps/link_capturing/intent_picker_info.h"
+#include "components/apps/link_capturing/intent_picker_info.h"
 #endif  //  !BUILDFLAG(IS_ANDROID)
 
 class LocationBarTesting;
@@ -51,6 +51,10 @@ namespace melon {
 // return null/defaults.
 class MelonStubBrowserWindow : public BrowserWindow {
  public:
+  // New in newer Chromium (reconciled for M156): the stub has no accelerators, no pinned toolbar, and its
+  // lifetime is owned by Browser via BrowserWindowDeleter.
+  ui::AcceleratorProvider* GetAcceleratorProvider() override { return nullptr; }
+  PinnedToolbarActions* GetPinnedToolbarActions() override { return nullptr; }
   MelonStubBrowserWindow();
   MelonStubBrowserWindow(const MelonStubBrowserWindow&) = delete;
   MelonStubBrowserWindow& operator=(const MelonStubBrowserWindow&) = delete;
@@ -90,20 +94,13 @@ class MelonStubBrowserWindow : public BrowserWindow {
   void SetTopControlsGestureScrollInProgress(bool in_progress) override;
   std::vector<StatusBubble*> GetStatusBubbles() override;
   void UpdateTitleBar() override {}
-  void BookmarkBarStateChanged(
-      BookmarkBar::AnimateChangeType change_type) override {}
-  void TemporarilyShowBookmarkBar(base::TimeDelta duration) override {}
-  void UpdateDevTools(content::WebContents* inspected_web_contents) override {}
-  bool CanDockDevTools() const override;
   void UpdateLoadingAnimations(bool is_visible) override {}
-  void SetStarredState(bool is_starred) override {}
   void OnActiveTabChanged(content::WebContents* old_contents,
                           content::WebContents* new_contents,
                           int index,
                           int reason) override {}
   void OnTabDetached(content::WebContents* contents, bool was_active) override {
   }
-  void ZoomChangedForActiveTab(bool can_show_bubble) override {}
   gfx::Rect GetRestoredBounds() const override;
   ui::mojom::WindowShowState GetRestoredState() const override;
   gfx::Rect GetBounds() const override;
@@ -122,31 +119,20 @@ class MelonStubBrowserWindow : public BrowserWindow {
   void Restore() override {}
   bool GetCanResize() override;
   ui::mojom::WindowShowState GetWindowShowState() const override;
-  bool ShouldHideUIForFullscreen() const override;
   bool IsFullscreen() const override;
-  bool IsFullscreenBubbleVisible() const override;
-  bool IsForceFullscreen() const override;
-  void SetForceFullscreen(bool force_fullscreen) override {}
   LocationBar* GetLocationBar() const override;
-  void UpdatePageActionIcon(PageActionIconType type) override {}
   autofill::AutofillBubbleHandler* GetAutofillBubbleHandler() override;
-  void ExecutePageActionIconForTesting(PageActionIconType type) override {}
   void SetFocusToLocationBar(bool is_user_initiated) override {}
   void UpdateReloadStopState(bool is_loading, bool force) override {}
   void UpdateToolbar(content::WebContents* contents) override {}
   bool UpdateToolbarSecurityState() override;
   void UpdateCustomTabBarVisibility(bool visible, bool animate) override {}
-  void SetDevToolsScrimVisibility(bool visible) override {}
   void ResetToolbarTabState(content::WebContents* contents) override {}
   void FocusToolbar() override {}
   void ToolbarSizeChanged(bool is_animating) override {}
   void TabDraggingStatusChanged(bool is_dragging) override {}
   void LinkOpeningFromGesture(WindowOpenDisposition disposition) override {}
   void FocusAppMenu() override {}
-  void FocusBookmarksToolbar() override {}
-  void FocusInactivePopupForAccessibility() override {}
-  void RotatePaneFocus(bool forwards) override {}
-  void FocusWebContentsPane() override {}
   void ShowAppMenu() override {}
   void PreHandleDragUpdate(const content::DropData& drop_data,
                            const gfx::PointF& point) override {}
@@ -156,8 +142,6 @@ class MelonStubBrowserWindow : public BrowserWindow {
   content::KeyboardEventProcessingResult PreHandleKeyboardEvent(
       const input::NativeWebKeyboardEvent& event) override;
   bool HandleKeyboardEvent(const input::NativeWebKeyboardEvent& event) override;
-  bool IsBookmarkBarVisible() const override;
-  bool IsBookmarkBarAnimating() const override;
   bool IsTabStripEditable() const override;
   void DisableTabStripEditingForTesting() override;
   bool IsToolbarVisible() const override;
@@ -166,18 +150,9 @@ class MelonStubBrowserWindow : public BrowserWindow {
   bool IsUnframedModeEnabled() const override;
   void ShowChromeLabs() override {}
   BrowserView* AsBrowserView() override;
-  SharingDialog* ShowSharingDialog(content::WebContents* contents,
-                                   SharingDialogData data) override;
   void ShowUpdateChromeDialog() override {}
   void ShowBookmarkBubble(const GURL& url, bool already_bookmarked) override {}
-  qrcode_generator::QRCodeGeneratorBubbleView* ShowQRCodeGeneratorBubble(
-      content::WebContents* contents,
-      const GURL& url,
-      bool show_back_button) override;
 #if !BUILDFLAG(IS_ANDROID)
-  sharing_hub::ScreenshotCapturedBubble* ShowScreenshotCapturedBubble(
-      content::WebContents* contents,
-      const gfx::Image& image) override;
   void ShowIntentPickerBubble(
       std::vector<apps::IntentPickerAppInfo> app_info,
       bool show_stay_in_chrome,
@@ -186,17 +161,6 @@ class MelonStubBrowserWindow : public BrowserWindow {
       const std::optional<url::Origin>& initiating_origin,
       IntentPickerResponse callback) override {}
 #endif  //  !define(OS_ANDROID)
-  send_tab_to_self::SendTabToSelfBubbleView*
-  ShowSendTabToSelfDevicePickerBubble(content::WebContents* contents) override;
-  send_tab_to_self::SendTabToSelfBubbleView* ShowSendTabToSelfPromoBubble(
-      content::WebContents* contents,
-      bool show_signin_button) override;
-#if BUILDFLAG(IS_CHROMEOS)
-  void ToggleMultitaskMenu() override;
-#else
-  sharing_hub::SharingHubBubbleView* ShowSharingHubBubble(
-      share::ShareAttempt attempt) override;
-#endif  // BUILDFLAG(IS_CHROMEOS)
   ShowTranslateBubbleResult ShowTranslateBubble(
       content::WebContents* contents,
       translate::TranslateStep step,
@@ -204,13 +168,10 @@ class MelonStubBrowserWindow : public BrowserWindow {
       const std::string& target_language,
       translate::TranslateErrors error_type,
       bool is_user_gesture) override;
-  void StartPartialTranslate(const std::string& source_language,
-                             const std::string& target_language,
-                             const std::u16string& text_selection) override;
   DownloadBubbleUIController* GetDownloadBubbleUIController() override;
   void ConfirmBrowserCloseWithPendingDownloads(
       int download_count,
-      Browser::DownloadCloseType dialog_type,
+      DownloadCloseType dialog_type,
       base::OnceCallback<void(bool)> callback) override {}
 
   std::unique_ptr<FindBar> CreateFindBar() override;
@@ -249,9 +210,6 @@ class MelonStubBrowserWindow : public BrowserWindow {
   void CreateTabSearchBubble() override {}
   void CloseTabSearchBubble() override {}
 
-  bool IsTabModalPopupDeprecated() const override;
-  void SetIsTabModalPopupDeprecated(
-      bool is_tab_modal_popup_deprecated) override;
 
  protected:
   void DeleteBrowserWindow() final;
@@ -299,6 +257,12 @@ class MelonStubBrowserWindow : public BrowserWindow {
     void Update(content::WebContents* contents) override {}
     void ResetTabState(content::WebContents* contents) override {}
     bool HasSecurityStateChanged() override;
+    // Added to LocationBar upstream (reconciled for M156): the stub has no popup, no a11y live region, and is
+    // never hovered or focused.
+    OmniboxPopupView* GetOmniboxPopupView() override { return nullptr; }
+    void AnnounceAlert(const std::u16string& announcement) override {}
+    bool IsMouseHovered() const override { return false; }
+    bool IsFocusWithin() const override { return false; }
   };
 
   // Parents a native web-modal dialog (password/cert/chooser picker, beforeunload) over a tab's content.
@@ -314,7 +278,7 @@ class MelonStubBrowserWindow : public BrowserWindow {
     void AddObserver(web_modal::ModalDialogHostObserver* observer) override {}
     void RemoveObserver(web_modal::ModalDialogHostObserver* observer) override {}
 
-   private:
+  private:
     content::WebContents* contents_;
   };
 

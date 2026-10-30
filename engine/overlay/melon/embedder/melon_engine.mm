@@ -190,7 +190,9 @@
 #include "content/public/browser/web_ui_controller_factory.h"
 #include "chrome/browser/sessions/exit_type_service.h"
 #include "chrome/browser/ui/browser.h"
-#include "chrome/browser/ui/browser_finder.h"   // chrome::FindBrowserWithTab — anchor a popup to its tab's browser
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"   // tab → its browser window (FindBrowserWithTab was removed upstream)
+#include "components/tabs/public/tab_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/browser/ui/tabs/tab_model.h"
@@ -627,7 +629,6 @@ class MelonPermissionPrompt : public permissions::PermissionPrompt {
   }
   bool IsAskPrompt() const override { return true; }
   std::optional<gfx::Rect> GetViewBoundsInScreen() const override { return std::nullopt; }
-  bool ShouldFinalizeRequestAfterDecided() const override { return true; }
   std::vector<permissions::ElementAnchoredBubbleVariant> GetPromptVariants() const override {
     return {};
   }
@@ -6227,7 +6228,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     return it->second;
   }
   // Browser::Create CHECK_EQs this == kOk (browser.cc) — bail to nil if it isn't.
-  if (Browser::GetCreationStatusForProfile(profile) != Browser::CreationStatus::kOk) {
+  if (GetBrowserWindowCreationStatusForProfile(*profile) != BrowserWindowInterface::CreationStatus::kOk) {
     NSLog(@"[MelonEngine] hostBrowserForProfile: creation not allowed for profile %p", profile);
     return nullptr;
   }
@@ -6235,10 +6236,11 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // but Browser's tab/UI machinery derefs window() unconditionally — a stub keeps the host Browser fully
   // formed (window() + BrowserWindowFeatures) so FindBrowserWithTab + the chrome.tabs/windows APIs work.
   // Browser takes ownership of `params.window`.
-  Browser::CreateParams params(Browser::TYPE_NORMAL, profile, /*user_gesture=*/false);
+  BrowserWindowCreateParams params(BrowserWindowInterface::TYPE_NORMAL, *profile, /*from_user_gesture=*/false);
   auto* stubWindow = new melon::MelonStubBrowserWindow();
   params.window = stubWindow;
-  Browser* browser = Browser::Create(params);
+  // Browser::Create is private now; CreateBrowserWindow is the public entry point (and returns the Browser).
+  Browser* browser = static_cast<Browser*>(CreateBrowserWindow(std::move(params)));
   // Let the stub resolve the active tab's real on-screen geometry/focus (Browser::Create has now wired
   // window()→tab_strip_model()), so chrome.windows reports real bounds + focus instead of 0×0/inactive.
   stubWindow->SetHostBrowser(browser);
@@ -6279,7 +6281,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   if (!url.is_valid() || !url.SchemeIs("chrome")) {
     return nil;
   }
-  content::WebContents::CreateParams params(browser->profile());
+  content::WebContents::CreateParams params(browser->GetProfile());
   std::unique_ptr<content::WebContents> contents = content::WebContents::Create(params);
   content::WebContents* raw = contents.get();
   // chrome attaches a SessionTabHelper to every tab via TabHelpers; our bare WebContents has none, so
@@ -6933,8 +6935,9 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // active tab (the "tab is undefined" symptom). Falls back to the extension's load profile.
   Profile* profile = [self extensionProfile];
   if (active) {
-    if (Browser* ab = chrome::FindBrowserWithTab(active)) {
-      Profile* tp = ab->profile();
+    tabs::TabInterface* active_tab = tabs::TabInterface::MaybeGetFromContents(active);
+    if (BrowserWindowInterface* ab = active_tab ? active_tab->GetBrowserWindowInterface() : nullptr) {
+      Profile* tp = ab->GetProfile();
       if (tp && tp != profile) {
         if (auto* treg = extensions::ExtensionRegistry::Get(tp)) {
           if (treg->enabled_extensions().GetByID(ToStd(extId))) {
@@ -7093,7 +7096,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   _extPopupContents->WasShown();
   if (content::RenderWidgetHostView* rwhv =
           _extPopupContents->GetRenderWidgetHostView()) {
-    rwhv->Show();
+    // (RenderWidgetHostView::Show() was removed from the public API; WebContents::WasShown() above shows it.)
     // Some renderers only composite the first frame once the widget is BOTH shown AND focused; without
     // this a popup could stay blank until the user moused over it. Focus also makes the popup typeable.
     rwhv->Focus();

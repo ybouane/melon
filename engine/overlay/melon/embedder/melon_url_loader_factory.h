@@ -17,6 +17,7 @@
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "services/network/public/cpp/self_deleting_url_loader_factory.h"
+#include "base/memory/self_deleting.h"
 #include "services/network/public/mojom/url_loader_factory.mojom.h"
 
 namespace melon {
@@ -26,6 +27,10 @@ class MelonURLLoaderFactory : public network::SelfDeletingURLLoaderFactory {
   // Builds a self-owned factory bound on the IO thread and returns a remote usable on any thread.
   static mojo::PendingRemote<network::mojom::URLLoaderFactory> Create();
 
+  // Public so base::MakeSelfDeleting can construct it; the pass key makes it unusable elsewhere.
+  MelonURLLoaderFactory(
+      mojo::PendingReceiver<network::mojom::URLLoaderFactory> factory_receiver,
+      base::SelfDeletingPassKey key);
   MelonURLLoaderFactory(const MelonURLLoaderFactory&) = delete;
   MelonURLLoaderFactory& operator=(const MelonURLLoaderFactory&) = delete;
 
@@ -40,8 +45,6 @@ class MelonURLLoaderFactory : public network::SelfDeletingURLLoaderFactory {
       override;
 
  private:
-  explicit MelonURLLoaderFactory(
-      mojo::PendingReceiver<network::mojom::URLLoaderFactory> factory_receiver);
   ~MelonURLLoaderFactory() override;
 
   // Bound on the IO thread by Create().
