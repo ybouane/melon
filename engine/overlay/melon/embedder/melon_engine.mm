@@ -58,6 +58,16 @@
 #include "base/strings/sys_string_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/version.h"   // periodic extension auto-update (set_expected_version)
+#include "base/files/file_util.h"                 // Widevine: copy the installed Chrome's CDM
+#include "base/native_library.h"
+#include "base/path_service.h"
+#include "chrome/common/chrome_paths.h"
+#include "components/cdm/common/cdm_manifest.h"
+#include "content/public/browser/cdm_registry.h"
+#include "content/public/common/cdm_info.h"
+#include "media/base/cdm_capability.h"
+#include "media/cdm/cdm_paths.h"
+#include "third_party/widevine/cdm/widevine_cdm_common.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/values.h"
 #include "base/json/json_writer.h"
@@ -1819,6 +1829,92 @@ void RegisterChromeWebUIFactory() {
   NSLog(@"[MelonEngine] registered ChromeWebUIControllerFactory — chrome:// WebUI pages enabled.");
 }
 
+// ── Widevine DRM (Netflix, Disney+, Spotify web, …) ─────────────────────────────────────────────
+//
+// Widevine is Google's proprietary CDM and cannot be redistributed in Melon, and the component updater that
+// normally delivers it is disabled in ungoogled builds. What Melon does instead is what a user could do by
+// hand: if Google Chrome is installed on this Mac, reuse ITS Widevine copy. We copy the newest installed CDM
+// directory (manifest.json + _platform_specific/<arch>/libwidevinecdm.dylib, the same layout the component
+// installer creates) into Melon's user-data dir — the CDM utility sandbox may only read the profile area — and
+// register it with the CdmRegistry exactly as WidevineCdmComponentInstallerPolicy does
+// (RegisterWidevineCdmWithChrome). Re-checked every launch, so a Chrome update is picked up. No Chrome → no
+// DRM (EME for the clear-key system and everything non-DRM is unaffected). Idempotent; best-effort.
+void RegisterWidevineFromInstalledChrome() {
+  static bool done = false;
+  if (done) {
+    return;
+  }
+  done = true;
+  @autoreleasepool {
+    base::FilePath user_data;
+    if (!base::PathService::Get(chrome::DIR_USER_DATA, &user_data)) {
+      return;
+    }
+    NSFileManager* fm = NSFileManager.defaultManager;
+    NSArray<NSString*>* apps = @[
+      @"/Applications/Google Chrome.app",
+      [NSHomeDirectory() stringByAppendingPathComponent:@"Applications/Google Chrome.app"],
+    ];
+    // Newest manifest version across every installed Chrome framework version.
+    base::Version best;
+    NSString* best_src = nil;
+    for (NSString* app in apps) {
+      NSString* versions = [app stringByAppendingPathComponent:
+          @"Contents/Frameworks/Google Chrome Framework.framework/Versions"];
+      for (NSString* v in [fm contentsOfDirectoryAtPath:versions error:nil]) {
+        NSString* dir = [versions stringByAppendingFormat:@"/%@/Libraries/WidevineCdm", v];
+        media::CdmCapability cap;
+        if (![fm fileExistsAtPath:[dir stringByAppendingPathComponent:@"manifest.json"]] ||
+            !ParseCdmManifestFromPath(base::FilePath(dir.fileSystemRepresentation).Append("manifest.json"),
+                                      &cap)) {
+          continue;
+        }
+        // Version from the manifest (cap.version is the CDM interface version, not the product version).
+        NSData* data = [NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:@"manifest.json"]];
+        NSDictionary* m = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        NSString* ver = [m isKindOfClass:NSDictionary.class] ? m[@"version"] : nil;
+        base::Version parsed(ver ? ver.UTF8String : "");
+        if (parsed.IsValid() && (!best.IsValid() || parsed > best)) {
+          best = parsed;
+          best_src = dir;
+        }
+      }
+    }
+    if (!best_src) {
+      NSLog(@"[MelonEngine] widevine: no installed Google Chrome with a Widevine CDM — DRM playback unavailable.");
+      return;
+    }
+    base::FilePath dest = user_data.Append("WidevineCdm").Append(best.GetString());
+    NSString* dest_ns = [NSString stringWithUTF8String:dest.value().c_str()];
+    if (![fm fileExistsAtPath:[dest_ns stringByAppendingPathComponent:@"manifest.json"]]) {
+      [fm createDirectoryAtPath:[dest_ns stringByDeletingLastPathComponent]
+          withIntermediateDirectories:YES attributes:nil error:nil];
+      [fm removeItemAtPath:dest_ns error:nil];
+      NSError* err = nil;
+      if (![fm copyItemAtPath:best_src toPath:dest_ns error:&err]) {
+        NSLog(@"[MelonEngine] widevine: copy from Chrome failed: %@", err);
+        return;
+      }
+    }
+    media::CdmCapability capability;
+    if (!ParseCdmManifestFromPath(dest.Append("manifest.json"), &capability)) {
+      NSLog(@"[MelonEngine] widevine: bad manifest in %s", dest.value().c_str());
+      return;
+    }
+    base::FilePath lib = media::GetPlatformSpecificDirectory(dest).AppendASCII(
+        base::GetNativeLibraryName(kWidevineCdmLibraryName));
+    if (!base::PathExists(lib)) {
+      NSLog(@"[MelonEngine] widevine: missing %s", lib.value().c_str());
+      return;
+    }
+    content::CdmRegistry::GetInstance()->RegisterCdm(content::CdmInfo(
+        kWidevineKeySystem, content::CdmInfo::Robustness::kSoftwareSecure, std::move(capability),
+        /*supports_sub_key_systems=*/false, kWidevineCdmDisplayName, kWidevineCdmType, lib));
+    NSLog(@"[MelonEngine] widevine: registered CDM %s from the installed Chrome (%s)",
+          best.GetString().c_str(), lib.value().c_str());
+  }
+}
+
 // ── Keep a single Melon-owned Profile alive for the process lifetime (TASK 1 crash fix) ─────────
 //
 // Registers a process-lifetime ScopedProfileKeepAlive(kBrowserWindow) for `profile`, keyed by its
@@ -2340,6 +2436,13 @@ std::string MelonSanitizeProfileDirName(const std::string& profile_id) {
 // Observes one WebContents and pushes chrome-state snapshots up to the Swift shell's block. Also
 // observes the WebContents' favicon::ContentFaviconDriver (as a FaviconDriverObserver) so the page
 // favicon is included in the state dict. One instance per hosted WebContents; owned by MelonTab.
+// Live tab WebContents (regular + chrome:// WebUI), maintained by MelonWebContentsObserver, so the
+// getDisplayMedia picker can offer tabs as share sources (content has no public "all WebContents" list).
+inline std::set<content::WebContents*>& ShareableTabs() {
+  static base::NoDestructor<std::set<content::WebContents*>> tabs;
+  return *tabs;
+}
+
 class MelonWebContentsObserver : public content::WebContentsObserver,
                                  public favicon::FaviconDriverObserver,
                                  public MediaStreamCaptureIndicator::Observer {
@@ -2348,6 +2451,7 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
 
   MelonWebContentsObserver(content::WebContents* contents, StateCallback callback)
       : content::WebContentsObserver(contents), callback_([callback copy]) {
+    ShareableTabs().insert(contents);
     // Register with the per-WebContents favicon driver (created in makeWebContentsView). If for any
     // reason it isn't present, favicon updates simply won't arrive — the rest of the state dict is
     // unaffected.
@@ -2374,7 +2478,10 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
     if (wc == web_contents()) Emit();
   }
 
+  void WebContentsDestroyed() override { ShareableTabs().erase(web_contents()); }
+
   ~MelonWebContentsObserver() override {
+    if (web_contents()) ShareableTabs().erase(web_contents());
     if (favicon_driver_) {
       favicon_driver_->RemoveObserver(this);
     }
@@ -3102,59 +3209,119 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
   // getDisplayMedia(): ask the user which screen or window to share with a native picker, then let
   // Chrome's desktop-capture helper build the stream devices + capture-indicator UI for that source.
   // (Chrome's own picker is a Views dialog that needs a Browser window, which Mode B doesn't have.)
+  // getDisplayMedia(): native source picker. Mirrors Chrome's DisplayMediaAccessHandler (which is Views +
+  // Browser bound and so can't be used in Mode B): screens, windows and TABS as sources, "share this tab"
+  // (DISPLAY_VIDEO_CAPTURE_THIS_TAB) auto-targeting the requester, tab audio, the macOS Screen Recording
+  // (TCC) check, and — for screens/windows — Chrome's own Cocoa "Stop sharing" panel
+  // (ScreenCaptureNotificationUI via display_notification). The stream/UI plumbing is Chrome's
+  // GetDevicesForDesktopCapture, unchanged.
   void HandleDisplayMedia(content::WebContents* web_contents,
                           const content::MediaStreamRequest& request,
                           content::MediaResponseCallback callback) {
     using content::DesktopMediaID;
+    const bool this_tab_only =
+        request.video_type == blink::mojom::MediaStreamType::DISPLAY_VIDEO_CAPTURE_THIS_TAB;
+    const bool wants_audio = request.audio_type != blink::mojom::MediaStreamType::NO_SERVICE;
+    auto tab_id = [](content::WebContents* wc) {
+      content::RenderFrameHost* rfh = wc->GetPrimaryMainFrame();
+      return DesktopMediaID(
+          DesktopMediaID::TYPE_WEB_CONTENTS, DesktopMediaID::kNullId,
+          content::WebContentsMediaCaptureId(rfh->GetProcess()->GetDeprecatedID(), rfh->GetRoutingID()));
+    };
     DesktopMediaID media_id;
+    std::u16string app_title = u"Melon";
     @autoreleasepool {
+      NSString* host = base::SysUTF8ToNSString(web_contents->GetLastCommittedURL().host());
+      NSString* who = host.length ? host : @"This page";
       NSMutableArray<NSString*>* titles = [NSMutableArray array];
       std::vector<DesktopMediaID> ids;
-      CGDirectDisplayID displays[8];
-      uint32_t count = 0;
-      CGGetActiveDisplayList(8, displays, &count);
-      for (uint32_t i = 0; i < count; ++i) {
-        [titles addObject:count == 1 ? @"Entire Screen"
-                                     : [NSString stringWithFormat:@"Screen %u", i + 1]];
-        ids.emplace_back(DesktopMediaID::TYPE_SCREEN, static_cast<DesktopMediaID::Id>(displays[i]));
-      }
-      NSArray* wins = CFBridgingRelease(CGWindowListCopyWindowInfo(
-          kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
-      const int me = static_cast<int>(getpid());
-      for (NSDictionary* w in wins) {
-        if ([w[(id)kCGWindowLayer] intValue] != 0 || [w[(id)kCGWindowOwnerPID] intValue] == me) continue;
-        NSString* owner = w[(id)kCGWindowOwnerName];
-        NSString* name = w[(id)kCGWindowName];
-        if (!owner.length) continue;
-        [titles addObject:name.length ? [NSString stringWithFormat:@"Window: %@ — %@", owner, name]
-                                      : [NSString stringWithFormat:@"Window: %@", owner]];
-        ids.emplace_back(DesktopMediaID::TYPE_WINDOW,
-                         static_cast<DesktopMediaID::Id>([w[(id)kCGWindowNumber] unsignedIntValue]));
+      if (!this_tab_only) {
+        // Tabs first (this is what people mostly share), then screens, then windows.
+        for (content::WebContents* wc : ShareableTabs()) {
+          if (wc == web_contents || !wc->GetPrimaryMainFrame() || wc->GetBrowserContext()->IsOffTheRecord()) {
+            continue;
+          }
+          const GURL& u = wc->GetLastCommittedURL();
+          if (!u.is_valid() || u.SchemeIs("melon") || u.SchemeIs("devtools")) continue;
+          std::u16string t = wc->GetTitle();
+          [titles addObject:[NSString stringWithFormat:@"Tab: %@", base::SysUTF16ToNSString(
+                                                                       t.empty() ? base::UTF8ToUTF16(u.host()) : t)]];
+          ids.push_back(tab_id(wc));
+        }
+        CGDirectDisplayID displays[8];
+        uint32_t count = 0;
+        CGGetActiveDisplayList(8, displays, &count);
+        for (uint32_t i = 0; i < count; ++i) {
+          [titles addObject:count == 1 ? @"Entire Screen"
+                                       : [NSString stringWithFormat:@"Screen %u", i + 1]];
+          ids.emplace_back(DesktopMediaID::TYPE_SCREEN, static_cast<DesktopMediaID::Id>(displays[i]));
+        }
+        NSArray* wins = CFBridgingRelease(CGWindowListCopyWindowInfo(
+            kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+        for (NSDictionary* w in wins) {
+          if ([w[(id)kCGWindowLayer] intValue] != 0) continue;
+          NSString* owner = w[(id)kCGWindowOwnerName];
+          NSString* name = w[(id)kCGWindowName];
+          if (!owner.length) continue;
+          [titles addObject:name.length ? [NSString stringWithFormat:@"Window: %@ — %@", owner, name]
+                                        : [NSString stringWithFormat:@"Window: %@", owner]];
+          ids.emplace_back(DesktopMediaID::TYPE_WINDOW,
+                           static_cast<DesktopMediaID::Id>([w[(id)kCGWindowNumber] unsignedIntValue]));
+        }
       }
       NSAlert* alert = [[NSAlert alloc] init];
-      NSString* host = base::SysUTF8ToNSString(web_contents->GetLastCommittedURL().host());
-      alert.messageText = [NSString stringWithFormat:@"%@ wants to share your screen", host.length ? host : @"This page"];
-      alert.informativeText = @"Choose what to share. The page will be able to see it until sharing stops.";
-      NSPopUpButton* popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 380, 26) pullsDown:NO];
-      [popup addItemsWithTitles:titles];
-      alert.accessoryView = popup;
+      NSPopUpButton* popup = nil;
+      if (this_tab_only) {
+        alert.messageText = [NSString stringWithFormat:@"%@ wants to share this tab", who];
+        alert.informativeText = @"The page will be able to see this tab until sharing stops.";
+      } else {
+        alert.messageText = [NSString stringWithFormat:@"%@ wants to share your screen", who];
+        alert.informativeText = @"Choose what to share. The page will be able to see it until sharing stops.";
+        popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 380, 26) pullsDown:NO];
+        [popup addItemsWithTitles:titles];
+        alert.accessoryView = popup;
+      }
       [alert addButtonWithTitle:@"Share"];
       [alert addButtonWithTitle:@"Cancel"];
-      if ([alert runModal] == NSAlertFirstButtonReturn && popup.indexOfSelectedItem >= 0 &&
-          static_cast<size_t>(popup.indexOfSelectedItem) < ids.size()) {
-        media_id = ids[static_cast<size_t>(popup.indexOfSelectedItem)];
+      if ([alert runModal] == NSAlertFirstButtonReturn) {
+        if (this_tab_only) {
+          media_id = tab_id(web_contents);
+        } else if (popup.indexOfSelectedItem >= 0 && static_cast<size_t>(popup.indexOfSelectedItem) < ids.size()) {
+          media_id = ids[static_cast<size_t>(popup.indexOfSelectedItem)];
+        }
       }
+    }
+    // Screens and windows need the Screen Recording permission; without it macOS hands back blank frames and
+    // the user sees a silent black share. Ask once (registers Melon in System Settings) and explain.
+    if (!media_id.is_null() && media_id.type != DesktopMediaID::TYPE_WEB_CONTENTS &&
+        !CGPreflightScreenCaptureAccess()) {
+      CGRequestScreenCaptureAccess();
+      @autoreleasepool {
+        NSAlert* a = [[NSAlert alloc] init];
+        a.messageText = @"Melon needs Screen Recording permission";
+        a.informativeText = @"Allow Melon in System Settings → Privacy & Security → Screen & System Audio "
+                            @"Recording, then restart Melon and try sharing again. Tab sharing works without it.";
+        [a addButtonWithTitle:@"OK"];
+        [a runModal];
+      }
+      media_id = DesktopMediaID();
     }
     if (media_id.is_null()) {
       std::move(callback).Run(blink::mojom::StreamDevicesSet(),
                               blink::mojom::MediaStreamRequestResult::PERMISSION_DENIED, nullptr);
       return;
     }
+    // Tab audio is supported for tab capture; screen/window audio isn't available through Chromium on macOS.
+    const bool capture_audio = wants_audio && media_id.type == DesktopMediaID::TYPE_WEB_CONTENTS;
+    const bool is_tab = media_id.type == DesktopMediaID::TYPE_WEB_CONTENTS;
     GetDevicesForDesktopCapture(
-        web_contents, media_id, request.video_type, blink::mojom::MediaStreamType::NO_SERVICE,
-        request.security_origin, /*capture_audio=*/false, request.disable_local_echo,
+        web_contents, media_id, request.video_type,
+        capture_audio ? request.audio_type : blink::mojom::MediaStreamType::NO_SERVICE,
+        request.security_origin, capture_audio, request.disable_local_echo,
         request.suppress_local_audio_playback, request.restrict_own_audio,
-        /*display_notification=*/false, u"", request.captured_surface_control_active,
+        // Chrome's tab-share UI (TabSharingUI) is an infobar on a Browser tab strip; screens/windows use the
+        // Cocoa ScreenCaptureNotificationUI "Stop sharing" panel, which needs no Browser.
+        /*display_notification=*/!is_tab, app_title, request.captured_surface_control_active,
         base::BindOnce(
             [](content::MediaResponseCallback cb, blink::mojom::StreamDevices devices,
                std::unique_ptr<content::MediaStreamUI> ui) {
@@ -3917,6 +4084,9 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     // Enable Chrome's built-in chrome:// WebUI pages (settings, password-manager, flags, …) — Mode B
     // doesn't run ChromeBrowserMainParts, which is what normally registers this factory.
     melon::RegisterChromeWebUIFactory();
+
+    // DRM: reuse the installed Chrome's Widevine CDM (see RegisterWidevineFromInstalledChrome).
+    melon::RegisterWidevineFromInstalledChrome();
 
     // Unregister chrome's orphaned AppController from the notification centers so its window/app
     // handlers (windowDidBecomeMain → setLastProfile → BookmarkMenuBridge, etc.) can't fire/crash
