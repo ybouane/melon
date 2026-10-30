@@ -2533,6 +2533,16 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
     if (!u.SchemeIs("chrome")) {
       return;
     }
+    // The bare chrome://settings lands on the "You and Google" (People) page, which is intentionally empty in
+    // Melon (no sync/Google account — and Chrome 156 no longer falls back to the basic page), so it rendered as
+    // a blank body. Replace it with a real section.
+    if (u.host() == "settings" && (u.path().empty() || u.path() == "/") && !u.has_query() &&
+        !u.has_ref()) {
+      content::NavigationController::LoadURLParams params(GURL("chrome://settings/privacy"));
+      params.should_replace_current_entry = true;
+      wc->GetController().LoadURLWithParams(params);
+      return;
+    }
     content::RenderFrameHost* f = wc->GetPrimaryMainFrame();
     if (!f) {
       return;
