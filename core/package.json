@@ -5,7 +5,7 @@
   "type": "module",
   "main": "./dist/index.js",
   "bin": {
-    "melon-core": "./dist/index.js"
+    "melon-core": "./dist/cli.js"
   },
   "scripts": {
     "build": "tsc -b",

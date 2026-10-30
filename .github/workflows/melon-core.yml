@@ -1,0 +1,40 @@
+# Build the self-contained melon-core runtime for each OS/arch. Native addons (better-sqlite3, node-pty) are built
+# per platform, so every artifact is produced on a matching runner. Sign with the release key to enable verified updates.
+name: melon-core runtime
+on:
+  workflow_dispatch:
+  push:
+    tags: ["core-v*"]
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-14, name: darwin-arm64 }
+          - { os: macos-13, name: darwin-x64 }
+          - { os: ubuntu-22.04, name: linux-x64 }
+          - { os: ubuntu-22.04-arm, name: linux-arm64 }
+          - { os: windows-2022, name: windows-x64 }
+          - { os: windows-11-arm, name: windows-arm64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 9 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Test
+        run: pnpm --filter @melon/core test
+        shell: bash
+      - name: Write release signing key
+        if: ${{ env.MELON_RELEASE_KEY_PEM != '' }}
+        env: { MELON_RELEASE_KEY_PEM: "${{ secrets.MELON_RELEASE_KEY_PEM }}" }
+        run: printf '%s' "$MELON_RELEASE_KEY_PEM" > "$RUNNER_TEMP/release.pem"
+        shell: bash
+      - name: Package
+        run: node tooling/package-core.mjs --out dist/runtimes ${{ secrets.MELON_RELEASE_KEY_PEM && '--sign-key "$RUNNER_TEMP/release.pem"' || '' }}
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with: { name: "melon-core-${{ matrix.name }}", path: dist/runtimes/* }
