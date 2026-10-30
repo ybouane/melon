@@ -1,0 +1,198 @@
+/**
+ * Melon Remote contract (T3-style environments). An ENVIRONMENT is a Core that owns execution and durable
+ * state (identified by a persistent `environmentId` + signing key); a ROUTE is only how a client reaches it
+ * (LAN, VPN, SSH tunnel, relay). These types are shared by the Core's authenticated HTTP/WebSocket server,
+ * the connection supervisor and the shell.
+ */
+
+/** Wire protocol version spoken by this build, and the oldest peer it still interoperates with. */
+export const REMOTE_PROTOCOL_VERSION = 1;
+export const REMOTE_MIN_PROTOCOL_VERSION = 1;
+
+/** Optional features a Core advertises in `/v1/identity` so clients negotiate instead of assuming. */
+export const CORE_CAPABILITIES = [
+  "rpc.http",
+  "rpc.ws",
+  "rpc.deadlines",
+  "rpc.cancel",
+  "events.replay",
+  "agents.durable",
+  "pty.persistent",
+  "pairing",
+  "ports.forward",
+] as const;
+export type CoreCapability = (typeof CORE_CAPABILITIES)[number];
+
+/** Typed RPC error codes (retryable ones are safe to repeat for idempotent calls). */
+export type RpcErrorCode =
+  | "unauthenticated"
+  | "permission_denied"
+  | "not_found"
+  | "invalid_params"
+  | "deadline_exceeded"
+  | "cancelled"
+  | "unavailable"
+  | "rate_limited"
+  | "version_mismatch"
+  | "environment_mismatch"
+  | "conflict"
+  | "internal";
+
+const RETRYABLE: ReadonlySet<RpcErrorCode> = new Set(["unavailable", "rate_limited", "deadline_exceeded"]);
+
+export class RpcError extends Error {
+  readonly code: RpcErrorCode;
+  readonly retryable: boolean;
+  constructor(code: RpcErrorCode, message: string, readonly details?: Record<string, unknown>) {
+    super(message);
+    this.name = "RpcError";
+    this.code = code;
+    this.retryable = RETRYABLE.has(code);
+  }
+  toJSON(): { code: RpcErrorCode; message: string; retryable: boolean; details?: Record<string, unknown> } {
+    return { code: this.code, message: this.message, retryable: this.retryable, details: this.details };
+  }
+}
+
+/** Permission scopes a device session may hold. `*` is the full-trust local scope. */
+export type Scope = "*" | "spaces" | "fs" | "git" | "pty" | "agents" | "search" | "lsp" | "notes" | "tasks" | "mcp" | "secrets" | "ports" | "admin";
+export const ALL_REMOTE_SCOPES: Scope[] = ["spaces", "fs", "git", "pty", "agents", "search", "lsp", "notes", "tasks", "mcp", "ports"];
+
+/** Public, unauthenticated description of an environment (`GET /v1/identity`). */
+export interface EnvironmentIdentity {
+  environmentId: string;
+  /** Ed25519 public key (raw 32 bytes, base64url) used to verify signed challenges. */
+  publicKey: string;
+  /** SHA-256 of the public key (hex): the stable fingerprint users compare / clients pin. */
+  fingerprint: string;
+  name: string;
+  platform: string;
+  arch: string;
+  coreVersion: string;
+  protocol: { version: number; min: number };
+  capabilities: string[];
+  /** SHA-256 (hex) of the TLS certificate when the server terminates TLS itself. */
+  tlsFingerprint?: string;
+  /** How this process was started: a persistent service, or a temporary process launched by a client. */
+  managedBy: "service" | "ephemeral" | "foreground";
+}
+
+export interface HealthStatus {
+  ok: boolean;
+  /** `ready` flips true once every module finished init(); `/v1/ready` returns 503 until then. */
+  ready: boolean;
+  uptimeSec: number;
+  environmentId: string;
+}
+
+export interface PairRequest {
+  /** One-time token from a pairing URL / QR code / bootstrap file. */
+  token: string;
+  /** The client device's Ed25519 public key (raw, base64url). */
+  devicePublicKey: string;
+  deviceName: string;
+  /** Environment the client believes it is pairing with (rejected on mismatch). */
+  environmentId: string;
+}
+
+export interface SessionInfo {
+  /** Opaque bearer token (signed by the environment key). */
+  token: string;
+  /** Absolute expiry, ms since epoch. */
+  expiresAt: number;
+  sessionId: string;
+  deviceId: string;
+  scopes: Scope[];
+}
+
+export interface DeviceInfo {
+  deviceId: string;
+  name: string;
+  publicKey: string;
+  scopes: Scope[];
+  createdAt: number;
+  lastSeenAt: number;
+  revokedAt?: number;
+}
+
+/** Client → server `hello` on a WebSocket, and the server's reply. */
+export interface WsHello {
+  t: "hello";
+  protocol: number;
+  clientName?: string;
+  /** Resume event delivery after this sequence number (event replay). */
+  resumeFromSeq?: number;
+}
+export interface WsWelcome {
+  t: "welcome";
+  protocol: number;
+  environmentId: string;
+  capabilities: string[];
+  /** Highest event sequence the server has emitted; the client resyncs everything after its own. */
+  headSeq: number;
+  /** True when the replay buffer could not cover `resumeFromSeq` — the client must refetch state. */
+  gap: boolean;
+}
+
+// ── Connection-manager (client side) types, surfaced to the shell via `remote.*` RPC ─────────────
+
+export type RouteKind = "lan" | "vpn" | "ssh" | "relay" | "local";
+export type RouteState = "unknown" | "probing" | "healthy" | "unhealthy" | "denied";
+
+export interface RouteConfig {
+  id: string;
+  kind: RouteKind;
+  /** Lower = preferred. Users reorder routes; the supervisor walks them in this order. */
+  priority: number;
+  enabled: boolean;
+  /** `https://host:port` for lan/vpn/relay; the ssh alias for `ssh`. */
+  url?: string;
+  sshHost?: string;
+  /** SHA-256 hex of the TLS cert to pin (lan/vpn self-signed). */
+  tlsFingerprint?: string;
+  /** Explicit opt-in for plaintext http on a non-loopback route. Off by default. */
+  allowInsecure?: boolean;
+}
+
+export interface RouteStatus extends RouteConfig {
+  state: RouteState;
+  latencyMs?: number;
+  error?: string;
+  checkedAt?: number;
+}
+
+export type EnvironmentConnectionState = "disconnected" | "connecting" | "connected" | "reconnecting" | "error";
+
+export interface EnvironmentSummary {
+  environmentId: string;
+  name: string;
+  fingerprint: string;
+  state: EnvironmentConnectionState;
+  activeRoute?: RouteKind;
+  routes: RouteStatus[];
+  coreVersion?: string;
+  platform?: string;
+  /** Whether Melon started this remote process (ephemeral) or it is an installed/persistent service. */
+  managedBy?: "service" | "ephemeral" | "foreground";
+  lastError?: string;
+  sshHost?: string;
+}
+
+export interface ServiceStatus {
+  manager: "systemd" | "launchd" | "windows-service" | "scheduled-task" | "none";
+  installed: boolean;
+  running: boolean;
+  detail?: string;
+}
+
+export interface ConnectStatus {
+  signedIn: boolean;
+  account?: string;
+  /** Device-grant prompt while a headless sign-in is pending. */
+  userCode?: string;
+  verificationUri?: string;
+  registered: boolean;
+  hostname?: string;
+  tunnel?: "stopped" | "starting" | "running" | "error";
+  error?: string;
+}

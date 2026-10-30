@@ -18,6 +18,12 @@ export interface FolderBinding {
   /** When set, this is a REMOTE space backed by an SSH host (a `~/.ssh/config` alias or user@host).
    *  Terminals open an ssh session into it; the agent runs in the remote login shell (Codex model). */
   ssh?: string;
+  /** Melon Remote: the persistent ENVIRONMENT (a Core with its own durable state) this Space executes in.
+   *  `path` is then a path on that environment. Absent = this machine's Core. Routes (LAN/VPN/SSH/relay)
+   *  are the environment's business; the Space only names the environment. */
+  environmentId?: string;
+  /** The Space's id on the owning environment (the remote Core owns its own Space records). */
+  remoteSpaceId?: string;
 }
 
 /** An SSH host discovered from `~/.ssh/config` (concrete aliases only — wildcards skipped). */

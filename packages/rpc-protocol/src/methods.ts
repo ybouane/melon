@@ -33,6 +33,13 @@ import type {
   TaskStatus,
   TerminalSession,
 } from "@melon/types";
+import type {
+  ConnectStatus,
+  DeviceInfo,
+  EnvironmentSummary,
+  RouteConfig,
+  ServiceStatus,
+} from "./remote.js";
 
 export interface RpcMethods {
   // ── spaces ────────────────────────────────────────────────────────────────
@@ -201,6 +208,43 @@ export interface RpcMethods {
   "secrets.get": { params: { name: string }; result: { value: string | null } };
   "secrets.set": { params: { name: string; value: string }; result: void };
   "secrets.delete": { params: { name: string }; result: void };
+
+  // ── remote (Melon Remote — environments, routes, pairing, services, Melon Connect). Shell-only: the
+  // workspace tools' capability allowlists don't include `remote.*`. ───────────────────────────────────
+  "remote.environments": { params: Record<string, never>; result: EnvironmentSummary[] };
+  /** Bootstrap (reuse or install) a Core on an SSH host, tunnel to it and pair. */
+  "remote.addSsh": { params: { host: string; install?: boolean; service?: boolean }; result: EnvironmentSummary };
+  /** Add an environment from a pairing URL (`melon-pair://…` or https) — LAN / VPN / relay. */
+  "remote.pair": { params: { url: string; name?: string }; result: EnvironmentSummary };
+  "remote.connect": { params: { environmentId: string }; result: EnvironmentSummary };
+  "remote.disconnect": { params: { environmentId: string }; result: EnvironmentSummary };
+  "remote.remove": { params: { environmentId: string }; result: void };
+  "remote.setRoutes": { params: { environmentId: string; routes: RouteConfig[] }; result: EnvironmentSummary };
+  "remote.diagnostics": { params: { environmentId: string }; result: { at: number; level: string; message: string }[] };
+  /** Install / manage the background service on the environment's host (or this machine when omitted). */
+  "remote.service": {
+    params: { environmentId?: string; action: "install" | "uninstall" | "start" | "stop" | "restart" | "status" };
+    result: ServiceStatus;
+  };
+  /** This Core as an environment: mint a one-time pairing URL (+ QR SVG) for another device. */
+  "remote.pairingCreate": { params: { ttlSec?: number; scopes?: string[] }; result: { url: string; token: string; expiresAt: number; qrSvg: string } };
+  /** Allow/stop direct LAN/VPN access to THIS Core (binds beyond loopback only when enabled). */
+  "remote.exposure": {
+    params: { enable?: boolean; host?: string; port?: number };
+    result: { enabled: boolean; host: string; port: number; urls: string[]; tlsFingerprint?: string };
+  };
+  "remote.devices": { params: Record<string, never>; result: DeviceInfo[] };
+  "remote.revokeDevice": { params: { deviceId: string }; result: void };
+  "remote.rotateKeys": { params: Record<string, never>; result: { fingerprint: string } };
+  // Melon Connect (optional cloud control plane)
+  "remote.connectStatus": { params: Record<string, never>; result: ConnectStatus };
+  "remote.connectSignIn": { params: Record<string, never>; result: ConnectStatus };
+  "remote.connectSignOut": { params: Record<string, never>; result: ConnectStatus };
+  "remote.connectRegister": { params: Record<string, never>; result: ConnectStatus };
+  "remote.connectEnvironments": { params: Record<string, never>; result: { environmentId: string; name: string; online: boolean; hostname: string }[] };
+  /** Forward a remote environment port to a local loopback port (for previewing remote dev servers). */
+  "remote.forwardPort": { params: { spaceId: string; remotePort: number; localPort?: number }; result: { localPort: number; url: string } };
+  "remote.unforwardPort": { params: { spaceId: string; localPort: number }; result: void };
 }
 
 export type RpcMethodName = keyof RpcMethods;
