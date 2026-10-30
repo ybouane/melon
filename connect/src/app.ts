@@ -59,8 +59,17 @@ export function createApp(d: AppDeps) {
 
   const hostnameFor = async (envId: string): Promise<string> => `m-${(await sha256hex(enc.encode(envId))).slice(0, 16)}.${d.config.domain}`;
 
+  /** Single-flight per environment inside an isolate: concurrent recover/register calls share one provisioning run
+   *  (cross-isolate races are bounded by the orphan sweep in `cleanup`). */
+  const inflight = new Map<string, Promise<{ row: EnvironmentRow; token: string }>>();
+  function ensureTunnel(row: EnvironmentRow): Promise<{ row: EnvironmentRow; token: string }> {
+    let p = inflight.get(row.id);
+    if (!p) { p = provision(row).finally(() => inflight.delete(row.id)); inflight.set(row.id, p); }
+    return p;
+  }
+
   /** Create (or repair) the managed tunnel + DNS + ingress for an environment. Rolls back what it created on failure. */
-  async function ensureTunnel(row: EnvironmentRow): Promise<{ row: EnvironmentRow; token: string }> {
+  async function provision(row: EnvironmentRow): Promise<{ row: EnvironmentRow; token: string }> {
     const hostname = row.hostname ?? (await hostnameFor(row.id));
     if (row.tunnelId && row.dnsRecordId) {
       const token = await d.cf.tunnelToken(row.tunnelId);

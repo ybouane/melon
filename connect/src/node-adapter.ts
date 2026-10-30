@@ -28,7 +28,7 @@ export async function serveNode(app: ReturnType<typeof createApp>, o: { store: S
     const env = m ? await o.store.getEnvironment(decodeURIComponent(m[1]!)) : null;
     if (!m || !env || env.revokedAt) { socket.destroy(); return; }
     wss.handleUpgrade(req, socket, head, (ws) => {
-      const session = new ControlSession(env.id, env.publicKey, (msg) => ws.send(JSON.stringify(msg)), () => void o.store.putEnvironment({ ...env, lastSeenAt: Date.now() }));
+      const session = new ControlSession(env.id, env.publicKey, (msg) => ws.send(JSON.stringify(msg)), () => void o.store.getEnvironment(env.id).then((cur) => cur && o.store.putEnvironment({ ...cur, lastSeenAt: Date.now() })));
       o.hub.sessions.get(env.id)?.close();
       o.hub.sessions.set(env.id, session);
       ws.on("message", (d) => { try { void session.onMessage(JSON.parse(d.toString()) as AgentMsg); } catch { /* ignore */ } });
