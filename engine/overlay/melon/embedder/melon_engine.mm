@@ -132,6 +132,12 @@
 #include "components/media_router/browser/media_router_dialog_controller.h"  // Cast device picker
 #include "components/media_router/browser/media_router_metrics.h"            // activation location
 #include "content/public/browser/media_capture_devices.h"
+#include "chrome/browser/media/webrtc/desktop_capture_devices_util.h"      // getDisplayMedia stream setup
+#include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"   // capture indicator (camera/mic dot)
+#include "chrome/browser/media/webrtc/media_stream_capture_indicator.h"
+#include "chrome/browser/spellchecker/spellcheck_factory.h"               // spellcheck (NSSpellChecker)
+#include "chrome/browser/spellchecker/spellcheck_service.h"
+#include "components/spellcheck/browser/pref_names.h"
 #include "content/public/browser/media_stream_request.h"
 #include "content/public/browser/login_delegate.h"
 #include "content/public/browser/global_request_id.h"
@@ -817,6 +823,8 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
   kMelonCtxTermSelectAll,
   kMelonCtxTermClear,
   // Extension-provided items use tags >= this base; the offset from it indexes _extMenuIds.
+  kMelonCtxSpellLearn = 49999,            // "Learn Spelling"
+  kMelonCtxSpellSuggestionBase = 50000,   // + index into _spellSuggestions
   kMelonCtxExtensionItemBase = 100000,
 };
 
@@ -841,6 +849,8 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
   std::u16string _suggestedFilename;   // suggested download filename for Save Link/Image As.
   bool _hasImage;                      // params.has_image_contents (a fetchable image was clicked).
   bool _isEditable;                    // params.is_editable (an input/textarea was clicked).
+  NSString* __strong _misspelledWord;  // params.misspelled_word (spellcheck squiggle under the click).
+  NSArray<NSString*>* __strong _spellSuggestions;  // NSSpellChecker guesses for _misspelledWord.
   int _x;                              // click x, in the frame's view coords (for Inspect/image ops).
   int _y;                              // click y.
   // Extension context-menu items added to this menu, in NSMenuItem-tag order. The tag for the Nth
@@ -1128,6 +1138,31 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
     [menu addItem:[NSMenuItem separatorItem]];
   }
 
+  // Spelling: a right-click on a squiggled word offers NSSpellChecker's guesses + "Learn Spelling".
+  _misspelledWord = nil;
+  _spellSuggestions = @[];
+  if (_isEditable && !params.misspelled_word.empty()) {
+    NSString* word = base::SysUTF16ToNSString(params.misspelled_word);
+    _misspelledWord = word;
+    NSArray<NSString*>* guesses =
+        [[NSSpellChecker sharedSpellChecker] guessesForWordRange:NSMakeRange(0, word.length)
+                                                         inString:word
+                                                         language:nil
+                                           inSpellDocumentWithTag:0];
+    _spellSuggestions = guesses ?: @[];
+    const NSUInteger n = MIN(_spellSuggestions.count, static_cast<NSUInteger>(5));
+    for (NSUInteger i = 0; i < n; ++i) {
+      [menu addItem:[self itemWithTitle:_spellSuggestions[i]
+                                    tag:static_cast<MelonContextMenuTag>(kMelonCtxSpellSuggestionBase + static_cast<NSInteger>(i))
+                                enabled:YES]];
+    }
+    if (n == 0) {
+      [menu addItem:[self itemWithTitle:@"No Guesses Found" tag:kMelonCtxSpellLearn enabled:NO]];
+    }
+    [menu addItem:[self itemWithTitle:@"Learn Spelling" tag:kMelonCtxSpellLearn enabled:YES]];
+    [menu addItem:[NSMenuItem separatorItem]];
+  }
+
   if (_isEditable) {
     [menu addItem:[self itemWithTitle:@"Cut" tag:kMelonCtxCut enabled:canCut]];
     [menu addItem:[self itemWithTitle:@"Copy" tag:kMelonCtxCopy enabled:canCopy]];
@@ -1287,6 +1322,21 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
   }
   content::WebContents* wc = _webContents;
   NSInteger tag = sender.tag;
+
+  // Spelling suggestion / Learn Spelling.
+  if (tag >= kMelonCtxSpellLearn && tag < kMelonCtxExtensionItemBase) {
+    if (tag == kMelonCtxSpellLearn) {
+      if (_misspelledWord.length) {
+        [[NSSpellChecker sharedSpellChecker] learnWord:_misspelledWord];
+      }
+    } else {
+      const size_t idx = static_cast<size_t>(tag - kMelonCtxSpellSuggestionBase);
+      if (idx < _spellSuggestions.count) {
+        wc->ReplaceMisspelling(base::SysNSStringToUTF16(_spellSuggestions[idx]));
+      }
+    }
+    return;
+  }
 
   // Extension-provided item? Route to MenuManager::ExecuteCommand with the snapshotted params.
   if (tag >= kMelonCtxExtensionItemBase) {
@@ -1790,6 +1840,29 @@ void RegisterChromeWebUIFactory() {
 // the profile's WebContents) — and (b) it clears the initial kWaitingForFirstBrowserWindow keep-
 // alive, so the profile's authoritative reason-to-stay becomes our keep-alive rather than the
 // transient bootstrap one.
+// Spellcheck: macOS uses NSSpellChecker (the "browser spellchecker"). The renderer only gets the
+// spellcheck config when this profile's SpellcheckService exists BEFORE the first renderer launches,
+// so create it now with spellchecking enabled. Idempotent; logs the service state for diagnosis.
+inline void MelonEnsureSpellcheck(Profile* profile) {
+  if (!profile) return;
+  if (PrefService* prefs = profile->GetPrefs()) {
+    prefs->SetBoolean(spellcheck::prefs::kSpellCheckEnable, true);
+  }
+  SpellcheckService* spell = SpellcheckServiceFactory::GetForContext(profile);
+  NSLog(@"[MelonEngine] spellcheck: service=%p enabled=%d dicts=%zu", spell,
+        spell ? static_cast<int>(spell->IsSpellcheckEnabled()) : -1,
+        spell ? spell->GetHunspellDictionaries().size() : 0);
+  if (spell) {
+    base::WeakPtr<SpellcheckService> weak = spell->GetWeakPtr();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      if (weak) {
+        NSLog(@"[MelonEngine] spellcheck (+4s): enabled=%d dicts=%zu", static_cast<int>(weak->IsSpellcheckEnabled()),
+              weak->GetHunspellDictionaries().size());
+      }
+    });
+  }
+}
+
 void KeepProfileAlive(Profile* profile) {
   if (!profile) {
     return;
@@ -2267,7 +2340,8 @@ std::string MelonSanitizeProfileDirName(const std::string& profile_id) {
 // observes the WebContents' favicon::ContentFaviconDriver (as a FaviconDriverObserver) so the page
 // favicon is included in the state dict. One instance per hosted WebContents; owned by MelonTab.
 class MelonWebContentsObserver : public content::WebContentsObserver,
-                                 public favicon::FaviconDriverObserver {
+                                 public favicon::FaviconDriverObserver,
+                                 public MediaStreamCaptureIndicator::Observer {
  public:
   using StateCallback = void (^)(NSDictionary<NSString*, id>*);
 
@@ -2281,11 +2355,30 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
       driver->AddObserver(this);
       favicon_driver_ = driver;
     }
+    // Camera / microphone in-use indicator.
+    if (auto dispatcher = MediaCaptureDevicesDispatcher::GetInstance()) {
+      capture_indicator_ = dispatcher->GetMediaStreamCaptureIndicator();
+      if (capture_indicator_) capture_indicator_->AddObserver(this);
+    }
+  }
+
+  // MediaStreamCaptureIndicator::Observer:
+  void OnIsCapturingVideoChanged(content::WebContents* wc, bool) override {
+    if (wc == web_contents()) Emit();
+  }
+  void OnIsCapturingAudioChanged(content::WebContents* wc, bool) override {
+    if (wc == web_contents()) Emit();
+  }
+  void OnIsCapturingDisplayChanged(content::WebContents* wc, bool) override {
+    if (wc == web_contents()) Emit();
   }
 
   ~MelonWebContentsObserver() override {
     if (favicon_driver_) {
       favicon_driver_->RemoveObserver(this);
+    }
+    if (capture_indicator_) {
+      capture_indicator_->RemoveObserver(this);
     }
   }
 
@@ -2468,6 +2561,13 @@ function inject(){var page=findAbout(document.documentElement);if(!page||!page.s
     state[kMelonStateCanGoBack] = @(nav.CanGoBack());
     state[kMelonStateCanGoForward] = @(nav.CanGoForward());
     state[kMelonStateAudible] = @(wc->IsCurrentlyAudible());
+    if (capture_indicator_) {
+      state[@"capturingCamera"] = @(capture_indicator_->IsCapturingVideo(wc));
+      state[@"capturingMic"] = @(capture_indicator_->IsCapturingAudio(wc));
+      state[@"capturingScreen"] = @(capture_indicator_->IsCapturingDisplay(wc) ||
+                                    capture_indicator_->IsCapturingTab(wc) ||
+                                    capture_indicator_->IsCapturingWindow(wc));
+    }
     if (progress >= 0.0) {
       state[kMelonStateProgress] = @(progress);
     }
@@ -2483,6 +2583,7 @@ function inject(){var page=findAbout(document.documentElement);if(!page||!page.s
 
   StateCallback callback_;
   raw_ptr<favicon::FaviconDriver> favicon_driver_ = nullptr;  // not owned; removed in dtor.
+  scoped_refptr<MediaStreamCaptureIndicator> capture_indicator_;  // observer removed in dtor.
   NSString* __strong favicon_data_url_ = nil;  // cached data: URL of the latest favicon.
 };
 
@@ -2997,10 +3098,84 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
   // the per-Space permission prompt grants access, capture failed with NotFoundError. Deliver the
   // requested (or first available) audio/video device so capture actually starts; macOS still gates the
   // hardware behind its own TCC prompt (needs the Info.plist usage strings).
+  // getDisplayMedia(): ask the user which screen or window to share with a native picker, then let
+  // Chrome's desktop-capture helper build the stream devices + capture-indicator UI for that source.
+  // (Chrome's own picker is a Views dialog that needs a Browser window, which Mode B doesn't have.)
+  void HandleDisplayMedia(content::WebContents* web_contents,
+                          const content::MediaStreamRequest& request,
+                          content::MediaResponseCallback callback) {
+    using content::DesktopMediaID;
+    DesktopMediaID media_id;
+    @autoreleasepool {
+      NSMutableArray<NSString*>* titles = [NSMutableArray array];
+      std::vector<DesktopMediaID> ids;
+      CGDirectDisplayID displays[8];
+      uint32_t count = 0;
+      CGGetActiveDisplayList(8, displays, &count);
+      for (uint32_t i = 0; i < count; ++i) {
+        [titles addObject:count == 1 ? @"Entire Screen"
+                                     : [NSString stringWithFormat:@"Screen %u", i + 1]];
+        ids.emplace_back(DesktopMediaID::TYPE_SCREEN, static_cast<DesktopMediaID::Id>(displays[i]));
+      }
+      NSArray* wins = CFBridgingRelease(CGWindowListCopyWindowInfo(
+          kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+      const int me = static_cast<int>(getpid());
+      for (NSDictionary* w in wins) {
+        if ([w[(id)kCGWindowLayer] intValue] != 0 || [w[(id)kCGWindowOwnerPID] intValue] == me) continue;
+        NSString* owner = w[(id)kCGWindowOwnerName];
+        NSString* name = w[(id)kCGWindowName];
+        if (!owner.length) continue;
+        [titles addObject:name.length ? [NSString stringWithFormat:@"Window: %@ — %@", owner, name]
+                                      : [NSString stringWithFormat:@"Window: %@", owner]];
+        ids.emplace_back(DesktopMediaID::TYPE_WINDOW,
+                         static_cast<DesktopMediaID::Id>([w[(id)kCGWindowNumber] unsignedIntValue]));
+      }
+      NSAlert* alert = [[NSAlert alloc] init];
+      NSString* host = base::SysUTF8ToNSString(web_contents->GetLastCommittedURL().host());
+      alert.messageText = [NSString stringWithFormat:@"%@ wants to share your screen", host.length ? host : @"This page"];
+      alert.informativeText = @"Choose what to share. The page will be able to see it until sharing stops.";
+      NSPopUpButton* popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 380, 26) pullsDown:NO];
+      [popup addItemsWithTitles:titles];
+      alert.accessoryView = popup;
+      [alert addButtonWithTitle:@"Share"];
+      [alert addButtonWithTitle:@"Cancel"];
+      if ([alert runModal] == NSAlertFirstButtonReturn && popup.indexOfSelectedItem >= 0 &&
+          static_cast<size_t>(popup.indexOfSelectedItem) < ids.size()) {
+        media_id = ids[static_cast<size_t>(popup.indexOfSelectedItem)];
+      }
+    }
+    if (media_id.is_null()) {
+      std::move(callback).Run(blink::mojom::StreamDevicesSet(),
+                              blink::mojom::MediaStreamRequestResult::PERMISSION_DENIED, nullptr);
+      return;
+    }
+    GetDevicesForDesktopCapture(
+        web_contents, media_id, request.video_type, blink::mojom::MediaStreamType::NO_SERVICE,
+        request.security_origin, /*capture_audio=*/false, request.disable_local_echo,
+        request.suppress_local_audio_playback, request.restrict_own_audio,
+        /*display_notification=*/false, u"", request.captured_surface_control_active,
+        base::BindOnce(
+            [](content::MediaResponseCallback cb, blink::mojom::StreamDevices devices,
+               std::unique_ptr<content::MediaStreamUI> ui) {
+              blink::mojom::StreamDevicesSet set;
+              set.stream_devices.emplace_back(blink::mojom::StreamDevices::New());
+              *(set.stream_devices[0]) = std::move(devices);
+              std::move(cb).Run(set, blink::mojom::MediaStreamRequestResult::OK, std::move(ui));
+            },
+            std::move(callback)));
+  }
+
   void RequestMediaAccessPermission(content::WebContents* web_contents,
                                     const content::MediaStreamRequest& request,
                                     content::MediaResponseCallback callback) override {
     using blink::mojom::MediaStreamType;
+    // getDisplayMedia (screen / window share) → native source picker, not the camera path below.
+    if (request.video_type == MediaStreamType::DISPLAY_VIDEO_CAPTURE ||
+        request.video_type == MediaStreamType::DISPLAY_VIDEO_CAPTURE_THIS_TAB ||
+        request.video_type == MediaStreamType::DISPLAY_VIDEO_CAPTURE_SET) {
+      HandleDisplayMedia(web_contents, request, std::move(callback));
+      return;
+    }
     content::MediaCaptureDevices* devices = content::MediaCaptureDevices::GetInstance();
     auto pick = [](const blink::MediaStreamDevices& list,
                    const std::vector<std::string>& want) -> std::optional<blink::MediaStreamDevice> {
@@ -3026,12 +3201,23 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
         ok = true;
       }
     }
+    // Register the stream with Chrome's capture indicator so the shell can show the "camera / microphone
+    // in use" dot (MelonWebContentsObserver listens to the indicator). The returned MediaStreamUI also
+    // tells the indicator when the stream stops.
+    std::unique_ptr<content::MediaStreamUI> ui;
+    if (ok) {
+      if (auto dispatcher = MediaCaptureDevicesDispatcher::GetInstance()) {
+        if (auto indicator = dispatcher->GetMediaStreamCaptureIndicator()) {
+          ui = indicator->RegisterMediaStream(web_contents, *stream);
+        }
+      }
+    }
     blink::mojom::StreamDevicesSet set;
     if (ok) set.stream_devices.push_back(std::move(stream));
     std::move(callback).Run(set,
                             ok ? blink::mojom::MediaStreamRequestResult::OK
                                : blink::mojom::MediaStreamRequestResult::NO_HARDWARE,
-                            nullptr);
+                            std::move(ui));
   }
 
   // navigator.permissions / re-checks: we grant (the actual hardware is still gated by macOS TCC).
@@ -3053,6 +3239,12 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
     MelonFireContextAction(@"exit-fullscreen", @"");
   }
   bool IsFullscreenForTabOrPending(const content::WebContents*) override { return fullscreen_; }
+
+  // Hovered-link status ("where does this link go?"): the shell shows a small bubble at the bottom-left
+  // of the page. An empty URL means the pointer left the link, which hides the bubble.
+  void UpdateTargetURL(content::WebContents*, const GURL& url) override {
+    MelonFireContextAction(@"hover-url", base::SysUTF8ToNSString(url.is_valid() ? url.spec() : std::string()));
+  }
 
   // content::WebContentsDelegate:
   bool HandleContextMenu(content::RenderFrameHost& render_frame_host,
@@ -4247,6 +4439,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     // Pin this profile alive for the app's life so ProfileDestroyer can't tear it down under a live
     // WebContents (TASK 1). GetLastUsedProfile returns a regular (non-OTR) profile.
     melon::KeepProfileAlive(profile);
+    melon::MelonEnsureSpellcheck(profile);
     NSLog(@"[MelonEngine] profileForId:'%@' -> DEFAULT profile path='%s' otr=%d", profileId,
           profile ? profile->GetPath().AsUTF8Unsafe().c_str() : "(null)",
           profile ? profile->IsOffTheRecord() : 0);
@@ -4315,6 +4508,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     return nullptr;
   }
   _profilesById[idStr] = profile;
+  melon::MelonEnsureSpellcheck(profile);
   // TASK 1: pin this per-Space profile alive for the app's life. Without this, once its transient
   // keep-alives churn to zero (e.g. an OTR layered over it is destroyed on private-tab close, or a
   // Space is switched away from), ProfileDestroyer would force-destroy it on a timer and crash via
