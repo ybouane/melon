@@ -1,0 +1,41 @@
+/**
+ * ONE authorization layer for every transport. The local unix-socket/loopback transport and the remote
+ * HTTP/WebSocket transport both call `authorize(principal, method)` before dispatching to the Router:
+ *   - `local`  principals are the native shell / first-party UI (trusted) or a workspace tool whose
+ *     UNFORGEABLE engine-relayed origin restricts it to its capability allowlist (capabilities.ts);
+ *   - `device` principals are paired remote clients: they hold explicit scopes granted at pairing.
+ * Caller-supplied origin headers are never trusted on the remote transport (only on the engine-relayed local one).
+ */
+import { RpcError, type Scope } from "@melon/rpc-protocol";
+import { isAllowed } from "../capabilities.js";
+
+export type Principal =
+  | { kind: "local"; tool: string | null }
+  | { kind: "device"; deviceId: string; sessionId: string; scopes: Scope[] };
+
+const PREFIX_SCOPE: Record<string, Scope> = {
+  spaces: "spaces", profiles: "spaces", activity: "spaces",
+  fs: "fs", git: "git", pty: "pty", agents: "agents", search: "search", lsp: "lsp",
+  notes: "notes", tasks: "tasks", mcp: "mcp", secrets: "secrets", ssh: "admin", remote: "admin",
+};
+
+export function scopeForMethod(method: string): Scope {
+  const prefix = method.split(".")[0] ?? "";
+  return PREFIX_SCOPE[prefix] ?? "admin";
+}
+
+/** Methods a REMOTE device may never call on the environment, regardless of scope (they would let one paired
+ *  device reconfigure trust for all others or pivot to other hosts). `admin` is required for them. */
+export function authorize(p: Principal, method: string): void {
+  if (p.kind === "local") {
+    if (!isAllowed(p.tool, method)) throw new RpcError("permission_denied", `capability denied: ${p.tool} may not call ${method}`);
+    return;
+  }
+  const need = scopeForMethod(method);
+  if (p.scopes.includes("*") || p.scopes.includes(need)) return;
+  throw new RpcError("permission_denied", `scope '${need}' required for ${method}`, { scope: need });
+}
+
+/** Methods worth an audit record (mutating / execution / secrets). */
+const SENSITIVE = /^(pty\.create|pty\.kill|secrets\.|fs\.(write|delete|rename|upload|copy|mkdir)|git\.(commit|push|pull|checkout|discard|worktree\w+|prCreate)|agents\.(start|sendMessage|permission|interrupt)|remote\.|spaces\.(create|delete|update))/;
+export const isSensitive = (method: string): boolean => SENSITIVE.test(method);
