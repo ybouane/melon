@@ -105,7 +105,7 @@ export class SpaceStore {
 
   async createSpace(input: {
     name: string;
-    folder?: { path?: string; remote?: string; ssh?: string };
+    folder?: { path?: string; remote?: string; ssh?: string; environmentId?: string; remoteSpaceId?: string };
     profileId?: string;
     icon?: string;
     accent?: string;

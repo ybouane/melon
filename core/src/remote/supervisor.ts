@@ -1,0 +1,462 @@
+/**
+ * EnvironmentSupervisor — the client-side brain of Melon Remote, living in the user's local Core.
+ *   - registry of known environments (persisted), their routes and pinned identities
+ *   - one EnvironmentLink per environment, shared by EVERY workspace tool (fs/git/search/lsp/pty/agents)
+ *   - a router interceptor: RPCs for a Space bound to an environment are executed by that environment's Core
+ *     (the single execution backend), with Space ids translated, events/streams re-published locally
+ *   - port forwarding so Chromium can preview remote dev servers without exposing them
+ * Per-operation `ssh host cmd` calls are gone: SSH is only ever the TRANSPORT for the tunnel + the one-time bootstrap.
+ */
+import { createServer, type Server } from "node:net";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from "node:fs";
+import { join } from "node:path";
+import type { WebSocket } from "ws";
+import {
+  RpcError,
+  type EnvironmentSummary,
+  type RouteConfig,
+  type ServiceStatus,
+  type StreamFrame,
+} from "@melon/rpc-protocol";
+import { asAgentRunId, type AgentRun, type Space } from "@melon/types";
+import type { CoreContext } from "../ctx.js";
+import type { Handlers } from "../modules/module.js";
+import type { RemoteClientHandlers } from "./clientHandlers.js";
+import { EnvironmentClient, pairDevice, type LinkTarget } from "./connection.js";
+import { loadOrCreateDevice, type DeviceIdentity } from "./device.js";
+import { DEFAULT_TIMINGS, EnvironmentLink, type EnvRecord, type LinkContext, type LinkTimings } from "./link.js";
+import { NetworkWatcher, classifyUrl, defaultPriority } from "./routes.js";
+import { localService } from "./service.js";
+import type { ConnectService } from "./connect.js";
+import type { SshOptions } from "./ssh.js";
+import { randomUUID } from "node:crypto";
+
+export interface SupervisorOptions {
+  artifactDirs?: string[];
+  timings?: Partial<LinkTimings>;
+  watchNetwork?: boolean;
+  /** Test hook / policy: trust new SSH host keys without asking. */
+  acceptNewHostKey?: boolean;
+}
+
+const LOCAL_ONLY = /^(spaces\.|profiles\.|ssh\.|secrets\.|activity\.|remote\.)|^agents\.(models|platforms|detectModels)$/;
+const REMOTE_KEYED = /^(fs|git|pty|agents|search|notes|tasks|mcp|lsp)\./;
+
+const deadlineFor = (m: string): number =>
+  /^(agents\.start|git\.(push|pull|prCreate|prList)|fs\.(archiveBase64|upload))/.test(m) ? 180_000 : /^(search\.|git\.)/.test(m) ? 90_000 : 45_000;
+
+export class EnvironmentSupervisor implements RemoteClientHandlers {
+  private links = new Map<string, EnvironmentLink>();
+  private recs = new Map<string, EnvRecord>();
+  private device: DeviceIdentity;
+  private file: string;
+  private lc: LinkContext;
+  private net: NetworkWatcher | null;
+  private forwards = new Map<string, { server: Server; sockets: Set<WebSocket>; envId: string; remotePort: number }>();
+  private ptyOwner = new Map<string, string>();
+  private runOwner = new Map<string, string>();
+  private reverse = new Map<string, string>(); // `${envId}:${remoteSpaceId}` -> local space id
+  private bootstrapping = new Map<string, Promise<string>>();
+  private connect: ConnectService | null = null;
+  attachConnect(c: ConnectService): void { this.connect = c; }
+  private unreachable = new Set<string>(); // envs whose bootstrap failed permanently -> legacy ssh fallback
+
+  constructor(private ctx: CoreContext, private opts: SupervisorOptions = {}) {
+    this.device = loadOrCreateDevice(ctx.config.home);
+    this.file = join(ctx.config.home, "environment", "environments.json");
+    this.net = opts.watchNetwork === false ? null : new NetworkWatcher();
+    this.lc = {
+      device: this.device,
+      artifactDirs: [...(opts.artifactDirs ?? []), process.env.MELON_RUNTIME_DIR ?? "", join(ctx.config.home, "runtimes")].filter(Boolean),
+      sshOptions: (): SshOptions => ({ acceptNewHostKey: this.opts.acceptNewHostKey }),
+      timings: { ...DEFAULT_TIMINGS, ...opts.timings },
+      net: this.net,
+    };
+    this.load();
+  }
+
+  // ── persistence ──────────────────────────────────────────────────────────────────────────────────
+  private load(): void {
+    try {
+      if (!existsSync(this.file)) return;
+      for (const r of JSON.parse(readFileSync(this.file, "utf8")) as EnvRecord[]) this.recs.set(r.environmentId, r);
+    } catch { /* corrupt registry: start empty rather than crash the Core */ }
+  }
+  private save(): void {
+    mkdirSync(join(this.ctx.config.home, "environment"), { recursive: true, mode: 0o700 });
+    const tmp = this.file + ".tmp";
+    writeFileSync(tmp, JSON.stringify([...this.recs.values()], null, 2), { mode: 0o600 });
+    renameSync(tmp, this.file);
+  }
+
+  // ── links ────────────────────────────────────────────────────────────────────────────────────────
+  private link(envId: string): EnvironmentLink {
+    let l = this.links.get(envId);
+    if (l) return l;
+    const rec = this.recs.get(envId);
+    if (!rec) throw new RpcError("not_found", `unknown environment ${envId}`);
+    l = new EnvironmentLink(rec, this.lc);
+    l.on("persist", () => this.save());
+    l.on("event", (ev, p) => this.onRemoteEvent(envId, ev, p));
+    l.on("stream", (f) => this.ctx.streamOut(f));
+    l.on("connected", (c, gap) => void this.onConnected(envId, c, gap));
+    l.on("state", () => this.emitStatus(envId));
+    this.links.set(envId, l);
+    return l;
+  }
+
+  /** Begin connecting every persisted environment in the background (called at Core start). */
+  autoconnect(): void {
+    for (const id of this.recs.keys()) this.link(id).start();
+  }
+
+  private emitStatus(envId: string): void {
+    const l = this.links.get(envId);
+    if (!l) return;
+    this.ctx.bus.emit("notify", { level: l.state === "connected" ? "info" : l.state === "error" ? "error" : "info", title: `${this.recs.get(envId)?.name ?? "Environment"}: ${l.state}${l.active ? ` (${l.active.kind})` : ""}` });
+  }
+
+  private async onConnected(envId: string, client: EnvironmentClient, gap: boolean): Promise<void> {
+    // Rebuild ownership maps and resynchronise: after a gap (or a Core restart) re-announce agent runs so views refetch.
+    try {
+      await this.rebuildReverse(envId);
+      const runs = (await client.call<AgentRun[]>("agents.list", {})) ?? [];
+      for (const r of runs) {
+        this.runOwner.set(r.id, envId);
+        const local = this.reverse.get(`${envId}:${r.spaceId}`);
+        if (local && gap) this.ctx.bus.emit("agent.updated", { run: { ...r, spaceId: local as never } });
+      }
+    } catch { /* best effort */ }
+  }
+
+  private async rebuildReverse(envId: string): Promise<void> {
+    for (const s of await this.ctx.store.listSpaces()) {
+      if (s.folder?.environmentId === envId && s.folder.remoteSpaceId) this.reverse.set(`${envId}:${s.folder.remoteSpaceId}`, s.id);
+    }
+  }
+
+  private onRemoteEvent(envId: string, event: string, payload: any): void {
+    const map = (rid: string | undefined): string | undefined => (rid ? this.reverse.get(`${envId}:${rid}`) : undefined);
+    switch (event) {
+      case "fs.changed": case "git.changed": case "lsp.diagnostics": case "notes.changed": case "task.updated": {
+        const sp = map(payload.spaceId);
+        if (sp) this.ctx.bus.emit(event as never, { ...payload, spaceId: sp } as never);
+        return;
+      }
+      case "agent.event": {
+        this.runOwner.set(payload.runId, envId);
+        this.ctx.bus.emit("agent.event", payload);
+        return;
+      }
+      case "agent.updated": {
+        const sp = map(payload.run?.spaceId);
+        if (sp) { this.runOwner.set(payload.run.id, envId); this.ctx.bus.emit("agent.updated", { run: { ...payload.run, spaceId: sp } }); }
+        return;
+      }
+      case "notify": {
+        const sp = map(payload.spaceId);
+        this.ctx.bus.emit("notify", { ...payload, ...(sp ? { spaceId: sp } : { spaceId: undefined }), title: `${this.recs.get(envId)?.name ?? "remote"}: ${payload.title}` });
+        return;
+      }
+      default: return; // space.* and activity.* are the remote Core's own bookkeeping
+    }
+  }
+
+  // ── summaries ────────────────────────────────────────────────────────────────────────────────────
+  summarize(id: string): EnvironmentSummary {
+    const r = this.recs.get(id);
+    if (!r) throw new RpcError("not_found", `unknown environment ${id}`);
+    const l = this.links.get(id);
+    return {
+      environmentId: id, name: r.name, fingerprint: r.fingerprint, state: l?.state ?? "disconnected",
+      activeRoute: l?.active?.kind, routes: l ? l.summaryRoutes() : r.routes.map((x) => ({ ...x, state: "unknown" as const })),
+      coreVersion: r.coreVersion, platform: r.platform, managedBy: r.managedBy, lastError: l?.lastError, sshHost: r.sshHost,
+    };
+  }
+  list(): EnvironmentSummary[] { return [...this.recs.keys()].map((id) => this.summarize(id)); }
+
+  // ── adding environments ──────────────────────────────────────────────────────────────────────────
+  async addSsh(host: string, o: { install?: boolean; service?: boolean; name?: string } = {}): Promise<EnvironmentSummary> {
+    const existing = [...this.recs.values()].find((r) => r.sshHost === host);
+    if (existing) { this.link(existing.environmentId).start(); return this.summarize(existing.environmentId); }
+    const tmp: EnvRecord = { environmentId: "pending:" + randomUUID(), name: o.name ?? host, fingerprint: "", deviceId: "", routes: [{ id: "ssh", kind: "ssh", priority: defaultPriority.ssh, enabled: true, sshHost: host }], sshHost: host, createdAt: Date.now() };
+    const l = new EnvironmentLink(tmp, this.lc);
+    try {
+      const target = await l.openSshTarget(); // detect → (install) → start/reuse → tunnel
+      if (o.service) { const r = await l.remote(["service", "install"]); if (r.code !== 0) l.log("warn", `service install: ${r.stderr.trim().slice(-200)}`); }
+      // SSH-authenticated pairing: ask the host to mint a one-time token BOUND to this device's public key. SSH proves
+      // the user may administer the host; the application session is still established by the device-key protocol.
+      const out = await l.remote(["pair", "--json", "--ttl", "120", "--bind", this.device.publicKey, "--label", `ssh:${this.device.name}`]);
+      if (out.code !== 0) throw new RpcError("unavailable", `could not create a pairing token on ${host}: ${out.stderr.trim().slice(-200)}`);
+      const info = JSON.parse(out.stdout.trim().split("\n").filter((x) => x.startsWith("{")).pop() ?? "{}") as { environmentId: string; fingerprint: string; token: string; name?: string };
+      const paired = await pairDevice(target, { environmentId: info.environmentId, fingerprint: info.fingerprint }, info.token, this.device);
+      const rec: EnvRecord = { ...tmp, environmentId: info.environmentId, name: o.name ?? info.name ?? host, fingerprint: paired.identity.fingerprint, deviceId: paired.deviceId, coreVersion: paired.identity.coreVersion, managedBy: paired.identity.managedBy };
+      await l.stop();
+      this.recs.set(rec.environmentId, rec);
+      this.save();
+      this.link(rec.environmentId).start();
+      await this.link(rec.environmentId).ready(30_000);
+      return this.summarize(rec.environmentId);
+    } catch (e) {
+      await l.stop().catch(() => {});
+      throw e;
+    }
+  }
+
+  /** Add an environment from a `melon-pair://host:port?e=&t=&fp=&tls=&s=&n=` URL (LAN / VPN / relay). */
+  async pairUrl(url: string, name?: string): Promise<EnvironmentSummary> {
+    const u = new URL(url);
+    if (u.protocol !== "melon-pair:") throw new RpcError("invalid_params", "not a Melon pairing URL");
+    const scheme = u.searchParams.get("s") === "http" ? "http" : "https";
+    const base = `${scheme}://${u.host}`;
+    const envId = u.searchParams.get("e") ?? "";
+    const fp = u.searchParams.get("fp") ?? "";
+    const token = u.searchParams.get("t") ?? "";
+    const tls = u.searchParams.get("tls") || undefined;
+    if (!envId || !fp || !token) throw new RpcError("invalid_params", "pairing URL is missing its environment, fingerprint or token");
+    const kind = classifyUrl(base);
+    const target: LinkTarget = { baseUrl: base, tlsFingerprint: tls, publicCa: kind === "relay" };
+    const paired = await pairDevice(target, { environmentId: envId, fingerprint: fp }, token, this.device);
+    const route: RouteConfig = { id: randomUUID(), kind, priority: defaultPriority[kind], enabled: true, url: base, tlsFingerprint: tls };
+    const prev = this.recs.get(envId);
+    const rec: EnvRecord = prev
+      ? { ...prev, deviceId: paired.deviceId, fingerprint: paired.identity.fingerprint, routes: [...prev.routes.filter((r) => r.url !== base), route] }
+      : { environmentId: envId, name: name ?? u.searchParams.get("n") ?? u.host, fingerprint: paired.identity.fingerprint, deviceId: paired.deviceId, routes: [route], createdAt: Date.now(), coreVersion: paired.identity.coreVersion, managedBy: paired.identity.managedBy };
+    this.recs.set(envId, rec);
+    this.links.get(envId)?.rec && Object.assign(this.links.get(envId)!.rec, rec);
+    this.save();
+    this.link(envId).start();
+    await this.link(envId).ready(20_000);
+    return this.summarize(envId);
+  }
+
+  /** Melon Connect: add (or extend) an environment reached through its managed Cloudflare Tunnel hostname. The
+   *  one-time token was issued BY THE ENVIRONMENT, bound to this device's key; the control plane only brokered it. */
+  async pairRelay(o: { environmentId: string; fingerprint: string; url: string; token: string; name?: string }): Promise<EnvironmentSummary> {
+    const target: LinkTarget = { baseUrl: o.url, publicCa: true };
+    const paired = await pairDevice(target, { environmentId: o.environmentId, fingerprint: o.fingerprint }, o.token, this.device);
+    const route: RouteConfig = { id: "relay", kind: "relay", priority: defaultPriority.relay, enabled: true, url: o.url };
+    const prev = this.recs.get(o.environmentId);
+    const rec: EnvRecord = prev
+      ? { ...prev, deviceId: paired.deviceId, fingerprint: paired.identity.fingerprint, routes: [...prev.routes.filter((r) => r.kind !== "relay"), route] }
+      : { environmentId: o.environmentId, name: o.name ?? o.url, fingerprint: paired.identity.fingerprint, deviceId: paired.deviceId, routes: [route], createdAt: Date.now(), coreVersion: paired.identity.coreVersion, managedBy: paired.identity.managedBy };
+    this.recs.set(rec.environmentId, rec);
+    const l = this.links.get(rec.environmentId);
+    if (l) { l.rec.routes = rec.routes; l.rec.deviceId = rec.deviceId; }
+    this.save();
+    this.link(rec.environmentId).start();
+    await this.link(rec.environmentId).ready(20_000);
+    return this.summarize(rec.environmentId);
+  }
+
+  private needConnect(): ConnectService {
+    if (!this.connect) throw new RpcError("unavailable", "Melon Connect is not available in this Core");
+    return this.connect;
+  }
+
+  get deviceIdentity(): DeviceIdentity { return this.device; }
+
+  async setRoutes(id: string, routes: RouteConfig[]): Promise<EnvironmentSummary> {
+    const rec = this.recs.get(id);
+    if (!rec) throw new RpcError("not_found", `unknown environment ${id}`);
+    rec.routes = routes.map((r, i) => ({ ...r, priority: r.priority ?? i }));
+    this.save();
+    const l = this.links.get(id);
+    if (l) { l.rec.routes = rec.routes; void l.maybeFailback(); }
+    return this.summarize(id);
+  }
+
+  async remove(id: string): Promise<void> {
+    const l = this.links.get(id);
+    await l?.stop();
+    this.links.delete(id);
+    this.recs.delete(id);
+    this.save();
+  }
+
+  // ── execution proxy ──────────────────────────────────────────────────────────────────────────────
+  private async envForSpace(space: Space): Promise<string | null> {
+    const f = space.folder;
+    if (!f) return null;
+    if (f.environmentId) return this.recs.has(f.environmentId) ? f.environmentId : null;
+    if (!f.ssh) return null;
+    // Legacy SSH Space: map (once) to the environment bootstrapped for that host, then remember it.
+    const host = f.ssh;
+    const known = [...this.recs.values()].find((r) => r.sshHost === host);
+    let id = known?.environmentId;
+    if (!id) {
+      if (this.unreachable.has(host)) return null;
+      let p = this.bootstrapping.get(host);
+      if (!p) {
+        p = this.addSsh(host, { install: true }).then((s) => s.environmentId).finally(() => this.bootstrapping.delete(host));
+        this.bootstrapping.set(host, p);
+      }
+      try { id = await p; } catch (e) {
+        if ((e as RpcError).details?.["kind"] === "no-artifact") {
+          this.unreachable.add(host);
+          this.ctx.bus.emit("notify", { level: "warn", title: `No Melon runtime for ${host}`, body: "Falling back to per-command SSH for this host.", spaceId: space.id });
+          return null;
+        }
+        throw e;
+      }
+    }
+    await this.ctx.store.updateSpace(space.id, { folder: { ...f, environmentId: id } });
+    return id;
+  }
+
+  private async ensureRemoteSpace(envId: string, space: Space, client: EnvironmentClient): Promise<string> {
+    const f = space.folder!;
+    if (f.remoteSpaceId && f.environmentId === envId) { this.reverse.set(`${envId}:${f.remoteSpaceId}`, space.id); return f.remoteSpaceId; }
+    let path = f.path;
+    if (path === "~" || path.startsWith("~/")) {
+      const info = await client.call<{ home: string }>("remote.info", {});
+      path = path === "~" ? info.home : info.home + path.slice(1);
+    }
+    // Idempotent across devices/routes: reuse an existing Space for this path instead of duplicating it.
+    const existing = (await client.call<Space[]>("spaces.list", {})).find((s) => s.folder?.path === path);
+    const remote = existing ?? (await client.call<Space>("spaces.create", { name: space.name, folder: { path } }));
+    await this.ctx.store.updateSpace(space.id, { folder: { ...f, environmentId: envId, remoteSpaceId: remote.id } });
+    this.reverse.set(`${envId}:${remote.id}`, space.id);
+    return remote.id;
+  }
+
+  /** Router hook: run `method` on the owning environment when the target is remote. */
+  async intercept(method: string, params: any, local: () => Promise<unknown>): Promise<{ handled: false } | { handled: true; result: unknown }> {
+    if (LOCAL_ONLY.test(method) || !REMOTE_KEYED.test(method)) return { handled: false };
+    if (method === "fs.reveal") {
+      const sp = params?.spaceId ? await this.ctx.store.getSpace(params.spaceId) : null;
+      if (sp && (sp.folder?.environmentId || sp.folder?.ssh)) return { handled: true, result: { ok: false, remote: true } };
+      return { handled: false };
+    }
+    // Cross-environment listing: agents.list without a Space = this machine's runs + every connected environment's.
+    if (method === "agents.list" && !params?.spaceId) {
+      const merged = [...((await local()) as AgentRun[])];
+      for (const [id, l] of this.links) {
+        if (l.state !== "connected" || !l.client) continue;
+        try {
+          for (const r of await l.client.call<AgentRun[]>("agents.list", {})) {
+            const sp = this.reverse.get(`${id}:${r.spaceId}`);
+            if (sp) { this.runOwner.set(r.id, id); merged.push({ ...r, spaceId: sp as never }); }
+          }
+        } catch { /* an unreachable environment simply contributes nothing */ }
+      }
+      return { handled: true, result: merged };
+    }
+
+    let envId: string | null = null;
+    let space: Space | null = null;
+    if (params?.spaceId) {
+      space = await this.ctx.store.getSpace(params.spaceId);
+      if (space) envId = await this.envForSpace(space);
+    } else if (params?.runId && this.runOwner.has(params.runId)) envId = this.runOwner.get(params.runId)!;
+    else if (params?.id && this.ptyOwner.has(params.id)) envId = this.ptyOwner.get(params.id)!;
+    if (!envId) return { handled: false };
+
+    const client = await this.link(envId).ready(25_000);
+    const args = { ...params };
+    if (space) args.spaceId = await this.ensureRemoteSpace(envId, space, client);
+    let result: any;
+    try {
+      result = await client.call(method, args, { deadlineMs: deadlineFor(method) });
+    } catch (e) {
+      // The remote Space was deleted behind our back: forget the stale mapping and retry once.
+      if (space && (e as RpcError).code === "not_found" && /space/i.test((e as Error).message)) {
+        await this.ctx.store.updateSpace(space.id, { folder: { ...space.folder!, remoteSpaceId: undefined } });
+        const sp2 = (await this.ctx.store.getSpace(space.id))!;
+        args.spaceId = await this.ensureRemoteSpace(envId, sp2, client);
+        result = await client.call(method, args, { deadlineMs: deadlineFor(method) });
+      } else throw e;
+    }
+    if (method === "pty.create" && result?.id) this.ptyOwner.set(result.id, envId);
+    if (method === "pty.attach" && result?.id) this.ptyOwner.set(result.id, envId);
+    if (method === "pty.kill" && params?.id) this.ptyOwner.delete(params.id);
+    if (method === "pty.list" && Array.isArray(result)) for (const t of result) this.ptyOwner.set(t.id, envId);
+    if (method === "agents.start" && result?.id) { this.runOwner.set(result.id, envId); result = { ...result, spaceId: space!.id, id: asAgentRunId(result.id) }; }
+    if (method === "agents.list" && Array.isArray(result)) result = result.map((r: AgentRun) => { this.runOwner.set(r.id, envId!); return { ...r, spaceId: space?.id ?? r.spaceId }; });
+    return { handled: true, result: result ?? undefined };
+  }
+
+  /** Router hook for client→terminal bytes. True when a remote terminal owns `streamId`. */
+  interceptStream(streamId: string, frame: { data?: string; close?: boolean }): boolean {
+    const envId = this.ptyOwner.get(streamId);
+    if (!envId) return false;
+    const client = this.links.get(envId)?.client;
+    if (!client || client.closed) return true; // swallow: the terminal is remote and currently unreachable
+    const f: StreamFrame = frame.close ? { t: "stream.close", streamId } : { t: "stream.data", streamId, data: frame.data ?? "" };
+    client.sendStream(f);
+    return true;
+  }
+
+  // ── port forwarding (remote dev-server preview) ──────────────────────────────────────────────────
+  async forwardPort(spaceId: string, remotePort: number, localPort = 0): Promise<{ localPort: number; url: string }> {
+    const space = await this.ctx.store.getSpace(spaceId as never);
+    const envId = space ? await this.envForSpace(space) : null;
+    if (!envId) throw new RpcError("invalid_params", "that Space is not backed by a remote environment");
+    const link = this.link(envId);
+    await link.ready();
+    const sockets = new Set<WebSocket>();
+    const server = createServer((sock) => {
+      const c = link.client;
+      if (!c) return sock.destroy();
+      c.openTcp(remotePort).then((ws) => {
+        sockets.add(ws);
+        sock.on("data", (d) => ws.readyState === ws.OPEN && ws.send(d, { binary: true }));
+        ws.on("message", (d) => sock.write(d as Buffer));
+        const end = (): void => { sockets.delete(ws); sock.destroy(); ws.close(); };
+        ws.on("close", end); ws.on("error", end); sock.on("close", end); sock.on("error", end);
+      }, () => sock.destroy());
+    });
+    await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(localPort, "127.0.0.1", () => resolve()); });
+    const lp = (server.address() as { port: number }).port; // loopback ONLY: never exposed beyond this machine
+    this.forwards.set(`${spaceId}:${lp}`, { server, sockets, envId, remotePort });
+    return { localPort: lp, url: `http://localhost:${lp}` };
+  }
+
+  unforwardPort(spaceId: string, localPort: number): void {
+    const k = `${spaceId}:${localPort}`;
+    const f = this.forwards.get(k);
+    if (!f) return;
+    for (const s of f.sockets) s.close();
+    f.server.close();
+    this.forwards.delete(k);
+  }
+
+  // ── RPC handlers ─────────────────────────────────────────────────────────────────────────────────
+  get handlers(): Handlers {
+    return {
+      "remote.environments": () => this.list(),
+      "remote.addSsh": ({ host, install, service }) => this.addSsh(host, { install, service }),
+      "remote.pair": ({ url, name }) => this.pairUrl(url, name),
+      "remote.connect": async ({ environmentId }) => { this.link(environmentId).start(); await this.link(environmentId).ready().catch(() => {}); return this.summarize(environmentId); },
+      "remote.disconnect": async ({ environmentId }) => { await this.links.get(environmentId)?.stop(); return this.summarize(environmentId); },
+      "remote.remove": ({ environmentId }) => this.remove(environmentId),
+      "remote.setRoutes": ({ environmentId, routes }) => this.setRoutes(environmentId, routes),
+      "remote.diagnostics": ({ environmentId }) => this.links.get(environmentId)?.diag ?? [],
+      "remote.service": async ({ environmentId, action }): Promise<ServiceStatus> => {
+        if (!environmentId) return localService(this.ctx.config.home, action);
+        const l = this.link(environmentId);
+        if (!this.recs.get(environmentId)?.sshHost) throw new RpcError("invalid_params", "service management over SSH needs an SSH route to that environment");
+        const r = await l.remote(["service", action, "--json"]);
+        if (r.code !== 0 && action !== "status") throw new RpcError("internal", r.stderr.trim().slice(-300) || "service command failed");
+        try { return JSON.parse(r.stdout.trim().split("\n").filter((x) => x.startsWith("{")).pop() ?? "{}") as ServiceStatus; } catch { return { manager: "none", installed: false, running: false }; }
+      },
+      "remote.connectStatus": () => this.needConnect().status(),
+      "remote.connectSignIn": () => this.needConnect().beginSignIn(process.env.MELON_CONNECT_DEVICE_GRANT ? "device" : "pkce"),
+      "remote.connectSignOut": async () => { const c = this.needConnect(); await c.signOut(); return c.status(); },
+      "remote.connectRegister": async () => { const c = this.needConnect(); await c.register(); await c.start(); return c.status(); },
+      "remote.connectEnvironments": () => this.needConnect().environments(),
+      "remote.connectAdd": async ({ environmentId }) => (await this.needConnect().connectTo(environmentId)) as EnvironmentSummary,
+      "remote.forwardPort": ({ spaceId, remotePort, localPort }) => this.forwardPort(spaceId, remotePort, localPort),
+      "remote.unforwardPort": ({ spaceId, localPort }) => this.unforwardPort(spaceId, localPort),
+    };
+  }
+
+  async dispose(): Promise<void> {
+    await this.connect?.stop();
+    this.net?.stop();
+    for (const k of [...this.forwards.keys()]) { const [s, p] = k.split(":"); this.unforwardPort(s!, Number(p)); }
+    // Disconnecting never stops installed services/foreground processes; temporary Cores keep running by design so
+    // agents survive a Melon restart (their idle-exit timer reaps them).
+    await Promise.all([...this.links.values()].map((l) => l.stop()));
+  }
+}

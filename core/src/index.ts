@@ -11,6 +11,8 @@ import { buildModules, Router } from "./router.js";
 import { SpaceStore } from "./store/spaceStore.js";
 import { startSyncServer } from "./sync/server.js";
 import { RemoteRuntime, type ListenOptions } from "./remote/runtime.js";
+import { EnvironmentSupervisor } from "./remote/supervisor.js";
+import { ConnectService } from "./remote/connect.js";
 import { CORE_VERSION } from "./version.js";
 
 export interface BootOptions {
@@ -40,8 +42,21 @@ export async function boot(opts: BootOptions = {}): Promise<BootResult> {
   } catch (e) {
     console.error(`[melon-core] remote disabled: ${(e as Error).message}`);
   }
-  const router = new Router(buildModules(ctx, { runtime, client: null }));
+  // Client side of Melon Remote: Spaces bound to an environment execute there through ONE shared connection each.
+  const supervisor = new EnvironmentSupervisor(ctx);
+  const router = new Router(buildModules(ctx, { runtime, client: supervisor }));
+  router.interceptor = supervisor;
   runtime?.attachRouter(router);
+  if (runtime) {
+    // Optional Melon Connect (cloud account + managed tunnel). Inert until the user signs in; SSH/LAN/VPN never need it.
+    const connect = new ConnectService({
+      home: config.home, auth: runtime.auth, identity: runtime.identity,
+      ensureListening: async (port, hostname) => { await runtime!.listen({ ...(runtime!.listenOptions ?? {}), host: "127.0.0.1", port, tls: false, extraHosts: [hostname] }); runtime!.server?.setReady(); },
+      pairRelay: (o) => supervisor.pairRelay(o),
+      devicePublicKey: () => supervisor.deviceIdentity.publicKey, deviceName: () => supervisor.deviceIdentity.name,
+    });
+    supervisor.attachConnect(connect);
+  }
 
   const server = opts.noLocalListener
     ? { port: 0, close: async () => {} }
@@ -54,8 +69,10 @@ export async function boot(opts: BootOptions = {}): Promise<BootResult> {
   }
   await router.init();
   runtime?.server?.setReady();
+  if (!opts.noLocalListener) supervisor.autoconnect(); // reconnect to known environments in the background
 
   const stop = async () => {
+    await supervisor.dispose();
     await runtime?.dispose();
     await server.close();
     await router.dispose();

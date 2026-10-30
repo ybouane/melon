@@ -20,6 +20,7 @@ const PREFIX_SCOPE: Record<string, Scope> = {
 };
 
 export function scopeForMethod(method: string): Scope {
+  if (method === "remote.info") return "spaces"; // harmless facts every paired device needs to place a Space
   const prefix = method.split(".")[0] ?? "";
   return PREFIX_SCOPE[prefix] ?? "admin";
 }

@@ -5,7 +5,9 @@
  *   - CLIENT side (this Core reaching OTHER environments): delegated to the EnvironmentSupervisor.
  * Shell-only: no workspace tool's capability allowlist includes `remote.*`.
  */
+import { homedir, hostname, platform, arch } from "node:os";
 import { RpcError } from "@melon/rpc-protocol";
+import { CORE_VERSION } from "../version.js";
 import QRCode from "qrcode";
 import type { CoreContext } from "../ctx.js";
 import type { RemoteRuntime } from "../remote/runtime.js";
@@ -18,6 +20,7 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
     return runtime;
   };
   const handlers: Handlers = {
+    "remote.info": () => ({ home: homedir(), hostname: hostname(), platform: platform(), arch: arch(), version: CORE_VERSION }),
     "remote.pairingCreate": async ({ ttlSec, scopes }) => {
       const r = need();
       const { token, expiresAt } = r.auth.createPairingToken({ ttlSec, scopes: r.scopesOrDefault(scopes), label: "pairing-url" });

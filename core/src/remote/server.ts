@@ -66,6 +66,8 @@ export interface RemoteServer {
   tls: boolean;
   isReady(): boolean;
   setReady(): void;
+  /** Live authenticated sockets (RPC + TCP bridges): lets an ephemeral Core know when it is idle. */
+  connectionCount(): number;
   identity(): EnvironmentIdentity;
   /** Close every socket belonging to `deviceId` (called on revocation). */
   dropDevice(deviceId: string): void;
@@ -417,6 +419,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     port,
     tls: !!o.tls,
     isReady: () => ready,
+    connectionCount: () => conns.size + tunnels.size,
     setReady: () => { ready = true; },
     identity: identityDoc,
     dropDevice(deviceId) {

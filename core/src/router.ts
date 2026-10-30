@@ -45,7 +45,15 @@ export function buildModules(ctx: CoreContext, remote?: { runtime: RemoteRuntime
   ];
 }
 
+/** Lets the connection supervisor run a call on a remote environment instead of the local handler. */
+export interface RouterInterceptor {
+  intercept(method: string, params: unknown, local: () => Promise<unknown>): Promise<{ handled: false } | { handled: true; result: unknown }>;
+  interceptStream(streamId: string, frame: { data?: string; close?: boolean }): boolean;
+}
+
 export class Router {
+  /** Set by the Core at boot: remote Spaces execute on their environment (the single execution backend). */
+  interceptor: RouterInterceptor | null = null;
   private handlers: Handlers = {};
   private streamConsumers: CoreModule[] = [];
 
@@ -74,14 +82,21 @@ export class Router {
     const handler = this.handlers[method];
     if (!handler) throw new Error(`no handler for method: ${method}`);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return (handler as any)(params);
+    const local = async (): Promise<any> => (handler as any)(params);
+    if (this.interceptor) {
+      const r = await this.interceptor.intercept(method, params, local);
+      if (r.handled) return r.result as RpcMethods[M]["result"];
+    }
+    return local();
   }
 
   routeStreamData(streamId: string, data: string): void {
+    if (this.interceptor?.interceptStream(streamId, { data })) return;
     for (const mod of this.streamConsumers) mod.onStreamData?.(streamId, data);
   }
 
   routeStreamClose(streamId: string): void {
+    if (this.interceptor?.interceptStream(streamId, { close: true })) return;
     for (const mod of this.streamConsumers) mod.onStreamClose?.(streamId);
   }
 

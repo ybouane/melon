@@ -39,7 +39,7 @@ export class RemoteRuntime {
   private router: Router | null = null;
   private lastListen: ListenOptions | null = null;
 
-  constructor(private ctx: CoreContext, readonly coreVersion: string) {
+  constructor(readonly ctx: CoreContext, readonly coreVersion: string) {
     const db = ctx.getDb();
     if (!db) throw new Error("SQLite state is unavailable (better-sqlite3 failed to load)");
     this.db = db;

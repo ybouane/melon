@@ -48,7 +48,7 @@ export interface RpcMethods {
   "spaces.create": {
     params: {
       name: string;
-      folder?: { path?: string; remote?: string; ssh?: string };
+      folder?: { path?: string; remote?: string; ssh?: string; environmentId?: string; remoteSpaceId?: string };
       profileId?: string;
       icon?: string;
       accent?: string;
@@ -131,6 +131,8 @@ export interface RpcMethods {
   // ── ssh (remote spaces) ───────────────────────────────────────────────────
   "ssh.hosts": { params: Record<string, never>; result: SshHost[] };
   "ssh.check": { params: { host: string }; result: { ok: boolean; error?: string } };
+  /** Facts about the environment this Core runs on (used to expand `~` for remote Spaces). */
+  "remote.info": { params: Record<string, never>; result: { home: string; hostname: string; platform: string; arch: string; version: string } };
 
   // ── agents (integration + normalized status — PLAN.md §7) ────────────────────
   // The UI picks a MODEL; the Core routes it to the right harness (Claude Code / Codex / Cursor).
@@ -247,6 +249,8 @@ export interface RpcMethods {
   "remote.connectSignOut": { params: Record<string, never>; result: ConnectStatus };
   "remote.connectRegister": { params: Record<string, never>; result: ConnectStatus };
   "remote.connectEnvironments": { params: Record<string, never>; result: { environmentId: string; name: string; online: boolean; hostname: string }[] };
+  /** Pair this device to one of the account's environments through its Melon Connect tunnel. */
+  "remote.connectAdd": { params: { environmentId: string }; result: EnvironmentSummary };
   /** Forward a remote environment port to a local loopback port (for previewing remote dev servers). */
   "remote.forwardPort": { params: { spaceId: string; remotePort: number; localPort?: number }; result: { localPort: number; url: string } };
   "remote.unforwardPort": { params: { spaceId: string; localPort: number }; result: void };
