@@ -162,7 +162,13 @@ if [ -n "${MELON_RELEASE_IDENTITY:-}" ]; then
   echo "==> RELEASE signing with: $SIGN_ID (hardened runtime + entitlements)"
 else
   SIGN_ID="-"; RELEASE=0; RT=(--timestamp=none)
-  if security find-certificate -c "Melon Dev" >/dev/null 2>&1; then
+  # Prefer a Team-ID identity (MELON_DEV_IDENTITY, else the first valid "Developer ID Application"): keychain ACL
+  # partitions then pin to `teamid:XXXX`, which is constant across rebuilds. A self-signed identity has no Team ID,
+  # so macOS pins each build by cdhash and re-prompts for every keychain item after every rebuild.
+  DEV_ID="${MELON_DEV_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)}"
+  if [ -n "$DEV_ID" ]; then
+    SIGN_ID="$DEV_ID"; echo "==> signing (dev, no hardened runtime) with Team-ID identity: $SIGN_ID"
+  elif security find-certificate -c "Melon Dev" >/dev/null 2>&1; then
     SIGN_ID="Melon Dev"; echo "==> signing with stable identity: $SIGN_ID"
   else
     echo "==> signing ad-hoc (run ./tooling/setup-signing.sh once for stable permissions)"
