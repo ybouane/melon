@@ -140,3 +140,34 @@ If a check regresses, it's almost always an overlay seam that moved in Chromium 
 Commit in logical chunks, one-line messages, never mention AI. Typical split: the pinned ref +
 patch refreshes; the overlay API reconciliation; any branding updates. Record any non-obvious new
 Chromium-API seam in the agent memory dir so the next bump is faster.
+
+## Lessons from the 148 → 156 bump (2026-10)
+
+Upstream (ungoogled-chromium-macos) changed its tooling between these tags; Melon's scripts were adapted:
+- `retrieve_and_unpack_resource.sh` → **`.py`** (10-sync/25-configure updated). The tree is now a shallow `git clone`
+  of the Chromium tag, not gclient; no depot_tools sync step.
+- **Go is required** (Dawn). `25-configure.sh` fails with "The Go executable is required" otherwise. `_common.sh` puts
+  a project-local toolchain at `ungoogled-chromium-macos/build/go/bin` on PATH (download the official
+  `go<ver>.darwin-arm64.tar.gz`, verify its sha256, untar into `build/go`; build/ is gitignored).
+- **esbuild + tsc**: ungoogled's `fix-esbuild`/`fix-typescript` patches hard-code `/opt/homebrew/bin/esbuild|tsc`.
+  `25-configure.sh` installs the versions pinned in `third_party/devtools-frontend/src/package.json` project-locally
+  with npm (`build/esbuild-node`, full install so the native `@esbuild/darwin-arm64` binary is present; typescript is
+  `npm:@typescript/typescript6` → `bin/tsc6`) and `sed`s the three in-tree files to those paths. No brew install.
+- `20-apply.sh` skips non-fitting Melon patches silently — read its `! skipped` lines. For this bump: 0001/0002
+  needed a path move + `absl::StrFormat` hunk, 0004 (`set_skip_window_init_for_testing`) and 0007 (side-panel null
+  checks) became obsolete (upstream null-checks / removed the flag), 0006 needed the new `BrowserWindowCreateParams`
+  CHECK_IS_TEST location. Regenerate refreshed patches by copying the originals, editing the tree, then
+  `diff -u --label a/<f> --label b/<f>`. `patches/0001|0002-*` (template stubs) are intentionally never applied.
+- `35-build-framework.sh --check` only builds the listed overlay `.o` files — keep the list in sync with new overlay
+  sources. Compile errors hide behind the first fatal include error, so iterate with `ninja -k 0` on all overlay objects.
+- **Overlay API breaks** seen at M156 (kept in the overlay, not patches): `Browser::Create`/`CreateParams` are gone
+  → `BrowserWindowCreateParams` + `CreateBrowserWindow()` (returns the Browser) and
+  `GetBrowserWindowCreationStatusForProfile()`; `chrome::FindBrowserWithTab` → `tabs::TabInterface::MaybeGetFromContents
+  (wc)->GetBrowserWindowInterface()`; `Browser::profile()` → `GetProfile()`; `RenderWidgetHostView::Show()` removed;
+  `SelfDeletingURLLoaderFactory` needs `base::SelfDeletingPassKey` (`base::MakeSelfDeleting<T>`, public ctor taking the
+  key, private dtor); `URLLoader::FollowRedirect(network::HttpRequestHeadersUpdateParams, optional<GURL>)`;
+  `intent_picker_info.h` moved to `components/apps/link_capturing/`; `BrowserWindow` lost ~20 virtuals (bookmark bar,
+  devtools scrim, page-action icons, sharing hub, send-tab-to-self…) and gained `GetAcceleratorProvider`,
+  `GetPinnedToolbarActions` (+ `LocationBar::{GetOmniboxPopupView,AnnounceAlert,IsMouseHovered,IsFocusWithin}`).
+  Find breakage mechanically: compare the stub's `override`s against `virtual … = 0` in `browser_window.h`.
+- Expect the full build to take many hours (44k steps at M156).
