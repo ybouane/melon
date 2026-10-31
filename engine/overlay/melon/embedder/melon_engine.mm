@@ -121,6 +121,19 @@
 #include "components/content_settings/core/browser/host_content_settings_map.h"
 #include "components/content_settings/core/common/content_settings.h"
 #include "components/content_settings/core/common/content_settings_types.h"
+// Chrome's real password engine per WebContents (see MelonPasswordManagerClient).
+#include "chrome/browser/password_manager/chrome_password_manager_client.h"
+#include "chrome/browser/password_manager/factories/profile_password_store_factory.h"
+#include "chrome/browser/ui/autofill/autofill_client_provider.h"
+#include "chrome/browser/ui/autofill/autofill_client_provider_factory.h"
+#include "components/infobars/content/content_infobar_manager.h"
+#include "components/keyed_service/core/service_access_type.h"
+#include "components/password_manager/core/browser/password_form.h"
+#include "components/password_manager/core/browser/password_form_manager_for_ui.h"
+#include "components/password_manager/core/browser/password_store/password_store_interface.h"
+#include "components/password_manager/core/browser/password_store/stored_credential.h"
+#include "components/password_manager/core/common/password_manager_pref_names.h"
+#include "components/prefs/pref_service.h"
 // CDP (DevTools protocol) full-page / element screenshot — Page.captureScreenshot with
 // captureBeyondViewport, exactly how DevTools captures a full page (no scroll-and-stitch artifacts).
 #include "content/public/browser/devtools_agent_host_client.h"
@@ -829,7 +842,6 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
   kMelonCtxViewSource,
   kMelonCtxInspectElement,
   kMelonCtxEmoji,           // macOS Emoji & Symbols palette ([NSApp orderFrontCharacterPalette:])
-  kMelonCtxAutoFill,        // AutoFill from Melon's password manager (relays "autofill" + page url)
   // Workspace-tool (melon://terminal/…) items routed back into the tool's JS via window.__melonTerm.
   kMelonCtxTermCopy,
   kMelonCtxTermPaste,
@@ -1185,10 +1197,7 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
                               enabled:canPaste]];
     [menu addItem:[self itemWithTitle:@"Select All" tag:kMelonCtxSelectAll enabled:canSelectAll]];
     [menu addItem:[NSMenuItem separatorItem]];
-    // AutoFill from Melon's password manager — relays to the shell, which looks up saved logins for this
-    // page's origin and fills (or shows a picker for multiple). The shell owns the Keychain store, so the
-    // engine just triggers it with the page URL.
-    [menu addItem:[self itemWithTitle:@"AutoFill Password" tag:kMelonCtxAutoFill enabled:YES]];
+    // (Password AutoFill is Chrome's own engine now: the suggestion popup on the field, no menu item.)
     // The macOS Emoji & Symbols palette, reusing the system picker exactly like Chrome does — it inserts
     // into the focused web input via the standard insertText: path.
     [menu addItem:[self itemWithTitle:@"Emoji & Symbols" tag:kMelonCtxEmoji enabled:YES]];
@@ -1420,12 +1429,6 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
       // Open the system Emoji & Symbols palette; it inserts into the focused (web) input via the
       // standard insertText: path, exactly as it does for native fields.
       [NSApp orderFrontCharacterPalette:nil];
-      break;
-    case kMelonCtxAutoFill:
-      // Relay to the shell with the page URL; it fills from the Keychain password store for this origin.
-      if (melon::g_contextMenuObserver) {
-        melon::g_contextMenuObserver(@"autofill", base::SysUTF8ToNSString(_pageURL));
-      }
       break;
     case kMelonCtxCopyLinkAddress: {
       NSLog(@"[MelonEngine] context menu: Copy Link Address");
@@ -3906,6 +3909,158 @@ class MelonLoginDelegate : public content::LoginDelegate {
   ~MelonLoginDelegate() override = default;
 };
 
+
+// MARK: - Chrome's password engine, native save prompt
+//
+// Chrome's real password manager (ChromePasswordManagerClient → PasswordManager → login DB, autofill,
+// the chrome://password-manager data) runs per WebContents. Its Save/Update prompt normally goes to
+// ManagePasswordsUIController → a Views bubble anchored to the Browser's omnibox icon — which Mode B's
+// stub window cannot host. So we attach a SUBCLASS that routes the prompt to the Swift shell's native
+// banner (Save / Never / Not now / Update) and drives the PasswordFormManagerForUI from the reply. The
+// other client UI hooks that would feed ManagePasswordsUIController's bubbles are silenced.
+//
+// (promptId, wc, origin, username, isUpdate) — fired on the UI thread; the engine resolves wc → NSView.
+inline std::function<void(const std::string& id, content::WebContents*, const std::string& origin,
+                          const std::string& username, bool is_update)>
+    g_passwordSaveDispatch;
+inline void (^g_passwordSaveCanceledObserver)(NSString* promptId) = nil;
+
+class MelonPasswordManagerClient;
+inline std::map<std::string, base::WeakPtr<MelonPasswordManagerClient>>& PendingPasswordPrompts() {
+  static base::NoDestructor<std::map<std::string, base::WeakPtr<MelonPasswordManagerClient>>> m;
+  return *m;
+}
+inline int& PasswordPromptCounter() {
+  static int c = 0;
+  return c;
+}
+
+class MelonPasswordManagerClient : public ChromePasswordManagerClient {
+ public:
+  explicit MelonPasswordManagerClient(content::WebContents* wc) : ChromePasswordManagerClient(wc) {}
+  ~MelonPasswordManagerClient() override { Withdraw(/*notify=*/true); }
+
+  bool PromptUserToSaveOrUpdatePassword(
+      std::unique_ptr<password_manager::PasswordFormManagerForUI> form_to_save,
+      bool is_update) override {
+    // Same gate as Chrome: only offer on "webby" URLs.
+    if (!CanShowBubbleOnURL(web_contents()->GetLastCommittedURL())) {
+      return false;
+    }
+    if (form_to_save->IsBlocklisted()) {
+      return false;  // "Never save" already chosen for this site: no prompt (Chrome shows only an icon).
+    }
+    // A newer submission supersedes an unanswered prompt.
+    Withdraw(/*notify=*/true);
+    pending_ = std::move(form_to_save);
+    pending_is_update_ = is_update;
+    pending_id_ = "pw-" + base::NumberToString(++PasswordPromptCounter());
+    PendingPasswordPrompts()[pending_id_] = weak_factory_.GetWeakPtr();
+    const password_manager::PasswordForm& cred = pending_->GetPendingCredentials();
+    const GURL& url = pending_->GetURL();
+    std::string origin = url.DeprecatedGetOriginAsURL().spec();
+    if (!origin.empty() && origin.back() == '/') {
+      origin.pop_back();
+    }
+    if (g_passwordSaveDispatch) {
+      g_passwordSaveDispatch(pending_id_, web_contents(), origin,
+                             base::UTF16ToUTF8(cred.username_value), is_update);
+    } else {
+      Withdraw(/*notify=*/false);
+      return false;
+    }
+    return true;
+  }
+
+  // The shell's reply. action ∈ {"save","never","notnow"}.
+  void Respond(const std::string& action) {
+    if (!pending_) {
+      return;
+    }
+    std::unique_ptr<password_manager::PasswordFormManagerForUI> form = std::move(pending_);
+    PendingPasswordPrompts().erase(pending_id_);
+    pending_id_.clear();
+    if (action == "save") {
+      form->Save();
+    } else if (action == "never") {
+      form->OnNeverClicked();
+    } else if (pending_is_update_) {
+      form->OnNopeUpdateClicked();
+    } else {
+      form->OnNoInteraction(pending_is_update_);
+    }
+  }
+
+  // --- UI hooks that would feed ManagePasswordsUIController's Views bubbles: silenced (Mode B). ---
+  void PromptUserToMovePasswordToAccount(
+      std::unique_ptr<password_manager::PasswordFormManagerForUI>) override {}
+  void ShowManualFallbackForSaving(std::unique_ptr<password_manager::PasswordFormManagerForUI>, bool,
+                                   bool) override {}
+  void HideManualFallbackForSaving() override {}
+  bool PromptUserToChooseCredentials(
+      std::vector<std::unique_ptr<password_manager::PasswordForm>>, const url::Origin&,
+      CredentialsCallback) override {
+    return false;
+  }
+  void PromptUserToEnableAutosignin() override {}
+  void NotifyUserAutoSignin(std::vector<std::unique_ptr<password_manager::PasswordForm>>,
+                            const url::Origin&) override {}
+  void AutomaticPasswordSave(std::unique_ptr<password_manager::PasswordFormManagerForUI>,
+                             bool) override {}
+  void NotifyUserCredentialsWereLeaked(password_manager::LeakedPasswordDetails) override {}
+  void NotifyKeychainError() override {}
+  void PasswordWasAutofilled(base::span<const password_manager::StoredCredential>,
+                             const url::Origin&,
+                             base::span<const password_manager::StoredCredential>, bool) override {}
+
+ private:
+  void Withdraw(bool notify) {
+    if (pending_id_.empty()) {
+      pending_.reset();
+      return;
+    }
+    std::string id = pending_id_;
+    pending_id_.clear();
+    pending_.reset();
+    PendingPasswordPrompts().erase(id);
+    if (notify && g_passwordSaveCanceledObserver) {
+      g_passwordSaveCanceledObserver(base::SysUTF8ToNSString(id));
+    }
+  }
+
+  std::unique_ptr<password_manager::PasswordFormManagerForUI> pending_;
+  bool pending_is_update_ = false;
+  std::string pending_id_;
+  base::WeakPtrFactory<MelonPasswordManagerClient> weak_factory_{this};
+};
+
+// Attach Chrome's autofill client + our password client to a (web) WebContents BEFORE it is inserted in
+// the host Browser's tab strip: TabHelpers::AttachTabHelpers (run by the TabModel ctor) uses
+// CreateForWebContents, which no-ops when the helper already exists — so ours wins. Order matters:
+// ChromeAutofillClient first (the password client observes its managers), and it expects ZoomController
+// + ContentInfoBarManager to exist.
+inline void MelonAttachPasswordEngine(content::WebContents* wc, Profile* profile) {
+  zoom::ZoomController::CreateForWebContents(wc);
+  infobars::ContentInfoBarManager::CreateForWebContents(wc);
+  autofill::AutofillClientProviderFactory::GetForProfile(profile).CreateClientForWebContents(wc);
+  if (!ChromePasswordManagerClient::FromWebContents(wc)) {
+    wc->SetUserData(ChromePasswordManagerClient::UserDataKey(),
+                    std::make_unique<MelonPasswordManagerClient>(wc));
+  }
+}
+
+// ungoogled-chromium defaults prefs::kCredentialsEnableService to FALSE (and the password manager +
+// autofill are gated on it). Turn it on (user pref) for every profile Melon resolves.
+inline void MelonEnsurePasswordPrefs(Profile* profile) {
+  if (!profile) {
+    return;
+  }
+  PrefService* prefs = profile->GetPrefs();
+  if (!prefs->GetBoolean(password_manager::prefs::kCredentialsEnableService)) {
+    prefs->SetBoolean(password_manager::prefs::kCredentialsEnableService, true);
+  }
+}
+
 }  // namespace melon
 
 std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::CreateLoginDelegate(
@@ -4695,6 +4850,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     // WebContents (TASK 1). GetLastUsedProfile returns a regular (non-OTR) profile.
     melon::KeepProfileAlive(profile);
     melon::MelonEnsureSpellcheck(profile);
+    melon::MelonEnsurePasswordPrefs(profile);
     NSLog(@"[MelonEngine] profileForId:'%@' -> DEFAULT profile path='%s' otr=%d", profileId,
           profile ? profile->GetPath().AsUTF8Unsafe().c_str() : "(null)",
           profile ? profile->IsOffTheRecord() : 0);
@@ -4764,6 +4920,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   }
   _profilesById[idStr] = profile;
   melon::MelonEnsureSpellcheck(profile);
+  melon::MelonEnsurePasswordPrefs(profile);
   // TASK 1: pin this per-Space profile alive for the app's life. Without this, once its transient
   // keep-alives churn to zero (e.g. an OTR layered over it is destroyed on private-tab close, or a
   // Space is switched away from), ProfileDestroyer would force-destroy it on a timer and crash via
@@ -5047,6 +5204,97 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   NSLog(@"[MelonEngine] PERMISSION_OBSERVER %@", handler ? @"installed" : @"cleared");
 }
 
+// Chrome-password-engine save/update prompt → shell banner (see melon::MelonPasswordManagerClient).
+- (void)setPasswordSaveObserver:(void (^)(NSString* promptId, NSView* view, NSString* origin,
+                                          NSString* username, BOOL isUpdate))handler {
+  if (!handler) {
+    melon::g_passwordSaveDispatch = nullptr;
+    return;
+  }
+  void (^h)(NSString*, NSView*, NSString*, NSString*, BOOL) = [handler copy];
+  __weak MelonEngine* weakSelf = self;
+  melon::g_passwordSaveDispatch = [h, weakSelf](const std::string& id, content::WebContents* wc,
+                                                const std::string& origin,
+                                                const std::string& username, bool is_update) {
+    MelonEngine* s = weakSelf;
+    if (!s) {
+      return;
+    }
+    NSView* found = nil;
+    for (auto& kv : s->_tabs) {
+      if (kv.second->contents() == wc) {
+        found = kv.first;
+        break;
+      }
+    }
+    h(base::SysUTF8ToNSString(id), found, base::SysUTF8ToNSString(origin),
+      base::SysUTF8ToNSString(username), is_update ? YES : NO);
+  };
+  NSLog(@"[MelonEngine] PASSWORD_SAVE_OBSERVER installed");
+}
+
+- (void)setPasswordSaveCanceledObserver:(void (^)(NSString* promptId))handler {
+  melon::g_passwordSaveCanceledObserver = [handler copy];
+}
+
+- (void)respondToPasswordPrompt:(NSString*)promptId action:(NSString*)action {
+  auto& pending = melon::PendingPasswordPrompts();
+  auto it = pending.find(base::SysNSStringToUTF8(promptId));
+  if (it == pending.end() || !it->second) {
+    NSLog(@"[MelonEngine] PASSWORD_PROMPT %@ -> %@ (stale)", promptId, action);
+    return;
+  }
+  base::WeakPtr<melon::MelonPasswordManagerClient> client = it->second;
+  client->Respond(base::SysNSStringToUTF8(action));
+  NSLog(@"[MelonEngine] PASSWORD_PROMPT %@ -> %@", promptId, action);
+}
+
+// One-time import of the shell's legacy Keychain-backed logins into this Space's Chrome login DB.
+- (NSInteger)importPasswords:(NSArray<NSDictionary<NSString*, NSString*>*>*)entries
+               intoProfileId:(NSString*)profileId {
+  Profile* profile = [self profileForId:profileId];
+  if (!profile) {
+    return 0;
+  }
+  scoped_refptr<password_manager::PasswordStoreInterface> store =
+      ProfilePasswordStoreFactory::GetForProfile(profile, ServiceAccessType::EXPLICIT_ACCESS);
+  if (!store) {
+    return 0;
+  }
+  std::vector<password_manager::StoredCredential> creds;
+  for (NSDictionary<NSString*, NSString*>* e in entries) {
+    GURL url(base::SysNSStringToUTF8(e[@"origin"]));
+    NSString* pw = e[@"password"];
+    // `blocked` = a legacy "Never save" origin → a blocklist entry (no username/password).
+    const bool blocked = [e[@"blocked"] isEqualToString:@"1"];
+    if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || (!blocked && pw.length == 0)) {
+      continue;
+    }
+    password_manager::StoredCredential c;
+    c.scheme = password_manager::PasswordForm::Scheme::kHtml;
+    c.url = url.GetWithEmptyPath();
+    c.action = c.url;
+    c.signon_realm = c.url.spec();
+    c.username_value =
+        blocked ? std::u16string() : base::UTF8ToUTF16(base::SysNSStringToUTF8(e[@"username"] ?: @""));
+    c.blocked_by_user = blocked;
+    if (!blocked) {
+      c.password_value =
+          password_manager::PasswordString(base::UTF8ToUTF16(base::SysNSStringToUTF8(pw)));
+    }
+    c.date_created = base::Time::Now();
+    c.date_password_modified = c.date_created;
+    c.in_store = password_manager::PasswordForm::Store::kProfileStore;
+    creds.push_back(std::move(c));
+  }
+  NSInteger n = (NSInteger)creds.size();
+  if (n > 0) {
+    store->AddLogins(std::move(creds));
+  }
+  NSLog(@"[MelonEngine] PASSWORD_IMPORT %ld login(s) -> profile '%@'", (long)n, profileId);
+  return n;
+}
+
 // Register the observer fired when a pending request is withdrawn (page navigated / tab closed) so
 // the shell can drop its card. Pass nil to clear.
 // Register the observer for Chromium-engine downloads (see MelonDownloadReporter). Pass nil to clear.
@@ -5178,6 +5426,11 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     if (auto* prm = permissions::PermissionRequestManager::FromWebContents(raw)) {
       prm->set_auto_response_for_test(permissions::PermissionRequestManager::ACCEPT_ALL);
     }
+  }
+
+  // Chrome's password engine for REAL web tabs (not internal tool views): attach before the strip insert.
+  if (!isInternal) {
+    melon::MelonAttachPasswordEngine(raw, profile);
   }
 
   // The NSView that hosts the renderer — exactly what content_shell adds as a subview

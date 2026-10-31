@@ -392,6 +392,24 @@ NS_ASSUME_NONNULL_BEGIN
 // size; subsequent changes arrive via the "MelonExtensionPopupResized" NSNotification.
 - (NSSize)extensionPopupPreferredSize;
 
+// Chrome's real password engine runs per WebContents; its Save/Update prompt is shown by the SHELL (Mode B has
+// no Browser toolbar to anchor Chrome's bubble). The observer fires on the UI thread when a login was
+// submitted and Chrome offers to save/update it: (promptId, view, origin "https://host", username, isUpdate).
+// Reply exactly once via -respondToPasswordPrompt:action: with action in {"save","never","notnow"}.
+- (void)setPasswordSaveObserver:(nullable void (^)(NSString* promptId, NSView* view, NSString* origin,
+                                                   NSString* username, BOOL isUpdate))handler
+    NS_SWIFT_NAME(setPasswordSaveObserver(_:));
+// Fired when a pending prompt is withdrawn before the user answered (navigation / tab closed).
+- (void)setPasswordSaveCanceledObserver:(nullable void (^)(NSString* promptId))handler
+    NS_SWIFT_NAME(setPasswordSaveCanceledObserver(_:));
+- (void)respondToPasswordPrompt:(NSString*)promptId action:(NSString*)action
+    NS_SWIFT_NAME(respondToPasswordPrompt(_:action:));
+// One-time import of logins from Melon's legacy Keychain-backed store into the Space's Chrome login DB.
+// Each entry: {origin, username, password}. Returns the number queued (async write).
+- (NSInteger)importPasswords:(NSArray<NSDictionary<NSString*, NSString*>*>*)entries
+                 intoProfileId:(NSString*)profileId
+    NS_SWIFT_NAME(importPasswords(_:intoProfileId:));
+
 // Cast (media router). canCastView: reports whether casting is available for the tab; castTabForView:
 // opens Chrome's Cast / device-picker dialog anchored to the tab.
 - (BOOL)canCastView:(NSView*)view;
