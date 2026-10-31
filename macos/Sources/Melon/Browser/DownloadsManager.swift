@@ -8,6 +8,8 @@ struct DownloadItem: Identifiable {
     var progress: Double
     var state: State
     var localURL: URL?
+    /// Human-readable failure reason when `state == .failed`.
+    var error: String?
     enum State { case active, done, failed }
 }
 
@@ -51,7 +53,13 @@ final class DownloadsManager: NSObject, ObservableObject, WKDownloadDelegate {
 
     func downloadDidFinish(_ download: WKDownload) { setState(download, .done, progress: 1) }
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-        setState(download, .failed)
+        NSLog("[Melon] download failed: %@", error.localizedDescription)
+        // A partial file is useless (and would shadow the name); remove it.
+        let partial = idFor[ObjectIdentifier(download)].flatMap { id in items.first { $0.id == id }?.localURL }
+        setState(download, .failed, error: error.localizedDescription)
+        if let partial, FileManager.default.fileExists(atPath: partial.path) {
+            Log.attempt("remove partial download") { try FileManager.default.removeItem(at: partial) }
+        }
     }
 
     // MARK: - Helpers
@@ -60,10 +68,11 @@ final class DownloadsManager: NSObject, ObservableObject, WKDownloadDelegate {
         guard let id = idFor[ObjectIdentifier(download)], let i = items.firstIndex(where: { $0.id == id }) else { return }
         items[i].progress = p
     }
-    private func setState(_ download: WKDownload, _ s: DownloadItem.State, progress: Double? = nil) {
+    private func setState(_ download: WKDownload, _ s: DownloadItem.State, progress: Double? = nil, error: String? = nil) {
         let key = ObjectIdentifier(download)
         if let id = idFor[key], let i = items.firstIndex(where: { $0.id == id }) {
             items[i].state = s
+            items[i].error = error
             if let progress { items[i].progress = progress }
         }
         obs[key]?.invalidate(); obs[key] = nil; idFor[key] = nil

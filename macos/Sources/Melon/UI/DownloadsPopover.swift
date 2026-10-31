@@ -43,8 +43,9 @@ struct DownloadsPopover: View {
                     if d.state == .active {
                         ProgressView(value: d.progress).controlSize(.small)
                     } else {
-                        Text(d.state == .done ? "Completed" : "Failed")
-                            .font(.system(size: 10)).foregroundStyle(Theme.textFaint)
+                        Text(d.state == .done ? "Completed" : "Failed" + (d.error.map { " — \($0)" } ?? ""))
+                            .font(.system(size: 10)).foregroundStyle(d.state == .failed ? Theme.needsYou : Theme.textFaint)
+                            .lineLimit(2)
                     }
                 }
                 Spacer()

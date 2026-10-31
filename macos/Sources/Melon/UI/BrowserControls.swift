@@ -282,7 +282,7 @@ private struct BrowserControlsPopover: View {
         engine.printToPDF!(host.view) { data in
             guard let data, !data.isEmpty else { return }
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("Melon Page.pdf")
-            try? data.write(to: url); NSWorkspace.shared.open(url)
+            if Log.attempt("write page PDF", { try data.write(to: url) }) != nil { NSWorkspace.shared.open(url) }
         }
     }
     private func loadFolder() {
@@ -728,4 +728,48 @@ private struct ControlsPopupHost: NSViewRepresentable {
 
     /// An always-opaque NSView so AppKit never blends it with the popover material behind it.
     final class OpaqueContainer: NSView { override var isOpaque: Bool { true } }
+}
+
+
+/// Fallback for macOS < 15.4 where the full control center (built on the Web Extensions APIs) is
+/// unavailable: a plain menu with navigation (when the address bar is compact), screenshot, share,
+/// zoom and DevTools, so no core action disappears on older systems.
+struct LegacyControlsMenu: View {
+    @ObservedObject var browser: BrowserModel
+    let tabId: UUID
+    var accentHex: String?
+    var compact: Bool = false
+
+    var body: some View {
+        let info = browser.info(tabId)
+        Menu {
+            if compact {
+                Button("Back") { browser.back(tabId) }.disabled(!(info?.canGoBack ?? false))
+                Button("Forward") { browser.forward(tabId) }.disabled(!(info?.canGoForward ?? false))
+                Button("Reload") { browser.reload(tabId) }
+                Divider()
+            }
+            Button("Screenshot…") {
+                guard let window = browser.hostView?.window ?? NSApp.keyWindow else { return }
+                browser.focusPane(tabId)
+                ScreenshotCapture.shared.begin(browser: browser, over: window)
+            }
+            Button("Share…") {
+                guard let u = info?.url, let url = URL(string: u), let cv = NSApp.keyWindow?.contentView else { return }
+                NSSharingServicePicker(items: [url]).show(relativeTo: .zero, of: cv, preferredEdge: .minY)
+            }
+            Divider()
+            Button("Zoom In") { browser.zoomIn() }
+            Button("Zoom Out") { browser.zoomOut() }
+            Button("Actual Size") { browser.zoomReset() }
+            Divider()
+            Button("Developer Tools") { browser.hostView?.toggleDevTools(for: tabId) }
+        } label: {
+            Image(systemName: "slider.horizontal.3").font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Theme.frameText(accentHex).opacity(0.82))
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .frame(width: 30, height: 30)
+        .help("Controls")
+    }
 }

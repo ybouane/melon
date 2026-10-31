@@ -54,6 +54,9 @@ struct PaneHeader: View {
                         if #available(macOS 15.4, *) {
                             BrowserControlsButton(browser: browser, tabId: tabId, accentHex: accent,
                                                   refreshKey: extKey, compact: compact)
+                        } else {
+                            // macOS < 15.4: no Web Extensions / control center; keep the essentials reachable.
+                            LegacyControlsMenu(browser: browser, tabId: tabId, accentHex: accent, compact: compact)
                         }
                     }
                     if split { splitPaneMenu }
