@@ -2,7 +2,7 @@
   "name": "melon",
   "version": "0.0.1",
   "private": true,
-  "description": "Melon — an AI-first, project-centric, Chromium-based browser (native macOS shell + ungoogled-chromium engine fork + Node/TS Core). See PLAN.md.",
+  "description": "Melon \u2014 an AI-first, project-centric, Chromium-based browser (native macOS shell + ungoogled-chromium engine fork + Node/TS Core). See PLAN.md.",
   "license": "GPL-3.0-or-later",
   "packageManager": "pnpm@9.15.9",
   "engines": {
@@ -17,10 +17,20 @@
     "dev:host": "pnpm --filter @melon/browser-chrome dev",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
-    "clean": "pnpm -r exec rm -rf dist .turbo *.tsbuildinfo && rm -rf node_modules/.cache"
+    "clean": "pnpm -r exec rm -rf dist .turbo *.tsbuildinfo && rm -rf node_modules/.cache",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write eslint.config.js core/src/log.ts core/src/retry.ts core/test/resilience.test.ts apps/browser-chrome/src/panes/util.test.ts apps/browser-chrome/src/toolUrl.test.ts",
+    "format:check": "prettier --check eslint.config.js core/src/log.ts core/src/retry.ts core/test/resilience.test.ts apps/browser-chrome/src/panes/util.test.ts apps/browser-chrome/src/toolUrl.test.ts"
   },
   "devDependencies": {
+    "@eslint/js": "^9",
     "@types/node": "^20.14.0",
-    "typescript": "^5.5.4"
+    "eslint": "^9",
+    "eslint-plugin-react-hooks": "^5",
+    "globals": "^17.13.0",
+    "prettier": "^3",
+    "typescript": "^5.5.4",
+    "typescript-eslint": "^8"
   }
 }
