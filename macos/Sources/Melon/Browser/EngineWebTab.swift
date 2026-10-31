@@ -21,6 +21,9 @@ final class EngineWebTab: NSObject, WebTabHosting {
     var view: NSView { webUIView ?? contentsView }
     var underlyingWebView: WKWebView? { nil }
 
+    /// The profile this tab's WebContents belong to (chrome:// pages opened in this tab use the same one).
+    private let profileId: String
+
     init(id: UUID, spaceId: String?, kind: TabKind, incognito: Bool = false) {
         self.info = TabInfo(id: id, kind: kind, spaceId: spaceId, incognito: incognito)
         // Guaranteed non-nil by the factory's `isAvailable` check.
@@ -31,6 +34,7 @@ final class EngineWebTab: NSObject, WebTabHosting {
         // Incognito → an off-the-record profile layered over this profile (the engine resolves
         // "incognito:<id>" to base.GetPrimaryOTRProfile); else the persistent profile.
         let profileId = incognito ? "incognito:\(base)" : base
+        self.profileId = profileId
         // Tool views (terminal/screenshot/editor/…) are internal, trusted, chromeless views — no
         // extension injection, no Web Store, permissions auto-allow. Fall back to a regular view if the
         // engine predates the internal variant.
@@ -55,6 +59,7 @@ final class EngineWebTab: NSObject, WebTabHosting {
         self.info.url = url
         self.engine = EngineBridge.shared.engine!
         self.contentsView = adoptedView
+        self.profileId = spaceId.flatMap { SpaceProfiles.map[$0] } ?? spaceId ?? "default"
         super.init()
         engine.observe(contentsView) { [weak self] state in
             Task { @MainActor in self?.applyEngineState(state) }
@@ -73,7 +78,7 @@ final class EngineWebTab: NSObject, WebTabHosting {
     /// Browser (so FindBrowserWithTab resolves) and hands back the view; we swap it in and observe its
     /// state so the tab behaves like any other tab.
     func enterChromeWebUI(_ url: URL) -> Bool {
-        guard let v = engine.makeWebUIView?(url.absoluteString) ?? nil else { return false }
+        guard let v = (engine.makeWebUIView?(url.absoluteString, profileId: profileId) ?? engine.makeWebUIView?(url.absoluteString)) ?? nil else { return false }
         if let old = webUIView, old !== v { engine.closeWebUIView?(old) }
         webUIView = v
         engine.observeWebUI?(v) { [weak self] state in

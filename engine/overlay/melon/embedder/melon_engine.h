@@ -331,6 +331,7 @@ NS_ASSUME_NONNULL_BEGIN
 // Browser so it renders instead of crashing in Mode B; returns the view for the shell to put in a window.
 // The shell calls -closeWebUIView: when the window closes.
 - (nullable NSView*)makeWebUIView:(NSString*)urlString;
+- (nullable NSView*)makeWebUIView:(NSString*)urlString profileId:(NSString*)profileId;
 - (void)closeWebUIView:(NSView*)view;
 // Trigger a keyless Web-Store install for an extension id (routes via the engine, §15). Downloads
 // the .crx from the Google CRX endpoint (prodversion=120.0.6099.0) and installs it via

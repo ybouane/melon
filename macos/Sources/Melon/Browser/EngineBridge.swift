@@ -206,6 +206,8 @@ final class EngineBridge {
     /// Host a Browser-dependent chrome:// WebUI page (chrome://settings, …) in a windowless host Browser
     /// (so it renders instead of crashing). Returns the view to put in a window; nil if unavailable.
     @objc optional func makeWebUIView(_ urlString: String) -> NSView?
+    /// Same, hosted in the given Space profile's host Browser (so profile-scoped chrome:// pages show that Space's data).
+    @objc(makeWebUIView:profileId:) optional func makeWebUIView(_ urlString: String, profileId: String) -> NSView?
     @objc(closeWebUIView:) optional func closeWebUIView(_ view: NSView)
     /// Observe an in-tab WebUI page's chrome state (title/url/favicon/loading), so the tab reflects it
     /// like any other tab. The WebContents is owned by the host Browser; `view` is its native view.

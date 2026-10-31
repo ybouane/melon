@@ -123,6 +123,8 @@
 #include "components/content_settings/core/common/content_settings_types.h"
 // Chrome's real password engine per WebContents (see MelonPasswordManagerClient).
 #include "chrome/browser/password_manager/chrome_password_manager_client.h"
+#include "chrome/browser/password_manager/factories/password_manager_settings_service_factory.h"
+#include "components/password_manager/core/browser/password_manager_settings_service.h"
 #include "chrome/browser/password_manager/factories/profile_password_store_factory.h"
 #include "chrome/browser/ui/autofill/autofill_client_provider.h"
 #include "chrome/browser/ui/autofill/autofill_client_provider_factory.h"
@@ -3955,9 +3957,35 @@ class MelonPasswordManagerClient : public ChromePasswordManagerClient {
   explicit MelonPasswordManagerClient(content::WebContents* wc) : ChromePasswordManagerClient(wc) {}
   ~MelonPasswordManagerClient() override { Withdraw(/*notify=*/true); }
 
+  // Diagnostics: report WHY saving/filling is gated off (store missing, setting off — e.g. an extension such as
+  // iCloud Passwords controls the pref —, OTR, ...), once per origin.
+  bool IsSavingAndFillingEnabled(const url::Origin& origin, base::optional_ref<const GURL> url) const override {
+    const bool r = ChromePasswordManagerClient::IsSavingAndFillingEnabled(origin, url);
+    static base::NoDestructor<std::set<std::string>> logged_off;
+    if (!r && logged_off->insert(origin.Serialize()).second) {
+      PrefService* dp = Profile::FromBrowserContext(web_contents()->GetBrowserContext())->GetPrefs();
+      const char* kp = password_manager::prefs::kCredentialsEnableService;
+      NSLog(@"[MelonEngine] PASSWORD_GATE pref %s value=%d managed=%d userModifiable=%d hasUserValue=%d", kp,
+            dp->GetBoolean(kp), dp->IsManagedPreference(kp), dp->IsUserModifiablePreference(kp),
+            dp->GetUserPrefValue(kp) != nullptr);
+      password_manager::PasswordManagerSettingsService* ss =
+          PasswordManagerSettingsServiceFactory::GetForProfile(
+              Profile::FromBrowserContext(web_contents()->GetBrowserContext()));
+      NSLog(@"[MelonEngine] PASSWORD_GATE saving+filling OFF: settingsService=%d offerToSave=%d otr=%d filling=%d "
+            @"store=%d opaque=%d",
+            ss != nullptr,
+            ss ? ss->IsSettingEnabled(password_manager::PasswordManagerSetting::kOfferToSavePasswords) : -1,
+            IsOffTheRecord(), IsFillingEnabled(origin, url), GetProfilePasswordStore() != nullptr,
+            origin.opaque());
+    }
+    return r;
+  }
+
   bool PromptUserToSaveOrUpdatePassword(
       std::unique_ptr<password_manager::PasswordFormManagerForUI> form_to_save,
       bool is_update) override {
+    NSLog(@"[MelonEngine] PASSWORD_CLIENT PromptUserToSaveOrUpdatePassword is_update=%d url=%s", is_update,
+          web_contents()->GetLastCommittedURL().spec().c_str());
     // Same gate as Chrome: only offer on "webby" URLs.
     if (!CanShowBubbleOnURL(web_contents()->GetLastCommittedURL())) {
       return false;
@@ -4058,7 +4086,8 @@ inline void MelonAttachPasswordEngine(content::WebContents* wc, Profile* profile
   zoom::ZoomController::CreateForWebContents(wc);
   infobars::ContentInfoBarManager::CreateForWebContents(wc);
   autofill::AutofillClientProviderFactory::GetForProfile(profile).CreateClientForWebContents(wc);
-  if (!ChromePasswordManagerClient::FromWebContents(wc)) {
+  const bool had_client = ChromePasswordManagerClient::FromWebContents(wc) != nullptr;
+  if (!had_client) {
     wc->SetUserData(ChromePasswordManagerClient::UserDataKey(),
                     std::make_unique<MelonPasswordManagerClient>(wc));
   }
@@ -4074,6 +4103,8 @@ inline void MelonEnsurePasswordPrefs(Profile* profile) {
   if (!prefs->GetBoolean(password_manager::prefs::kCredentialsEnableService)) {
     prefs->SetBoolean(password_manager::prefs::kCredentialsEnableService, true);
   }
+  NSLog(@"[MelonEngine] PASSWORD_PREFS profile=%s credentials_enable_service=%d", profile->GetPath().BaseName().AsUTF8Unsafe().c_str(),
+        prefs->GetBoolean(password_manager::prefs::kCredentialsEnableService));
 }
 
 }  // namespace melon
@@ -6817,7 +6848,14 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 // Browser's tab strip so FindBrowserWithTab resolves (no crash). Returns the WebContents' NSView for the
 // shell to put in a window; nil if the browser isn't up or the URL isn't a chrome:// page.
 - (NSView*)makeWebUIView:(NSString*)urlString {
-  Browser* browser = [self webUIBrowser];
+  return [self makeWebUIView:urlString profileId:@"default"];
+}
+
+// Same, but hosted in the given Space profile's host Browser, so profile-scoped pages (password manager,
+// history, settings, extensions) show THAT Space's data — the one its tabs write to.
+- (NSView*)makeWebUIView:(NSString*)urlString profileId:(NSString*)profileId {
+  Profile* webui_profile = [self profileForId:profileId.length ? profileId : @"default"];
+  Browser* browser = webui_profile ? [self hostBrowserForProfile:webui_profile] : nil;
   if (!browser) {
     return nil;
   }
