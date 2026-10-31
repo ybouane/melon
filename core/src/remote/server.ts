@@ -77,7 +77,7 @@ export interface RemoteServer {
 const isLoopback = (h: string): boolean => h === "127.0.0.1" || h === "::1" || h === "localhost";
 const EVENT_SCOPE: Record<string, Scope | null> = {
   "agent.event": "agents", "agent.updated": "agents", "fs.changed": "fs", "git.changed": "git",
-  "lsp.diagnostics": "lsp", "notes.changed": "notes", "task.updated": "tasks",
+  "lsp.diagnostics": "lsp", "lsp.status": "lsp", "pty.status": "pty", "notes.changed": "notes", "task.updated": "tasks",
 };
 const RING = 20_000;
 

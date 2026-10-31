@@ -12,17 +12,11 @@ import type { TerminalSession } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import { logWarn } from "../log.js";
 import { openText, sealText } from "../secrets-store.js";
+import { sshBin } from "../remote/ssh.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
+import { createReconnectingPty, remoteShellCommand, type IPtyLike, type PtyConnStatus } from "./remote-pty.js";
 
 const SCROLLBACK_CAP = 256 * 1024; // keep the last ~256KB of each terminal's output
-
-interface IPtyLike {
-  onData(cb: (data: string) => void): void;
-  onExit(cb: (e: { exitCode: number }) => void): void;
-  write(data: string): void;
-  resize(cols: number, rows: number): void;
-  kill(): void;
-}
 
 interface NodePty {
   spawn(
@@ -110,23 +104,25 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         let sessionShell: string;
         if (remote) {
           // Remote space: the PTY runs an ssh session into the host (Codex model — OpenSSH handles auth
-          // from ~/.ssh/config). Force a TTY (-tt); cd into the remote project path, then a login shell.
-          // ${SHELL:-/bin/bash} guards a remote where $SHELL is unset (otherwise `exec  -l` exits at once
-          // → an instant "session ended"). Skip cd for "~"/empty so a literal-tilde cd can't fail.
+          // from ~/.ssh/config). Force a TTY (-tt). The remote command cds into the project and attaches to a
+          // persistent tmux/screen session (when available) so an auto-reconnect resumes the SAME shell.
           const rp = space.folder?.path ?? "";
-          const cd = rp && rp !== "~" ? `cd '${rp.replace(/'/g, "'\\''")}' 2>/dev/null; ` : "";
-          const remoteCmd = `${cd}exec "\${SHELL:-/bin/bash}" -l`;
-          p = lib.spawn(
-            "ssh",
-            ["-tt", "-o", "ConnectTimeout=12", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", remote, remoteCmd],
-            {
-              name: "xterm-256color",
-              cols,
-              rows,
-              cwd: processEnv.HOME ?? ".",
-              env: processEnv,
-            },
-          );
+          const remoteCmd = remoteShellCommand(rp, sid, processEnv.MELON_REMOTE_PERSIST !== "0");
+          const emitStatus = (st: PtyConnStatus) => ctx.bus.emit("pty.status", { spaceId, id, sid, ...st });
+          p = createReconnectingPty({
+            cols,
+            rows,
+            onStatus: emitStatus,
+            maxAttempts: Number(processEnv.MELON_PTY_RECONNECT_ATTEMPTS) || undefined,
+            baseMs: Number(processEnv.MELON_PTY_RECONNECT_BASE_MS) || undefined,
+            establishedMs: Number(processEnv.MELON_PTY_ESTABLISHED_MS) || undefined,
+            spawn: (c, r) =>
+              lib.spawn(
+                sshBin(),
+                ["-tt", "-o", "ConnectTimeout=12", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", remote, remoteCmd],
+                { name: "xterm-256color", cols: c, rows: r, cwd: processEnv.HOME ?? ".", env: processEnv },
+              ),
+          });
           sessionCwd = rp || "~";
           sessionShell = `ssh ${remote}`;
         } else {

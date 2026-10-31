@@ -13,6 +13,31 @@ import type {
   Task,
 } from "@melon/types";
 
+export type ConnState = "connecting" | "reconnecting" | "connected" | "failed";
+export interface ConnError { code: string; message: string; retryable: boolean }
+export interface PtyStatusEvent {
+  spaceId: string;
+  id: string;
+  sid?: string;
+  state: ConnState;
+  /** Reconnect attempt number (0 until the first retry). */
+  attempt: number;
+  maxAttempts: number;
+  /** Backoff before the next attempt (reconnecting only). */
+  delayMs?: number;
+  error?: ConnError;
+}
+export interface LspStatusEvent {
+  spaceId: string;
+  /** Language-server binary (e.g. typescript-language-server). */
+  server: string;
+  state: ConnState;
+  attempt: number;
+  maxAttempts: number;
+  delayMs?: number;
+  error?: ConnError;
+}
+
 export interface CoreEvents {
   "space.updated": { space: Space };
   "space.removed": { id: string };
@@ -20,6 +45,10 @@ export interface CoreEvents {
   "git.changed": { spaceId: string; status: GitStatus };
   /** Server-pushed diagnostics for an open document (path is Space-relative). */
   "lsp.diagnostics": { spaceId: string; path: string; diagnostics: LspDiagnostic[] };
+  /** Remote (ssh) terminal connection lifecycle; `id` is the terminal/stream id. */
+  "pty.status": PtyStatusEvent;
+  /** Remote (ssh) language-server connection lifecycle. */
+  "lsp.status": LspStatusEvent;
   "agent.event": { runId: string; event: AgentEvent; /** Durable per-run sequence number (SQLite event log). */ seq?: number };
   "agent.updated": { run: AgentRun };
   "task.updated": { spaceId: string; task: Task };
