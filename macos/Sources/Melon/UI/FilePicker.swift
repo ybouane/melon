@@ -238,7 +238,7 @@ private struct FilePickerView: View {
     private func load(_ d: String) {
         loading = true; dir = d; entries = []   // clear so the spinner shows (esp. for slow remote loads)
         Task {
-            let list = (try? await model.client.call("fs.tree", params: ["spaceId": spaceId, "dir": d], as: [FsEntry].self)) ?? []
+            let list = (await model.client.tryCall("fs.tree", params: ["spaceId": spaceId, "dir": d], as: [FsEntry].self)) ?? []
             await MainActor.run { entries = list; loading = false; sel = 0; searchFocused = true }
         }
     }
@@ -276,7 +276,7 @@ private struct FilePickerView: View {
 
     private func mutate(_ method: String, _ params: [String: Any]) {
         Task {
-            _ = try? await model.client.callRaw(method, params: params)
+            _ = await model.client.tryRaw(method, params: params)
             await MainActor.run { load(dir) }
         }
     }

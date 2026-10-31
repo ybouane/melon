@@ -962,7 +962,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if mode == .newTab, let sid = browser.currentSpaceId ?? model.activeSpaceId {
             omni.provider = { [weak self] query in
                 guard let self else { return [] }
-                let data = try? await self.model.client.callRaw("search.files",
+                let data = await self.model.client.tryRaw("search.files",
                                                                 params: ["spaceId": sid, "query": query, "limit": 8])
                 guard let data, let paths = try? JSONSerialization.jsonObject(with: data) as? [String] else { return [] }
                 return paths.map { path in

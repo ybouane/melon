@@ -105,7 +105,7 @@ final class ConnectionsModel: ObservableObject {
         catch { self.error = error.localizedDescription; return nil }
     }
     private func quiet<T: Decodable>(_ method: String, _ params: [String: Any] = [:], as: T.Type) async -> T? {
-        try? await client.call(method, params: params, as: T.self)
+        await client.tryCall(method, params: params, as: T.self)
     }
 
     /// Cheap, frequent: connection state + Melon Connect progress.
@@ -137,7 +137,7 @@ final class ConnectionsModel: ObservableObject {
     func connectEnv(_ id: String) async { await run("c:\(id)") { _ = await rpc("remote.connect", ["environmentId": id], as: EnvironmentInfo.self) } }
     func disconnectEnv(_ id: String) async { await run("c:\(id)") { _ = await rpc("remote.disconnect", ["environmentId": id], as: EnvironmentInfo.self) } }
     func removeEnv(_ id: String) async {
-        await run("c:\(id)") { _ = try? await client.callRaw("remote.remove", params: ["environmentId": id]) }
+        await run("c:\(id)") { _ = await client.tryRaw("remote.remove", params: ["environmentId": id]) }
     }
     func loadDiagnostics(_ id: String) async {
         if let d = await rpc("remote.diagnostics", ["environmentId": id], as: [DiagLine].self) { diagnostics = d }
@@ -169,7 +169,7 @@ final class ConnectionsModel: ObservableObject {
         if !on { pairing = nil }
     }
     func createPairing() async { await run("pairing") { pairing = await rpc("remote.pairingCreate", ["ttlSec": 300], as: PairingInfo.self) } }
-    func revoke(_ id: String) async { await run("dev:\(id)") { _ = try? await client.callRaw("remote.revokeDevice", params: ["deviceId": id]) } }
+    func revoke(_ id: String) async { await run("dev:\(id)") { _ = await client.tryRaw("remote.revokeDevice", params: ["deviceId": id]) } }
     func rotateKeys() async { await run("rotate") { _ = await rpc("remote.rotateKeys", as: [String: String].self) } }
 
     func connectSignIn() async { await run("signin") { if let c = await rpc("remote.connectSignIn", as: ConnectInfo.self) { connect = c } } }

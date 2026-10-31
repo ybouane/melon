@@ -368,7 +368,7 @@ struct SpaceConnectionStatus: View {
     }
 
     private func load() async {
-        guard !sshHost.isEmpty, let all = try? await client.call("remote.environments", as: [EnvironmentInfo].self) else { return }
+        guard !sshHost.isEmpty, let all = await client.tryCall("remote.environments", as: [EnvironmentInfo].self) else { return }
         env = all.first { $0.sshHost == sshHost }
     }
 }

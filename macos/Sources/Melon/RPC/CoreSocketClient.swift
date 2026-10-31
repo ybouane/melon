@@ -108,25 +108,55 @@ enum CoreSocket {
 
     // MARK: - Public API
 
-    /// One-shot request/response over a fresh connection (off the main thread). Calls back on main.
-    static func request(method: String, path: String, contentType: String? = nil, body: Data = Data(),
-                        completion: @escaping (Response?) -> Void) {
-        guard let socketPath = sockPath else { DispatchQueue.main.async { completion(nil) }; return }
-        DispatchQueue.global(qos: .userInitiated).async {
-            var headers: [String: String] = [:]
-            if let contentType { headers["content-type"] = contentType }
-            guard let fd = connectFD(socketPath) else { DispatchQueue.main.async { completion(nil) }; return }
-            defer { close(fd) }
-            guard writeRequest(fd, method: method, url: path, headers: headers, body: body),
-                  let resp = readFullResponse(fd) else { DispatchQueue.main.async { completion(nil) }; return }
-            DispatchQueue.main.async { completion(resp) }
+    /// Typed transport failure for one-shot requests.
+    enum Failure: Error { case disconnected, timeout, io }
+
+    /// Default per-request I/O timeout (idle: applies to each blocking read/write, so a large streaming
+    /// upload/response that keeps making progress is not cut off).
+    static let defaultTimeout: TimeInterval = 30
+
+    private static func setTimeouts(_ fd: Int32, _ seconds: TimeInterval) {
+        var tv = timeval(tv_sec: Int(seconds), tv_usec: Int32((seconds - floor(seconds)) * 1_000_000))
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+    }
+
+    /// One-shot request/response with a typed result. Runs off the main thread.
+    static func requestResult(method: String, path: String, contentType: String? = nil, body: Data = Data(),
+                              timeout: TimeInterval = defaultTimeout) async -> Result<Response, Failure> {
+        guard let socketPath = sockPath else { return .failure(.disconnected) }
+        return await withCheckedContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async {
+                var headers: [String: String] = [:]
+                if let contentType { headers["content-type"] = contentType }
+                guard let fd = connectFD(socketPath) else { cont.resume(returning: .failure(.disconnected)); return }
+                defer { close(fd) }
+                setTimeouts(fd, timeout)
+                guard writeRequest(fd, method: method, url: path, headers: headers, body: body) else {
+                    let e = errno
+                    cont.resume(returning: .failure(e == EAGAIN || e == EWOULDBLOCK ? .timeout : .io)); return
+                }
+                guard let resp = readFullResponse(fd) else {
+                    let e = errno
+                    cont.resume(returning: .failure(e == EAGAIN || e == EWOULDBLOCK ? .timeout : .io)); return
+                }
+                cont.resume(returning: .success(resp))
+            }
         }
     }
 
-    /// async/await wrapper around `request`.
-    static func request(method: String, path: String, contentType: String? = nil, body: Data = Data()) async -> Response? {
-        await withCheckedContinuation { cont in
-            request(method: method, path: path, contentType: contentType, body: body) { cont.resume(returning: $0) }
+    /// One-shot request/response over a fresh connection (off the main thread). Calls back on main.
+    /// nil on any failure (see `requestResult` for the typed variant).
+    static func request(method: String, path: String, contentType: String? = nil, body: Data = Data(),
+                        timeout: TimeInterval = 120, completion: @escaping (Response?) -> Void) {
+        Task {
+            let r = await requestResult(method: method, path: path, contentType: contentType, body: body, timeout: timeout)
+            await MainActor.run {
+                if case .success(let resp) = r { completion(resp) } else {
+                    NSLog("[Melon] CoreSocket \(method) \(path) failed: \(r)")
+                    completion(nil)
+                }
+            }
         }
     }
 

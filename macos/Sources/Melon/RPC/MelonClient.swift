@@ -56,26 +56,65 @@ final class MelonClient: NSObject {
         onEvent?(event, payloadData)
     }
 
-    /// Invoke an RPC method, decoding the result into a Decodable type.
-    func call<T: Decodable>(_ method: String, params: [String: Any] = [:], as type: T.Type) async throws -> T {
-        let data = try await callRaw(method, params: params)
-        return try JSONDecoder().decode(T.self, from: data)
+    /// Methods that legitimately run long (agent turns, installs, clones, remote connects); they get a
+    /// longer idle timeout than the default.
+    private static let longMethodPrefixes = ["agents.", "ssh.", "remote.", "git.clone", "extensions.", "search."]
+    static func defaultTimeout(for method: String) -> TimeInterval {
+        longMethodPrefixes.contains { method.hasPrefix($0) } ? 180 : 30
     }
 
-    /// Invoke an RPC method, returning the raw `result` JSON bytes.
-    func callRaw(_ method: String, params: [String: Any] = [:]) async throws -> Data {
+    /// Invoke an RPC method, decoding the result into a Decodable type.
+    func call<T: Decodable>(_ method: String, params: [String: Any] = [:], timeout: TimeInterval? = nil, as type: T.Type) async throws -> T {
+        let data = try await callRaw(method, params: params, timeout: timeout)
+        do { return try JSONDecoder().decode(T.self, from: data) }
+        catch { throw RPCError.badResponse("\(method): \(error.localizedDescription)") }
+    }
+
+    /// Like `call` but logs a failure and returns nil (for fire-and-forget / best-effort calls).
+    func tryCall<T: Decodable>(_ method: String, params: [String: Any] = [:], as type: T.Type) async -> T? {
+        await Log.attemptAsync("rpc \(method)") { try await self.call(method, params: params, as: type) }
+    }
+    /// Like `callRaw` but logs a failure and returns nil.
+    func tryRaw(_ method: String, params: [String: Any] = [:]) async -> Data? {
+        await Log.attemptAsync("rpc \(method)") { try await self.callRaw(method, params: params) }
+    }
+
+    /// Invoke an RPC method, returning the raw `result` JSON bytes. Throws a typed `RPCError`.
+    func callRaw(_ method: String, params: [String: Any] = [:], timeout: TimeInterval? = nil) async throws -> Data {
         let reqBody = try JSONSerialization.data(withJSONObject: ["method": method, "params": params])
-        guard let resp = await CoreSocket.request(method: "POST", path: "/__melon/rpc", contentType: "application/json", body: reqBody) else {
-            throw NSError(domain: "Melon", code: -1, userInfo: [NSLocalizedDescriptionKey: "core unreachable"])
+        let t = timeout ?? Self.defaultTimeout(for: method)
+        let resp: CoreSocket.Response
+        switch await CoreSocket.requestResult(method: "POST", path: "/__melon/rpc", contentType: "application/json", body: reqBody, timeout: t) {
+        case .success(let r): resp = r
+        case .failure(.timeout): throw RPCError.timeout(method: method, seconds: t)
+        case .failure(.disconnected): throw RPCError.disconnected
+        case .failure(.io): throw RPCError.disconnected
         }
         guard let obj = try? JSONSerialization.jsonObject(with: resp.body) as? [String: Any] else {
-            throw NSError(domain: "Melon", code: -1, userInfo: [NSLocalizedDescriptionKey: "bad rpc response"])
+            throw RPCError.badResponse("\(method): HTTP \(resp.status), unparseable body")
         }
         if (obj["ok"] as? Bool) == true {
             let result = obj["result"] ?? NSNull()
             return (try? JSONSerialization.data(withJSONObject: result, options: [.fragmentsAllowed])) ?? Data("null".utf8)
         }
-        let msg = (obj["error"] as? [String: Any])?["message"] as? String ?? "rpc error"
-        throw NSError(domain: "Melon", code: -1, userInfo: [NSLocalizedDescriptionKey: msg])
+        let err = obj["error"] as? [String: Any]
+        throw RPCError.server(code: err?["code"].map { "\($0)" } ?? "error", message: err?["message"] as? String ?? "rpc error")
+    }
+}
+
+/// Typed failure of a Core RPC call — never a silent hang: every call is bounded by a timeout.
+enum RPCError: LocalizedError {
+    case timeout(method: String, seconds: TimeInterval)
+    case disconnected
+    case server(code: String, message: String)
+    case badResponse(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .timeout(let m, let s): return "Core did not answer \(m) within \(Int(s))s"
+        case .disconnected: return "Core is unreachable"
+        case .server(_, let msg): return msg
+        case .badResponse(let d): return "Bad response from Core (\(d))"
+        }
     }
 }

@@ -9,7 +9,7 @@ extension AppModel {
     /// Fetch the selectable models (Claude / Codex / Cursor / OpenCode / Mock) and their availability.
     func loadAgentModels() {
         Task {
-            guard let data = try? await client.callRaw("agents.models"),
+            guard let data = await client.tryRaw("agents.models"),
                   let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
             agentModels = arr.map {
                 AgentModelOption(id: ($0["id"] as? String) ?? "",
@@ -51,7 +51,7 @@ extension AppModel {
     func respondPermission(runId: String, requestId: String, allow: Bool) {
         let decision: [String: Any] = allow ? ["decision": "allow"] : ["decision": "deny"]
         Task {
-            _ = try? await client.callRaw("agents.permission",
+            _ = await client.tryRaw("agents.permission",
                                           params: ["runId": runId, "requestId": requestId, "decision": decision])
         }
         // Mark the matching permission entry resolved so its buttons disappear.
@@ -65,7 +65,7 @@ extension AppModel {
 
     /// Interrupt (terminate) a running agent.
     func interruptAgent(runId: String) {
-        Task { _ = try? await client.callRaw("agents.interrupt", params: ["runId": runId]) }
+        Task { _ = await client.tryRaw("agents.interrupt", params: ["runId": runId]) }
     }
 
     /// Fold one normalized AgentEvent dict into the run's console log.
