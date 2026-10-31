@@ -16,7 +16,7 @@
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createServer as createNetServer, type Server as NetServer, type Socket } from "node:net";
-import { createReadStream, existsSync, statSync, unlinkSync } from "node:fs";
+import { chmodSync, createReadStream, existsSync, statSync, unlinkSync } from "node:fs";
 import { extname, join, normalize, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
@@ -34,6 +34,7 @@ import { authorize } from "../remote/authz.js";
 import type { CoreContext } from "../ctx.js";
 import type { Router } from "../router.js";
 import { logDebug } from "../log.js";
+import { parseByteRange, tcpDenial, unixOriginDenial } from "./guard.js";
 
 export interface SyncServer {
   port: number;
@@ -177,6 +178,7 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
   const shots = new Map<string, Buffer>();
   const clips = new Map<string, Buffer>();
   const STASH_CAP = 16;
+  const STASH_BYTES_CAP = 1024 * 1024 * 1024; // total across both stashes (16 x 512MB would be 8GB of RAM)
 
   // Core → view downlink sinks: every open `GET /__melon/events` response (one per tool tab). Bus
   // events and raw stream frames fan out to all of them plus any legacy WebSocket; the client filters
@@ -211,7 +213,13 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
   function stashBuf(body: Buffer, store: Map<string, Buffer>, cap: number): string {
     const id = randomUUID();
     store.set(id, body);
-    while (store.size > cap) {
+    const total = (): number => {
+      let n = 0;
+      for (const b of shots.values()) n += b.length;
+      for (const b of clips.values()) n += b.length;
+      return n;
+    };
+    while (store.size > cap || (store.size > 1 && total() > STASH_BYTES_CAP)) {
       const oldest = store.keys().next().value;
       if (oldest === undefined) break;
       store.delete(oldest);
@@ -234,18 +242,21 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
       w.end();
       return;
     }
-    const m = range ? /bytes=(\d*)-(\d*)/.exec(range) : null;
-    if (m) {
-      const start = m[1] ? parseInt(m[1], 10) : 0;
-      const end = m[2] ? parseInt(m[2], 10) : buf.length - 1;
+    if (range) {
+      const r = parseByteRange(range, buf.length);
+      if (!r) {
+        w.head(416, { ...CORS, "content-range": `bytes */${buf.length}` });
+        w.end();
+        return;
+      }
       w.head(206, {
         ...CORS,
         "content-type": type,
-        "content-range": `bytes ${start}-${end}/${buf.length}`,
+        "content-range": `bytes ${r.start}-${r.end}/${buf.length}`,
         "accept-ranges": "bytes",
-        "content-length": String(end - start + 1),
+        "content-length": String(r.end - r.start + 1),
       });
-      w.write(buf.subarray(start, end + 1));
+      w.write(buf.subarray(r.start, r.end + 1));
       w.end();
       return;
     }
@@ -304,6 +315,14 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
     w.onClose(() => stream.destroy());
   }
 
+  function deny403(w: RespWriter, why: string): void {
+    w.head(403, { "content-type": "application/json" }); // deliberately no CORS headers: a foreign page can't read it
+    w.write(
+      Buffer.from(JSON.stringify({ ok: false, error: { message: why, code: "permission_denied", retryable: false } })),
+    );
+    w.end();
+  }
+
   /// The single request handler shared by all transports. `url` includes the query string; `headers`
   /// keys are lowercased; `body` is the fully-read request body (empty for GET).
   async function serveHttp(
@@ -312,8 +331,20 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
     headers: Record<string, string>,
     body: Buffer,
     w: RespWriter,
+    via: "tcp" | "unix" = "unix",
   ): Promise<void> {
     const path = url.split("?")[0] ?? "/";
+
+    // Transport guards (guard.ts): the dev TCP port must refuse foreign web pages (CORS/DNS-rebinding);
+    // the unix transport must refuse non-melon:// initiators instead of treating them as the trusted shell.
+    if (via === "tcp") {
+      delete headers["x-melon-origin"]; // identity is only ever relayed out-of-band by the engine
+      const denied = tcpDenial(headers);
+      if (denied) return deny403(w, denied);
+    } else if (path.startsWith("/__melon/") || path === "/shot" || path === "/clip") {
+      const denied = unixOriginDenial(headers["x-melon-origin"]);
+      if (denied) return deny403(w, denied);
+    }
 
     if (method === "OPTIONS" && path.startsWith("/__melon/")) {
       w.head(204, CORS);
@@ -448,7 +479,7 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
       const path = url.split("?")[0] ?? "/";
       const cap = path === "/__melon/rpc" || path === "/__melon/stream" ? RPC_BODY_CAP : MEDIA_BODY_CAP;
       readBody(req, cap)
-        .then((body) => serveHttp(method, url, headers, body, w))
+        .then((body) => serveHttp(method, url, headers, body, w, "tcp"))
         .catch((err) => {
           if (w.ended) return;
           const be = err instanceof BodyError ? err : null;
@@ -469,11 +500,17 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
           if (be) req.socket.end(); // stop a runaway upload once the typed error is flushed
         });
     } else {
-      void serveHttp(method, url, headers, Buffer.alloc(0), w);
+      void serveHttp(method, url, headers, Buffer.alloc(0), w, "tcp");
     }
   });
 
   httpServer.on("upgrade", (req, socket, head) => {
+    // Cross-site WebSocket hijacking / DNS rebinding: the legacy WS carries un-gated RPC (see guard.ts).
+    if (tcpDenial(req.headers)) {
+      socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
   });
   wss.on("connection", (ws) => {
@@ -529,9 +566,17 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
     } catch (e) {
       logDebug("sync", "could not remove stale socket", e);
     }
-    framingServer = createNetServer((sock) => serveFramedConn(sock, serveHttp));
+    framingServer = createNetServer((sock) =>
+      serveFramedConn(sock, (m, u, h, b, w) => serveHttp(m, u, h, b, w, "unix")),
+    );
     framingServer.on("error", (e) => console.error("[melon-core] framing server error:", e));
-    framingServer.listen(socketPath);
+    framingServer.listen(socketPath, () => {
+      try {
+        chmodSync(socketPath, 0o600); // owner-only: a local peer with no origin is the trusted native shell
+      } catch (e) {
+        logDebug("sync", "could not chmod socket", e);
+      }
+    });
   }
 
   const close = (tcpUp: boolean) => (): Promise<void> =>
