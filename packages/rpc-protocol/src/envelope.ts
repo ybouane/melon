@@ -6,6 +6,7 @@
  *   3. streams           — raw data (terminal bytes, big file reads) bypassing fine-grained sync
  */
 import type { CoreEventName, CoreEventPayload } from "./events.js";
+import type { RpcErrorCode } from "./remote.js";
 import type { RpcMethodName, RpcParams, RpcResult } from "./methods.js";
 
 export interface RpcRequestFrame<M extends RpcMethodName = RpcMethodName> {
@@ -17,7 +18,10 @@ export interface RpcRequestFrame<M extends RpcMethodName = RpcMethodName> {
 
 export type RpcResponseFrame<M extends RpcMethodName = RpcMethodName> =
   | { t: "res"; id: number; ok: true; result: RpcResult<M> }
-  | { t: "res"; id: number; ok: false; error: { message: string; code?: string; stack?: string } };
+  | { t: "res"; id: number; ok: false; error: RpcErrorBody };
+
+/** Error payload on the wire. `code` is a typed RpcErrorCode (older Cores omit it); `retryable` mirrors RpcError. */
+export interface RpcErrorBody { message: string; code?: RpcErrorCode | string; retryable?: boolean; stack?: string; details?: Record<string, unknown> }
 
 export interface EventFrame<E extends CoreEventName = CoreEventName> {
   t: "evt";

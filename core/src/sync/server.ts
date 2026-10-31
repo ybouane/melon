@@ -21,11 +21,12 @@ import { extname, join, normalize, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { ClientFrame, ServerFrame } from "@melon/rpc-protocol";
+import { RpcError, type ClientFrame, type RpcMethods, type RpcErrorBody, type RpcErrorCode, type ServerFrame } from "@melon/rpc-protocol";
 import { toolFromOrigin } from "../capabilities.js";
 import { authorize } from "../remote/authz.js";
 import type { CoreContext } from "../ctx.js";
 import type { Router } from "../router.js";
+import { logDebug } from "../log.js";
 
 export interface SyncServer {
   port: number;
@@ -71,23 +72,53 @@ const MIME: Record<string, string> = {
   ".wasm": "application/wasm",
 };
 
-/// Read an http.IncomingMessage body fully, capped. Rejects (and tears the socket down) past the cap.
-function readBody(req: IncomingMessage, cap = 512 * 1024 * 1024): Promise<Buffer> {
+/// Limits. RPC/stream bodies are small JSON (64MB is generous); the screenshot/clip stash endpoints carry
+/// real media, so they keep the large cap. Read timeouts stop a stalled/slow-loris client from pinning a socket.
+export const RPC_BODY_CAP = 64 * 1024 * 1024;
+export const MEDIA_BODY_CAP = 512 * 1024 * 1024;
+const bodyIdleMs = (): number => Number(process.env.MELON_RPC_BODY_IDLE_MS) || 30_000;
+const bodyTotalMs = (): number => Number(process.env.MELON_RPC_BODY_TOTAL_MS) || 5 * 60_000;
+
+/** Raised by body reading; `status` is the HTTP status to answer with and `code` the typed RPC error code. */
+export class BodyError extends Error {
+  constructor(readonly status: 408 | 413, readonly code: RpcErrorCode, message: string) { super(message); }
+}
+
+/// Read an http.IncomingMessage body fully, capped, with an idle (no bytes) and a total timeout.
+/// Rejects with a BodyError past the cap or on timeout (the caller answers, then closes the connection).
+export function readBody(req: IncomingMessage, cap = MEDIA_BODY_CAP, idleMs = bodyIdleMs(), totalMs = bodyTotalMs()): Promise<Buffer> {
   return new Promise((resolve, reject) => {
+    const declared = Number(req.headers["content-length"]);
+    if (Number.isFinite(declared) && declared > cap) {
+      reject(new BodyError(413, "invalid_params", "request body too large"));
+      return;
+    }
     const chunks: Buffer[] = [];
     let size = 0;
+    let settled = false;
+    let idle: ReturnType<typeof setTimeout>;
+    const finish = (fn: () => void) => { if (settled) return; settled = true; clearTimeout(idle); clearTimeout(total); fn(); };
+    // Don't destroy the socket here: the caller needs it to deliver the typed 408/413 before closing.
+    const fail = (e: BodyError) => finish(() => reject(e));
+    const arm = () => { clearTimeout(idle); idle = setTimeout(() => fail(new BodyError(408, "deadline_exceeded", "request body read timed out")), idleMs); };
+    const total = setTimeout(() => fail(new BodyError(408, "deadline_exceeded", "request body read timed out")), totalMs);
+    arm();
     req.on("data", (c: Buffer) => {
+      if (settled) return; // rejected: discard the rest while the error response goes out
       size += c.length;
-      if (size > cap) {
-        req.destroy();
-        reject(new Error("request body too large"));
-      } else {
-        chunks.push(c);
-      }
+      if (size > cap) fail(new BodyError(413, "invalid_params", "request body too large"));
+      else { chunks.push(c); arm(); }
     });
-    req.on("end", () => resolve(Buffer.concat(chunks)));
-    req.on("error", reject);
+    req.on("end", () => finish(() => resolve(Buffer.concat(chunks))));
+    req.on("error", (e) => finish(() => reject(e)));
   });
+}
+
+/// Map any thrown value to the typed wire error body (RpcError keeps its code; everything else is "internal").
+export function toErrorBody(err: unknown): RpcErrorBody {
+  if (err instanceof RpcError) return { message: err.message, code: err.code, retryable: err.retryable, details: err.details, stack: err.stack };
+  const e = err as Error;
+  return { message: e?.message ?? String(err), code: "internal", retryable: false, stack: e?.stack };
 }
 
 /// Resolve the built web workspace (apps/browser-chrome/dist). MELON_WEBAPP_DIR overrides it (the
@@ -245,7 +276,16 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
 
     if (path === "/__melon/rpc" && method === "POST") {
       try {
-        const { method: rpcMethod, params } = JSON.parse(body.toString("utf8") || "{}");
+        let parsed: { method?: unknown; params?: unknown };
+        try {
+          parsed = JSON.parse(body.toString("utf8") || "{}");
+        } catch {
+          w.head(400, { "content-type": "application/json", ...CORS });
+          w.write(Buffer.from(JSON.stringify({ ok: false, error: { message: "malformed JSON request body", code: "invalid_params", retryable: false } })));
+          w.end();
+          return;
+        }
+        const { method: rpcMethod, params } = parsed as { method: keyof RpcMethods; params: never };
         // Capability gating (PLAN.md §10): restrict each workspace tool to the methods it needs, derived
         // from the engine-relayed `x-melon-origin` (the requesting page's UNFORGEABLE origin — e.g.
         // melon://terminal). Falls back to the forgeable Referer for the dev/TCP transport, which has no
@@ -256,7 +296,7 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
           authorize({ kind: "local", tool: callerTool }, rpcMethod);
         } catch (denied) {
           w.head(200, { "content-type": "application/json", ...CORS });
-          w.write(Buffer.from(JSON.stringify({ ok: false, error: { message: (denied as Error).message, code: "permission_denied" } })));
+          w.write(Buffer.from(JSON.stringify({ ok: false, error: { message: (denied as Error).message, code: "permission_denied", retryable: false } })));
           w.end();
           return;
         }
@@ -265,9 +305,8 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
           w.head(200, { "content-type": "application/json", ...CORS });
           w.write(Buffer.from(JSON.stringify({ ok: true, result })));
         } catch (err) {
-          const e = err as Error;
           w.head(200, { "content-type": "application/json", ...CORS });
-          w.write(Buffer.from(JSON.stringify({ ok: false, error: { message: e.message, stack: e.stack } })));
+          w.write(Buffer.from(JSON.stringify({ ok: false, error: toErrorBody(err) })));
         }
         w.end();
       } catch {
@@ -343,13 +382,17 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
     for (const [k, v] of Object.entries(req.headers)) headers[k] = Array.isArray(v) ? v.join(",") : (v ?? "");
     const w = makeHttpWriter(res);
     if (method === "POST" || method === "PUT") {
-      readBody(req)
+      const path = url.split("?")[0] ?? "/";
+      const cap = path === "/__melon/rpc" || path === "/__melon/stream" ? RPC_BODY_CAP : MEDIA_BODY_CAP;
+      readBody(req, cap)
         .then((body) => serveHttp(method, url, headers, body, w))
-        .catch(() => {
-          if (!w.ended) {
-            w.head(400, CORS);
-            w.end();
-          }
+        .catch((err) => {
+          if (w.ended) return;
+          const be = err instanceof BodyError ? err : null;
+          w.head(be?.status ?? 400, { "content-type": "application/json", connection: "close", ...CORS });
+          w.write(Buffer.from(JSON.stringify({ ok: false, error: { message: be?.message ?? "bad request", code: be?.code ?? "invalid_params", retryable: be?.code === "deadline_exceeded" } })));
+          w.end();
+          if (be) req.socket.end(); // stop a runaway upload once the typed error is flushed
         });
     } else {
       void serveHttp(method, url, headers, Buffer.alloc(0), w);
@@ -380,7 +423,7 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
           sendWs(ws, { t: "res", id: frame.id, ok: true, result });
         } catch (err) {
           const e = err as Error;
-          sendWs(ws, { t: "res", id: frame.id, ok: false, error: { message: e.message, stack: e.stack } });
+          sendWs(ws, { t: "res", id: frame.id, ok: false, error: toErrorBody(e) });
         }
         break;
       }
@@ -409,8 +452,8 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
   if (socketPath) {
     try {
       if (existsSync(socketPath)) unlinkSync(socketPath);
-    } catch {
-      /* ignore */
+    } catch (e) {
+      logDebug("sync", "could not remove stale socket", e);
     }
     framingServer = createNetServer((sock) => serveFramedConn(sock, serveHttp));
     framingServer.on("error", (e) => console.error("[melon-core] framing server error:", e));
@@ -425,8 +468,8 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
       if (socketPath) {
         try {
           if (existsSync(socketPath)) unlinkSync(socketPath);
-        } catch {
-          /* ignore */
+        } catch (e) {
+          logDebug("sync", "could not remove socket on close", e);
         }
       }
       wss.close(() => (tcpUp ? httpServer.close(() => res()) : res()));
@@ -524,15 +567,31 @@ function serveFramedConn(
     },
   };
 
-  sock.on("error", () => {
-    /* swallow; close handler does cleanup */
+  sock.on("error", (e) => {
+    logDebug("sync", "framed connection error (close handler cleans up)", e);
   });
+  // A peer that stalls before completing its request (head/body) is cut off with a typed 408; once the
+  // request is dispatched ("done") the socket may legitimately idle (event downlink), so the timer is ignored.
+  sock.setTimeout(bodyIdleMs(), () => {
+    if (phase === "done") return;
+    writer.head(408, { "content-type": "application/json", ...CORS });
+    writer.write(Buffer.from(JSON.stringify({ ok: false, error: { message: "request read timed out", code: "deadline_exceeded", retryable: true } })));
+    writer.end();
+    sock.destroy();
+  });
+  const reject413 = () => {
+    writer.head(413, { "content-type": "application/json", ...CORS });
+    writer.write(Buffer.from(JSON.stringify({ ok: false, error: { message: "request body too large", code: "invalid_params", retryable: false } })));
+    writer.end();
+    sock.destroy();
+  };
   sock.on("data", (chunk: Buffer) => {
     acc = Buffer.concat([acc, chunk]);
     for (;;) {
       if (phase === "headlen") {
         if (acc.length < 4) return;
         headLen = acc.readUInt32BE(0);
+        if (headLen > 1024 * 1024) { sock.destroy(); return; } // a request head is a few hundred bytes
         acc = acc.subarray(4);
         phase = "head";
       } else if (phase === "head") {
@@ -545,6 +604,8 @@ function serveFramedConn(
         }
         acc = acc.subarray(headLen);
         bodyLen = head.bodyLen ?? 0;
+        const p = (head.url ?? "/").split("?")[0];
+        if (bodyLen > (p === "/__melon/rpc" || p === "/__melon/stream" ? RPC_BODY_CAP : MEDIA_BODY_CAP)) { phase = "done"; reject413(); return; }
         phase = "body";
       } else if (phase === "body") {
         if (acc.length < bodyLen) return;
