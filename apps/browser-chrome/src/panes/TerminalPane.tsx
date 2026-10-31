@@ -24,6 +24,7 @@ import type { IDockviewPanelProps } from "dockview";
 import { useClient } from "@melon/client";
 import { paneParams } from "./util.js";
 import { toolURL } from "../toolUrl.js";
+import { statusLabel, statusMatches, type PtyStatusLike } from "./termStatus.js";
 
 // A VSCode-grade dark palette so TUIs (Claude, vim, htop…) render with correct, vivid ANSI colors.
 const THEME = {
@@ -47,6 +48,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
   const searchRef = useRef<SearchAddon | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [findText, setFindText] = useState("");
+  const [connStatus, setConnStatus] = useState<PtyStatusLike | null>(null);
 
   useEffect(() => {
     if (!spaceId || !hostRef.current) return;
@@ -161,6 +163,12 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
     // While disconnected `termId` is null, so input is dropped (⏎-to-reconnect is handled in the key handler).
     term.onData((d) => { if (termId) client.sendStream(termId, d); });
 
+    // Remote (ssh) sessions auto-reconnect in the Core; surface that as a small non-blocking badge.
+    const offStatus = client.on("pty.status", (p) => {
+      if (disposed || !statusMatches(p, termId, sid)) return;
+      setConnStatus(p.state === "reconnecting" || p.state === "failed" ? p : null);
+    });
+
     // Connect (or reconnect) the PTY. A remote (ssh) space's session can drop; on close we surface a
     // clear message and ⏎ reconnects in place — so a flaky network never leaves a silently-dead terminal.
     const connect = () => {
@@ -249,6 +257,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       fileLinks.dispose();
       unsub?.();
       unsubClose?.();
+      offStatus();
       term.dispose();
       termRef.current = null;
       if (window.__melonTerm) delete window.__melonTerm;
@@ -274,6 +283,11 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
           <button onClick={() => { setFindOpen(false); termRef.current?.focus(); }} title="Close">✕</button>
         </div>
       )}
+      {statusLabel(connStatus) && (
+        <div className={`term-status ${statusLabel(connStatus)!.tone}`} role="status" aria-live="polite">
+          {statusLabel(connStatus)!.text}
+        </div>
+      )}
       {/* position:relative + overflow:hidden = the bottom-anchor context; bg = terminal colour so the
           top rounding gap and any resize clear are imperceptible (dark-on-dark). */}
       <div ref={hostRef} style={{ flex: 1, minHeight: 0, padding: 6, background: THEME.background }} />
@@ -283,6 +297,9 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
 }
 
 const CSS = `
+.term-status{position:absolute;bottom:10px;right:14px;z-index:5;pointer-events:none;font-size:11px;padding:3px 9px;
+  border-radius:999px;background:rgba(38,39,43,.92);color:#f3f99d;border:1px solid var(--border,#3a3b40)}
+.term-status.error{color:#ff8a85}
 .term-find{position:absolute;top:8px;right:14px;z-index:5;display:flex;gap:4px;align-items:center;
   background:var(--bg-raised,#26272b);border:1px solid var(--border,#3a3b40);border-radius:8px;padding:4px 6px;
   box-shadow:0 4px 14px rgba(0,0,0,.4)}
