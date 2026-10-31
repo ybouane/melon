@@ -18,6 +18,7 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "clean": "pnpm -r exec rm -rf dist .turbo *.tsbuildinfo && rm -rf node_modules/.cache",
+    "audit:deps": "bash tooling/audit-deps.sh",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write \"{core,apps,packages}/**/*.{ts,tsx,js,css}\" eslint.config.js",

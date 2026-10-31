@@ -1,0 +1,51 @@
+# TypeScript CI: lint, format, Core build + tests, web-tool build + tests.
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  typescript:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-14]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 9 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm lint
+      - name: Format check
+        run: pnpm format:check
+      - name: Build workspace packages
+        run: pnpm build:packages
+      - name: Core build
+        run: pnpm --filter @melon/core build
+      - name: Core tests
+        run: pnpm --filter @melon/core test
+      - name: Web tools build
+        run: pnpm --filter @melon/browser-chrome build
+      - name: Web tools tests
+        run: pnpm --filter @melon/browser-chrome test
+  audit:
+    # Non-blocking: reports known-vulnerable dependencies without failing the PR.
+    runs-on: ubuntu-22.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 9 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm audit:deps

@@ -1,0 +1,38 @@
+# Engine (Chromium) checks. The full Chromium sync/build is tens of GB and many hours, so it can NOT
+# run on GitHub-hosted runners: it needs a SELF-HOSTED macOS runner (labels: self-hosted, macOS, melon-engine)
+# with the Chromium tree already synced+patched at engine/ungoogled-chromium-macos/build/src.
+#
+# - patch-and-header-check: fast static checks (patch dry-run + overlay header existence) against the
+#   existing synced tree. Runs nightly and on demand.
+# - compile-check: `35-build-framework.sh --check` (compiles the overlay only; no ThinLTO link). Manual only.
+name: Engine check
+on:
+  workflow_dispatch:
+    inputs:
+      compile_check:
+        description: "Also run 35-build-framework.sh --check (slow)"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "0 3 * * *"
+permissions:
+  contents: read
+jobs:
+  patch-and-header-check:
+    runs-on: [self-hosted, macOS, melon-engine]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Melon patches apply cleanly (dry-run)
+        run: engine/build/check-patches.sh
+      - name: Overlay Chromium headers still exist
+        run: engine/build/api-churn-report.sh
+  compile-check:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.compile_check }}
+    needs: patch-and-header-check
+    runs-on: [self-hosted, macOS, melon-engine]
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - name: Overlay compile-check
+        run: engine/build/35-build-framework.sh --check
