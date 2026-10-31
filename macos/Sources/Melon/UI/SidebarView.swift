@@ -93,6 +93,7 @@ struct SidebarView: View {
                 // ZONE 3 — the regular (unpinned) tab list, taking the remaining space.
                 tabList
                 Spacer(minLength: 0)
+                CoreStatusBanner(model: model)
                 spaceBar
             }
         }
@@ -1165,3 +1166,34 @@ private struct SwatchGrid: View {
     }
 }
 
+
+
+/// Non-blocking status strip shown above the space bar while the Core is (re)starting or has failed.
+struct CoreStatusBanner: View {
+    @ObservedObject var model: AppModel
+    var body: some View {
+        switch model.coreStatus {
+        case .ready:
+            EmptyView()
+        case .starting:
+            // Quiet during the normal cold start; only shown if the downlink is still down.
+            if !model.connected { row("Starting Core…", failed: false) } else { EmptyView() }
+        case .restarting(let attempt, let delay):
+            row("Core stopped — restarting (try \(attempt), \(String(format: "%.1f", delay))s)…", failed: false)
+        case .failed(let msg):
+            row(msg, failed: true)
+        }
+    }
+    private func row(_ text: String, failed: Bool) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: failed ? "exclamationmark.triangle.fill" : "arrow.triangle.2.circlepath")
+                .foregroundStyle(failed ? Color.red : Color.orange)
+            Text(text).font(.system(size: 11)).lineLimit(2).foregroundStyle(.primary.opacity(0.85))
+            Spacer(minLength: 0)
+            if failed { Button("Retry") { model.retryCore?() }.buttonStyle(.link).font(.system(size: 11)) }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.18)))
+        .padding(.horizontal, 10).padding(.bottom, 4)
+    }
+}

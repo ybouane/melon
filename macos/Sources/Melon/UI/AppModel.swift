@@ -42,6 +42,11 @@ struct AgentLogEntry: Identifiable, Equatable {
 @MainActor
 final class AppModel: ObservableObject {
     @Published var connected = false
+    /// Supervised Core process state (drives the non-blocking "Core restarting" banner).
+    @Published var coreStatus: CoreStatus = .starting
+    /// Set by the AppDelegate; invoked by the banner's Retry button after the supervisor gave up.
+    var retryCore: (() -> Void)?
+    func refreshSoon() { Task { await refresh() } }
     @Published var spaces: [Space] = []
     /// The active Space. Persisted so reopening the app returns to the LAST active Space (not the first),
     /// and so the launch frame-color cache matches it (no neutral flash). See restore in `refresh()`.
@@ -99,7 +104,7 @@ final class AppModel: ObservableObject {
             NSLog("[Melon] spaces.list failed: \(error.localizedDescription)")
         }
         // Seed the Activity panel with the current snapshot (events keep it live afterward).
-        if let data = try? await client.callRaw("activity.snapshot"),
+        if let data = await client.tryRaw("activity.snapshot"),
            let snap = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { applySnapshot(snap) }
         checkRemoteConnections()
     }
@@ -125,7 +130,7 @@ final class AppModel: ObservableObject {
     func disconnectSpace(_ id: String) {
         manuallyDisconnected.insert(id)
         sshConnected[id] = false
-        Task { _ = try? await client.call("ssh.disconnect", params: ["spaceId": id], as: [String: Int]?.self) }
+        Task { _ = await client.tryCall("ssh.disconnect", params: ["spaceId": id], as: [String: Int]?.self) }
     }
 
     /// Re-enable a previously disconnected remote space and re-probe its host.
@@ -205,7 +210,7 @@ final class AppModel: ObservableObject {
         if let accent, !accent.isEmpty { params["accent"] = accent }
         if let profileId, !profileId.isEmpty { params["profileId"] = profileId }
         Task {
-            let created = try? await client.call("spaces.create", params: params, as: Space.self)
+            let created = await client.tryCall("spaces.create", params: params, as: Space.self)
             // The Core assigns the final profileId (an own profile == the new space's id). Import the
             // Default profile's extensions into it now that we know it.
             if importExtensionsFromDefault, let pid = created?.profileId {
@@ -218,20 +223,20 @@ final class AppModel: ObservableObject {
     /// Load ~/.ssh/config hosts (for the remote-space picker).
     func loadSshHosts() {
         Task {
-            if let hosts = try? await client.call("ssh.hosts", params: [:], as: [SshHost].self) { sshHosts = hosts }
+            if let hosts = await client.tryCall("ssh.hosts", params: [:], as: [SshHost].self) { sshHosts = hosts }
         }
     }
 
     /// Load named, shareable web profiles (for the Space editor's profile picker).
     func loadProfiles() {
         Task {
-            if let ps = try? await client.call("profiles.list", params: [:], as: [ProfileInfo].self) { profiles = ps }
+            if let ps = await client.tryCall("profiles.list", params: [:], as: [ProfileInfo].self) { profiles = ps }
         }
     }
 
     /// Create a named profile and return it (so the editor can immediately select it).
     func createProfile(_ name: String) async -> ProfileInfo? {
-        let p = try? await client.call("profiles.create", params: ["name": name], as: ProfileInfo.self)
+        let p = await client.tryCall("profiles.create", params: ["name": name], as: ProfileInfo.self)
         if let p { profiles.append(p) }
         return p
     }
@@ -239,13 +244,13 @@ final class AppModel: ObservableObject {
     struct SshCheck: Codable { var ok: Bool; var error: String? }
     /// Preflight an SSH host (BatchMode `ssh <host> true`) — for the editor's Test Connection button.
     func checkSsh(_ host: String) async -> SshCheck {
-        (try? await client.call("ssh.check", params: ["host": host], as: SshCheck.self)) ?? SshCheck(ok: false, error: "unreachable")
+        (await client.tryCall("ssh.check", params: ["host": host], as: SshCheck.self)) ?? SshCheck(ok: false, error: "unreachable")
     }
 
     /// Update a Space's fields (name / accent / icon) — Arc-style space customization.
     func updateSpace(_ id: String, _ patch: [String: Any]) {
         Task {
-            _ = try? await client.call("spaces.update", params: ["id": id, "patch": patch], as: Space?.self)
+            _ = await client.tryCall("spaces.update", params: ["id": id, "patch": patch], as: Space?.self)
             await refresh()
         }
     }
@@ -270,13 +275,13 @@ final class AppModel: ObservableObject {
     /// Persist the final spaces ORDER (on drop) so it survives relaunch.
     func reorderSpaces(_ orderedIds: [String]) {
         reorderSpacesLocal(orderedIds)
-        Task { _ = try? await client.call("spaces.reorder", params: ["order": orderedIds], as: Bool?.self) }
+        Task { _ = await client.tryCall("spaces.reorder", params: ["order": orderedIds], as: Bool?.self) }
     }
 
     /// Delete a Space; switches the active Space if the deleted one was active.
     func deleteSpace(_ id: String) {
         Task {
-            _ = try? await client.call("spaces.delete", params: ["id": id], as: Space?.self)
+            _ = await client.tryCall("spaces.delete", params: ["id": id], as: Space?.self)
             await refresh()
             if !spaces.contains(where: { $0.id == activeSpaceId }) { activeSpaceId = spaces.first?.id }
         }

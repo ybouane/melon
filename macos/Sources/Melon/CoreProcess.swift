@@ -3,13 +3,39 @@ import Foundation
 /// Launches and supervises the Core (PLAN.md §2.1: the shell "launches the app-backend
 /// process"). The Core is a Node/TS process; the shell parents it so it shares the app
 /// lifecycle. In a packaged .app the Core is bundled and launched from Resources.
+/// Lifecycle of the supervised Core, surfaced to the UI as a non-blocking status banner.
+enum CoreStatus: Equatable {
+    case starting
+    case ready
+    /// Core died unexpectedly; relaunching (attempt N, in `delay` seconds).
+    case restarting(attempt: Int, delay: Double)
+    /// Gave up (too many rapid crashes, missing entry, or protocol mismatch).
+    case failed(String)
+}
+
 final class CoreProcess {
+    /// Wire protocol this shell speaks; must equal the Core's `CORE_PROTOCOL` (core/src/version.ts).
+    static let protocolVersion = 1
+    /// Give up after this many crashes in a row that each lived < `stableAfter` seconds.
+    static let maxRapidCrashes = 5
+    static let stableAfter: TimeInterval = 30
     private var process: Process?
+    private var launchedAt = Date()
+    private var rapidCrashes = 0
+    private var stopping = false
+    private var entryPath: String?
+    private var secretKey: String?
+    private var lineBuf = ""
+    private(set) var status: CoreStatus = .starting {
+        didSet { if status != oldValue { let st = status; DispatchQueue.main.async { self.onStatus?(st) } } }
+    }
+    /// Fired on the main thread whenever `status` changes.
+    var onStatus: ((CoreStatus) -> Void)?
     /// Fired ONCE (on the main thread) when the Core reports it's listening — so the shell can (re)load
     /// any tool tab whose `melon://<tool>` page tried to load before the Core socket existed (cold-start
     /// race: session restore opens tool tabs immediately, but the Node Core takes a moment to come up).
     var onReady: (() -> Void)?
-    private var readyFired = false
+    private var readyFired = false   // per launch
 
     /// Locate `core/dist/index.js` by walking up from the executable / CWD looking for the
     /// monorepo marker, or honoring MELON_CORE_ENTRY.
@@ -47,19 +73,22 @@ final class CoreProcess {
     func start() {
         guard let entry = Self.resolveCoreEntry() else {
             NSLog("[Melon] Core entry not found — build it with `pnpm build:core`. Shell will keep retrying to connect.")
+            status = .failed("Core not found — build it with `pnpm build:core`")
             return
         }
         // Resolve the secret-store master key OFF the main thread, THEN launch the Core back on main. The
         // Keychain read (SecItemCopyMatching) can block on a SecurityAgent ACL prompt — reading it on the
         // main thread froze the whole window bring-up (the app launched windowless until approved). An
         // already-set MELON_SECRET_KEY (override / test harness) wins and skips the Keychain entirely.
+        entryPath = entry
         if let preset = ProcessInfo.processInfo.environment["MELON_SECRET_KEY"], !preset.isEmpty {
+            secretKey = preset
             launch(entry: entry, secretKey: preset)
             return
         }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let key = Keychain.masterKeyBase64()
-            DispatchQueue.main.async { self?.launch(entry: entry, secretKey: key) }
+            DispatchQueue.main.async { self?.secretKey = key; self?.launch(entry: entry, secretKey: key) }
         }
     }
 
@@ -88,27 +117,87 @@ final class CoreProcess {
         let pipe = Pipe()
         proc.standardOutput = pipe
         proc.standardError = pipe
+        readyFired = false
+        lineBuf = ""
         pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            if !data.isEmpty, let s = String(data: data, encoding: .utf8) {
-                FileHandle.standardError.write(Data("[core] \(s)".utf8))
-                // The Core prints "ready"/"listening on unix socket" once it's accepting connections.
-                if let self, !self.readyFired, s.contains("listening on unix socket") || s.contains("] ready") {
-                    self.readyFired = true
-                    DispatchQueue.main.async { self.onReady?() }
-                }
-            }
+            if data.isEmpty { handle.readabilityHandler = nil; return }
+            guard let s = String(data: data, encoding: .utf8) else { return }
+            FileHandle.standardError.write(Data("[core] \(s)".utf8))
+            DispatchQueue.main.async { self?.consume(s) }
+        }
+        proc.terminationHandler = { [weak self] p in
+            DispatchQueue.main.async { self?.didExit(p) }
         }
         do {
             try proc.run()
             process = proc
+            launchedAt = Date()
             NSLog("[Melon] Core launched: node \(entry)")
         } catch {
             NSLog("[Melon] Failed to launch Core: \(error.localizedDescription)")
+            status = .failed("Could not launch Core: \(error.localizedDescription)")
         }
     }
 
+    /// Line-buffer the Core's output and watch for the machine-readable ready handshake
+    /// `{"melon-core":"ready","protocol":N,"version":"…"}`.
+    private func consume(_ chunk: String) {
+        lineBuf += chunk
+        while let nl = lineBuf.firstIndex(of: "\n") {
+            let line = String(lineBuf[lineBuf.startIndex..<nl]).trimmingCharacters(in: .whitespaces)
+            lineBuf.removeSubrange(lineBuf.startIndex...nl)
+            if readyFired || !line.hasPrefix("{") { continue }
+            guard let d = line.data(using: .utf8),
+                  let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                  (o["melon-core"] as? String) == "ready" else { continue }
+            let proto = (o["protocol"] as? Int) ?? 0
+            guard proto == Self.protocolVersion else {
+                NSLog("[Melon] Core protocol mismatch: shell=\(Self.protocolVersion) core=\(proto) version=\(o["version"] ?? "?")")
+                stopping = true
+                process?.terminate()
+                process = nil
+                status = .failed("Core protocol mismatch (shell \(Self.protocolVersion), core \(proto)) — rebuild the Core")
+                return
+            }
+            readyFired = true
+            NSLog("[Melon] Core ready: version \(o["version"] ?? "?") protocol \(proto)")
+            status = .ready
+            onReady?()
+        }
+    }
+
+    /// Unexpected exit → bounded exponential backoff relaunch; a long-lived run resets the crash counter.
+    private func didExit(_ p: Process) {
+        guard p === process, !stopping else { return }
+        process = nil
+        let lived = Date().timeIntervalSince(launchedAt)
+        if lived >= Self.stableAfter { rapidCrashes = 0 }
+        rapidCrashes += 1
+        NSLog("[Melon] Core exited unexpectedly (status \(p.terminationStatus), ran \(Int(lived))s, crash #\(rapidCrashes))")
+        guard rapidCrashes <= Self.maxRapidCrashes, let entry = entryPath else {
+            status = .failed("Core keeps crashing (\(rapidCrashes - 1) restarts failed)")
+            return
+        }
+        let delay = min(15.0, 0.5 * pow(2.0, Double(rapidCrashes - 1)))
+        status = .restarting(attempt: rapidCrashes, delay: delay)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, !self.stopping, self.process == nil else { return }
+            self.launch(entry: entry, secretKey: self.secretKey)
+        }
+    }
+
+    /// Manual retry after `.failed` (banner button).
+    func retry() {
+        guard process == nil, let entry = entryPath else { start(); return }
+        stopping = false
+        rapidCrashes = 0
+        status = .starting
+        launch(entry: entry, secretKey: secretKey)
+    }
+
     func stop() {
+        stopping = true
         process?.terminate()
         process = nil
     }

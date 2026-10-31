@@ -26,9 +26,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // existed (cold-start restore race). Set BEFORE start() so the signal is never missed; the closure
         // reads windowController lazily (assigned just below, before the run loop spins).
         core.onReady = { [weak self] in self?.windowController?.browser.notifyCoreReady() }
+        core.onStatus = { [weak self] st in
+            self?.windowController?.model.coreStatus = st
+            if st == .ready { self?.windowController?.model.refreshSoon() }
+        }
         core.start()
         let wc = MainWindowController()
         windowController = wc
+        wc.model.coreStatus = core.status
+        wc.model.retryCore = { [weak self] in self?.core.retry() }
         installMenu(target: wc)
         wc.showWindow(nil)
         wc.window?.makeKeyAndOrderFront(nil)
