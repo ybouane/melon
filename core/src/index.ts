@@ -13,7 +13,7 @@ import { startSyncServer } from "./sync/server.js";
 import { RemoteRuntime, type ListenOptions } from "./remote/runtime.js";
 import { EnvironmentSupervisor } from "./remote/supervisor.js";
 import { ConnectService } from "./remote/connect.js";
-import { CORE_VERSION } from "./version.js";
+import { CORE_VERSION, CORE_PROTOCOL } from "./version.js";
 
 export interface BootOptions {
   /** Listen for authenticated remote clients (standalone service / `melon-core serve`). Desktop-managed Cores
@@ -97,6 +97,8 @@ if (isMain) {
   boot()
     .then(({ port }) => {
       // eslint-disable-next-line no-console
+      // Machine-readable ready handshake (one JSON line on stdout). The shell parses this and checks `protocol`.
+      console.log(JSON.stringify({ "melon-core": "ready", protocol: CORE_PROTOCOL, version: CORE_VERSION, socket: process.env.MELON_SOCK ?? null, port }));
       if (process.env.MELON_SOCK) console.log(`[melon-core] ready (portless: unix socket ${process.env.MELON_SOCK})`);
       else console.log(`[melon-core] listening on http+ws://127.0.0.1:${port} (workspace + RPC)`);
     })

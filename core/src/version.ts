@@ -15,3 +15,4 @@ function read(): string {
   return "0.0.0";
 }
 export const CORE_VERSION = read();
+export const CORE_PROTOCOL = 1; // bump on breaking shell<->Core wire changes; the shell refuses a mismatched Core
