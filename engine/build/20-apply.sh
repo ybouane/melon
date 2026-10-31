@@ -17,9 +17,18 @@ require_python
 mkdir -p "$OUT"
 
 # ungoogled-chromium's own pipeline (utils live in the submodule we drive).
+# MELON_STAGE=ungoogled stops after this stage (used by bump-chromium.sh to dry-run Melon's patches against the
+# exact tree they will be applied to); MELON_STAGE=melon runs only the Melon layer (implies MELON_INTEGRATE=1).
+if [ "${MELON_STAGE:-all}" != "melon" ]; then
 python3 "$MAIN_REPO/utils/prune_binaries.py" "$SRC" "$MAIN_REPO/pruning.list"
 python3 "$MAIN_REPO/utils/patches.py" apply "$SRC" "$MAIN_REPO/patches" "$HM/patches"
 python3 "$MAIN_REPO/utils/domain_substitution.py" apply -r "$MAIN_REPO/domain_regex.list" -f "$MAIN_REPO/domain_substitution.list" "$SRC"
+fi
+[ "${MELON_STAGE:-all}" = "melon" ] && MELON_INTEGRATE=1
+if [ "${MELON_STAGE:-all}" = "ungoogled" ]; then
+  echo "==> ungoogled stage done (Melon layer not applied). Next: ./build/check-patches.sh, then MELON_STAGE=melon ./build/20-apply.sh"
+  exit 0
+fi
 
 # ── Melon layer (chrome://melon + keyless Web-Store extensions) ──────────────────────────────
 if [ "${MELON_INTEGRATE:-0}" = "1" ]; then

@@ -22,6 +22,16 @@ This is a long, mostly-mechanical process with two judgement-heavy spots: **patc
 - The project owner usually runs the heavy compiles. Prefer to **print the command and the check** for
   each long step rather than spawning multi-hour builds unprompted; resume verification once they finish.
 
+## Automation (use this first)
+
+`engine/build/bump-chromium.sh` drives steps 1-5 and the step-7 `--check` in one go: it pins the newest release tag,
+bootstraps, syncs, applies only the ungoogled stage, then **dry-runs every Melon patch** (`check-patches.sh`, which
+prints rejecting hunks and exits non-zero) before applying the Melon layer, runs `api-churn-report.sh` (every overlay
+`#include` must still exist in the tree - catches moved/removed headers in ~1 s), configures, and runs
+`35-build-framework.sh --check`. Use `--plan` to preview, `--skip-ungoogled` to resume after fixing patches.
+`check-patches.sh` and `api-churn-report.sh` are also safe to run any time against the current tree (read-only).
+The manual steps below remain the reference for fixing what the scripts report.
+
 ## Steps
 
 Run from `engine/`. Each step lists **what to check** and **likely corrections**.
