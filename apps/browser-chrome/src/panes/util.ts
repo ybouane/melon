@@ -15,8 +15,39 @@ export interface PaneParams {
   sid?: string;
 }
 
+const MAX_PARAM_LEN = 8192;
+
+/** A usable string param: a non-empty string of sane length, else undefined. */
+const str = (v: unknown): string | undefined =>
+  typeof v === "string" && v.length > 0 && v.length <= MAX_PARAM_LEN ? v : undefined;
+
+/**
+ * Runtime-validate untrusted pane params (they come from persisted layouts and tab URLs, so any shape is
+ * possible). Wrong-typed or oversized fields are dropped so panes fall back to their defaults instead of
+ * crashing on e.g. `path.split` of a number.
+ */
+export function sanitizePaneParams(raw: unknown): PaneParams {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const own = raw as Record<string, unknown>;
+  // Own properties only: never read through the prototype chain.
+  const r: Record<string, unknown> = {};
+  for (const k of Object.keys(own)) r[k] = own[k];
+  const out: PaneParams = {};
+  const spaceId = str(r.spaceId);
+  if (spaceId) out.spaceId = spaceId as SpaceId;
+  for (const k of ["path", "dir", "url", "command", "resourceId"] as const) {
+    const v = str(r[k]);
+    if (v !== undefined) out[k] = v;
+  }
+  // `sid` keys a file name on disk (terminal scrollback): restrict to a safe charset.
+  const sid = str(r.sid);
+  if (sid && /^[A-Za-z0-9_-]{1,128}$/.test(sid)) out.sid = sid;
+  if (typeof r.line === "number" && Number.isInteger(r.line) && r.line >= 1 && r.line <= 10_000_000) out.line = r.line;
+  return out;
+}
+
 export function paneParams(props: IDockviewPanelProps): PaneParams {
-  return (props.params ?? {}) as PaneParams;
+  return sanitizePaneParams(props?.params);
 }
 
 // Map a file extension → Monaco language id. Values are real Monaco language ids (so highlighting
