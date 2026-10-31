@@ -98,6 +98,7 @@ final class CoreProcess {
         proc.arguments = [entry]
         var env = ProcessInfo.processInfo.environment
         env["MELON_PORT"] = env["MELON_PORT"] ?? "8787"
+        env["MELON_EXIT_WITH_PARENT"] = "1"   // Core exits if this app dies without cleaning up (no orphan holding the socket)
         // Forward the portless socket path (set at runtime in main.swift via setenv, so it isn't in the
         // cached ProcessInfo snapshot — read it live). The Core listens on this socket and, because it's
         // set, skips the TCP port entirely.

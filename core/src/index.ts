@@ -122,6 +122,15 @@ if (isMain) {
           port,
         }),
       );
+      // Launched by the Swift shell: if the shell dies without cleaning up (crash, kill -9), exit instead of
+      // lingering as an orphan that holds the unix socket and breaks the next launch.
+      if (process.env.MELON_EXIT_WITH_PARENT === "1") {
+        const parent = process.ppid;
+        const watchdog = setInterval(() => {
+          if (process.ppid !== parent) process.exit(0);
+        }, 2000);
+        watchdog.unref();
+      }
       if (process.env.MELON_SOCK) console.log(`[melon-core] ready (portless: unix socket ${process.env.MELON_SOCK})`);
       else console.log(`[melon-core] listening on http+ws://127.0.0.1:${port} (workspace + RPC)`);
     })
