@@ -276,10 +276,6 @@ final class BrowserModel: ObservableObject {
     var history: HistoryStore?
     var bookmarks: BookmarksStore?
     var session: SessionStore?
-    /// Password manager (autofill + capture); nil disables the feature.
-    var passwords: PasswordStore?
-    /// Last URL we ran the password content script for, per tab (run once per navigation).
-    private var passwordRanURL: [UUID: String] = [:]
     /// Whether the Core socket is up. Tool tabs (`melon://<tool>`) can only load once it is; ones navigated
     /// before then are remembered in `pendingCoreTabs` and reloaded by `notifyCoreReady`.
     private(set) var coreReady = false
@@ -308,7 +304,7 @@ final class BrowserModel: ObservableObject {
 
     func host(for id: UUID) -> WebTabHosting? { hosts[id] }
 
-    /// Navigate a host. `melon://start|history|bookmarks|settings|passwords` are NATIVE internal pages
+    /// Navigate a host. `melon://start|history|bookmarks|settings` are NATIVE internal pages
     /// served as generated HTML (the WK URL-scheme handler doesn't apply to Chromium's WebContents, so we
     /// serve the HTML directly via loadHTML). `melon://app/…` and the per-tool origins `melon://<tool>/…`
     /// are the PORTLESS web workspace — a real engine navigation handled in-process by the engine's
@@ -326,6 +322,10 @@ final class BrowserModel: ObservableObject {
     static let hostBrowserDependentWebUI = true
 
     private func navigate(_ host: WebTabHosting, to url: URL) {
+        // Passwords live in Chrome's own manager now (one source of truth): `melon://passwords` is an alias.
+        if url.scheme == "melon", url.host == "passwords", let pm = URL(string: "chrome://password-manager") {
+            host.load(pm); return
+        }
         if url.scheme == "melon", let h = url.host, Self.nativePages.contains(h) {
             // Perform any history/bookmarks management action (?remove/?clear) and render the clean page.
             let clean = MelonScheme.applyAction(url)
@@ -385,7 +385,7 @@ final class BrowserModel: ObservableObject {
         "search", "activity", "screenshot", "videostudio", "preview", "docs", "logs",
     ]
     /// Internal pages served as generated HTML (NOT the Core) — see MelonScheme.
-    static let nativePages: Set<String> = ["start", "history", "bookmarks", "settings", "passwords"]
+    static let nativePages: Set<String> = ["start", "history", "bookmarks", "settings"]
 
     static func isToolHost(_ host: String?) -> Bool { host.map { toolKinds.contains($0) } ?? false }
 
@@ -1077,7 +1077,6 @@ final class BrowserModel: ObservableObject {
             case "start":     info.url = ""; info.title = "New Tab"
             case "history":   info.title = "History"
             case "bookmarks": info.title = "Bookmarks"
-            case "passwords": info.title = "Passwords"
             case "settings":  info.title = "Settings"
             default: break
             }
@@ -1116,13 +1115,6 @@ final class BrowserModel: ObservableObject {
             history?.record(url: info.url, title: info.title, favicon: info.faviconURL, now: now)
             FaviconCache.shared.warm(for: info.url)   // so the back/forward history menu has its favicon
         }
-        // Password manager: once a web page settles, inject the autofill/capture content script. It fills a
-        // saved login and, if the user just submitted a NEW one, surfaces it so we can offer to save it.
-        if !info.isLoading, info.kind != .tool, let u = URL(string: info.url),
-           let origin = PasswordAutofill.origin(of: u), passwordRanURL[info.id] != info.url {
-            passwordRanURL[info.id] = info.url
-            runPasswordAutofill(tabId: info.id, origin: origin, host: u.host ?? origin)
-        }
         if urlChanged {
             persistSession()
             // Per-domain zoom: restore the remembered factor for this site (or 1.0 when leaving a zoomed one).
@@ -1132,49 +1124,6 @@ final class BrowserModel: ObservableObject {
             }
         }
         extChanged(info.id)
-    }
-
-    /// Right-click ▸ AutoFill Password (relayed from the engine context menu): fill a saved login for the
-    /// page's origin into the active tab. One match → fill it; several → a native picker at the cursor.
-    func autofillFromContextMenu(pageURL: String) {
-        guard let store = passwords, let id = activeTabId, let h = hosts[id],
-              let u = URL(string: pageURL), let origin = PasswordAutofill.origin(of: u) else { return }
-        let matches = store.matches(origin: origin)
-        guard !matches.isEmpty else {
-            let a = NSAlert(); a.messageText = "No saved passwords"
-            a.informativeText = "Melon has no saved login for \(u.host ?? origin)."
-            a.runModal(); return
-        }
-        func fill(_ c: Credential) {
-            h.evaluateJS(PasswordAutofill.script(creds: [(username: c.username, password: c.password)])) { _ in }
-        }
-        if matches.count == 1 { fill(matches[0]); return }
-        // Several saved logins → a native picker at the cursor (popUp is modal, so `target` stays alive).
-        let target = ClosureMenuTarget()
-        let menu = NSMenu()
-        for c in matches {
-            menu.addItem(target.item(c.username.isEmpty ? "(no username)" : c.username) { fill(c) })
-        }
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-    }
-
-    /// Inject the password content script into a freshly-loaded page: autofill a saved credential, and if
-    /// the script reports a just-submitted login, offer to save it via the native banner.
-    private func runPasswordAutofill(tabId: UUID, origin: String, host: String) {
-        guard let store = passwords, let h = hosts[tabId] else { return }
-        let creds = store.matches(origin: origin).map { (username: $0.username, password: $0.password) }
-        h.evaluateJS(PasswordAutofill.script(creds: creds)) { [weak self] result in
-            guard let self, let pending = PasswordAutofill.parsePending(result) else { return }
-            if store.isNever(origin) { return }
-            let current = store.matches(origin: origin)
-            // Already stored with this exact password → nothing to offer.
-            if current.contains(where: { $0.username == pending.username && $0.password == pending.password }) { return }
-            let isUpdate = current.contains { $0.username == pending.username }
-            self.hostView?.showPasswordSavePrompt(
-                host: host, username: pending.username, isUpdate: isUpdate,
-                onSave: { store.save(origin: origin, username: pending.username, password: pending.password) },
-                onNever: { store.setNever(origin, true) })
-        }
     }
 
     // MARK: - Session restore
@@ -1383,16 +1332,4 @@ final class BrowserModel: ObservableObject {
         }
         return Prefs.shared.searchURL(q)
     }
-}
-
-/// Builds NSMenuItems whose action runs a closure — used for the small AutoFill credential picker.
-@MainActor
-final class ClosureMenuTarget: NSObject {
-    private var actions: [() -> Void] = []
-    func item(_ title: String, _ run: @escaping () -> Void) -> NSMenuItem {
-        let i = NSMenuItem(title: title, action: #selector(fire(_:)), keyEquivalent: "")
-        i.target = self; i.tag = actions.count; actions.append(run)
-        return i
-    }
-    @objc private func fire(_ sender: NSMenuItem) { actions[sender.tag]() }
 }

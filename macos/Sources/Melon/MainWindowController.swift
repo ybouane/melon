@@ -13,7 +13,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     let history = HistoryStore()
     let bookmarks = BookmarksStore()
     let session = SessionStore()
-    let passwords = PasswordStore()
     private var keyMonitor: Any?
     private let commandBar = CommandBarController()
     private let littleArc = LittleArcController()
@@ -59,7 +58,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         browser.history = history
         browser.bookmarks = bookmarks
         browser.session = session
-        browser.passwords = passwords
         buildUI()
         model.start()
         bind()
@@ -129,6 +127,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                         NSLog("[Melon] folder-test: created 'Work Stuff' with \(last.title.prefix(16)); folders=\(self.browser.visibleFolders.count)")
                     }
                 }
+            }
+        }
+        // Dev: --melon-test-pwbanner shows the native password Save banner (verifies the card without the engine).
+        if CommandLine.arguments.contains("--melon-test-pwbanner") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
+                self?.browser.hostView?.showPasswordSavePrompt(promptId: "test", host: "example.com",
+                    username: "alice@example.com", isUpdate: false) { NSLog("[Melon] pwbanner choice: \($0)") }
             }
         }
         // Dev: --melon-test-grid builds a 2-D grid `A B / C B` via the edge-split API (verifies the
@@ -401,6 +406,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // Per-Space permission prompts (clipboard / camera / mic / geolocation / …): the engine relays
         // each request here; we show an Arc-style card and the decision is persisted per Space.
         PermissionPromptController.shared.install()
+        // Chrome's password engine: native Save/Update banner + one-time legacy-store import.
+        PasswordPromptController.shared.install(hostView: { [weak self] in self?.browser.hostView })
     }
 
     /// Show an EXTENSION-created tab (chrome.tabs.create) as a Little-Melon peek, hosting the engine view
@@ -468,7 +475,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // must use the native web-view tool-tab system, never a peek window or a regular tab.
         case "open-peek", "open-window":
             if let u = URL(string: url) { if !openToolURL(u) { openLittleArc(u) } }
-        case "autofill":      browser.autofillFromContextMenu(pageURL: url)
         case "view-source":   if let u = URL(string: "view-source:" + url) { browser.newTab(url: u) }
         case "enter-fullscreen": enterHTMLFullscreen()
         case "exit-fullscreen":  exitHTMLFullscreen()
@@ -744,7 +750,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // the Core) so the frame tint stays correct without needing a Space switch.
         model.$spaces
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.syncActiveSpaceAccent(); self?.browser.hostView?.refreshPaneAccents() }
+            .sink { [weak self] spaces in
+                self?.syncActiveSpaceAccent(); self?.browser.hostView?.refreshPaneAccents()
+                // One-time import of the legacy Keychain password store into each Space's Chrome login DB.
+                if !spaces.isEmpty { PasswordMigration.runIfNeeded(spaces: spaces) }
+            }
             .store(in: &cancellables)
         // Live colour preview while editing a Space — repaint the frame INSTANTLY (no animation) so it
         // tracks the wheel as the user drags; nil reverts to the saved colour.
@@ -1199,7 +1209,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     @objc func showChromeExtensionsCommand(_ sender: Any?) { browser.go("chrome://extensions") }
     @objc func showAllHistoryCommand(_ sender: Any?) { browser.newTab(url: URL(string: "melon://history")) }
     @objc func showBookmarksCommand(_ sender: Any?) { browser.newTab(url: URL(string: "melon://bookmarks")) }
-    @objc func showPasswordsCommand(_ sender: Any?) { browser.newTab(url: URL(string: "melon://passwords")) }
+    @objc func showPasswordsCommand(_ sender: Any?) { browser.newTab(url: URL(string: "chrome://password-manager")) }
 
     private var settings: SettingsWindowController?
     @objc func showSettingsCommand(_ sender: Any?) {

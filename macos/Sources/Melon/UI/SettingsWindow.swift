@@ -122,7 +122,7 @@ private struct SettingsView: View {
                 pageButton("Advanced Settings", "gearshape.2", "chrome://settings")
                 pageButton("Experimental Features", "flag", "chrome://flags")
                 pageButton("Extensions", "puzzlepiece.extension", "chrome://extensions")
-                pageButton("Passwords", "key", "melon://passwords")
+                pageButton("Passwords", "key", "chrome://password-manager")
                 pageButton("Clear Browsing Data", "trash", "chrome://settings/clearBrowserData")
             }
             Section {
