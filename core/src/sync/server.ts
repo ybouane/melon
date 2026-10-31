@@ -21,7 +21,14 @@ import { extname, join, normalize, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
-import { RpcError, type ClientFrame, type RpcMethods, type RpcErrorBody, type RpcErrorCode, type ServerFrame } from "@melon/rpc-protocol";
+import {
+  RpcError,
+  type ClientFrame,
+  type RpcMethods,
+  type RpcErrorBody,
+  type RpcErrorCode,
+  type ServerFrame,
+} from "@melon/rpc-protocol";
 import { toolFromOrigin } from "../capabilities.js";
 import { authorize } from "../remote/authz.js";
 import type { CoreContext } from "../ctx.js";
@@ -81,12 +88,23 @@ const bodyTotalMs = (): number => Number(process.env.MELON_RPC_BODY_TOTAL_MS) ||
 
 /** Raised by body reading; `status` is the HTTP status to answer with and `code` the typed RPC error code. */
 export class BodyError extends Error {
-  constructor(readonly status: 408 | 413, readonly code: RpcErrorCode, message: string) { super(message); }
+  constructor(
+    readonly status: 408 | 413,
+    readonly code: RpcErrorCode,
+    message: string,
+  ) {
+    super(message);
+  }
 }
 
 /// Read an http.IncomingMessage body fully, capped, with an idle (no bytes) and a total timeout.
 /// Rejects with a BodyError past the cap or on timeout (the caller answers, then closes the connection).
-export function readBody(req: IncomingMessage, cap = MEDIA_BODY_CAP, idleMs = bodyIdleMs(), totalMs = bodyTotalMs()): Promise<Buffer> {
+export function readBody(
+  req: IncomingMessage,
+  cap = MEDIA_BODY_CAP,
+  idleMs = bodyIdleMs(),
+  totalMs = bodyTotalMs(),
+): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const declared = Number(req.headers["content-length"]);
     if (Number.isFinite(declared) && declared > cap) {
@@ -97,17 +115,32 @@ export function readBody(req: IncomingMessage, cap = MEDIA_BODY_CAP, idleMs = bo
     let size = 0;
     let settled = false;
     let idle: ReturnType<typeof setTimeout>;
-    const finish = (fn: () => void) => { if (settled) return; settled = true; clearTimeout(idle); clearTimeout(total); fn(); };
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(idle);
+      clearTimeout(total);
+      fn();
+    };
     // Don't destroy the socket here: the caller needs it to deliver the typed 408/413 before closing.
     const fail = (e: BodyError) => finish(() => reject(e));
-    const arm = () => { clearTimeout(idle); idle = setTimeout(() => fail(new BodyError(408, "deadline_exceeded", "request body read timed out")), idleMs); };
-    const total = setTimeout(() => fail(new BodyError(408, "deadline_exceeded", "request body read timed out")), totalMs);
+    const arm = () => {
+      clearTimeout(idle);
+      idle = setTimeout(() => fail(new BodyError(408, "deadline_exceeded", "request body read timed out")), idleMs);
+    };
+    const total = setTimeout(
+      () => fail(new BodyError(408, "deadline_exceeded", "request body read timed out")),
+      totalMs,
+    );
     arm();
     req.on("data", (c: Buffer) => {
       if (settled) return; // rejected: discard the rest while the error response goes out
       size += c.length;
       if (size > cap) fail(new BodyError(413, "invalid_params", "request body too large"));
-      else { chunks.push(c); arm(); }
+      else {
+        chunks.push(c);
+        arm();
+      }
     });
     req.on("end", () => finish(() => resolve(Buffer.concat(chunks))));
     req.on("error", (e) => finish(() => reject(e)));
@@ -116,7 +149,8 @@ export function readBody(req: IncomingMessage, cap = MEDIA_BODY_CAP, idleMs = bo
 
 /// Map any thrown value to the typed wire error body (RpcError keeps its code; everything else is "internal").
 export function toErrorBody(err: unknown): RpcErrorBody {
-  if (err instanceof RpcError) return { message: err.message, code: err.code, retryable: err.retryable, details: err.details, stack: err.stack };
+  if (err instanceof RpcError)
+    return { message: err.message, code: err.code, retryable: err.retryable, details: err.details, stack: err.stack };
   const e = err as Error;
   return { message: e?.message ?? String(err), code: "internal", retryable: false, stack: e?.stack };
 }
@@ -185,7 +219,14 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
     return id;
   }
 
-  function serveStash(url: string, prefix: string, store: Map<string, Buffer>, type: string, range: string | undefined, w: RespWriter): void {
+  function serveStash(
+    url: string,
+    prefix: string,
+    store: Map<string, Buffer>,
+    type: string,
+    range: string | undefined,
+    w: RespWriter,
+  ): void {
     const id = url.slice(prefix.length).split("?")[0] ?? "";
     const buf = store.get(id);
     if (!buf) {
@@ -265,7 +306,13 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
 
   /// The single request handler shared by all transports. `url` includes the query string; `headers`
   /// keys are lowercased; `body` is the fully-read request body (empty for GET).
-  async function serveHttp(method: string, url: string, headers: Record<string, string>, body: Buffer, w: RespWriter): Promise<void> {
+  async function serveHttp(
+    method: string,
+    url: string,
+    headers: Record<string, string>,
+    body: Buffer,
+    w: RespWriter,
+  ): Promise<void> {
     const path = url.split("?")[0] ?? "/";
 
     if (method === "OPTIONS" && path.startsWith("/__melon/")) {
@@ -281,7 +328,14 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
           parsed = JSON.parse(body.toString("utf8") || "{}");
         } catch {
           w.head(400, { "content-type": "application/json", ...CORS });
-          w.write(Buffer.from(JSON.stringify({ ok: false, error: { message: "malformed JSON request body", code: "invalid_params", retryable: false } })));
+          w.write(
+            Buffer.from(
+              JSON.stringify({
+                ok: false,
+                error: { message: "malformed JSON request body", code: "invalid_params", retryable: false },
+              }),
+            ),
+          );
           w.end();
           return;
         }
@@ -296,7 +350,14 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
           authorize({ kind: "local", tool: callerTool }, rpcMethod);
         } catch (denied) {
           w.head(200, { "content-type": "application/json", ...CORS });
-          w.write(Buffer.from(JSON.stringify({ ok: false, error: { message: (denied as Error).message, code: "permission_denied", retryable: false } })));
+          w.write(
+            Buffer.from(
+              JSON.stringify({
+                ok: false,
+                error: { message: (denied as Error).message, code: "permission_denied", retryable: false },
+              }),
+            ),
+          );
           w.end();
           return;
         }
@@ -362,14 +423,16 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
       w.end();
       return;
     }
-    if (path.startsWith("/shot/") && method === "GET") return serveStash(url, "/shot/", shots, "image/png", headers["range"], w);
+    if (path.startsWith("/shot/") && method === "GET")
+      return serveStash(url, "/shot/", shots, "image/png", headers["range"], w);
     if (path === "/clip" && method === "POST") {
       w.head(200, { "content-type": "application/json" });
       w.write(Buffer.from(JSON.stringify({ id: stashBuf(body, clips, STASH_CAP) })));
       w.end();
       return;
     }
-    if (path.startsWith("/clip/") && method === "GET") return serveStash(url, "/clip/", clips, "video/mp4", headers["range"], w);
+    if (path.startsWith("/clip/") && method === "GET")
+      return serveStash(url, "/clip/", clips, "video/mp4", headers["range"], w);
 
     serveStatic(url, w);
   }
@@ -390,7 +453,18 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
           if (w.ended) return;
           const be = err instanceof BodyError ? err : null;
           w.head(be?.status ?? 400, { "content-type": "application/json", connection: "close", ...CORS });
-          w.write(Buffer.from(JSON.stringify({ ok: false, error: { message: be?.message ?? "bad request", code: be?.code ?? "invalid_params", retryable: be?.code === "deadline_exceeded" } })));
+          w.write(
+            Buffer.from(
+              JSON.stringify({
+                ok: false,
+                error: {
+                  message: be?.message ?? "bad request",
+                  code: be?.code ?? "invalid_params",
+                  retryable: be?.code === "deadline_exceeded",
+                },
+              }),
+            ),
+          );
           w.end();
           if (be) req.socket.end(); // stop a runaway upload once the typed error is flushed
         });
@@ -575,13 +649,27 @@ function serveFramedConn(
   sock.setTimeout(bodyIdleMs(), () => {
     if (phase === "done") return;
     writer.head(408, { "content-type": "application/json", ...CORS });
-    writer.write(Buffer.from(JSON.stringify({ ok: false, error: { message: "request read timed out", code: "deadline_exceeded", retryable: true } })));
+    writer.write(
+      Buffer.from(
+        JSON.stringify({
+          ok: false,
+          error: { message: "request read timed out", code: "deadline_exceeded", retryable: true },
+        }),
+      ),
+    );
     writer.end();
     sock.destroy();
   });
   const reject413 = () => {
     writer.head(413, { "content-type": "application/json", ...CORS });
-    writer.write(Buffer.from(JSON.stringify({ ok: false, error: { message: "request body too large", code: "invalid_params", retryable: false } })));
+    writer.write(
+      Buffer.from(
+        JSON.stringify({
+          ok: false,
+          error: { message: "request body too large", code: "invalid_params", retryable: false },
+        }),
+      ),
+    );
     writer.end();
     sock.destroy();
   };
@@ -591,7 +679,10 @@ function serveFramedConn(
       if (phase === "headlen") {
         if (acc.length < 4) return;
         headLen = acc.readUInt32BE(0);
-        if (headLen > 1024 * 1024) { sock.destroy(); return; } // a request head is a few hundred bytes
+        if (headLen > 1024 * 1024) {
+          sock.destroy();
+          return;
+        } // a request head is a few hundred bytes
         acc = acc.subarray(4);
         phase = "head";
       } else if (phase === "head") {
@@ -605,7 +696,11 @@ function serveFramedConn(
         acc = acc.subarray(headLen);
         bodyLen = head.bodyLen ?? 0;
         const p = (head.url ?? "/").split("?")[0];
-        if (bodyLen > (p === "/__melon/rpc" || p === "/__melon/stream" ? RPC_BODY_CAP : MEDIA_BODY_CAP)) { phase = "done"; reject413(); return; }
+        if (bodyLen > (p === "/__melon/rpc" || p === "/__melon/stream" ? RPC_BODY_CAP : MEDIA_BODY_CAP)) {
+          phase = "done";
+          reject413();
+          return;
+        }
         phase = "body";
       } else if (phase === "body") {
         if (acc.length < bodyLen) return;

@@ -13,8 +13,20 @@
 
 /** Tools that render as a single-pane native tab. The HOST of a `melon://<kind>/` tool URL. */
 export const TOOL_KINDS = [
-  "terminal", "agents", "editor", "files", "git", "notes", "tasks",
-  "search", "activity", "screenshot", "videostudio", "preview", "docs", "logs",
+  "terminal",
+  "agents",
+  "editor",
+  "files",
+  "git",
+  "notes",
+  "tasks",
+  "search",
+  "activity",
+  "screenshot",
+  "videostudio",
+  "preview",
+  "docs",
+  "logs",
 ] as const;
 
 const TOOL_SET = new Set<string>(TOOL_KINDS);

@@ -11,7 +11,9 @@ function read(): string {
       const p = join(dir, "package.json");
       if (existsSync(p)) return (JSON.parse(readFileSync(p, "utf8")) as { version?: string }).version ?? "0.0.0";
     }
-  } catch { /* bundled */ }
+  } catch {
+    /* bundled */
+  }
   return "0.0.0";
 }
 export const CORE_VERSION = read();

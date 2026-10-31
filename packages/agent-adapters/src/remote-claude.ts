@@ -8,14 +8,7 @@
  * clean error event instead of a silent hang; a non-zero ssh exit is reported as a system message.
  */
 import { randomUUID } from "node:crypto";
-import type {
-  AdapterCaps,
-  AdapterId,
-  AgentAdapter,
-  AgentEvent,
-  AgentRequest,
-  PermissionDecision,
-} from "@melon/types";
+import type { AdapterCaps, AdapterId, AgentAdapter, AgentEvent, AgentRequest, PermissionDecision } from "@melon/types";
 import { mapClaudeMessage } from "./claude.js";
 import { AsyncQueue, spawnLines, type SpawnedProc } from "./util.js";
 
@@ -49,7 +42,8 @@ export class RemoteClaudeAdapter implements AgentAdapter {
     }
     // Interactive per-tool prompts aren't carried over the plain ssh pipe, so a remote session runs
     // non-interactively: "ask"/default → acceptEdits. Plan / Full pass through.
-    const rawMode = typeof req.extra?.["permissionMode"] === "string" ? (req.extra["permissionMode"] as string) : "default";
+    const rawMode =
+      typeof req.extra?.["permissionMode"] === "string" ? (req.extra["permissionMode"] as string) : "default";
     const mode = rawMode === "default" ? "acceptEdits" : rawMode;
     const model = req.model;
 
@@ -66,13 +60,18 @@ export class RemoteClaudeAdapter implements AgentAdapter {
 
     const sshArgs = [
       "-T",
-      "-o", "BatchMode=yes",
-      "-o", "ConnectTimeout=12",
-      "-o", "TCPKeepAlive=yes",
+      "-o",
+      "BatchMode=yes",
+      "-o",
+      "ConnectTimeout=12",
+      "-o",
+      "TCPKeepAlive=yes",
       // Keep the long-lived agent session alive through NAT/idle; tolerate ~2 min of unresponsiveness
       // (brief network blips / laptop sleep) before declaring the connection dead.
-      "-o", "ServerAliveInterval=20",
-      "-o", "ServerAliveCountMax=6",
+      "-o",
+      "ServerAliveInterval=20",
+      "-o",
+      "ServerAliveCountMax=6",
       host,
       `bash -lc ${shQuote(remoteCmd)}`,
     ];
@@ -80,40 +79,46 @@ export class RemoteClaudeAdapter implements AgentAdapter {
     this.out.push({ t: "status", state: "thinking" });
     this.out.push({ t: "message", role: "system", text: `Connecting to ${host} (running agent on the remote host)…` });
 
-    this.proc = spawnLines("ssh", sshArgs, { cwd: process.env.HOME ?? "." }, {
-      onStdout: (line) => {
-        try {
-          const msg = JSON.parse(line);
-          for (const ev of mapClaudeMessage(msg)) this.out.push(ev);
-        } catch {
-          /* non-JSON banner line from the remote shell — ignore */
-        }
-      },
-      onStderr: (line) => {
-        const t = line.trim();
-        if (t && !/^Warning: Permanently added/.test(t)) this.out.push({ t: "message", role: "system", text: t });
-      },
-      onExit: (code) => {
-        if (code !== 0) {
-          this.out.push({
-            t: "message",
-            role: "system",
-            text: code == null
-              ? `Remote session to ${host} was interrupted.`
-              : `Remote session to ${host} ended (ssh exit ${code}). Check the host is reachable and \`claude\` is on its PATH.`,
-          });
+    this.proc = spawnLines(
+      "ssh",
+      sshArgs,
+      { cwd: process.env.HOME ?? "." },
+      {
+        onStdout: (line) => {
+          try {
+            const msg = JSON.parse(line);
+            for (const ev of mapClaudeMessage(msg)) this.out.push(ev);
+          } catch {
+            /* non-JSON banner line from the remote shell — ignore */
+          }
+        },
+        onStderr: (line) => {
+          const t = line.trim();
+          if (t && !/^Warning: Permanently added/.test(t)) this.out.push({ t: "message", role: "system", text: t });
+        },
+        onExit: (code) => {
+          if (code !== 0) {
+            this.out.push({
+              t: "message",
+              role: "system",
+              text:
+                code == null
+                  ? `Remote session to ${host} was interrupted.`
+                  : `Remote session to ${host} ended (ssh exit ${code}). Check the host is reachable and \`claude\` is on its PATH.`,
+            });
+            this.out.push({ t: "status", state: "error" });
+          } else {
+            this.out.push({ t: "status", state: "done" });
+          }
+          this.out.close();
+        },
+        onError: (err) => {
+          this.out.push({ t: "message", role: "system", text: `ssh failed: ${String(err)}` });
           this.out.push({ t: "status", state: "error" });
-        } else {
-          this.out.push({ t: "status", state: "done" });
-        }
-        this.out.close();
+          this.out.close();
+        },
       },
-      onError: (err) => {
-        this.out.push({ t: "message", role: "system", text: `ssh failed: ${String(err)}` });
-        this.out.push({ t: "status", state: "error" });
-        this.out.close();
-      },
-    });
+    );
 
     this.proc.write(userTurn(req.prompt)); // first turn
     return this.out;
@@ -131,6 +136,8 @@ export class RemoteClaudeAdapter implements AgentAdapter {
   interrupt(): void {
     // STOP the current turn WITHOUT killing the session: send the stream-json interrupt control request
     // to the remote `claude` (what the SDK's interrupt() does). The old SIGINT killed ssh → disconnect.
-    this.proc?.write(JSON.stringify({ type: "control_request", request_id: randomUUID(), request: { subtype: "interrupt" } }) + "\n");
+    this.proc?.write(
+      JSON.stringify({ type: "control_request", request_id: randomUUID(), request: { subtype: "interrupt" } }) + "\n",
+    );
   }
 }

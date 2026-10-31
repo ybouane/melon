@@ -30,7 +30,8 @@ function checkHost(host: string): Promise<{ ok: boolean; error?: string }> {
     let err = "";
     p.stderr?.on("data", (d) => (err += d.toString()));
     p.on("exit", (code) =>
-      finish(code === 0 ? { ok: true } : { ok: false, error: err.trim().split("\n").pop() || `ssh exit ${code}` }));
+      finish(code === 0 ? { ok: true } : { ok: false, error: err.trim().split("\n").pop() || `ssh exit ${code}` }),
+    );
     p.on("error", (e) => finish({ ok: false, error: String(e) }));
     setTimeout(() => {
       try {

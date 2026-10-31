@@ -19,16 +19,59 @@ import { useClient } from "@melon/client";
 import { languageForPath, languageForContent, paneParams } from "./util.js";
 import { attachLsp } from "./lspClient.js";
 import {
-  classifyByExt, extOf, imageMimeFromBase64, looksBinary, MediaPreview, mimeForExt,
-  MEDIA_KINDS, PREVIEWABLE_TEXT, TextPreview, type FileKind,
+  classifyByExt,
+  extOf,
+  imageMimeFromBase64,
+  looksBinary,
+  MediaPreview,
+  mimeForExt,
+  MEDIA_KINDS,
+  PREVIEWABLE_TEXT,
+  TextPreview,
+  type FileKind,
 } from "./filePreview.js";
 import { toolURL } from "../toolUrl.js";
 
 const LANGS = [
-  "plaintext", "typescript", "javascript", "json", "html", "css", "scss", "less", "markdown",
-  "python", "rust", "go", "c", "cpp", "csharp", "java", "kotlin", "scala", "objective-c", "swift",
-  "ruby", "php", "perl", "lua", "r", "dart", "elixir", "shell", "powershell", "bat",
-  "yaml", "ini", "xml", "sql", "graphql", "dockerfile", "makefile", "hcl", "diff",
+  "plaintext",
+  "typescript",
+  "javascript",
+  "json",
+  "html",
+  "css",
+  "scss",
+  "less",
+  "markdown",
+  "python",
+  "rust",
+  "go",
+  "c",
+  "cpp",
+  "csharp",
+  "java",
+  "kotlin",
+  "scala",
+  "objective-c",
+  "swift",
+  "ruby",
+  "php",
+  "perl",
+  "lua",
+  "r",
+  "dart",
+  "elixir",
+  "shell",
+  "powershell",
+  "bat",
+  "yaml",
+  "ini",
+  "xml",
+  "sql",
+  "graphql",
+  "dockerfile",
+  "makefile",
+  "hcl",
+  "diff",
 ];
 
 type View = "code" | "preview" | "split";
@@ -45,7 +88,9 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lang, setLang] = useState<string>(() => (path ? languageForPath(path) : "plaintext"));
-  const [view, setView] = useState<View>(() => (path && PREVIEWABLE_TEXT.includes(classifyByExt(path)) ? "preview" : "code"));
+  const [view, setView] = useState<View>(() =>
+    path && PREVIEWABLE_TEXT.includes(classifyByExt(path)) ? "preview" : "code",
+  );
   const valueRef = useRef(value);
   valueRef.current = value;
   const savedRef = useRef("");
@@ -57,7 +102,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
   const [mounted, setMounted] = useState(false);
-  const [loading, setLoading] = useState(false);   // true while fs.read/readBase64 downloads (esp. remote)
+  const [loading, setLoading] = useState(false); // true while fs.read/readBase64 downloads (esp. remote)
   // Breadcrumb dropdown (VS Code-style): clicking a folder segment lists that folder's contents inline so
   // you can open a sibling/child file WITHOUT switching to the Files tool.
   const [crumb, setCrumb] = useState<{ dir: string; left: number; bottom: number } | null>(null);
@@ -80,25 +125,39 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
     const asMedia = async (k: FileKind) => {
       const r = await client.call("fs.readBase64", { spaceId, path });
       const sniffed = imageMimeFromBase64(r.dataBase64);
-      const resolvedKind: FileKind = k === "binary" && sniffed
-        ? (sniffed === "application/pdf" ? "pdf" : "image")
-        : k;
+      const resolvedKind: FileKind = k === "binary" && sniffed ? (sniffed === "application/pdf" ? "pdf" : "image") : k;
       setKind(resolvedKind);
-      setMedia({ mime: sniffed ?? mimeForExt(path), dataBase64: r.dataBase64, size: Math.floor((r.dataBase64.length * 3) / 4) });
+      setMedia({
+        mime: sniffed ?? mimeForExt(path),
+        dataBase64: r.dataBase64,
+        size: Math.floor((r.dataBase64.length * 3) / 4),
+      });
       setLoading(false);
     };
 
     if (MEDIA_KINDS.includes(ext) || ext === "binary") {
       setKind(ext);
-      void asMedia(ext).catch((e) => { setError(String(e)); setLoading(false); });
+      void asMedia(ext).catch((e) => {
+        setError(String(e));
+        setLoading(false);
+      });
       return;
     }
     setKind(ext);
-    client.call("fs.read", { spaceId, path })
+    client
+      .call("fs.read", { spaceId, path })
       .then((res) => {
-        if (looksBinary(res.content)) { void asMedia("binary").catch((e) => { setError(String(e)); setLoading(false); }); return; }
+        if (looksBinary(res.content)) {
+          void asMedia("binary").catch((e) => {
+            setError(String(e));
+            setLoading(false);
+          });
+          return;
+        }
         setMedia(null);
-        setValue(res.content); savedRef.current = res.content; setDirty(false);
+        setValue(res.content);
+        savedRef.current = res.content;
+        setDirty(false);
         // Filename gave no language (extension-less / unknown) → sniff the content (shebang, markers).
         if (languageForPath(path) === "plaintext") {
           const sniffed = languageForContent(res.content);
@@ -106,7 +165,10 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
         }
         setLoading(false);
       })
-      .catch((e) => { setError(String(e)); setLoading(false); });
+      .catch((e) => {
+        setError(String(e));
+        setLoading(false);
+      });
   }, [client, spaceId, path]);
 
   // Reflect saved/dirty in the (native) tab + window title, and expose the save hook + dirty flag the
@@ -116,11 +178,18 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
     const w = window as unknown as { __melonDirty?: boolean; __melonSave?: () => void };
     w.__melonDirty = dirty;
     w.__melonSave = () => void save();
-    return () => { delete (window as unknown as { __melonSave?: () => void }).__melonSave; };
+    return () => {
+      delete (window as unknown as { __melonSave?: () => void }).__melonSave;
+    };
   }, [dirty, filename]);
 
   useEffect(() => {
-    const h = (e: BeforeUnloadEvent) => { if (dirty) { e.preventDefault(); e.returnValue = ""; } };
+    const h = (e: BeforeUnloadEvent) => {
+      if (dirty) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
     window.addEventListener("beforeunload", h);
     return () => window.removeEventListener("beforeunload", h);
   }, [dirty]);
@@ -131,16 +200,26 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
       await client.call("fs.write", { spaceId, path, content: valueRef.current });
       savedRef.current = valueRef.current;
       setDirty(false);
-    } catch (e) { setError(String(e)); }
+    } catch (e) {
+      setError(String(e));
+    }
   };
 
   // Attach LSP once mounted + bound (text mode only — media has no editor). didChange syncs later loads.
   useEffect(() => {
-    const editor = editorRef.current, monaco = monacoRef.current;
+    const editor = editorRef.current,
+      monaco = monacoRef.current;
     if (isMedia || !editor || !monaco || !spaceId || !path) return;
-    let dispose = () => {}; let cancelled = false;
-    void attachLsp(monaco, editor, client, { spaceId, path, languageId: lang }).then((d) => { if (cancelled) d(); else dispose = d; });
-    return () => { cancelled = true; dispose(); };
+    let dispose = () => {};
+    let cancelled = false;
+    void attachLsp(monaco, editor, client, { spaceId, path, languageId: lang }).then((d) => {
+      if (cancelled) d();
+      else dispose = d;
+    });
+    return () => {
+      cancelled = true;
+      dispose();
+    };
   }, [client, spaceId, path, lang, mounted, isMedia]);
 
   const onMount: OnMount = (editor, monaco) => {
@@ -150,7 +229,11 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void save());
     const syncIndent = () => {
       const m = editor.getModel();
-      if (m) { const o = m.getOptions(); setIndent({ insertSpaces: o.insertSpaces, tabSize: o.tabSize }); setEol(m.getEOL() === "\r\n" ? "CRLF" : "LF"); }
+      if (m) {
+        const o = m.getOptions();
+        setIndent({ insertSpaces: o.insertSpaces, tabSize: o.tabSize });
+        setEol(m.getEOL() === "\r\n" ? "CRLF" : "LF");
+      }
     };
     editor.onDidChangeCursorPosition((e) => setCursor({ line: e.position.lineNumber, col: e.position.column }));
     editor.onDidChangeModelOptions(syncIndent);
@@ -158,7 +241,8 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
     syncIndent();
     // Problems badge from diagnostics markers.
     const refreshMarkers = () => {
-      const m = editor.getModel(); if (!m) return;
+      const m = editor.getModel();
+      if (!m) return;
       const ms = monaco.editor.getModelMarkers({ resource: m.uri });
       setProblems({
         errors: ms.filter((x) => x.severity === monaco.MarkerSeverity.Error).length,
@@ -166,7 +250,10 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
       });
     };
     monaco.editor.onDidChangeMarkers(refreshMarkers);
-    if (line && line > 0) { editor.revealLineInCenter(line); editor.setPosition({ lineNumber: line, column: 1 }); }
+    if (line && line > 0) {
+      editor.revealLineInCenter(line);
+      editor.setPosition({ lineNumber: line, column: 1 });
+    }
   };
 
   // ── status-bar actions ──────────────────────────────────────────────────────────────────────
@@ -177,28 +264,45 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   };
   const setEolOpt = (next: "LF" | "CRLF") => {
     const m = editorRef.current?.getModel();
-    m?.setEOL(next === "LF" ? 0 : 1); setEol(next); setMenu(null);
+    m?.setEOL(next === "LF" ? 0 : 1);
+    setEol(next);
+    setMenu(null);
   };
 
   const openFilesAt = (dir: string) => window.open(toolURL("files", spaceId ? { spaceId, dir } : { dir }), "_blank");
 
   // ── Breadcrumb dropdown: fetch the folder's contents on open/drill; close on outside-click / Escape.
   useEffect(() => {
-    if (!crumb || !spaceId) { setCrumbItems(null); return; }
+    if (!crumb || !spaceId) {
+      setCrumbItems(null);
+      return;
+    }
     let alive = true;
     setCrumbItems(null);
-    client.call("fs.tree", { spaceId, dir: crumb.dir || "." })
-      .then((t) => { if (alive) setCrumbItems(t); })
-      .catch(() => { if (alive) setCrumbItems([]); });
-    return () => { alive = false; };
+    client
+      .call("fs.tree", { spaceId, dir: crumb.dir || "." })
+      .then((t) => {
+        if (alive) setCrumbItems(t);
+      })
+      .catch(() => {
+        if (alive) setCrumbItems([]);
+      });
+    return () => {
+      alive = false;
+    };
   }, [crumb, spaceId, client]);
   useEffect(() => {
     if (!crumb) return;
     const close = () => setCrumb(null);
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setCrumb(null); };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setCrumb(null);
+    };
     window.addEventListener("click", close);
     window.addEventListener("keydown", esc);
-    return () => { window.removeEventListener("click", close); window.removeEventListener("keydown", esc); };
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", esc);
+    };
   }, [crumb]);
   const openCrumb = (dir: string, ev: ReactMouseEvent) => {
     ev.stopPropagation();
@@ -214,12 +318,24 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   const openFileInEditor = (p: string, ev?: ReactMouseEvent) => {
     setCrumb(null);
     const url = toolURL("editor", spaceId ? { spaceId, path: p } : { path: p });
-    if (ev?.metaKey) { window.open(url, "_blank"); return; }
-    if (ev?.altKey) { console.log("__MELON_OPEN_SPLIT__" + url); return; }
-    window.location.href = url;   // same tab
+    if (ev?.metaKey) {
+      window.open(url, "_blank");
+      return;
+    }
+    if (ev?.altKey) {
+      console.log("__MELON_OPEN_SPLIT__" + url);
+      return;
+    }
+    window.location.href = url; // same tab
   };
 
-  if (!spaceId || !path) return <div className="ed-root"><div className="ed-empty">No file.</div><style>{CSS}</style></div>;
+  if (!spaceId || !path)
+    return (
+      <div className="ed-root">
+        <div className="ed-empty">No file.</div>
+        <style>{CSS}</style>
+      </div>
+    );
 
   const crumbs = path.split("/");
   const langs = LANGS.includes(lang) ? LANGS : [lang, ...LANGS];
@@ -230,11 +346,15 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
         {error ? (
           <div className="ed-empty">{error}</div>
         ) : loading ? (
-          <div className="ed-empty"><span className="ed-spin" /> Loading…</div>
+          <div className="ed-empty">
+            <span className="ed-spin" /> Loading…
+          </div>
         ) : isMedia && media ? (
           <MediaPreview kind={kind} mime={media.mime} dataBase64={media.dataBase64} name={filename} size={media.size} />
         ) : isMedia ? (
-          <div className="ed-empty"><span className="ed-spin" /> Loading…</div>
+          <div className="ed-empty">
+            <span className="ed-spin" /> Loading…
+          </div>
         ) : (
           <div className={`ed-grid ${previewable ? view : "code"}`}>
             {(view !== "preview" || !previewable) && (
@@ -243,14 +363,25 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
                   theme="vs-dark"
                   language={lang}
                   value={value}
-                  onChange={(v) => { const nv = v ?? ""; setValue(nv); setDirty(nv !== savedRef.current); }}
+                  onChange={(v) => {
+                    const nv = v ?? "";
+                    setValue(nv);
+                    setDirty(nv !== savedRef.current);
+                  }}
                   onMount={onMount}
-                  options={{ fontSize: 13, minimap: { enabled: view === "code" }, automaticLayout: true, scrollBeyondLastLine: false }}
+                  options={{
+                    fontSize: 13,
+                    minimap: { enabled: view === "code" },
+                    automaticLayout: true,
+                    scrollBeyondLastLine: false,
+                  }}
                 />
               </div>
             )}
             {previewable && view !== "code" && (
-              <div className="ed-pane-prev"><TextPreview kind={kind} text={value} /></div>
+              <div className="ed-pane-prev">
+                <TextPreview kind={kind} text={value} />
+              </div>
             )}
           </div>
         )}
@@ -262,17 +393,26 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
       <div className="ed-status">
         {/* breadcrumb — clicking a segment opens a dropdown of that folder's contents (VS Code-style) */}
         <div className="ed-crumbs">
-          <button className="ed-crumb" onClick={(e) => openCrumb(".", e)}>Project</button>
+          <button className="ed-crumb" onClick={(e) => openCrumb(".", e)}>
+            Project
+          </button>
           {crumbs.map((c, i) => {
             const isLast = i === crumbs.length - 1;
-            const segDir = crumbs.slice(0, i + 1).join("/");       // the folder this segment represents
+            const segDir = crumbs.slice(0, i + 1).join("/"); // the folder this segment represents
             const parentDir = crumbs.slice(0, i).join("/") || "."; // the file segment lists its siblings
             return (
               <span key={i} className="ed-crumb-seg">
                 <span className="ed-crumb-sep">›</span>
-                {isLast
-                  ? <button className="ed-crumb ed-crumb-file" onClick={(e) => openCrumb(parentDir, e)}>{c}{dirty ? " •" : ""}</button>
-                  : <button className="ed-crumb" onClick={(e) => openCrumb(segDir, e)}>{c}</button>}
+                {isLast ? (
+                  <button className="ed-crumb ed-crumb-file" onClick={(e) => openCrumb(parentDir, e)}>
+                    {c}
+                    {dirty ? " •" : ""}
+                  </button>
+                ) : (
+                  <button className="ed-crumb" onClick={(e) => openCrumb(segDir, e)}>
+                    {c}
+                  </button>
+                )}
               </span>
             );
           })}
@@ -281,13 +421,17 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
         <span className="ed-spacer" />
 
         {isMedia ? (
-          <span className="ed-stat ed-stat-static">{kind} · {fmtKB(media?.size)}</span>
+          <span className="ed-stat ed-stat-static">
+            {kind} · {fmtKB(media?.size)}
+          </span>
         ) : (
           <>
             {previewable && (
               <div className="ed-seg">
                 {(["code", "preview", "split"] as View[]).map((v) => (
-                  <button key={v} className={view === v ? "on" : ""} onClick={() => setView(v)}>{v[0]!.toUpperCase() + v.slice(1)}</button>
+                  <button key={v} className={view === v ? "on" : ""} onClick={() => setView(v)}>
+                    {v[0]!.toUpperCase() + v.slice(1)}
+                  </button>
                 ))}
               </div>
             )}
@@ -297,37 +441,84 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
                 {problems.warnings > 0 && <span className="ed-prob warn">⚠ {problems.warnings}</span>}
               </span>
             )}
-            <span className="ed-stat ed-stat-static" title="Cursor">Ln {cursor.line}, Col {cursor.col}</span>
+            <span className="ed-stat ed-stat-static" title="Cursor">
+              Ln {cursor.line}, Col {cursor.col}
+            </span>
 
-            <button className="ed-stat" onClick={(e) => { e.stopPropagation(); setMenu(menu === "indent" ? null : "indent"); }}>
+            <button
+              className="ed-stat"
+              onClick={(e) => {
+                e.stopPropagation();
+                setMenu(menu === "indent" ? null : "indent");
+              }}
+            >
               {indent.insertSpaces ? "Spaces" : "Tab Size"}: {indent.tabSize}
               {menu === "indent" && (
                 <div className="ed-menu">
                   <div className="ed-menu-h">Indentation</div>
-                  <button className={indent.insertSpaces ? "on" : ""} onClick={() => setIndentOpt(true)}>Spaces</button>
-                  <button className={!indent.insertSpaces ? "on" : ""} onClick={() => setIndentOpt(false)}>Tabs</button>
+                  <button className={indent.insertSpaces ? "on" : ""} onClick={() => setIndentOpt(true)}>
+                    Spaces
+                  </button>
+                  <button className={!indent.insertSpaces ? "on" : ""} onClick={() => setIndentOpt(false)}>
+                    Tabs
+                  </button>
                   <div className="ed-menu-h">Size</div>
-                  {[2, 4, 8].map((n) => <button key={n} className={indent.tabSize === n ? "on" : ""} onClick={() => setIndentOpt(indent.insertSpaces, n)}>{n}</button>)}
+                  {[2, 4, 8].map((n) => (
+                    <button
+                      key={n}
+                      className={indent.tabSize === n ? "on" : ""}
+                      onClick={() => setIndentOpt(indent.insertSpaces, n)}
+                    >
+                      {n}
+                    </button>
+                  ))}
                 </div>
               )}
             </button>
 
-            <button className="ed-stat" onClick={(e) => { e.stopPropagation(); setMenu(menu === "eol" ? null : "eol"); }}>
+            <button
+              className="ed-stat"
+              onClick={(e) => {
+                e.stopPropagation();
+                setMenu(menu === "eol" ? null : "eol");
+              }}
+            >
               {eol}
               {menu === "eol" && (
                 <div className="ed-menu">
-                  {(["LF", "CRLF"] as const).map((e) => <button key={e} className={eol === e ? "on" : ""} onClick={() => setEolOpt(e)}>{e}</button>)}
+                  {(["LF", "CRLF"] as const).map((e) => (
+                    <button key={e} className={eol === e ? "on" : ""} onClick={() => setEolOpt(e)}>
+                      {e}
+                    </button>
+                  ))}
                 </div>
               )}
             </button>
 
             <span className="ed-stat ed-stat-static">UTF-8</span>
 
-            <button className="ed-stat" onClick={(e) => { e.stopPropagation(); setMenu(menu === "lang" ? null : "lang"); }}>
+            <button
+              className="ed-stat"
+              onClick={(e) => {
+                e.stopPropagation();
+                setMenu(menu === "lang" ? null : "lang");
+              }}
+            >
               {lang}
               {menu === "lang" && (
                 <div className="ed-menu ed-menu-tall">
-                  {langs.map((l) => <button key={l} className={lang === l ? "on" : ""} onClick={() => { setLang(l); setMenu(null); }}>{l}</button>)}
+                  {langs.map((l) => (
+                    <button
+                      key={l}
+                      className={lang === l ? "on" : ""}
+                      onClick={() => {
+                        setLang(l);
+                        setMenu(null);
+                      }}
+                    >
+                      {l}
+                    </button>
+                  ))}
                 </div>
               )}
             </button>
@@ -336,17 +527,30 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
       </div>
 
       {crumb && (
-        <div className="ed-crumb-menu" style={{ left: crumb.left, bottom: crumb.bottom }} onClick={(e) => e.stopPropagation()}>
+        <div
+          className="ed-crumb-menu"
+          style={{ left: crumb.left, bottom: crumb.bottom }}
+          onClick={(e) => e.stopPropagation()}
+        >
           {crumbItems === null ? (
-            <div className="ed-crumb-msg"><span className="ed-spin" /></div>
+            <div className="ed-crumb-msg">
+              <span className="ed-spin" />
+            </div>
           ) : crumbItems.length === 0 ? (
             <div className="ed-crumb-msg">Empty folder</div>
           ) : (
             [...crumbItems]
               .sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "dir" ? -1 : 1))
               .map((it) => (
-                <button key={it.path} className={`ed-ci ${it.path === path ? "on" : ""}`}
-                  onClick={(ev) => (it.kind === "dir" ? setCrumb((c) => (c ? { ...c, dir: it.path } : c)) : openFileInEditor(it.path, ev))}>
+                <button
+                  key={it.path}
+                  className={`ed-ci ${it.path === path ? "on" : ""}`}
+                  onClick={(ev) =>
+                    it.kind === "dir"
+                      ? setCrumb((c) => (c ? { ...c, dir: it.path } : c))
+                      : openFileInEditor(it.path, ev)
+                  }
+                >
                   <span className={`ed-ci-ic ${it.kind}`} />
                   <span className="ed-ci-name">{it.name}</span>
                   {it.kind === "dir" && <span className="ed-ci-arrow">›</span>}
@@ -354,7 +558,16 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
               ))
           )}
           <div className="ed-ci-foot">
-            <button className="ed-ci ed-ci-reveal" onClick={() => { const d = crumb.dir; setCrumb(null); openFilesAt(d); }}>Reveal in Files</button>
+            <button
+              className="ed-ci ed-ci-reveal"
+              onClick={() => {
+                const d = crumb.dir;
+                setCrumb(null);
+                openFilesAt(d);
+              }}
+            >
+              Reveal in Files
+            </button>
           </div>
         </div>
       )}

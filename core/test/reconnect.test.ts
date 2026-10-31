@@ -10,27 +10,48 @@ import { loadConfig } from "../src/config.js";
 import { createContext } from "../src/ctx.js";
 import { lspModule } from "../src/modules/lsp.js";
 import { ptyModule } from "../src/modules/pty.js";
-import { createReconnectingPty, remoteShellCommand, type IPtyLike, type PtyConnStatus } from "../src/modules/remote-pty.js";
+import {
+  createReconnectingPty,
+  remoteShellCommand,
+  type IPtyLike,
+  type PtyConnStatus,
+} from "../src/modules/remote-pty.js";
 import { SpaceStore } from "../src/store/spaceStore.js";
 
 const noSleep = async (): Promise<void> => {};
 async function until(cond: () => boolean, ms = 15_000, what = "condition"): Promise<void> {
   const t = Date.now();
-  while (!cond()) { if (Date.now() - t > ms) throw new Error(`timeout waiting for ${what}`); await new Promise((r) => setTimeout(r, 25)); }
+  while (!cond()) {
+    if (Date.now() - t > ms) throw new Error(`timeout waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 25));
+  }
 }
 
 /** A scripted fake child: tests drive data/exit by hand. */
-function fakeChild(): IPtyLike & { emit(d: string): void; exit(code: number): void; written: string[]; killed: boolean } {
+function fakeChild(): IPtyLike & {
+  emit(d: string): void;
+  exit(code: number): void;
+  written: string[];
+  killed: boolean;
+} {
   const dcb: ((d: string) => void)[] = [];
   const ecb: ((e: { exitCode: number }) => void)[] = [];
   const c = {
     written: [] as string[],
     killed: false,
-    onData: (cb: (d: string) => void) => { dcb.push(cb); },
-    onExit: (cb: (e: { exitCode: number }) => void) => { ecb.push(cb); },
-    write: (d: string) => { c.written.push(d); },
+    onData: (cb: (d: string) => void) => {
+      dcb.push(cb);
+    },
+    onExit: (cb: (e: { exitCode: number }) => void) => {
+      ecb.push(cb);
+    },
+    write: (d: string) => {
+      c.written.push(d);
+    },
     resize: () => {},
-    kill: () => { c.killed = true; },
+    kill: () => {
+      c.killed = true;
+    },
     emit: (d: string) => dcb.forEach((f) => f(d)),
     exit: (code: number) => ecb.forEach((f) => f({ exitCode: code })),
   };
@@ -43,8 +64,17 @@ function harness(opts: { maxAttempts?: number; establishedMs?: number } = {}) {
   const out: string[] = [];
   const exits: number[] = [];
   const pty = createReconnectingPty({
-    cols: 80, rows: 24, maxAttempts: opts.maxAttempts ?? 3, establishedMs: opts.establishedMs ?? 60_000, sleep: noSleep, random: () => 0.5,
-    spawn: () => { const c = fakeChild(); children.push(c); return c; },
+    cols: 80,
+    rows: 24,
+    maxAttempts: opts.maxAttempts ?? 3,
+    establishedMs: opts.establishedMs ?? 60_000,
+    sleep: noSleep,
+    random: () => 0.5,
+    spawn: () => {
+      const c = fakeChild();
+      children.push(c);
+      return c;
+    },
     onStatus: (s) => statuses.push(s),
   });
   pty.onData((d) => out.push(d));
@@ -57,7 +87,10 @@ test("pty: network drop (255) reconnects, marks [reconnected], resumes input", a
   assert.equal(h.statuses[0]!.state, "connecting");
   h.children[0]!.exit(255);
   await until(() => h.children.length === 2, 2000, "respawn");
-  assert.deepEqual(h.statuses.slice(0, 2).map((s) => s.state), ["connecting", "reconnecting"]);
+  assert.deepEqual(
+    h.statuses.slice(0, 2).map((s) => s.state),
+    ["connecting", "reconnecting"],
+  );
   assert.equal(h.statuses[1]!.attempt, 1);
   await until(() => h.statuses.at(-1)!.state === "connected", 2000, "connected");
   h.pty.write("ls\n");
@@ -133,13 +166,16 @@ async function ctxWithSshSpace() {
 test("pty module: real ssh process drop (exit 255) -> reconnect -> input works, status events emitted", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "melon-fakessh-pty-"));
   const bin = join(dir, "ssh");
-  writeFileSync(bin, `#!/bin/sh
+  writeFileSync(
+    bin,
+    `#!/bin/sh
 n=$(cat "${dir}/count" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "${dir}/count"
 echo "$@" >> "${dir}/args"
 if [ "$n" -le 1 ]; then echo "client_loop: send disconnect: Broken pipe" >&2; exit 255; fi
 echo "REMOTE-READY"
 while read line; do echo "got:$line"; done
-`);
+`,
+  );
   chmodSync(bin, 0o755);
   process.env.MELON_SSH_BIN = bin;
   process.env.MELON_PTY_RECONNECT_BASE_MS = "10";
@@ -147,10 +183,14 @@ while read line; do echo "got:$line"; done
   const { ctx, space, events } = await ctxWithSshSpace();
   const mod = ptyModule(ctx);
   const out: string[] = [];
-  ctx.streamOut = (f) => { if (f.t === "stream.data") out.push(f.data); };
+  ctx.streamOut = (f) => {
+    if (f.t === "stream.data") out.push(f.data);
+  };
   let session: { id: string };
   try {
-    session = (await mod.handlers["pty.create"]!({ spaceId: space.id, cols: 80, rows: 24, sid: "sid1" })) as { id: string };
+    session = (await mod.handlers["pty.create"]!({ spaceId: space.id, cols: 80, rows: 24, sid: "sid1" })) as {
+      id: string;
+    };
   } catch (e) {
     if (/node-pty/.test(String(e))) return t.skip("node-pty unavailable");
     throw e;
@@ -172,7 +212,9 @@ while read line; do echo "got:$line"; done
 test("lsp module: ssh stream drop is reconnected, re-initialized and open docs replayed", async () => {
   const dir = mkdtempSync(join(tmpdir(), "melon-fakessh-lsp-"));
   const srvJs = join(dir, "fake-lsp.mjs");
-  writeFileSync(srvJs, `
+  writeFileSync(
+    srvJs,
+    `
 import { appendFileSync } from "node:fs";
 const log = (m) => appendFileSync(process.env.LSP_LOG, m + "\\n");
 const dropAfterInit = process.env.DROP === "1";
@@ -191,29 +233,52 @@ process.stdin.on("data", (d) => {
     else if (msg.method === "textDocument/didOpen" && dropAfterInit) setTimeout(() => process.exit(255), 50);
   }
 });
-`);
+`,
+  );
   const bin = join(dir, "ssh");
   const logf = join(dir, "lsp.log");
-  writeFileSync(bin, `#!/bin/sh
+  writeFileSync(
+    bin,
+    `#!/bin/sh
 case "$*" in *"command -v"*) exit 0;; esac
 n=$(cat "${dir}/count" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "${dir}/count"
 export LSP_LOG="${logf}"
 if [ "$n" -le 1 ]; then DROP=1 exec "${process.execPath}" "${srvJs}"; fi
 DROP=0 exec "${process.execPath}" "${srvJs}"
-`);
+`,
+  );
   chmodSync(bin, 0o755);
   process.env.MELON_SSH_BIN = bin;
   process.env.MELON_LSP_RECONNECT_BASE_MS = "10";
   const { ctx, space, events } = await ctxWithSshSpace();
   const mod = lspModule(ctx);
-  const open = (await mod.handlers["lsp.open"]!({ spaceId: space.id, path: "a.ts", languageId: "typescript", text: "const a = 1" })) as { ok: boolean };
+  const open = (await mod.handlers["lsp.open"]!({
+    spaceId: space.id,
+    path: "a.ts",
+    languageId: "typescript",
+    text: "const a = 1",
+  })) as { ok: boolean };
   assert.equal(open.ok, true);
-  await until(() => events.some((e) => e.event === "lsp.status" && e.payload.state === "connected"), 15_000, "lsp reconnected");
+  await until(
+    () => events.some((e) => e.event === "lsp.status" && e.payload.state === "connected"),
+    15_000,
+    "lsp reconnected",
+  );
   const st = events.filter((e) => e.event === "lsp.status").map((e) => e.payload.state);
   assert.deepEqual(st, ["reconnecting", "connected"]);
   // The new server saw initialize + the replayed didOpen, and answers requests.
-  await until(() => existsSync(logf) && readFileSync(logf, "utf8").includes("0:textDocument/didOpen:const a = 1"), 10_000, "replayed didOpen");
-  const hover = (await mod.handlers["lsp.request"]!({ spaceId: space.id, path: "a.ts", languageId: "typescript", method: "textDocument/hover", params: {} })) as { contents: string };
+  await until(
+    () => existsSync(logf) && readFileSync(logf, "utf8").includes("0:textDocument/didOpen:const a = 1"),
+    10_000,
+    "replayed didOpen",
+  );
+  const hover = (await mod.handlers["lsp.request"]!({
+    spaceId: space.id,
+    path: "a.ts",
+    languageId: "typescript",
+    method: "textDocument/hover",
+    params: {},
+  })) as { contents: string };
   assert.equal(hover.contents, "hover-from-0");
   mod.dispose!();
   delete process.env.MELON_SSH_BIN;
@@ -222,11 +287,14 @@ DROP=0 exec "${process.execPath}" "${srvJs}"
 test("lsp module: gives up with a typed failed status after N attempts", async () => {
   const dir = mkdtempSync(join(tmpdir(), "melon-fakessh-lsp2-"));
   const bin = join(dir, "ssh");
-  writeFileSync(bin, `#!/bin/sh
+  writeFileSync(
+    bin,
+    `#!/bin/sh
 case "$*" in *"command -v"*) exit 0;; esac
 n=$(cat "${dir}/count" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "${dir}/count"
 exit 255
-`);
+`,
+  );
   chmodSync(bin, 0o755);
   process.env.MELON_SSH_BIN = bin;
   process.env.MELON_LSP_RECONNECT_BASE_MS = "5";
@@ -234,7 +302,12 @@ exit 255
   const { ctx, space, events } = await ctxWithSshSpace();
   const mod = lspModule(ctx);
   // Every server spawn dies with 255 before initialize: open must not hang, and the reconnect loop gives up.
-  const r = (await mod.handlers["lsp.open"]!({ spaceId: space.id, path: "a.ts", languageId: "typescript", text: "x" })) as { ok: boolean };
+  const r = (await mod.handlers["lsp.open"]!({
+    spaceId: space.id,
+    path: "a.ts",
+    languageId: "typescript",
+    text: "x",
+  })) as { ok: boolean };
   void r;
   await until(() => events.some((e) => e.event === "lsp.status" && e.payload.state === "failed"), 15_000, "failed");
   const failed = events.find((e) => e.payload?.state === "failed")!.payload;

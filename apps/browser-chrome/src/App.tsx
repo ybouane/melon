@@ -24,7 +24,10 @@ export function App(): ReactNode {
         {!connected ? (
           <EmptyState title="Connecting to the Core…" hint="Start it with `pnpm dev:core` (ws://127.0.0.1:8787)." />
         ) : spaces.length === 0 ? (
-          <EmptyState title="No Spaces yet" hint="Create one from the sidebar — a Space is a project (usually a folder)." />
+          <EmptyState
+            title="No Spaces yet"
+            hint="Create one from the sidebar — a Space is a project (usually a folder)."
+          />
         ) : (
           <ContentArea />
         )}

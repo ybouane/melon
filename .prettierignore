@@ -1,0 +1,10 @@
+node_modules
+dist
+build
+engine
+macos
+docs
+dist-fallback
+pnpm-lock.yaml
+*.md
+*.json

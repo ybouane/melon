@@ -37,23 +37,41 @@ function sshOnce(host: string, command: string, input: string | undefined, timeo
     let out = "";
     let err = "";
     let settled = false;
-    const done = (fn: () => void) => { if (!settled) { settled = true; clearTimeout(timer); fn(); } };
+    const done = (fn: () => void) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        fn();
+      }
+    };
     const timer = setTimeout(() => {
       p.kill("SIGKILL");
-      done(() => reject(new RpcError("deadline_exceeded", `ssh ${host}: timed out after ${Math.round(timeoutMs / 1000)}s`, { kind: "ssh-timeout" })));
+      done(() =>
+        reject(
+          new RpcError("deadline_exceeded", `ssh ${host}: timed out after ${Math.round(timeoutMs / 1000)}s`, {
+            kind: "ssh-timeout",
+          }),
+        ),
+      );
     }, timeoutMs);
     p.stdout.setEncoding("utf8");
     p.stderr.setEncoding("utf8");
     p.stdout.on("data", (d) => (out += d));
     p.stderr.on("data", (d) => (err += d));
-    p.stdin.on("error", () => { /* EPIPE when ssh dies early; the exit handler reports the real cause */ });
-    p.on("error", (e) => done(() => reject(new RpcError("unavailable", `cannot run ssh: ${e.message}`, { kind: "ssh-spawn" }))));
-    p.on("exit", (code) => done(() => {
-      if (code === 0) return resolve(out);
-      // ssh itself exits 255 on transport/auth failures; any other code is the remote command's own failure.
-      if (code === 255) return reject(classifySshError(err, host));
-      reject(new RpcError("internal", err.trim() || `ssh exit ${code}`, { kind: "remote-command", exitCode: code }));
-    }));
+    p.stdin.on("error", () => {
+      /* EPIPE when ssh dies early; the exit handler reports the real cause */
+    });
+    p.on("error", (e) =>
+      done(() => reject(new RpcError("unavailable", `cannot run ssh: ${e.message}`, { kind: "ssh-spawn" }))),
+    );
+    p.on("exit", (code) =>
+      done(() => {
+        if (code === 0) return resolve(out);
+        // ssh itself exits 255 on transport/auth failures; any other code is the remote command's own failure.
+        if (code === 255) return reject(classifySshError(err, host));
+        reject(new RpcError("internal", err.trim() || `ssh exit ${code}`, { kind: "remote-command", exitCode: code }));
+      }),
+    );
     p.stdin.end(input);
   });
 }
@@ -92,7 +110,9 @@ export const remoteRead = (host: string, root: string, path: string): Promise<st
 
 /// Read a (possibly binary) file as base64 — used to preview images/PDFs/media without corrupting bytes.
 export const remoteReadBase64 = (host: string, root: string, path: string): Promise<string> =>
-  sshExec(host, `cd ${root} && base64 < ${q(path)}`, undefined, { idempotent: true }).then((s) => s.replace(/\s+/g, ""));
+  sshExec(host, `cd ${root} && base64 < ${q(path)}`, undefined, { idempotent: true }).then((s) =>
+    s.replace(/\s+/g, ""),
+  );
 
 // Archive a remote folder (recursively) → base64 of a gzip'd tar. tar+gzip+base64 are universally present
 // on Linux/macOS hosts (unlike `zip`). The archive is rooted at the folder's basename (we cd into its
@@ -125,7 +145,10 @@ export const remoteCopy = (host: string, root: string, from: string, to: string)
 
 /// Upload bytes (base64) to a remote path — decode on the host so binary files survive.
 export const remoteUpload = (host: string, root: string, path: string, base64: string): Promise<unknown> =>
-  sshExec(host, `cd ${root} && mkdir -p -- "$(dirname -- ${q(path)})" && base64 -d > ${q(path)}`, base64, { idempotent: true, timeoutMs: 300_000 });
+  sshExec(host, `cd ${root} && mkdir -p -- "$(dirname -- ${q(path)})" && base64 -d > ${q(path)}`, base64, {
+    idempotent: true,
+    timeoutMs: 300_000,
+  });
 
 /// Run `git <args>` in the remote repo root over SSH and return stdout (PLAN.md §9.4 remote parity).
 /// Args are shell-quoted; `root` is inserted raw so a leading `~` expands in the remote login shell —
@@ -133,14 +156,35 @@ export const remoteUpload = (host: string, root: string, path: string, base64: s
 export const remoteGit = (host: string, root: string, args: string[], input?: string): Promise<string> =>
   sshExec(host, `cd ${root} && git ${args.map(q).join(" ")}`, input, { idempotent: isReadOnlyGit(args) });
 
-const READ_ONLY_GIT = new Set(["status", "diff", "log", "show", "rev-parse", "ls-files", "blame", "branch", "remote", "config", "cat-file", "describe", "ls-tree", "rev-list", "worktree"]);
+const READ_ONLY_GIT = new Set([
+  "status",
+  "diff",
+  "log",
+  "show",
+  "rev-parse",
+  "ls-files",
+  "blame",
+  "branch",
+  "remote",
+  "config",
+  "cat-file",
+  "describe",
+  "ls-tree",
+  "rev-list",
+  "worktree",
+]);
 /// Retry only for plain read-only subcommands (branch/remote/config/worktree only when listing, i.e. no mutating verbs).
 function isReadOnlyGit(args: string[]): boolean {
   const sub = args.find((a) => !a.startsWith("-"));
   if (!sub || !READ_ONLY_GIT.has(sub)) return false;
   if (["branch", "remote", "config", "worktree"].includes(sub)) {
     const rest = args.slice(args.indexOf(sub) + 1);
-    return rest.length === 0 || rest.every((a) => ["list", "-l", "--list", "-a", "-r", "-v", "-vv", "--show-current", "--get", "--get-all", "show"].includes(a));
+    return (
+      rest.length === 0 ||
+      rest.every((a) =>
+        ["list", "-l", "--list", "-a", "-r", "-v", "-vv", "--show-current", "--get", "--get-all", "show"].includes(a),
+      )
+    );
   }
   return true;
 }
@@ -152,7 +196,10 @@ export async function remoteFiles(host: string, root: string): Promise<string[]>
     `find . -type f -not -path '*/.git/*' -not -path '*/node_modules/*' 2>/dev/null | sed 's|^\\./||'; } | head -5000`;
   try {
     const out = await sshExec(host, cmd, undefined, { idempotent: true });
-    return out.split("\n").map((s) => s.replace(/\r$/, "")).filter(Boolean);
+    return out
+      .split("\n")
+      .map((s) => s.replace(/\r$/, ""))
+      .filter(Boolean);
   } catch (e) {
     logWarn("remote-fs", `file listing failed for ${host}`, e);
     return [];

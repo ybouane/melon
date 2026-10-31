@@ -10,13 +10,24 @@ import { RpcError, type Scope } from "@melon/rpc-protocol";
 import { isAllowed } from "../capabilities.js";
 
 export type Principal =
-  | { kind: "local"; tool: string | null }
-  | { kind: "device"; deviceId: string; sessionId: string; scopes: Scope[] };
+  { kind: "local"; tool: string | null } | { kind: "device"; deviceId: string; sessionId: string; scopes: Scope[] };
 
 const PREFIX_SCOPE: Record<string, Scope> = {
-  spaces: "spaces", profiles: "spaces", activity: "spaces",
-  fs: "fs", git: "git", pty: "pty", agents: "agents", search: "search", lsp: "lsp",
-  notes: "notes", tasks: "tasks", mcp: "mcp", secrets: "secrets", ssh: "admin", remote: "admin",
+  spaces: "spaces",
+  profiles: "spaces",
+  activity: "spaces",
+  fs: "fs",
+  git: "git",
+  pty: "pty",
+  agents: "agents",
+  search: "search",
+  lsp: "lsp",
+  notes: "notes",
+  tasks: "tasks",
+  mcp: "mcp",
+  secrets: "secrets",
+  ssh: "admin",
+  remote: "admin",
 };
 
 export function scopeForMethod(method: string): Scope {
@@ -29,7 +40,8 @@ export function scopeForMethod(method: string): Scope {
  *  device reconfigure trust for all others or pivot to other hosts). `admin` is required for them. */
 export function authorize(p: Principal, method: string): void {
   if (p.kind === "local") {
-    if (!isAllowed(p.tool, method)) throw new RpcError("permission_denied", `capability denied: ${p.tool} may not call ${method}`);
+    if (!isAllowed(p.tool, method))
+      throw new RpcError("permission_denied", `capability denied: ${p.tool} may not call ${method}`);
     return;
   }
   const need = scopeForMethod(method);
@@ -38,5 +50,6 @@ export function authorize(p: Principal, method: string): void {
 }
 
 /** Methods worth an audit record (mutating / execution / secrets). */
-const SENSITIVE = /^(pty\.create|pty\.kill|secrets\.|fs\.(write|delete|rename|upload|copy|mkdir)|git\.(commit|push|pull|checkout|discard|worktree\w+|prCreate)|agents\.(start|sendMessage|permission|interrupt)|remote\.|spaces\.(create|delete|update))/;
+const SENSITIVE =
+  /^(pty\.create|pty\.kill|secrets\.|fs\.(write|delete|rename|upload|copy|mkdir)|git\.(commit|push|pull|checkout|discard|worktree\w+|prCreate)|agents\.(start|sendMessage|permission|interrupt)|remote\.|spaces\.(create|delete|update))/;
 export const isSensitive = (method: string): boolean => SENSITIVE.test(method);

@@ -17,11 +17,16 @@ export interface RpcRequestFrame<M extends RpcMethodName = RpcMethodName> {
 }
 
 export type RpcResponseFrame<M extends RpcMethodName = RpcMethodName> =
-  | { t: "res"; id: number; ok: true; result: RpcResult<M> }
-  | { t: "res"; id: number; ok: false; error: RpcErrorBody };
+  { t: "res"; id: number; ok: true; result: RpcResult<M> } | { t: "res"; id: number; ok: false; error: RpcErrorBody };
 
 /** Error payload on the wire. `code` is a typed RpcErrorCode (older Cores omit it); `retryable` mirrors RpcError. */
-export interface RpcErrorBody { message: string; code?: RpcErrorCode | string; retryable?: boolean; stack?: string; details?: Record<string, unknown> }
+export interface RpcErrorBody {
+  message: string;
+  code?: RpcErrorCode | string;
+  retryable?: boolean;
+  stack?: string;
+  details?: Record<string, unknown>;
+}
 
 export interface EventFrame<E extends CoreEventName = CoreEventName> {
   t: "evt";

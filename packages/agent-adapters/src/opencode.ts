@@ -49,7 +49,12 @@ export class OpenCodeAdapter extends BaseCliAdapter {
       }
     }
     if (obj.tokens) {
-      out.push({ t: "usage", inputTokens: obj.tokens.input ?? 0, outputTokens: obj.tokens.output ?? 0, costUsd: obj.cost });
+      out.push({
+        t: "usage",
+        inputTokens: obj.tokens.input ?? 0,
+        outputTokens: obj.tokens.output ?? 0,
+        costUsd: obj.cost,
+      });
     }
     return out;
   }

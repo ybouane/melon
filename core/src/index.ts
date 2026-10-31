@@ -50,10 +50,22 @@ export async function boot(opts: BootOptions = {}): Promise<BootResult> {
   if (runtime) {
     // Optional Melon Connect (cloud account + managed tunnel). Inert until the user signs in; SSH/LAN/VPN never need it.
     const connect = new ConnectService({
-      home: config.home, auth: runtime.auth, identity: runtime.identity,
-      ensureListening: async (port, hostname) => { await runtime!.listen({ ...(runtime!.listenOptions ?? {}), host: "127.0.0.1", port, tls: false, extraHosts: [hostname] }); runtime!.server?.setReady(); },
+      home: config.home,
+      auth: runtime.auth,
+      identity: runtime.identity,
+      ensureListening: async (port, hostname) => {
+        await runtime!.listen({
+          ...(runtime!.listenOptions ?? {}),
+          host: "127.0.0.1",
+          port,
+          tls: false,
+          extraHosts: [hostname],
+        });
+        runtime!.server?.setReady();
+      },
       pairRelay: (o) => supervisor.pairRelay(o),
-      devicePublicKey: () => supervisor.deviceIdentity.publicKey, deviceName: () => supervisor.deviceIdentity.name,
+      devicePublicKey: () => supervisor.deviceIdentity.publicKey,
+      deviceName: () => supervisor.deviceIdentity.name,
     });
     supervisor.attachConnect(connect);
   }
@@ -84,7 +96,10 @@ export async function boot(opts: BootOptions = {}): Promise<BootResult> {
     if (shuttingDown) return;
     shuttingDown = true;
     const t = setTimeout(() => process.exit(0), 1500);
-    void stop().finally(() => { clearTimeout(t); process.exit(0); });
+    void stop().finally(() => {
+      clearTimeout(t);
+      process.exit(0);
+    });
   };
   process.once("SIGTERM", onSignal);
   process.once("SIGINT", onSignal);
@@ -98,7 +113,15 @@ if (isMain) {
     .then(({ port }) => {
       // eslint-disable-next-line no-console
       // Machine-readable ready handshake (one JSON line on stdout). The shell parses this and checks `protocol`.
-      console.log(JSON.stringify({ "melon-core": "ready", protocol: CORE_PROTOCOL, version: CORE_VERSION, socket: process.env.MELON_SOCK ?? null, port }));
+      console.log(
+        JSON.stringify({
+          "melon-core": "ready",
+          protocol: CORE_PROTOCOL,
+          version: CORE_VERSION,
+          socket: process.env.MELON_SOCK ?? null,
+          port,
+        }),
+      );
       if (process.env.MELON_SOCK) console.log(`[melon-core] ready (portless: unix socket ${process.env.MELON_SOCK})`);
       else console.log(`[melon-core] listening on http+ws://127.0.0.1:${port} (workspace + RPC)`);
     })

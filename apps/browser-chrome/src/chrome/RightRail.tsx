@@ -17,8 +17,14 @@ export function RightRail(): ReactNode {
   const [theme, setTheme] = useState<Theme>(getTheme());
   const openActivity = () => openTab({ id: `tool:${PANE.activity}`, component: PANE.activity, title: "Activity" });
 
-  const refresh = () => client.call("activity.snapshot", {}).then(setSnap).catch(() => {});
-  useEffect(() => { void refresh(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const refresh = () =>
+    client
+      .call("activity.snapshot", {})
+      .then(setSnap)
+      .catch(() => {});
+  useEffect(() => {
+    void refresh();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useCoreEvent("activity.updated", (p) => setSnap(p.snapshot));
 
   const running = snap?.agents.filter((a) => a.state === "running" || a.state === "thinking").length ?? 0;
@@ -32,18 +38,30 @@ export function RightRail(): ReactNode {
         Agents
       </div>
       <div className="rail-widget" title="Needs you — open Activity" onClick={openActivity}>
-        <div className="count" style={{ color: needs ? "var(--status-needs)" : undefined }}>{needs}</div>
+        <div className="count" style={{ color: needs ? "var(--status-needs)" : undefined }}>
+          {needs}
+        </div>
         Needs
       </div>
       <div className="rail-widget" title="Terminals">
         <div className="count">{terms}</div>
         Term
       </div>
-      <div className="rail-widget" title="Git" onClick={() => openTab({ id: `tool:${PANE.git}`, component: PANE.git, title: "Git" })}>
-        ⎇<br />Git
+      <div
+        className="rail-widget"
+        title="Git"
+        onClick={() => openTab({ id: `tool:${PANE.git}`, component: PANE.git, title: "Git" })}
+      >
+        ⎇<br />
+        Git
       </div>
-      <div className="rail-widget" title="Tasks" onClick={() => openTab({ id: `tool:${PANE.tasks}`, component: PANE.tasks, title: "Tasks" })}>
-        ☐<br />Tasks
+      <div
+        className="rail-widget"
+        title="Tasks"
+        onClick={() => openTab({ id: `tool:${PANE.tasks}`, component: PANE.tasks, title: "Tasks" })}
+      >
+        ☐<br />
+        Tasks
       </div>
       <div style={{ flex: 1 }} />
       <div className="rail-widget" title="Toggle light/dark theme" onClick={() => setTheme(toggleTheme())}>

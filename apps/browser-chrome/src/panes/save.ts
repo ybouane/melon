@@ -8,10 +8,18 @@
 const AUTOSAVE_KEY = "melon.studio.autosave";
 
 export function getAutosave(): boolean {
-  try { return localStorage.getItem(AUTOSAVE_KEY) === "1"; } catch { return false; }
+  try {
+    return localStorage.getItem(AUTOSAVE_KEY) === "1";
+  } catch {
+    return false;
+  }
 }
 export function setAutosave(on: boolean): void {
-  try { localStorage.setItem(AUTOSAVE_KEY, on ? "1" : "0"); } catch { /* ignore */ }
+  try {
+    localStorage.setItem(AUTOSAVE_KEY, on ? "1" : "0");
+  } catch {
+    /* ignore */
+  }
 }
 
 type PickerWindow = Window & {
@@ -51,9 +59,13 @@ function triggerDownload(blob: Blob, filename: string): void {
 
 function pickTypes(ext: string): { description: string; accept: Record<string, string[]> }[] {
   switch (ext) {
-    case "png": return [{ description: "PNG image", accept: { "image/png": [".png"] } }];
-    case "mp4": return [{ description: "MP4 video", accept: { "video/mp4": [".mp4"] } }];
-    case "webm": return [{ description: "WebM video", accept: { "video/webm": [".webm"] } }];
-    default: return [];
+    case "png":
+      return [{ description: "PNG image", accept: { "image/png": [".png"] } }];
+    case "mp4":
+      return [{ description: "MP4 video", accept: { "video/mp4": [".mp4"] } }];
+    case "webm":
+      return [{ description: "WebM video", accept: { "video/webm": [".webm"] } }];
+    default:
+      return [];
   }
 }

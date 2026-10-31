@@ -14,16 +14,31 @@ import type { RemoteRuntime } from "../remote/runtime.js";
 import type { RemoteClientHandlers } from "../remote/clientHandlers.js";
 import type { CoreModule, Handlers } from "./module.js";
 
-export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, client: RemoteClientHandlers | null): CoreModule {
+export function remoteModule(
+  ctx: CoreContext,
+  runtime: RemoteRuntime | null,
+  client: RemoteClientHandlers | null,
+): CoreModule {
   const need = (): RemoteRuntime => {
-    if (!runtime) throw new RpcError("unavailable", "Melon Remote state is unavailable (better-sqlite3 failed to load)");
+    if (!runtime)
+      throw new RpcError("unavailable", "Melon Remote state is unavailable (better-sqlite3 failed to load)");
     return runtime;
   };
   const handlers: Handlers = {
-    "remote.info": () => ({ home: homedir(), hostname: hostname(), platform: platform(), arch: arch(), version: CORE_VERSION }),
+    "remote.info": () => ({
+      home: homedir(),
+      hostname: hostname(),
+      platform: platform(),
+      arch: arch(),
+      version: CORE_VERSION,
+    }),
     "remote.pairingCreate": async ({ ttlSec, scopes }) => {
       const r = need();
-      const { token, expiresAt } = r.auth.createPairingToken({ ttlSec, scopes: r.scopesOrDefault(scopes), label: "pairing-url" });
+      const { token, expiresAt } = r.auth.createPairingToken({
+        ttlSec,
+        scopes: r.scopesOrDefault(scopes),
+        label: "pairing-url",
+      });
       const base = r.urls()[0] ?? "http://127.0.0.1:0";
       const url = r.pairingUrl(base, token);
       return { url, token, expiresAt, qrSvg: await QRCode.toString(url, { type: "svg", margin: 1 }) };
@@ -42,10 +57,18 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
         r.audit.write({ event: "exposure.disabled" });
       }
       const s = r.server;
-      return { enabled: !!s, host: s?.host ?? "127.0.0.1", port: s?.port ?? 0, urls: r.urls(), tlsFingerprint: s?.identity().tlsFingerprint };
+      return {
+        enabled: !!s,
+        host: s?.host ?? "127.0.0.1",
+        port: s?.port ?? 0,
+        urls: r.urls(),
+        tlsFingerprint: s?.identity().tlsFingerprint,
+      };
     },
     "remote.devices": () => need().auth.listDevices(),
-    "remote.revokeDevice": ({ deviceId }) => { need().revokeDevice(deviceId); },
+    "remote.revokeDevice": ({ deviceId }) => {
+      need().revokeDevice(deviceId);
+    },
     "remote.rotateKeys": () => ({ fingerprint: need().rotateKeys() }),
   };
   if (client) Object.assign(handlers, client.handlers);

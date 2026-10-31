@@ -17,8 +17,13 @@ import { readInstance } from "./instance.js";
 
 const exec = promisify(execFile);
 const run = async (cmd: string, args: string[], timeout = 30_000): Promise<{ ok: boolean; out: string }> => {
-  try { const r = await exec(cmd, args, { timeout, windowsHide: true }); return { ok: true, out: `${r.stdout}${r.stderr}` }; }
-  catch (e) { const x = e as { stdout?: string; stderr?: string; message: string }; return { ok: false, out: `${x.stdout ?? ""}${x.stderr ?? ""}` || x.message }; }
+  try {
+    const r = await exec(cmd, args, { timeout, windowsHide: true });
+    return { ok: true, out: `${r.stdout}${r.stderr}` };
+  } catch (e) {
+    const x = e as { stdout?: string; stderr?: string; message: string };
+    return { ok: false, out: `${x.stdout ?? ""}${x.stderr ?? ""}` || x.message };
+  }
 };
 
 export type ServiceAction = "install" | "uninstall" | "start" | "stop" | "restart" | "status";
@@ -49,10 +54,28 @@ export function resolveLauncher(): { bin: string; prefixArgs: string[] } {
 
 export function makeSpec(home: string, o: { port?: number; user?: string; winPassword?: string } = {}): ServiceSpec {
   const l = resolveLauncher();
-  return { ...l, home, port: o.port ?? DEFAULT_SERVICE_PORT, logFile: join(dirname(home), "core.log"), user: o.user ?? userInfo().username, winPassword: o.winPassword };
+  return {
+    ...l,
+    home,
+    port: o.port ?? DEFAULT_SERVICE_PORT,
+    logFile: join(dirname(home), "core.log"),
+    user: o.user ?? userInfo().username,
+    winPassword: o.winPassword,
+  };
 }
 
-const serveArgs = (s: ServiceSpec): string[] => [...s.prefixArgs, "serve", "--home", s.home, "--host", "127.0.0.1", "--port", String(s.port), "--managed", "service"];
+const serveArgs = (s: ServiceSpec): string[] => [
+  ...s.prefixArgs,
+  "serve",
+  "--home",
+  s.home,
+  "--host",
+  "127.0.0.1",
+  "--port",
+  String(s.port),
+  "--managed",
+  "service",
+];
 const xml = (v: string): string => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const sq = (v: string): string => (/^[\w@%+=:,./-]+$/.test(v) ? v : `'${v.replace(/'/g, "'\\''")}'`);
 
@@ -128,25 +151,36 @@ ${account}</service>
 }
 
 export function renderSchtasksArgs(s: ServiceSpec): string[] {
-  const tr = `"${s.bin}" ${serveArgs(s).map((a) => (a.includes(" ") ? `"${a}"` : a)).join(" ")}`;
+  const tr = `"${s.bin}" ${serveArgs(s)
+    .map((a) => (a.includes(" ") ? `"${a}"` : a))
+    .join(" ")}`;
   return ["/Create", "/F", "/TN", "MelonCore", "/SC", "ONLOGON", "/RL", "LIMITED", "/TR", tr];
 }
 
-const unitPath = (): string => join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "systemd", "user", `${SERVICE_NAME}.service`);
+const unitPath = (): string =>
+  join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "systemd", "user", `${SERVICE_NAME}.service`);
 const plistPath = (): string => join(homedir(), "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`);
 const uid = (): number => (typeof process.getuid === "function" ? process.getuid() : 0);
 
 export function detectManager(): ServiceStatus["manager"] {
   switch (platform()) {
-    case "linux": return "systemd";
-    case "darwin": return "launchd";
-    case "win32": return "windows-service";
-    default: return "none";
+    case "linux":
+      return "systemd";
+    case "darwin":
+      return "launchd";
+    case "win32":
+      return "windows-service";
+    default:
+      return "none";
   }
 }
 
 /** Manage the service on THIS machine. `winSw` locates the WinSW executable on Windows. */
-export async function localService(home: string, action: ServiceAction, o: { port?: number; user?: string; winPassword?: string; winSw?: string } = {}): Promise<ServiceStatus> {
+export async function localService(
+  home: string,
+  action: ServiceAction,
+  o: { port?: number; user?: string; winPassword?: string; winSw?: string } = {},
+): Promise<ServiceStatus> {
   const mgr = detectManager();
   const spec = makeSpec(home, o);
   mkdirSync(home, { recursive: true });
@@ -167,7 +201,9 @@ async function systemd(action: ServiceAction, s: ServiceSpec): Promise<ServiceSt
     if (!en.ok) throw new Error(`systemctl enable failed: ${en.out.trim()}`);
     // Lingering keeps the user manager (and this service) alive after logout / across reboots without a login.
     const ln = await run("loginctl", ["enable-linger", s.user]);
-    detail = ln.ok ? "lingering enabled: the service runs without an active login" : `lingering NOT enabled (${ln.out.trim().split("\n").pop()}). Ask an administrator to run: sudo loginctl enable-linger ${s.user}`;
+    detail = ln.ok
+      ? "lingering enabled: the service runs without an active login"
+      : `lingering NOT enabled (${ln.out.trim().split("\n").pop()}). Ask an administrator to run: sudo loginctl enable-linger ${s.user}`;
   } else if (action === "uninstall") {
     await ctl("disable", "--now", `${SERVICE_NAME}.service`);
     rmSync(unitPath(), { force: true });
@@ -194,7 +230,10 @@ async function launchd(action: ServiceAction, s: ServiceSpec): Promise<ServiceSt
     rmSync(plistPath(), { force: true });
   } else if (action === "start") {
     const r = await run("launchctl", ["kickstart", label]);
-    if (!r.ok) { const b = await run("launchctl", ["bootstrap", target, plistPath()]); if (!b.ok) throw new Error(b.out.trim()); }
+    if (!r.ok) {
+      const b = await run("launchctl", ["bootstrap", target, plistPath()]);
+      if (!b.ok) throw new Error(b.out.trim());
+    }
   } else if (action === "stop") {
     await run("launchctl", ["kill", "SIGTERM", label]);
   } else if (action === "restart") {
@@ -203,8 +242,11 @@ async function launchd(action: ServiceAction, s: ServiceSpec): Promise<ServiceSt
   }
   const pr = await run("launchctl", ["print", label]);
   return {
-    manager: "launchd", installed: existsSync(plistPath()), running: pr.ok && /state = running/.test(pr.out),
-    detail: "LaunchAgent: runs while this user is logged in (GUI session). For start-at-boot before login, use a LaunchDaemon (see docs/MELON-REMOTE.md).",
+    manager: "launchd",
+    installed: existsSync(plistPath()),
+    running: pr.ok && /state = running/.test(pr.out),
+    detail:
+      "LaunchAgent: runs while this user is logged in (GUI session). For start-at-boot before login, use a LaunchDaemon (see docs/MELON-REMOTE.md).",
   };
 }
 
@@ -218,25 +260,45 @@ async function windows(action: ServiceAction, s: ServiceSpec, winSw?: string): P
       if (winSw && winSw !== exe) writeFileSync(exe, readFileSync(winSw));
       writeFileSync(join(dir, `${SERVICE_NAME}-svc.xml`), renderWinswXml(s));
       const r = await run(exe, ["install"]);
-      if (!r.ok && !/already exists/i.test(r.out)) throw new Error(`service install failed (needs an elevated prompt): ${r.out.trim()}`);
+      if (!r.ok && !/already exists/i.test(r.out))
+        throw new Error(`service install failed (needs an elevated prompt): ${r.out.trim()}`);
       await run(exe, ["start"]);
     } else if (action === "uninstall") {
-      await run(exe, ["stop"]); await run(exe, ["uninstall"]);
+      await run(exe, ["stop"]);
+      await run(exe, ["uninstall"]);
     } else if (action !== "status") {
       const r = await run(exe, [action]);
       if (!r.ok) throw new Error(`service ${action} failed: ${r.out.trim()}`);
     }
     const st = await run(exe, ["status"]);
-    return { manager: "windows-service", installed: !/NonExistent/i.test(st.out), running: /^Started/im.test(st.out.trim()), detail: `runs as ${s.winPassword ? s.user : "the account configured in the service"}` };
+    return {
+      manager: "windows-service",
+      installed: !/NonExistent/i.test(st.out),
+      running: /^Started/im.test(st.out.trim()),
+      detail: `runs as ${s.winPassword ? s.user : "the account configured in the service"}`,
+    };
   }
   // No service host binary available: per-user logon task (no admin / password needed). Honest about the difference.
   const task = (a: string[]) => run("schtasks", a);
-  if (action === "install") { const r = await task(renderSchtasksArgs(s)); if (!r.ok) throw new Error(r.out.trim()); await task(["/Run", "/TN", "MelonCore"]); }
-  else if (action === "uninstall") { await task(["/End", "/TN", "MelonCore"]); await task(["/Delete", "/F", "/TN", "MelonCore"]); }
-  else if (action === "start" || action === "restart") { if (action === "restart") await task(["/End", "/TN", "MelonCore"]); await task(["/Run", "/TN", "MelonCore"]); }
-  else if (action === "stop") await task(["/End", "/TN", "MelonCore"]);
+  if (action === "install") {
+    const r = await task(renderSchtasksArgs(s));
+    if (!r.ok) throw new Error(r.out.trim());
+    await task(["/Run", "/TN", "MelonCore"]);
+  } else if (action === "uninstall") {
+    await task(["/End", "/TN", "MelonCore"]);
+    await task(["/Delete", "/F", "/TN", "MelonCore"]);
+  } else if (action === "start" || action === "restart") {
+    if (action === "restart") await task(["/End", "/TN", "MelonCore"]);
+    await task(["/Run", "/TN", "MelonCore"]);
+  } else if (action === "stop") await task(["/End", "/TN", "MelonCore"]);
   const q = await task(["/Query", "/TN", "MelonCore", "/FO", "LIST"]);
-  return { manager: "scheduled-task", installed: q.ok, running: /Status:\s+Running/i.test(q.out), detail: "Scheduled Task at logon (runs while this user is logged in). Supply a service host + credentials for a true Windows Service." };
+  return {
+    manager: "scheduled-task",
+    installed: q.ok,
+    running: /Status:\s+Running/i.test(q.out),
+    detail:
+      "Scheduled Task at logon (runs while this user is logged in). Supply a service host + credentials for a true Windows Service.",
+  };
 }
 
 /** Is a running process described by instance.json a service? (used by `status`) */

@@ -2,7 +2,14 @@
 import { useState, type ReactNode } from "react";
 
 export const EDITOR_FONTS = [
-  "Inter", "Poppins", "Playfair Display", "Bebas Neue", "Caveat", "Kalam", "Dancing Script", "Permanent Marker",
+  "Inter",
+  "Poppins",
+  "Playfair Display",
+  "Bebas Neue",
+  "Caveat",
+  "Kalam",
+  "Dancing Script",
+  "Permanent Marker",
 ];
 
 export function FontPicker({ value, onChange }: { value: string; onChange: (f: string) => void }): ReactNode {
@@ -22,7 +29,10 @@ export function FontPicker({ value, onChange }: { value: string; onChange: (f: s
                 key={f}
                 className={`edfont-opt${f === value ? " is-on" : ""}`}
                 style={{ fontFamily: `"${f}"` }}
-                onClick={() => { onChange(f); setOpen(false); }}
+                onClick={() => {
+                  onChange(f);
+                  setOpen(false);
+                }}
               >
                 {f}
               </button>

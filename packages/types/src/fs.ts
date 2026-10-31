@@ -20,6 +20,4 @@ export interface FsEntry {
 }
 
 export type FsWatchEvent =
-  | { t: "add"; path: string; kind: "file" | "dir" }
-  | { t: "change"; path: string }
-  | { t: "unlink"; path: string };
+  { t: "add"; path: string; kind: "file" | "dir" } | { t: "change"; path: string } | { t: "unlink"; path: string };

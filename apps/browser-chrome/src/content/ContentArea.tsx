@@ -47,7 +47,12 @@ export function ContentArea(): ReactNode {
 
     for (const t of tabs) {
       if (!api.getPanel(t.id)) {
-        openPane(api, { id: t.id, component: t.component, title: t.title, params: { ...t.params, spaceId: activeSpaceId } });
+        openPane(api, {
+          id: t.id,
+          component: t.component,
+          title: t.title,
+          params: { ...t.params, spaceId: activeSpaceId },
+        });
       }
     }
     if (activeTabId) api.getPanel(activeTabId)?.api.setActive();
@@ -57,7 +62,16 @@ export function ContentArea(): ReactNode {
     <div className="dock-host">
       <DockLayout components={PANE_COMPONENTS as PaneComponents} onReady={onReady} themeClass="dockview-theme-abyss" />
       {tabs.length === 0 && (
-        <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", pointerEvents: "none", color: "var(--text-faint)" }}>
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            display: "grid",
+            placeItems: "center",
+            pointerEvents: "none",
+            color: "var(--text-faint)",
+          }}
+        >
           <div style={{ textAlign: "center" }}>
             <div style={{ fontSize: 14 }}>{activeSpace?.name}</div>
             <div style={{ fontSize: 12 }}>Open a tab from the sidebar, or type in the omnibar. Drag tabs to split.</div>

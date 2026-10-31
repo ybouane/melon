@@ -8,8 +8,14 @@ export type Effort = "low" | "medium" | "high" | "max";
 export const EFFORTS: Effort[] = ["low", "medium", "high", "max"];
 const LABEL: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", max: "Max" };
 
-export function EffortSlider({ value, onChange, levels = EFFORTS }: {
-  value: Effort; onChange: (e: Effort) => void; levels?: Effort[];
+export function EffortSlider({
+  value,
+  onChange,
+  levels = EFFORTS,
+}: {
+  value: Effort;
+  onChange: (e: Effort) => void;
+  levels?: Effort[];
 }): ReactNode {
   const trackRef = useRef<HTMLDivElement>(null);
   const steps = levels.length > 1 ? levels : EFFORTS;
@@ -17,7 +23,8 @@ export function EffortSlider({ value, onChange, levels = EFFORTS }: {
   const last = steps.length - 1;
 
   const setFromX = (clientX: number) => {
-    const el = trackRef.current; if (!el) return;
+    const el = trackRef.current;
+    if (!el) return;
     const r = el.getBoundingClientRect();
     const t = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
     onChange(steps[Math.round(t * last)]!);
@@ -25,24 +32,53 @@ export function EffortSlider({ value, onChange, levels = EFFORTS }: {
   const onDown = (e: React.MouseEvent) => {
     setFromX(e.clientX);
     const move = (ev: MouseEvent) => setFromX(ev.clientX);
-    const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
-    window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
   };
   const onKey = (e: React.KeyboardEvent) => {
-    if (e.key === "ArrowRight" || e.key === "ArrowUp") { e.preventDefault(); onChange(steps[Math.min(last, idx + 1)]!); }
-    else if (e.key === "ArrowLeft" || e.key === "ArrowDown") { e.preventDefault(); onChange(steps[Math.max(0, idx - 1)]!); }
+    if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+      e.preventDefault();
+      onChange(steps[Math.min(last, idx + 1)]!);
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+      e.preventDefault();
+      onChange(steps[Math.max(0, idx - 1)]!);
+    }
   };
   const pct = (idx / last) * 100;
 
   return (
     <div className="eff">
-      <div className="eff-label">Effort <b>{LABEL[value]}</b></div>
-      <div className="eff-track" ref={trackRef} onMouseDown={onDown} tabIndex={0} role="slider"
-        aria-valuemin={0} aria-valuemax={last} aria-valuenow={idx} aria-label="Reasoning effort" onKeyDown={onKey}>
+      <div className="eff-label">
+        Effort <b>{LABEL[value]}</b>
+      </div>
+      <div
+        className="eff-track"
+        ref={trackRef}
+        onMouseDown={onDown}
+        tabIndex={0}
+        role="slider"
+        aria-valuemin={0}
+        aria-valuemax={last}
+        aria-valuenow={idx}
+        aria-label="Reasoning effort"
+        onKeyDown={onKey}
+      >
         <div className="eff-fill" style={{ width: `${pct}%` }} />
         {steps.map((e, i) => (
-          <span key={e} className={`eff-dot ${i <= idx ? "on" : ""}`} style={{ left: `${(i / last) * 100}%` }}
-            onMouseDown={(ev) => { ev.stopPropagation(); onChange(e); }} title={LABEL[e]} />
+          <span
+            key={e}
+            className={`eff-dot ${i <= idx ? "on" : ""}`}
+            style={{ left: `${(i / last) * 100}%` }}
+            onMouseDown={(ev) => {
+              ev.stopPropagation();
+              onChange(e);
+            }}
+            title={LABEL[e]}
+          />
         ))}
         <span className="eff-knob" style={{ left: `${pct}%` }} />
       </div>

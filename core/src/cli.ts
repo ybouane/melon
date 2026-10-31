@@ -34,8 +34,13 @@ function parse(argv: string[]): Args {
   }
   return a;
 }
-const str = (a: Args, k: string): string | undefined => (typeof a.flags[k] === "string" ? (a.flags[k] as string) : undefined);
-const defaultHome = (): string => process.env.MELON_HOME ?? (existsSync(join(homedir(), ".melon-core")) ? join(homedir(), ".melon-core", "data") : join(homedir(), ".melon-core", "data"));
+const str = (a: Args, k: string): string | undefined =>
+  typeof a.flags[k] === "string" ? (a.flags[k] as string) : undefined;
+const defaultHome = (): string =>
+  process.env.MELON_HOME ??
+  (existsSync(join(homedir(), ".melon-core"))
+    ? join(homedir(), ".melon-core", "data")
+    : join(homedir(), ".melon-core", "data"));
 const out = (j: boolean, human: string, data: unknown): void => console.log(j ? JSON.stringify(data) : human);
 
 async function main(): Promise<number> {
@@ -47,27 +52,52 @@ async function main(): Promise<number> {
   mkdirSync(home, { recursive: true, mode: 0o700 });
 
   switch (cmd) {
-    case "version": console.log(CORE_VERSION); return 0;
+    case "version":
+      console.log(CORE_VERSION);
+      return 0;
 
-    case "serve": return serve(args, home);
+    case "serve":
+      return serve(args, home);
 
     case "status": {
       const { readInstance } = await import("./remote/instance.js");
       const { localService } = await import("./remote/service.js");
       const inst = readInstance(home);
-      const service = await localService(home, "status").catch(() => ({ manager: "none" as const, installed: false, running: false }));
-      const st = { installed: true, version: CORE_VERSION, running: !!inst, instance: inst ? { ...inst, protocol: { version: REMOTE_PROTOCOL_VERSION, min: REMOTE_MIN_PROTOCOL_VERSION } } : undefined, service };
-      out(json, `melon-core ${CORE_VERSION}: ${inst ? `running on ${inst.host}:${inst.port} (${inst.managedBy}, pid ${inst.pid})` : "not running"}; service: ${service.installed ? (service.running ? "running" : "installed") : "not installed"}`, st);
+      const service = await localService(home, "status").catch(() => ({
+        manager: "none" as const,
+        installed: false,
+        running: false,
+      }));
+      const st = {
+        installed: true,
+        version: CORE_VERSION,
+        running: !!inst,
+        instance: inst
+          ? { ...inst, protocol: { version: REMOTE_PROTOCOL_VERSION, min: REMOTE_MIN_PROTOCOL_VERSION } }
+          : undefined,
+        service,
+      };
+      out(
+        json,
+        `melon-core ${CORE_VERSION}: ${inst ? `running on ${inst.host}:${inst.port} (${inst.managedBy}, pid ${inst.pid})` : "not running"}; service: ${service.installed ? (service.running ? "running" : "installed") : "not installed"}`,
+        st,
+      );
       return 0;
     }
 
     case "stop": {
       const { readInstance } = await import("./remote/instance.js");
       const inst = readInstance(home);
-      if (!inst) { console.log("not running"); return 0; }
+      if (!inst) {
+        console.log("not running");
+        return 0;
+      }
       if (args.flags["only-ephemeral"]) {
         // Safety rail: never stop an installed service or a foreground process on a client's say-so.
-        if (inst.managedBy !== "ephemeral" || inst.launchedBy !== str(args, "launched-by")) { console.error("refused: not a temporary Core launched by that client"); return 3; }
+        if (inst.managedBy !== "ephemeral" || inst.launchedBy !== str(args, "launched-by")) {
+          console.error("refused: not a temporary Core launched by that client");
+          return 3;
+        }
       }
       process.kill(inst.pid, "SIGTERM");
       console.log("stopped");
@@ -76,58 +106,102 @@ async function main(): Promise<number> {
 
     case "service": {
       const action = args._[1] as "install" | "uninstall" | "start" | "stop" | "restart" | "status" | undefined;
-      if (!action || !["install", "uninstall", "start", "stop", "restart", "status"].includes(action)) { console.error("usage: melon-core service install|uninstall|start|stop|restart|status"); return 2; }
+      if (!action || !["install", "uninstall", "start", "stop", "restart", "status"].includes(action)) {
+        console.error("usage: melon-core service install|uninstall|start|stop|restart|status");
+        return 2;
+      }
       const { localService } = await import("./remote/service.js");
       try {
-        const r = await localService(home, action, { port: str(args, "port") ? Number(str(args, "port")) : undefined, user: str(args, "user"), winPassword: str(args, "password"), winSw: str(args, "winsw") });
-        out(json, `${r.manager}: ${r.installed ? "installed" : "not installed"}, ${r.running ? "running" : "stopped"}${r.detail ? `\n${r.detail}` : ""}`, r);
+        const r = await localService(home, action, {
+          port: str(args, "port") ? Number(str(args, "port")) : undefined,
+          user: str(args, "user"),
+          winPassword: str(args, "password"),
+          winSw: str(args, "winsw"),
+        });
+        out(
+          json,
+          `${r.manager}: ${r.installed ? "installed" : "not installed"}, ${r.running ? "running" : "stopped"}${r.detail ? `\n${r.detail}` : ""}`,
+          r,
+        );
         return 0;
-      } catch (e) { console.error((e as Error).message); return 1; }
+      } catch (e) {
+        console.error((e as Error).message);
+        return 1;
+      }
     }
 
-    case "pair": return pair(args, home, json);
-    case "auth": return auth(args, home, json);
+    case "pair":
+      return pair(args, home, json);
+    case "auth":
+      return auth(args, home, json);
 
     case "connect": {
       const m = await import("./remote/connectCli.js").catch(() => null);
-      if (!m) { console.error("Melon Connect is not available in this build"); return 1; }
+      if (!m) {
+        console.error("Melon Connect is not available in this build");
+        return 1;
+      }
       return m.connectCli(args._.slice(1), args.flags, home);
     }
 
-    case "update": return update(args, home, json);
+    case "update":
+      return update(args, home, json);
 
     case "verify": {
       const { installRoot, verifyManifest } = await import("./remote/manifest.js");
       const root = installRoot();
-      if (!root) { console.log("development checkout: nothing to verify"); return 0; }
+      if (!root) {
+        console.log("development checkout: nothing to verify");
+        return 0;
+      }
       const r = verifyManifest(root);
-      if (!r.ok) { console.error(`integrity check FAILED:\n${r.problems.slice(0, 10).join("\n")}`); return 1; }
+      if (!r.ok) {
+        console.error(`integrity check FAILED:\n${r.problems.slice(0, 10).join("\n")}`);
+        return 1;
+      }
       console.log(`ok (${r.checked} files verified, version ${r.manifest?.version})`);
       return 0;
     }
 
-    case "doctor": return doctor(home, json);
+    case "doctor":
+      return doctor(home, json);
 
     default:
-      console.log(`melon-core ${CORE_VERSION}\n\nCommands: serve · service · pair · auth · connect · update · doctor · status · stop · verify\nRun with --home DIR to choose the data directory (default ~/.melon-core/data).`);
+      console.log(
+        `melon-core ${CORE_VERSION}\n\nCommands: serve · service · pair · auth · connect · update · doctor · status · stop · verify\nRun with --home DIR to choose the data directory (default ~/.melon-core/data).`,
+      );
       return cmd === "help" ? 0 : 2;
   }
 }
 
 async function serve(args: Args, home: string): Promise<number> {
   const { boot } = await import("./index.js");
-  const managed = (str(args, "managed") ?? (args.flags["ephemeral"] ? "ephemeral" : "foreground")) as "service" | "ephemeral" | "foreground";
+  const managed = (str(args, "managed") ?? (args.flags["ephemeral"] ? "ephemeral" : "foreground")) as
+    "service" | "ephemeral" | "foreground";
   const host = str(args, "host") ?? process.env.MELON_BIND ?? "127.0.0.1";
   const port = Number(str(args, "port") ?? process.env.MELON_PORT ?? 0);
   const loop = ["127.0.0.1", "::1", "localhost"].includes(host);
   const extraHosts = (str(args, "extra-host") ?? "").split(",").filter(Boolean);
   const r = await boot({
     noLocalListener: true,
-    remote: { host, port, tls: args.flags["tls"] ? true : !loop, allowInsecureHttp: !!args.flags["allow-insecure-http"], managedBy: managed, launchedBy: str(args, "launched-by"), extraHosts },
+    remote: {
+      host,
+      port,
+      tls: args.flags["tls"] ? true : !loop,
+      allowInsecureHttp: !!args.flags["allow-insecure-http"],
+      managedBy: managed,
+      launchedBy: str(args, "launched-by"),
+      extraHosts,
+    },
   });
   const s = r.remote?.server;
-  if (!s) { console.error("remote server failed to start"); return 1; }
-  console.log(`[melon-core] ${CORE_VERSION} environment ${r.remote!.identity.file.environmentId} listening on ${s.tls ? "https" : "http"}://${s.host}:${s.port} (${managed}); ready`);
+  if (!s) {
+    console.error("remote server failed to start");
+    return 1;
+  }
+  console.log(
+    `[melon-core] ${CORE_VERSION} environment ${r.remote!.identity.file.environmentId} listening on ${s.tls ? "https" : "http"}://${s.host}:${s.port} (${managed}); ready`,
+  );
   // Idle-exit for TEMPORARY processes only: a Core Melon started on demand cleans itself up when nobody is using it
   // (no clients, no running agents, no live terminals). Services and foreground runs never self-terminate.
   const idleMin = Number(str(args, "idle-exit-min") ?? 0);
@@ -135,9 +209,17 @@ async function serve(args: Args, home: string): Promise<number> {
     const ctx = r.remote!.ctx;
     let idleSince = Date.now();
     setInterval(() => {
-      const active = s.connectionCount() > 0 || ctx.runtime.listTerminals().length > 0 || [...ctx.runtime.agentRuns.values()].some((x) => x.state === "thinking" || x.state === "running" || x.state === "waiting");
+      const active =
+        s.connectionCount() > 0 ||
+        ctx.runtime.listTerminals().length > 0 ||
+        [...ctx.runtime.agentRuns.values()].some(
+          (x) => x.state === "thinking" || x.state === "running" || x.state === "waiting",
+        );
       if (active) idleSince = Date.now();
-      else if (Date.now() - idleSince > idleMin * 60_000) { console.log("[melon-core] idle; exiting"); void r.stop().finally(() => process.exit(0)); }
+      else if (Date.now() - idleSince > idleMin * 60_000) {
+        console.log("[melon-core] idle; exiting");
+        void r.stop().finally(() => process.exit(0));
+      }
     }, 30_000).unref();
   }
   await new Promise(() => {}); // run until signalled (boot() installs SIGINT/SIGTERM handlers that dispose and exit)
@@ -157,20 +239,48 @@ async function openAuth(home: string) {
 async function pair(args: Args, home: string, json: boolean): Promise<number> {
   const { db, identity, auth } = await openAuth(home);
   const scopes = str(args, "scopes")?.split(",").filter(Boolean) as Scope[] | undefined;
-  const { token, expiresAt } = auth.createPairingToken({ ttlSec: Number(str(args, "ttl") ?? 300), scopes, bindDevicePublicKey: str(args, "bind"), label: str(args, "label") ?? "cli" });
+  const { token, expiresAt } = auth.createPairingToken({
+    ttlSec: Number(str(args, "ttl") ?? 300),
+    scopes,
+    bindDevicePublicKey: str(args, "bind"),
+    label: str(args, "label") ?? "cli",
+  });
   const { readInstance } = await import("./remote/instance.js");
   const inst = readInstance(home);
-  const base = str(args, "url-base") ?? (inst ? `${inst.tls ? "https" : "http"}://${inst.host === "0.0.0.0" ? "<host-address>" : inst.host}:${inst.port}` : "http://127.0.0.1:0");
+  const base =
+    str(args, "url-base") ??
+    (inst
+      ? `${inst.tls ? "https" : "http"}://${inst.host === "0.0.0.0" ? "<host-address>" : inst.host}:${inst.port}`
+      : "http://127.0.0.1:0");
   const u = new URL("melon-pair://" + base.replace(/^https?:\/\//, ""));
-  u.searchParams.set("e", identity.file.environmentId); u.searchParams.set("t", token); u.searchParams.set("fp", identity.fingerprint);
-  u.searchParams.set("s", base.startsWith("https") ? "https" : "http"); u.searchParams.set("n", identity.file.name);
+  u.searchParams.set("e", identity.file.environmentId);
+  u.searchParams.set("t", token);
+  u.searchParams.set("fp", identity.fingerprint);
+  u.searchParams.set("s", base.startsWith("https") ? "https" : "http");
+  u.searchParams.set("n", identity.file.name);
   const { loadOrCreateTls } = await import("./remote/tls.js").catch(() => ({ loadOrCreateTls: null }));
-  if (base.startsWith("https") && loadOrCreateTls) { const t = await loadOrCreateTls(home); u.searchParams.set("tls", t.fingerprint); }
-  if (json) console.log(JSON.stringify({ environmentId: identity.file.environmentId, fingerprint: identity.fingerprint, token, expiresAt, name: identity.file.name, url: u.toString() }));
+  if (base.startsWith("https") && loadOrCreateTls) {
+    const t = await loadOrCreateTls(home);
+    u.searchParams.set("tls", t.fingerprint);
+  }
+  if (json)
+    console.log(
+      JSON.stringify({
+        environmentId: identity.file.environmentId,
+        fingerprint: identity.fingerprint,
+        token,
+        expiresAt,
+        name: identity.file.name,
+        url: u.toString(),
+      }),
+    );
   else {
     console.log(`Pairing URL (one-time, expires ${new Date(expiresAt).toLocaleTimeString()}):\n${u.toString()}\n`);
     console.log(await QRCode.toString(u.toString(), { type: "terminal", small: true }));
-    if (base.includes("127.0.0.1")) console.log("This Core listens on loopback only. Reach it with 'Add SSH host' in Melon, or enable LAN access: melon-core serve --host 0.0.0.0 --tls");
+    if (base.includes("127.0.0.1"))
+      console.log(
+        "This Core listens on loopback only. Reach it with 'Add SSH host' in Melon, or enable LAN access: melon-core serve --host 0.0.0.0 --tls",
+      );
   }
   db.close();
   return 0;
@@ -182,64 +292,180 @@ async function auth(args: Args, home: string, json: boolean): Promise<number> {
   try {
     if (sub === "devices") {
       const d = am.listDevices();
-      out(json, d.length ? d.map((x) => `${x.deviceId}  ${x.name}  ${x.revokedAt ? "REVOKED" : "active"}  last seen ${new Date(x.lastSeenAt).toISOString()}`).join("\n") : "no devices paired", d);
-    } else if (sub === "revoke" && args._[2]) { am.revokeDevice(args._[2]); console.log("revoked (takes effect immediately for new and existing connections)"); }
-    else if (sub === "rotate") {
+      out(
+        json,
+        d.length
+          ? d
+              .map(
+                (x) =>
+                  `${x.deviceId}  ${x.name}  ${x.revokedAt ? "REVOKED" : "active"}  last seen ${new Date(x.lastSeenAt).toISOString()}`,
+              )
+              .join("\n")
+          : "no devices paired",
+        d,
+      );
+    } else if (sub === "revoke" && args._[2]) {
+      am.revokeDevice(args._[2]);
+      console.log("revoked (takes effect immediately for new and existing connections)");
+    } else if (sub === "rotate") {
       const { readInstance } = await import("./remote/instance.js");
-      if (readInstance(home)) { console.error("The Core is running. Rotate keys from the Melon app (Settings → Connections) or stop the service first."); return 1; }
-      identity.rotate(); am.invalidateAllSessions(); console.log(`rotated; new fingerprint ${identity.fingerprint}`);
-    } else if (sub === "bootstrap") { const r = am.writeLocalBootstrap(); console.log(`one-time local bootstrap written to ${r.path} (expires ${new Date(r.expiresAt).toLocaleTimeString()})`); }
-    else { console.error("usage: melon-core auth devices | revoke <deviceId> | rotate | bootstrap"); return 2; }
+      if (readInstance(home)) {
+        console.error(
+          "The Core is running. Rotate keys from the Melon app (Settings → Connections) or stop the service first.",
+        );
+        return 1;
+      }
+      identity.rotate();
+      am.invalidateAllSessions();
+      console.log(`rotated; new fingerprint ${identity.fingerprint}`);
+    } else if (sub === "bootstrap") {
+      const r = am.writeLocalBootstrap();
+      console.log(
+        `one-time local bootstrap written to ${r.path} (expires ${new Date(r.expiresAt).toLocaleTimeString()})`,
+      );
+    } else {
+      console.error("usage: melon-core auth devices | revoke <deviceId> | rotate | bootstrap");
+      return 2;
+    }
     return 0;
-  } finally { db.close(); }
+  } finally {
+    db.close();
+  }
 }
 
 async function update(args: Args, home: string, json: boolean): Promise<number> {
   const { installArtifact, newestFor, readIndex, rollback } = await import("./remote/updater.js");
-  const root = dirname(home).endsWith(".melon-core") || existsSync(join(dirname(home), "versions")) ? dirname(home) : join(homedir(), ".melon-core");
-  if (args.flags["rollback"]) { const p = rollback(root); console.log(p ? `rolled back to ${p}` : "nothing to roll back to"); return p ? 0 : 1; }
+  const root =
+    dirname(home).endsWith(".melon-core") || existsSync(join(dirname(home), "versions"))
+      ? dirname(home)
+      : join(homedir(), ".melon-core");
+  if (args.flags["rollback"]) {
+    const p = rollback(root);
+    console.log(p ? `rolled back to ${p}` : "nothing to roll back to");
+    return p ? 0 : 1;
+  }
   const from = str(args, "from") ?? process.env.MELON_RUNTIME_DIR;
-  if (!from) { console.error("usage: melon-core update --from <dir containing index.json> [--check]"); return 2; }
+  if (!from) {
+    console.error("usage: melon-core update --from <dir containing index.json> [--check]");
+    return 2;
+  }
   const entry = newestFor(readIndex(from), platform(), arch());
-  if (!entry) { console.error(`no runtime for ${platform()}/${arch()} in ${from}`); return 1; }
-  if (entry.version === CORE_VERSION && !args.flags["force"]) { out(json, `already up to date (${CORE_VERSION})`, { updated: false, version: CORE_VERSION }); return 0; }
-  if (args.flags["check"]) { out(json, `update available: ${CORE_VERSION} -> ${entry.version}`, { updated: false, available: entry.version }); return 0; }
+  if (!entry) {
+    console.error(`no runtime for ${platform()}/${arch()} in ${from}`);
+    return 1;
+  }
+  if (entry.version === CORE_VERSION && !args.flags["force"]) {
+    out(json, `already up to date (${CORE_VERSION})`, { updated: false, version: CORE_VERSION });
+    return 0;
+  }
+  if (args.flags["check"]) {
+    out(json, `update available: ${CORE_VERSION} -> ${entry.version}`, { updated: false, available: entry.version });
+    return 0;
+  }
   const r = await installArtifact(root, join(from, entry.path), entry);
-  out(json, `installed ${entry.version} at ${r.dir}; restart the service to run it (data untouched)`, { updated: r.changed, version: entry.version, dir: r.dir });
+  out(json, `installed ${entry.version} at ${r.dir}; restart the service to run it (data untouched)`, {
+    updated: r.changed,
+    version: entry.version,
+    dir: r.dir,
+  });
   return 0;
 }
 
 async function doctor(home: string, json: boolean): Promise<number> {
   type Check = { name: string; ok: boolean; detail: string; fatal?: boolean };
   const checks: Check[] = [];
-  const add = (name: string, ok: boolean, detail: string, fatal = true): void => { checks.push({ name, ok, detail, fatal }); };
-  const tryRun = (bin: string, a: string[]): string | null => { try { return execFileSync(bin, a, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 }).trim(); } catch { return null; } };
+  const add = (name: string, ok: boolean, detail: string, fatal = true): void => {
+    checks.push({ name, ok, detail, fatal });
+  };
+  const tryRun = (bin: string, a: string[]): string | null => {
+    try {
+      return execFileSync(bin, a, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 }).trim();
+    } catch {
+      return null;
+    }
+  };
 
   add("node", Number(process.versions.node.split(".")[0]) >= 20, `v${process.versions.node}`);
-  try { accessSync(home, constants.W_OK); add("data dir writable", true, home); } catch { add("data dir writable", false, home); }
-  try { const { openDb } = await import("./remote/db.js"); openDb(home).close(); add("sqlite (durable state)", true, "better-sqlite3 loaded"); } catch (e) { add("sqlite (durable state)", false, (e as Error).message); }
-  try { await import("node-pty"); add("pty (terminals)", true, "node-pty loaded"); } catch (e) { add("pty (terminals)", false, (e as Error).message.split("\n")[0] ?? "", false); }
-  try { const { loadOrCreateIdentity } = await import("./remote/identity.js"); const i = loadOrCreateIdentity(home); add("environment identity", true, `${i.file.environmentId} (${i.fingerprint.slice(0, 16)}…)`); } catch (e) { add("environment identity", false, (e as Error).message); }
-  try { const fs = statfsSync(home); const gb = (fs.bavail * fs.bsize) / 1e9; add("disk space", gb > 1, `${gb.toFixed(1)} GB free`, false); } catch { /* unsupported */ }
+  try {
+    accessSync(home, constants.W_OK);
+    add("data dir writable", true, home);
+  } catch {
+    add("data dir writable", false, home);
+  }
+  try {
+    const { openDb } = await import("./remote/db.js");
+    openDb(home).close();
+    add("sqlite (durable state)", true, "better-sqlite3 loaded");
+  } catch (e) {
+    add("sqlite (durable state)", false, (e as Error).message);
+  }
+  try {
+    await import("node-pty");
+    add("pty (terminals)", true, "node-pty loaded");
+  } catch (e) {
+    add("pty (terminals)", false, (e as Error).message.split("\n")[0] ?? "", false);
+  }
+  try {
+    const { loadOrCreateIdentity } = await import("./remote/identity.js");
+    const i = loadOrCreateIdentity(home);
+    add("environment identity", true, `${i.file.environmentId} (${i.fingerprint.slice(0, 16)}…)`);
+  } catch (e) {
+    add("environment identity", false, (e as Error).message);
+  }
+  try {
+    const fs = statfsSync(home);
+    const gb = (fs.bavail * fs.bsize) / 1e9;
+    add("disk space", gb > 1, `${gb.toFixed(1)} GB free`, false);
+  } catch {
+    /* unsupported */
+  }
   const { readInstance } = await import("./remote/instance.js");
   const inst = readInstance(home);
   if (inst) {
     try {
       const { httpJson } = await import("./remote/http.js");
-      const r = await httpJson(`${inst.tls ? "https" : "http"}://${inst.host}:${inst.port}/v1/ready`, { timeoutMs: 3000, pinSha256: undefined, publicCa: true }).catch(() => null);
-      add("core running", !!r && r.status === 200, `${inst.managedBy}, pid ${inst.pid}, port ${inst.port}${r?.status === 503 ? " (starting)" : ""}`, false);
-    } catch { add("core running", false, "instance file present but unreachable", false); }
+      const r = await httpJson(`${inst.tls ? "https" : "http"}://${inst.host}:${inst.port}/v1/ready`, {
+        timeoutMs: 3000,
+        pinSha256: undefined,
+        publicCa: true,
+      }).catch(() => null);
+      add(
+        "core running",
+        !!r && r.status === 200,
+        `${inst.managedBy}, pid ${inst.pid}, port ${inst.port}${r?.status === 503 ? " (starting)" : ""}`,
+        false,
+      );
+    } catch {
+      add("core running", false, "instance file present but unreachable", false);
+    }
   } else add("core running", true, "not running (start with: melon-core serve)", false);
-  try { const { localService } = await import("./remote/service.js"); const s = await localService(home, "status"); add("background service", true, `${s.manager}: ${s.installed ? (s.running ? "running" : "installed, stopped") : "not installed"}`, false); } catch (e) { add("background service", false, (e as Error).message, false); }
+  try {
+    const { localService } = await import("./remote/service.js");
+    const s = await localService(home, "status");
+    add(
+      "background service",
+      true,
+      `${s.manager}: ${s.installed ? (s.running ? "running" : "installed, stopped") : "not installed"}`,
+      false,
+    );
+  } catch (e) {
+    add("background service", false, (e as Error).message, false);
+  }
   add("git", !!tryRun("git", ["--version"]), tryRun("git", ["--version"]) ?? "not found (needed for Git tools)", false);
   add("ssh client", !!tryRun("ssh", ["-V"]) || existsSync("/usr/bin/ssh"), "needed to reach other hosts", false);
   const cf = tryRun("cloudflared", ["--version"]);
   add("cloudflared (Melon Connect)", !!cf, cf ?? "not installed; only needed for Melon Connect", false);
   const { installRoot, verifyManifest } = await import("./remote/manifest.js");
   const root = installRoot();
-  if (root) { const v = verifyManifest(root); add("install integrity", v.ok, v.ok ? `${v.checked} files verified` : v.problems.slice(0, 3).join("; ")); }
+  if (root) {
+    const v = verifyManifest(root);
+    add("install integrity", v.ok, v.ok ? `${v.checked} files verified` : v.problems.slice(0, 3).join("; "));
+  }
   const bad = checks.filter((c) => !c.ok && c.fatal);
-  if (json) console.log(JSON.stringify({ ok: bad.length === 0, version: CORE_VERSION, platform: `${platform()}/${arch()}`, checks }));
+  if (json)
+    console.log(
+      JSON.stringify({ ok: bad.length === 0, version: CORE_VERSION, platform: `${platform()}/${arch()}`, checks }),
+    );
   else {
     console.log(`melon-core ${CORE_VERSION} on ${platform()}/${arch()}`);
     for (const c of checks) console.log(`  ${c.ok ? "✓" : c.fatal ? "✗" : "!"} ${c.name.padEnd(28)} ${c.detail}`);
@@ -248,7 +474,12 @@ async function doctor(home: string, json: boolean): Promise<number> {
   return bad.length ? 1 : 0;
 }
 
-main().then((c) => { if (c !== 0 || process.argv[2] !== "serve") process.exit(c); }, (e) => {
-  console.error(e instanceof RpcError ? `${e.code}: ${e.message}` : (e as Error).message);
-  process.exit(1);
-});
+main().then(
+  (c) => {
+    if (c !== 0 || process.argv[2] !== "serve") process.exit(c);
+  },
+  (e) => {
+    console.error(e instanceof RpcError ? `${e.code}: ${e.message}` : (e as Error).message);
+    process.exit(1);
+  },
+);

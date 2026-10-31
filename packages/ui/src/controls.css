@@ -21,8 +21,11 @@
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
-  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease),
-    transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+  transition:
+    background var(--dur) var(--ease),
+    border-color var(--dur) var(--ease),
+    transform var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease);
 }
 .mln-btn:hover {
   background: var(--bg-hover);
@@ -44,7 +47,9 @@
   border-color: transparent;
   background: var(--accent-grad);
   color: var(--on-accent);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.18) inset, var(--shadow-sm);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.18) inset,
+    var(--shadow-sm);
 }
 .mln-btn--primary:hover {
   filter: brightness(1.06);
@@ -72,8 +77,11 @@
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
-  transition: background var(--dur) var(--ease), color var(--dur) var(--ease),
-    transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+  transition:
+    background var(--dur) var(--ease),
+    color var(--dur) var(--ease),
+    transform var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease);
 }
 .mln-icon-btn:hover {
   background: var(--bg-hover);
@@ -120,7 +128,9 @@
   color: var(--text-muted);
   font: 600 12px/1 var(--font-ui);
   cursor: pointer;
-  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+  transition:
+    background var(--dur) var(--ease),
+    color var(--dur) var(--ease);
 }
 .mln-segmented button:hover {
   color: var(--text);
@@ -180,7 +190,9 @@
   color: var(--text);
   font: 13px/1.4 var(--font-ui);
   padding: 8px 10px;
-  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+  transition:
+    border-color var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease);
 }
 .mln-input::placeholder,
 .mln-textarea::placeholder {
@@ -220,7 +232,9 @@
   border-radius: 7px;
   border: 2px solid transparent;
   cursor: pointer;
-  transition: transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+  transition:
+    transform var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
 }
 .mln-swatch:hover {
@@ -228,7 +242,9 @@
 }
 .mln-swatch.is-on {
   border-color: var(--bg-panel);
-  box-shadow: 0 0 0 2px var(--accent), inset 0 0 0 1px rgba(255, 255, 255, 0.2);
+  box-shadow:
+    0 0 0 2px var(--accent),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.2);
 }
 
 /* ── Panels / layout ─────────────────────────────────────────────────────────────── */

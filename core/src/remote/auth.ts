@@ -89,7 +89,14 @@ export class AuthManager {
     const t = this.now();
     this.o.db
       .prepare("INSERT INTO pairing_tokens(hash,scopes,bind_key,label,created_at,expires_at) VALUES(?,?,?,?,?,?)")
-      .run(sha256hex(token), JSON.stringify(opts.scopes ?? ALL_REMOTE_SCOPES), opts.bindDevicePublicKey ?? null, opts.label ?? null, t, t + ttl);
+      .run(
+        sha256hex(token),
+        JSON.stringify(opts.scopes ?? ALL_REMOTE_SCOPES),
+        opts.bindDevicePublicKey ?? null,
+        opts.label ?? null,
+        t,
+        t + ttl,
+      );
     this.o.db.prepare("DELETE FROM pairing_tokens WHERE expires_at < ?").run(t - 60 * 60_000); // GC
     this.o.audit.write({ event: "pairing.token.created", detail: opts.label });
     return { token, expiresAt: t + ttl };
@@ -117,12 +124,23 @@ export class AuthManager {
       this.o.audit.write({ event: "pair.rate_limited", ok: false, ip });
       throw new RpcError("rate_limited", "too many pairing attempts; try again later");
     }
-    const deny = (why: string, code: "unauthenticated" | "environment_mismatch" | "invalid_params" = "unauthenticated"): never => {
+    const deny = (
+      why: string,
+      code: "unauthenticated" | "environment_mismatch" | "invalid_params" = "unauthenticated",
+    ): never => {
       this.pairLimiter.fail(ip);
       this.o.audit.write({ event: "pair.denied", ok: false, ip, detail: why });
-      throw new RpcError(code, code === "environment_mismatch" ? "token was issued for a different environment" : "pairing failed");
+      throw new RpcError(
+        code,
+        code === "environment_mismatch" ? "token was issued for a different environment" : "pairing failed",
+      );
     };
-    if (!req || typeof req.token !== "string" || typeof req.devicePublicKey !== "string" || typeof req.proof !== "string") {
+    if (
+      !req ||
+      typeof req.token !== "string" ||
+      typeof req.devicePublicKey !== "string" ||
+      typeof req.proof !== "string"
+    ) {
       return deny("malformed", "invalid_params");
     }
     if (req.environmentId !== this.environmentId) return deny("environment mismatch", "environment_mismatch");
@@ -133,28 +151,41 @@ export class AuthManager {
     }
     // Key-possession proof, bound to THIS environment and THIS token (so a leaked token alone is useless
     // without also having a key to register, and a proof can't be replayed against another environment).
-    if (!verifyMessage(req.devicePublicKey, pairProofMessage(this.environmentId, req.token, req.devicePublicKey), req.proof)) {
+    if (
+      !verifyMessage(
+        req.devicePublicKey,
+        pairProofMessage(this.environmentId, req.token, req.devicePublicKey),
+        req.proof,
+      )
+    ) {
       return deny("bad proof");
     }
     const t = this.now();
     const hash = sha256hex(req.token);
     const row = this.o.db.prepare("SELECT * FROM pairing_tokens WHERE hash=?").get(hash) as
-      | { scopes: string; bind_key: string | null; expires_at: number; used_at: number | null }
-      | undefined;
+      { scopes: string; bind_key: string | null; expires_at: number; used_at: number | null } | undefined;
     if (!row) return deny("unknown token");
-    if (row.bind_key && !constantTimeEqual(row.bind_key, req.devicePublicKey)) return deny("token bound to another device");
+    if (row.bind_key && !constantTimeEqual(row.bind_key, req.devicePublicKey))
+      return deny("token bound to another device");
     // Atomic single-use consumption: exactly one concurrent pair() wins; replays (used or expired) fail.
-    const res = this.o.db.prepare("UPDATE pairing_tokens SET used_at=? WHERE hash=? AND used_at IS NULL AND expires_at>?").run(t, hash, t);
+    const res = this.o.db
+      .prepare("UPDATE pairing_tokens SET used_at=? WHERE hash=? AND used_at IS NULL AND expires_at>?")
+      .run(t, hash, t);
     if (res.changes !== 1) return deny(row.used_at ? "token replayed" : "token expired");
     this.pairLimiter.reset(ip);
 
     const scopes = JSON.parse(row.scopes) as Scope[];
-    let dev = this.o.db.prepare("SELECT * FROM devices WHERE public_key=?").get(req.devicePublicKey) as DeviceRow | undefined;
+    let dev = this.o.db.prepare("SELECT * FROM devices WHERE public_key=?").get(req.devicePublicKey) as
+      DeviceRow | undefined;
     if (dev) {
-      this.o.db.prepare("UPDATE devices SET name=?, scopes=?, revoked_at=NULL, last_seen_at=? WHERE id=?").run(req.deviceName.slice(0, 80), JSON.stringify(scopes), t, dev.id);
+      this.o.db
+        .prepare("UPDATE devices SET name=?, scopes=?, revoked_at=NULL, last_seen_at=? WHERE id=?")
+        .run(req.deviceName.slice(0, 80), JSON.stringify(scopes), t, dev.id);
     } else {
       const id = randomUUID();
-      this.o.db.prepare("INSERT INTO devices(id,name,public_key,scopes,created_at,last_seen_at) VALUES(?,?,?,?,?,?)").run(id, req.deviceName.slice(0, 80), req.devicePublicKey, JSON.stringify(scopes), t, t);
+      this.o.db
+        .prepare("INSERT INTO devices(id,name,public_key,scopes,created_at,last_seen_at) VALUES(?,?,?,?,?,?)")
+        .run(id, req.deviceName.slice(0, 80), req.devicePublicKey, JSON.stringify(scopes), t, t);
     }
     dev = this.o.db.prepare("SELECT * FROM devices WHERE public_key=?").get(req.devicePublicKey) as DeviceRow;
     const session = this.issueSession(dev.id, scopes);
@@ -190,7 +221,8 @@ export class AuthManager {
     };
     if (!n || n.deviceId !== deviceId || n.expiresAt < this.now()) return fail("bad/expired nonce");
     if (!dev) return fail("unknown or revoked device");
-    if (!verifyMessage(dev.public_key, sessionProofMessage(this.environmentId, deviceId, nonce), signature)) return fail("bad signature");
+    if (!verifyMessage(dev.public_key, sessionProofMessage(this.environmentId, deviceId, nonce), signature))
+      return fail("bad signature");
     this.sessionLimiter.reset(ip);
     return this.issueSession(dev.id, JSON.parse(dev.scopes) as Scope[]);
   }
@@ -199,7 +231,9 @@ export class AuthManager {
     const t = this.now();
     const sid = randomUUID();
     const exp = t + this.sessionTtl;
-    this.o.db.prepare("INSERT INTO sessions(id,device_id,created_at,expires_at) VALUES(?,?,?,?)").run(sid, deviceId, t, exp);
+    this.o.db
+      .prepare("INSERT INTO sessions(id,device_id,created_at,expires_at) VALUES(?,?,?,?)")
+      .run(sid, deviceId, t, exp);
     this.o.db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(t - 24 * 3600_000);
     const payload: SessionPayload = { v: 1, sid, did: deviceId, env: this.environmentId, scp: scopes, iat: t, exp };
     const body = b64u(Buffer.from(JSON.stringify(payload)));
@@ -223,10 +257,13 @@ export class AuthManager {
     } catch {
       return bad("malformed token");
     }
-    if (p.env !== this.environmentId) throw new RpcError("environment_mismatch", "token is for a different environment");
+    if (p.env !== this.environmentId)
+      throw new RpcError("environment_mismatch", "token is for a different environment");
     if (p.exp <= this.now()) return bad("session expired");
     const row = this.o.db
-      .prepare("SELECT s.revoked_at AS sr, d.revoked_at AS dr FROM sessions s JOIN devices d ON d.id=s.device_id WHERE s.id=?")
+      .prepare(
+        "SELECT s.revoked_at AS sr, d.revoked_at AS dr FROM sessions s JOIN devices d ON d.id=s.device_id WHERE s.id=?",
+      )
       .get(p.sid) as { sr: number | null; dr: number | null } | undefined;
     if (!row || row.sr || row.dr) return bad("session revoked");
     return { sessionId: p.sid, deviceId: p.did, scopes: p.scp, expiresAt: p.exp };
@@ -265,7 +302,8 @@ export class AuthManager {
   }
 
   private activeDevice(id: string): DeviceRow | undefined {
-    return this.o.db.prepare("SELECT * FROM devices WHERE id=? AND revoked_at IS NULL").get(id) as DeviceRow | undefined;
+    return this.o.db.prepare("SELECT * FROM devices WHERE id=? AND revoked_at IS NULL").get(id) as
+      DeviceRow | undefined;
   }
 }
 

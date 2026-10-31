@@ -17,9 +17,7 @@ export interface Config {
 
 export function loadConfig(): Config {
   // MELON_HOME lets dev/tests use an isolated dir instead of the real app-support path.
-  const home =
-    process.env.MELON_HOME ??
-    join(homedir(), "Library", "Application Support", "Melon");
+  const home = process.env.MELON_HOME ?? join(homedir(), "Library", "Application Support", "Melon");
   return {
     home,
     spacesDir: join(home, "spaces"),

@@ -33,13 +33,7 @@ import type {
   TaskStatus,
   TerminalSession,
 } from "@melon/types";
-import type {
-  ConnectStatus,
-  DeviceInfo,
-  EnvironmentSummary,
-  RouteConfig,
-  ServiceStatus,
-} from "./remote.js";
+import type { ConnectStatus, DeviceInfo, EnvironmentSummary, RouteConfig, ServiceStatus } from "./remote.js";
 
 export interface RpcMethods {
   // ── spaces ────────────────────────────────────────────────────────────────
@@ -123,7 +117,10 @@ export interface RpcMethods {
     result: TerminalSession & { scrollback?: string };
   };
   /** Re-attach a client to a live, Core-owned terminal: returns its bounded scrollback; output keeps streaming. */
-  "pty.attach": { params: { id: string; cols?: number; rows?: number }; result: TerminalSession & { scrollback: string } };
+  "pty.attach": {
+    params: { id: string; cols?: number; rows?: number };
+    result: TerminalSession & { scrollback: string };
+  };
   "pty.resize": { params: { id: string; cols: number; rows: number }; result: void };
   "pty.kill": { params: { id: string }; result: void };
   "pty.list": { params: { spaceId: SpaceId }; result: TerminalSession[] };
@@ -132,7 +129,10 @@ export interface RpcMethods {
   "ssh.hosts": { params: Record<string, never>; result: SshHost[] };
   "ssh.check": { params: { host: string }; result: { ok: boolean; error?: string } };
   /** Facts about the environment this Core runs on (used to expand `~` for remote Spaces). */
-  "remote.info": { params: Record<string, never>; result: { home: string; hostname: string; platform: string; arch: string; version: string } };
+  "remote.info": {
+    params: Record<string, never>;
+    result: { home: string; hostname: string; platform: string; arch: string; version: string };
+  };
 
   // ── agents (integration + normalized status — PLAN.md §7) ────────────────────
   // The UI picks a MODEL; the Core routes it to the right harness (Claude Code / Codex / Cursor).
@@ -149,7 +149,10 @@ export interface RpcMethods {
   "agents.history": { params: { runId: AgentRunId }; result: AgentEvent[] };
   /** Sequenced event log for a run (durable, SQLite-backed): fetch everything after `afterSeq` to resync after a
    *  reconnect or Core restart. `headSeq` is the newest sequence number for the run. */
-  "agents.events": { params: { runId: AgentRunId; afterSeq?: number }; result: { events: { seq: number; ts: number; event: AgentEvent }[]; headSeq: number } };
+  "agents.events": {
+    params: { runId: AgentRunId; afterSeq?: number };
+    result: { events: { seq: number; ts: number; event: AgentEvent }[]; headSeq: number };
+  };
   "agents.permission": {
     params: { runId: AgentRunId; requestId: string; decision: PermissionDecision };
     result: void;
@@ -161,7 +164,13 @@ export interface RpcMethods {
 
   // ── search ──────────────────────────────────────────────────────────────────
   "search.query": {
-    params: { spaceId: SpaceId; query: string; kinds?: ("note" | "code" | "transcript")[]; regex?: boolean; caseSensitive?: boolean };
+    params: {
+      spaceId: SpaceId;
+      query: string;
+      kinds?: ("note" | "code" | "transcript")[];
+      regex?: boolean;
+      caseSensitive?: boolean;
+    };
     result: SearchHit[];
   };
   /** Fuzzy file finder (VS Code quick-open style): ripgrep --files + fuzzy match. */
@@ -234,7 +243,10 @@ export interface RpcMethods {
     result: ServiceStatus;
   };
   /** This Core as an environment: mint a one-time pairing URL (+ QR SVG) for another device. */
-  "remote.pairingCreate": { params: { ttlSec?: number; scopes?: string[] }; result: { url: string; token: string; expiresAt: number; qrSvg: string } };
+  "remote.pairingCreate": {
+    params: { ttlSec?: number; scopes?: string[] };
+    result: { url: string; token: string; expiresAt: number; qrSvg: string };
+  };
   /** Allow/stop direct LAN/VPN access to THIS Core (binds beyond loopback only when enabled). */
   "remote.exposure": {
     params: { enable?: boolean; host?: string; port?: number };
@@ -248,11 +260,17 @@ export interface RpcMethods {
   "remote.connectSignIn": { params: Record<string, never>; result: ConnectStatus };
   "remote.connectSignOut": { params: Record<string, never>; result: ConnectStatus };
   "remote.connectRegister": { params: Record<string, never>; result: ConnectStatus };
-  "remote.connectEnvironments": { params: Record<string, never>; result: { environmentId: string; name: string; online: boolean; hostname: string }[] };
+  "remote.connectEnvironments": {
+    params: Record<string, never>;
+    result: { environmentId: string; name: string; online: boolean; hostname: string }[];
+  };
   /** Pair this device to one of the account's environments through its Melon Connect tunnel. */
   "remote.connectAdd": { params: { environmentId: string }; result: EnvironmentSummary };
   /** Forward a remote environment port to a local loopback port (for previewing remote dev servers). */
-  "remote.forwardPort": { params: { spaceId: string; remotePort: number; localPort?: number }; result: { localPort: number; url: string } };
+  "remote.forwardPort": {
+    params: { spaceId: string; remotePort: number; localPort?: number };
+    result: { localPort: number; url: string };
+  };
   "remote.unforwardPort": { params: { spaceId: string; localPort: number }; result: void };
 }
 

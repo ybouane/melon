@@ -14,12 +14,19 @@ import { sha256hex } from "./crypto.js";
 export function pinnedAgent(pinSha256: string): HttpsAgent {
   const agent = new HttpsAgent({ keepAlive: false });
   (agent as any).createConnection = (opts: any, cb: (err: Error | null, s?: unknown) => void) => {
-    const sock = tlsConnect({ ...opts, rejectUnauthorized: false, servername: /^[\d.:]+$/.test(opts.host ?? "") ? undefined : opts.host });
+    const sock = tlsConnect({
+      ...opts,
+      rejectUnauthorized: false,
+      servername: /^[\d.:]+$/.test(opts.host ?? "") ? undefined : opts.host,
+    });
     sock.once("secureConnect", () => {
       const cert = sock.getPeerCertificate();
       const fp = cert?.raw ? sha256hex(cert.raw) : "";
       if (fp === pinSha256) cb(null, sock);
-      else { sock.destroy(); cb(new Error(`TLS certificate fingerprint mismatch (got ${fp.slice(0, 12)}…)`)); }
+      else {
+        sock.destroy();
+        cb(new Error(`TLS certificate fingerprint mismatch (got ${fp.slice(0, 12)}…)`));
+      }
     });
     sock.once("error", (e) => cb(e));
     return undefined;
@@ -39,7 +46,11 @@ export interface HttpOptions {
   signal?: AbortSignal;
 }
 
-export interface HttpResult { status: number; json: any; tlsFingerprint?: string }
+export interface HttpResult {
+  status: number;
+  json: any;
+  tlsFingerprint?: string;
+}
 
 export function httpJson(url: string, o: HttpOptions = {}): Promise<HttpResult> {
   return new Promise((resolve, reject) => {
@@ -47,12 +58,23 @@ export function httpJson(url: string, o: HttpOptions = {}): Promise<HttpResult> 
     const secure = u.protocol === "https:";
     const payload = o.body === undefined ? undefined : Buffer.from(JSON.stringify(o.body));
     const headers: Record<string, string | number> = { accept: "application/json" };
-    if (payload) { headers["content-type"] = "application/json"; headers["content-length"] = payload.length; }
+    if (payload) {
+      headers["content-type"] = "application/json";
+      headers["content-length"] = payload.length;
+    }
     if (o.token) headers["authorization"] = `Bearer ${o.token}`;
     let seenFp: string | undefined;
-    const opts: any = { method: o.method ?? "GET", hostname: u.hostname.replace(/^\[|\]$/g, ""), port: u.port || (secure ? 443 : 80), path: u.pathname + u.search, headers, signal: o.signal };
+    const opts: any = {
+      method: o.method ?? "GET",
+      hostname: u.hostname.replace(/^\[|\]$/g, ""),
+      port: u.port || (secure ? 443 : 80),
+      path: u.pathname + u.search,
+      headers,
+      signal: o.signal,
+    };
     if (secure && !o.publicCa) {
-      if (!o.pinSha256) return reject(new RpcError("unavailable", "https route requires a pinned certificate fingerprint"));
+      if (!o.pinSha256)
+        return reject(new RpcError("unavailable", "https route requires a pinned certificate fingerprint"));
       opts.agent = pinnedAgent(o.pinSha256); // identity is established by the pin, not a CA
       seenFp = o.pinSha256;
     }
@@ -61,11 +83,18 @@ export function httpJson(url: string, o: HttpOptions = {}): Promise<HttpResult> 
       res.on("data", (c: Buffer) => chunks.push(c));
       res.on("end", () => {
         let json: any = null;
-        try { json = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : null; } catch { /* non-JSON */ }
+        try {
+          json = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : null;
+        } catch {
+          /* non-JSON */
+        }
         resolve({ status: res.statusCode ?? 0, json, tlsFingerprint: seenFp });
       });
     });
-    const t = setTimeout(() => req.destroy(new RpcError("deadline_exceeded", `request to ${u.host} timed out`)), o.timeoutMs ?? 10_000);
+    const t = setTimeout(
+      () => req.destroy(new RpcError("deadline_exceeded", `request to ${u.host} timed out`)),
+      o.timeoutMs ?? 10_000,
+    );
     req.on("close", () => clearTimeout(t));
     req.on("error", (e) => reject(e instanceof RpcError ? e : new RpcError("unavailable", `${u.host}: ${e.message}`)));
     if (payload) req.write(payload);

@@ -8,11 +8,16 @@ import { join } from "node:path";
 import { generate } from "selfsigned";
 import { sha256hex } from "./crypto.js";
 
-export interface TlsMaterial { key: string; cert: string; fingerprint: string }
+export interface TlsMaterial {
+  key: string;
+  cert: string;
+  fingerprint: string;
+}
 
 export const lanAddresses = (): string[] => {
   const out: string[] = [];
-  for (const list of Object.values(networkInterfaces())) for (const i of list ?? []) if (!i.internal && i.family === "IPv4") out.push(i.address);
+  for (const list of Object.values(networkInterfaces()))
+    for (const i of list ?? []) if (!i.internal && i.family === "IPv4") out.push(i.address);
   return out;
 };
 
@@ -29,9 +34,13 @@ export async function loadOrCreateTls(home: string, hostnames: string[] = []): P
       const cert = readFileSync(cf, "utf8");
       const x = new X509Certificate(cert);
       const soon = Date.now() + 14 * 86400_000;
-      const covers = ips.every((ip) => x.subjectAltName?.includes(ip)) && hostnames.every((h) => x.subjectAltName?.includes(h));
-      if (new Date(x.validTo).getTime() > soon && covers) return { key: readFileSync(kf, "utf8"), cert, fingerprint: fp(cert) };
-    } catch { /* regenerate */ }
+      const covers =
+        ips.every((ip) => x.subjectAltName?.includes(ip)) && hostnames.every((h) => x.subjectAltName?.includes(h));
+      if (new Date(x.validTo).getTime() > soon && covers)
+        return { key: readFileSync(kf, "utf8"), cert, fingerprint: fp(cert) };
+    } catch {
+      /* regenerate */
+    }
   }
   const altNames = [
     { type: 2, value: "localhost" },
@@ -39,7 +48,9 @@ export async function loadOrCreateTls(home: string, hostnames: string[] = []): P
     ...ips.map((ip) => ({ type: 7, ip })),
   ];
   const pems = await generate([{ name: "commonName", value: "Melon Core" }], {
-    keySize: 2048, algorithm: "sha256", days: 825,
+    keySize: 2048,
+    algorithm: "sha256",
+    days: 825,
     extensions: [{ name: "subjectAltName", altNames }],
   } as never);
   mkdirSync(dir, { recursive: true, mode: 0o700 });

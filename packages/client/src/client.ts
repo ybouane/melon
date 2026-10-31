@@ -80,8 +80,7 @@ export class MelonClient {
       body: JSON.stringify({ method, params }),
     });
     const data = (await r.json()) as
-      | { ok: true; result: RpcMethods[M]["result"] }
-      | { ok: false; error: { message: string; code?: string } };
+      { ok: true; result: RpcMethods[M]["result"] } | { ok: false; error: { message: string; code?: string } };
     if (data.ok) return data.result;
     // Typed code (when the Core sends one) rides on the Error so callers can branch without string-matching.
     throw Object.assign(new Error(data.error?.message ?? "rpc error"), { code: data.error?.code });

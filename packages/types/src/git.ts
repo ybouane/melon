@@ -4,14 +4,7 @@
  */
 
 export type GitFileState =
-  | "modified"
-  | "added"
-  | "deleted"
-  | "renamed"
-  | "untracked"
-  | "ignored"
-  | "conflicted"
-  | "staged";
+  "modified" | "added" | "deleted" | "renamed" | "untracked" | "ignored" | "conflicted" | "staged";
 
 export interface GitFileStatus {
   path: string;

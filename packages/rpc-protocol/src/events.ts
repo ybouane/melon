@@ -14,7 +14,11 @@ import type {
 } from "@melon/types";
 
 export type ConnState = "connecting" | "reconnecting" | "connected" | "failed";
-export interface ConnError { code: string; message: string; retryable: boolean }
+export interface ConnError {
+  code: string;
+  message: string;
+  retryable: boolean;
+}
 export interface PtyStatusEvent {
   spaceId: string;
   id: string;
@@ -49,13 +53,17 @@ export interface CoreEvents {
   "pty.status": PtyStatusEvent;
   /** Remote (ssh) language-server connection lifecycle. */
   "lsp.status": LspStatusEvent;
-  "agent.event": { runId: string; event: AgentEvent; /** Durable per-run sequence number (SQLite event log). */ seq?: number };
+  "agent.event": {
+    runId: string;
+    event: AgentEvent;
+    /** Durable per-run sequence number (SQLite event log). */ seq?: number;
+  };
   "agent.updated": { run: AgentRun };
   "task.updated": { spaceId: string; task: Task };
   "notes.changed": { spaceId: string };
   "activity.updated": { snapshot: ActivitySnapshot };
   /** Generic toast/notification surfaced by the shell (PLAN.md §13.3). */
-  "notify": { level: "info" | "warn" | "error"; title: string; body?: string; spaceId?: string };
+  notify: { level: "info" | "warn" | "error"; title: string; body?: string; spaceId?: string };
 }
 
 export type CoreEventName = keyof CoreEvents;

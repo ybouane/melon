@@ -46,7 +46,16 @@ export const mcpModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   }
 
   function info(name: string, e: McpConfigEntry, connected: boolean, tools?: string[], error?: string): McpServerInfo {
-    return { name, transport: e.url ? "http" : "stdio", command: e.command, args: e.args, url: e.url, connected, tools, error };
+    return {
+      name,
+      transport: e.url ? "http" : "stdio",
+      command: e.command,
+      args: e.args,
+      url: e.url,
+      connected,
+      tools,
+      error,
+    };
   }
 
   async function connect(space: Space, name: string, e: McpConfigEntry): Promise<McpServerInfo> {
@@ -56,13 +65,19 @@ export const mcpModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       };
       let transport: unknown;
       if (e.url) {
-        const { StreamableHTTPClientTransport } = (await import(
-          "@modelcontextprotocol/sdk/client/streamableHttp.js"
-        )) as { StreamableHTTPClientTransport: new (url: URL) => unknown };
+        const { StreamableHTTPClientTransport } =
+          (await import("@modelcontextprotocol/sdk/client/streamableHttp.js")) as {
+            StreamableHTTPClientTransport: new (url: URL) => unknown;
+          };
         transport = new StreamableHTTPClientTransport(new URL(e.url));
       } else {
         const { StdioClientTransport } = (await import("@modelcontextprotocol/sdk/client/stdio.js")) as {
-          StdioClientTransport: new (opts: { command: string; args?: string[]; env?: Record<string, string>; cwd?: string }) => unknown;
+          StdioClientTransport: new (opts: {
+            command: string;
+            args?: string[];
+            env?: Record<string, string>;
+            cwd?: string;
+          }) => unknown;
         };
         if (!e.command) throw new Error("stdio MCP server needs a `command`");
         transport = new StdioClientTransport({
@@ -77,7 +92,12 @@ export const mcpModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       clients.set(key(space.id, name), client);
       const { tools } = await client.listTools();
       const toolNames = tools.map((t) => t.name);
-      ctx.bus.emit("notify", { level: "info", title: `MCP connected: ${name}`, body: `${toolNames.length} tools`, spaceId: space.id });
+      ctx.bus.emit("notify", {
+        level: "info",
+        title: `MCP connected: ${name}`,
+        body: `${toolNames.length} tools`,
+        spaceId: space.id,
+      });
       return info(name, e, true, toolNames);
     } catch (err) {
       return info(name, e, false, undefined, String(err));
@@ -101,7 +121,10 @@ export const mcpModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       },
       "mcp.disconnect": async ({ spaceId, name }) => {
         const k = key(spaceId, name);
-        await clients.get(k)?.close().catch((e) => logDebug("mcp", "close failed", e));
+        await clients
+          .get(k)
+          ?.close()
+          .catch((e) => logDebug("mcp", "close failed", e));
         clients.delete(k);
       },
     },

@@ -10,16 +10,7 @@ import type { ResourceId, TabId } from "./ids.js";
 export type TabKind = "web" | "file" | "tool";
 
 /** Which built-in tool a `tool` tab hosts. */
-export type ToolKind =
-  | "terminal"
-  | "git"
-  | "agents"
-  | "files"
-  | "notes"
-  | "tasks"
-  | "preview"
-  | "logs"
-  | "docs";
+export type ToolKind = "terminal" | "git" | "agents" | "files" | "notes" | "tasks" | "preview" | "logs" | "docs";
 
 export interface WebTab {
   id: TabId;

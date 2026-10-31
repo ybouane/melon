@@ -5,11 +5,29 @@
  * backoff, fail-back to preferred routes, and event-sequence resync.
  */
 import { EventEmitter } from "node:events";
-import { RpcError, type EnvironmentConnectionState, type RouteConfig, type RouteStatus, type StreamFrame } from "@melon/rpc-protocol";
+import {
+  RpcError,
+  type EnvironmentConnectionState,
+  type RouteConfig,
+  type RouteStatus,
+  type StreamFrame,
+} from "@melon/rpc-protocol";
 import type { DeviceIdentity } from "./device.js";
 import { EnvironmentClient, checkIdentity, fetchIdentity, type LinkTarget } from "./connection.js";
 import { NetworkWatcher, sortRoutes } from "./routes.js";
-import { Tunnel, detectPlatform, findArtifact, installRuntime, isCompatible, remoteCli, remoteStatus, startEphemeral, stopEphemeral, type RemotePlatform, type SshOptions } from "./ssh.js";
+import {
+  Tunnel,
+  detectPlatform,
+  findArtifact,
+  installRuntime,
+  isCompatible,
+  remoteCli,
+  remoteStatus,
+  startEphemeral,
+  stopEphemeral,
+  type RemotePlatform,
+  type SshOptions,
+} from "./ssh.js";
 
 export interface EnvRecord {
   environmentId: string;
@@ -35,7 +53,12 @@ export interface LinkTimings {
   backoffBaseMs: number;
   backoffMaxMs: number;
 }
-export const DEFAULT_TIMINGS: LinkTimings = { probeTimeoutMs: 3500, failbackMs: 15_000, backoffBaseMs: 1000, backoffMaxMs: 30_000 };
+export const DEFAULT_TIMINGS: LinkTimings = {
+  probeTimeoutMs: 3500,
+  failbackMs: 15_000,
+  backoffBaseMs: 1000,
+  backoffMaxMs: 30_000,
+};
 
 export interface LinkEvents {
   state: [state: EnvironmentConnectionState];
@@ -66,9 +89,16 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   private wake: (() => void) | null = null;
   private failures = 0;
   private failbackTimer: NodeJS.Timeout | null = null;
-  private onNet = (): void => { this.log("info", "network changed; re-probing routes"); this.wake?.(); void this.maybeFailback(); };
+  private onNet = (): void => {
+    this.log("info", "network changed; re-probing routes");
+    this.wake?.();
+    void this.maybeFailback();
+  };
 
-  constructor(readonly rec: EnvRecord, private lc: LinkContext) {
+  constructor(
+    readonly rec: EnvRecord,
+    private lc: LinkContext,
+  ) {
     super();
   }
 
@@ -78,7 +108,10 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   }
 
   private setState(s: EnvironmentConnectionState): void {
-    if (this.state !== s) { this.state = s; this.emit("state", s); }
+    if (this.state !== s) {
+      this.state = s;
+      this.emit("state", s);
+    }
   }
 
   // ── lifecycle ────────────────────────────────────────────────────────────────────────────────────
@@ -103,7 +136,12 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     // Never terminate an installed service or a foreground process. Only a TEMPORARY Core that THIS device
     // launched is eligible, and only when the caller explicitly asks.
     if (opts.stopEphemeral && this.rec.launchedByUs && this.rec.sshHost && this.plat) {
-      const ok = await stopEphemeral(this.rec.sshHost, this.plat, this.lc.device.publicKey.slice(0, 16), this.lc.sshOptions()).catch(() => false);
+      const ok = await stopEphemeral(
+        this.rec.sshHost,
+        this.plat,
+        this.lc.device.publicKey.slice(0, 16),
+        this.lc.sshOptions(),
+      ).catch(() => false);
       this.log("info", ok ? "stopped the temporary remote Core Melon launched" : "left the remote Core running");
     }
   }
@@ -113,9 +151,20 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     if (this.client && !this.client.closed && this.state === "connected") return this.client;
     this.start();
     return new Promise((resolve, reject) => {
-      const t = setTimeout(() => { cleanup(); reject(new RpcError("unavailable", `${this.rec.name}: ${this.lastError ?? "not connected"}`)); }, ms);
-      const onS = (): void => { if (this.state === "connected" && this.client) { cleanup(); resolve(this.client); } };
-      const cleanup = (): void => { clearTimeout(t); this.off("state", onS); };
+      const t = setTimeout(() => {
+        cleanup();
+        reject(new RpcError("unavailable", `${this.rec.name}: ${this.lastError ?? "not connected"}`));
+      }, ms);
+      const onS = (): void => {
+        if (this.state === "connected" && this.client) {
+          cleanup();
+          resolve(this.client);
+        }
+      };
+      const cleanup = (): void => {
+        clearTimeout(t);
+        this.off("state", onS);
+      };
       this.on("state", onS);
       onS();
     });
@@ -135,8 +184,17 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
         this.lastError = (e as Error).message;
         this.log("warn", this.lastError);
         this.setState(this.failures === 0 && !this.client ? "error" : "reconnecting");
-        const delay = Math.min(this.lc.timings.backoffMaxMs, this.lc.timings.backoffBaseMs * 2 ** Math.min(this.failures++, 6)) * (0.75 + Math.random() * 0.5);
-        await new Promise<void>((r) => { const t = setTimeout(r, delay); t.unref?.(); this.wake = () => { clearTimeout(t); r(); }; });
+        const delay =
+          Math.min(this.lc.timings.backoffMaxMs, this.lc.timings.backoffBaseMs * 2 ** Math.min(this.failures++, 6)) *
+          (0.75 + Math.random() * 0.5);
+        await new Promise<void>((r) => {
+          const t = setTimeout(r, delay);
+          t.unref?.();
+          this.wake = () => {
+            clearTimeout(t);
+            r();
+          };
+        });
         this.wake = null;
       }
     }
@@ -159,18 +217,30 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
 
   private async connectVia(route: RouteConfig, target: LinkTarget): Promise<EnvironmentClient> {
     const c = new EnvironmentClient({
-      target, pin: { environmentId: this.rec.environmentId, fingerprint: this.rec.fingerprint },
-      deviceId: this.rec.deviceId, device: this.lc.device, resumeFromSeq: this.rec.lastSeq, epoch: this.rec.epoch, clientName: "melon-core",
+      target,
+      pin: { environmentId: this.rec.environmentId, fingerprint: this.rec.fingerprint },
+      deviceId: this.rec.deviceId,
+      device: this.lc.device,
+      resumeFromSeq: this.rec.lastSeq,
+      epoch: this.rec.epoch,
+      clientName: "melon-core",
     });
     let gap = false;
     c.on("gap", () => (gap = true));
     await c.connect();
     // A legitimately rotated environment key is adopted (the new key was signed by the pinned one).
-    if (c.fingerprint !== this.rec.fingerprint) { this.rec.fingerprint = c.fingerprint; this.emit("persist"); }
+    if (c.fingerprint !== this.rec.fingerprint) {
+      this.rec.fingerprint = c.fingerprint;
+      this.emit("persist");
+    }
     this.rec.coreVersion = c.identity.coreVersion;
     this.rec.platform = `${c.identity.platform}/${c.identity.arch}`;
     this.rec.managedBy = c.identity.managedBy;
-    c.on("event", (ev, payload, seq) => { this.rec.lastSeq = seq; this.rec.epoch = c.epoch; this.emit("event", ev, payload); });
+    c.on("event", (ev, payload, seq) => {
+      this.rec.lastSeq = seq;
+      this.rec.epoch = c.epoch;
+      this.emit("event", ev, payload);
+    });
     c.on("stream", (f) => this.emit("stream", f));
     this.rec.epoch = c.epoch;
     this.emit("persist");
@@ -180,7 +250,9 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   }
 
   // ── route probing / selection ────────────────────────────────────────────────────────────────────
-  private routes(): RouteConfig[] { return sortRoutes(this.rec.routes.filter((r) => r.enabled)); }
+  private routes(): RouteConfig[] {
+    return sortRoutes(this.rec.routes.filter((r) => r.enabled));
+  }
 
   private async probe(route: RouteConfig, allowSshBootstrap: boolean): Promise<LinkTarget> {
     const t0 = Date.now();
@@ -194,10 +266,18 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
       return target;
     } catch (e) {
       const code = (e as RpcError).code;
-      this.routeStatus.set(route.id, { ...route, state: code === "environment_mismatch" || code === "permission_denied" ? "denied" : "unhealthy", error: (e as Error).message, checkedAt: Date.now() });
+      this.routeStatus.set(route.id, {
+        ...route,
+        state: code === "environment_mismatch" || code === "permission_denied" ? "denied" : "unhealthy",
+        error: (e as Error).message,
+        checkedAt: Date.now(),
+      });
       // An ssh -L process outlives a dead remote Core (it just forwards to a closed port). If the SSH route stopped
       // answering, drop the tunnel so the next attempt re-resolves the remote port (and restarts the Core if needed).
-      if (route.kind === "ssh" && allowSshBootstrap) { this.tunnel?.stop(); this.tunnel = null; }
+      if (route.kind === "ssh" && allowSshBootstrap) {
+        this.tunnel?.stop();
+        this.tunnel = null;
+      }
       throw e;
     }
   }
@@ -208,7 +288,12 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
       return this.openSshTarget();
     }
     if (!route.url) throw new RpcError("invalid_params", "route has no url");
-    return { baseUrl: route.url, tlsFingerprint: route.tlsFingerprint, publicCa: route.kind === "relay", allowInsecure: route.allowInsecure };
+    return {
+      baseUrl: route.url,
+      tlsFingerprint: route.tlsFingerprint,
+      publicCa: route.kind === "relay",
+      allowInsecure: route.allowInsecure,
+    };
   }
 
   private async pickRoute(): Promise<{ route: RouteConfig; target: LinkTarget }> {
@@ -218,11 +303,23 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     // the best route still standing.
     const direct = list.filter((r) => r.kind !== "ssh");
     const results = new Map<string, LinkTarget | Error>();
-    await Promise.all(direct.map((r) => this.probe(r, false).then((t) => results.set(r.id, t), (e) => results.set(r.id, e as Error))));
+    await Promise.all(
+      direct.map((r) =>
+        this.probe(r, false).then(
+          (t) => results.set(r.id, t),
+          (e) => results.set(r.id, e as Error),
+        ),
+      ),
+    );
     let lastErr: Error | null = null;
     for (const r of list) {
       if (r.kind === "ssh") {
-        try { return { route: r, target: await this.probe(r, true) }; } catch (e) { lastErr = e as Error; continue; }
+        try {
+          return { route: r, target: await this.probe(r, true) };
+        } catch (e) {
+          lastErr = e as Error;
+          continue;
+        }
       }
       const res = results.get(r.id);
       if (res && !(res instanceof Error)) return { route: r, target: res };
@@ -233,7 +330,9 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
 
   private armFailback(): void {
     if (this.failbackTimer) clearTimeout(this.failbackTimer);
-    this.failbackTimer = setTimeout(() => { void this.maybeFailback().finally(() => this.running && this.client && this.armFailback()); }, this.lc.timings.failbackMs);
+    this.failbackTimer = setTimeout(() => {
+      void this.maybeFailback().finally(() => this.running && this.client && this.armFailback());
+    }, this.lc.timings.failbackMs);
     this.failbackTimer.unref?.();
   }
 
@@ -251,10 +350,18 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
         this.active = r;
         this.log("info", `returned to preferred route ${r.kind}`);
         live.close();
-        void new Promise<void>((resolve) => next.once("close", () => resolve())).then(() => { if (this.client === next) { this.client = null; this.active = null; if (this.running) this.setState("reconnecting"); } });
+        void new Promise<void>((resolve) => next.once("close", () => resolve())).then(() => {
+          if (this.client === next) {
+            this.client = null;
+            this.active = null;
+            if (this.running) this.setState("reconnecting");
+          }
+        });
         this.emit("state", this.state);
         return;
-      } catch { /* try the next preferred route */ }
+      } catch {
+        /* try the next preferred route */
+      }
     }
   }
 
@@ -279,12 +386,22 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   }
 
   /** Find the Core's loopback port on the host, installing and/or starting it only when necessary. */
-  private async resolveRemotePort(host: string, plat: RemotePlatform, o: SshOptions, allowInstall: boolean): Promise<number> {
+  private async resolveRemotePort(
+    host: string,
+    plat: RemotePlatform,
+    o: SshOptions,
+    allowInstall: boolean,
+  ): Promise<number> {
     let st = await remoteStatus(host, plat, o);
     if (!isCompatible(st)) {
       if (!allowInstall) throw new RpcError("unavailable", "remote Core missing or incompatible");
       const art = findArtifact(plat, this.lc.artifactDirs);
-      if (!art) throw new RpcError("unavailable", `no melon-core runtime for ${plat.os}/${plat.arch} is available locally; build it with tooling/package-core.mjs on that platform or set MELON_RUNTIME_DIR`, { kind: "no-artifact" });
+      if (!art)
+        throw new RpcError(
+          "unavailable",
+          `no melon-core runtime for ${plat.os}/${plat.arch} is available locally; build it with tooling/package-core.mjs on that platform or set MELON_RUNTIME_DIR`,
+          { kind: "no-artifact" },
+        );
       this.log("info", `installing melon-core ${art.version} on ${host}`);
       await installRuntime(host, plat, art, { ...o, onProgress: (m) => this.log("info", `install: ${m}`) });
       st = await remoteStatus(host, plat, o);
@@ -293,7 +410,10 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
       // Prefer starting an INSTALLED service if there is one; otherwise launch a temporary process we own.
       if (st.service?.installed) {
         await remoteCli(host, plat, ["service", "start"], o);
-        for (let i = 0; i < 40 && !st.running; i++) { await new Promise((r) => setTimeout(r, 500)); st = await remoteStatus(host, plat, o); }
+        for (let i = 0; i < 40 && !st.running; i++) {
+          await new Promise((r) => setTimeout(r, 500));
+          st = await remoteStatus(host, plat, o);
+        }
       }
       if (!st.running || !st.instance) {
         // Nothing is serving on the host (a temporary Core exited / the host rebooted and no service is installed):

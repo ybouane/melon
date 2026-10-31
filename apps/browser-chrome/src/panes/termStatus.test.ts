@@ -3,7 +3,10 @@ import { statusLabel, statusMatches } from "./termStatus.js";
 
 describe("statusLabel", () => {
   it("shows reconnecting with progress", () => {
-    expect(statusLabel({ state: "reconnecting", attempt: 2, maxAttempts: 6 })).toEqual({ text: "Reconnecting… (2/6)", tone: "info" });
+    expect(statusLabel({ state: "reconnecting", attempt: 2, maxAttempts: 6 })).toEqual({
+      text: "Reconnecting… (2/6)",
+      tone: "info",
+    });
   });
   it("shows an error tone when failed", () => {
     expect(statusLabel({ state: "failed", attempt: 6, maxAttempts: 6 })?.tone).toBe("error");

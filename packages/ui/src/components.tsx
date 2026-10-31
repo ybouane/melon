@@ -39,8 +39,7 @@ export function Button(props: {
     padding: "5px 10px",
     borderRadius: "var(--radius-sm)",
     border: variant === "ghost" ? "1px solid transparent" : "1px solid var(--border)",
-    background:
-      variant === "primary" ? "var(--accent)" : variant === "ghost" ? "transparent" : "var(--bg-elevated)",
+    background: variant === "primary" ? "var(--accent)" : variant === "ghost" ? "transparent" : "var(--bg-elevated)",
     color: variant === "primary" ? "#fff" : "var(--text)",
     cursor: props.disabled ? "default" : "pointer",
     opacity: props.disabled ? 0.5 : 1,
@@ -224,7 +223,11 @@ export function Segmented<T extends string>(props: {
 export function PanelSection(props: { label?: string; children: ReactNode }): ReactNode {
   return (
     <div style={{ marginBottom: 18 }}>
-      {props.label && <div className="mln-label" style={{ marginBottom: 9 }}>{props.label}</div>}
+      {props.label && (
+        <div className="mln-label" style={{ marginBottom: 9 }}>
+          {props.label}
+        </div>
+      )}
       {props.children}
     </div>
   );

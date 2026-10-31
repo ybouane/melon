@@ -6,7 +6,18 @@
 import { readFile, readdir, mkdir, rename, rm, stat, writeFile, cp } from "node:fs/promises";
 import { execFile, spawn } from "node:child_process";
 import type { Dirent } from "node:fs";
-import { remoteTree, remoteRead, remoteReadBase64, remoteArchiveBase64, remoteWrite, remoteMkdir, remoteRename, remoteDelete, remoteCopy, remoteUpload } from "./remote-fs.js";
+import {
+  remoteTree,
+  remoteRead,
+  remoteReadBase64,
+  remoteArchiveBase64,
+  remoteWrite,
+  remoteMkdir,
+  remoteRename,
+  remoteDelete,
+  remoteCopy,
+  remoteUpload,
+} from "./remote-fs.js";
 import { basename, dirname, relative } from "node:path";
 import chokidar, { type FSWatcher } from "chokidar";
 import type { FsEntry, Space } from "@melon/types";
@@ -28,8 +39,12 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     });
     const rel = (p: string) => relative(root, p);
     watcher
-      .on("add", (p) => ctx.bus.emit("fs.changed", { spaceId: space.id, event: { t: "add", path: rel(p), kind: "file" } }))
-      .on("addDir", (p) => ctx.bus.emit("fs.changed", { spaceId: space.id, event: { t: "add", path: rel(p), kind: "dir" } }))
+      .on("add", (p) =>
+        ctx.bus.emit("fs.changed", { spaceId: space.id, event: { t: "add", path: rel(p), kind: "file" } }),
+      )
+      .on("addDir", (p) =>
+        ctx.bus.emit("fs.changed", { spaceId: space.id, event: { t: "add", path: rel(p), kind: "dir" } }),
+      )
       .on("change", (p) => ctx.bus.emit("fs.changed", { spaceId: space.id, event: { t: "change", path: rel(p) } }))
       .on("unlink", (p) => ctx.bus.emit("fs.changed", { spaceId: space.id, event: { t: "unlink", path: rel(p) } }))
       .on("unlinkDir", (p) => ctx.bus.emit("fs.changed", { spaceId: space.id, event: { t: "unlink", path: rel(p) } }));
@@ -89,7 +104,8 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       // Binary-safe read as base64 — for previewing images / PDFs / media in the editor pane.
       "fs.readBase64": async ({ spaceId, path }) => {
         const space = await ctx.requireSpace(spaceId);
-        if (space.folder?.ssh) return { dataBase64: await remoteReadBase64(space.folder.ssh, space.folder.path ?? "~", path) };
+        if (space.folder?.ssh)
+          return { dataBase64: await remoteReadBase64(space.folder.ssh, space.folder.path ?? "~", path) };
         const abs = ctx.resolveInSpace(space, path);
         return { dataBase64: (await readFile(abs)).toString("base64") };
       },
@@ -105,7 +121,10 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const abs = ctx.resolveInSpace(space, path);
         // `zip -r -q - <basename>` with cwd = parent dir → archive rooted at the folder's basename.
         const dataBase64 = await new Promise<string>((resolve, reject) => {
-          const p = spawn("zip", ["-r", "-q", "-", basename(abs)], { cwd: dirname(abs), stdio: ["ignore", "pipe", "pipe"] });
+          const p = spawn("zip", ["-r", "-q", "-", basename(abs)], {
+            cwd: dirname(abs),
+            stdio: ["ignore", "pipe", "pipe"],
+          });
           const chunks: Buffer[] = [];
           let err = "";
           p.stdout.on("data", (d: Buffer) => chunks.push(d));
@@ -113,40 +132,62 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           p.stderr.on("data", (d) => (err += d));
           p.on("error", reject);
           // zip exits 0 normally; 12 ("nothing to do") is fine for an empty dir — accept any archive bytes.
-          p.on("close", (code) => (chunks.length || code === 0 ? resolve(Buffer.concat(chunks).toString("base64")) : reject(new Error(err.trim() || `zip exit ${code}`))));
+          p.on("close", (code) =>
+            chunks.length || code === 0
+              ? resolve(Buffer.concat(chunks).toString("base64"))
+              : reject(new Error(err.trim() || `zip exit ${code}`)),
+          );
         });
         return { dataBase64, filename: `${name}.zip` };
       },
       "fs.write": async ({ spaceId, path, content }) => {
         const space = await ctx.requireSpace(spaceId);
-        if (space.folder?.ssh) { await remoteWrite(space.folder.ssh, space.folder.path ?? "~", path, content); return; }
+        if (space.folder?.ssh) {
+          await remoteWrite(space.folder.ssh, space.folder.path ?? "~", path, content);
+          return;
+        }
         const abs = ctx.resolveInSpace(space, path);
         await writeFile(abs, content, "utf8");
       },
       "fs.mkdir": async ({ spaceId, path }) => {
         const space = await ctx.requireSpace(spaceId);
-        if (space.folder?.ssh) { await remoteMkdir(space.folder.ssh, space.folder.path ?? "~", path); return; }
+        if (space.folder?.ssh) {
+          await remoteMkdir(space.folder.ssh, space.folder.path ?? "~", path);
+          return;
+        }
         await mkdir(ctx.resolveInSpace(space, path), { recursive: true });
       },
       "fs.rename": async ({ spaceId, from, to }) => {
         const space = await ctx.requireSpace(spaceId);
-        if (space.folder?.ssh) { await remoteRename(space.folder.ssh, space.folder.path ?? "~", from, to); return; }
+        if (space.folder?.ssh) {
+          await remoteRename(space.folder.ssh, space.folder.path ?? "~", from, to);
+          return;
+        }
         await rename(ctx.resolveInSpace(space, from), ctx.resolveInSpace(space, to));
       },
       "fs.delete": async ({ spaceId, path }) => {
         const space = await ctx.requireSpace(spaceId);
-        if (space.folder?.ssh) { await remoteDelete(space.folder.ssh, space.folder.path ?? "~", path); return; }
+        if (space.folder?.ssh) {
+          await remoteDelete(space.folder.ssh, space.folder.path ?? "~", path);
+          return;
+        }
         await rm(ctx.resolveInSpace(space, path), { recursive: true, force: true });
       },
       "fs.copy": async ({ spaceId, from, to }) => {
         const space = await ctx.requireSpace(spaceId);
-        if (space.folder?.ssh) { await remoteCopy(space.folder.ssh, space.folder.path ?? "~", from, to); return; }
+        if (space.folder?.ssh) {
+          await remoteCopy(space.folder.ssh, space.folder.path ?? "~", from, to);
+          return;
+        }
         await cp(ctx.resolveInSpace(space, from), ctx.resolveInSpace(space, to), { recursive: true });
       },
       // Upload bytes (base64) — used by drag-and-drop into the file explorer; binary-safe, local + remote.
       "fs.upload": async ({ spaceId, path, dataBase64 }) => {
         const space = await ctx.requireSpace(spaceId);
-        if (space.folder?.ssh) { await remoteUpload(space.folder.ssh, space.folder.path ?? "~", path, dataBase64); return; }
+        if (space.folder?.ssh) {
+          await remoteUpload(space.folder.ssh, space.folder.path ?? "~", path, dataBase64);
+          return;
+        }
         const abs = ctx.resolveInSpace(space, path);
         await mkdir(dirname(abs), { recursive: true });
         await writeFile(abs, Buffer.from(dataBase64, "base64"));

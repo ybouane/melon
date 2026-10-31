@@ -19,16 +19,66 @@ const IMAGE = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif"
 const VIDEO = new Set(["mp4", "webm", "mov", "m4v", "mkv", "ogv"]);
 const AUDIO = new Set(["mp3", "wav", "ogg", "m4a", "flac", "aac", "opus"]);
 const BINARY = new Set([
-  "zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "dmg", "pkg", "iso",
-  "woff", "woff2", "ttf", "otf", "eot", "wasm", "exe", "dll", "so", "dylib", "bin",
-  "o", "a", "class", "jar", "node", "pyc", "pyd", "sqlite", "db", "dat", "lib", "obj",
+  "zip",
+  "tar",
+  "gz",
+  "tgz",
+  "bz2",
+  "xz",
+  "7z",
+  "rar",
+  "dmg",
+  "pkg",
+  "iso",
+  "woff",
+  "woff2",
+  "ttf",
+  "otf",
+  "eot",
+  "wasm",
+  "exe",
+  "dll",
+  "so",
+  "dylib",
+  "bin",
+  "o",
+  "a",
+  "class",
+  "jar",
+  "node",
+  "pyc",
+  "pyd",
+  "sqlite",
+  "db",
+  "dat",
+  "lib",
+  "obj",
 ]);
 const MIME: Record<string, string> = {
-  png: "image/png", apng: "image/apng", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
-  webp: "image/webp", bmp: "image/bmp", ico: "image/x-icon", avif: "image/avif", svg: "image/svg+xml",
-  pdf: "application/pdf", mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime", m4v: "video/mp4",
-  mkv: "video/x-matroska", ogv: "video/ogg", mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg",
-  m4a: "audio/mp4", flac: "audio/flac", aac: "audio/aac", opus: "audio/opus",
+  png: "image/png",
+  apng: "image/apng",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  bmp: "image/bmp",
+  ico: "image/x-icon",
+  avif: "image/avif",
+  svg: "image/svg+xml",
+  pdf: "application/pdf",
+  mp4: "video/mp4",
+  webm: "video/webm",
+  mov: "video/quicktime",
+  m4v: "video/mp4",
+  mkv: "video/x-matroska",
+  ogv: "video/ogg",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  ogg: "audio/ogg",
+  m4a: "audio/mp4",
+  flac: "audio/flac",
+  aac: "audio/aac",
+  opus: "audio/opus",
 };
 
 export function extOf(path: string): string {
@@ -62,7 +112,11 @@ export function looksBinary(text: string): boolean {
 /** Sniff an image MIME from the first bytes of a base64 blob (for extension-less files like "1"). */
 export function imageMimeFromBase64(b64: string): string | null {
   let head = "";
-  try { head = atob(b64.slice(0, 24)); } catch { return null; }
+  try {
+    head = atob(b64.slice(0, 24));
+  } catch {
+    return null;
+  }
   const b = (i: number) => head.charCodeAt(i);
   if (b(0) === 0x89 && b(1) === 0x50 && b(2) === 0x4e && b(3) === 0x47) return "image/png";
   if (b(0) === 0xff && b(1) === 0xd8 && b(2) === 0xff) return "image/jpeg";
@@ -98,27 +152,54 @@ export function TextPreview({ kind, text }: { kind: FileKind; text: string }): R
     return <iframe className="ed-preview-frame" sandbox="allow-same-origin" srcDoc={text} title="preview" />;
   }
   if (kind === "svg") {
-    return <div className="ed-preview ed-preview-svg"><div className="ed-svg-stage" dangerouslySetInnerHTML={{ __html: html }} /></div>;
+    return (
+      <div className="ed-preview ed-preview-svg">
+        <div className="ed-svg-stage" dangerouslySetInnerHTML={{ __html: html }} />
+      </div>
+    );
   }
   return <div className="ed-preview ed-md" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 /** Non-editable preview for media / binary, given base64 bytes + the resolved MIME. */
-export function MediaPreview(
-  { kind, mime, dataBase64, name, size }: { kind: FileKind; mime: string; dataBase64: string; name: string; size?: number },
-): ReactNode {
+export function MediaPreview({
+  kind,
+  mime,
+  dataBase64,
+  name,
+  size,
+}: {
+  kind: FileKind;
+  mime: string;
+  dataBase64: string;
+  name: string;
+  size?: number;
+}): ReactNode {
   const url = `data:${mime};base64,${dataBase64}`;
   if (kind === "image") {
     return (
       <div className="ed-media ed-media-img">
         <img src={url} alt={name} />
-        <div className="ed-media-meta">{name} · {fmtBytes(size)}</div>
+        <div className="ed-media-meta">
+          {name} · {fmtBytes(size)}
+        </div>
       </div>
     );
   }
   if (kind === "pdf") return <iframe className="ed-media-frame" src={url} title={name} />;
-  if (kind === "video") return <div className="ed-media"><video src={url} controls /></div>;
-  if (kind === "audio") return <div className="ed-media ed-media-audio"><audio src={url} controls /><div className="ed-media-meta">{name}</div></div>;
+  if (kind === "video")
+    return (
+      <div className="ed-media">
+        <video src={url} controls />
+      </div>
+    );
+  if (kind === "audio")
+    return (
+      <div className="ed-media ed-media-audio">
+        <audio src={url} controls />
+        <div className="ed-media-meta">{name}</div>
+      </div>
+    );
   // Generic binary — no inline preview.
   return (
     <div className="ed-media ed-media-bin">

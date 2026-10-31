@@ -64,9 +64,7 @@ export interface AgentRequest {
   extra?: Record<string, unknown>;
 }
 
-export type PermissionDecision =
-  | { decision: "allow"; remember?: boolean }
-  | { decision: "deny"; reason?: string };
+export type PermissionDecision = { decision: "allow"; remember?: boolean } | { decision: "deny"; reason?: string };
 
 /** Normalized event stream every adapter emits (PLAN.md §7.1). */
 export type AgentEvent =

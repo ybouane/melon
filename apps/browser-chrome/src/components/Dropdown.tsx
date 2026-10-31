@@ -13,7 +13,13 @@ export interface DropdownOption<T extends string> {
 }
 
 export function Dropdown<T extends string>({
-  value, options, onChange, placeholder, minWidth = 180, align = "left", ariaLabel,
+  value,
+  options,
+  onChange,
+  placeholder,
+  minWidth = 180,
+  align = "left",
+  ariaLabel,
 }: {
   value: T;
   options: DropdownOption<T>[];
@@ -30,34 +36,75 @@ export function Dropdown<T extends string>({
 
   useEffect(() => {
     if (!open) return;
-    setHi(Math.max(0, options.findIndex((o) => o.value === value)));
-    const onDoc = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    setHi(
+      Math.max(
+        0,
+        options.findIndex((o) => o.value === value),
+      ),
+    );
+    const onDoc = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
     window.addEventListener("mousedown", onDoc);
     return () => window.removeEventListener("mousedown", onDoc);
   }, [open, options, value]);
 
-  const pick = (o: DropdownOption<T>) => { if (o.disabled) return; onChange(o.value); setOpen(false); };
+  const pick = (o: DropdownOption<T>) => {
+    if (o.disabled) return;
+    onChange(o.value);
+    setOpen(false);
+  };
   const onKey = (e: React.KeyboardEvent) => {
-    if (!open) { if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") { e.preventDefault(); setOpen(true); } return; }
-    if (e.key === "Escape") { e.preventDefault(); setOpen(false); }
-    else if (e.key === "ArrowDown") { e.preventDefault(); setHi((h) => Math.min(options.length - 1, h + 1)); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); setHi((h) => Math.max(0, h - 1)); }
-    else if (e.key === "Enter") { e.preventDefault(); const o = options[hi]; if (o) pick(o); }
+    if (!open) {
+      if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") {
+        e.preventDefault();
+        setOpen(true);
+      }
+      return;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setOpen(false);
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setHi((h) => Math.min(options.length - 1, h + 1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setHi((h) => Math.max(0, h - 1));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const o = options[hi];
+      if (o) pick(o);
+    }
   };
 
   return (
     <div className="ui-dd" ref={ref}>
-      <button type="button" className={`ui-dd-trigger ${open ? "open" : ""}`} aria-label={ariaLabel}
-        onClick={() => setOpen((o) => !o)} onKeyDown={onKey}>
-        <span className="ui-dd-val">{selected?.label ?? <span className="ui-dd-ph">{placeholder ?? "Select…"}</span>}</span>
+      <button
+        type="button"
+        className={`ui-dd-trigger ${open ? "open" : ""}`}
+        aria-label={ariaLabel}
+        onClick={() => setOpen((o) => !o)}
+        onKeyDown={onKey}
+      >
+        <span className="ui-dd-val">
+          {selected?.label ?? <span className="ui-dd-ph">{placeholder ?? "Select…"}</span>}
+        </span>
         <span className="ui-dd-caret">▾</span>
       </button>
       {open && (
         <div className={`ui-dd-menu ${align}`} style={{ minWidth }} role="listbox">
           {options.map((o, i) => (
-            <button type="button" key={o.value} role="option" aria-selected={o.value === value}
+            <button
+              type="button"
+              key={o.value}
+              role="option"
+              aria-selected={o.value === value}
               className={`ui-dd-opt ${o.value === value ? "sel" : ""} ${i === hi ? "hi" : ""} ${o.disabled ? "dis" : ""}`}
-              onMouseEnter={() => setHi(i)} onClick={() => pick(o)} disabled={o.disabled}>
+              onMouseEnter={() => setHi(i)}
+              onClick={() => pick(o)}
+              disabled={o.disabled}
+            >
               <span className="ui-dd-opt-l">{o.label}</span>
               {o.sub && <span className="ui-dd-opt-sub">{o.sub}</span>}
               {o.value === value && <span className="ui-dd-check">✓</span>}

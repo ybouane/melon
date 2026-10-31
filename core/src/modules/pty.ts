@@ -27,7 +27,10 @@ interface NodePty {
 }
 
 export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
-  const terms = new Map<string, { pty: IPtyLike; session: TerminalSession; spaceId: string; sid?: string; ring: string }>();
+  const terms = new Map<
+    string,
+    { pty: IPtyLike; session: TerminalSession; spaceId: string; sid?: string; ring: string }
+  >();
   let nodePty: NodePty | null = null;
   let loadAttempted = false;
 
@@ -42,8 +45,16 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     const r = rings.get(sid);
     if (!r || !r.dirty) return;
     r.dirty = false;
-    if (r.timer) { clearTimeout(r.timer); r.timer = null; }
-    try { mkdirSync(scrollDir, { recursive: true }); writeFileSync(sbPath(sid), sealText(ctx.config.home, r.buf), { mode: 0o600 }); } catch (e) { logWarn("pty", `could not persist scrollback for ${sid}`, e); }
+    if (r.timer) {
+      clearTimeout(r.timer);
+      r.timer = null;
+    }
+    try {
+      mkdirSync(scrollDir, { recursive: true });
+      writeFileSync(sbPath(sid), sealText(ctx.config.home, r.buf), { mode: 0o600 });
+    } catch (e) {
+      logWarn("pty", `could not persist scrollback for ${sid}`, e);
+    }
   };
   const appendScroll = (sid: string, data: string) => {
     const r = rings.get(sid) ?? { buf: "", dirty: false, timer: null };
@@ -55,7 +66,11 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   };
   const loadScroll = (sid: string): string => {
     let raw: string;
-    try { raw = readFileSync(sbPath(sid), "utf8"); } catch { return ""; } // no prior scrollback
+    try {
+      raw = readFileSync(sbPath(sid), "utf8");
+    } catch {
+      return "";
+    } // no prior scrollback
     return openText(ctx.config.home, raw); // legacy plaintext passes through; re-sealed on next flush
   };
 
@@ -119,7 +134,17 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
             spawn: (c, r) =>
               lib.spawn(
                 sshBin(),
-                ["-tt", "-o", "ConnectTimeout=12", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", remote, remoteCmd],
+                [
+                  "-tt",
+                  "-o",
+                  "ConnectTimeout=12",
+                  "-o",
+                  "ServerAliveInterval=15",
+                  "-o",
+                  "ServerAliveCountMax=3",
+                  remote,
+                  remoteCmd,
+                ],
                 { name: "xterm-256color", cols: c, rows: r, cwd: processEnv.HOME ?? ".", env: processEnv },
               ),
           });
@@ -210,7 +235,7 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       terms.get(streamId)?.pty.write(data);
     },
     dispose() {
-      for (const sid of rings.keys()) flush(sid);   // persist scrollback before the Core exits
+      for (const sid of rings.keys()) flush(sid); // persist scrollback before the Core exits
       for (const t of terms.values()) {
         try {
           t.pty.kill();

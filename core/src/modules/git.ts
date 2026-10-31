@@ -44,18 +44,29 @@ function gitRaw(space: Space, args: string[], input?: string): Promise<string> {
 /** Map a single porcelain XY column letter to a domain file-state. */
 function mapState(code: string): GitFileState | "clean" {
   switch (code) {
-    case "M": return "modified";
-    case "T": return "modified"; // type-changed
-    case "A": return "added";
-    case "D": return "deleted";
-    case "R": return "renamed";
-    case "C": return "renamed"; // copied
-    case "?": return "untracked";
-    case "!": return "ignored";
-    case "U": return "conflicted";
+    case "M":
+      return "modified";
+    case "T":
+      return "modified"; // type-changed
+    case "A":
+      return "added";
+    case "D":
+      return "deleted";
+    case "R":
+      return "renamed";
+    case "C":
+      return "renamed"; // copied
+    case "?":
+      return "untracked";
+    case "!":
+      return "ignored";
+    case "U":
+      return "conflicted";
     case " ":
-    case "": return "clean";
-    default: return "modified";
+    case "":
+      return "clean";
+    default:
+      return "modified";
   }
 }
 
@@ -106,19 +117,42 @@ export function parseWorktreePorcelain(raw: string): GitWorktree[] {
     .map((r) => r.trim())
     .filter(Boolean)
     .map((rec, idx) => {
-      const wt: GitWorktree = { path: "", bare: false, detached: false, locked: false, prunable: false, main: idx === 0 };
+      const wt: GitWorktree = {
+        path: "",
+        bare: false,
+        detached: false,
+        locked: false,
+        prunable: false,
+        main: idx === 0,
+      };
       for (const line of rec.split("\n")) {
         const sp = line.indexOf(" ");
         const key = sp === -1 ? line : line.slice(0, sp);
         const val = sp === -1 ? "" : line.slice(sp + 1);
         switch (key) {
-          case "worktree": wt.path = val; break;
-          case "HEAD": wt.head = val; break;
-          case "branch": wt.branch = val.replace(/^refs\/heads\//, ""); break;
-          case "bare": wt.bare = true; break;
-          case "detached": wt.detached = true; break;
-          case "locked": wt.locked = true; wt.lockedReason = val || undefined; break;
-          case "prunable": wt.prunable = true; wt.prunableReason = val || undefined; break;
+          case "worktree":
+            wt.path = val;
+            break;
+          case "HEAD":
+            wt.head = val;
+            break;
+          case "branch":
+            wt.branch = val.replace(/^refs\/heads\//, "");
+            break;
+          case "bare":
+            wt.bare = true;
+            break;
+          case "detached":
+            wt.detached = true;
+            break;
+          case "locked":
+            wt.locked = true;
+            wt.lockedReason = val || undefined;
+            break;
+          case "prunable":
+            wt.prunable = true;
+            wt.prunableReason = val || undefined;
+            break;
         }
       }
       return wt;
@@ -201,7 +235,9 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const space = await ctx.requireSpace(spaceId);
         // Revert tracked changes to HEAD, then remove any untracked files among the given paths.
         await gitRaw(space, ["checkout", "--", ...paths]).catch((e) => logDebug("git", "discard: checkout skipped", e));
-        await gitRaw(space, ["clean", "-fd", "--", ...paths]).catch((e) => logDebug("git", "discard: clean skipped", e));
+        await gitRaw(space, ["clean", "-fd", "--", ...paths]).catch((e) =>
+          logDebug("git", "discard: clean skipped", e),
+        );
         await emitStatus(space);
       },
       "git.commit": async ({ spaceId, message }) => {
@@ -219,12 +255,20 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       },
       "git.branches": async ({ spaceId }) => {
         const space = await ctx.requireSpace(spaceId);
-        const out = await gitRaw(space, ["branch", "--list", "--format=%(HEAD)%00%(refname:short)%00%(upstream:short)"]);
+        const out = await gitRaw(space, [
+          "branch",
+          "--list",
+          "--format=%(HEAD)%00%(refname:short)%00%(upstream:short)",
+        ]);
         return out
           .split("\n")
           .map((l) => l.split("\0"))
           .filter((parts) => parts[1])
-          .map(([head, name, upstream]): GitBranch => ({ name: name!, current: head === "*", upstream: upstream || undefined }));
+          .map(([head, name, upstream]): GitBranch => ({
+            name: name!,
+            current: head === "*",
+            upstream: upstream || undefined,
+          }));
       },
       "git.checkout": async ({ spaceId, branch, create }) => {
         const space = await ctx.requireSpace(spaceId);
@@ -333,13 +377,21 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
               if (err) return resolve([]);
               try {
                 const raw = JSON.parse(stdout) as {
-                  number: number; title: string; url: string; state: string;
-                  author?: { login?: string }; isDraft?: boolean;
+                  number: number;
+                  title: string;
+                  url: string;
+                  state: string;
+                  author?: { login?: string };
+                  isDraft?: boolean;
                 }[];
                 resolve(
                   raw.map((p): GitPullRequest => ({
-                    number: p.number, title: p.title, url: p.url, state: p.state,
-                    author: p.author?.login ?? "", isDraft: p.isDraft,
+                    number: p.number,
+                    title: p.title,
+                    url: p.url,
+                    state: p.state,
+                    author: p.author?.login ?? "",
+                    isDraft: p.isDraft,
                   })),
                 );
               } catch {

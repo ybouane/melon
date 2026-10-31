@@ -65,9 +65,19 @@ export function computeGeo(mediaW: number, mediaH: number, o: FrameOpts): Geo {
   const sh = mediaH || 1;
   const framed = isFramed(o);
   const base: Geo = {
-    w: sw, h: sh, imgX: 0, imgY: 0, framed,
-    titleLines: [], captionLines: [], titleLineH: 0, captionLineH: 0,
-    titlePx: 0, captionPx: 0, titleStartY: 0, captionStartY: 0,
+    w: sw,
+    h: sh,
+    imgX: 0,
+    imgY: 0,
+    framed,
+    titleLines: [],
+    captionLines: [],
+    titleLineH: 0,
+    captionLineH: 0,
+    titlePx: 0,
+    captionPx: 0,
+    titleStartY: 0,
+    captionStartY: 0,
   };
   if (!framed) return base;
   const r = rscaleFor(mediaW);
@@ -96,10 +106,17 @@ export function computeGeo(mediaW: number, mediaH: number, o: FrameOpts): Geo {
   const ey = (h - baseH) / 2;
   const imgY = innerTop + ey;
   return {
-    w, h, framed,
+    w,
+    h,
+    framed,
     imgX: o.padding + ex,
     imgY,
-    titleLines, captionLines, titleLineH, captionLineH, titlePx, captionPx,
+    titleLines,
+    captionLines,
+    titleLineH,
+    captionLineH,
+    titlePx,
+    captionPx,
     titleStartY: o.padding + ey + titleLineH / 2,
     captionStartY: imgY + sh + captionGap + captionLineH / 2,
   };
@@ -185,12 +202,17 @@ export function wrapLines(text: string, font: string, maxWidth: number): string[
   const lines: string[] = [];
   for (const para of text.split("\n")) {
     const words = para.split(/\s+/).filter(Boolean);
-    if (!words.length) { lines.push(""); continue; }
+    if (!words.length) {
+      lines.push("");
+      continue;
+    }
     let cur = words[0]!;
     for (let i = 1; i < words.length; i++) {
       const test = cur + " " + words[i];
-      if (_measure.measureText(test).width > maxWidth) { lines.push(cur); cur = words[i]!; }
-      else cur = test;
+      if (_measure.measureText(test).width > maxWidth) {
+        lines.push(cur);
+        cur = words[i]!;
+      } else cur = test;
     }
     lines.push(cur);
   }

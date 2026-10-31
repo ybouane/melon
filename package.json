@@ -20,8 +20,8 @@
     "clean": "pnpm -r exec rm -rf dist .turbo *.tsbuildinfo && rm -rf node_modules/.cache",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "format": "prettier --write eslint.config.js core/src/log.ts core/src/retry.ts core/test/resilience.test.ts apps/browser-chrome/src/panes/util.test.ts apps/browser-chrome/src/toolUrl.test.ts",
-    "format:check": "prettier --check eslint.config.js core/src/log.ts core/src/retry.ts core/test/resilience.test.ts apps/browser-chrome/src/panes/util.test.ts apps/browser-chrome/src/toolUrl.test.ts"
+    "format": "prettier --write \"{core,apps,packages}/**/*.{ts,tsx,js,css}\" eslint.config.js",
+    "format:check": "prettier --check \"{core,apps,packages}/**/*.{ts,tsx,js,css}\" eslint.config.js"
   },
   "devDependencies": {
     "@eslint/js": "^9",

@@ -24,7 +24,13 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
   const contentRef = useRef("");
   contentRef.current = content;
 
-  const list = () => { if (spaceId) client.call("notes.list", { spaceId }).then(setNotes).catch(() => {}); };
+  const list = () => {
+    if (spaceId)
+      client
+        .call("notes.list", { spaceId })
+        .then(setNotes)
+        .catch(() => {});
+  };
   useEffect(list, [client, spaceId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const select = async (n: Note) => {
@@ -46,12 +52,23 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
     list();
   };
 
-  if (!spaceId) return <div className="pane"><div className="muted" style={{ padding: 12 }}>Open a Space.</div></div>;
+  if (!spaceId)
+    return (
+      <div className="pane">
+        <div className="muted" style={{ padding: 12 }}>
+          Open a Space.
+        </div>
+      </div>
+    );
   return (
     <div className="pane">
       <div className="pane-body" style={{ display: "grid", gridTemplateColumns: "220px 1fr" }}>
         <div style={{ borderRight: "1px solid var(--border-subtle)", overflow: "auto" }}>
-          {notes.length === 0 && <div className="muted" style={{ padding: 12, fontSize: 12 }}>No notes. Attach a vault folder to this Space.</div>}
+          {notes.length === 0 && (
+            <div className="muted" style={{ padding: 12, fontSize: 12 }}>
+              No notes. Attach a vault folder to this Space.
+            </div>
+          )}
           {notes.map((n) => (
             <div key={n.id} className={`list-row ${selected?.id === n.id ? "active" : ""}`} onClick={() => select(n)}>
               ◳ {n.title}
@@ -60,29 +77,43 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
         </div>
         <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
           {!selected ? (
-            <div className="muted" style={{ padding: 12, fontSize: 12 }}>Select a note to edit.</div>
+            <div className="muted" style={{ padding: 12, fontSize: 12 }}>
+              Select a note to edit.
+            </div>
           ) : (
             <>
               <Toolbar>
-                <span className="mono" style={{ fontSize: 11 }}>{selected.title}{dirty ? " •" : ""}</span>
+                <span className="mono" style={{ fontSize: 11 }}>
+                  {selected.title}
+                  {dirty ? " •" : ""}
+                </span>
                 <span style={{ marginLeft: "auto" }} />
-                <Button variant="primary" onClick={save} disabled={!dirty}>Save</Button>
+                <Button variant="primary" onClick={save} disabled={!dirty}>
+                  Save
+                </Button>
               </Toolbar>
               <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
                 <CodeMirror
                   value={content}
                   theme={getTheme()}
                   extensions={[markdown()]}
-                  onChange={(v) => { setContent(v); setDirty(true); }}
+                  onChange={(v) => {
+                    setContent(v);
+                    setDirty(true);
+                  }}
                   height="100%"
                   style={{ fontSize: 13 }}
                 />
               </div>
               {backlinks.length > 0 && (
                 <div style={{ borderTop: "1px solid var(--border-subtle)", maxHeight: 120, overflow: "auto" }}>
-                  <div className="muted" style={{ fontSize: 10, padding: "4px 8px" }}>BACKLINKS</div>
+                  <div className="muted" style={{ fontSize: 10, padding: "4px 8px" }}>
+                    BACKLINKS
+                  </div>
                   {backlinks.map((b, i) => (
-                    <div key={i} className="list-row" style={{ fontSize: 12 }}>← {b.fromTitle}: <span className="muted">{b.context}</span></div>
+                    <div key={i} className="list-row" style={{ fontSize: 12 }}>
+                      ← {b.fromTitle}: <span className="muted">{b.context}</span>
+                    </div>
                   ))}
                 </div>
               )}

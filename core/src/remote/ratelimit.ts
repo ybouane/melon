@@ -2,7 +2,13 @@
 export class RateLimiter {
   private hits = new Map<string, number[]>();
   private locked = new Map<string, number>();
-  constructor(private max: number, private windowMs: number, private lockMs = 0, private lockAfter = 0, private now: () => number = Date.now) {}
+  constructor(
+    private max: number,
+    private windowMs: number,
+    private lockMs = 0,
+    private lockAfter = 0,
+    private now: () => number = Date.now,
+  ) {}
 
   /** Register an attempt for `key`; false = over the limit (or locked out). */
   take(key: string): boolean {

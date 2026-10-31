@@ -17,23 +17,30 @@ type Cap = RpcMethodName | RegExp;
 
 // Methods every tool may call (read-only Space/profile/activity context).
 const COMMON: Cap[] = [
-  "spaces.get", "spaces.list", "spaces.open", "spaces.close", "spaces.saveLayout",
-  "profiles.list", "ssh.hosts", "ssh.check", "activity.snapshot",
+  "spaces.get",
+  "spaces.list",
+  "spaces.open",
+  "spaces.close",
+  "spaces.saveLayout",
+  "profiles.list",
+  "ssh.hosts",
+  "ssh.check",
+  "activity.snapshot",
 ];
 
 const TOOL_CAPS: Record<string, Cap[]> = {
   terminal: ["pty.create", "pty.resize", "pty.kill", "pty.list", "ssh.disconnect", "fs.read"],
-  editor:   [/^fs\./, /^lsp\./, /^search\./, /^git\./],
-  files:    [/^fs\./, /^git\./, /^search\./, "pty.create"],
-  git:      [/^git\./, /^fs\./],
-  agents:   [/^agents\./, /^secrets\./, /^fs\./, /^git\./, /^mcp\./, "search.files", "search.query"],
-  notes:    [/^notes\./, /^fs\./, /^search\./],
-  tasks:    [/^tasks\./],
-  search:   [/^search\./, /^fs\./],
+  editor: [/^fs\./, /^lsp\./, /^search\./, /^git\./],
+  files: [/^fs\./, /^git\./, /^search\./, "pty.create"],
+  git: [/^git\./, /^fs\./],
+  agents: [/^agents\./, /^secrets\./, /^fs\./, /^git\./, /^mcp\./, "search.files", "search.query"],
+  notes: [/^notes\./, /^fs\./, /^search\./],
+  tasks: [/^tasks\./],
+  search: [/^search\./, /^fs\./],
   activity: [/^activity\./, /^agents\./],
-  docs:     [/^fs\./, /^search\./],
-  logs:     [/^fs\./, "activity.snapshot"],
-  preview:  [/^fs\./, "pty.create"],
+  docs: [/^fs\./, /^search\./],
+  logs: [/^fs\./, "activity.snapshot"],
+  preview: [/^fs\./, "pty.create"],
 };
 
 /**

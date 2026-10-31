@@ -155,7 +155,8 @@ export const searchModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     if (!q.trim()) return hits;
     if (want("code") && space.folder) await rgContent(q, space.folder.path, "code", opts, hits);
     if (want("note")) for (const folder of space.noteFolders) await rgContent(q, folder, "note", opts, hits);
-    if (want("transcript")) await rgContent(q, join(ctx.config.spacesDir, space.id, "agents"), "transcript", opts, hits);
+    if (want("transcript"))
+      await rgContent(q, join(ctx.config.spacesDir, space.id, "agents"), "transcript", opts, hits);
     return hits;
   }
 

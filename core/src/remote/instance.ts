@@ -26,12 +26,21 @@ export function writeInstance(home: string, info: InstanceInfo): void {
 export function removeInstance(home: string, pid = process.pid): void {
   const cur = readInstance(home, false);
   if (cur && cur.pid === pid) {
-    try { unlinkSync(file(home)); } catch { /* gone */ }
+    try {
+      unlinkSync(file(home));
+    } catch {
+      /* gone */
+    }
   }
 }
 
 export const pidAlive = (pid: number): boolean => {
-  try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
 };
 
 /** The advertised instance, or null when absent/stale (pid dead). */

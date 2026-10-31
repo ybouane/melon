@@ -89,15 +89,30 @@ class LspServer {
       const remoteCmd = `exec ${bin} ${args.join(" ")}`.trim();
       this.proc = spawn(
         sshBin(),
-        ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=12", "-o", "ServerAliveInterval=20", "-o", "ServerAliveCountMax=3", ssh,
-          `cd ${shq(rootDirFromUri(rootUri))} && exec bash -lc ${shq(remoteCmd)}`],
+        [
+          "-T",
+          "-o",
+          "BatchMode=yes",
+          "-o",
+          "ConnectTimeout=12",
+          "-o",
+          "ServerAliveInterval=20",
+          "-o",
+          "ServerAliveCountMax=3",
+          ssh,
+          `cd ${shq(rootDirFromUri(rootUri))} && exec bash -lc ${shq(remoteCmd)}`,
+        ],
         { stdio: ["pipe", "pipe", "pipe"] },
       );
     } else {
       this.proc = spawn(bin, args, { cwd: rootDirFromUri(rootUri), stdio: ["pipe", "pipe", "pipe"] });
     }
-    this.proc.on("error", () => { this.markGone(); });
-    const gone = new Promise<never>((_, rej) => { this.markGone = () => rej(new Error("language server process exited")); });
+    this.proc.on("error", () => {
+      this.markGone();
+    });
+    const gone = new Promise<never>((_, rej) => {
+      this.markGone = () => rej(new Error("language server process exited"));
+    });
     gone.catch(() => {});
     this.proc.on("exit", (code) => {
       this.disposed = true;
@@ -120,7 +135,9 @@ class LspServer {
     this.conn.onNotification("textDocument/publishDiagnostics", (p: { uri: string; diagnostics: LspDiagnostic[] }) => {
       onDiagnostics(p.uri, p.diagnostics ?? []);
     });
-    this.conn.onClose(() => { this.disposed = true; });
+    this.conn.onClose(() => {
+      this.disposed = true;
+    });
     this.conn.onError(() => {});
     this.conn.listen();
 
@@ -138,7 +155,11 @@ class LspServer {
         textDocument: {
           synchronization: { didSave: true, dynamicRegistration: false },
           completion: {
-            completionItem: { snippetSupport: true, documentationFormat: ["markdown", "plaintext"], insertReplaceSupport: true },
+            completionItem: {
+              snippetSupport: true,
+              documentationFormat: ["markdown", "plaintext"],
+              insertReplaceSupport: true,
+            },
             contextSupport: true,
           },
           hover: { contentFormat: ["markdown", "plaintext"] },
@@ -158,14 +179,23 @@ class LspServer {
   }
 
   async capabilities(): Promise<LspCapabilities | null> {
-    try { await this.ready; return this.caps; } catch { return null; }
+    try {
+      await this.ready;
+      return this.caps;
+    } catch {
+      return null;
+    }
   }
 
   async didOpen(uri: string, languageId: string, text: string): Promise<void> {
     // Track first so a reconnect can replay this document even if the server dies before it was ready.
     this.opened.add(uri);
     this.docs.set(uri, { languageId, version: 1, text });
-    try { await this.ready; } catch { return; }
+    try {
+      await this.ready;
+    } catch {
+      return;
+    }
     this.conn.sendNotification("textDocument/didOpen", {
       textDocument: { uri, languageId, version: 1, text },
     });
@@ -174,21 +204,30 @@ class LspServer {
   didChange(uri: string, version: number, text: string): void {
     if (!this.opened.has(uri)) return;
     const d = this.docs.get(uri);
-    if (d) { d.version = version; d.text = text; }
+    if (d) {
+      d.version = version;
+      d.text = text;
+    }
     if (this.disposed) return; // transport is down: the reconnect replays the latest text
     try {
       this.conn.sendNotification("textDocument/didChange", {
         textDocument: { uri, version },
         contentChanges: [{ text }], // full-document sync
       });
-    } catch { /* connection closed mid-send */ }
+    } catch {
+      /* connection closed mid-send */
+    }
   }
 
   didClose(uri: string): void {
     if (!this.opened.delete(uri)) return;
     this.docs.delete(uri);
     if (this.disposed) return;
-    try { this.conn.sendNotification("textDocument/didClose", { textDocument: { uri } }); } catch { /* closed */ }
+    try {
+      this.conn.sendNotification("textDocument/didClose", { textDocument: { uri } });
+    } catch {
+      /* closed */
+    }
   }
 
   async request(method: string, params: Record<string, unknown>): Promise<unknown> {
@@ -196,13 +235,23 @@ class LspServer {
     return this.conn.sendRequest(method, params);
   }
 
-  isDisposed(): boolean { return this.disposed; }
+  isDisposed(): boolean {
+    return this.disposed;
+  }
 
   dispose(): void {
     this.disposed = true;
     this.userDisposed = true;
-    try { this.conn.dispose(); } catch { /* ignore */ }
-    try { this.proc.kill(); } catch { /* ignore */ }
+    try {
+      this.conn.dispose();
+    } catch {
+      /* ignore */
+    }
+    try {
+      this.proc.kill();
+    } catch {
+      /* ignore */
+    }
   }
 }
 
@@ -257,11 +306,20 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     const cached = remoteAvail.get(key);
     if (cached !== undefined) return cached;
     const ok = await new Promise<boolean>((resolve) => {
-      const p = spawn(sshBin(), ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", space.folder!.ssh!,
-        `bash -lc 'command -v ${bin}'`], { stdio: ["ignore", "ignore", "ignore"] });
+      const p = spawn(
+        sshBin(),
+        ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", space.folder!.ssh!, `bash -lc 'command -v ${bin}'`],
+        { stdio: ["ignore", "ignore", "ignore"] },
+      );
       const timer = setTimeout(() => p.kill("SIGKILL"), 15_000); // hard cap on top of ConnectTimeout
-      p.on("exit", (code) => { clearTimeout(timer); resolve(code === 0); });
-      p.on("error", () => { clearTimeout(timer); resolve(false); });
+      p.on("exit", (code) => {
+        clearTimeout(timer);
+        resolve(code === 0);
+      });
+      p.on("error", () => {
+        clearTimeout(timer);
+        resolve(false);
+      });
     });
     if (ok) remoteAvail.set(key, ok); // don't cache a (possibly transient) failure forever
     return ok;
@@ -272,19 +330,46 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   const reconnecting = new Map<string, Promise<LspServer | null>>();
 
   function create(space: Space, reg: { bin: string; args: string[] }, key: string): LspServer {
-    const srv: LspServer = new LspServer(rootUri(space), reg.bin, reg.args, space.folder?.ssh, (uri, diags) => {
-      ctx.bus.emit("lsp.diagnostics", { spaceId: space.id, path: relFor(space, uri), diagnostics: diags });
-    }, space.folder?.ssh ? () => {
-      // Only reconnect the instance we still track (not one already replaced/disposed).
-      if (servers.get(key) === srv && !reconnecting.has(key)) reconnecting.set(key, reconnect(space, reg, key, srv));
-    } : undefined);
+    const srv: LspServer = new LspServer(
+      rootUri(space),
+      reg.bin,
+      reg.args,
+      space.folder?.ssh,
+      (uri, diags) => {
+        ctx.bus.emit("lsp.diagnostics", { spaceId: space.id, path: relFor(space, uri), diagnostics: diags });
+      },
+      space.folder?.ssh
+        ? () => {
+            // Only reconnect the instance we still track (not one already replaced/disposed).
+            if (servers.get(key) === srv && !reconnecting.has(key))
+              reconnecting.set(key, reconnect(space, reg, key, srv));
+          }
+        : undefined,
+    );
     return srv;
   }
 
   /** ssh transport died: re-spawn + re-initialize the server and replay open documents, with bounded backoff. */
-  async function reconnect(space: Space, reg: { bin: string; args: string[] }, key: string, old: LspServer): Promise<LspServer | null> {
-    const ev = (state: "connecting" | "reconnecting" | "connected" | "failed", attempt: number, extra: { delayMs?: number; error?: RpcError } = {}) =>
-      ctx.bus.emit("lsp.status", { spaceId: space.id, server: reg.bin, state, attempt, maxAttempts, ...(extra.delayMs != null ? { delayMs: extra.delayMs } : {}), ...(extra.error ? { error: extra.error.toJSON() } : {}) });
+  async function reconnect(
+    space: Space,
+    reg: { bin: string; args: string[] },
+    key: string,
+    old: LspServer,
+  ): Promise<LspServer | null> {
+    const ev = (
+      state: "connecting" | "reconnecting" | "connected" | "failed",
+      attempt: number,
+      extra: { delayMs?: number; error?: RpcError } = {},
+    ) =>
+      ctx.bus.emit("lsp.status", {
+        spaceId: space.id,
+        server: reg.bin,
+        state,
+        attempt,
+        maxAttempts,
+        ...(extra.delayMs != null ? { delayMs: extra.delayMs } : {}),
+        ...(extra.error ? { error: extra.error.toJSON() } : {}),
+      });
     try {
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         if (servers.get(key) !== old) return null; // space closed / disposed meanwhile
@@ -302,7 +387,12 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         next.dispose();
       }
       servers.delete(key);
-      ev("failed", maxAttempts, { error: new RpcError("unavailable", `language server ${reg.bin} lost its ssh connection; gave up after ${maxAttempts} attempts`) });
+      ev("failed", maxAttempts, {
+        error: new RpcError(
+          "unavailable",
+          `language server ${reg.bin} lost its ssh connection; gave up after ${maxAttempts} attempts`,
+        ),
+      });
       return null;
     } finally {
       reconnecting.delete(key);
@@ -316,7 +406,10 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     const pending = reconnecting.get(key);
     if (pending) return pending; // wait for the transparent reconnect instead of starting a docless server
     let srv = servers.get(key);
-    if (srv && srv.isDisposed()) { servers.delete(key); srv = undefined; }
+    if (srv && srv.isDisposed()) {
+      servers.delete(key);
+      srv = undefined;
+    }
     if (srv) return srv;
     if (!(await available(space, reg.bin))) return null;
     srv = create(space, reg, key);

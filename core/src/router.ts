@@ -23,7 +23,10 @@ import { remoteModule } from "./modules/remote.js";
 import type { RemoteRuntime } from "./remote/runtime.js";
 import type { RemoteClientHandlers } from "./remote/clientHandlers.js";
 
-export function buildModules(ctx: CoreContext, remote?: { runtime: RemoteRuntime | null; client: RemoteClientHandlers | null }): CoreModule[] {
+export function buildModules(
+  ctx: CoreContext,
+  remote?: { runtime: RemoteRuntime | null; client: RemoteClientHandlers | null },
+): CoreModule[] {
   // activity first so agents can import its snapshot helper at module-eval time; runtime order
   // here only affects init()/handler registration.
   return [
@@ -47,7 +50,11 @@ export function buildModules(ctx: CoreContext, remote?: { runtime: RemoteRuntime
 
 /** Lets the connection supervisor run a call on a remote environment instead of the local handler. */
 export interface RouterInterceptor {
-  intercept(method: string, params: unknown, local: () => Promise<unknown>): Promise<{ handled: false } | { handled: true; result: unknown }>;
+  intercept(
+    method: string,
+    params: unknown,
+    local: () => Promise<unknown>,
+  ): Promise<{ handled: false } | { handled: true; result: unknown }>;
   interceptStream(streamId: string, frame: { data?: string; close?: boolean }): boolean;
 }
 
@@ -78,7 +85,10 @@ export class Router {
     return method in this.handlers;
   }
 
-  async dispatch<M extends RpcMethodName>(method: M, params: RpcMethods[M]["params"]): Promise<RpcMethods[M]["result"]> {
+  async dispatch<M extends RpcMethodName>(
+    method: M,
+    params: RpcMethods[M]["params"],
+  ): Promise<RpcMethods[M]["result"]> {
     const handler = this.handlers[method];
     if (!handler) throw new Error(`no handler for method: ${method}`);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

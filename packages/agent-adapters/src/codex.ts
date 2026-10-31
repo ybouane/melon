@@ -3,14 +3,7 @@
  * CLI, exchanging JSONL events; runStreamed() yields structured items + turn usage. Used for
  * GPT-5 / o-series models.
  */
-import type {
-  AdapterCaps,
-  AdapterId,
-  AgentAdapter,
-  AgentEvent,
-  AgentRequest,
-  PermissionDecision,
-} from "@melon/types";
+import type { AdapterCaps, AdapterId, AgentAdapter, AgentEvent, AgentRequest, PermissionDecision } from "@melon/types";
 import { AsyncQueue } from "./util.js";
 
 interface CodexItem {

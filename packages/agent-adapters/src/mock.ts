@@ -3,14 +3,7 @@
  * the Core, the apps, and CI can be exercised end-to-end without Claude/Codex/OpenCode
  * installed (and as the golden-transcript baseline, PLAN.md §20).
  */
-import type {
-  AdapterCaps,
-  AdapterId,
-  AgentAdapter,
-  AgentEvent,
-  AgentRequest,
-  PermissionDecision,
-} from "@melon/types";
+import type { AdapterCaps, AdapterId, AgentAdapter, AgentEvent, AgentRequest, PermissionDecision } from "@melon/types";
 import { AsyncQueue } from "./util.js";
 
 export class MockAdapter implements AgentAdapter {

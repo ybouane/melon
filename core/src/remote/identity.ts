@@ -124,7 +124,11 @@ export function verifyRotation(
   if (fingerprintOf(announced.publicKey) === pinnedFingerprint) return true;
   const r = announced.rotation;
   if (!r || fingerprintOf(r.previousPublicKey) !== pinnedFingerprint) return false;
-  return verifyMessage(r.previousPublicKey, `melon-rotate|${announced.environmentId}|${announced.publicKey}`, r.signature);
+  return verifyMessage(
+    r.previousPublicKey,
+    `melon-rotate|${announced.environmentId}|${announced.publicKey}`,
+    r.signature,
+  );
 }
 
 export const runtimeFacts = (): { platform: string; arch: string } => ({ platform: platform(), arch: arch() });

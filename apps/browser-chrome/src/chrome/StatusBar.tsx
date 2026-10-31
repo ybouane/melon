@@ -17,13 +17,23 @@ export function StatusBar(): ReactNode {
   const refreshGit = useCallback(() => {
     setGit(null);
     if (activeSpaceId && activeSpace?.folder) {
-      client.call("git.status", { spaceId: activeSpaceId }).then(setGit).catch(() => {});
+      client
+        .call("git.status", { spaceId: activeSpaceId })
+        .then(setGit)
+        .catch(() => {});
     }
   }, [client, activeSpaceId, activeSpace?.folder]);
   useEffect(refreshGit, [refreshGit]);
-  useCoreEvent("git.changed", (p) => { if (p.spaceId === activeSpaceId) setGit(p.status); });
+  useCoreEvent("git.changed", (p) => {
+    if (p.spaceId === activeSpaceId) setGit(p.status);
+  });
 
-  useEffect(() => { client.call("activity.snapshot", {}).then(setSnap).catch(() => {}); }, [client]);
+  useEffect(() => {
+    client
+      .call("activity.snapshot", {})
+      .then(setSnap)
+      .catch(() => {});
+  }, [client]);
   useCoreEvent("activity.updated", (p) => setSnap(p.snapshot));
 
   const running = snap?.agents.filter((a) => a.state === "running" || a.state === "thinking").length ?? 0;
@@ -45,7 +55,11 @@ export function StatusBar(): ReactNode {
       )}
       <span style={{ marginLeft: "auto" }} />
       {running > 0 && <span title="running agents">⟳ {running}</span>}
-      {needs > 0 && <span style={{ color: "var(--status-needs)" }} title="agents need you">· 🟠 {needs}</span>}
+      {needs > 0 && (
+        <span style={{ color: "var(--status-needs)" }} title="agents need you">
+          · 🟠 {needs}
+        </span>
+      )}
       <span className="muted">· ⌘K</span>
     </div>
   );

@@ -8,7 +8,14 @@ import { createWriteStream, type WriteStream } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { availableModels, availablePlatforms, createAdapter, detectModels, RemoteClaudeAdapter, resolveModel } from "@melon/agent-adapters";
+import {
+  availableModels,
+  availablePlatforms,
+  createAdapter,
+  detectModels,
+  RemoteClaudeAdapter,
+  resolveModel,
+} from "@melon/agent-adapters";
 import { asAgentRunId, type AgentAdapter, type AgentEvent, type AgentRun } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import { computeSnapshot } from "./activity.js";
@@ -42,11 +49,16 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     ctx.bus.emit("agent.event", { runId, event, ...(seq ? { seq } : {}) });
   };
 
-  const AUTH_RE = /(unauthori[sz]ed|not logged in|please (run )?.*login|\/login|authentication|invalid (api )?key|credential|token (has )?expired|401|403)/i;
+  const AUTH_RE =
+    /(unauthori[sz]ed|not logged in|please (run )?.*login|\/login|authentication|invalid (api )?key|credential|token (has )?expired|401|403)/i;
 
   function update(run: AgentRun): void {
     runs.set(run.id, run);
-    try { store?.upsertRun(run, providerSessions.get(run.id)); } catch (e) { logWarn("agents", `could not persist run ${run.id}`, e); }
+    try {
+      store?.upsertRun(run, providerSessions.get(run.id));
+    } catch (e) {
+      logWarn("agents", `could not persist run ${run.id}`, e);
+    }
     ctx.bus.emit("agent.updated", { run });
     ctx.bus.emit("activity.updated", { snapshot: snapshot() });
   }
@@ -55,10 +67,14 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     return computeSnapshot(ctx);
   }
 
-
   /** Run the normalized event stream in the background (shared by start + resume). The Core owns this loop:
    *  clients attach/detach freely and the agent keeps running. */
-  function drive(run: AgentRun, instance: AgentAdapter, req: Parameters<AgentAdapter["start"]>[0], spaceId: string): void {
+  function drive(
+    run: AgentRun,
+    instance: AgentAdapter,
+    req: Parameters<AgentAdapter["start"]>[0],
+    spaceId: string,
+  ): void {
     const runId = run.id as string;
     void (async () => {
       try {
@@ -92,7 +108,11 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const msg = String(err);
         if (AUTH_RE.test(msg)) {
           // Expired / missing provider credentials: say so plainly and keep the session resumable.
-          publish(runId, { t: "message", role: "system", text: `The ${run.adapter} credentials are missing or expired. Sign in again on the machine running this session, then send a message to resume.` });
+          publish(runId, {
+            t: "message",
+            role: "system",
+            text: `The ${run.adapter} credentials are missing or expired. Sign in again on the machine running this session, then send a message to resume.`,
+          });
           ctx.bus.emit("notify", { level: "warn", title: "Agent sign-in required", body: msg.slice(0, 200), spaceId });
         } else {
           ctx.bus.emit("notify", { level: "error", title: "Agent failed", body: msg, spaceId });
@@ -140,7 +160,9 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         // remote project path for remote, the local Space folder otherwise.
         const remote = space.folder?.ssh;
         const cwd = remote ? (space.folder?.path ?? "~") : ctx.spaceRoot(space);
-        const instance = remote ? new RemoteClaudeAdapter() : createAdapter(process.env.MELON_ENABLE_MOCK_AGENT && model === "mock" ? "mock" : spec.harness);
+        const instance = remote
+          ? new RemoteClaudeAdapter()
+          : createAdapter(process.env.MELON_ENABLE_MOCK_AGENT && model === "mock" ? "mock" : spec.harness);
         // Inject stored secrets (e.g. API keys) as env for the agent process — local OR remote, for the
         // process lifetime only (never written to the remote disk). Anything the user typed in `extra.env`
         // wins over a stored secret of the same name (PLAN.md §7.4).
@@ -156,7 +178,9 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         instances.set(runId, instance);
 
         const permissionMode =
-          typeof request.extra?.["permissionMode"] === "string" ? (request.extra["permissionMode"] as string) : "default";
+          typeof request.extra?.["permissionMode"] === "string"
+            ? (request.extra["permissionMode"] as string)
+            : "default";
         const run: AgentRun = {
           id: asAgentRunId(runId),
           spaceId: space.id,
@@ -203,7 +227,11 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           // when it supports that; otherwise say so. This is an explicit user action — never automatic.
           const prov = providerSessions.get(runId) ?? store?.providerSession(runId) ?? undefined;
           if (!prov) {
-            publish(runId, { t: "message", role: "system", text: "This session can no longer be resumed (no provider session was saved). Start a new session." });
+            publish(runId, {
+              t: "message",
+              role: "system",
+              text: "This session can no longer be resumed (no provider session was saved). Start a new session.",
+            });
             return;
           }
           const space = await ctx.requireSpace(run.spaceId);
@@ -216,7 +244,18 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           run.state = "thinking";
           run.endedAt = undefined;
           update(run);
-          drive(run, resumed, { cwd: run.cwd, prompt: text, model: spec.modelArg, resumeSessionId: prov, extra: { env: allSecrets(ctx.config.home) } }, space.id);
+          drive(
+            run,
+            resumed,
+            {
+              cwd: run.cwd,
+              prompt: text,
+              model: spec.modelArg,
+              resumeSessionId: prov,
+              extra: { env: allSecrets(ctx.config.home) },
+            },
+            space.id,
+          );
           return;
         }
         if (!instance || !run) return;

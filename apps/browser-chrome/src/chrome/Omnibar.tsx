@@ -43,9 +43,17 @@ export function Omnibar(): ReactNode {
   // Command registry for the `>` palette (§6B verb palette).
   const commands = useMemo<Command[]>(() => {
     const panes: [PaneKind, string][] = [
-      [PANE.files, "Files"], [PANE.git, "Git"], [PANE.agents, "Agents"], [PANE.terminal, "Terminal"],
-      [PANE.notes, "Notes"], [PANE.tasks, "Tasks"], [PANE.search, "Search"], [PANE.activity, "Activity"],
-      [PANE.docs, "Docs"], [PANE.preview, "Preview"], [PANE.logs, "Logs"],
+      [PANE.files, "Files"],
+      [PANE.git, "Git"],
+      [PANE.agents, "Agents"],
+      [PANE.terminal, "Terminal"],
+      [PANE.notes, "Notes"],
+      [PANE.tasks, "Tasks"],
+      [PANE.search, "Search"],
+      [PANE.activity, "Activity"],
+      [PANE.docs, "Docs"],
+      [PANE.preview, "Preview"],
+      [PANE.logs, "Logs"],
     ];
     return [
       ...panes.map(([k, label]) => ({ id: `open:${k}`, label: `Open ${label}`, run: () => openPane(k, label) })),
@@ -70,16 +78,32 @@ export function Omnibar(): ReactNode {
     } else if (q.startsWith("@")) {
       const term = q.slice(1).trim();
       if (activeSpaceId) {
-        void client.call("search.files", { spaceId: activeSpaceId, query: term, limit: 1 }).then((files) => {
-          const path = files[0] ?? term;
-          openTab({ id: `file:${path}`, component: PANE.editor, title: path.split("/").pop() ?? path, params: { path } });
-        }).catch(() => {});
+        void client
+          .call("search.files", { spaceId: activeSpaceId, query: term, limit: 1 })
+          .then((files) => {
+            const path = files[0] ?? term;
+            openTab({
+              id: `file:${path}`,
+              component: PANE.editor,
+              title: path.split("/").pop() ?? path,
+              params: { path },
+            });
+          })
+          .catch(() => {});
       }
     } else if (q.startsWith("#") || q.startsWith("find:")) {
-      const term = q.replace(/^find:/, "").replace(/^#/, "").trim();
+      const term = q
+        .replace(/^find:/, "")
+        .replace(/^#/, "")
+        .trim();
       openTab({ id: `tool:${PANE.search}`, component: PANE.search, title: "Search", params: { query: term } });
     } else if (q.startsWith("!")) {
-      openTab({ id: `tool:${PANE.terminal}`, component: PANE.terminal, title: "Terminal", params: { command: q.slice(1).trim() } });
+      openTab({
+        id: `tool:${PANE.terminal}`,
+        component: PANE.terminal,
+        title: "Terminal",
+        params: { command: q.slice(1).trim() },
+      });
     } else if (looksLikeUrl(q)) {
       const url = q.startsWith("http") ? q : `https://${q}`;
       openTab({ id: `web:${url}`, component: PANE.browser, title: q, params: { url } });
@@ -103,7 +127,9 @@ export function Omnibar(): ReactNode {
 
   return (
     <div className="omnibar">
-      <span className="muted" style={{ fontSize: 11 }}>{activeSpace?.name ?? "—"}</span>
+      <span className="muted" style={{ fontSize: 11 }}>
+        {activeSpace?.name ?? "—"}
+      </span>
       <div style={{ position: "relative", flex: 1 }}>
         <input
           ref={inputRef}
@@ -116,7 +142,15 @@ export function Omnibar(): ReactNode {
         {palette && matches.length > 0 && (
           <div className="omnibar-dropdown">
             {matches.map((c, i) => (
-              <div key={c.id} className={`omnibar-item ${i === sel ? "active" : ""}`} onMouseDown={(e) => { e.preventDefault(); c.run(); setValue(""); }}>
+              <div
+                key={c.id}
+                className={`omnibar-item ${i === sel ? "active" : ""}`}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  c.run();
+                  setValue("");
+                }}
+              >
                 {c.label}
               </div>
             ))}

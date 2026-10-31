@@ -167,8 +167,14 @@ test("search: ripgrep content + fuzzy file search over the Space folder", async 
   await c.connect(PORT);
   const space = await c.call<Space>("spaces.create", { name: "SearchProj", folder: { path: repoDir } });
   const hits = await c.call<SearchHit[]>("search.query", { spaceId: space.id, query: "Test repo" });
-  assert.ok(hits.some((h) => h.path === "README.md"), "content search should find README.md");
+  assert.ok(
+    hits.some((h) => h.path === "README.md"),
+    "content search should find README.md",
+  );
   const files = await c.call<string[]>("search.files", { spaceId: space.id, query: "readme" });
-  assert.ok(files.some((f) => f.toLowerCase().includes("readme")), "file search should fuzzy-find README");
+  assert.ok(
+    files.some((f) => f.toLowerCase().includes("readme")),
+    "file search should fuzzy-find README",
+  );
   c.close();
 });

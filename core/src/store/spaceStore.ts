@@ -144,7 +144,8 @@ export class SpaceStore {
     const space = await this.getSpace(id);
     if (!space) throw new Error(`space not found: ${id}`);
     // "__own__" → this space's own (isolated) profile.
-    if ((patch as { profileId?: string }).profileId === "__own__") (patch as { profileId?: string }).profileId = id as string;
+    if ((patch as { profileId?: string }).profileId === "__own__")
+      (patch as { profileId?: string }).profileId = id as string;
     const next: Space = { ...space, ...patch, id: space.id, updatedAt: Date.now() };
     const { layout, ...rest } = next;
     void layout; // layout persisted separately

@@ -2,14 +2,7 @@
  * Base class factoring out the AgentAdapter plumbing shared by the CLI-backed adapters
  * (PLAN.md §7.1). Subclasses implement `command()` and `parseLine()`.
  */
-import type {
-  AdapterCaps,
-  AdapterId,
-  AgentAdapter,
-  AgentEvent,
-  AgentRequest,
-  PermissionDecision,
-} from "@melon/types";
+import type { AdapterCaps, AdapterId, AgentAdapter, AgentEvent, AgentRequest, PermissionDecision } from "@melon/types";
 import { AsyncQueue, spawnLines, which, type SpawnedProc } from "./util.js";
 
 export interface CommandSpec {

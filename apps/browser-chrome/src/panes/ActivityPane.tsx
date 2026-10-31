@@ -25,7 +25,10 @@ export function ActivityPane(_props: IDockviewPanelProps): ReactNode {
   const [snap, setSnap] = useState<ActivitySnapshot | null>(null);
 
   const refresh = useCallback(() => {
-    client.call("activity.snapshot", {}).then(setSnap).catch(() => {});
+    client
+      .call("activity.snapshot", {})
+      .then(setSnap)
+      .catch(() => {});
   }, [client]);
   useEffect(refresh, [refresh]);
   useCoreEvent("activity.updated", (p) => setSnap(p.snapshot));
@@ -34,7 +37,10 @@ export function ActivityPane(_props: IDockviewPanelProps): ReactNode {
   const agents = snap?.agents ?? [];
   const running = agents.filter((a) => a.state === "running" || a.state === "thinking");
   const needs = agents.filter((a) => a.state === "waiting" || a.state === "error");
-  const recent = agents.filter((a) => a.state === "done").slice(-20).reverse();
+  const recent = agents
+    .filter((a) => a.state === "done")
+    .slice(-20)
+    .reverse();
   const spaceName = (id: string) => spaces.find((s) => s.id === id)?.name ?? id.slice(0, 6);
 
   const jump = (run: AgentRun) => {
@@ -44,17 +50,37 @@ export function ActivityPane(_props: IDockviewPanelProps): ReactNode {
 
   const Col = ({ title, runs, accent }: { title: string; runs: AgentRun[]; accent?: string }) => (
     <div style={{ flex: 1, minWidth: 0, borderRight: "1px solid var(--border-subtle)", overflow: "auto" }}>
-      <div className="muted" style={{ fontSize: 10, padding: "6px 8px", position: "sticky", top: 0, background: "var(--bg-panel)", color: accent }}>
+      <div
+        className="muted"
+        style={{
+          fontSize: 10,
+          padding: "6px 8px",
+          position: "sticky",
+          top: 0,
+          background: "var(--bg-panel)",
+          color: accent,
+        }}
+      >
         {title} <span style={{ opacity: 0.6 }}>{runs.length}</span>
       </div>
-      {runs.length === 0 && <div className="muted" style={{ padding: 8, fontSize: 11 }}>—</div>}
+      {runs.length === 0 && (
+        <div className="muted" style={{ padding: 8, fontSize: 11 }}>
+          —
+        </div>
+      )}
       {runs.map((r) => (
         <div key={r.id} className="list-row" onClick={() => jump(r)}>
           <StatusDot status={AMBIENT[r.state]} spin />
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.title || r.adapter}</div>
-            <div className="muted" style={{ fontSize: 10 }}>{spaceName(r.spaceId)} · {r.model ?? r.adapter}
-              {r.usage ? ` · ↑${(r.usage.inputTokens ?? 0).toLocaleString()} ↓${(r.usage.outputTokens ?? 0).toLocaleString()}` : ""}</div>
+            <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {r.title || r.adapter}
+            </div>
+            <div className="muted" style={{ fontSize: 10 }}>
+              {spaceName(r.spaceId)} · {r.model ?? r.adapter}
+              {r.usage
+                ? ` · ↑${(r.usage.inputTokens ?? 0).toLocaleString()} ↓${(r.usage.outputTokens ?? 0).toLocaleString()}`
+                : ""}
+            </div>
           </div>
           {(r.state === "running" || r.state === "thinking") && <Spinner />}
         </div>

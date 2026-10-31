@@ -22,7 +22,8 @@ export const sortRoutes = (r: RouteConfig[]): RouteConfig[] => [...r].sort((a, b
 /** A cheap fingerprint of the machine's addresses; a change means "re-probe the routes". */
 export function networkSignature(): string {
   const out: string[] = [];
-  for (const [name, list] of Object.entries(networkInterfaces())) for (const i of list ?? []) if (!i.internal) out.push(`${name}:${i.address}`);
+  for (const [name, list] of Object.entries(networkInterfaces()))
+    for (const i of list ?? []) if (!i.internal) out.push(`${name}:${i.address}`);
   return out.sort().join("|");
 }
 
@@ -31,8 +32,16 @@ export class NetworkWatcher extends EventEmitter<{ change: [] }> {
   private t: NodeJS.Timeout;
   constructor(intervalMs = 5000) {
     super();
-    this.t = setInterval(() => { const s = networkSignature(); if (s !== this.sig) { this.sig = s; this.emit("change"); } }, intervalMs);
+    this.t = setInterval(() => {
+      const s = networkSignature();
+      if (s !== this.sig) {
+        this.sig = s;
+        this.emit("change");
+      }
+    }, intervalMs);
     this.t.unref?.();
   }
-  stop(): void { clearInterval(this.t); }
+  stop(): void {
+    clearInterval(this.t);
+  }
 }

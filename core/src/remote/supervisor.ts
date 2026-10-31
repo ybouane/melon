@@ -40,11 +40,16 @@ export interface SupervisorOptions {
   acceptNewHostKey?: boolean;
 }
 
-const LOCAL_ONLY = /^(spaces\.|profiles\.|ssh\.|secrets\.|activity\.|remote\.)|^agents\.(models|platforms|detectModels)$/;
+const LOCAL_ONLY =
+  /^(spaces\.|profiles\.|ssh\.|secrets\.|activity\.|remote\.)|^agents\.(models|platforms|detectModels)$/;
 const REMOTE_KEYED = /^(fs|git|pty|agents|search|notes|tasks|mcp|lsp)\./;
 
 const deadlineFor = (m: string): number =>
-  /^(agents\.start|git\.(push|pull|prCreate|prList)|fs\.(archiveBase64|upload))/.test(m) ? 180_000 : /^(search\.|git\.)/.test(m) ? 90_000 : 45_000;
+  /^(agents\.start|git\.(push|pull|prCreate|prList)|fs\.(archiveBase64|upload))/.test(m)
+    ? 180_000
+    : /^(search\.|git\.)/.test(m)
+      ? 90_000
+      : 45_000;
 
 export class EnvironmentSupervisor implements RemoteClientHandlers {
   private links = new Map<string, EnvironmentLink>();
@@ -59,16 +64,25 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   private reverse = new Map<string, string>(); // `${envId}:${remoteSpaceId}` -> local space id
   private bootstrapping = new Map<string, Promise<string>>();
   private connect: ConnectService | null = null;
-  attachConnect(c: ConnectService): void { this.connect = c; }
+  attachConnect(c: ConnectService): void {
+    this.connect = c;
+  }
   private unreachable = new Set<string>(); // envs whose bootstrap failed permanently -> legacy ssh fallback
 
-  constructor(private ctx: CoreContext, private opts: SupervisorOptions = {}) {
+  constructor(
+    private ctx: CoreContext,
+    private opts: SupervisorOptions = {},
+  ) {
     this.device = loadOrCreateDevice(ctx.config.home);
     this.file = join(ctx.config.home, "environment", "environments.json");
     this.net = opts.watchNetwork === false ? null : new NetworkWatcher();
     this.lc = {
       device: this.device,
-      artifactDirs: [...(opts.artifactDirs ?? []), process.env.MELON_RUNTIME_DIR ?? "", join(ctx.config.home, "runtimes")].filter(Boolean),
+      artifactDirs: [
+        ...(opts.artifactDirs ?? []),
+        process.env.MELON_RUNTIME_DIR ?? "",
+        join(ctx.config.home, "runtimes"),
+      ].filter(Boolean),
       sshOptions: (): SshOptions => ({ acceptNewHostKey: this.opts.acceptNewHostKey }),
       timings: { ...DEFAULT_TIMINGS, ...opts.timings },
       net: this.net,
@@ -81,7 +95,9 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     try {
       if (!existsSync(this.file)) return;
       for (const r of JSON.parse(readFileSync(this.file, "utf8")) as EnvRecord[]) this.recs.set(r.environmentId, r);
-    } catch { /* corrupt registry: start empty rather than crash the Core */ }
+    } catch {
+      /* corrupt registry: start empty rather than crash the Core */
+    }
   }
   private save(): void {
     mkdirSync(join(this.ctx.config.home, "environment"), { recursive: true, mode: 0o700 });
@@ -114,7 +130,10 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   private emitStatus(envId: string): void {
     const l = this.links.get(envId);
     if (!l) return;
-    this.ctx.bus.emit("notify", { level: l.state === "connected" ? "info" : l.state === "error" ? "error" : "info", title: `${this.recs.get(envId)?.name ?? "Environment"}: ${l.state}${l.active ? ` (${l.active.kind})` : ""}` });
+    this.ctx.bus.emit("notify", {
+      level: l.state === "connected" ? "info" : l.state === "error" ? "error" : "info",
+      title: `${this.recs.get(envId)?.name ?? "Environment"}: ${l.state}${l.active ? ` (${l.active.kind})` : ""}`,
+    });
   }
 
   private async onConnected(envId: string, client: EnvironmentClient, gap: boolean): Promise<void> {
@@ -127,19 +146,27 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         const local = this.reverse.get(`${envId}:${r.spaceId}`);
         if (local && gap) this.ctx.bus.emit("agent.updated", { run: { ...r, spaceId: local as never } });
       }
-    } catch (e) { logDebug("supervisor", "agent-run gap replay failed (best effort)", e); }
+    } catch (e) {
+      logDebug("supervisor", "agent-run gap replay failed (best effort)", e);
+    }
   }
 
   private async rebuildReverse(envId: string): Promise<void> {
     for (const s of await this.ctx.store.listSpaces()) {
-      if (s.folder?.environmentId === envId && s.folder.remoteSpaceId) this.reverse.set(`${envId}:${s.folder.remoteSpaceId}`, s.id);
+      if (s.folder?.environmentId === envId && s.folder.remoteSpaceId)
+        this.reverse.set(`${envId}:${s.folder.remoteSpaceId}`, s.id);
     }
   }
 
   private onRemoteEvent(envId: string, event: string, payload: any): void {
-    const map = (rid: string | undefined): string | undefined => (rid ? this.reverse.get(`${envId}:${rid}`) : undefined);
+    const map = (rid: string | undefined): string | undefined =>
+      rid ? this.reverse.get(`${envId}:${rid}`) : undefined;
     switch (event) {
-      case "fs.changed": case "git.changed": case "lsp.diagnostics": case "notes.changed": case "task.updated": {
+      case "fs.changed":
+      case "git.changed":
+      case "lsp.diagnostics":
+      case "notes.changed":
+      case "task.updated": {
         const sp = map(payload.spaceId);
         if (sp) this.ctx.bus.emit(event as never, { ...payload, spaceId: sp } as never);
         return;
@@ -151,15 +178,23 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       }
       case "agent.updated": {
         const sp = map(payload.run?.spaceId);
-        if (sp) { this.runOwner.set(payload.run.id, envId); this.ctx.bus.emit("agent.updated", { run: { ...payload.run, spaceId: sp } }); }
+        if (sp) {
+          this.runOwner.set(payload.run.id, envId);
+          this.ctx.bus.emit("agent.updated", { run: { ...payload.run, spaceId: sp } });
+        }
         return;
       }
       case "notify": {
         const sp = map(payload.spaceId);
-        this.ctx.bus.emit("notify", { ...payload, ...(sp ? { spaceId: sp } : { spaceId: undefined }), title: `${this.recs.get(envId)?.name ?? "remote"}: ${payload.title}` });
+        this.ctx.bus.emit("notify", {
+          ...payload,
+          ...(sp ? { spaceId: sp } : { spaceId: undefined }),
+          title: `${this.recs.get(envId)?.name ?? "remote"}: ${payload.title}`,
+        });
         return;
       }
-      default: return; // space.* and activity.* are the remote Core's own bookkeeping
+      default:
+        return; // space.* and activity.* are the remote Core's own bookkeeping
     }
   }
 
@@ -169,29 +204,88 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     if (!r) throw new RpcError("not_found", `unknown environment ${id}`);
     const l = this.links.get(id);
     return {
-      environmentId: id, name: r.name, fingerprint: r.fingerprint, state: l?.state ?? "disconnected",
-      activeRoute: l?.active?.kind, routes: l ? l.summaryRoutes() : r.routes.map((x) => ({ ...x, state: "unknown" as const })),
-      coreVersion: r.coreVersion, platform: r.platform, managedBy: r.managedBy, lastError: l?.lastError, sshHost: r.sshHost,
+      environmentId: id,
+      name: r.name,
+      fingerprint: r.fingerprint,
+      state: l?.state ?? "disconnected",
+      activeRoute: l?.active?.kind,
+      routes: l ? l.summaryRoutes() : r.routes.map((x) => ({ ...x, state: "unknown" as const })),
+      coreVersion: r.coreVersion,
+      platform: r.platform,
+      managedBy: r.managedBy,
+      lastError: l?.lastError,
+      sshHost: r.sshHost,
     };
   }
-  list(): EnvironmentSummary[] { return [...this.recs.keys()].map((id) => this.summarize(id)); }
+  list(): EnvironmentSummary[] {
+    return [...this.recs.keys()].map((id) => this.summarize(id));
+  }
 
   // ── adding environments ──────────────────────────────────────────────────────────────────────────
-  async addSsh(host: string, o: { install?: boolean; service?: boolean; name?: string } = {}): Promise<EnvironmentSummary> {
+  async addSsh(
+    host: string,
+    o: { install?: boolean; service?: boolean; name?: string } = {},
+  ): Promise<EnvironmentSummary> {
     const existing = [...this.recs.values()].find((r) => r.sshHost === host);
-    if (existing) { this.link(existing.environmentId).start(); return this.summarize(existing.environmentId); }
-    const tmp: EnvRecord = { environmentId: "pending:" + randomUUID(), name: o.name ?? host, fingerprint: "", deviceId: "", routes: [{ id: "ssh", kind: "ssh", priority: defaultPriority.ssh, enabled: true, sshHost: host }], sshHost: host, createdAt: Date.now() };
+    if (existing) {
+      this.link(existing.environmentId).start();
+      return this.summarize(existing.environmentId);
+    }
+    const tmp: EnvRecord = {
+      environmentId: "pending:" + randomUUID(),
+      name: o.name ?? host,
+      fingerprint: "",
+      deviceId: "",
+      routes: [{ id: "ssh", kind: "ssh", priority: defaultPriority.ssh, enabled: true, sshHost: host }],
+      sshHost: host,
+      createdAt: Date.now(),
+    };
     const l = new EnvironmentLink(tmp, this.lc);
     try {
       const target = await l.openSshTarget(); // detect → (install) → start/reuse → tunnel
-      if (o.service) { const r = await l.remote(["service", "install"]); if (r.code !== 0) l.log("warn", `service install: ${r.stderr.trim().slice(-200)}`); }
+      if (o.service) {
+        const r = await l.remote(["service", "install"]);
+        if (r.code !== 0) l.log("warn", `service install: ${r.stderr.trim().slice(-200)}`);
+      }
       // SSH-authenticated pairing: ask the host to mint a one-time token BOUND to this device's public key. SSH proves
       // the user may administer the host; the application session is still established by the device-key protocol.
-      const out = await l.remote(["pair", "--json", "--ttl", "120", "--bind", this.device.publicKey, "--label", `ssh:${this.device.name}`]);
-      if (out.code !== 0) throw new RpcError("unavailable", `could not create a pairing token on ${host}: ${out.stderr.trim().slice(-200)}`);
-      const info = JSON.parse(out.stdout.trim().split("\n").filter((x) => x.startsWith("{")).pop() ?? "{}") as { environmentId: string; fingerprint: string; token: string; name?: string };
-      const paired = await pairDevice(target, { environmentId: info.environmentId, fingerprint: info.fingerprint }, info.token, this.device);
-      const rec: EnvRecord = { ...tmp, environmentId: info.environmentId, name: o.name ?? info.name ?? host, fingerprint: paired.identity.fingerprint, deviceId: paired.deviceId, coreVersion: paired.identity.coreVersion, managedBy: paired.identity.managedBy };
+      const out = await l.remote([
+        "pair",
+        "--json",
+        "--ttl",
+        "120",
+        "--bind",
+        this.device.publicKey,
+        "--label",
+        `ssh:${this.device.name}`,
+      ]);
+      if (out.code !== 0)
+        throw new RpcError(
+          "unavailable",
+          `could not create a pairing token on ${host}: ${out.stderr.trim().slice(-200)}`,
+        );
+      const info = JSON.parse(
+        out.stdout
+          .trim()
+          .split("\n")
+          .filter((x) => x.startsWith("{"))
+          .pop() ?? "{}",
+      ) as { environmentId: string; fingerprint: string; token: string; name?: string };
+      const paired = await pairDevice(
+        target,
+        { environmentId: info.environmentId, fingerprint: info.fingerprint },
+        info.token,
+        this.device,
+      );
+      const rec: EnvRecord = {
+        ...tmp,
+        environmentId: info.environmentId,
+        name: o.name ?? info.name ?? host,
+        fingerprint: paired.identity.fingerprint,
+        deviceId: paired.deviceId,
+        coreVersion: paired.identity.coreVersion,
+        managedBy: paired.identity.managedBy,
+      };
       await l.stop();
       this.recs.set(rec.environmentId, rec);
       this.save();
@@ -214,15 +308,37 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     const fp = u.searchParams.get("fp") ?? "";
     const token = u.searchParams.get("t") ?? "";
     const tls = u.searchParams.get("tls") || undefined;
-    if (!envId || !fp || !token) throw new RpcError("invalid_params", "pairing URL is missing its environment, fingerprint or token");
+    if (!envId || !fp || !token)
+      throw new RpcError("invalid_params", "pairing URL is missing its environment, fingerprint or token");
     const kind = classifyUrl(base);
     const target: LinkTarget = { baseUrl: base, tlsFingerprint: tls, publicCa: kind === "relay" };
     const paired = await pairDevice(target, { environmentId: envId, fingerprint: fp }, token, this.device);
-    const route: RouteConfig = { id: randomUUID(), kind, priority: defaultPriority[kind], enabled: true, url: base, tlsFingerprint: tls };
+    const route: RouteConfig = {
+      id: randomUUID(),
+      kind,
+      priority: defaultPriority[kind],
+      enabled: true,
+      url: base,
+      tlsFingerprint: tls,
+    };
     const prev = this.recs.get(envId);
     const rec: EnvRecord = prev
-      ? { ...prev, deviceId: paired.deviceId, fingerprint: paired.identity.fingerprint, routes: [...prev.routes.filter((r) => r.url !== base), route] }
-      : { environmentId: envId, name: name ?? u.searchParams.get("n") ?? u.host, fingerprint: paired.identity.fingerprint, deviceId: paired.deviceId, routes: [route], createdAt: Date.now(), coreVersion: paired.identity.coreVersion, managedBy: paired.identity.managedBy };
+      ? {
+          ...prev,
+          deviceId: paired.deviceId,
+          fingerprint: paired.identity.fingerprint,
+          routes: [...prev.routes.filter((r) => r.url !== base), route],
+        }
+      : {
+          environmentId: envId,
+          name: name ?? u.searchParams.get("n") ?? u.host,
+          fingerprint: paired.identity.fingerprint,
+          deviceId: paired.deviceId,
+          routes: [route],
+          createdAt: Date.now(),
+          coreVersion: paired.identity.coreVersion,
+          managedBy: paired.identity.managedBy,
+        };
     this.recs.set(envId, rec);
     this.links.get(envId)?.rec && Object.assign(this.links.get(envId)!.rec, rec);
     this.save();
@@ -233,17 +349,51 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
 
   /** Melon Connect: add (or extend) an environment reached through its managed Cloudflare Tunnel hostname. The
    *  one-time token was issued BY THE ENVIRONMENT, bound to this device's key; the control plane only brokered it. */
-  async pairRelay(o: { environmentId: string; fingerprint: string; url: string; token: string; name?: string }): Promise<EnvironmentSummary> {
+  async pairRelay(o: {
+    environmentId: string;
+    fingerprint: string;
+    url: string;
+    token: string;
+    name?: string;
+  }): Promise<EnvironmentSummary> {
     const target: LinkTarget = { baseUrl: o.url, publicCa: true };
-    const paired = await pairDevice(target, { environmentId: o.environmentId, fingerprint: o.fingerprint }, o.token, this.device);
-    const route: RouteConfig = { id: "relay", kind: "relay", priority: defaultPriority.relay, enabled: true, url: o.url };
+    const paired = await pairDevice(
+      target,
+      { environmentId: o.environmentId, fingerprint: o.fingerprint },
+      o.token,
+      this.device,
+    );
+    const route: RouteConfig = {
+      id: "relay",
+      kind: "relay",
+      priority: defaultPriority.relay,
+      enabled: true,
+      url: o.url,
+    };
     const prev = this.recs.get(o.environmentId);
     const rec: EnvRecord = prev
-      ? { ...prev, deviceId: paired.deviceId, fingerprint: paired.identity.fingerprint, routes: [...prev.routes.filter((r) => r.kind !== "relay"), route] }
-      : { environmentId: o.environmentId, name: o.name ?? o.url, fingerprint: paired.identity.fingerprint, deviceId: paired.deviceId, routes: [route], createdAt: Date.now(), coreVersion: paired.identity.coreVersion, managedBy: paired.identity.managedBy };
+      ? {
+          ...prev,
+          deviceId: paired.deviceId,
+          fingerprint: paired.identity.fingerprint,
+          routes: [...prev.routes.filter((r) => r.kind !== "relay"), route],
+        }
+      : {
+          environmentId: o.environmentId,
+          name: o.name ?? o.url,
+          fingerprint: paired.identity.fingerprint,
+          deviceId: paired.deviceId,
+          routes: [route],
+          createdAt: Date.now(),
+          coreVersion: paired.identity.coreVersion,
+          managedBy: paired.identity.managedBy,
+        };
     this.recs.set(rec.environmentId, rec);
     const l = this.links.get(rec.environmentId);
-    if (l) { l.rec.routes = rec.routes; l.rec.deviceId = rec.deviceId; }
+    if (l) {
+      l.rec.routes = rec.routes;
+      l.rec.deviceId = rec.deviceId;
+    }
     this.save();
     this.link(rec.environmentId).start();
     await this.link(rec.environmentId).ready(20_000);
@@ -255,7 +405,9 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     return this.connect;
   }
 
-  get deviceIdentity(): DeviceIdentity { return this.device; }
+  get deviceIdentity(): DeviceIdentity {
+    return this.device;
+  }
 
   async setRoutes(id: string, routes: RouteConfig[]): Promise<EnvironmentSummary> {
     const rec = this.recs.get(id);
@@ -263,7 +415,10 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     rec.routes = routes.map((r, i) => ({ ...r, priority: r.priority ?? i }));
     this.save();
     const l = this.links.get(id);
-    if (l) { l.rec.routes = rec.routes; void l.maybeFailback(); }
+    if (l) {
+      l.rec.routes = rec.routes;
+      void l.maybeFailback();
+    }
     return this.summarize(id);
   }
 
@@ -289,13 +444,22 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       if (this.unreachable.has(host)) return null;
       let p = this.bootstrapping.get(host);
       if (!p) {
-        p = this.addSsh(host, { install: true }).then((s) => s.environmentId).finally(() => this.bootstrapping.delete(host));
+        p = this.addSsh(host, { install: true })
+          .then((s) => s.environmentId)
+          .finally(() => this.bootstrapping.delete(host));
         this.bootstrapping.set(host, p);
       }
-      try { id = await p; } catch (e) {
+      try {
+        id = await p;
+      } catch (e) {
         if ((e as RpcError).details?.["kind"] === "no-artifact") {
           this.unreachable.add(host);
-          this.ctx.bus.emit("notify", { level: "warn", title: `No Melon runtime for ${host}`, body: "Falling back to per-command SSH for this host.", spaceId: space.id });
+          this.ctx.bus.emit("notify", {
+            level: "warn",
+            title: `No Melon runtime for ${host}`,
+            body: "Falling back to per-command SSH for this host.",
+            spaceId: space.id,
+          });
           return null;
         }
         throw e;
@@ -307,7 +471,10 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
 
   private async ensureRemoteSpace(envId: string, space: Space, client: EnvironmentClient): Promise<string> {
     const f = space.folder!;
-    if (f.remoteSpaceId && f.environmentId === envId) { this.reverse.set(`${envId}:${f.remoteSpaceId}`, space.id); return f.remoteSpaceId; }
+    if (f.remoteSpaceId && f.environmentId === envId) {
+      this.reverse.set(`${envId}:${f.remoteSpaceId}`, space.id);
+      return f.remoteSpaceId;
+    }
     let path = f.path;
     if (path === "~" || path.startsWith("~/")) {
       const info = await client.call<{ home: string }>("remote.info", {});
@@ -322,11 +489,16 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   }
 
   /** Router hook: run `method` on the owning environment when the target is remote. */
-  async intercept(method: string, params: any, local: () => Promise<unknown>): Promise<{ handled: false } | { handled: true; result: unknown }> {
+  async intercept(
+    method: string,
+    params: any,
+    local: () => Promise<unknown>,
+  ): Promise<{ handled: false } | { handled: true; result: unknown }> {
     if (LOCAL_ONLY.test(method) || !REMOTE_KEYED.test(method)) return { handled: false };
     if (method === "fs.reveal") {
       const sp = params?.spaceId ? await this.ctx.store.getSpace(params.spaceId) : null;
-      if (sp && (sp.folder?.environmentId || sp.folder?.ssh)) return { handled: true, result: { ok: false, remote: true } };
+      if (sp && (sp.folder?.environmentId || sp.folder?.ssh))
+        return { handled: true, result: { ok: false, remote: true } };
       return { handled: false };
     }
     // Cross-environment listing: agents.list without a Space = this machine's runs + every connected environment's.
@@ -337,9 +509,14 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         try {
           for (const r of await l.client.call<AgentRun[]>("agents.list", {})) {
             const sp = this.reverse.get(`${id}:${r.spaceId}`);
-            if (sp) { this.runOwner.set(r.id, id); merged.push({ ...r, spaceId: sp as never }); }
+            if (sp) {
+              this.runOwner.set(r.id, id);
+              merged.push({ ...r, spaceId: sp as never });
+            }
           }
-        } catch { /* an unreachable environment simply contributes nothing */ }
+        } catch {
+          /* an unreachable environment simply contributes nothing */
+        }
       }
       return { handled: true, result: merged };
     }
@@ -372,8 +549,15 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     if (method === "pty.attach" && result?.id) this.ptyOwner.set(result.id, envId);
     if (method === "pty.kill" && params?.id) this.ptyOwner.delete(params.id);
     if (method === "pty.list" && Array.isArray(result)) for (const t of result) this.ptyOwner.set(t.id, envId);
-    if (method === "agents.start" && result?.id) { this.runOwner.set(result.id, envId); result = { ...result, spaceId: space!.id, id: asAgentRunId(result.id) }; }
-    if (method === "agents.list" && Array.isArray(result)) result = result.map((r: AgentRun) => { this.runOwner.set(r.id, envId!); return { ...r, spaceId: space?.id ?? r.spaceId }; });
+    if (method === "agents.start" && result?.id) {
+      this.runOwner.set(result.id, envId);
+      result = { ...result, spaceId: space!.id, id: asAgentRunId(result.id) };
+    }
+    if (method === "agents.list" && Array.isArray(result))
+      result = result.map((r: AgentRun) => {
+        this.runOwner.set(r.id, envId!);
+        return { ...r, spaceId: space?.id ?? r.spaceId };
+      });
     return { handled: true, result: result ?? undefined };
   }
 
@@ -383,7 +567,9 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     if (!envId) return false;
     const client = this.links.get(envId)?.client;
     if (!client || client.closed) return true; // swallow: the terminal is remote and currently unreachable
-    const f: StreamFrame = frame.close ? { t: "stream.close", streamId } : { t: "stream.data", streamId, data: frame.data ?? "" };
+    const f: StreamFrame = frame.close
+      ? { t: "stream.close", streamId }
+      : { t: "stream.data", streamId, data: frame.data ?? "" };
     client.sendStream(f);
     return true;
   }
@@ -399,15 +585,28 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     const server = createServer((sock) => {
       const c = link.client;
       if (!c) return sock.destroy();
-      c.openTcp(remotePort).then((ws) => {
-        sockets.add(ws);
-        sock.on("data", (d) => ws.readyState === ws.OPEN && ws.send(d, { binary: true }));
-        ws.on("message", (d) => sock.write(d as Buffer));
-        const end = (): void => { sockets.delete(ws); sock.destroy(); ws.close(); };
-        ws.on("close", end); ws.on("error", end); sock.on("close", end); sock.on("error", end);
-      }, () => sock.destroy());
+      c.openTcp(remotePort).then(
+        (ws) => {
+          sockets.add(ws);
+          sock.on("data", (d) => ws.readyState === ws.OPEN && ws.send(d, { binary: true }));
+          ws.on("message", (d) => sock.write(d as Buffer));
+          const end = (): void => {
+            sockets.delete(ws);
+            sock.destroy();
+            ws.close();
+          };
+          ws.on("close", end);
+          ws.on("error", end);
+          sock.on("close", end);
+          sock.on("error", end);
+        },
+        () => sock.destroy(),
+      );
     });
-    await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(localPort, "127.0.0.1", () => resolve()); });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(localPort, "127.0.0.1", () => resolve());
+    });
     const lp = (server.address() as { port: number }).port; // loopback ONLY: never exposed beyond this machine
     this.forwards.set(`${spaceId}:${lp}`, { server, sockets, envId, remotePort });
     return { localPort: lp, url: `http://localhost:${lp}` };
@@ -428,25 +627,57 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       "remote.environments": () => this.list(),
       "remote.addSsh": ({ host, install, service }) => this.addSsh(host, { install, service }),
       "remote.pair": ({ url, name }) => this.pairUrl(url, name),
-      "remote.connect": async ({ environmentId }) => { this.link(environmentId).start(); await this.link(environmentId).ready().catch(() => {}); return this.summarize(environmentId); },
-      "remote.disconnect": async ({ environmentId }) => { await this.links.get(environmentId)?.stop(); return this.summarize(environmentId); },
+      "remote.connect": async ({ environmentId }) => {
+        this.link(environmentId).start();
+        await this.link(environmentId)
+          .ready()
+          .catch(() => {});
+        return this.summarize(environmentId);
+      },
+      "remote.disconnect": async ({ environmentId }) => {
+        await this.links.get(environmentId)?.stop();
+        return this.summarize(environmentId);
+      },
       "remote.remove": ({ environmentId }) => this.remove(environmentId),
       "remote.setRoutes": ({ environmentId, routes }) => this.setRoutes(environmentId, routes),
       "remote.diagnostics": ({ environmentId }) => this.links.get(environmentId)?.diag ?? [],
       "remote.service": async ({ environmentId, action }): Promise<ServiceStatus> => {
         if (!environmentId) return localService(this.ctx.config.home, action);
         const l = this.link(environmentId);
-        if (!this.recs.get(environmentId)?.sshHost) throw new RpcError("invalid_params", "service management over SSH needs an SSH route to that environment");
+        if (!this.recs.get(environmentId)?.sshHost)
+          throw new RpcError("invalid_params", "service management over SSH needs an SSH route to that environment");
         const r = await l.remote(["service", action, "--json"]);
-        if (r.code !== 0 && action !== "status") throw new RpcError("internal", r.stderr.trim().slice(-300) || "service command failed");
-        try { return JSON.parse(r.stdout.trim().split("\n").filter((x) => x.startsWith("{")).pop() ?? "{}") as ServiceStatus; } catch { return { manager: "none", installed: false, running: false }; }
+        if (r.code !== 0 && action !== "status")
+          throw new RpcError("internal", r.stderr.trim().slice(-300) || "service command failed");
+        try {
+          return JSON.parse(
+            r.stdout
+              .trim()
+              .split("\n")
+              .filter((x) => x.startsWith("{"))
+              .pop() ?? "{}",
+          ) as ServiceStatus;
+        } catch {
+          return { manager: "none", installed: false, running: false };
+        }
       },
       "remote.connectStatus": () => this.needConnect().status(),
-      "remote.connectSignIn": () => this.needConnect().beginSignIn(process.env.MELON_CONNECT_DEVICE_GRANT ? "device" : "pkce"),
-      "remote.connectSignOut": async () => { const c = this.needConnect(); await c.signOut(); return c.status(); },
-      "remote.connectRegister": async () => { const c = this.needConnect(); await c.register(); await c.start(); return c.status(); },
+      "remote.connectSignIn": () =>
+        this.needConnect().beginSignIn(process.env.MELON_CONNECT_DEVICE_GRANT ? "device" : "pkce"),
+      "remote.connectSignOut": async () => {
+        const c = this.needConnect();
+        await c.signOut();
+        return c.status();
+      },
+      "remote.connectRegister": async () => {
+        const c = this.needConnect();
+        await c.register();
+        await c.start();
+        return c.status();
+      },
       "remote.connectEnvironments": () => this.needConnect().environments(),
-      "remote.connectAdd": async ({ environmentId }) => (await this.needConnect().connectTo(environmentId)) as EnvironmentSummary,
+      "remote.connectAdd": async ({ environmentId }) =>
+        (await this.needConnect().connectTo(environmentId)) as EnvironmentSummary,
       "remote.forwardPort": ({ spaceId, remotePort, localPort }) => this.forwardPort(spaceId, remotePort, localPort),
       "remote.unforwardPort": ({ spaceId, localPort }) => this.unforwardPort(spaceId, localPort),
     };
@@ -455,7 +686,10 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   async dispose(): Promise<void> {
     await this.connect?.stop();
     this.net?.stop();
-    for (const k of [...this.forwards.keys()]) { const [s, p] = k.split(":"); this.unforwardPort(s!, Number(p)); }
+    for (const k of [...this.forwards.keys()]) {
+      const [s, p] = k.split(":");
+      this.unforwardPort(s!, Number(p));
+    }
     // Disconnecting never stops installed services/foreground processes; temporary Cores keep running by design so
     // agents survive a Melon restart (their idle-exit timer reaps them).
     await Promise.all([...this.links.values()].map((l) => l.stop()));

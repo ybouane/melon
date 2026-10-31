@@ -28,7 +28,10 @@ export interface Ed25519Pair {
 
 export function generateEd25519(): Ed25519Pair {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-  return { publicKey: rawPublic(publicKey), privateKeyPem: privateKey.export({ type: "pkcs8", format: "pem" }).toString() };
+  return {
+    publicKey: rawPublic(publicKey),
+    privateKeyPem: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+  };
 }
 
 export function rawPublic(key: KeyObject): string {

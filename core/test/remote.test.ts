@@ -46,9 +46,17 @@ before(async () => {
   s.setReady();
   base = `http://127.0.0.1:${s.port}`;
 });
-after(async () => { await runtime.dispose(); await router.dispose(); });
+after(async () => {
+  await runtime.dispose();
+  await router.dispose();
+});
 
-const resetLimits = () => { for (const ip of ["127.0.0.1", "::ffff:127.0.0.1", "::1"]) { runtime.auth.pairLimiter.reset(ip); runtime.auth.sessionLimiter.reset(ip); } };
+const resetLimits = () => {
+  for (const ip of ["127.0.0.1", "::ffff:127.0.0.1", "::1"]) {
+    runtime.auth.pairLimiter.reset(ip);
+    runtime.auth.sessionLimiter.reset(ip);
+  }
+};
 const pin = () => ({ environmentId: runtime.identity.file.environmentId, fingerprint: runtime.identity.fingerprint });
 
 test("identity: persistent id + key, public identity endpoint, health/ready", async () => {
@@ -71,10 +79,18 @@ test("unauthenticated access is refused: reachable port != authorization", async
   const r = await httpJson(`${base}/v1/rpc`, { method: "POST", body: { method: "spaces.list", params: {} } });
   assert.equal(r.status, 401);
   assert.equal(r.json.error.code, "unauthenticated");
-  const forged = await httpJson(`${base}/v1/rpc`, { method: "POST", token: "m1.eyJ9.abc", body: { method: "spaces.list", params: {} } });
+  const forged = await httpJson(`${base}/v1/rpc`, {
+    method: "POST",
+    token: "m1.eyJ9.abc",
+    body: { method: "spaces.list", params: {} },
+  });
   assert.equal(forged.status, 401);
   // A caller-supplied origin header grants nothing on the remote transport.
-  const spoof = await fetch(`${base}/v1/rpc`, { method: "POST", headers: { "x-melon-origin": "melon://app", "content-type": "application/json" }, body: JSON.stringify({ method: "spaces.list", params: {} }) });
+  const spoof = await fetch(`${base}/v1/rpc`, {
+    method: "POST",
+    headers: { "x-melon-origin": "melon://app", "content-type": "application/json" },
+    body: JSON.stringify({ method: "spaces.list", params: {} }),
+  });
   assert.equal(spoof.status, 401);
 });
 
@@ -86,26 +102,74 @@ test("pairing: one-time token, key proof, replay + wrong-environment + wrong-key
 
   // Replay of the same token (even with a valid proof from another key) fails.
   const other = generateEd25519();
-  const replay = await httpJson(`${base}/v1/pair`, { method: "POST", body: { token, devicePublicKey: other.publicKey, deviceName: "evil", environmentId: pin().environmentId, proof: signMessage(other.privateKeyPem, pairProofMessage(pin().environmentId, token, other.publicKey)) } });
+  const replay = await httpJson(`${base}/v1/pair`, {
+    method: "POST",
+    body: {
+      token,
+      devicePublicKey: other.publicKey,
+      deviceName: "evil",
+      environmentId: pin().environmentId,
+      proof: signMessage(other.privateKeyPem, pairProofMessage(pin().environmentId, token, other.publicKey)),
+    },
+  });
   assert.equal(replay.status, 401);
 
   // Wrong environment id.
   const t2 = runtime.auth.createPairingToken({}).token;
-  const wrongEnv = await httpJson(`${base}/v1/pair`, { method: "POST", body: { token: t2, devicePublicKey: other.publicKey, deviceName: "x", environmentId: "00000000-0000-0000-0000-000000000000", proof: signMessage(other.privateKeyPem, pairProofMessage("00000000-0000-0000-0000-000000000000", t2, other.publicKey)) } });
+  const wrongEnv = await httpJson(`${base}/v1/pair`, {
+    method: "POST",
+    body: {
+      token: t2,
+      devicePublicKey: other.publicKey,
+      deviceName: "x",
+      environmentId: "00000000-0000-0000-0000-000000000000",
+      proof: signMessage(
+        other.privateKeyPem,
+        pairProofMessage("00000000-0000-0000-0000-000000000000", t2, other.publicKey),
+      ),
+    },
+  });
   assert.equal(wrongEnv.json.error.code, "environment_mismatch");
 
   // Proof signed with a different key than the one being registered.
   const t3 = runtime.auth.createPairingToken({}).token;
-  const forgedProof = await httpJson(`${base}/v1/pair`, { method: "POST", body: { token: t3, devicePublicKey: other.publicKey, deviceName: "x", environmentId: pin().environmentId, proof: dev.sign(pairProofMessage(pin().environmentId, t3, other.publicKey)) } });
+  const forgedProof = await httpJson(`${base}/v1/pair`, {
+    method: "POST",
+    body: {
+      token: t3,
+      devicePublicKey: other.publicKey,
+      deviceName: "x",
+      environmentId: pin().environmentId,
+      proof: dev.sign(pairProofMessage(pin().environmentId, t3, other.publicKey)),
+    },
+  });
   assert.equal(forgedProof.status, 401);
 
   // Token bound to a specific client identity can't be used by anyone else.
   const bound = runtime.auth.createPairingToken({ bindDevicePublicKey: dev.publicKey }).token;
-  const stolen = await httpJson(`${base}/v1/pair`, { method: "POST", body: { token: bound, devicePublicKey: other.publicKey, deviceName: "thief", environmentId: pin().environmentId, proof: signMessage(other.privateKeyPem, pairProofMessage(pin().environmentId, bound, other.publicKey)) } });
+  const stolen = await httpJson(`${base}/v1/pair`, {
+    method: "POST",
+    body: {
+      token: bound,
+      devicePublicKey: other.publicKey,
+      deviceName: "thief",
+      environmentId: pin().environmentId,
+      proof: signMessage(other.privateKeyPem, pairProofMessage(pin().environmentId, bound, other.publicKey)),
+    },
+  });
   assert.equal(stolen.status, 401);
 
   // Pairing never reveals which check failed (same error for unknown token).
-  const unknown = await httpJson(`${base}/v1/pair`, { method: "POST", body: { token: "nope", devicePublicKey: other.publicKey, deviceName: "x", environmentId: pin().environmentId, proof: signMessage(other.privateKeyPem, pairProofMessage(pin().environmentId, "nope", other.publicKey)) } });
+  const unknown = await httpJson(`${base}/v1/pair`, {
+    method: "POST",
+    body: {
+      token: "nope",
+      devicePublicKey: other.publicKey,
+      deviceName: "x",
+      environmentId: pin().environmentId,
+      proof: signMessage(other.privateKeyPem, pairProofMessage(pin().environmentId, "nope", other.publicKey)),
+    },
+  });
   assert.equal(unknown.json.error.message, "pairing failed");
 });
 
@@ -114,15 +178,36 @@ test("pairing tokens expire", async () => {
   const dev2 = loadOrCreateDevice(await mkdtemp(join(tmpdir(), "melon-dev2-")), "expiring");
   const { token } = runtime.auth.createPairingToken({ ttlSec: 5 });
   // Force expiry by rewinding the stored row.
-  runtime.db.prepare("UPDATE pairing_tokens SET expires_at = ? WHERE hash IS NOT NULL AND used_at IS NULL").run(Date.now() - 1000);
-  await assert.rejects(() => pairDevice({ baseUrl: base }, pin(), token, dev2), (e: RpcError) => e.code === "unauthenticated");
+  runtime.db
+    .prepare("UPDATE pairing_tokens SET expires_at = ? WHERE hash IS NOT NULL AND used_at IS NULL")
+    .run(Date.now() - 1000);
+  await assert.rejects(
+    () => pairDevice({ baseUrl: base }, pin(), token, dev2),
+    (e: RpcError) => e.code === "unauthenticated",
+  );
 });
 
 test("brute force: repeated bad pairing attempts lock the client out", async () => {
   const bad = generateEd25519();
-  const attempt = () => httpJson(`${base}/v1/pair`, { method: "POST", body: { token: "guess" + Math.random(), devicePublicKey: bad.publicKey, deviceName: "x", environmentId: pin().environmentId, proof: signMessage(bad.privateKeyPem, pairProofMessage(pin().environmentId, "g", bad.publicKey)) } });
+  const attempt = () =>
+    httpJson(`${base}/v1/pair`, {
+      method: "POST",
+      body: {
+        token: "guess" + Math.random(),
+        devicePublicKey: bad.publicKey,
+        deviceName: "x",
+        environmentId: pin().environmentId,
+        proof: signMessage(bad.privateKeyPem, pairProofMessage(pin().environmentId, "g", bad.publicKey)),
+      },
+    });
   let limited = false;
-  for (let i = 0; i < 12; i++) { const r = await attempt(); if (r.status === 429) { limited = true; break; } }
+  for (let i = 0; i < 12; i++) {
+    const r = await attempt();
+    if (r.status === 429) {
+      limited = true;
+      break;
+    }
+  }
   assert.ok(limited, "expected rate limiting after repeated failures");
   resetLimits();
 });
@@ -134,10 +219,27 @@ test("session: device re-authenticates by key challenge (no pairing token), nonc
   const s = await openSession({ baseUrl: base }, paired.deviceId, pin().environmentId, dev);
   assert.ok(s.token);
   // Replay a captured challenge response → denied.
-  const ch = (await httpJson(`${base}/v1/session/challenge`, { method: "POST", body: { deviceId: paired.deviceId } })).json.result;
+  const ch = (await httpJson(`${base}/v1/session/challenge`, { method: "POST", body: { deviceId: paired.deviceId } }))
+    .json.result;
   const sig = dev.sign(`melon-session|${pin().environmentId}|${paired.deviceId}|${ch.nonce}`);
-  assert.equal((await httpJson(`${base}/v1/session`, { method: "POST", body: { deviceId: paired.deviceId, nonce: ch.nonce, signature: sig } })).status, 200);
-  assert.equal((await httpJson(`${base}/v1/session`, { method: "POST", body: { deviceId: paired.deviceId, nonce: ch.nonce, signature: sig } })).status, 401);
+  assert.equal(
+    (
+      await httpJson(`${base}/v1/session`, {
+        method: "POST",
+        body: { deviceId: paired.deviceId, nonce: ch.nonce, signature: sig },
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await httpJson(`${base}/v1/session`, {
+        method: "POST",
+        body: { deviceId: paired.deviceId, nonce: ch.nonce, signature: sig },
+      })
+    ).status,
+    401,
+  );
   resetLimits();
 });
 
@@ -145,7 +247,8 @@ test("scoped RPC over HTTP: allowed scopes work, others get permission_denied; t
   const dev = loadOrCreateDevice(await mkdtemp(join(tmpdir(), "melon-dev4-")), "scoped");
   const { token } = runtime.auth.createPairingToken({ scopes: ["spaces", "fs"] });
   const p = await pairDevice({ baseUrl: base }, pin(), token, dev);
-  const call = (method: string, params: unknown, extra: object = {}) => httpJson(`${base}/v1/rpc`, { method: "POST", token: p.session.token, body: { method, params, ...extra } });
+  const call = (method: string, params: unknown, extra: object = {}) =>
+    httpJson(`${base}/v1/rpc`, { method: "POST", token: p.session.token, body: { method, params, ...extra } });
   const created = await call("spaces.create", { name: "Remote", folder: { path: repo } });
   assert.equal(created.status, 200);
   const spaceId = created.json.result.id;
@@ -168,7 +271,13 @@ test("websocket: hello/welcome, RPC, deadlines, cancellation, sequenced events +
   const dev = loadOrCreateDevice(await mkdtemp(join(tmpdir(), "melon-dev5-")), "ws");
   const { token } = runtime.auth.createPairingToken({});
   const p = await pairDevice({ baseUrl: base }, pin(), token, dev);
-  const c = new EnvironmentClient({ target: { baseUrl: base }, pin: pin(), deviceId: p.deviceId, device: dev, heartbeatMs: 500 });
+  const c = new EnvironmentClient({
+    target: { baseUrl: base },
+    pin: pin(),
+    deviceId: p.deviceId,
+    device: dev,
+    heartbeatMs: 500,
+  });
   const events: { event: string; seq: number }[] = [];
   c.on("event", (event, _p, seq) => events.push({ event, seq }));
   await c.connect();
@@ -179,7 +288,10 @@ test("websocket: hello/welcome, RPC, deadlines, cancellation, sequenced events +
   assert.equal(read.content, "hello remote\n");
 
   // deadline: a tiny deadline on a slow-ish call surfaces deadline_exceeded
-  await assert.rejects(() => c.call("search.query", { spaceId: space.id, query: "hello" }, { deadlineMs: 0.001 }), (e: RpcError) => e.code === "deadline_exceeded");
+  await assert.rejects(
+    () => c.call("search.query", { spaceId: space.id, query: "hello" }, { deadlineMs: 0.001 }),
+    (e: RpcError) => e.code === "deadline_exceeded",
+  );
   // cancellation
   const ac = new AbortController();
   const pending = c.call("fs.tree", { spaceId: space.id, dir: "." }, { signal: ac.signal });
@@ -189,7 +301,14 @@ test("websocket: hello/welcome, RPC, deadlines, cancellation, sequenced events +
   // Replay: reconnect with the last seq → only newer events delivered; gap=false
   const last = c.lastSeq;
   c.close();
-  const c2 = new EnvironmentClient({ target: { baseUrl: base }, pin: pin(), deviceId: p.deviceId, device: dev, resumeFromSeq: last, epoch: c.epoch });
+  const c2 = new EnvironmentClient({
+    target: { baseUrl: base },
+    pin: pin(),
+    deviceId: p.deviceId,
+    device: dev,
+    resumeFromSeq: last,
+    epoch: c.epoch,
+  });
   const replayed: string[] = [];
   let gap = false;
   c2.on("event", (e) => replayed.push(e));
@@ -205,8 +324,15 @@ test("websocket: hello/welcome, RPC, deadlines, cancellation, sequenced events +
   const closed = new Promise<string>((r) => c2.on("close", r));
   runtime.revokeDevice(p.deviceId);
   await closed;
-  await assert.rejects(() => openSession({ baseUrl: base }, p.deviceId, pin().environmentId, dev), (e: RpcError) => e.code === "unauthenticated" || e.code === "rate_limited");
-  const old = await httpJson(`${base}/v1/rpc`, { method: "POST", token: c2.sessionInfo!.token, body: { method: "spaces.list", params: {} } });
+  await assert.rejects(
+    () => openSession({ baseUrl: base }, p.deviceId, pin().environmentId, dev),
+    (e: RpcError) => e.code === "unauthenticated" || e.code === "rate_limited",
+  );
+  const old = await httpJson(`${base}/v1/rpc`, {
+    method: "POST",
+    token: c2.sessionInfo!.token,
+    body: { method: "spaces.list", params: {} },
+  });
   assert.equal(old.status, 401);
 });
 
@@ -217,7 +343,11 @@ test("session renewal extends access; sessions are bound to the environment key"
   const r = await httpJson(`${base}/v1/session/renew`, { method: "POST", token: p.session.token });
   assert.equal(r.status, 200);
   assert.notEqual(r.json.result.sessionId, p.session.sessionId);
-  const use = await httpJson(`${base}/v1/rpc`, { method: "POST", token: r.json.result.token, body: { method: "spaces.list", params: {} } });
+  const use = await httpJson(`${base}/v1/rpc`, {
+    method: "POST",
+    token: r.json.result.token,
+    body: { method: "spaces.list", params: {} },
+  });
   assert.equal(use.status, 200);
 });
 
@@ -232,7 +362,16 @@ test("key rotation: pinned clients follow a signed rotation; old sessions die", 
   const doc = await fetchIdentity({ baseUrl: base });
   assert.ok(verifyRotation(before, doc), "rotation chain verifies against the old pin");
   assert.equal(verifyRotation("0".repeat(64), doc), false);
-  assert.equal((await httpJson(`${base}/v1/rpc`, { method: "POST", token: p.session.token, body: { method: "spaces.list", params: {} } })).status, 401);
+  assert.equal(
+    (
+      await httpJson(`${base}/v1/rpc`, {
+        method: "POST",
+        token: p.session.token,
+        body: { method: "spaces.list", params: {} },
+      })
+    ).status,
+    401,
+  );
   // Re-authenticating with the device key still works (device authorization survives key rotation).
   const s = await openSession({ baseUrl: base }, p.deviceId, idBefore, dev);
   assert.ok(s.token);
@@ -241,14 +380,26 @@ test("key rotation: pinned clients follow a signed rotation; old sessions die", 
 test("environment mismatch: a client pinned to another environment refuses this route", async () => {
   const dev = loadOrCreateDevice(await mkdtemp(join(tmpdir(), "melon-dev8-")), "mm");
   await assert.rejects(
-    () => pairDevice({ baseUrl: base }, { environmentId: "11111111-1111-1111-1111-111111111111", fingerprint: pin().fingerprint }, "x", dev),
+    () =>
+      pairDevice(
+        { baseUrl: base },
+        { environmentId: "11111111-1111-1111-1111-111111111111", fingerprint: pin().fingerprint },
+        "x",
+        dev,
+      ),
     (e: RpcError) => e.code === "environment_mismatch",
   );
 });
 
 test("never silently downgrade: plaintext http to a non-loopback address is refused; https needs a pin", async () => {
-  await assert.rejects(() => fetchIdentity({ baseUrl: "http://192.168.1.50:8788" }), (e: RpcError) => e.code === "permission_denied");
-  await assert.rejects(() => fetchIdentity({ baseUrl: "https://192.168.1.50:8788" }), (e: RpcError) => e.code === "permission_denied");
+  await assert.rejects(
+    () => fetchIdentity({ baseUrl: "http://192.168.1.50:8788" }),
+    (e: RpcError) => e.code === "permission_denied",
+  );
+  await assert.rejects(
+    () => fetchIdentity({ baseUrl: "https://192.168.1.50:8788" }),
+    (e: RpcError) => e.code === "permission_denied",
+  );
 });
 
 test("exposure requires TLS: non-loopback plaintext refused; TLS server pins its certificate", async () => {
@@ -260,10 +411,23 @@ test("exposure requires TLS: non-loopback plaintext refused; TLS server pins its
   assert.ok(tlsFp);
   const id = await fetchIdentity({ baseUrl: url, tlsFingerprint: tlsFp });
   assert.equal(id.environmentId, pin().environmentId);
-  await assert.rejects(() => fetchIdentity({ baseUrl: url, tlsFingerprint: "0".repeat(64) }), /fingerprint mismatch|unavailable/i);
+  await assert.rejects(
+    () => fetchIdentity({ baseUrl: url, tlsFingerprint: "0".repeat(64) }),
+    /fingerprint mismatch|unavailable/i,
+  );
   const dev = loadOrCreateDevice(await mkdtemp(join(tmpdir(), "melon-dev9-")), "tls");
-  const p = await pairDevice({ baseUrl: url, tlsFingerprint: tlsFp }, pin(), runtime.auth.createPairingToken({}).token, dev);
-  const c = new EnvironmentClient({ target: { baseUrl: url, tlsFingerprint: tlsFp }, pin: pin(), deviceId: p.deviceId, device: dev });
+  const p = await pairDevice(
+    { baseUrl: url, tlsFingerprint: tlsFp },
+    pin(),
+    runtime.auth.createPairingToken({}).token,
+    dev,
+  );
+  const c = new EnvironmentClient({
+    target: { baseUrl: url, tlsFingerprint: tlsFp },
+    pin: pin(),
+    deviceId: p.deviceId,
+    device: dev,
+  });
   await c.connect();
   assert.ok(Array.isArray(await c.call("spaces.list", {})));
   c.close();

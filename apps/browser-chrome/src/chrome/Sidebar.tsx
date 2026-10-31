@@ -21,8 +21,18 @@ const TOOL_TABS: { kind: keyof typeof PANE; label: string }[] = [
 ];
 
 export function Sidebar(): ReactNode {
-  const { spaces, activeSpace, activeSpaceId, setActiveSpace, tabs, activeTabId, openTab, closeTab, setActiveTab, createSpace } =
-    useApp();
+  const {
+    spaces,
+    activeSpace,
+    activeSpaceId,
+    setActiveSpace,
+    tabs,
+    activeTabId,
+    openTab,
+    closeTab,
+    setActiveTab,
+    createSpace,
+  } = useApp();
   const [switcher, setSwitcher] = useState<Switcher>("tabs");
 
   const newSpace = async () => {
@@ -48,8 +58,14 @@ export function Sidebar(): ReactNode {
       <div className="tablist">
         {switcher === "tabs" && (
           <>
-            <div className="muted" style={{ fontSize: 10, padding: "4px 8px" }}>OPEN TABS</div>
-            {tabs.length === 0 && <div className="muted" style={{ padding: 8, fontSize: 11 }}>No tabs open</div>}
+            <div className="muted" style={{ fontSize: 10, padding: "4px 8px" }}>
+              OPEN TABS
+            </div>
+            {tabs.length === 0 && (
+              <div className="muted" style={{ padding: 8, fontSize: 11 }}>
+                No tabs open
+              </div>
+            )}
             {tabs.map((t) => (
               <div
                 key={t.id}
@@ -57,17 +73,31 @@ export function Sidebar(): ReactNode {
                 onClick={() => setActiveTab(t.id)}
               >
                 <span>{t.title}</span>
-                <span className="close" onClick={(e) => { e.stopPropagation(); closeTab(t.id); }}>✕</span>
+                <span
+                  className="close"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    closeTab(t.id);
+                  }}
+                >
+                  ✕
+                </span>
               </div>
             ))}
-            <div className="muted" style={{ fontSize: 10, padding: "10px 8px 4px" }}>WORKSPACE</div>
-            {activeSpace?.folder
-              ? TOOL_TABS.map((t) => (
-                  <div key={t.kind} className="tab-row" onClick={() => openTool(t.kind, t.label)}>
-                    <span>＋ {t.label}</span>
-                  </div>
-                ))
-              : <div className="muted" style={{ padding: 8, fontSize: 11 }}>Browse Space (no folder) — web tabs only</div>}
+            <div className="muted" style={{ fontSize: 10, padding: "10px 8px 4px" }}>
+              WORKSPACE
+            </div>
+            {activeSpace?.folder ? (
+              TOOL_TABS.map((t) => (
+                <div key={t.kind} className="tab-row" onClick={() => openTool(t.kind, t.label)}>
+                  <span>＋ {t.label}</span>
+                </div>
+              ))
+            ) : (
+              <div className="muted" style={{ padding: 8, fontSize: 11 }}>
+                Browse Space (no folder) — web tabs only
+              </div>
+            )}
           </>
         )}
         {switcher !== "tabs" && (
@@ -89,10 +119,14 @@ export function Sidebar(): ReactNode {
             onClick={() => setActiveSpace(s.id)}
           >
             {s.icon ?? s.name.slice(0, 1).toUpperCase()}
-            <span className="badge"><StatusDot status={"idle" as AmbientKind} /></span>
+            <span className="badge">
+              <StatusDot status={"idle" as AmbientKind} />
+            </span>
           </div>
         ))}
-        <div className="space-icon" title="New Space" onClick={newSpace}>＋</div>
+        <div className="space-icon" title="New Space" onClick={newSpace}>
+          ＋
+        </div>
       </div>
     </div>
   );

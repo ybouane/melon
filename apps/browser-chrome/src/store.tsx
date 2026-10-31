@@ -3,15 +3,7 @@
  * active Space (= active project), and per-Space tabs. Domain data lives in the Core; this is
  * just view state. Everything is a tab: web page · file (editor) · tool.
  */
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useClient, useConnected, useCoreEvent } from "@melon/client";
 import type { PaneKind } from "@melon/layout";
 import type { Space, SpaceId } from "@melon/types";
@@ -127,7 +119,18 @@ export function AppProvider(props: { children: ReactNode }): ReactNode {
       closeTab,
       setActiveTab,
     };
-  }, [connected, spaces, activeSpaceId, tabsBySpace, activeBySpace, refreshSpaces, createSpace, openTab, closeTab, setActiveTab]);
+  }, [
+    connected,
+    spaces,
+    activeSpaceId,
+    tabsBySpace,
+    activeBySpace,
+    refreshSpaces,
+    createSpace,
+    openTab,
+    closeTab,
+    setActiveTab,
+  ]);
 
   return <Ctx.Provider value={value}>{props.children}</Ctx.Provider>;
 }

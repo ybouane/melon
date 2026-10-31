@@ -28,7 +28,11 @@ export interface ListenOptions {
   launchedBy?: string;
 }
 
-export interface Exposure { enabled: boolean; host: string; port: number }
+export interface Exposure {
+  enabled: boolean;
+  host: string;
+  port: number;
+}
 
 export class RemoteRuntime {
   readonly db: Db;
@@ -39,7 +43,10 @@ export class RemoteRuntime {
   private router: Router | null = null;
   private lastListen: ListenOptions | null = null;
 
-  constructor(readonly ctx: CoreContext, readonly coreVersion: string) {
+  constructor(
+    readonly ctx: CoreContext,
+    readonly coreVersion: string,
+  ) {
     const db = ctx.getDb();
     if (!db) throw new Error("SQLite state is unavailable (better-sqlite3 failed to load)");
     this.db = db;
@@ -48,11 +55,19 @@ export class RemoteRuntime {
     this.auth = new AuthManager({ db: this.db, identity: this.identity, audit: this.audit, home: ctx.config.home });
   }
 
-  attachRouter(r: Router): void { this.router = r; }
+  attachRouter(r: Router): void {
+    this.router = r;
+  }
 
-  private exposureFile(): string { return join(this.ctx.config.home, "environment", "exposure.json"); }
+  private exposureFile(): string {
+    return join(this.ctx.config.home, "environment", "exposure.json");
+  }
   loadExposure(): (Exposure & { tls: boolean }) | null {
-    try { return existsSync(this.exposureFile()) ? JSON.parse(readFileSync(this.exposureFile(), "utf8")) : null; } catch { return null; }
+    try {
+      return existsSync(this.exposureFile()) ? JSON.parse(readFileSync(this.exposureFile(), "utf8")) : null;
+    } catch {
+      return null;
+    }
   }
   saveExposure(e: Exposure & { tls: boolean }): void {
     mkdirSync(join(this.ctx.config.home, "environment"), { recursive: true, mode: 0o700 });
@@ -67,15 +82,31 @@ export class RemoteRuntime {
     const wantTls = o.tls ?? !loop;
     const tls = wantTls ? await loadOrCreateTls(this.ctx.config.home, o.extraHosts ?? []) : undefined;
     const server = await startRemoteServer({
-      ctx: this.ctx, router: this.router, auth: this.auth, identity: this.identity, audit: this.audit,
-      coreVersion: this.coreVersion, host, port: o.port ?? 0, tls, allowInsecureHttp: o.allowInsecureHttp,
-      extraHosts: o.extraHosts, managedBy: o.managedBy,
+      ctx: this.ctx,
+      router: this.router,
+      auth: this.auth,
+      identity: this.identity,
+      audit: this.audit,
+      coreVersion: this.coreVersion,
+      host,
+      port: o.port ?? 0,
+      tls,
+      allowInsecureHttp: o.allowInsecureHttp,
+      extraHosts: o.extraHosts,
+      managedBy: o.managedBy,
     });
     this.server = server;
     this.lastListen = o;
     writeInstance(this.ctx.config.home, {
-      pid: process.pid, host: server.host, port: server.port, tls: server.tls, version: this.coreVersion,
-      environmentId: this.identity.file.environmentId, startedAt: Date.now(), managedBy: o.managedBy ?? "foreground", launchedBy: o.launchedBy,
+      pid: process.pid,
+      host: server.host,
+      port: server.port,
+      tls: server.tls,
+      version: this.coreVersion,
+      environmentId: this.identity.file.environmentId,
+      startedAt: Date.now(),
+      managedBy: o.managedBy ?? "foreground",
+      launchedBy: o.launchedBy,
     });
     return server;
   }
@@ -83,7 +114,10 @@ export class RemoteRuntime {
   async stopListening(): Promise<void> {
     const s = this.server;
     this.server = null;
-    if (s) { await s.close(); removeInstance(this.ctx.config.home); }
+    if (s) {
+      await s.close();
+      removeInstance(this.ctx.config.home);
+    }
   }
 
   /** Base URLs another device can use to reach this Core directly (LAN addresses when exposed). */
@@ -119,11 +153,15 @@ export class RemoteRuntime {
     this.server?.dropDevice(id);
   }
 
-  scopesOrDefault(s?: string[]): Scope[] | undefined { return s as Scope[] | undefined; }
+  scopesOrDefault(s?: string[]): Scope[] | undefined {
+    return s as Scope[] | undefined;
+  }
 
   async dispose(): Promise<void> {
     await this.stopListening();
   }
 
-  get listenOptions(): ListenOptions | null { return this.lastListen; }
+  get listenOptions(): ListenOptions | null {
+    return this.lastListen;
+  }
 }

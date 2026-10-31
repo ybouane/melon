@@ -16,7 +16,9 @@ export function openDb(home: string, file = "state.db"): Db {
   try {
     Database = require("better-sqlite3");
   } catch (e) {
-    throw new Error(`better-sqlite3 is required for Melon Remote state but could not be loaded: ${(e as Error).message}`);
+    throw new Error(
+      `better-sqlite3 is required for Melon Remote state but could not be loaded: ${(e as Error).message}`,
+    );
   }
   const db = new Database(join(home, "environment", file));
   db.pragma("journal_mode = WAL");
@@ -61,5 +63,7 @@ function migrate(db: Db): void {
     `);
     v = 2;
   }
-  db.prepare("INSERT INTO meta(key,value) VALUES('schema',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(Math.max(v, SCHEMA_VERSION)));
+  db.prepare("INSERT INTO meta(key,value) VALUES('schema',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(
+    String(Math.max(v, SCHEMA_VERSION)),
+  );
 }

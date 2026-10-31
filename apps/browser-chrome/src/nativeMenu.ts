@@ -5,9 +5,7 @@
  * the pick via window.__melonMenu.pick. Off-engine (e.g. a tool opened in a normal browser during dev) it
  * resolves to null after a short timeout, so callers can fall back.
  */
-export type MenuItem =
-  | { id: string; label: string; enabled?: boolean }
-  | { type: "separator" };
+export type MenuItem = { id: string; label: string; enabled?: boolean } | { type: "separator" };
 
 /** Prefix the engine matches on the console line (must stay in sync with melon_engine.mm). */
 const MARKER = "__MELON_NATIVE_MENU__";

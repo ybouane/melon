@@ -19,7 +19,11 @@ export function loadOrCreateDevice(home: string, name?: string): DeviceIdentity 
   const dir = join(home, "environment");
   const f = join(dir, "device.json");
   let meta: { name: string; publicKey: string; id: string } | null = null;
-  try { if (existsSync(f)) meta = JSON.parse(readFileSync(f, "utf8")); } catch { meta = null; }
+  try {
+    if (existsSync(f)) meta = JSON.parse(readFileSync(f, "utf8"));
+  } catch {
+    meta = null;
+  }
   let priv = getSecret(home, SECRET);
   if (!meta || !priv) {
     const pair = generateEd25519();

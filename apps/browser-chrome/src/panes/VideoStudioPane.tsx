@@ -13,7 +13,10 @@ import { saveBlob, getAutosave, setAutosave } from "./save.js";
 import { computeGeo, paintComposition, rscaleFor, type Annotation, type Pt, type FrameOpts } from "./editorCompose.js";
 import { FontPicker, EDITOR_CONTROLS_CSS } from "./editorControls.js";
 
-interface Preset { name: string; ratio: number | null }
+interface Preset {
+  name: string;
+  ratio: number | null;
+}
 const PRESETS: Preset[] = [
   { name: "Default", ratio: null },
   { name: "1:1", ratio: 1 },
@@ -23,8 +26,14 @@ const PRESETS: Preset[] = [
   { name: "3:4", ratio: 3 / 4 },
 ];
 const GRADIENTS: [string, string][] = [
-  ["#667eea", "#764ba2"], ["#f093fb", "#f5576c"], ["#4facfe", "#00f2fe"], ["#43e97b", "#38f9d7"],
-  ["#fa709a", "#fee140"], ["#30cfd0", "#330867"], ["#0b0b0d", "#3a3a40"], ["#e2e2e7", "#ffffff"],
+  ["#667eea", "#764ba2"],
+  ["#f093fb", "#f5576c"],
+  ["#4facfe", "#00f2fe"],
+  ["#43e97b", "#38f9d7"],
+  ["#fa709a", "#fee140"],
+  ["#30cfd0", "#330867"],
+  ["#0b0b0d", "#3a3a40"],
+  ["#e2e2e7", "#ffffff"],
 ];
 const COLORS = ["#ff3b30", "#ff9500", "#ffd60a", "#34c759", "#0a84ff", "#5e5ce6", "#ffffff", "#1c1c1e"];
 type Tool = "none" | "pen" | "highlight" | "arrow" | "rect";
@@ -70,9 +79,22 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [redo, setRedo] = useState<Annotation[]>([]);
   const [draft, setDraft] = useState<Annotation | null>(null);
-  const doUndo = () => setAnnotations((a) => { if (!a.length) return a; setRedo((r) => [...r, a[a.length - 1]!]); return a.slice(0, -1); });
-  const doRedo = () => setRedo((r) => { if (!r.length) return r; setAnnotations((a) => [...a, r[r.length - 1]!]); return r.slice(0, -1); });
-  const pickTool = (t: Tool) => { setTool(t); if (t === "highlight") setColor("#ffd60a"); };
+  const doUndo = () =>
+    setAnnotations((a) => {
+      if (!a.length) return a;
+      setRedo((r) => [...r, a[a.length - 1]!]);
+      return a.slice(0, -1);
+    });
+  const doRedo = () =>
+    setRedo((r) => {
+      if (!r.length) return r;
+      setAnnotations((a) => [...a, r[r.length - 1]!]);
+      return r.slice(0, -1);
+    });
+  const pickTool = (t: Tool) => {
+    setTool(t);
+    if (t === "highlight") setColor("#ffd60a");
+  };
 
   // Build the offscreen <video> once.
   useEffect(() => {
@@ -91,14 +113,21 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       setReady(true);
       // A paused video at t=0 hasn't decoded a frame yet → the preview would be BLACK. Nudge the
       // playhead a hair to force the first frame to decode; the paint loop then shows it.
-      try { v.currentTime = Math.min(0.1, (v.duration || 1) * 0.01); } catch { /* ignore */ }
+      try {
+        v.currentTime = Math.min(0.1, (v.duration || 1) * 0.01);
+      } catch {
+        /* ignore */
+      }
     };
     // First decoded frame is ready → drop the spinner.
     v.onseeked = () => setFirstFrame(true);
     v.oncanplay = () => setFirstFrame(true);
     v.ontimeupdate = () => setCur(v.currentTime);
     videoRef.current = v;
-    return () => { v.pause(); v.src = ""; };
+    return () => {
+      v.pause();
+      v.src = "";
+    };
   }, [clipId]);
 
   const sw = videoRef.current?.videoWidth || 1280;
@@ -110,69 +139,112 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     if (!clipId || !ready || duration <= 0) return;
     let canceled = false;
     const fv = document.createElement("video");
-    fv.src = `/clip/${clipId}`; fv.muted = true; fv.crossOrigin = "anonymous"; fv.playsInline = true;
-    const N = 14, thumbH = 56;
+    fv.src = `/clip/${clipId}`;
+    fv.muted = true;
+    fv.crossOrigin = "anonymous";
+    fv.playsInline = true;
+    const N = 14,
+      thumbH = 56;
     const thumbW = Math.max(40, Math.round(thumbH * (sw / sh)));
     const strip = document.createElement("canvas");
-    strip.width = thumbW * N; strip.height = thumbH;
+    strip.width = thumbW * N;
+    strip.height = thumbH;
     const sctx = strip.getContext("2d")!;
     let i = 0;
     const next = () => {
       if (canceled) return;
-      if (i >= N) { setFilmstrip(strip.toDataURL("image/jpeg", 0.6)); return; }
+      if (i >= N) {
+        setFilmstrip(strip.toDataURL("image/jpeg", 0.6));
+        return;
+      }
       fv.currentTime = Math.min(Math.max(0, duration - 0.05), ((i + 0.5) / N) * duration);
     };
     fv.onseeked = () => {
       if (canceled) return;
-      try { sctx.drawImage(fv, i * thumbW, 0, thumbW, thumbH); } catch { /* not decodable yet */ }
-      i++; next();
+      try {
+        sctx.drawImage(fv, i * thumbW, 0, thumbW, thumbH);
+      } catch {
+        /* not decodable yet */
+      }
+      i++;
+      next();
     };
     fv.onloadeddata = () => next();
-    return () => { canceled = true; fv.src = ""; };
+    return () => {
+      canceled = true;
+      fv.src = "";
+    };
   }, [clipId, ready, duration, sw, sh]);
   // SHARED composition with the screenshot studio (editorCompose) → identical wrapping/spacing/grain.
-  const frameOpts: FrameOpts = useMemo(() => ({
-    padding, title, caption, titleFont, captionFont,
-    titleSize, captionSize, gradient, ratio: preset.ratio ?? null,
-  }), [padding, title, caption, titleFont, captionFont, titleSize, captionSize, gradient, preset]);
+  const frameOpts: FrameOpts = useMemo(
+    () => ({
+      padding,
+      title,
+      caption,
+      titleFont,
+      captionFont,
+      titleSize,
+      captionSize,
+      gradient,
+      ratio: preset.ratio ?? null,
+    }),
+    [padding, title, caption, titleFont, captionFont, titleSize, captionSize, gradient, preset],
+  );
   const geo = useMemo(() => computeGeo(sw, sh, frameOpts), [sw, sh, frameOpts]);
 
   // Single paint used by both preview and export. `vid` lets export drive a SEPARATE offscreen video so
   // the on-screen preview doesn't visibly play during export.
-  const paint = useCallback((ctx: CanvasRenderingContext2D, scale: number, vid?: HTMLVideoElement) => {
-    const v = vid ?? videoRef.current;
-    if (!v) return;
-    paintComposition(ctx, scale, {
-      geo, gradient, titleFont, captionFont,
-      media: v, mediaW: sw, mediaH: sh, crop: null, annotations, draft,
-    });
-  }, [geo, gradient, titleFont, captionFont, sw, sh, annotations, draft]);
+  const paint = useCallback(
+    (ctx: CanvasRenderingContext2D, scale: number, vid?: HTMLVideoElement) => {
+      const v = vid ?? videoRef.current;
+      if (!v) return;
+      paintComposition(ctx, scale, {
+        geo,
+        gradient,
+        titleFont,
+        captionFont,
+        media: v,
+        mediaW: sw,
+        mediaH: sh,
+        crop: null,
+        annotations,
+        draft,
+      });
+    },
+    [geo, gradient, titleFont, captionFont, sw, sh, annotations, draft],
+  );
 
   // Preview render. The rAF loop and the canvas sizing are SEPARATE effects, and the loop reads the
   // latest paint/geo through refs — so editing (annotations, padding, title…) never tears down and
   // recreates the loop, which previously blanked the canvas for a frame on every change (the flicker).
   const [view, setView] = useState({ scale: 1, w: 0, h: 0 });
-  const paintRef = useRef(paint); paintRef.current = paint;
-  const geoRef = useRef(geo); geoRef.current = geo;
+  const paintRef = useRef(paint);
+  paintRef.current = paint;
+  const geoRef = useRef(geo);
+  geoRef.current = geo;
 
   // Sizing only (when geo changes or the stage resizes); repaint immediately so the resize never shows
   // a blank frame.
   useEffect(() => {
-    const el = wrapRef.current, cv = canvasRef.current;
+    const el = wrapRef.current,
+      cv = canvasRef.current;
     if (!el || !cv || !ready) return;
     const fit = () => {
       const g = geoRef.current;
       const scale = Math.min((el.clientWidth - 48) / g.w, (el.clientHeight - 48) / g.h, 1);
       const dpr = window.devicePixelRatio || 1;
-      cv.width = Math.round(g.w * scale * dpr); cv.height = Math.round(g.h * scale * dpr);
-      cv.style.width = `${g.w * scale}px`; cv.style.height = `${g.h * scale}px`;
+      cv.width = Math.round(g.w * scale * dpr);
+      cv.height = Math.round(g.h * scale * dpr);
+      cv.style.width = `${g.w * scale}px`;
+      cv.style.height = `${g.h * scale}px`;
       const cx = cv.getContext("2d")!;
       cx.setTransform(dpr, 0, 0, dpr, 0, 0);
       paintRef.current(cx, scale);
       setView({ scale, w: g.w * scale, h: g.h * scale });
     };
     fit();
-    const ro = new ResizeObserver(fit); ro.observe(el);
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
     return () => ro.disconnect();
   }, [ready, geo]);
 
@@ -197,17 +269,35 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   useEffect(() => {
     const v = videoRef.current;
     if (!v) return;
-    const onTime = () => { if (v.currentTime >= trim[1]) { v.currentTime = trim[0]; if (!playing) v.pause(); } };
+    const onTime = () => {
+      if (v.currentTime >= trim[1]) {
+        v.currentTime = trim[0];
+        if (!playing) v.pause();
+      }
+    };
     v.addEventListener("timeupdate", onTime);
     return () => v.removeEventListener("timeupdate", onTime);
   }, [trim, playing]);
 
   const togglePlay = () => {
-    const v = videoRef.current; if (!v) return;
-    if (v.paused) { if (v.currentTime < trim[0] || v.currentTime >= trim[1]) v.currentTime = trim[0]; void v.play(); setPlaying(true); }
-    else { v.pause(); setPlaying(false); }
+    const v = videoRef.current;
+    if (!v) return;
+    if (v.paused) {
+      if (v.currentTime < trim[0] || v.currentTime >= trim[1]) v.currentTime = trim[0];
+      void v.play();
+      setPlaying(true);
+    } else {
+      v.pause();
+      setPlaying(false);
+    }
   };
-  const seek = (t: number) => { const v = videoRef.current; if (v) { v.currentTime = t; setCur(t); } };
+  const seek = (t: number) => {
+    const v = videoRef.current;
+    if (v) {
+      v.currentTime = t;
+      setCur(t);
+    }
+  };
 
   // Annotation drawing (coords in VIDEO-pixel space, offset by the video's placement in the frame).
   const toImg = (e: React.PointerEvent): Pt => {
@@ -231,10 +321,17 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     else setDraft({ ...draft, b: p });
   };
   const onUp = () => {
-    if (draft) { setAnnotations((a) => [...a, draft]); setRedo([]); setDraft(null); }
+    if (draft) {
+      setAnnotations((a) => [...a, draft]);
+      setRedo([]);
+      setDraft(null);
+    }
   };
 
-  const flash = (m: string) => { setToast(m); window.setTimeout(() => setToast(""), 1800); };
+  const flash = (m: string) => {
+    setToast(m);
+    window.setTimeout(() => setToast(""), 1800);
+  };
 
   // Export: record the composed canvas over the trimmed range. Drives a SEPARATE offscreen <video> so
   // the on-screen preview stays put (it used to visibly auto-play the preview during export).
@@ -242,20 +339,33 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     if (exporting || !clipId) return;
     setExporting(true);
     const ev = document.createElement("video");
-    ev.src = `/clip/${clipId}`; ev.muted = true; ev.crossOrigin = "anonymous"; ev.playsInline = true;
+    ev.src = `/clip/${clipId}`;
+    ev.muted = true;
+    ev.crossOrigin = "anonymous";
+    ev.playsInline = true;
     try {
-      await new Promise<void>((res, rej) => { ev.onloadeddata = () => res(); ev.onerror = () => rej(new Error("load")); });
+      await new Promise<void>((res, rej) => {
+        ev.onloadeddata = () => res();
+        ev.onerror = () => rej(new Error("load"));
+      });
       const out = document.createElement("canvas");
-      out.width = Math.round(geo.w); out.height = Math.round(geo.h);
+      out.width = Math.round(geo.w);
+      out.height = Math.round(geo.h);
       const octx = out.getContext("2d")!;
       const stream = out.captureStream(30);
       const { mime, ext } = pickMime();
       const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8_000_000 });
       const chunks: BlobPart[] = [];
-      rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-      const done = new Promise<void>((res) => { rec.onstop = () => res(); });
+      rec.ondataavailable = (e) => {
+        if (e.data.size) chunks.push(e.data);
+      };
+      const done = new Promise<void>((res) => {
+        rec.onstop = () => res();
+      });
       ev.currentTime = trim[0];
-      await new Promise((r) => { ev.onseeked = () => r(null); });
+      await new Promise((r) => {
+        ev.onseeked = () => r(null);
+      });
       // Start PLAYING before recording — otherwise the first rAF runs while ev.paused is still true
       // (play() is async) and the loop stopped instantly → an EMPTY file. Use a timeslice so chunks
       // flush periodically, and end on `ended`/trim-end (not `paused`).
@@ -267,7 +377,11 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       const draw = () => {
         paint(octx, 1, ev);
         if (!ev.ended && ev.currentTime < end) raf = requestAnimationFrame(draw);
-        else { cancelAnimationFrame(raf); ev.pause(); if (rec.state !== "inactive") rec.stop(); }
+        else {
+          cancelAnimationFrame(raf);
+          ev.pause();
+          if (rec.state !== "inactive") rec.stop();
+        }
       };
       raf = requestAnimationFrame(draw);
       await done;
@@ -287,7 +401,12 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       <style>{CSS + EDITOR_CONTROLS_CSS}</style>
       <div className="mln-toolbar stu-toolbar" style={{ flexWrap: "wrap", rowGap: 8 }}>
         {TOOLS.map((t) => (
-          <IconButton key={t.id} on={tool === t.id} title={t.label} onClick={() => pickTool(tool === t.id ? "none" : t.id)}>
+          <IconButton
+            key={t.id}
+            on={tool === t.id}
+            title={t.label}
+            onClick={() => pickTool(tool === t.id ? "none" : t.id)}
+          >
             <Icon name={t.icon} />
           </IconButton>
         ))}
@@ -330,7 +449,9 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
             />
           </div>
           {(!ready || !firstFrame) && (
-            <div className="stu-loading"><span className="stu-spinner" /> Loading recording…</div>
+            <div className="stu-loading">
+              <span className="stu-spinner" /> Loading recording…
+            </div>
           )}
         </div>
 
@@ -338,15 +459,30 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
           <PanelSection label="Size">
             <div className="stu-presets">
               {PRESETS.map((p) => (
-                <button key={p.name} className={`stu-preset${preset.name === p.name ? " is-on" : ""}`} onClick={() => setPreset(p)}>{p.name}</button>
+                <button
+                  key={p.name}
+                  className={`stu-preset${preset.name === p.name ? " is-on" : ""}`}
+                  onClick={() => setPreset(p)}
+                >
+                  {p.name}
+                </button>
               ))}
             </div>
           </PanelSection>
           <PanelSection label="Background">
             <div className="stu-grads">
-              <button className={`stu-grad stu-grad--none${gradient === null ? " is-on" : ""}`} title="Transparent" onClick={() => setGradient(null)} />
+              <button
+                className={`stu-grad stu-grad--none${gradient === null ? " is-on" : ""}`}
+                title="Transparent"
+                onClick={() => setGradient(null)}
+              />
               {GRADIENTS.map((g, i) => (
-                <button key={i} className={`stu-grad${gradient === g ? " is-on" : ""}`} style={{ background: `linear-gradient(135deg, ${g[0]}, ${g[1]})` }} onClick={() => setGradient(g)} />
+                <button
+                  key={i}
+                  className={`stu-grad${gradient === g ? " is-on" : ""}`}
+                  style={{ background: `linear-gradient(135deg, ${g[0]}, ${g[1]})` }}
+                  onClick={() => setGradient(g)}
+                />
               ))}
             </div>
           </PanelSection>
@@ -358,7 +494,10 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
             {title.trim() !== "" && (
               <div className="edtextopts">
                 <FontPicker value={titleFont} onChange={setTitleFont} />
-                <div className="edsizerow"><span className="mln-label">Size</span><Slider value={titleSize} min={40} max={260} onChange={setTitleSize} /></div>
+                <div className="edsizerow">
+                  <span className="mln-label">Size</span>
+                  <Slider value={titleSize} min={40} max={260} onChange={setTitleSize} />
+                </div>
               </div>
             )}
           </PanelSection>
@@ -367,22 +506,38 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
             {caption.trim() !== "" && (
               <div className="edtextopts">
                 <FontPicker value={captionFont} onChange={setCaptionFont} />
-                <div className="edsizerow"><span className="mln-label">Size</span><Slider value={captionSize} min={20} max={160} onChange={setCaptionSize} /></div>
+                <div className="edsizerow">
+                  <span className="mln-label">Size</span>
+                  <Slider value={captionSize} min={20} max={160} onChange={setCaptionSize} />
+                </div>
               </div>
             )}
           </PanelSection>
           <PanelSection label="Save">
             <label className="stu-check">
-              <input type="checkbox" checked={askWhereToSave} onChange={(e) => { setAskWhereToSave(e.target.checked); setAutosave(!e.target.checked); }} />
+              <input
+                type="checkbox"
+                checked={askWhereToSave}
+                onChange={(e) => {
+                  setAskWhereToSave(e.target.checked);
+                  setAutosave(!e.target.checked);
+                }}
+              />
               <span>Ask where to save</span>
             </label>
-            <div className="stu-hint">{askWhereToSave ? "A Save dialog opens (defaults to Downloads)." : "Saves straight to Downloads."}</div>
+            <div className="stu-hint">
+              {askWhereToSave ? "A Save dialog opens (defaults to Downloads)." : "Saves straight to Downloads."}
+            </div>
           </PanelSection>
         </aside>
       </div>
 
       <Timeline
-        duration={duration} cur={cur} trim={trim} playing={playing} filmstrip={filmstrip}
+        duration={duration}
+        cur={cur}
+        trim={trim}
+        playing={playing}
+        filmstrip={filmstrip}
         onTogglePlay={togglePlay}
         onSeek={seek}
         onTrim={(t) => setTrim(t)}
@@ -394,9 +549,24 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
 
 /** Premium bottom timeline: filmstrip track, draggable trim handles, a live playhead, play/pause and a
  * centisecond timecode. Scrubbing stays inside the trimmed range. */
-function Timeline({ duration, cur, trim, playing, filmstrip, onTogglePlay, onSeek, onTrim }: {
-  duration: number; cur: number; trim: [number, number]; playing: boolean; filmstrip: string | null;
-  onTogglePlay: () => void; onSeek: (t: number) => void; onTrim: (t: [number, number]) => void;
+function Timeline({
+  duration,
+  cur,
+  trim,
+  playing,
+  filmstrip,
+  onTogglePlay,
+  onSeek,
+  onTrim,
+}: {
+  duration: number;
+  cur: number;
+  trim: [number, number];
+  playing: boolean;
+  filmstrip: string | null;
+  onTogglePlay: () => void;
+  onSeek: (t: number) => void;
+  onTrim: (t: [number, number]) => void;
 }): ReactNode {
   const trackRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<null | "start" | "end" | "scrub">(null);
@@ -412,13 +582,18 @@ function Timeline({ duration, cur, trim, playing, filmstrip, onTogglePlay, onSee
     else onSeek(Math.min(Math.max(t, trim[0]), trim[1]));
   };
   const down = (mode: "start" | "end" | "scrub") => (e: React.PointerEvent) => {
-    e.preventDefault(); e.stopPropagation();
+    e.preventDefault();
+    e.stopPropagation();
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
     dragRef.current = mode;
     apply(mode, timeAt(e.clientX));
   };
-  const onMove = (e: React.PointerEvent) => { if (dragRef.current) apply(dragRef.current, timeAt(e.clientX)); };
-  const onUp = () => { dragRef.current = null; };
+  const onMove = (e: React.PointerEvent) => {
+    if (dragRef.current) apply(dragRef.current, timeAt(e.clientX));
+  };
+  const onUp = () => {
+    dragRef.current = null;
+  };
   const selW = `${Math.max(0, ((trim[1] - trim[0]) / dur) * 100)}%`;
 
   return (
@@ -426,14 +601,25 @@ function Timeline({ duration, cur, trim, playing, filmstrip, onTogglePlay, onSee
       <button className="vid-play" onClick={onTogglePlay} title={playing ? "Pause" : "Play"}>
         <Icon name={playing ? "stop" : "play"} filled size={14} />
       </button>
-      <span className="vid-tc">{fmtMs(cur)}<span className="vid-tc-dim"> / {fmtMs(dur)}</span></span>
+      <span className="vid-tc">
+        {fmtMs(cur)}
+        <span className="vid-tc-dim"> / {fmtMs(dur)}</span>
+      </span>
       <div className="vid-track" ref={trackRef} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={onUp}>
-        <div className="vid-strip" style={filmstrip ? { backgroundImage: `url(${filmstrip})` } : undefined} onPointerDown={down("scrub")} />
+        <div
+          className="vid-strip"
+          style={filmstrip ? { backgroundImage: `url(${filmstrip})` } : undefined}
+          onPointerDown={down("scrub")}
+        />
         <div className="vid-dim" style={{ left: 0, width: pct(trim[0]) }} />
         <div className="vid-dim" style={{ left: pct(trim[1]), right: 0 }} />
         <div className="vid-sel" style={{ left: pct(trim[0]), width: selW }} />
-        <div className="vid-handle" style={{ left: pct(trim[0]) }} onPointerDown={down("start")}><span /></div>
-        <div className="vid-handle" style={{ left: pct(trim[1]) }} onPointerDown={down("end")}><span /></div>
+        <div className="vid-handle" style={{ left: pct(trim[0]) }} onPointerDown={down("start")}>
+          <span />
+        </div>
+        <div className="vid-handle" style={{ left: pct(trim[1]) }} onPointerDown={down("end")}>
+          <span />
+        </div>
         <div className="vid-playhead" style={{ left: pct(cur) }} />
       </div>
     </div>
@@ -443,7 +629,8 @@ function Timeline({ duration, cur, trim, playing, filmstrip, onTogglePlay, onSee
 // Prefer MP4 (H.264) so exports play everywhere; fall back to WebM only if the engine can't mux MP4.
 function pickMime(): { mime: string; ext: string } {
   const mp4 = ["video/mp4;codecs=h264", "video/mp4;codecs=avc1.42E01E", "video/mp4"];
-  for (const m of mp4) if (typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(m)) return { mime: m, ext: "mp4" };
+  for (const m of mp4)
+    if (typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(m)) return { mime: m, ext: "mp4" };
   for (const m of ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]) {
     if (typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(m)) return { mime: m, ext: "webm" };
   }

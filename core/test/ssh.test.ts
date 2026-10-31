@@ -34,20 +34,29 @@ let work: string, remoteHome: string, runtimes: string, sshLog: string, sshPids:
 
 async function until(cond: () => boolean | Promise<boolean>, ms = 20_000, what = "condition"): Promise<void> {
   const t = Date.now();
-  while (!(await cond())) { if (Date.now() - t > ms) throw new Error(`timeout waiting for ${what}`); await new Promise((r) => setTimeout(r, 100)); }
+  while (!(await cond())) {
+    if (Date.now() - t > ms) throw new Error(`timeout waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
 }
 
 /** Build a LIGHT runtime artifact (launcher -> this checkout via tsx) with a real manifest + index.json. */
 function buildArtifact(version = "0.0.1"): void {
   const stage = join(work, "stage", `melon-core-${version}`);
   mkdirSync(join(stage, "bin"), { recursive: true });
-  writeFileSync(join(stage, "bin", "melon-core"), `#!/bin/sh\ncd ${JSON.stringify(coreDir)}\nexport MELON_CORE_VERSION=${version}\nexec node --import tsx ${JSON.stringify(join(coreDir, "src", "cli.ts"))} "$@"\n`, { mode: 0o755 });
+  writeFileSync(
+    join(stage, "bin", "melon-core"),
+    `#!/bin/sh\ncd ${JSON.stringify(coreDir)}\nexport MELON_CORE_VERSION=${version}\nexec node --import tsx ${JSON.stringify(join(coreDir, "src", "cli.ts"))} "$@"\n`,
+    { mode: 0o755 },
+  );
   chmodSync(join(stage, "bin", "melon-core"), 0o755);
   writeFileSync(join(stage, "manifest.json"), JSON.stringify(buildManifest(stage, { version, os, arch })));
   mkdirSync(runtimes, { recursive: true });
   const file = `melon-core-${version}-${os}-${arch}.tar.gz`;
   execFileSync("tar", ["-czf", join(runtimes, file), "-C", join(work, "stage"), `melon-core-${version}`]);
-  const sha = createHash("sha256").update(readFileSync(join(runtimes, file))).digest("hex");
+  const sha = createHash("sha256")
+    .update(readFileSync(join(runtimes, file)))
+    .digest("hex");
   writeFileSync(join(runtimes, "index.json"), JSON.stringify([{ version, os, arch, path: file, sha256: sha }]));
 }
 
@@ -59,17 +68,48 @@ async function localCore(label: string, timings = {}) {
   const config = loadConfig();
   const ctx = createContext(config, new EventBus(), new SpaceStore(config));
   await ctx.store.init();
-  const sup = new EnvironmentSupervisor(ctx, { artifactDirs: [runtimes], watchNetwork: false, timings: { probeTimeoutMs: 1500, failbackMs: 400, backoffBaseMs: 200, backoffMaxMs: 1000, ...timings } });
+  const sup = new EnvironmentSupervisor(ctx, {
+    artifactDirs: [runtimes],
+    watchNetwork: false,
+    timings: { probeTimeoutMs: 1500, failbackMs: 400, backoffBaseMs: 200, backoffMaxMs: 1000, ...timings },
+  });
   const router = new Router(buildModules(ctx, { runtime: null, client: sup }));
   router.interceptor = sup;
   await router.init();
-  return { ctx, sup, router, home, async stop() { await sup.dispose(); await router.dispose(); ctx.getDb()?.close(); } };
+  return {
+    ctx,
+    sup,
+    router,
+    home,
+    async stop() {
+      await sup.dispose();
+      await router.dispose();
+      ctx.getDb()?.close();
+    },
+  };
 }
 
-const sshCommands = (): string[] => (existsSync(sshLog) ? readFileSync(sshLog, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.kind === "exec").map((e) => e.cmd as string) : []);
+const sshCommands = (): string[] =>
+  existsSync(sshLog)
+    ? readFileSync(sshLog, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l))
+        .filter((e) => e.kind === "exec")
+        .map((e) => e.cmd as string)
+    : [];
 const remoteData = (): string => join(remoteHome, ".melon-core", "data");
-const remoteInstance = (): { pid: number; port: number; managedBy: string; environmentId: string } => JSON.parse(readFileSync(join(remoteData(), "environment", "instance.json"), "utf8"));
-const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const remoteInstance = (): { pid: number; port: number; managedBy: string; environmentId: string } =>
+  JSON.parse(readFileSync(join(remoteData(), "environment", "instance.json"), "utf8"));
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 before(async () => {
   work = await mkdtemp(join(tmpdir(), "melon-sshtest-"));
@@ -82,7 +122,11 @@ before(async () => {
   mkdirSync(repo, { recursive: true });
   writeFileSync(join(repo, "README.md"), "# remote project\n");
   execFileSync("git", ["init", "-q"], { cwd: repo });
-  execFileSync("git", ["-c", "user.email=t@t.dev", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: repo });
+  execFileSync(
+    "git",
+    ["-c", "user.email=t@t.dev", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "init"],
+    { cwd: repo },
+  );
   buildArtifact();
   process.env.MELON_SSH_BIN = join(here, "fixtures", "fake-ssh.mjs");
   process.env.FAKE_REMOTE_HOME = remoteHome;
@@ -92,12 +136,20 @@ before(async () => {
 
 after(() => {
   // never leave the temporary remote Core running
-  try { const i = remoteInstance(); if (alive(i.pid)) process.kill(i.pid, "SIGTERM"); } catch { /* none */ }
+  try {
+    const i = remoteInstance();
+    if (alive(i.pid)) process.kill(i.pid, "SIGTERM");
+  } catch {
+    /* none */
+  }
 });
 
 test("ssh errors are classified into typed, actionable errors", () => {
   assert.equal(classifySshError("Host key verification failed.", "h").details?.["kind"], "host-key-unknown");
-  assert.equal(classifySshError("@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@", "h").details?.["kind"], "host-key-changed");
+  assert.equal(
+    classifySshError("@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@", "h").details?.["kind"],
+    "host-key-changed",
+  );
   assert.equal(classifySshError("h: Permission denied (publickey).", "h").code, "unauthenticated");
   assert.equal(classifySshError("ssh: Could not resolve hostname h", "h").code, "unavailable");
 });
@@ -133,12 +185,20 @@ test("a new Core instance reconnects to the SAME environment from the persisted 
   const ctx = createContext(config, new EventBus(), new SpaceStore(config));
   await ctx.store.init();
   const before = sshCommands().filter((c) => /cat > /.test(c)).length;
-  const sup = new EnvironmentSupervisor(ctx, { artifactDirs: [runtimes], watchNetwork: false, timings: { probeTimeoutMs: 1500, backoffBaseMs: 200 } });
+  const sup = new EnvironmentSupervisor(ctx, {
+    artifactDirs: [runtimes],
+    watchNetwork: false,
+    timings: { probeTimeoutMs: 1500, backoffBaseMs: 200 },
+  });
   sup.autoconnect();
   const id = sup.list()[0]!.environmentId;
   await until(() => sup.list()[0]?.state === "connected", 30_000, "reconnect");
   assert.equal(sup.list()[0]!.environmentId, id);
-  assert.equal(sshCommands().filter((c) => /cat > /.test(c)).length, before, "no second upload: existing runtime + running Core reused");
+  assert.equal(
+    sshCommands().filter((c) => /cat > /.test(c)).length,
+    before,
+    "no second upload: existing runtime + running Core reused",
+  );
   await sup.dispose();
   ctx.getDb()?.close();
 });
@@ -146,21 +206,30 @@ test("a new Core instance reconnects to the SAME environment from the persisted 
 test("remote execution goes through the remote Core RPC: fs/git/search/pty/agents — no per-command ssh", async () => {
   const a = await localCore("b");
   await a.sup.addSsh("fakehost");
-  const space = (await a.router.dispatch("spaces.create", { name: "Remote", folder: { path: repo, ssh: "fakehost" } })) as Space;
+  const space = (await a.router.dispatch("spaces.create", {
+    name: "Remote",
+    folder: { path: repo, ssh: "fakehost" },
+  })) as Space;
   const cmdsBefore = sshCommands().length;
 
   const tree = (await a.router.dispatch("fs.tree", { spaceId: space.id, dir: "." })) as { name: string }[];
   assert.ok(tree.some((e) => e.name === "README.md"));
   await a.router.dispatch("fs.write", { spaceId: space.id, path: "notes.txt", content: "written via remote core\n" });
   assert.equal(readFileSync(join(repo, "notes.txt"), "utf8"), "written via remote core\n");
-  assert.equal(((await a.router.dispatch("fs.read", { spaceId: space.id, path: "notes.txt" })) as { content: string }).content, "written via remote core\n");
+  assert.equal(
+    ((await a.router.dispatch("fs.read", { spaceId: space.id, path: "notes.txt" })) as { content: string }).content,
+    "written via remote core\n",
+  );
   const status = (await a.router.dispatch("git.status", { spaceId: space.id })) as { files: { path: string }[] };
   assert.ok(status.files.some((f) => f.path === "notes.txt"));
   const hits = (await a.router.dispatch("search.query", { spaceId: space.id, query: "remote project" })) as unknown[];
   assert.ok(hits.length >= 1);
   const files = (await a.router.dispatch("search.files", { spaceId: space.id, query: "READ" })) as string[];
   assert.ok(files.some((f) => f.includes("README")));
-  await assert.rejects(() => a.router.dispatch("fs.read", { spaceId: space.id, path: "../../../etc/passwd" }), /escapes|permission/i);
+  await assert.rejects(
+    () => a.router.dispatch("fs.read", { spaceId: space.id, path: "../../../etc/passwd" }),
+    /escapes|permission/i,
+  );
 
   // Space mapping: the local Space now names its environment + the remote Space (no duplicate on re-use).
   const after = (await a.router.dispatch("spaces.get", { id: space.id })) as Space;
@@ -169,17 +238,35 @@ test("remote execution goes through the remote Core RPC: fs/git/search/pty/agent
 
   // Terminals: Core-owned remote PTY, bytes streamed back through the shared link, input forwarded.
   let out = "";
-  a.ctx.streamOut = (f) => { if (f.t === "stream.data") out += f.data; };
-  const t = (await a.router.dispatch("pty.create", { spaceId: space.id, cols: 80, rows: 24, sid: "r1", shell: "/bin/sh" })) as { id: string };
+  a.ctx.streamOut = (f) => {
+    if (f.t === "stream.data") out += f.data;
+  };
+  const t = (await a.router.dispatch("pty.create", {
+    spaceId: space.id,
+    cols: 80,
+    rows: 24,
+    sid: "r1",
+    shell: "/bin/sh",
+  })) as { id: string };
   a.router.routeStreamData(t.id, "echo remote-pty-$((6*7))\n");
   await until(() => out.includes("remote-pty-42"), 10_000, "remote pty output");
 
   // Agents run on the remote Core; events and Space ids are translated back.
   const events: { runId: string; event: { t: string; state?: string } }[] = [];
-  a.ctx.bus.subscribe((e, p) => { if (e === "agent.event") events.push(p as never); });
-  const run = (await a.router.dispatch("agents.start", { spaceId: space.id, model: "mock", request: { cwd: "x", prompt: "remote hello" } })) as AgentRun;
+  a.ctx.bus.subscribe((e, p) => {
+    if (e === "agent.event") events.push(p as never);
+  });
+  const run = (await a.router.dispatch("agents.start", {
+    spaceId: space.id,
+    model: "mock",
+    request: { cwd: "x", prompt: "remote hello" },
+  })) as AgentRun;
   assert.equal(run.spaceId, space.id, "run is reported against the LOCAL space id");
-  await until(() => events.some((e) => e.runId === run.id && e.event.t === "status" && e.event.state === "done"), 10_000, "remote agent done");
+  await until(
+    () => events.some((e) => e.runId === run.id && e.event.t === "status" && e.event.state === "done"),
+    10_000,
+    "remote agent done",
+  );
   const hist = (await a.router.dispatch("agents.events", { runId: run.id })) as { events: unknown[] };
   assert.ok(hist.events.length > 5, "history fetched from the remote durable log");
   await a.stop();
@@ -189,22 +276,33 @@ test("SSH tunnel self-heals after the connection is killed, and the remote Core 
   const a = await localCore("c");
   await a.sup.addSsh("fakehost");
   const env = a.sup.list()[0]!;
-  const space = (await a.router.dispatch("spaces.create", { name: "R2", folder: { path: repo, ssh: "fakehost" } })) as Space;
+  const space = (await a.router.dispatch("spaces.create", {
+    name: "R2",
+    folder: { path: repo, ssh: "fakehost" },
+  })) as Space;
   await a.router.dispatch("fs.tree", { spaceId: space.id, dir: "." });
 
   // Kill every live ssh tunnel process (a network drop). The supervisor must reconnect on its own.
-  for (const pid of readFileSync(sshPids, "utf8").split("\n").filter(Boolean).map(Number)) if (alive(pid)) process.kill(pid, "SIGKILL");
+  for (const pid of readFileSync(sshPids, "utf8").split("\n").filter(Boolean).map(Number))
+    if (alive(pid)) process.kill(pid, "SIGKILL");
   await until(() => a.sup.list()[0]!.state !== "connected", 10_000, "state to drop");
   await until(() => a.sup.list()[0]!.state === "connected", 30_000, "reconnect after tunnel loss");
-  assert.ok((await a.router.dispatch("fs.tree", { spaceId: space.id, dir: "." }) as unknown[]).length > 0, "calls work again, same environment");
+  assert.ok(
+    ((await a.router.dispatch("fs.tree", { spaceId: space.id, dir: "." })) as unknown[]).length > 0,
+    "calls work again, same environment",
+  );
   assert.equal(a.sup.list()[0]!.environmentId, env.environmentId);
 
   // Restart the remote Core (new loopback port, new pid): the tunnel is re-pointed and the link recovers.
   const inst = remoteInstance();
   process.kill(inst.pid, "SIGTERM");
   await until(() => !alive(inst.pid), 10_000, "remote core exit");
-  await until(() => a.sup.list()[0]!.state === "connected" && remoteInstance().pid !== inst.pid, 60_000, "remote core restarted + relinked");
-  assert.ok((await a.router.dispatch("fs.tree", { spaceId: space.id, dir: "." }) as unknown[]).length > 0);
+  await until(
+    () => a.sup.list()[0]!.state === "connected" && remoteInstance().pid !== inst.pid,
+    60_000,
+    "remote core restarted + relinked",
+  );
+  assert.ok(((await a.router.dispatch("fs.tree", { spaceId: space.id, dir: "." })) as unknown[]).length > 0);
   await a.stop();
 });
 
@@ -216,8 +314,14 @@ test("a second device pairs to the SAME environment without duplicating Spaces; 
   assert.equal(s1.environmentId, s2.environmentId, "same environment id from both devices");
   assert.equal(sshCommands().filter((c) => /cat > .*\.upload/.test(c)).length, 1, "runtime was uploaded once in total");
 
-  const sa = (await a.router.dispatch("spaces.create", { name: "Shared", folder: { path: repo, ssh: "fakehost" } })) as Space;
-  const sb = (await b.router.dispatch("spaces.create", { name: "Shared", folder: { path: repo, ssh: "fakehost" } })) as Space;
+  const sa = (await a.router.dispatch("spaces.create", {
+    name: "Shared",
+    folder: { path: repo, ssh: "fakehost" },
+  })) as Space;
+  const sb = (await b.router.dispatch("spaces.create", {
+    name: "Shared",
+    folder: { path: repo, ssh: "fakehost" },
+  })) as Space;
   await a.router.dispatch("fs.tree", { spaceId: sa.id, dir: "." });
   await b.router.dispatch("fs.tree", { spaceId: sb.id, dir: "." });
   // Only ONE remote Space for the path on the environment.
@@ -239,7 +343,13 @@ test("a second device pairs to the SAME environment without duplicating Spaces; 
     { id: "ssh", kind: "ssh", priority: 30, enabled: true, sshHost: "fakehost" },
   ]);
   // (http to a loopback address is the only plaintext route ever allowed)
-  await until(() => a.sup.list()[0]!.activeRoute === "lan" || a.sup.list()[0]!.routes.find((r) => r.id === "lan1")?.state === "healthy", 15_000, "fail back to preferred route");
+  await until(
+    () =>
+      a.sup.list()[0]!.activeRoute === "lan" ||
+      a.sup.list()[0]!.routes.find((r) => r.id === "lan1")?.state === "healthy",
+    15_000,
+    "fail back to preferred route",
+  );
 
   // A route that reaches a DIFFERENT environment is refused (cryptographic identity check), never used.
   const other = await mkdtemp(join(tmpdir(), "melon-otherenv-"));
@@ -249,11 +359,22 @@ test("a second device pairs to the SAME environment without duplicating Spaces; 
     { id: "evil", kind: "lan", priority: 5, enabled: true, url: `http://127.0.0.1:${otherPort}` },
     { id: "ssh", kind: "ssh", priority: 30, enabled: true, sshHost: "fakehost" },
   ]);
-  await until(() => a.sup.list()[0]!.routes.find((r) => r.id === "evil")?.state === "denied", 15_000, "identity mismatch to be flagged");
+  await until(
+    () => a.sup.list()[0]!.routes.find((r) => r.id === "evil")?.state === "denied",
+    15_000,
+    "identity mismatch to be flagged",
+  );
   await new Promise((r) => setTimeout(r, 1500)); // several failback probes later...
-  assert.equal(a.sup.list()[0]!.routes.find((r) => r.id === "evil")?.state, "denied", "the impostor route stays refused");
+  assert.equal(
+    a.sup.list()[0]!.routes.find((r) => r.id === "evil")?.state,
+    "denied",
+    "the impostor route stays refused",
+  );
   assert.equal(a.sup.list()[0]!.environmentId, envId);
-  assert.ok(Array.isArray(await a.router.dispatch("fs.tree", { spaceId: sa.id, dir: "." })), "still talking to the real environment");
+  assert.ok(
+    Array.isArray(await a.router.dispatch("fs.tree", { spaceId: sa.id, dir: "." })),
+    "still talking to the real environment",
+  );
   await a.stop();
   await b.stop();
   await oc.stop();
@@ -265,7 +386,10 @@ test("port forwarding: a remote dev server is previewable on a loopback port", a
   const dev = createServer((_q, r) => r.end("hello from remote dev server"));
   await new Promise<void>((r) => dev.listen(0, "127.0.0.1", r));
   const remotePort = (dev.address() as { port: number }).port;
-  const space = (await a.router.dispatch("spaces.create", { name: "Fwd", folder: { path: repo, ssh: "fakehost" } })) as Space;
+  const space = (await a.router.dispatch("spaces.create", {
+    name: "Fwd",
+    folder: { path: repo, ssh: "fakehost" },
+  })) as Space;
   const fwd = await a.router.dispatch("remote.forwardPort", { spaceId: space.id, remotePort });
   assert.match(fwd.url, /^http:\/\/localhost:\d+$/);
   const body = await (await fetch(`http://127.0.0.1:${fwd.localPort}/`)).text();
@@ -282,9 +406,22 @@ test("never terminate a persistent service: only a temporary Core Melon launched
   process.kill(old.pid, "SIGTERM");
   await until(() => !alive(old.pid), 10_000);
   const launcher = join(remoteHome, ".melon-core", "current", "bin", "melon-core");
-  const svc = spawn(launcher, ["serve", "--home", remoteData(), "--port", "0", "--managed", "service"], { stdio: "ignore", detached: true });
+  const svc = spawn(launcher, ["serve", "--home", remoteData(), "--port", "0", "--managed", "service"], {
+    stdio: "ignore",
+    detached: true,
+  });
   svc.unref();
-  await until(() => { try { return remoteInstance().managedBy === "service" && remoteInstance().pid !== old.pid; } catch { return false; } }, 30_000, "service-managed core");
+  await until(
+    () => {
+      try {
+        return remoteInstance().managedBy === "service" && remoteInstance().pid !== old.pid;
+      } catch {
+        return false;
+      }
+    },
+    30_000,
+    "service-managed core",
+  );
   const svcPid = remoteInstance().pid;
 
   const a = await localCore("g");
@@ -293,7 +430,13 @@ test("never terminate a persistent service: only a temporary Core Melon launched
   await a.sup.dispose(); // disconnect
   assert.ok(alive(svcPid), "disconnecting never stops a persistent service");
   // Even an explicit ephemeral-stop request is refused for a service (the CLI's safety rail).
-  assert.throws(() => execFileSync(launcher, ["stop", "--only-ephemeral", "--launched-by", "anyone", "--home", remoteData()], { stdio: "pipe" }), /refused|Command failed/);
+  assert.throws(
+    () =>
+      execFileSync(launcher, ["stop", "--only-ephemeral", "--launched-by", "anyone", "--home", remoteData()], {
+        stdio: "pipe",
+      }),
+    /refused|Command failed/,
+  );
   assert.ok(alive(svcPid));
   process.kill(svcPid, "SIGTERM");
   await a.router.dispose();
@@ -302,9 +445,17 @@ test("never terminate a persistent service: only a temporary Core Melon launched
 
 function readdirJson(dir: string): { folder?: { path: string } }[] {
   const fs = require_fs();
-  return fs.readdirSync(dir).map((d: string) => { try { return JSON.parse(fs.readFileSync(join(dir, d, "space.json"), "utf8")); } catch { return {}; } });
+  return fs.readdirSync(dir).map((d: string) => {
+    try {
+      return JSON.parse(fs.readFileSync(join(dir, d, "space.json"), "utf8"));
+    } catch {
+      return {};
+    }
+  });
 }
-function require_fs() { return { readdirSync: (p: string) => (existsSync(p) ? (readdirSyncImpl(p)) : []), readFileSync }; }
+function require_fs() {
+  return { readdirSync: (p: string) => (existsSync(p) ? readdirSyncImpl(p) : []), readFileSync };
+}
 import { readdirSync as readdirSyncImpl } from "node:fs";
 
 /** A second, unrelated environment (different id/key) reachable on loopback — used to prove identity pinning. */
@@ -322,5 +473,12 @@ async function startOtherCore(home: string): Promise<{ port: number; stop(): Pro
   await router.init();
   s.setReady();
   process.env.MELON_HOME = prev;
-  return { port: s.port, async stop() { await rt.dispose(); await router.dispose(); ctx.getDb()?.close(); } };
+  return {
+    port: s.port,
+    async stop() {
+      await rt.dispose();
+      await router.dispose();
+      ctx.getDb()?.close();
+    },
+  };
 }

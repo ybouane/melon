@@ -60,7 +60,9 @@ export function createReconnectingPty(o: ReconnectOptions): IPtyLike & { lastErr
   let err: RpcError | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
-  const emitData = (d: string): void => { for (const cb of dataCbs) cb(d); };
+  const emitData = (d: string): void => {
+    for (const cb of dataCbs) cb(d);
+  };
   const finish = (exitCode: number): void => {
     if (finished) return;
     finished = true;
@@ -90,11 +92,16 @@ export function createReconnectingPty(o: ReconnectOptions): IPtyLike & { lastErr
       if (wasReconnect) emitData(dim("[reconnected]"));
       o.onStatus({ state: "connected", attempt: 0, maxAttempts });
     }, establishedMs);
-    child.onData((d) => { if (cur === child) emitData(d); });
+    child.onData((d) => {
+      if (cur === child) emitData(d);
+    });
     child.onExit((e) => {
       if (cur !== child) return;
       cur = null;
-      if (timer) { clearTimeout(timer); timer = null; }
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
       if (killed || e.exitCode !== SSH_NETWORK_EXIT) {
         finish(e.exitCode);
         return;
@@ -106,7 +113,11 @@ export function createReconnectingPty(o: ReconnectOptions): IPtyLike & { lastErr
   const onDrop = (why: string, _startedAt: number): void => {
     attempt++;
     if (attempt > maxAttempts) {
-      err = new RpcError("unavailable", `ssh connection lost; gave up after ${maxAttempts} reconnect attempts (${why})`, { attempts: maxAttempts });
+      err = new RpcError(
+        "unavailable",
+        `ssh connection lost; gave up after ${maxAttempts} reconnect attempts (${why})`,
+        { attempts: maxAttempts },
+      );
       emitData(dim(`[connection lost — gave up after ${maxAttempts} attempts]`));
       o.onStatus({ state: "failed", attempt: maxAttempts, maxAttempts, error: err.toJSON() });
       finish(SSH_NETWORK_EXIT);
@@ -122,14 +133,31 @@ export function createReconnectingPty(o: ReconnectOptions): IPtyLike & { lastErr
   start();
 
   return {
-    onData: (cb) => { dataCbs.push(cb); },
-    onExit: (cb) => { exitCbs.push(cb); },
-    write: (d) => { cur?.write(d); },
-    resize: (c, r) => { cols = c; rows = r; cur?.resize(c, r); },
+    onData: (cb) => {
+      dataCbs.push(cb);
+    },
+    onExit: (cb) => {
+      exitCbs.push(cb);
+    },
+    write: (d) => {
+      cur?.write(d);
+    },
+    resize: (c, r) => {
+      cols = c;
+      rows = r;
+      cur?.resize(c, r);
+    },
     kill: () => {
       killed = true;
-      if (timer) { clearTimeout(timer); timer = null; }
-      try { cur?.kill(); } catch { /* already gone */ }
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      try {
+        cur?.kill();
+      } catch {
+        /* already gone */
+      }
     },
     lastError: () => err,
   };

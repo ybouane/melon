@@ -18,15 +18,32 @@ import { paneParams } from "./util.js";
 import { toolURL } from "../toolUrl.js";
 import { EffortSlider, type Effort } from "../components/EffortSlider.js";
 
-const lsGet = (k: string): string | null => { try { return localStorage.getItem(k); } catch { return null; } };
-const lsSet = (k: string, v: string): void => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
+const lsGet = (k: string): string | null => {
+  try {
+    return localStorage.getItem(k);
+  } catch {
+    return null;
+  }
+};
+const lsSet = (k: string, v: string): void => {
+  try {
+    localStorage.setItem(k, v);
+  } catch {
+    /* ignore */
+  }
+};
 const kfmt = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n));
 
 marked.setOptions({ gfm: true, breaks: true });
 
 /** Group consecutive tool calls into ONE collapsible block (summarised as "N tool calls" when folded, so
  *  a finished run doesn't leave a stack of empty hr-like cards). Messages/permissions render inline. */
-function renderBlocks(items: Item[], onRespond: (id: string, allow: boolean) => void, busy: boolean, openFile: (p: string) => void): ReactNode[] {
+function renderBlocks(
+  items: Item[],
+  onRespond: (id: string, allow: boolean) => void,
+  busy: boolean,
+  openFile: (p: string) => void,
+): ReactNode[] {
   const out: ReactNode[] = [];
   let group: Extract<Item, { kind: "tool" }>[] = [];
   const flush = (key: string, live: boolean) => {
@@ -35,7 +52,10 @@ function renderBlocks(items: Item[], onRespond: (id: string, allow: boolean) => 
     group = [];
   };
   items.forEach((it, i) => {
-    if (it.kind === "tool") { group.push(it); return; }
+    if (it.kind === "tool") {
+      group.push(it);
+      return;
+    }
     // The trailing tool group is "live" only while the agent is still working.
     flush(`g${i}`, false);
     if (it.kind === "perm") out.push(<Row key={i} item={it} onRespond={onRespond} openFile={openFile} />);
@@ -67,13 +87,28 @@ const PLATFORM_LOGOS: Record<string, { d: string; color: string }> = {
 function PlatformLogo({ id, size = 20 }: { id: string; size?: number }): ReactNode {
   const l = PLATFORM_LOGOS[id];
   if (!l) return <span className="agent-logo-fallback">{id.slice(0, 1).toUpperCase()}</span>;
-  const fillMode = id === "opencode" ? `fill="none" stroke="${l.color}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"` : `fill="${l.color}"`;
-  return <span className="agent-logo" dangerouslySetInnerHTML={{ __html: `<svg viewBox="0 0 24 24" width="${size}" height="${size}"><path ${fillMode} d="${l.d}"/></svg>` }} />;
+  const fillMode =
+    id === "opencode"
+      ? `fill="none" stroke="${l.color}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"`
+      : `fill="${l.color}"`;
+  return (
+    <span
+      className="agent-logo"
+      dangerouslySetInnerHTML={{
+        __html: `<svg viewBox="0 0 24 24" width="${size}" height="${size}"><path ${fillMode} d="${l.d}"/></svg>`,
+      }}
+    />
+  );
 }
 
 /** Premium animated indicator — a dual-arc conic ring with a soft glow (not the overused spinner glyph). */
 function Spinner({ size = 14, color }: { size?: number; color?: string }): ReactNode {
-  return <span className="agent-spinner" style={{ width: size, height: size, ...(color ? { ["--sp" as string]: color } : {}) }} />;
+  return (
+    <span
+      className="agent-spinner"
+      style={{ width: size, height: size, ...(color ? { ["--sp" as string]: color } : {}) }}
+    />
+  );
 }
 
 // ── State → visual language ──────────────────────────────────────────────────────────────────
@@ -108,7 +143,8 @@ const ICON = {
   plus: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   send: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',
   stop: '<svg viewBox="0 0 24 24" width="13" height="13"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></svg>',
-  shield: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.4-3 7.6-7 9-4-1.4-7-4.6-7-9V6z"/></svg>',
+  shield:
+    '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.4-3 7.6-7 9-4-1.4-7-4.6-7-9V6z"/></svg>',
   warn: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg>',
 };
 const PERM_MODES = [
@@ -148,7 +184,10 @@ type Item =
   | { kind: "tool"; id: string; tool: string; args: unknown; result?: unknown; isError?: boolean; done: boolean }
   | { kind: "perm"; id: string; question: string; options: string[] };
 
-function buildItems(events: AgentEvent[], resolvedPerms: Set<string>): { items: Item[]; usage?: { i: number; o: number; cost?: number } } {
+function buildItems(
+  events: AgentEvent[],
+  resolvedPerms: Set<string>,
+): { items: Item[]; usage?: { i: number; o: number; cost?: number } } {
   const items: Item[] = [];
   let delta = "";
   let usage: { i: number; o: number; cost?: number } | undefined;
@@ -173,7 +212,8 @@ function buildItems(events: AgentEvent[], resolvedPerms: Set<string>): { items: 
         items.push({ kind: "tool", id: e.id, tool: e.tool, args: e.args, done: false });
         break;
       case "tool_result": {
-        const t = [...items].reverse().find((x) => x.kind === "tool" && x.id === e.id) as Extract<Item, { kind: "tool" }> | undefined;
+        const t = [...items].reverse().find((x) => x.kind === "tool" && x.id === e.id) as
+          Extract<Item, { kind: "tool" }> | undefined;
         if (t) {
           t.result = e.result;
           t.isError = e.isError;
@@ -182,7 +222,13 @@ function buildItems(events: AgentEvent[], resolvedPerms: Set<string>): { items: 
         break;
       }
       case "permission_request":
-        if (!resolvedPerms.has(e.id)) items.push({ kind: "perm", id: e.id, question: e.tool, options: Array.isArray(e.args) ? (e.args as string[]) : [] });
+        if (!resolvedPerms.has(e.id))
+          items.push({
+            kind: "perm",
+            id: e.id,
+            question: e.tool,
+            options: Array.isArray(e.args) ? (e.args as string[]) : [],
+          });
         break;
       case "usage":
         usage = { i: e.inputTokens, o: e.outputTokens, cost: e.costUsd };
@@ -224,23 +270,39 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const [permMode, setPermMode] = useState<string>("default");
   // Claude engine: dash-p (your Claude subscription via the TUI) is the DEFAULT; the official Agent SDK
   // (API-token pricing) is opt-in.
-  const [backend, setBackend] = useState<"sdk" | "dashp">(() => (lsGet("melon.agent.backend") as "sdk" | "dashp") ?? "dashp");
+  const [backend, setBackend] = useState<"sdk" | "dashp">(
+    () => (lsGet("melon.agent.backend") as "sdk" | "dashp") ?? "dashp",
+  );
   const [effort, setEffort] = useState<Effort>(() => (lsGet("melon.agent.effort") as Effort) ?? "high");
   // Persist the picks so they're the default next time.
-  useEffect(() => { if (draftPlatform) lsSet("melon.agent.platform", draftPlatform); }, [draftPlatform]);
-  useEffect(() => { if (draftModel) lsSet("melon.agent.model", draftModel); }, [draftModel]);
-  useEffect(() => { lsSet("melon.agent.backend", backend); }, [backend]);
-  useEffect(() => { lsSet("melon.agent.effort", effort); }, [effort]);
+  useEffect(() => {
+    if (draftPlatform) lsSet("melon.agent.platform", draftPlatform);
+  }, [draftPlatform]);
+  useEffect(() => {
+    if (draftModel) lsSet("melon.agent.model", draftModel);
+  }, [draftModel]);
+  useEffect(() => {
+    lsSet("melon.agent.backend", backend);
+  }, [backend]);
+  useEffect(() => {
+    lsSet("melon.agent.effort", effort);
+  }, [effort]);
   // When platforms load, default to a sensible platform/model if none (or an invalid one) is selected.
   useEffect(() => {
     if (platforms.length === 0) return;
     let p = draftPlatform;
-    if (!p || !platforms.some((x) => x.id === p)) { p = (platforms.find((x) => x.available) ?? platforms[0])?.id ?? null; if (p) setDraftPlatform(p); }
+    if (!p || !platforms.some((x) => x.id === p)) {
+      p = (platforms.find((x) => x.available) ?? platforms[0])?.id ?? null;
+      if (p) setDraftPlatform(p);
+    }
     const pl = platforms.find((x) => x.id === p);
-    if (pl && !pl.models.some((m) => m.id === draftModel)) { const m = pl.models.find((x) => x.available) ?? pl.models[0]; if (m) setDraftModel(m.id); }
+    if (pl && !pl.models.some((m) => m.id === draftModel)) {
+      const m = pl.models.find((x) => x.available) ?? pl.models[0];
+      if (m) setDraftModel(m.id);
+    }
   }, [platforms, draftPlatform]); // eslint-disable-line react-hooks/exhaustive-deps
   const [thinking, setThinking] = useState(true);
-  const [slashSel, setSlashSel] = useState(0);          // highlighted inline slash item
+  const [slashSel, setSlashSel] = useState(0); // highlighted inline slash item
   const [slashDismissed, setSlashDismissed] = useState(false);
   const [menuOpen, setMenuOpen] = useState<"perm" | "model" | null>(null); // footer popover
   const [attachments, setAttachments] = useState<{ name: string; dataUrl: string }[]>([]);
@@ -253,19 +315,25 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
 
   const refreshRuns = useCallback(() => {
     if (!spaceId) return;
-    client.call("agents.list", { spaceId }).then(setRuns).catch(() => {});
+    client
+      .call("agents.list", { spaceId })
+      .then(setRuns)
+      .catch(() => {});
   }, [client, spaceId]);
 
   useEffect(() => {
-    client.call("agents.platforms", {}).then((p) => {
-      setPlatforms(p);
-      const firstAvail = p.find((x) => x.available) ?? p[0];
-      if (firstAvail) {
-        setDraftPlatform((cur) => cur ?? firstAvail.id);
-        const m = firstAvail.models.find((x) => x.available) ?? firstAvail.models[0];
-        if (m) setDraftModel((cur) => cur || m.id);
-      }
-    }).catch(() => {});
+    client
+      .call("agents.platforms", {})
+      .then((p) => {
+        setPlatforms(p);
+        const firstAvail = p.find((x) => x.available) ?? p[0];
+        if (firstAvail) {
+          setDraftPlatform((cur) => cur ?? firstAvail.id);
+          const m = firstAvail.models.find((x) => x.available) ?? firstAvail.models[0];
+          if (m) setDraftModel((cur) => cur || m.id);
+        }
+      })
+      .catch(() => {});
     refreshRuns();
   }, [client, refreshRuns]);
 
@@ -274,18 +342,35 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   // returns the curated list) and merge them into the picker. The detectedRef guards against re-running on
   // the platforms-state churn; `force` re-detects after a sign-in / key change.
   const detectedRef = useRef<Set<string>>(new Set());
-  const detectFor = useCallback((platformId: string | null, force = false) => {
-    if (!platformId) return;
-    if (!force && detectedRef.current.has(platformId)) return;
-    detectedRef.current.add(platformId);
-    client.call("agents.detectModels", { platform: platformId }).then((models) => {
-      if (models && models.length) setPlatforms((prev) => prev.map((x) => (x.id === platformId ? { ...x, models } : x)));
-    }).catch(() => { detectedRef.current.delete(platformId); });
-  }, [client]);
+  const detectFor = useCallback(
+    (platformId: string | null, force = false) => {
+      if (!platformId) return;
+      if (!force && detectedRef.current.has(platformId)) return;
+      detectedRef.current.add(platformId);
+      client
+        .call("agents.detectModels", { platform: platformId })
+        .then((models) => {
+          if (models && models.length)
+            setPlatforms((prev) => prev.map((x) => (x.id === platformId ? { ...x, models } : x)));
+        })
+        .catch(() => {
+          detectedRef.current.delete(platformId);
+        });
+    },
+    [client],
+  );
   // Detect when the selected platform changes (auth is usually already done by then).
-  useEffect(() => { detectFor(draftPlatform); }, [draftPlatform, detectFor]);
+  useEffect(() => {
+    detectFor(draftPlatform);
+  }, [draftPlatform, detectFor]);
   const recheck = useCallback(() => {
-    client.call("agents.platforms", {}).then((p) => { setPlatforms(p); detectFor(draftPlatform, true); }).catch(() => {});
+    client
+      .call("agents.platforms", {})
+      .then((p) => {
+        setPlatforms(p);
+        detectFor(draftPlatform, true);
+      })
+      .catch(() => {});
   }, [client, draftPlatform, detectFor]);
 
   useCoreEvent("agent.updated", () => refreshRuns());
@@ -297,18 +382,23 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   useEffect(() => {
     if (!activeRun) return;
     if (eventsByRun[activeRun]) return;
-    client.call("agents.history", { runId: activeRun }).then((evs) => {
-      setEventsByRun((m) => (m[activeRun] ? m : { ...m, [activeRun]: evs }));
-    }).catch(() => {});
+    client
+      .call("agents.history", { runId: activeRun })
+      .then((evs) => {
+        setEventsByRun((m) => (m[activeRun] ? m : { ...m, [activeRun]: evs }));
+      })
+      .catch(() => {});
   }, [client, activeRun, eventsByRun]);
 
-  const current = activeRun ? runs.find((r) => r.id === activeRun) ?? null : null;
-  const events = activeRun ? eventsByRun[activeRun] ?? [] : [];
+  const current = activeRun ? (runs.find((r) => r.id === activeRun) ?? null) : null;
+  const events = activeRun ? (eventsByRun[activeRun] ?? []) : [];
   const { items, usage } = useMemo(() => buildItems(events, resolved), [events, resolved]);
   const state: AgentState = current?.state ?? "done";
   const busy = state === "thinking" || state === "running";
 
-  useEffect(() => { listEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [items.length, activeRun]);
+  useEffect(() => {
+    listEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [items.length, activeRun]);
 
   // Reflect session state in the tab title + favicon.
   useEffect(() => {
@@ -335,7 +425,12 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     for (const a of attachments) {
       const dataBase64 = a.dataUrl.split(",")[1] ?? "";
       const path = `.melon/attachments/${Date.now()}-${a.name.replace(/[^\w.-]/g, "_")}`;
-      try { await client.call("fs.upload", { spaceId, path, dataBase64 }); refs.push(path); } catch { /* ignore */ }
+      try {
+        await client.call("fs.upload", { spaceId, path, dataBase64 });
+        refs.push(path);
+      } catch {
+        /* ignore */
+      }
     }
     setAttachments([]);
     return refs.length ? `${text}\n\n${refs.map((p) => `[Attached image: ${p}]`).join("\n")}` : text;
@@ -360,17 +455,24 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const send = () => {
     const text = composer.trim();
     if (!text && !attachments.length) return;
-    if (creating || !activeRun) { void startSession(text); return; }
+    if (creating || !activeRun) {
+      void startSession(text);
+      return;
+    }
     historyRef.current.unshift(text);
     histIdxRef.current = -1;
     setComposer("");
-    void withAttachments(text).then((msg) => client.call("agents.sendMessage", { runId: activeRun, text: msg })).catch(() => {});
+    void withAttachments(text)
+      .then((msg) => client.call("agents.sendMessage", { runId: activeRun, text: msg }))
+      .catch(() => {});
   };
 
   // Inline slash autocomplete (Claude Code-style): the menu is derived from the composer text when it
   // starts with "/" and has no space yet. Selecting inserts the command + a space (ready for args / ⏎).
   const slashMatch = /^\/(\S*)$/.exec(composer);
-  const slashItems = slashMatch ? SLASH_COMMANDS.filter((s) => s.cmd.slice(1).toLowerCase().startsWith(slashMatch[1]!.toLowerCase())) : [];
+  const slashItems = slashMatch
+    ? SLASH_COMMANDS.filter((s) => s.cmd.slice(1).toLowerCase().startsWith(slashMatch[1]!.toLowerCase()))
+    : [];
   const showSlash = slashItems.length > 0 && !slashDismissed;
   const slashIdx = Math.min(slashSel, Math.max(0, slashItems.length - 1));
   const selectSlash = (cmd: string) => {
@@ -383,20 +485,38 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     const add: { name: string; dataUrl: string }[] = [];
     for (const f of Array.from(files)) {
       if (!f.type.startsWith("image/")) continue;
-      add.push({ name: f.name || "image.png", dataUrl: await new Promise<string>((r) => { const fr = new FileReader(); fr.onload = () => r(String(fr.result)); fr.readAsDataURL(f); }) });
+      add.push({
+        name: f.name || "image.png",
+        dataUrl: await new Promise<string>((r) => {
+          const fr = new FileReader();
+          fr.onload = () => r(String(fr.result));
+          fr.readAsDataURL(f);
+        }),
+      });
     }
     if (add.length) setAttachments((a) => [...a, ...add]);
   };
 
-  const stop = () => { if (activeRun) void client.call("agents.interrupt", { runId: activeRun }).catch(() => {}); };
+  const stop = () => {
+    if (activeRun) void client.call("agents.interrupt", { runId: activeRun }).catch(() => {});
+  };
   // Open a file referenced in agent output as a native editor tab.
-  const openFile = useCallback((path: string) => {
-    window.open(toolURL("editor", spaceId ? { spaceId, path } : { path }), "_blank");
-  }, [spaceId]);
+  const openFile = useCallback(
+    (path: string) => {
+      window.open(toolURL("editor", spaceId ? { spaceId, path } : { path }), "_blank");
+    },
+    [spaceId],
+  );
 
   const respond = (id: string, allow: boolean) => {
     if (!activeRun) return;
-    void client.call("agents.permission", { runId: activeRun, requestId: id, decision: allow ? { decision: "allow" } : { decision: "deny" } }).catch(() => {});
+    void client
+      .call("agents.permission", {
+        runId: activeRun,
+        requestId: id,
+        decision: allow ? { decision: "allow" } : { decision: "deny" },
+      })
+      .catch(() => {});
     setResolved((s) => new Set(s).add(id));
   };
 
@@ -412,10 +532,26 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const onComposerKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // The inline slash menu owns the arrow/enter/tab keys while it's open.
     if (showSlash) {
-      if (e.key === "ArrowDown") { e.preventDefault(); setSlashSel((s) => (s + 1) % slashItems.length); return; }
-      if (e.key === "ArrowUp") { e.preventDefault(); setSlashSel((s) => (s - 1 + slashItems.length) % slashItems.length); return; }
-      if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); selectSlash(slashItems[slashIdx]!.cmd); return; }
-      if (e.key === "Escape") { e.preventDefault(); setSlashDismissed(true); return; }
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setSlashSel((s) => (s + 1) % slashItems.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setSlashSel((s) => (s - 1 + slashItems.length) % slashItems.length);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        selectSlash(slashItems[slashIdx]!.cmd);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setSlashDismissed(true);
+        return;
+      }
     }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -431,7 +567,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     } else if (e.key === "ArrowDown" && ta.selectionStart === ta.value.length && histIdxRef.current >= 0) {
       e.preventDefault();
       histIdxRef.current -= 1;
-      setComposer(histIdxRef.current < 0 ? "" : historyRef.current[histIdxRef.current] ?? "");
+      setComposer(histIdxRef.current < 0 ? "" : (historyRef.current[histIdxRef.current] ?? ""));
     }
   };
 
@@ -482,7 +618,13 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftModel, draftPlatform, current?.model, current?.adapter, creating, platforms]);
 
-  if (!spaceId) return <div className="agent"><div className="agent-empty">Agents run in a folder-backed Space.</div><style>{CSS}</style></div>;
+  if (!spaceId)
+    return (
+      <div className="agent">
+        <div className="agent-empty">Agents run in a folder-backed Space.</div>
+        <style>{CSS}</style>
+      </div>
+    );
 
   const activePlatform = platforms.find((p) => p.id === (current?.adapter ?? draftPlatform));
   const models = activePlatform?.models ?? [];
@@ -500,40 +642,86 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             <PlatformLogo id={current.adapter} />
             <span className="agent-head-title">{current.title || activePlatform?.label || "Agent"}</span>
             <span className="agent-head-state" style={{ color: STATE_META[state].color }}>
-              {busy ? <Spinner size={12} color={STATE_META[state].color} /> : <span className="agent-statedot" style={{ background: STATE_META[state].color }} />} {STATE_META[state].label}
+              {busy ? (
+                <Spinner size={12} color={STATE_META[state].color} />
+              ) : (
+                <span className="agent-statedot" style={{ background: STATE_META[state].color }} />
+              )}{" "}
+              {STATE_META[state].label}
             </span>
             <span style={{ flex: 1 }} />
             <ContextMeter usage={usage} window={activePlatform?.contextWindow ?? 200_000} />
-            <button className="agent-head-btn" title={usage ? `Tokens — in ${usage.i.toLocaleString()} · out ${usage.o.toLocaleString()}${usage.cost != null ? ` · $${usage.cost.toFixed(3)}` : ""}\nClick to ask the agent for full usage (/cost)` : "Check usage & cost (/cost)"}
-              onClick={() => { if (activeRun) void client.call("agents.sendMessage", { runId: activeRun, text: "/cost" }).catch(() => {}); }}>
-              {usage ? `↑${kfmt(usage.i)} ↓${kfmt(usage.o)}${usage.cost != null ? ` · $${usage.cost.toFixed(2)}` : ""}` : "Usage"}
+            <button
+              className="agent-head-btn"
+              title={
+                usage
+                  ? `Tokens — in ${usage.i.toLocaleString()} · out ${usage.o.toLocaleString()}${usage.cost != null ? ` · $${usage.cost.toFixed(3)}` : ""}\nClick to ask the agent for full usage (/cost)`
+                  : "Check usage & cost (/cost)"
+              }
+              onClick={() => {
+                if (activeRun)
+                  void client.call("agents.sendMessage", { runId: activeRun, text: "/cost" }).catch(() => {});
+              }}
+            >
+              {usage
+                ? `↑${kfmt(usage.i)} ↓${kfmt(usage.o)}${usage.cost != null ? ` · $${usage.cost.toFixed(2)}` : ""}`
+                : "Usage"}
             </button>
-            <button className="agent-head-btn" title="Compact the conversation to free up context"
-              onClick={() => { if (activeRun) { void client.call("agents.sendMessage", { runId: activeRun, text: "/compact" }).catch(() => {}); } }}>
+            <button
+              className="agent-head-btn"
+              title="Compact the conversation to free up context"
+              onClick={() => {
+                if (activeRun) {
+                  void client.call("agents.sendMessage", { runId: activeRun, text: "/compact" }).catch(() => {});
+                }
+              }}
+            >
               Compact
             </button>
-            <button className="agent-head-btn" title="Start a new session in this tab"
-              onClick={() => { setCreating(true); setActiveRun(null); }}>＋ New</button>
+            <button
+              className="agent-head-btn"
+              title="Start a new session in this tab"
+              onClick={() => {
+                setCreating(true);
+                setActiveRun(null);
+              }}
+            >
+              ＋ New
+            </button>
           </header>
         )}
         {creating ? (
           <NewSession
             platforms={platforms}
             draftPlatform={draftPlatform}
-            setDraftPlatform={(p) => { setDraftPlatform(p); const pl = platforms.find((x) => x.id === p); const m = pl?.models.find((x) => x.available) ?? pl?.models[0]; if (m) setDraftModel(m.id); }}
+            setDraftPlatform={(p) => {
+              setDraftPlatform(p);
+              const pl = platforms.find((x) => x.id === p);
+              const m = pl?.models.find((x) => x.available) ?? pl?.models[0];
+              if (m) setDraftModel(m.id);
+            }}
             backend={backend}
             setBackend={setBackend}
             recent={runs}
-            onContinue={(id) => { setActiveRun(id); setCreating(false); }}
+            onContinue={(id) => {
+              setActiveRun(id);
+              setCreating(false);
+            }}
             spaceId={spaceId}
             onRecheck={recheck}
             onKeyChanged={() => detectFor(draftPlatform, true)}
           />
         ) : (
           <div className="agent-log">
-            {items.length === 0 && <div className="agent-empty">Send a message to {activePlatform?.label ?? "the agent"}.</div>}
+            {items.length === 0 && (
+              <div className="agent-empty">Send a message to {activePlatform?.label ?? "the agent"}.</div>
+            )}
             {renderBlocks(items, respond, busy, openFile)}
-            {busy && <div className="agent-typing"><Spinner size={13} color={STATE_META[state].color} /> {STATE_META[state].label}…</div>}
+            {busy && (
+              <div className="agent-typing">
+                <Spinner size={13} color={STATE_META[state].color} /> {STATE_META[state].label}…
+              </div>
+            )}
             <div ref={listEndRef} />
           </div>
         )}
@@ -554,8 +742,15 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           {showSlash && (
             <div className="agent-slash-inline">
               {slashItems.map((s, i) => (
-                <button key={s.cmd} className={`agent-slash-item ${i === slashIdx ? "on" : ""}`}
-                  onMouseEnter={() => setSlashSel(i)} onMouseDown={(e) => { e.preventDefault(); selectSlash(s.cmd); }}>
+                <button
+                  key={s.cmd}
+                  className={`agent-slash-item ${i === slashIdx ? "on" : ""}`}
+                  onMouseEnter={() => setSlashSel(i)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    selectSlash(s.cmd);
+                  }}
+                >
                   <span className="agent-slash-cmd">{s.cmd}</span>
                   <span className="agent-slash-desc">{s.desc}</span>
                 </button>
@@ -565,34 +760,79 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           <textarea
             ref={taRef}
             value={composer}
-            onChange={(e) => { setComposer(e.target.value); setSlashDismissed(false); }}
+            onChange={(e) => {
+              setComposer(e.target.value);
+              setSlashDismissed(false);
+            }}
             onKeyDown={onComposerKey}
             onPaste={(e) => {
               // Attach pasted images. Some sources expose them as files, others only as clipboard items.
               const dt = e.clipboardData;
               const files = Array.from(dt.files).filter((f) => f.type.startsWith("image/"));
-              const items = files.length ? [] : Array.from(dt.items).filter((it) => it.type.startsWith("image/")).map((it) => it.getAsFile()).filter((f): f is File => !!f);
+              const items = files.length
+                ? []
+                : Array.from(dt.items)
+                    .filter((it) => it.type.startsWith("image/"))
+                    .map((it) => it.getAsFile())
+                    .filter((f): f is File => !!f);
               const imgs = files.length ? files : items;
-              if (imgs.length) { e.preventDefault(); void attachImages(imgs); }
+              if (imgs.length) {
+                e.preventDefault();
+                void attachImages(imgs);
+              }
             }}
-            placeholder={creating ? `Describe a task for ${platforms.find((p) => p.id === draftPlatform)?.label ?? "the agent"}…` : "Reply…    /  for commands  ·  ↑ history  ·  ⏎ to send"}
+            placeholder={
+              creating
+                ? `Describe a task for ${platforms.find((p) => p.id === draftPlatform)?.label ?? "the agent"}…`
+                : "Reply…    /  for commands  ·  ↑ history  ·  ⏎ to send"
+            }
             rows={1}
           />
           <div className="agent-bar">
-            <button className="agent-circ ghost" title="Attach images" onClick={() => imgInput.current?.click()}><span dangerouslySetInnerHTML={{ __html: ICON.plus }} /></button>
-            <input ref={imgInput} type="file" accept="image/*" multiple hidden onChange={(e) => { if (e.target.files) void attachImages(e.target.files); e.currentTarget.value = ""; }} />
+            <button className="agent-circ ghost" title="Attach images" onClick={() => imgInput.current?.click()}>
+              <span dangerouslySetInnerHTML={{ __html: ICON.plus }} />
+            </button>
+            <input
+              ref={imgInput}
+              type="file"
+              accept="image/*"
+              multiple
+              hidden
+              onChange={(e) => {
+                if (e.target.files) void attachImages(e.target.files);
+                e.currentTarget.value = "";
+              }}
+            />
 
             {/* permission mode (turns amber for Full access) */}
             <div className="agent-menuwrap">
-              <button className={`agent-modebtn ${permMode === "bypassPermissions" ? "warn" : ""}`} onClick={(e) => { e.stopPropagation(); setMenuOpen(menuOpen === "perm" ? null : "perm"); }}>
-                <span className="agent-mode-ic" dangerouslySetInnerHTML={{ __html: permMode === "bypassPermissions" ? ICON.warn : ICON.shield }} />
-                <span>{PERM_LABEL[permMode] ?? "Ask"}</span><span className="agent-caret">▾</span>
+              <button
+                className={`agent-modebtn ${permMode === "bypassPermissions" ? "warn" : ""}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMenuOpen(menuOpen === "perm" ? null : "perm");
+                }}
+              >
+                <span
+                  className="agent-mode-ic"
+                  dangerouslySetInnerHTML={{ __html: permMode === "bypassPermissions" ? ICON.warn : ICON.shield }}
+                />
+                <span>{PERM_LABEL[permMode] ?? "Ask"}</span>
+                <span className="agent-caret">▾</span>
               </button>
               {menuOpen === "perm" && (
                 <div className="agent-popmenu" onClick={(e) => e.stopPropagation()}>
                   {PERM_MODES.map((m) => (
-                    <button key={m.id} className={permMode === m.id ? "on" : ""} onClick={() => { changePerm(m.id); setMenuOpen(null); }}>
-                      <span className="agent-pm-l">{m.label}</span><span className="agent-pm-d">{m.desc}</span>
+                    <button
+                      key={m.id}
+                      className={permMode === m.id ? "on" : ""}
+                      onClick={() => {
+                        changePerm(m.id);
+                        setMenuOpen(null);
+                      }}
+                    >
+                      <span className="agent-pm-l">{m.label}</span>
+                      <span className="agent-pm-d">{m.desc}</span>
                     </button>
                   ))}
                 </div>
@@ -603,7 +843,13 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
 
             {/* model + reasoning effort + extended thinking, consolidated */}
             <div className="agent-menuwrap right">
-              <button className="agent-modelbtn" onClick={(e) => { e.stopPropagation(); setMenuOpen(menuOpen === "model" ? null : "model"); }}>
+              <button
+                className="agent-modelbtn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMenuOpen(menuOpen === "model" ? null : "model");
+                }}
+              >
                 <span className="agent-mm">{modelShort}</span>
                 <span className="agent-eff">{shownEffort[0]!.toUpperCase() + shownEffort.slice(1)}</span>
                 <span className="agent-caret">▾</span>
@@ -612,12 +858,20 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                 <div className="agent-popmenu wide" onClick={(e) => e.stopPropagation()}>
                   <div className="agent-pm-h">Model</div>
                   {models.map((m) => (
-                    <button key={m.id} className={curModelId === m.id ? "on" : ""} disabled={!m.available} onClick={() => changeModel(m.id)}>
-                      <span className="agent-pm-l">{m.label}</span>{!m.available && <span className="agent-pm-d">not installed</span>}
+                    <button
+                      key={m.id}
+                      className={curModelId === m.id ? "on" : ""}
+                      disabled={!m.available}
+                      onClick={() => changeModel(m.id)}
+                    >
+                      <span className="agent-pm-l">{m.label}</span>
+                      {!m.available && <span className="agent-pm-d">not installed</span>}
                     </button>
                   ))}
                   <div className="agent-pm-h">Reasoning effort</div>
-                  <div className="agent-effwrap"><EffortSlider value={shownEffort} levels={caps.efforts} onChange={setEffort} /></div>
+                  <div className="agent-effwrap">
+                    <EffortSlider value={shownEffort} levels={caps.efforts} onChange={setEffort} />
+                  </div>
                   {caps.thinking && (
                     <button className={`agent-thinkrow ${thinking ? "on" : ""}`} onClick={() => setThinking((t) => !t)}>
                       Extended thinking<span className="agent-think-state">{thinking ? "On" : "Off"}</span>
@@ -628,9 +882,18 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             </div>
 
             {busy ? (
-              <button className="agent-circ send stop" title="Stop" onClick={stop}><span dangerouslySetInnerHTML={{ __html: ICON.stop }} /></button>
+              <button className="agent-circ send stop" title="Stop" onClick={stop}>
+                <span dangerouslySetInnerHTML={{ __html: ICON.stop }} />
+              </button>
             ) : (
-              <button className="agent-circ send" title={creating ? "Start" : "Send (⏎)"} onClick={send} disabled={!composer.trim() && !attachments.length}><span dangerouslySetInnerHTML={{ __html: ICON.send }} /></button>
+              <button
+                className="agent-circ send"
+                title={creating ? "Start" : "Send (⏎)"}
+                onClick={send}
+                disabled={!composer.trim() && !attachments.length}
+              >
+                <span dangerouslySetInnerHTML={{ __html: ICON.send }} />
+              </button>
             )}
           </div>
         </div>
@@ -645,8 +908,13 @@ function ContextMeter({ usage, window: win }: { usage?: { i: number; o: number }
   if (!usage || !usage.i) return null;
   const pct = Math.min(100, Math.round((usage.i / win) * 100));
   return (
-    <span className={`agent-ctx ${pct >= 80 ? "warn" : ""}`} title={`~${usage.i.toLocaleString()} / ${win.toLocaleString()} context tokens — Compact to free space`}>
-      <span className="agent-ctx-bar"><span className="agent-ctx-fill" style={{ width: `${pct}%` }} /></span>
+    <span
+      className={`agent-ctx ${pct >= 80 ? "warn" : ""}`}
+      title={`~${usage.i.toLocaleString()} / ${win.toLocaleString()} context tokens — Compact to free space`}
+    >
+      <span className="agent-ctx-bar">
+        <span className="agent-ctx-fill" style={{ width: `${pct}%` }} />
+      </span>
       {pct}%
     </span>
   );
@@ -667,38 +935,82 @@ function keyHelpURL(env: string): string | null {
   return null;
 }
 
-function SecretField({ envName, label, onChanged }: { envName: string; label: string; onChanged?: () => void }): ReactNode {
+function SecretField({
+  envName,
+  label,
+  onChanged,
+}: {
+  envName: string;
+  label: string;
+  onChanged?: () => void;
+}): ReactNode {
   const client = useClient();
   const [value, setValue] = useState("");
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    client.call("secrets.list", {}).then((r) => setSaved(r.names.includes(envName))).catch(() => {});
+    client
+      .call("secrets.list", {})
+      .then((r) => setSaved(r.names.includes(envName)))
+      .catch(() => {});
   }, [client, envName]);
   const save = async () => {
     if (!value.trim()) return;
     setBusy(true);
     // Saving a key authenticates the platform → re-detect its real models.
-    try { await client.call("secrets.set", { name: envName, value: value.trim() }); setSaved(true); setValue(""); onChanged?.(); }
-    finally { setBusy(false); }
+    try {
+      await client.call("secrets.set", { name: envName, value: value.trim() });
+      setSaved(true);
+      setValue("");
+      onChanged?.();
+    } finally {
+      setBusy(false);
+    }
   };
   const remove = async () => {
     setBusy(true);
-    try { await client.call("secrets.delete", { name: envName }); setSaved(false); onChanged?.(); } finally { setBusy(false); }
+    try {
+      await client.call("secrets.delete", { name: envName });
+      setSaved(false);
+      onChanged?.();
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <div className="agent-onboard-row">
-      <span className="agent-onboard-note">{label} <code className="agent-secret-env">{envName}</code>{keyHelpURL(envName) && (
-        <> · <a href={keyHelpURL(envName)!} target="_blank" rel="noreferrer">Get your key ↗</a></>
-      )}</span>
+      <span className="agent-onboard-note">
+        {label} <code className="agent-secret-env">{envName}</code>
+        {keyHelpURL(envName) && (
+          <>
+            {" "}
+            ·{" "}
+            <a href={keyHelpURL(envName)!} target="_blank" rel="noreferrer">
+              Get your key ↗
+            </a>
+          </>
+        )}
+      </span>
       <input
-        className="agent-secret-input" type="password" autoComplete="off" spellCheck={false}
+        className="agent-secret-input"
+        type="password"
+        autoComplete="off"
+        spellCheck={false}
         placeholder={saved ? "•••••••• (saved — type to replace)" : "Paste API key"}
-        value={value} onChange={(e) => setValue(e.target.value)}
-        onKeyDown={(e) => { if (e.key === "Enter") void save(); }}
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") void save();
+        }}
       />
-      <button className="agent-onboard-btn" disabled={busy || !value.trim()} onClick={() => void save()}>Save</button>
-      {saved && <button className="agent-onboard-btn ghost" disabled={busy} onClick={() => void remove()}>Remove</button>}
+      <button className="agent-onboard-btn" disabled={busy || !value.trim()} onClick={() => void save()}>
+        Save
+      </button>
+      {saved && (
+        <button className="agent-onboard-btn ghost" disabled={busy} onClick={() => void remove()}>
+          Remove
+        </button>
+      )}
       {saved && !value && <span className="agent-secret-ok">Stored ✓</span>}
     </div>
   );
@@ -731,7 +1043,9 @@ function NewSession(props: {
       <div className="agent-new-inner">
         <div className="agent-new-head">
           <div className="agent-new-title">New agent session</div>
-          <div className="agent-new-sub">Pick a platform — it's fixed for the session. You can change the model anytime.</div>
+          <div className="agent-new-sub">
+            Pick a platform — it's fixed for the session. You can change the model anytime.
+          </div>
         </div>
 
         {props.recent.length > 0 && (
@@ -744,7 +1058,13 @@ function NewSession(props: {
                   <button key={r.id} className="agent-continue-card" onClick={() => props.onContinue(r.id)}>
                     <PlatformLogo id={r.adapter} />
                     <span className="agent-continue-title">{r.title || r.adapter}</span>
-                    <span className="dot" style={{ color: m.color }}>{r.state === "thinking" || r.state === "running" ? <Spinner size={11} color={m.color} /> : <span className="agent-statedot" style={{ background: m.color }} />}</span>
+                    <span className="dot" style={{ color: m.color }}>
+                      {r.state === "thinking" || r.state === "running" ? (
+                        <Spinner size={11} color={m.color} />
+                      ) : (
+                        <span className="agent-statedot" style={{ background: m.color }} />
+                      )}
+                    </span>
                   </button>
                 );
               })}
@@ -755,10 +1075,18 @@ function NewSession(props: {
         {/* Square platform tiles */}
         <div className="agent-platgrid">
           {props.platforms.map((p) => (
-            <button key={p.id} className={`agent-platcard ${props.draftPlatform === p.id ? "on" : ""} ${p.available ? "" : "off"}`} onClick={() => props.setDraftPlatform(p.id)}>
-              <span className="agent-platcard-logo"><PlatformLogo id={p.id} size={32} /></span>
+            <button
+              key={p.id}
+              className={`agent-platcard ${props.draftPlatform === p.id ? "on" : ""} ${p.available ? "" : "off"}`}
+              onClick={() => props.setDraftPlatform(p.id)}
+            >
+              <span className="agent-platcard-logo">
+                <PlatformLogo id={p.id} size={32} />
+              </span>
               <span className="agent-platcard-name">{p.label}</span>
-              <span className={`agent-platcard-meta ${p.available ? "ok" : "warn"}`}>{p.available ? `${p.models.length} model${p.models.length === 1 ? "" : "s"}` : "Not installed"}</span>
+              <span className={`agent-platcard-meta ${p.available ? "ok" : "warn"}`}>
+                {p.available ? `${p.models.length} model${p.models.length === 1 ? "" : "s"}` : "Not installed"}
+              </span>
             </button>
           ))}
         </div>
@@ -771,17 +1099,40 @@ function NewSession(props: {
                   <div className="agent-setup-h">Install {pl.label}</div>
                   {pl.installHint && <code className="agent-setup-cmd">{pl.installHint}</code>}
                 </div>
-                {pl.installHint && <button className="agent-btn primary" onClick={() => runInTerminal(pl.installHint!)}>Install in Terminal</button>}
-                <button className="agent-btn ghost" onClick={props.onRecheck}>Re-check</button>
+                {pl.installHint && (
+                  <button className="agent-btn primary" onClick={() => runInTerminal(pl.installHint!)}>
+                    Install in Terminal
+                  </button>
+                )}
+                <button className="agent-btn ghost" onClick={props.onRecheck}>
+                  Re-check
+                </button>
               </div>
             ) : (
               <div className="agent-setup-row">
                 <div className="agent-setup-l">
-                  <div className="agent-setup-h"><span className="agent-ok-dot" />{pl.label} installed</div>
-                  <div className="agent-setup-d">{usesDashp ? "dash-p uses your signed-in Claude CLI — run its /login once if needed." : pl.auth === "oauth" ? "Sign in to use your subscription, or paste an API key below." : "Sign in, or paste an API key below."}</div>
+                  <div className="agent-setup-h">
+                    <span className="agent-ok-dot" />
+                    {pl.label} installed
+                  </div>
+                  <div className="agent-setup-d">
+                    {usesDashp
+                      ? "dash-p uses your signed-in Claude CLI — run its /login once if needed."
+                      : pl.auth === "oauth"
+                        ? "Sign in to use your subscription, or paste an API key below."
+                        : "Sign in, or paste an API key below."}
+                  </div>
                 </div>
-                {pl.authHint && <button className="agent-btn" onClick={() => runInTerminal(pl.authHint!)}>Sign in</button>}
-                {pl.docsUrl && <a className="agent-setup-link" href={pl.docsUrl} target="_blank" rel="noreferrer">Docs ↗</a>}
+                {pl.authHint && (
+                  <button className="agent-btn" onClick={() => runInTerminal(pl.authHint!)}>
+                    Sign in
+                  </button>
+                )}
+                {pl.docsUrl && (
+                  <a className="agent-setup-link" href={pl.docsUrl} target="_blank" rel="noreferrer">
+                    Docs ↗
+                  </a>
+                )}
               </div>
             )}
 
@@ -789,8 +1140,12 @@ function NewSession(props: {
               <div className="agent-setup-row col">
                 <div className="agent-field-k">Engine</div>
                 <div className="agent-seg wide">
-                  <button className={props.backend === "dashp" ? "on" : ""} onClick={() => props.setBackend("dashp")}>dash-p</button>
-                  <button className={props.backend === "sdk" ? "on" : ""} onClick={() => props.setBackend("sdk")}>Agent SDK</button>
+                  <button className={props.backend === "dashp" ? "on" : ""} onClick={() => props.setBackend("dashp")}>
+                    dash-p
+                  </button>
+                  <button className={props.backend === "sdk" ? "on" : ""} onClick={() => props.setBackend("sdk")}>
+                    Agent SDK
+                  </button>
                 </div>
                 <div className="agent-engine-note">
                   {props.backend === "dashp"
@@ -817,12 +1172,23 @@ function NewSession(props: {
   );
 }
 
-const COPY_SVG = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>';
-const ARROWS_OUT_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M21 3l-7 7M9 21H3v-6M3 21l7-7"/></svg>';
+const COPY_SVG =
+  '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>';
+const ARROWS_OUT_SVG =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M21 3l-7 7M9 21H3v-6M3 21l7-7"/></svg>';
 function CopyButton({ text, className = "agent-copy" }: { text: string; className?: string }): ReactNode {
   const [done, setDone] = useState(false);
   return (
-    <button className={className} title="Copy" onClick={(e) => { e.stopPropagation(); void navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 1100); }}>
+    <button
+      className={className}
+      title="Copy"
+      onClick={(e) => {
+        e.stopPropagation();
+        void navigator.clipboard.writeText(text);
+        setDone(true);
+        setTimeout(() => setDone(false), 1100);
+      }}
+    >
       {done ? <span className="agent-copied">Copied</span> : <span dangerouslySetInnerHTML={{ __html: COPY_SVG }} />}
     </button>
   );
@@ -830,12 +1196,21 @@ function CopyButton({ text, className = "agent-copy" }: { text: string; classNam
 
 // A token that looks like a project file path (optionally with :line) — clicked inline-code opens it.
 const FILE_TOKEN = /^[~]?[\w./@-]+\.[A-Za-z0-9]{1,8}(:\d+)?$/;
-function MessageRow({ item, openFile }: { item: Extract<Item, { kind: "msg" }>; openFile: (p: string) => void }): ReactNode {
+function MessageRow({
+  item,
+  openFile,
+}: {
+  item: Extract<Item, { kind: "msg" }>;
+  openFile: (p: string) => void;
+}): ReactNode {
   const html = useMemo(() => renderMarkdown(item.text), [item.text]);
   const onClick = (e: React.MouseEvent) => {
     const code = (e.target as HTMLElement).closest("code");
     const t = code?.textContent?.trim();
-    if (t && FILE_TOKEN.test(t)) { e.preventDefault(); openFile(t.split(":")[0]!); }
+    if (t && FILE_TOKEN.test(t)) {
+      e.preventDefault();
+      openFile(t.split(":")[0]!);
+    }
   };
   return (
     <div className={`agent-msg ${item.role}`}>
@@ -847,7 +1222,11 @@ function MessageRow({ item, openFile }: { item: Extract<Item, { kind: "msg" }>; 
   );
 }
 
-function Row(props: { item: Item; onRespond: (id: string, allow: boolean) => void; openFile: (p: string) => void }): ReactNode {
+function Row(props: {
+  item: Item;
+  onRespond: (id: string, allow: boolean) => void;
+  openFile: (p: string) => void;
+}): ReactNode {
   const it = props.item;
   if (it.kind === "msg") {
     if (it.role === "system") return <div className="agent-system">{it.text}</div>;
@@ -859,8 +1238,12 @@ function Row(props: { item: Item; onRespond: (id: string, allow: boolean) => voi
     <div className="agent-perm">
       <div className="agent-perm-q">{it.question || "Allow this action?"}</div>
       <div className="agent-perm-actions">
-        <button className="agent-allow" onClick={() => props.onRespond(it.id, true)}>Allow</button>
-        <button className="agent-deny" onClick={() => props.onRespond(it.id, false)}>Deny</button>
+        <button className="agent-allow" onClick={() => props.onRespond(it.id, true)}>
+          Allow
+        </button>
+        <button className="agent-deny" onClick={() => props.onRespond(it.id, false)}>
+          Deny
+        </button>
       </div>
     </div>
   );
@@ -871,22 +1254,37 @@ function ToolGroup({ tools, live }: { tools: Extract<Item, { kind: "tool" }>[]; 
   const [open, setOpen] = useState(live);
   const [touched, setTouched] = useState(false);
   // Auto-collapse when the run finishes (live → false), unless the user has toggled it manually.
-  useEffect(() => { if (!touched) setOpen(live); }, [live, touched]);
+  useEffect(() => {
+    if (!touched) setOpen(live);
+  }, [live, touched]);
   const n = tools.length;
   const label = `${n} tool call${n > 1 ? "s" : ""}`;
-  const toggle = () => { setTouched(true); setOpen((o) => !o); };
+  const toggle = () => {
+    setTouched(true);
+    setOpen((o) => !o);
+  };
   if (!open) {
     return (
       <button className="agent-tg-summary" onClick={toggle}>
         <span className="agent-tg-caret">▸</span> {label}
-        <span className="agent-tg-names">{tools.slice(0, 4).map((t) => t.tool).join(" · ")}{n > 4 ? " · …" : ""}</span>
+        <span className="agent-tg-names">
+          {tools
+            .slice(0, 4)
+            .map((t) => t.tool)
+            .join(" · ")}
+          {n > 4 ? " · …" : ""}
+        </span>
       </button>
     );
   }
   return (
     <div className="agent-tg open">
-      <button className="agent-tg-head" onClick={toggle}><span className="agent-tg-caret">▾</span> {label}</button>
-      {tools.map((t, i) => <ToolCard key={t.id || i} item={t} />)}
+      <button className="agent-tg-head" onClick={toggle}>
+        <span className="agent-tg-caret">▾</span> {label}
+      </button>
+      {tools.map((t, i) => (
+        <ToolCard key={t.id || i} item={t} />
+      ))}
     </div>
   );
 }
@@ -894,11 +1292,22 @@ function ToolGroup({ tools, live }: { tools: Extract<Item, { kind: "tool" }>[]; 
 function ToolCard(props: { item: Extract<Item, { kind: "tool" }> }): ReactNode {
   const it = props.item;
   const [open, setOpen] = useState(false);
-  const resultText = it.result == null ? "" : typeof it.result === "string" ? it.result : (() => { try { return JSON.stringify(it.result, null, 2); } catch { return String(it.result); } })();
+  const resultText =
+    it.result == null
+      ? ""
+      : typeof it.result === "string"
+        ? it.result
+        : (() => {
+            try {
+              return JSON.stringify(it.result, null, 2);
+            } catch {
+              return String(it.result);
+            }
+          })();
   return (
     <div className={`agent-tool ${it.isError ? "err" : ""}`}>
       <button className="agent-tool-head" onClick={() => setOpen((o) => !o)}>
-        <span className="agent-tool-stat">{it.done ? (it.isError ? "✕" : "✓") : <Spinner size={11} />}</span>
+        <span className="agent-tool-stat">{it.done ? it.isError ? "✕" : "✓" : <Spinner size={11} />}</span>
         <span className="agent-tool-name">{it.tool}</span>
         <span className="agent-tool-prev">{previewArgs(it.args)}</span>
         <span className="agent-tool-caret">{open ? "▾" : "▸"}</span>
@@ -907,8 +1316,13 @@ function ToolCard(props: { item: Extract<Item, { kind: "tool" }> }): ReactNode {
         <div className="agent-tool-body">
           {it.args != null && (
             <div className="agent-codewrap">
-              <pre className="agent-code">{typeof it.args === "string" ? it.args : JSON.stringify(it.args, null, 2)}</pre>
-              <CopyButton className="agent-codecopy" text={typeof it.args === "string" ? it.args : JSON.stringify(it.args, null, 2)} />
+              <pre className="agent-code">
+                {typeof it.args === "string" ? it.args : JSON.stringify(it.args, null, 2)}
+              </pre>
+              <CopyButton
+                className="agent-codecopy"
+                text={typeof it.args === "string" ? it.args : JSON.stringify(it.args, null, 2)}
+              />
             </div>
           )}
           {it.done && resultText && (

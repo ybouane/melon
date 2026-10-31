@@ -49,7 +49,14 @@ const PLATFORM_ORDER = ["claude", "codex", "cursor", "opencode"];
 /** Per-platform onboarding (install command · auth method · docs · context window). */
 const PLATFORM_ONBOARD: Record<
   string,
-  { installHint: string; auth: "oauth" | "apikey" | "none"; authHint?: string; apiKeyEnv?: string; docsUrl: string; contextWindow: number }
+  {
+    installHint: string;
+    auth: "oauth" | "apikey" | "none";
+    authHint?: string;
+    apiKeyEnv?: string;
+    docsUrl: string;
+    contextWindow: number;
+  }
 > = {
   claude: {
     installHint: "npm install -g @anthropic-ai/claude-code",
@@ -155,7 +162,12 @@ export async function detectModels(
       })) as { data?: Array<{ id: string; display_name?: string }> } | null;
       const rows = data?.data ?? [];
       if (rows.length === 0) return staticModelsFor("claude");
-      return rows.map((m) => ({ id: m.id, label: m.display_name ?? m.id, harness: "claude" as AdapterId, available: true }));
+      return rows.map((m) => ({
+        id: m.id,
+        label: m.display_name ?? m.id,
+        harness: "claude" as AdapterId,
+        available: true,
+      }));
     }
     if (platform === "codex") {
       const key = env.OPENAI_API_KEY;
@@ -166,7 +178,8 @@ export async function detectModels(
       const rows = data?.data ?? [];
       // Keep only chat/reasoning models Codex can drive; drop embeddings/audio/image/moderation/realtime.
       const keep = /^(gpt-5|gpt-4|o4|o3|o1|codex)/i;
-      const drop = /(embedding|whisper|tts|audio|realtime|image|dall-e|moderation|transcribe|search|babbage|davinci-002)/i;
+      const drop =
+        /(embedding|whisper|tts|audio|realtime|image|dall-e|moderation|transcribe|search|babbage|davinci-002)/i;
       const ids = rows.map((m) => m.id).filter((id) => keep.test(id) && !drop.test(id));
       if (ids.length === 0) return staticModelsFor("codex");
       ids.sort();

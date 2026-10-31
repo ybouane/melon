@@ -3,7 +3,13 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 
-export interface Manifest { version: string; os: string; arch: string; builtAt: number; files: Record<string, string> }
+export interface Manifest {
+  version: string;
+  os: string;
+  arch: string;
+  builtAt: number;
+  files: Record<string, string>;
+}
 
 const hashFile = (p: string): string => createHash("sha256").update(readFileSync(p)).digest("hex");
 
@@ -27,7 +33,12 @@ export function buildManifest(root: string, meta: { version: string; os: string;
   return { ...meta, builtAt: Date.now(), files };
 }
 
-export function verifyManifest(root: string): { ok: boolean; checked: number; problems: string[]; manifest?: Manifest } {
+export function verifyManifest(root: string): {
+  ok: boolean;
+  checked: number;
+  problems: string[];
+  manifest?: Manifest;
+} {
   const mp = join(root, "manifest.json");
   if (!existsSync(mp)) return { ok: true, checked: 0, problems: ["no manifest (development checkout)"] };
   const m = JSON.parse(readFileSync(mp, "utf8")) as Manifest;
@@ -35,7 +46,10 @@ export function verifyManifest(root: string): { ok: boolean; checked: number; pr
   let checked = 0;
   for (const [f, want] of Object.entries(m.files)) {
     const p = join(root, f);
-    if (!existsSync(p) && !(want.startsWith("link:") && lstatSync(p, { throwIfNoEntry: false }))) { problems.push(`missing: ${f}`); continue; }
+    if (!existsSync(p) && !(want.startsWith("link:") && lstatSync(p, { throwIfNoEntry: false }))) {
+      problems.push(`missing: ${f}`);
+      continue;
+    }
     const got = lstatSync(p).isSymbolicLink() ? "link:" + readlinkSync(p) : hashFile(p);
     checked++;
     if (got !== want) problems.push(`modified: ${f}`);

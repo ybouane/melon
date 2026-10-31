@@ -13,47 +13,92 @@ import { createContext } from "../src/ctx.js";
 import { buildManifest, verifyManifest } from "../src/remote/manifest.js";
 import { RemoteRuntime } from "../src/remote/runtime.js";
 import { classifyUrl } from "../src/remote/routes.js";
-import { renderLaunchdPlist, renderSchtasksArgs, renderSystemdUnit, renderWinswXml, type ServiceSpec } from "../src/remote/service.js";
+import {
+  renderLaunchdPlist,
+  renderSchtasksArgs,
+  renderSystemdUnit,
+  renderWinswXml,
+  type ServiceSpec,
+} from "../src/remote/service.js";
 import { EnvironmentSupervisor } from "../src/remote/supervisor.js";
 import { installArtifact, releaseMessage, rollback, verifyRelease, type IndexEntry } from "../src/remote/updater.js";
 import { buildModules, Router } from "../src/router.js";
 import { SpaceStore } from "../src/store/spaceStore.js";
 import { loadOrCreateIdentity } from "../src/remote/identity.js";
 
-const spec: ServiceSpec = { bin: "/home/u/.melon-core/current/bin/melon-core", prefixArgs: [], home: "/home/u/.melon-core/data", port: 43117, logFile: "/home/u/.melon-core/core.log", user: "u" };
+const spec: ServiceSpec = {
+  bin: "/home/u/.melon-core/current/bin/melon-core",
+  prefixArgs: [],
+  home: "/home/u/.melon-core/data",
+  port: 43117,
+  logFile: "/home/u/.melon-core/core.log",
+  user: "u",
+};
 
-test("service definitions: systemd user unit, launchd LaunchAgent, Windows service (WinSW) and logon task", () => {
-  const unit = renderSystemdUnit(spec);
-  assert.match(unit, /ExecStart=\/home\/u\/\.melon-core\/current\/bin\/melon-core serve --home \/home\/u\/\.melon-core\/data --host 127\.0\.0\.1 --port 43117 --managed service/);
-  assert.match(unit, /Restart=on-failure/);
-  assert.match(unit, /WantedBy=default\.target/);
-  assert.doesNotMatch(unit, /--host 0\.0\.0\.0/, "services bind loopback unless the operator exposes them explicitly");
+test(
+  "service definitions: systemd user unit, launchd LaunchAgent, Windows service (WinSW) and logon task",
+  () => {
+    const unit = renderSystemdUnit(spec);
+    assert.match(
+      unit,
+      /ExecStart=\/home\/u\/\.melon-core\/current\/bin\/melon-core serve --home \/home\/u\/\.melon-core\/data --host 127\.0\.0\.1 --port 43117 --managed service/,
+    );
+    assert.match(unit, /Restart=on-failure/);
+    assert.match(unit, /WantedBy=default\.target/);
+    assert.doesNotMatch(
+      unit,
+      /--host 0\.0\.0\.0/,
+      "services bind loopback unless the operator exposes them explicitly",
+    );
 
-  const plist = renderLaunchdPlist(spec);
-  assert.match(plist, /<key>Label<\/key><string>dev\.melon\.core<\/string>/);
-  assert.match(plist, /<string>--managed<\/string>\s*<string>service<\/string>/);
-  assert.match(plist, /<key>KeepAlive<\/key>/);
-  execFileSync("plutil", ["-lint", "-"], { input: plist, stdio: ["pipe", "ignore", "ignore"] }); // valid plist (macOS only; skipped elsewhere via catch below)
-}, { skip: process.platform !== "darwin" ? "plutil is macOS-only" : false });
+    const plist = renderLaunchdPlist(spec);
+    assert.match(plist, /<key>Label<\/key><string>dev\.melon\.core<\/string>/);
+    assert.match(plist, /<string>--managed<\/string>\s*<string>service<\/string>/);
+    assert.match(plist, /<key>KeepAlive<\/key>/);
+    execFileSync("plutil", ["-lint", "-"], { input: plist, stdio: ["pipe", "ignore", "ignore"] }); // valid plist (macOS only; skipped elsewhere via catch below)
+  },
+  { skip: process.platform !== "darwin" ? "plutil is macOS-only" : false },
+);
 
 test("windows service + logon task definitions", () => {
-  const xml = renderWinswXml({ ...spec, bin: "C:\\Melon\\current\\bin\\melon-core.cmd", user: "DOMAIN\\dev", winPassword: "p&ss<word>" });
+  const xml = renderWinswXml({
+    ...spec,
+    bin: "C:\\Melon\\current\\bin\\melon-core.cmd",
+    user: "DOMAIN\\dev",
+    winPassword: "p&ss<word>",
+  });
   assert.match(xml, /<id>melon-core<\/id>/);
   assert.match(xml, /<username>DOMAIN\\dev<\/username>/);
   assert.match(xml, /<password>p&amp;ss&lt;word&gt;<\/password>/, "credentials are XML-escaped");
   assert.match(xml, /<onfailure action="restart"/);
-  assert.doesNotMatch(renderWinswXml(spec), /<serviceaccount>/, "no credentials -> runs under the account configured at install time");
+  assert.doesNotMatch(
+    renderWinswXml(spec),
+    /<serviceaccount>/,
+    "no credentials -> runs under the account configured at install time",
+  );
   const args = renderSchtasksArgs(spec);
   assert.deepEqual(args.slice(0, 6), ["/Create", "/F", "/TN", "MelonCore", "/SC", "ONLOGON"]);
 });
 
 function makeRelease(dir: string, version: string, files: Record<string, string>) {
   const stage = join(dir, `stage-${version}`, `melon-core-${version}`);
-  for (const [f, c] of Object.entries(files)) { mkdirSync(join(stage, f, ".."), { recursive: true }); writeFileSync(join(stage, f), c); }
-  writeFileSync(join(stage, "manifest.json"), JSON.stringify(buildManifest(stage, { version, os: "linux", arch: "x64" })));
+  for (const [f, c] of Object.entries(files)) {
+    mkdirSync(join(stage, f, ".."), { recursive: true });
+    writeFileSync(join(stage, f), c);
+  }
+  writeFileSync(
+    join(stage, "manifest.json"),
+    JSON.stringify(buildManifest(stage, { version, os: "linux", arch: "x64" })),
+  );
   const tgz = join(dir, `melon-core-${version}.tar.gz`);
   execFileSync("tar", ["-czf", tgz, "-C", join(dir, `stage-${version}`), `melon-core-${version}`]);
-  const entry: IndexEntry = { version, os: "linux", arch: "x64", path: tgz, sha256: createHash("sha256").update(readFileSync(tgz)).digest("hex") };
+  const entry: IndexEntry = {
+    version,
+    os: "linux",
+    arch: "x64",
+    path: tgz,
+    sha256: createHash("sha256").update(readFileSync(tgz)).digest("hex"),
+  };
   return { tgz, entry };
 }
 
@@ -113,7 +158,11 @@ test("release signature policy: valid Ed25519 signature required once a release 
   assert.throws(() => verifyRelease(e, pub), /signature/);
   const sig = edSign(null, Buffer.from(releaseMessage(e)), privateKey).toString("base64url");
   assert.doesNotThrow(() => verifyRelease({ ...e, sig }, pub));
-  assert.throws(() => verifyRelease({ ...e, sig, version: "9.9.9" }, pub), /signature/, "signature is bound to version/platform/hash");
+  assert.throws(
+    () => verifyRelease({ ...e, sig, version: "9.9.9" }, pub),
+    /signature/,
+    "signature is bound to version/platform/hash",
+  );
 });
 
 test("route classification: LAN, Tailscale/VPN, relay, loopback", () => {
@@ -167,9 +216,22 @@ test("LAN/VPN access without any cloud: explicit exposure -> TLS pairing URL -> 
   // Revoking the device (from the host) cuts the connection and blocks reconnection.
   const devices = await host.router.dispatch("remote.devices", {});
   for (const d of devices) await host.router.dispatch("remote.revokeDevice", { deviceId: d.deviceId });
-  await new Promise<void>((resolve, reject) => { const t0 = Date.now(); const i = setInterval(() => { if (dev.sup.list()[0]!.state !== "connected") { clearInterval(i); resolve(); } else if (Date.now() - t0 > 15_000) { clearInterval(i); reject(new Error("revoked device stayed connected")); } }, 100); });
+  await new Promise<void>((resolve, reject) => {
+    const t0 = Date.now();
+    const i = setInterval(() => {
+      if (dev.sup.list()[0]!.state !== "connected") {
+        clearInterval(i);
+        resolve();
+      } else if (Date.now() - t0 > 15_000) {
+        clearInterval(i);
+        reject(new Error("revoked device stayed connected"));
+      }
+    }, 100);
+  });
   await dev.sup.dispose();
   await host.runtime.dispose();
-  await host.router.dispose(); await dev.router.dispose();
-  host.ctx.getDb()?.close(); dev.ctx.getDb()?.close();
+  await host.router.dispose();
+  await dev.router.dispose();
+  host.ctx.getDb()?.close();
+  dev.ctx.getDb()?.close();
 });

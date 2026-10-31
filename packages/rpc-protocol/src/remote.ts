@@ -43,7 +43,11 @@ const RETRYABLE: ReadonlySet<RpcErrorCode> = new Set(["unavailable", "rate_limit
 export class RpcError extends Error {
   readonly code: RpcErrorCode;
   readonly retryable: boolean;
-  constructor(code: RpcErrorCode, message: string, readonly details?: Record<string, unknown>) {
+  constructor(
+    code: RpcErrorCode,
+    message: string,
+    readonly details?: Record<string, unknown>,
+  ) {
     super(message);
     this.name = "RpcError";
     this.code = code;
@@ -55,8 +59,34 @@ export class RpcError extends Error {
 }
 
 /** Permission scopes a device session may hold. `*` is the full-trust local scope. */
-export type Scope = "*" | "spaces" | "fs" | "git" | "pty" | "agents" | "search" | "lsp" | "notes" | "tasks" | "mcp" | "secrets" | "ports" | "admin";
-export const ALL_REMOTE_SCOPES: Scope[] = ["spaces", "fs", "git", "pty", "agents", "search", "lsp", "notes", "tasks", "mcp", "ports"];
+export type Scope =
+  | "*"
+  | "spaces"
+  | "fs"
+  | "git"
+  | "pty"
+  | "agents"
+  | "search"
+  | "lsp"
+  | "notes"
+  | "tasks"
+  | "mcp"
+  | "secrets"
+  | "ports"
+  | "admin";
+export const ALL_REMOTE_SCOPES: Scope[] = [
+  "spaces",
+  "fs",
+  "git",
+  "pty",
+  "agents",
+  "search",
+  "lsp",
+  "notes",
+  "tasks",
+  "mcp",
+  "ports",
+];
 
 /** Public, unauthenticated description of an environment (`GET /v1/identity`). */
 export interface EnvironmentIdentity {

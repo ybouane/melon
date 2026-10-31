@@ -1,113 +1,113 @@
 /* Self-hosted Google Fonts (latin) — bundled so the studio fonts load instantly. */
 @font-face {
-  font-family: 'Bebas Neue';
+  font-family: "Bebas Neue";
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url('/fonts/BebasNeue-400.woff2') format('woff2');
+  src: url("/fonts/BebasNeue-400.woff2") format("woff2");
 }
 @font-face {
-  font-family: 'Caveat';
+  font-family: "Caveat";
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url('/fonts/Caveat-400.woff2') format('woff2');
+  src: url("/fonts/Caveat-400.woff2") format("woff2");
 }
 @font-face {
-  font-family: 'Caveat';
+  font-family: "Caveat";
   font-style: normal;
   font-weight: 700;
   font-display: swap;
-  src: url('/fonts/Caveat-700.woff2') format('woff2');
+  src: url("/fonts/Caveat-700.woff2") format("woff2");
 }
 @font-face {
-  font-family: 'Inter';
+  font-family: "Inter";
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url('/fonts/Inter-400.woff2') format('woff2');
+  src: url("/fonts/Inter-400.woff2") format("woff2");
 }
 @font-face {
-  font-family: 'Inter';
+  font-family: "Inter";
   font-style: normal;
   font-weight: 600;
   font-display: swap;
-  src: url('/fonts/Inter-600.woff2') format('woff2');
+  src: url("/fonts/Inter-600.woff2") format("woff2");
 }
 @font-face {
-  font-family: 'Inter';
+  font-family: "Inter";
   font-style: normal;
   font-weight: 700;
   font-display: swap;
-  src: url('/fonts/Inter-700.woff2') format('woff2');
+  src: url("/fonts/Inter-700.woff2") format("woff2");
 }
 @font-face {
-  font-family: 'Kalam';
+  font-family: "Kalam";
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url('/fonts/Kalam-400.woff2') format('woff2');
+  src: url("/fonts/Kalam-400.woff2") format("woff2");
 }
 @font-face {
-  font-family: 'Kalam';
+  font-family: "Kalam";
   font-style: normal;
   font-weight: 700;
   font-display: swap;
-  src: url('/fonts/Kalam-700.woff2') format('woff2');
+  src: url("/fonts/Kalam-700.woff2") format("woff2");
 }
 @font-face {
-  font-family: 'Dancing Script';
+  font-family: "Dancing Script";
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url('/fonts/DancingScript.woff2') format('woff2');
+  src: url("/fonts/DancingScript.woff2") format("woff2");
 }
 @font-face {
-  font-family: 'Dancing Script';
+  font-family: "Dancing Script";
   font-style: normal;
   font-weight: 700;
   font-display: swap;
-  src: url('/fonts/DancingScript.woff2') format('woff2');
+  src: url("/fonts/DancingScript.woff2") format("woff2");
 }
 @font-face {
-  font-family: 'Permanent Marker';
+  font-family: "Permanent Marker";
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url('/fonts/PermanentMarker-400.woff2') format('woff2');
+  src: url("/fonts/PermanentMarker-400.woff2") format("woff2");
 }
 @font-face {
-  font-family: 'Playfair Display';
+  font-family: "Playfair Display";
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url('/fonts/PlayfairDisplay-400.woff2') format('woff2');
+  src: url("/fonts/PlayfairDisplay-400.woff2") format("woff2");
 }
 @font-face {
-  font-family: 'Playfair Display';
+  font-family: "Playfair Display";
   font-style: normal;
   font-weight: 700;
   font-display: swap;
-  src: url('/fonts/PlayfairDisplay-700.woff2') format('woff2');
+  src: url("/fonts/PlayfairDisplay-700.woff2") format("woff2");
 }
 @font-face {
-  font-family: 'Poppins';
+  font-family: "Poppins";
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url('/fonts/Poppins-400.woff2') format('woff2');
+  src: url("/fonts/Poppins-400.woff2") format("woff2");
 }
 @font-face {
-  font-family: 'Poppins';
+  font-family: "Poppins";
   font-style: normal;
   font-weight: 600;
   font-display: swap;
-  src: url('/fonts/Poppins-600.woff2') format('woff2');
+  src: url("/fonts/Poppins-600.woff2") format("woff2");
 }
 @font-face {
-  font-family: 'Poppins';
+  font-family: "Poppins";
   font-style: normal;
   font-weight: 700;
   font-display: swap;
-  src: url('/fonts/Poppins-700.woff2') format('woff2');
+  src: url("/fonts/Poppins-700.woff2") format("woff2");
 }

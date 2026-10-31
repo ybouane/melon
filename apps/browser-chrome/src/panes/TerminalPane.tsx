@@ -28,17 +28,33 @@ import { statusLabel, statusMatches, type PtyStatusLike } from "./termStatus.js"
 
 // A VSCode-grade dark palette so TUIs (Claude, vim, htop…) render with correct, vivid ANSI colors.
 const THEME = {
-  background: "#1a1b1e", foreground: "#e6e7ea", cursor: "#e6e7ea", cursorAccent: "#1a1b1e",
+  background: "#1a1b1e",
+  foreground: "#e6e7ea",
+  cursor: "#e6e7ea",
+  cursorAccent: "#1a1b1e",
   selectionBackground: "#3a4a63",
-  black: "#2a2c31", red: "#ff5c57", green: "#5af78e", yellow: "#f3f99d", blue: "#57c7ff",
-  magenta: "#ff6ac1", cyan: "#9aedfe", white: "#d7dae0",
-  brightBlack: "#686a6f", brightRed: "#ff5c57", brightGreen: "#5af78e", brightYellow: "#f3f99d",
-  brightBlue: "#57c7ff", brightMagenta: "#ff6ac1", brightCyan: "#9aedfe", brightWhite: "#f1f1f0",
+  black: "#2a2c31",
+  red: "#ff5c57",
+  green: "#5af78e",
+  yellow: "#f3f99d",
+  blue: "#57c7ff",
+  magenta: "#ff6ac1",
+  cyan: "#9aedfe",
+  white: "#d7dae0",
+  brightBlack: "#686a6f",
+  brightRed: "#ff5c57",
+  brightGreen: "#5af78e",
+  brightYellow: "#f3f99d",
+  brightBlue: "#57c7ff",
+  brightMagenta: "#ff6ac1",
+  brightCyan: "#9aedfe",
+  brightWhite: "#f1f1f0",
 };
 
 // file or file:line[:col] — needs either a slash OR a trailing :line so plain words/versions (1.2.3)
 // don't match. Opens the matched path in an editor tab.
-const FILE_RE = /(?:\.{0,2}\/)?(?:[\w.\-]+\/)+[\w.\-]+\.[A-Za-z][\w]{0,8}(?::\d+(?::\d+)?)?|[\w.\-]+\.[A-Za-z][\w]{0,8}:\d+(?::\d+)?/g;
+const FILE_RE =
+  /(?:\.{0,2}\/)?(?:[\w.\-]+\/)+[\w.\-]+\.[A-Za-z][\w]{0,8}(?::\d+(?::\d+)?)?|[\w.\-]+\.[A-Za-z][\w]{0,8}:\d+(?::\d+)?/g;
 
 export function TerminalPane(props: IDockviewPanelProps): ReactNode {
   const client = useClient();
@@ -55,11 +71,15 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
     const term = new Terminal({
       fontSize: 13,
       // A LITERAL font stack — xterm measures the font on a canvas, where CSS var() does NOT resolve.
-      fontFamily: '"SFMono-Regular", "SF Mono", Menlo, Monaco, "JetBrains Mono", "Cascadia Code", "Courier New", monospace',
-      fontWeight: "400", fontWeightBold: "600", lineHeight: 1.2, letterSpacing: 0,
+      fontFamily:
+        '"SFMono-Regular", "SF Mono", Menlo, Monaco, "JetBrains Mono", "Cascadia Code", "Courier New", monospace',
+      fontWeight: "400",
+      fontWeightBold: "600",
+      lineHeight: 1.2,
+      letterSpacing: 0,
       theme: THEME,
       cursorBlink: true,
-      cursorStyle: "block",        // VSCode/iTerm-style block cursor
+      cursorStyle: "block", // VSCode/iTerm-style block cursor
       cursorInactiveStyle: "outline",
       scrollback: 10000,
       macOptionIsMeta: true,
@@ -72,8 +92,16 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
     // — its selection lives on a canvas, not the DOM, so the generic copy/paste path can't reach it.
     window.__melonTerm = {
       hasSelection: () => term.hasSelection(),
-      copy: () => { if (term.hasSelection()) { void navigator.clipboard.writeText(term.getSelection()); } },
-      paste: () => { void navigator.clipboard.readText().then((t) => { if (t) term.paste(t); }); },
+      copy: () => {
+        if (term.hasSelection()) {
+          void navigator.clipboard.writeText(term.getSelection());
+        }
+      },
+      paste: () => {
+        void navigator.clipboard.readText().then((t) => {
+          if (t) term.paste(t);
+        });
+      },
       selectAll: () => term.selectAll(),
       clear: () => term.clear(),
     };
@@ -93,7 +121,9 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       const webgl = new WebglAddon();
       webgl.onContextLoss(() => webgl.dispose());
       term.loadAddon(webgl);
-    } catch { /* DOM renderer */ }
+    } catch {
+      /* DOM renderer */
+    }
 
     // Scrollback is persisted + replayed by the CORE (keyed by the tab's stable `sid`) — it returns the
     // prior output in the pty.create response, which we paint before the fresh shell runs (see connect()).
@@ -103,11 +133,15 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
     const fileLinks: IDisposable = term.registerLinkProvider({
       provideLinks(y, cb) {
         const line = term.buffer.active.getLine(y - 1);
-        if (!line) { cb(undefined); return; }
+        if (!line) {
+          cb(undefined);
+          return;
+        }
         const text = line.translateToString(true);
         const links: ILink[] = [];
         for (const m of text.matchAll(FILE_RE)) {
-          const raw = m[0]; const idx = m.index ?? 0;
+          const raw = m[0];
+          const idx = m.index ?? 0;
           const [path, lineNo] = raw.split(":");
           links.push({
             range: { start: { x: idx + 1, y }, end: { x: idx + raw.length, y } },
@@ -134,34 +168,58 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       }
       if (e.type !== "keydown" || !e.metaKey || e.ctrlKey || e.altKey) return true;
       switch (e.key.toLowerCase()) {
-        case "c": if (term.hasSelection()) { void navigator.clipboard.writeText(term.getSelection()); return false; } return true;
+        case "c":
+          if (term.hasSelection()) {
+            void navigator.clipboard.writeText(term.getSelection());
+            return false;
+          }
+          return true;
         // Paste: read the clipboard ourselves and write into the PTY. (The native Edit▸Paste path is
         // unreliable for xterm; doing it here + ACCEPT_ALL clipboard perms on internal views makes it
         // work.) Returning false stops xterm from also inserting the keystroke.
-        case "v": void navigator.clipboard.readText().then((t) => { if (t) term.paste(t); }).catch(() => {}); return false;
-        case "a": term.selectAll(); return false;
-        case "k": term.clear(); return false;           // clear screen + scrollback (iTerm/VSCode ⌘K)
-        case "f": setFindOpen((o) => !o); return false;
-        default: return true;
+        case "v":
+          void navigator.clipboard
+            .readText()
+            .then((t) => {
+              if (t) term.paste(t);
+            })
+            .catch(() => {});
+          return false;
+        case "a":
+          term.selectAll();
+          return false;
+        case "k":
+          term.clear();
+          return false; // clear screen + scrollback (iTerm/VSCode ⌘K)
+        case "f":
+          setFindOpen((o) => !o);
+          return false;
+        default:
+          return true;
       }
     });
 
     // Copy-on-select (like tmux / Linux terminals): selecting text copies it immediately, so it works
     // even though the native Edit▸Copy menu intercepts ⌘C (xterm's selection isn't a DOM selection the
     // browser's Copy() can see). ⌘V / right-click paste from the clipboard.
-    term.onSelectionChange(() => { const sel = term.getSelection(); if (sel) void navigator.clipboard.writeText(sel); });
+    term.onSelectionChange(() => {
+      const sel = term.getSelection();
+      if (sel) void navigator.clipboard.writeText(sel);
+    });
 
     let disposed = false;
     let unsub: (() => void) | null = null;
     let unsubClose: (() => void) | null = null;
     let termId: string | null = null;
     let firstConnect = true;
-    let connected = false;   // gates the first PTY connect on real layout + a measured font (startWhenReady)
+    let connected = false; // gates the first PTY connect on real layout + a measured font (startWhenReady)
 
     // Forward typed input to the current PTY. Registered ONCE — the Terminal persists across reconnects,
     // so it reads the live `termId` and always targets the active session (no stacked/duplicate handlers).
     // While disconnected `termId` is null, so input is dropped (⏎-to-reconnect is handled in the key handler).
-    term.onData((d) => { if (termId) client.sendStream(termId, d); });
+    term.onData((d) => {
+      if (termId) client.sendStream(termId, d);
+    });
 
     // Remote (ssh) sessions auto-reconnect in the Core; surface that as a small non-blocking badge.
     const offStatus = client.on("pty.status", (p) => {
@@ -173,7 +231,8 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
     // clear message and ⏎ reconnects in place — so a flaky network never leaves a silently-dead terminal.
     const connect = () => {
       disconnected = false;
-      unsub?.(); unsubClose?.();
+      unsub?.();
+      unsubClose?.();
       void client
         .call("pty.create", { spaceId, cols: term.cols, rows: term.rows, sid })
         .then((session) => {
@@ -193,7 +252,9 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
             termId = null;
             term.writeln("\r\n\x1b[90m── session ended · press ⏎ to reconnect ──\x1b[0m");
           });
-          term.onTitleChange((t) => { if (t) document.title = t; });   // OSC 0/2 → tab title
+          term.onTitleChange((t) => {
+            if (t) document.title = t;
+          }); // OSC 0/2 → tab title
           // Don't re-run the launch command when the session is being REVIVED (its output is already in
           // the restored buffer) — only on the very first open.
           if (firstConnect && command && !restored) client.sendStream(session.id, command + "\n");
@@ -202,7 +263,10 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
           // recovery/reconnect) so the shell wraps at the right column.
           if (termId) void client.call("pty.resize", { id: termId, cols: term.cols, rows: term.rows });
         })
-        .catch((e) => { disconnected = true; term.writeln(`\r\n[failed to start terminal: ${String(e)}]`); });
+        .catch((e) => {
+          disconnected = true;
+          term.writeln(`\r\n[failed to start terminal: ${String(e)}]`);
+        });
     };
     reconnect = connect;
 
@@ -234,15 +298,28 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
 
     let resizeTimer: ReturnType<typeof setTimeout> | null = null;
     const scheduleReflow = () => {
-      if (!connected) { startWhenReady(); return; }   // not connected yet → use the first real size to start
+      if (!connected) {
+        startWhenReady();
+        return;
+      } // not connected yet → use the first real size to start
       if (resizeTimer) clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(() => { resizeTimer = null; reflow(); }, 60);
+      resizeTimer = setTimeout(() => {
+        resizeTimer = null;
+        reflow();
+      }, 60);
     };
     const ro = new ResizeObserver(scheduleReflow);
     ro.observe(hostRef.current);
     // The engine keeps this WebContents mounted on tab switch (no detach), but a redraw + refocus on
     // re-show is still nice.
-    const onVisible = () => { if (document.visibilityState === "visible") requestAnimationFrame(() => { if (!connected) startWhenReady(); else reflow(); term.focus(); }); };
+    const onVisible = () => {
+      if (document.visibilityState === "visible")
+        requestAnimationFrame(() => {
+          if (!connected) startWhenReady();
+          else reflow();
+          term.focus();
+        });
+    };
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", onVisible);
     window.addEventListener("pageshow", onVisible);
@@ -266,21 +343,58 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
   }, [client, spaceId, command, sid]);
 
   const runFind = (back = false) => {
-    const s = searchRef.current; if (!s || !findText) return;
+    const s = searchRef.current;
+    if (!s || !findText) return;
     back ? s.findPrevious(findText) : s.findNext(findText);
   };
 
-  if (!spaceId) return <div className="pane"><div className="muted" style={{ padding: 12 }}>Terminal needs a folder-backed Space.</div></div>;
+  if (!spaceId)
+    return (
+      <div className="pane">
+        <div className="muted" style={{ padding: 12 }}>
+          Terminal needs a folder-backed Space.
+        </div>
+      </div>
+    );
   return (
-    <div className="pane" style={{ position: "relative", background: THEME.background }} onMouseDown={() => termRef.current?.focus()}>
+    <div
+      className="pane"
+      style={{ position: "relative", background: THEME.background }}
+      onMouseDown={() => termRef.current?.focus()}
+    >
       {findOpen && (
         <div className="term-find">
-          <input autoFocus value={findText} placeholder="Find"
-            onChange={(e) => { setFindText(e.target.value); requestAnimationFrame(() => runFind()); }}
-            onKeyDown={(e) => { if (e.key === "Enter") runFind(e.shiftKey); if (e.key === "Escape") { setFindOpen(false); termRef.current?.focus(); } }} />
-          <button onClick={() => runFind(true)} title="Previous">↑</button>
-          <button onClick={() => runFind(false)} title="Next">↓</button>
-          <button onClick={() => { setFindOpen(false); termRef.current?.focus(); }} title="Close">✕</button>
+          <input
+            autoFocus
+            value={findText}
+            placeholder="Find"
+            onChange={(e) => {
+              setFindText(e.target.value);
+              requestAnimationFrame(() => runFind());
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") runFind(e.shiftKey);
+              if (e.key === "Escape") {
+                setFindOpen(false);
+                termRef.current?.focus();
+              }
+            }}
+          />
+          <button onClick={() => runFind(true)} title="Previous">
+            ↑
+          </button>
+          <button onClick={() => runFind(false)} title="Next">
+            ↓
+          </button>
+          <button
+            onClick={() => {
+              setFindOpen(false);
+              termRef.current?.focus();
+            }}
+            title="Close"
+          >
+            ✕
+          </button>
         </div>
       )}
       {statusLabel(connStatus) && (

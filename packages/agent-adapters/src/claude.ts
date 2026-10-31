@@ -9,14 +9,7 @@
  * `system/session_state_changed` and drives the tab favicon.
  */
 import { randomUUID } from "node:crypto";
-import type {
-  AdapterCaps,
-  AdapterId,
-  AgentAdapter,
-  AgentEvent,
-  AgentRequest,
-  PermissionDecision,
-} from "@melon/types";
+import type { AdapterCaps, AdapterId, AgentAdapter, AgentEvent, AgentRequest, PermissionDecision } from "@melon/types";
 import { AsyncQueue } from "./util.js";
 
 interface AnthropicBlock {
@@ -75,7 +68,8 @@ export function mapClaudeMessage(raw: unknown): AgentEvent[] {
       } else {
         for (const b of content ?? []) {
           if (b.type === "text" && b.text) out.push({ t: "message", role: "assistant", text: b.text });
-          else if (b.type === "tool_use") out.push({ t: "tool_call", tool: b.name ?? "tool", args: b.input, id: b.id ?? "" });
+          else if (b.type === "tool_use")
+            out.push({ t: "tool_call", tool: b.name ?? "tool", args: b.input, id: b.id ?? "" });
         }
       }
       break;
@@ -84,7 +78,8 @@ export function mapClaudeMessage(raw: unknown): AgentEvent[] {
       const content = msg.message?.content;
       if (Array.isArray(content)) {
         for (const b of content) {
-          if (b.type === "tool_result") out.push({ t: "tool_result", id: b.tool_use_id ?? "", result: b.content, isError: b.is_error });
+          if (b.type === "tool_result")
+            out.push({ t: "tool_result", id: b.tool_use_id ?? "", result: b.content, isError: b.is_error });
         }
       }
       break;
@@ -113,7 +108,11 @@ export class ClaudeAdapter implements AgentAdapter {
   private out = new AsyncQueue<AgentEvent>();
   private abort = new AbortController();
   // Live query handle (interrupt/setModel/setPermissionMode), resolved once the query starts.
-  private query: { interrupt(): Promise<void>; setModel(m?: string): Promise<void>; setPermissionMode(m: string): Promise<void> } | null = null;
+  private query: {
+    interrupt(): Promise<void>;
+    setModel(m?: string): Promise<void>;
+    setPermissionMode(m: string): Promise<void>;
+  } | null = null;
   // Pending permission resolvers keyed by the request id we surfaced to the UI. The closure already
   // knows how to phrase the answer for whichever backend created it (string vs PermissionResult).
   private perms = new Map<string, (allow: boolean) => void>();
@@ -150,7 +149,9 @@ export class ClaudeAdapter implements AgentAdapter {
         // ignores it if unsupported). Off → no thinking; effort scales the budget.
         const thinkingOn = req.extra?.["thinking"] !== false;
         const effort = typeof req.extra?.["effort"] === "string" ? (req.extra["effort"] as string) : "high";
-        options.maxThinkingTokens = thinkingOn ? (({ low: 4000, medium: 10000, high: 24000, max: 48000 } as Record<string, number>)[effort] ?? 24000) : 0;
+        options.maxThinkingTokens = thinkingOn
+          ? (({ low: 4000, medium: 10000, high: 24000, max: 48000 } as Record<string, number>)[effort] ?? 24000)
+          : 0;
         if (useDashp) {
           options.onPermission = (question: string, opts: string[]) =>
             new Promise<"allow" | "deny" | "abort">((resolve) => {
@@ -165,7 +166,12 @@ export class ClaudeAdapter implements AgentAdapter {
             new Promise((resolve) => {
               const id = randomUUID();
               this.perms.set(id, (allow) =>
-                resolve(allow ? { behavior: "allow", updatedInput: toolInput } : { behavior: "deny", message: "Denied by user" }));
+                resolve(
+                  allow
+                    ? { behavior: "allow", updatedInput: toolInput }
+                    : { behavior: "deny", message: "Denied by user" },
+                ),
+              );
               this.out.push({ t: "permission_request", id, tool: toolName, args: toolInput });
             });
         }

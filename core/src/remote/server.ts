@@ -76,23 +76,42 @@ export interface RemoteServer {
 
 const isLoopback = (h: string): boolean => h === "127.0.0.1" || h === "::1" || h === "localhost";
 const EVENT_SCOPE: Record<string, Scope | null> = {
-  "agent.event": "agents", "agent.updated": "agents", "fs.changed": "fs", "git.changed": "git",
-  "lsp.diagnostics": "lsp", "lsp.status": "lsp", "pty.status": "pty", "notes.changed": "notes", "task.updated": "tasks",
+  "agent.event": "agents",
+  "agent.updated": "agents",
+  "fs.changed": "fs",
+  "git.changed": "git",
+  "lsp.diagnostics": "lsp",
+  "lsp.status": "lsp",
+  "pty.status": "pty",
+  "notes.changed": "notes",
+  "task.updated": "tasks",
 };
 const RING = 20_000;
 
 function httpStatus(code: RpcError["code"]): number {
   switch (code) {
-    case "unauthenticated": return 401;
-    case "permission_denied": return 403;
-    case "not_found": return 404;
-    case "invalid_params": case "version_mismatch": return 400;
-    case "environment_mismatch": case "conflict": return 409;
-    case "rate_limited": return 429;
-    case "deadline_exceeded": return 504;
-    case "cancelled": return 499;
-    case "unavailable": return 503;
-    default: return 500;
+    case "unauthenticated":
+      return 401;
+    case "permission_denied":
+      return 403;
+    case "not_found":
+      return 404;
+    case "invalid_params":
+    case "version_mismatch":
+      return 400;
+    case "environment_mismatch":
+    case "conflict":
+      return 409;
+    case "rate_limited":
+      return 429;
+    case "deadline_exceeded":
+      return 504;
+    case "cancelled":
+      return 499;
+    case "unavailable":
+      return 503;
+    default:
+      return 500;
   }
 }
 
@@ -111,7 +130,9 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   const wantPort = o.port ?? 0;
   const loop = isLoopback(host);
   if (!loop && !o.tls && !o.allowInsecureHttp) {
-    throw new Error(`refusing to expose Melon Core on ${host} without TLS (pass allowInsecureHttp to override explicitly)`);
+    throw new Error(
+      `refusing to expose Melon Core on ${host} without TLS (pass allowInsecureHttp to override explicitly)`,
+    );
   }
   const started = Date.now();
   const epoch = randomUUID();
@@ -120,7 +141,11 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   const ring: { seq: number; event: string; payload: unknown }[] = [];
   const rpcLimiter = new RateLimiter(3000, 60_000);
 
-  interface Conn { ws: WebSocket; session: VerifiedSession; ip: string }
+  interface Conn {
+    ws: WebSocket;
+    session: VerifiedSession;
+    ip: string;
+  }
   const conns = new Set<Conn>();
   const tunnels = new Set<WebSocket>();
 
@@ -162,26 +187,49 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   };
 
   // ── RPC invocation shared by HTTP + WS ──────────────────────────────────────────────────────────
-  async function invoke(session: VerifiedSession, ip: string, method: string, params: unknown, deadlineMs?: number, signal?: AbortSignal): Promise<unknown> {
+  async function invoke(
+    session: VerifiedSession,
+    ip: string,
+    method: string,
+    params: unknown,
+    deadlineMs?: number,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
     if (typeof method !== "string") throw new RpcError("invalid_params", "method required");
     if (!ready) throw new RpcError("unavailable", "environment is still starting");
     if (!rpcLimiter.take(session.sessionId)) throw new RpcError("rate_limited", "rate limit exceeded");
-    const principal: Principal = { kind: "device", deviceId: session.deviceId, sessionId: session.sessionId, scopes: session.scopes };
+    const principal: Principal = {
+      kind: "device",
+      deviceId: session.deviceId,
+      sessionId: session.sessionId,
+      scopes: session.scopes,
+    };
     authorize(principal, method);
     if (!o.router.has(method)) throw new RpcError("not_found", `no handler for method: ${method}`);
-    if (isSensitive(method)) o.audit.write({ event: "rpc", method, deviceId: session.deviceId, sessionId: session.sessionId, ip });
+    if (isSensitive(method))
+      o.audit.write({ event: "rpc", method, deviceId: session.deviceId, sessionId: session.sessionId, ip });
     const work = Promise.resolve().then(() => o.router.dispatch(method as never, (params ?? {}) as never));
     work.catch(() => {}); // a late rejection after a deadline must not become unhandled
     const racers: Promise<unknown>[] = [work];
     let timer: NodeJS.Timeout | undefined;
     if (deadlineMs && deadlineMs > 0) {
-      racers.push(new Promise((_, rej) => (timer = setTimeout(() => rej(new RpcError("deadline_exceeded", `deadline of ${deadlineMs}ms exceeded`)), Math.min(deadlineMs, 3_600_000)))));
+      racers.push(
+        new Promise(
+          (_, rej) =>
+            (timer = setTimeout(
+              () => rej(new RpcError("deadline_exceeded", `deadline of ${deadlineMs}ms exceeded`)),
+              Math.min(deadlineMs, 3_600_000),
+            )),
+        ),
+      );
     }
     if (signal) {
-      racers.push(new Promise((_, rej) => {
-        if (signal.aborted) rej(new RpcError("cancelled", "cancelled"));
-        signal.addEventListener("abort", () => rej(new RpcError("cancelled", "cancelled")), { once: true });
-      }));
+      racers.push(
+        new Promise((_, rej) => {
+          if (signal.aborted) rej(new RpcError("cancelled", "cancelled"));
+          signal.addEventListener("abort", () => rej(new RpcError("cancelled", "cancelled")), { once: true });
+        }),
+      );
     }
     try {
       return await Promise.race(racers);
@@ -202,7 +250,12 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
 
   const send = (res: ServerResponse, status: number, body: unknown): void => {
     const b = Buffer.from(JSON.stringify(body));
-    res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", "content-length": b.length, "x-content-type-options": "nosniff" });
+    res.writeHead(status, {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      "content-length": b.length,
+      "x-content-type-options": "nosniff",
+    });
     res.end(b);
   };
   const fail = (res: ServerResponse, e: unknown): void => {
@@ -236,7 +289,9 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   const wsBearer = (req: IncomingMessage): string | undefined => {
     const fromHeader = bearer(req);
     if (fromHeader) return fromHeader;
-    const protos = String(req.headers["sec-websocket-protocol"] ?? "").split(",").map((s) => s.trim());
+    const protos = String(req.headers["sec-websocket-protocol"] ?? "")
+      .split(",")
+      .map((s) => s.trim());
     const p = protos.find((x) => x.startsWith("bearer."));
     return p ? p.slice(7) : undefined;
   };
@@ -250,8 +305,15 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
       const ip = clientIp(req);
 
       if (method === "GET" && path === "/v1/identity") return send(res, 200, identityDoc());
-      if (method === "GET" && path === "/v1/health") return send(res, 200, { ok: true, ready, uptimeSec: Math.round((Date.now() - started) / 1000), environmentId: o.identity.file.environmentId });
-      if (method === "GET" && path === "/v1/ready") return send(res, ready ? 200 : 503, { ok: ready, ready, environmentId: o.identity.file.environmentId });
+      if (method === "GET" && path === "/v1/health")
+        return send(res, 200, {
+          ok: true,
+          ready,
+          uptimeSec: Math.round((Date.now() - started) / 1000),
+          environmentId: o.identity.file.environmentId,
+        });
+      if (method === "GET" && path === "/v1/ready")
+        return send(res, ready ? 200 : 503, { ok: ready, ready, environmentId: o.identity.file.environmentId });
 
       if (method === "POST" && path === "/v1/pair") {
         const r = o.auth.pair((await readJson(req, 16 * 1024)) as PairRequest, ip);
@@ -263,9 +325,13 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
       }
       if (method === "POST" && path === "/v1/session") {
         const b = await readJson(req, 4096);
-        return send(res, 200, { ok: true, result: o.auth.createSession(String(b.deviceId ?? ""), String(b.nonce ?? ""), String(b.signature ?? ""), ip) });
+        return send(res, 200, {
+          ok: true,
+          result: o.auth.createSession(String(b.deviceId ?? ""), String(b.nonce ?? ""), String(b.signature ?? ""), ip),
+        });
       }
-      if (method === "POST" && path === "/v1/session/renew") return send(res, 200, { ok: true, result: o.auth.renew(bearer(req) ?? "") });
+      if (method === "POST" && path === "/v1/session/renew")
+        return send(res, 200, { ok: true, result: o.auth.renew(bearer(req) ?? "") });
       if (method === "POST" && path === "/v1/session/revoke") {
         const v = o.auth.verify(bearer(req));
         o.auth.revokeSession(v.sessionId);
@@ -276,8 +342,17 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
         const session = o.auth.verify(bearer(req));
         const b = await readJson(req, 64 * 1024 * 1024);
         const ac = new AbortController();
-        res.on("close", () => { if (!res.writableEnded) ac.abort(); });
-        const result = await invoke(session, ip, b.method, b.params, typeof b.deadlineMs === "number" ? b.deadlineMs : undefined, ac.signal);
+        res.on("close", () => {
+          if (!res.writableEnded) ac.abort();
+        });
+        const result = await invoke(
+          session,
+          ip,
+          b.method,
+          b.params,
+          typeof b.deadlineMs === "number" ? b.deadlineMs : undefined,
+          ac.signal,
+        );
         return send(res, 200, { ok: true, result: result ?? null });
       }
       throw new RpcError("not_found", "no such endpoint");
@@ -293,7 +368,11 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   server.requestTimeout = 120_000;
 
   // ── WebSocket ───────────────────────────────────────────────────────────────────────────────────
-  const wss = new WebSocketServer({ noServer: true, handleProtocols: (protocols) => (protocols.has("melon.v1") ? "melon.v1" : false), maxPayload: 64 * 1024 * 1024 });
+  const wss = new WebSocketServer({
+    noServer: true,
+    handleProtocols: (protocols) => (protocols.has("melon.v1") ? "melon.v1" : false),
+    maxPayload: 64 * 1024 * 1024,
+  });
 
   server.on("upgrade", (req, socket, head) => {
     const reject = (code: number, msg: string): void => {
@@ -332,7 +411,10 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     sock.on("close", () => ws.close());
     sock.on("error", () => ws.close(1011, "connect failed"));
     ws.on("message", (d, isBin) => sock.write(isBin ? (d as Buffer) : Buffer.from(String(d))));
-    ws.on("close", () => { tunnels.delete(ws); sock.destroy(); });
+    ws.on("close", () => {
+      tunnels.delete(ws);
+      sock.destroy();
+    });
     ws.on("error", () => sock.destroy());
   }
 
@@ -341,7 +423,9 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     let currentToken = initialToken;
     let welcomed = false;
     const pending = new Map<number, AbortController>();
-    const sendF = (f: unknown): void => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(f)); };
+    const sendF = (f: unknown): void => {
+      if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(f));
+    };
 
     // Re-validate the session periodically so revocation/expiry closes a long-lived socket promptly.
     const recheck = setInterval(() => {
@@ -352,17 +436,34 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
         ws.close(4401, "unauthenticated");
       }
     }, 5_000);
-    const hb = setInterval(() => { if (ws.readyState === ws.OPEN) ws.ping(); }, 20_000);
-    ws.on("close", () => { clearInterval(recheck); clearInterval(hb); conns.delete(conn); for (const a of pending.values()) a.abort(); });
+    const hb = setInterval(() => {
+      if (ws.readyState === ws.OPEN) ws.ping();
+    }, 20_000);
+    ws.on("close", () => {
+      clearInterval(recheck);
+      clearInterval(hb);
+      conns.delete(conn);
+      for (const a of pending.values()) a.abort();
+    });
     ws.on("error", () => ws.close());
 
     ws.on("message", async (raw) => {
       let f: any;
-      try { f = JSON.parse(raw.toString()); } catch { return; }
+      try {
+        f = JSON.parse(raw.toString());
+      } catch {
+        return;
+      }
       if (!welcomed) {
         if (f.t !== "hello") return ws.close(4400, "hello required");
         if (typeof f.protocol !== "number" || f.protocol < REMOTE_MIN_PROTOCOL_VERSION) {
-          sendF({ t: "error", error: new RpcError("version_mismatch", `server speaks protocol ${REMOTE_PROTOCOL_VERSION} (min ${REMOTE_MIN_PROTOCOL_VERSION})`).toJSON() });
+          sendF({
+            t: "error",
+            error: new RpcError(
+              "version_mismatch",
+              `server speaks protocol ${REMOTE_PROTOCOL_VERSION} (min ${REMOTE_MIN_PROTOCOL_VERSION})`,
+            ).toJSON(),
+          });
           return ws.close(4426, "version");
         }
         welcomed = true;
@@ -370,35 +471,78 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
         const sameEpoch = !f.epoch || f.epoch === epoch;
         const oldest = ring.length ? ring[0]!.seq : seq + 1;
         const gap = resume !== undefined && (!sameEpoch || resume < oldest - 1);
-        const w: WsWelcome & { epoch: string } = { t: "welcome", protocol: REMOTE_PROTOCOL_VERSION, environmentId: o.identity.file.environmentId, capabilities: o.capabilities ?? [...CORE_CAPABILITIES], headSeq: seq, gap, epoch };
+        const w: WsWelcome & { epoch: string } = {
+          t: "welcome",
+          protocol: REMOTE_PROTOCOL_VERSION,
+          environmentId: o.identity.file.environmentId,
+          capabilities: o.capabilities ?? [...CORE_CAPABILITIES],
+          headSeq: seq,
+          gap,
+          epoch,
+        };
         sendF(w);
         conns.add(conn);
-        if (resume !== undefined && !gap) for (const e of ring) if (e.seq > resume && allowedFor(conn, e.event)) sendF({ t: "evt", event: e.event, payload: e.payload, seq: e.seq });
+        if (resume !== undefined && !gap)
+          for (const e of ring)
+            if (e.seq > resume && allowedFor(conn, e.event))
+              sendF({ t: "evt", event: e.event, payload: e.payload, seq: e.seq });
         return;
       }
       switch (f.t) {
-        case "ping": return sendF({ t: "pong" });
-        case "auth": { // swap in a renewed token without reconnecting
-          try { conn.session = o.auth.verify(String(f.token)); currentToken = String(f.token); sendF({ t: "auth.ok", expiresAt: conn.session.expiresAt }); }
-          catch (e) { sendF({ t: "error", error: toRpcError(e).toJSON() }); }
+        case "ping":
+          return sendF({ t: "pong" });
+        case "auth": {
+          // swap in a renewed token without reconnecting
+          try {
+            conn.session = o.auth.verify(String(f.token));
+            currentToken = String(f.token);
+            sendF({ t: "auth.ok", expiresAt: conn.session.expiresAt });
+          } catch (e) {
+            sendF({ t: "error", error: toRpcError(e).toJSON() });
+          }
           return;
         }
-        case "cancel": return void pending.get(f.id)?.abort();
+        case "cancel":
+          return void pending.get(f.id)?.abort();
         case "stream.data": {
-          try { authorize({ kind: "device", deviceId: conn.session.deviceId, sessionId: conn.session.sessionId, scopes: conn.session.scopes }, "pty.create"); }
-          catch { return; }
+          try {
+            authorize(
+              {
+                kind: "device",
+                deviceId: conn.session.deviceId,
+                sessionId: conn.session.sessionId,
+                scopes: conn.session.scopes,
+              },
+              "pty.create",
+            );
+          } catch {
+            return;
+          }
           return o.router.routeStreamData(String(f.streamId), String(f.data));
         }
-        case "stream.close": return o.router.routeStreamClose(String(f.streamId));
+        case "stream.close":
+          return o.router.routeStreamClose(String(f.streamId));
         case "req": {
           const ac = new AbortController();
           pending.set(f.id, ac);
           try {
-            const result = await invoke(conn.session, ip, f.method, f.params, typeof f.dl === "number" ? f.dl : undefined, ac.signal);
+            const result = await invoke(
+              conn.session,
+              ip,
+              f.method,
+              f.params,
+              typeof f.dl === "number" ? f.dl : undefined,
+              ac.signal,
+            );
             sendF({ t: "res", id: f.id, ok: true, result: result ?? null } satisfies ServerFrame);
           } catch (e) {
             const err = toRpcError(e);
-            sendF({ t: "res", id: f.id, ok: false, error: { message: err.message, code: err.code, retryable: err.retryable } });
+            sendF({
+              t: "res",
+              id: f.id,
+              ok: false,
+              error: { message: err.message, code: err.code, retryable: err.retryable },
+            });
           } finally {
             pending.delete(f.id);
           }
@@ -420,17 +564,28 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     tls: !!o.tls,
     isReady: () => ready,
     connectionCount: () => conns.size + tunnels.size,
-    setReady: () => { ready = true; },
+    setReady: () => {
+      ready = true;
+    },
     identity: identityDoc,
     dropDevice(deviceId) {
-      for (const c of conns) if (c.session.deviceId === deviceId) { c.ws.send(JSON.stringify({ t: "revoked", reason: "device revoked" })); c.ws.close(4401, "revoked"); }
+      for (const c of conns)
+        if (c.session.deviceId === deviceId) {
+          c.ws.send(JSON.stringify({ t: "revoked", reason: "device revoked" }));
+          c.ws.close(4401, "revoked");
+        }
     },
     async close() {
       unsubBus();
       o.ctx.streamOut = prevStream;
       for (const c of conns) c.ws.close(1001, "shutdown");
       for (const t of tunnels) t.close(1001, "shutdown");
-      await new Promise<void>((res) => { wss.close(); server.close(() => res()); setTimeout(res, 1500).unref(); server.closeAllConnections?.(); });
+      await new Promise<void>((res) => {
+        wss.close();
+        server.close(() => res());
+        setTimeout(res, 1500).unref();
+        server.closeAllConnections?.();
+      });
     },
   };
 }

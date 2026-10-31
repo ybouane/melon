@@ -17,23 +17,42 @@ import { saveBlob, getAutosave, setAutosave } from "./save.js";
 import { computeGeo, paintComposition, type Annotation, type Pt, type FrameOpts } from "./editorCompose.js";
 
 // ── Fonts (self-hosted in /public/fonts, linked from index.html → instant, offline) ─────────────────
-const FONTS = ["Inter", "Poppins", "Playfair Display", "Bebas Neue", "Caveat", "Kalam", "Dancing Script", "Permanent Marker"];
+const FONTS = [
+  "Inter",
+  "Poppins",
+  "Playfair Display",
+  "Bebas Neue",
+  "Caveat",
+  "Kalam",
+  "Dancing Script",
+  "Permanent Marker",
+];
 /** Force the canvas-needed faces to load, then repaint (canvas can only draw a LOADED font). */
 function useFontsReady(onReady: () => void): void {
   useEffect(() => {
     let alive = true;
     const want = FONTS.flatMap((f) => [`400 24px "${f}"`, `700 24px "${f}"`]);
-    Promise.all(want.map((s) => (document.fonts ? document.fonts.load(s).catch(() => {}) : Promise.resolve())))
-      .then(() => { if (alive) onReady(); });
-    document.fonts?.ready.then(() => { if (alive) onReady(); });
-    return () => { alive = false; };
+    Promise.all(want.map((s) => (document.fonts ? document.fonts.load(s).catch(() => {}) : Promise.resolve()))).then(
+      () => {
+        if (alive) onReady();
+      },
+    );
+    document.fonts?.ready.then(() => {
+      if (alive) onReady();
+    });
+    return () => {
+      alive = false;
+    };
   }, [onReady]);
 }
 
 // ── Model ───────────────────────────────────────────────────────────────────────────────────────────
 type Tool = "crop" | "pen" | "highlight" | "arrow" | "rect";
 type Crop = { x: number; y: number; w: number; h: number };
-interface EditorState { annotations: Annotation[]; crop: Crop | null }
+interface EditorState {
+  annotations: Annotation[];
+  crop: Crop | null;
+}
 
 const GRADIENTS: [string, string][] = [
   ["#667eea", "#764ba2"],
@@ -50,7 +69,11 @@ const COLORS = ["#ff3b30", "#ff9500", "#ffd60a", "#34c759", "#0a84ff", "#5e5ce6"
 // that ratio with the (padded, titled) screenshot centered — for square/social exports.
 // `ratio` grows the frame to that aspect ratio; `exact` (social) also fixes the EXPORT pixel size to
 // the platform's real dimensions. Default keeps the screenshot's own ratio.
-interface Preset { name: string; ratio: number | null; exact?: [number, number] }
+interface Preset {
+  name: string;
+  ratio: number | null;
+  exact?: [number, number];
+}
 const PRESETS: Preset[] = [
   { name: "Default", ratio: null },
   { name: "1:1", ratio: 1 },
@@ -71,7 +94,11 @@ const TOOLS: { id: Tool; icon: string; label: string }[] = [
 // reopens with your last choices.
 const PREFS_KEY = "melon.shotStudio.prefs";
 function loadPrefs(): Record<string, unknown> {
-  try { return JSON.parse(localStorage.getItem(PREFS_KEY) || "{}"); } catch { return {}; }
+  try {
+    return JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
+  } catch {
+    return {};
+  }
 }
 
 /** Font picker that renders the selected font AND every option in its own typeface (a real preview). */
@@ -92,7 +119,10 @@ function FontPicker({ value, onChange }: { value: string; onChange: (f: string) 
                 key={f}
                 className={`stu-fontopt${f === value ? " is-on" : ""}`}
                 style={{ fontFamily: `"${f}"` }}
-                onClick={() => { onChange(f); setOpen(false); }}
+                onClick={() => {
+                  onChange(f);
+                  setOpen(false);
+                }}
               >
                 {f}
               </button>
@@ -122,7 +152,9 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   // Frame — background defaults to NONE (transparent): padding gives a floating screenshot + shadow on
   // a transparent PNG. A gradient is opt-in.
   const [padding, setPadding] = useState((prefs.padding as number) ?? 0);
-  const [gradient, setGradient] = useState<[string, string] | null>((prefs.gradient as [string, string] | null) ?? null);
+  const [gradient, setGradient] = useState<[string, string] | null>(
+    (prefs.gradient as [string, string] | null) ?? null,
+  );
   const [preset, setPreset] = useState<Preset>(PRESETS[0]!);
   const [title, setTitle] = useState("");
   const [caption, setCaption] = useState("");
@@ -134,19 +166,27 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   // Remember style choices for next time.
   useEffect(() => {
     try {
-      localStorage.setItem(PREFS_KEY, JSON.stringify({ color, width, padding, gradient, titleFont, titleSize, captionFont, captionSize }));
-    } catch { /* ignore */ }
+      localStorage.setItem(
+        PREFS_KEY,
+        JSON.stringify({ color, width, padding, gradient, titleFont, titleSize, captionFont, captionSize }),
+      );
+    } catch {
+      /* ignore */
+    }
   }, [color, width, padding, gradient, titleFont, titleSize, captionFont, captionSize]);
 
   // Editor state + history
   const [state, setState] = useState<EditorState>({ annotations: [], crop: null });
   const undoStack = useRef<EditorState[]>([]);
   const redoStack = useRef<EditorState[]>([]);
-  const commit = useCallback((next: EditorState) => {
-    undoStack.current.push(state);
-    redoStack.current = [];
-    setState(next);
-  }, [state]);
+  const commit = useCallback(
+    (next: EditorState) => {
+      undoStack.current.push(state);
+      redoStack.current = [];
+      setState(next);
+    },
+    [state],
+  );
   const undo = useCallback(() => {
     const prev = undoStack.current.pop();
     if (!prev) return;
@@ -214,10 +254,20 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   const rscale = useMemo(() => (src.w || SIZE_REF) / SIZE_REF, [src.w]);
 
   // SHARED composition with the video studio (editorCompose) → identical wrapping/spacing/grain.
-  const frameOpts: FrameOpts = useMemo(() => ({
-    padding, title, caption, titleFont, captionFont, titleSize, captionSize,
-    gradient, ratio: preset.ratio ?? null,
-  }), [padding, title, caption, titleFont, captionFont, titleSize, captionSize, gradient, preset]);
+  const frameOpts: FrameOpts = useMemo(
+    () => ({
+      padding,
+      title,
+      caption,
+      titleFont,
+      captionFont,
+      titleSize,
+      captionSize,
+      gradient,
+      ratio: preset.ratio ?? null,
+    }),
+    [padding, title, caption, titleFont, captionFont, titleSize, captionSize, gradient, preset],
+  );
   const geo = useMemo(() => computeGeo(src.w || 1, src.h || 1, frameOpts), [src, frameOpts]);
   const framed = geo.framed;
 
@@ -227,8 +277,16 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
       if (!img) return;
       void fontTick;
       paintComposition(ctx, scale, {
-        geo, gradient, titleFont, captionFont,
-        media: img, mediaW: src.w, mediaH: src.h, crop: src, annotations: state.annotations, draft,
+        geo,
+        gradient,
+        titleFont,
+        captionFont,
+        media: img,
+        mediaW: src.w,
+        mediaH: src.h,
+        crop: src,
+        annotations: state.annotations,
+        draft,
       });
     },
     [img, geo, gradient, src, state.annotations, draft, titleFont, captionFont, fontTick],
@@ -297,7 +355,8 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
     if (cropDraft && img) {
       const { a, b } = cropDraft;
       // Crop rect in ORIGINAL image space (out-space → image-space).
-      const iw = img.naturalWidth, ih = img.naturalHeight;
+      const iw = img.naturalWidth,
+        ih = img.naturalHeight;
       const clampX = (v: number) => Math.max(0, Math.min(v, iw));
       const clampY = (v: number) => Math.max(0, Math.min(v, ih));
       // Clamp BOTH corners to the image bounds so a drag past any edge never extends beyond the picture.
@@ -305,7 +364,8 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
       const y1 = clampY(Math.min(a.y, b.y) - geo.imgY + src.y);
       const x2 = clampX(Math.max(a.x, b.x) - geo.imgX + src.x);
       const y2 = clampY(Math.max(a.y, b.y) - geo.imgY + src.y);
-      const w = x2 - x1, h = y2 - y1;
+      const w = x2 - x1,
+        h = y2 - y1;
       // Enforce a 32×32 minimum — ignore anything smaller (an accidental click / sliver).
       if (w >= 32 && h >= 32) commit({ ...state, crop: { x: x1, y: y1, w, h } });
       setCropDraft(null);
@@ -314,7 +374,9 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
     }
     if (draft) {
       const ok =
-        (draft.kind === "pen" || draft.kind === "highlight") ? draft.points.length > 1 : Math.hypot(draft.a.x - draft.b.x, draft.a.y - draft.b.y) > 4;
+        draft.kind === "pen" || draft.kind === "highlight"
+          ? draft.points.length > 1
+          : Math.hypot(draft.a.x - draft.b.x, draft.a.y - draft.b.y) > 4;
       if (ok) commit({ ...state, annotations: [...state.annotations, draft] });
       setDraft(null);
     }
@@ -351,7 +413,10 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   };
   const download = async () => {
     const blob = await new Promise<Blob | null>((r) => renderFull().toBlob(r, "image/png"));
-    if (!blob) { flash("Save failed"); return; }
+    if (!blob) {
+      flash("Save failed");
+      return;
+    }
     const ok = await saveBlob(blob, `Melon ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.png`);
     if (ok) flash("Saved");
   };
@@ -450,7 +515,9 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
 
           <PanelSection label="Padding">
             <Slider value={padding} min={0} max={260} onChange={setPadding} />
-            <div className="stu-hint">{padding === 0 && !title && !caption ? "No frame — raw screenshot" : `${padding}px`}</div>
+            <div className="stu-hint">
+              {padding === 0 && !title && !caption ? "No frame — raw screenshot" : `${padding}px`}
+            </div>
           </PanelSection>
 
           <PanelSection label="Title">
@@ -487,10 +554,19 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
 
           <PanelSection label="Save">
             <label className="stu-check">
-              <input type="checkbox" checked={askWhereToSave} onChange={(e) => { setAskWhereToSave(e.target.checked); setAutosave(!e.target.checked); }} />
+              <input
+                type="checkbox"
+                checked={askWhereToSave}
+                onChange={(e) => {
+                  setAskWhereToSave(e.target.checked);
+                  setAutosave(!e.target.checked);
+                }}
+              />
               <span>Ask where to save</span>
             </label>
-            <div className="stu-hint">{askWhereToSave ? "A Save dialog opens (defaults to Downloads)." : "Saves straight to Downloads."}</div>
+            <div className="stu-hint">
+              {askWhereToSave ? "A Save dialog opens (defaults to Downloads)." : "Saves straight to Downloads."}
+            </div>
           </PanelSection>
         </aside>
       </div>
