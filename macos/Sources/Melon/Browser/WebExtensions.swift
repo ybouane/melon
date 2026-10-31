@@ -225,13 +225,13 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
     func setEnabled(_ item: ExtItem, _ enabled: Bool) {
         if onEngine { EngineBridge.shared.engine?.setExtension(item.id, enabled: enabled); refresh(); browser?.reloadAllTabs(); return }
         guard let ctx = contexts[item.id] else { return }
-        if enabled { try? controller.load(ctx) } else { try? controller.unload(ctx) }
+        if enabled { Log.attempt("extension load") { try controller.load(ctx) } } else { Log.attempt("extension unload") { try controller.unload(ctx) } }
         refresh()
     }
 
     func remove(_ item: ExtItem) {
         if onEngine { EngineBridge.shared.engine?.removeExtension(item.id); refresh(); return }
-        if let ctx = contexts[item.id] { try? controller.unload(ctx) }
+        if let ctx = contexts[item.id] { Log.attempt("extension unload") { try controller.unload(ctx) } }
         contexts[item.id] = nil
         persistPaths(); refresh()
     }
@@ -249,7 +249,7 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
     }
 
     private func persistPaths() {
-        try? JSONEncoder().encode(Array(contexts.keys)).write(to: store)
+        Log.attempt("save extension list") { try JSONEncoder().encode(Array(contexts.keys)).write(to: store, options: .atomic) }
     }
 
     private func refresh() {

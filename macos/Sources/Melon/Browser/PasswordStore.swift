@@ -97,8 +97,8 @@ final class PasswordStore: ObservableObject {
 
     private nonisolated static func decrypt(_ blob: Data, with key: SymmetricKey) -> [Credential]? {
         guard let box = try? AES.GCM.SealedBox(combined: blob),
-              let plain = try? AES.GCM.open(box, using: key) else { return nil }
-        return try? JSONDecoder().decode([Credential].self, from: plain)
+              let plain = Log.attempt("password store decrypt", { try AES.GCM.open(box, using: key) }) else { return nil }
+        return Log.attempt("password store decode") { try JSONDecoder().decode([Credential].self, from: plain) }
     }
 
     private func loadNever() {
@@ -106,7 +106,7 @@ final class PasswordStore: ObservableObject {
               let list = try? JSONDecoder().decode([String].self, from: data) else { return }
         neverOrigins = Set(list)
     }
-    private func saveNever() { try? JSONEncoder().encode(Array(neverOrigins)).write(to: neverFile) }
+    private func saveNever() { Log.attempt("save never-save list") { try JSONEncoder().encode(Array(neverOrigins)).write(to: neverFile, options: .atomic) } }
 
     // MARK: - Master key (macOS Keychain)
 

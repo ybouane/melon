@@ -1123,7 +1123,14 @@ final class BrowserModel: ObservableObject {
             passwordRanURL[info.id] = info.url
             runPasswordAutofill(tabId: info.id, origin: origin, host: u.host ?? origin)
         }
-        if urlChanged { persistSession() }
+        if urlChanged {
+            persistSession()
+            // Per-domain zoom: restore the remembered factor for this site (or 1.0 when leaving a zoomed one).
+            if info.kind != .tool, let h = hosts[info.id], ZoomStore.key(for: info.url) != nil {
+                let z = ZoomStore.shared.zoom(for: info.url)
+                if abs(h.zoom - z) > 0.001 { h.setZoom(z) }
+            }
+        }
         extChanged(info.id)
     }
 
@@ -1308,9 +1315,15 @@ final class BrowserModel: ObservableObject {
         return bookmarks?.contains(u) ?? false
     }
 
-    func zoomIn()    { activeHost.map { $0.setZoom(min(3.0, $0.zoom + 0.1)) }; objectWillChange.send() }
-    func zoomOut()   { activeHost.map { $0.setZoom(max(0.4, $0.zoom - 0.1)) }; objectWillChange.send() }
-    func zoomReset() { activeHost?.setZoom(1.0); objectWillChange.send() }
+    private func applyZoom(_ z: Double) {
+        guard let h = activeHost else { return }
+        h.setZoom(z)
+        if let url = activeTab?.url { ZoomStore.shared.set(z, for: url) }   // remembered per domain
+        objectWillChange.send()
+    }
+    func zoomIn()    { if let h = activeHost { applyZoom(min(3.0, h.zoom + 0.1)) } }
+    func zoomOut()   { if let h = activeHost { applyZoom(max(0.4, h.zoom - 0.1)) } }
+    func zoomReset() { applyZoom(1.0) }
     /// Current page zoom as a percentage (for the controls Zoom row).
     var activeZoomPercent: Int { Int((activeTabId.flatMap { hosts[$0]?.zoom } ?? 1.0) * 100 + 0.5) }
 

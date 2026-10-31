@@ -73,10 +73,10 @@ final class BookmarksStore: ObservableObject {
 
     private func load() {
         guard let data = try? Data(contentsOf: file),
-              let list = try? JSONDecoder().decode([LinkEntry].self, from: data) else { return }
+              let list = Log.attempt("decode \(file.lastPathComponent)", { try JSONDecoder().decode([LinkEntry].self, from: data) }) else { return }
         items = list
     }
-    private func save() { try? JSONEncoder().encode(items).write(to: file) }
+    private func save() { Log.attempt("save \(file.lastPathComponent)") { try JSONEncoder().encode(items).write(to: file, options: .atomic) } }
 }
 
 /// A persisted open tab for session restore.
@@ -95,29 +95,29 @@ final class SessionStore: ObservableObject {
     private let splitsFile = AppPaths.support.appendingPathComponent("splits.json")
 
     func save(_ tabs: [SavedTab]) {
-        try? JSONEncoder().encode(tabs).write(to: file)
+        Log.attempt("save \(file.lastPathComponent)") { try JSONEncoder().encode(tabs).write(to: file, options: .atomic) }
     }
     func load() -> [SavedTab] {
         guard let data = try? Data(contentsOf: file),
-              let list = try? JSONDecoder().decode([SavedTab].self, from: data) else { return [] }
+              let list = Log.attempt("decode \(file.lastPathComponent)", { try JSONDecoder().decode([SavedTab].self, from: data) }) else { return [] }
         return list
     }
     func saveFolders(_ folders: [SavedFolder]) {
-        try? JSONEncoder().encode(folders).write(to: foldersFile)
+        Log.attempt("save \(foldersFile.lastPathComponent)") { try JSONEncoder().encode(folders).write(to: foldersFile, options: .atomic) }
     }
     func loadFolders() -> [SavedFolder] {
         guard let data = try? Data(contentsOf: foldersFile),
-              let list = try? JSONDecoder().decode([SavedFolder].self, from: data) else { return [] }
+              let list = Log.attempt("decode \(foldersFile.lastPathComponent)", { try JSONDecoder().decode([SavedFolder].self, from: data) }) else { return [] }
         return list
     }
     /// Per-split-group layout (sizes + axis), keyed by the group's splitId string, so a restored split
     /// comes back with the same pane sizes and orientation.
     func saveSplits(_ m: [String: SavedSplitLayout]) {
-        try? JSONEncoder().encode(m).write(to: splitsFile)
+        Log.attempt("save \(splitsFile.lastPathComponent)") { try JSONEncoder().encode(m).write(to: splitsFile, options: .atomic) }
     }
     func loadSplits() -> [String: SavedSplitLayout] {
         guard let data = try? Data(contentsOf: splitsFile),
-              let m = try? JSONDecoder().decode([String: SavedSplitLayout].self, from: data) else { return [:] }
+              let m = Log.attempt("decode \(splitsFile.lastPathComponent)", { try JSONDecoder().decode([String: SavedSplitLayout].self, from: data) }) else { return [:] }
         return m
     }
 }
@@ -147,8 +147,33 @@ final class HistoryStore: ObservableObject {
 
     private func load() {
         guard let data = try? Data(contentsOf: file),
-              let list = try? JSONDecoder().decode([LinkEntry].self, from: data) else { return }
+              let list = Log.attempt("decode \(file.lastPathComponent)", { try JSONDecoder().decode([LinkEntry].self, from: data) }) else { return }
         items = list
     }
-    private func save() { try? JSONEncoder().encode(items).write(to: file) }
+    private func save() { Log.attempt("save \(file.lastPathComponent)") { try JSONEncoder().encode(items).write(to: file, options: .atomic) } }
+}
+
+
+/// Per-domain page zoom (Chrome parity): the zoom you set on a site is remembered for that host and
+/// re-applied on every navigation to it. Stored as zoom.json ({host: factor}); 1.0 removes the entry.
+@MainActor
+final class ZoomStore {
+    static let shared = ZoomStore()
+    private let file = AppPaths.support.appendingPathComponent("zoom.json")
+    private var map: [String: Double] = [:]
+    private init() {
+        guard let data = try? Data(contentsOf: file) else { return }
+        map = Log.attempt("decode zoom.json") { try JSONDecoder().decode([String: Double].self, from: data) } ?? [:]
+    }
+    static func key(for urlString: String) -> String? {
+        guard let u = URL(string: urlString), let h = u.host?.lowercased(), !h.isEmpty,
+              u.scheme == "http" || u.scheme == "https" else { return nil }
+        return h
+    }
+    func zoom(for urlString: String) -> Double { Self.key(for: urlString).flatMap { map[$0] } ?? 1.0 }
+    func set(_ z: Double, for urlString: String) {
+        guard let k = Self.key(for: urlString) else { return }
+        if abs(z - 1.0) < 0.01 { map[k] = nil } else { map[k] = (z * 100).rounded() / 100 }
+        Log.attempt("save zoom.json") { try JSONEncoder().encode(map).write(to: file, options: .atomic) }
+    }
 }
