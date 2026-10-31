@@ -1,18 +1,19 @@
 import AppKit
 
-/// Chrome-style "Save password?" prompt. Mode B has no Browser toolbar to anchor Chromium's own save
-/// bubble to, so Melon presents this native card over the top-right of the content area instead. Save /
-/// Never / dismiss are plain closures; the card removes itself on any choice (or after a timeout).
+/// Chrome-style "Save password?" / "Update password?" prompt. Mode B has no Browser toolbar to anchor Chromium's
+/// own bubble to, so Melon presents this native card over the top-right of the content area; Chrome's password
+/// engine (in the engine) owns the data and is driven by the reply: "save" | "never" | "notnow" (✕ / timeout).
 @MainActor
 final class PasswordSaveBanner: NSView {
-    private let onSave: () -> Void
-    private let onNever: () -> Void
+    let promptId: String
+    private let onChoice: (String) -> Void
     private var timer: Timer?
+    private var answered = false
 
-    init(host: String, username: String, isUpdate: Bool, onSave: @escaping () -> Void, onNever: @escaping () -> Void) {
-        self.onSave = onSave
-        self.onNever = onNever
-        super.init(frame: NSRect(x: 0, y: 0, width: 320, height: 108))
+    init(promptId: String, host: String, username: String, isUpdate: Bool, onChoice: @escaping (String) -> Void) {
+        self.promptId = promptId
+        self.onChoice = onChoice
+        super.init(frame: NSRect(x: 0, y: 0, width: 330, height: 108))
         wantsLayer = true
         layer?.backgroundColor = NSColor(calibratedWhite: 0.13, alpha: 1).cgColor
         layer?.cornerRadius = 12
@@ -22,6 +23,7 @@ final class PasswordSaveBanner: NSView {
         layer?.shadowOpacity = 0.35
         layer?.shadowRadius = 18
         layer?.shadowOffset = NSSize(width: 0, height: -6)
+        setAccessibilityIdentifier("melon.passwordSaveBanner")
 
         let key = NSImageView(image: NSImage(systemSymbolName: "key.fill", accessibilityDescription: nil) ?? NSImage())
         key.contentTintColor = NSColor(calibratedRed: 0.55, green: 0.78, blue: 0.45, alpha: 1)
@@ -34,11 +36,12 @@ final class PasswordSaveBanner: NSView {
                         color: NSColor(calibratedWhite: 0.66, alpha: 1))
         sub.lineBreakMode = .byTruncatingTail
 
-        let save = button("Save", primary: true, action: #selector(save))
+        let save = button(isUpdate ? "Update" : "Save", primary: true, action: #selector(save))
+        let notNowBtn = button("Not now", primary: false, action: #selector(notNow))
         let never = button("Never", primary: false, action: #selector(never))
-        let dismiss = button("✕", primary: false, action: #selector(close))
+        let dismiss = button("✕", primary: false, action: #selector(notNow))
         dismiss.isBordered = false; dismiss.contentTintColor = NSColor(calibratedWhite: 0.6, alpha: 1)
-        let actions = NSStackView(views: [save, never]); actions.spacing = 8
+        let actions = NSStackView(views: isUpdate ? [save, notNowBtn] : [save, notNowBtn, never]); actions.spacing = 8
 
         let stack = NSStackView(views: [titleRow, sub, actions])
         stack.orientation = .vertical; stack.spacing = 8; stack.alignment = .leading
@@ -54,15 +57,25 @@ final class PasswordSaveBanner: NSView {
             dismiss.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             dismiss.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
         ])
-        timer = Timer.scheduledTimer(withTimeInterval: 22, repeats: false) { [weak self] _ in
-            Task { @MainActor in self?.close() }
+        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.answer("notnow") }
         }
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    @objc private func save() { onSave(); close() }
-    @objc private func never() { onNever(); close() }
-    @objc private func close() { timer?.invalidate(); timer = nil; removeFromSuperview() }
+    @objc private func save() { answer("save") }
+    @objc private func never() { answer("never") }
+    @objc private func notNow() { answer("notnow") }
+
+    /// Reply to the engine exactly once, then remove the card.
+    private func answer(_ action: String) {
+        guard !answered else { return }
+        answered = true
+        onChoice(action)
+        dismissCard()
+    }
+    /// Remove the card WITHOUT replying (the engine withdrew the prompt, or a newer one replaced it).
+    func dismissCard() { timer?.invalidate(); timer = nil; removeFromSuperview() }
 
     private func label(_ s: String, size: CGFloat, weight: NSFont.Weight, color: NSColor) -> NSTextField {
         let l = NSTextField(labelWithString: s)

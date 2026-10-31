@@ -69,18 +69,21 @@ final class TabHostView: NSView {
     /// The live "Save password?" card (only one at a time).
     private weak var passwordBanner: PasswordSaveBanner?
 
-    /// Present the password-manager save prompt over the top-right of the content area.
-    func showPasswordSavePrompt(host: String, username: String, isUpdate: Bool,
-                                onSave: @escaping () -> Void, onNever: @escaping () -> Void) {
-        passwordBanner?.removeFromSuperview()
-        let banner = PasswordSaveBanner(host: host, username: username, isUpdate: isUpdate,
-                                        onSave: onSave, onNever: onNever)
+    /// Present Chrome's password-engine save/update prompt over the top-right of the content area. Returns the
+    /// card so the controller can withdraw it if the engine cancels the prompt.
+    @discardableResult
+    func showPasswordSavePrompt(promptId: String, host: String, username: String, isUpdate: Bool,
+                                onChoice: @escaping (String) -> Void) -> PasswordSaveBanner {
+        passwordBanner?.dismissCard()
+        let banner = PasswordSaveBanner(promptId: promptId, host: host, username: username, isUpdate: isUpdate,
+                                        onChoice: onChoice)
         let m: CGFloat = 16
         banner.frame.origin = NSPoint(x: bounds.maxX - banner.frame.width - m,
                                       y: bounds.maxY - banner.frame.height - m)
         banner.autoresizingMask = [.minXMargin, .minYMargin]   // pinned to the top-right corner
         addSubview(banner, positioned: .above, relativeTo: nil)
         passwordBanner = banner
+        return banner
     }
 
     /// The leaf pane under the drop + which EDGE (quadrant) the cursor is in — so dropping near a pane's

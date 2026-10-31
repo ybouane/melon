@@ -169,6 +169,16 @@ final class EngineBridge {
     /// Register a callback for Chromium-engine downloads (guid, filename, path, progress 0…1 or -1, state
     /// "active"|"paused"|"done"|"failed", error text). ObjC selector `setDownloadObserver:`.
     @objc optional func setDownloadObserver(_ handler: @escaping (String, String, String, Double, String, String) -> Void)
+    /// Chrome's password engine offers to save/update a submitted login: `(promptId, view, origin, username,
+    /// isUpdate)`. The shell shows a native banner and replies once via `respondToPasswordPrompt` with
+    /// "save" | "never" | "notnow". ObjC selector `setPasswordSaveObserver:`.
+    @objc optional func setPasswordSaveObserver(_ handler: @escaping (String, NSView?, String, String, Bool) -> Void)
+    /// A pending password prompt was withdrawn (navigation / tab closed). ObjC `setPasswordSaveCanceledObserver:`.
+    @objc optional func setPasswordSaveCanceledObserver(_ handler: @escaping (String) -> Void)
+    @objc optional func respondToPasswordPrompt(_ promptId: String, action: String)
+    /// One-time import of legacy Keychain-store logins into a Space's Chrome login DB. Entries are
+    /// `{origin, username, password}` (or `{origin, blocked:"1"}` for a "never save" site). Returns #queued.
+    @objc optional func importPasswords(_ entries: [[String: String]], intoProfileId profileId: String) -> Int
     /// Resolve a pending permission request. Chrome persists the decision per Profile (= per Space).
     /// ObjC selector `respondToPermission:allow:`.
     @objc optional func respondToPermission(_ requestId: String, allow: Bool)
