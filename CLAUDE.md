@@ -87,9 +87,4 @@ Updating the Chromium base: see the **`updating-chromium`** skill (`.claude/skil
 
 ## Known follow‑ups
 
-- **Password/autofill engine reuse (scoped, deferred):** attach Chrome's autofill client +
-  `ChromePasswordManagerClient` per WebContents so `chrome://password-manager` holds real data. Safe
-  recipe: attach `AutofillClientProvider::CreateClientForWebContents` first, then a **subclass** of
-  `ChromePasswordManagerClient` that overrides `PromptUserToSaveOrUpdatePassword` (route to a native
-  banner). **Do NOT** attach `ManagePasswordsUIController` (it calls `chrome::FindBrowserWithTab` → null →
-  crash on login submit). Enable the `kCredentialsEnableService` pref (ungoogled defaults it off).
+- **Password/autofill engine reuse (implemented, awaiting first runtime verification):** `MelonPasswordManagerClient` (engine overlay) subclasses `ChromePasswordManagerClient`, routes the save/update prompt to the native banner, and `kCredentialsEnableService` is forced on per profile; legacy Keychain logins migrate into the login DB. Don't touch `BUILD.gn` before the planned Chromium rebuild (gn regen switches the SDK → full rebuild).
