@@ -12,7 +12,7 @@ import type { TerminalSession } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import { logWarn } from "../log.js";
 import { openText, sealText } from "../secrets-store.js";
-import { sshBin } from "../remote/ssh.js";
+import { isSafeSshHost, sshBin } from "../remote/ssh.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 import { createReconnectingPty, remoteShellCommand, type IPtyLike, type PtyConnStatus } from "./remote-pty.js";
 
@@ -114,6 +114,7 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const priorScrollback = sid ? loadScroll(sid) : "";
         if (sid) rings.set(sid, { buf: priorScrollback, dirty: false, timer: null });
         const remote = space.folder?.ssh;
+        if (remote && !isSafeSshHost(remote)) throw new Error("invalid ssh host");
         let p: IPtyLike;
         let sessionCwd: string;
         let sessionShell: string;

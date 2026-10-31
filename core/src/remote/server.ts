@@ -395,6 +395,9 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
         if (!session.scopes.includes("*") && !session.scopes.includes("ports")) return reject(403, "Forbidden");
         const port = Number(url.searchParams.get("port"));
         if (!Number.isInteger(port) || port < 1 || port > 65535) return reject(400, "Bad Request");
+        // Never bridge back into this very server: a `ports`-scoped device must not reach the authenticated surface
+        // (or anything else trusting loopback) through its own tunnel.
+        if (port === (server.address() as { port?: number } | null)?.port) return reject(403, "Forbidden");
         o.audit.write({ event: "tcp.open", deviceId: session.deviceId, ip, detail: String(port) });
         wss.handleUpgrade(req, socket, head, (ws) => onTcp(ws, port));
       } else reject(404, "Not Found");

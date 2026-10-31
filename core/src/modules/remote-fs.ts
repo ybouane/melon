@@ -9,7 +9,7 @@ import { posix } from "node:path";
 import { RpcError } from "@melon/rpc-protocol";
 import type { FsEntry } from "@melon/types";
 import { logWarn } from "../log.js";
-import { baseArgs, classifySshError, sshBin } from "../remote/ssh.js";
+import { baseArgs, classifySshError, isSafeSshHost, sshBin } from "../remote/ssh.js";
 import { withRetry } from "../retry.js";
 
 export interface SshOpOptions {
@@ -33,6 +33,7 @@ export function isTransientSshError(e: unknown): boolean {
 /** One ssh attempt: connect timeout, hard per-op timeout, typed errors (RpcError). */
 function sshOnce(host: string, command: string, input: string | undefined, timeoutMs: number): Promise<string> {
   return new Promise((resolve, reject) => {
+    if (!isSafeSshHost(host)) return reject(new RpcError("invalid_params", "invalid ssh host"));
     const p = spawn(sshBin(), [...baseArgs(), host, command], { stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
     let err = "";
@@ -89,9 +90,18 @@ export async function sshExec(host: string, command: string, input?: string, o: 
 
 const q = (s: string): string => `'${s.replace(/'/g, "'\\''")}'`;
 
+/** Quote a remote root for `cd`, keeping a leading `~` / `~/` expandable by the remote shell (never injectable). */
+export function rootArg(root: string): string {
+  if (root === "~" || root === "") return "~";
+  if (root.startsWith("~/")) return root.length === 2 ? "~" : `~/${q(root.slice(2))}`;
+  return q(root);
+}
+
 export async function remoteTree(host: string, root: string, dir: string): Promise<FsEntry[]> {
   const d = dir || ".";
-  const out = await sshExec(host, `cd ${root} && ls -Ap -- ${q(d)} 2>/dev/null`, undefined, { idempotent: true });
+  const out = await sshExec(host, `cd ${rootArg(root)} && ls -Ap -- ${q(d)} 2>/dev/null`, undefined, {
+    idempotent: true,
+  });
   const entries: FsEntry[] = [];
   for (const raw of out.split("\n")) {
     const line = raw.replace(/\r$/, "");
@@ -106,11 +116,11 @@ export async function remoteTree(host: string, root: string, dir: string): Promi
 }
 
 export const remoteRead = (host: string, root: string, path: string): Promise<string> =>
-  sshExec(host, `cd ${root} && cat -- ${q(path)}`, undefined, { idempotent: true });
+  sshExec(host, `cd ${rootArg(root)} && cat -- ${q(path)}`, undefined, { idempotent: true });
 
 /// Read a (possibly binary) file as base64 — used to preview images/PDFs/media without corrupting bytes.
 export const remoteReadBase64 = (host: string, root: string, path: string): Promise<string> =>
-  sshExec(host, `cd ${root} && base64 < ${q(path)}`, undefined, { idempotent: true }).then((s) =>
+  sshExec(host, `cd ${rootArg(root)} && base64 < ${q(path)}`, undefined, { idempotent: true }).then((s) =>
     s.replace(/\s+/g, ""),
   );
 
@@ -120,32 +130,32 @@ export const remoteReadBase64 = (host: string, root: string, path: string): Prom
 export const remoteArchiveBase64 = (host: string, root: string, path: string): Promise<string> =>
   sshExec(
     host,
-    `cd ${root} && tar -czf - -C "$(dirname -- ${q(path)})" -- "$(basename -- ${q(path)})" | base64`,
+    `cd ${rootArg(root)} && tar -czf - -C "$(dirname -- ${q(path)})" -- "$(basename -- ${q(path)})" | base64`,
     undefined,
     { idempotent: true, timeoutMs: 300_000 },
   ).then((s) => s.replace(/\s+/g, ""));
 
 export const remoteWrite = (host: string, root: string, path: string, content: string): Promise<unknown> =>
-  sshExec(host, `cd ${root} && cat > ${q(path)}`, content, { idempotent: true });
+  sshExec(host, `cd ${rootArg(root)} && cat > ${q(path)}`, content, { idempotent: true });
 
 export const remoteMkdir = (host: string, root: string, path: string): Promise<unknown> =>
-  sshExec(host, `cd ${root} && mkdir -p -- ${q(path)}`, undefined, { idempotent: true });
+  sshExec(host, `cd ${rootArg(root)} && mkdir -p -- ${q(path)}`, undefined, { idempotent: true });
 
 export const remoteRename = (host: string, root: string, from: string, to: string): Promise<unknown> =>
-  sshExec(host, `cd ${root} && mv -- ${q(from)} ${q(to)}`);
+  sshExec(host, `cd ${rootArg(root)} && mv -- ${q(from)} ${q(to)}`);
 
 export const remoteDelete = (host: string, root: string, path: string): Promise<unknown> =>
-  sshExec(host, `cd ${root} && rm -rf -- ${q(path)}`, undefined, { idempotent: true });
+  sshExec(host, `cd ${rootArg(root)} && rm -rf -- ${q(path)}`, undefined, { idempotent: true });
 
 export const remoteMove = (host: string, root: string, from: string, to: string): Promise<unknown> =>
-  sshExec(host, `cd ${root} && mkdir -p -- "$(dirname -- ${q(to)})" && mv -- ${q(from)} ${q(to)}`);
+  sshExec(host, `cd ${rootArg(root)} && mkdir -p -- "$(dirname -- ${q(to)})" && mv -- ${q(from)} ${q(to)}`);
 
 export const remoteCopy = (host: string, root: string, from: string, to: string): Promise<unknown> =>
-  sshExec(host, `cd ${root} && mkdir -p -- "$(dirname -- ${q(to)})" && cp -R -- ${q(from)} ${q(to)}`);
+  sshExec(host, `cd ${rootArg(root)} && mkdir -p -- "$(dirname -- ${q(to)})" && cp -R -- ${q(from)} ${q(to)}`);
 
 /// Upload bytes (base64) to a remote path — decode on the host so binary files survive.
 export const remoteUpload = (host: string, root: string, path: string, base64: string): Promise<unknown> =>
-  sshExec(host, `cd ${root} && mkdir -p -- "$(dirname -- ${q(path)})" && base64 -d > ${q(path)}`, base64, {
+  sshExec(host, `cd ${rootArg(root)} && mkdir -p -- "$(dirname -- ${q(path)})" && base64 -d > ${q(path)}`, base64, {
     idempotent: true,
     timeoutMs: 300_000,
   });
@@ -154,7 +164,7 @@ export const remoteUpload = (host: string, root: string, path: string, base64: s
 /// Args are shell-quoted; `root` is inserted raw so a leading `~` expands in the remote login shell —
 /// the same convention the rest of remote-fs uses. `input` (if given) is piped to the command's stdin.
 export const remoteGit = (host: string, root: string, args: string[], input?: string): Promise<string> =>
-  sshExec(host, `cd ${root} && git ${args.map(q).join(" ")}`, input, { idempotent: isReadOnlyGit(args) });
+  sshExec(host, `cd ${rootArg(root)} && git ${args.map(q).join(" ")}`, input, { idempotent: isReadOnlyGit(args) });
 
 const READ_ONLY_GIT = new Set([
   "status",
@@ -192,7 +202,7 @@ function isReadOnlyGit(args: string[]): boolean {
 /// List all files under the remote root (relative paths) for Quick-Open search — rg if present, else find.
 export async function remoteFiles(host: string, root: string): Promise<string[]> {
   const cmd =
-    `cd ${root} && { command -v rg >/dev/null 2>&1 && rg --files 2>/dev/null || ` +
+    `cd ${rootArg(root)} && { command -v rg >/dev/null 2>&1 && rg --files 2>/dev/null || ` +
     `find . -type f -not -path '*/.git/*' -not -path '*/node_modules/*' 2>/dev/null | sed 's|^\\./||'; } | head -5000`;
   try {
     const out = await sshExec(host, cmd, undefined, { idempotent: true });

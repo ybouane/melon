@@ -29,6 +29,13 @@ export interface SshOptions {
   connectTimeoutSec?: number;
 }
 
+/** Reject ssh destinations that could be parsed as options (`-oProxyCommand=…`) or smuggle shell/metacharacters. */
+const SSH_HOST_RE = /^[A-Za-z0-9_[][A-Za-z0-9_.@:%+[\]-]{0,254}$/;
+export const isSafeSshHost = (host: unknown): host is string => typeof host === "string" && SSH_HOST_RE.test(host);
+export function assertSshHost(host: unknown): asserts host is string {
+  if (!isSafeSshHost(host)) throw new RpcError("invalid_params", "invalid ssh host");
+}
+
 export const sshBin = (): string => process.env.MELON_SSH_BIN || "ssh";
 const q = (s: string): string => `'${s.replace(/'/g, "'\\''")}'`;
 
@@ -79,6 +86,7 @@ export function sshExec(
   o: SshOptions & { input?: string | Buffer; timeoutMs?: number; stdin?: NodeJS.ReadableStream } = {},
 ): Promise<SshExecResult> {
   return new Promise((resolve, reject) => {
+    if (!isSafeSshHost(host)) return reject(new RpcError("invalid_params", "invalid ssh host"));
     const p = spawn(sshBin(), [...baseArgs(o), host, command], { stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
@@ -106,6 +114,7 @@ export function sshExec(
 /** `ssh -G`: the fully-resolved config (HostName, Port, User, ProxyJump, IdentityFile…). */
 export async function sshResolve(host: string): Promise<Record<string, string>> {
   return new Promise((resolve) => {
+    if (!isSafeSshHost(host)) return resolve({});
     const p = spawn(sshBin(), ["-G", host], { stdio: ["ignore", "pipe", "ignore"] });
     let out = "";
     p.stdout.on("data", (d) => (out += d));
@@ -410,6 +419,7 @@ export class Tunnel extends EventEmitter<TunnelEvents> {
     if (this.stopped || this.starting) return;
     this.starting = true;
     try {
+      assertSshHost(this.host);
       const remote = await this.resolveRemotePort();
       const args = [
         ...baseArgs(this.o),

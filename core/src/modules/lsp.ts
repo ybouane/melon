@@ -25,7 +25,7 @@ import type { LspCapabilities, LspDiagnostic, Space } from "@melon/types";
 import { RpcError } from "@melon/rpc-protocol";
 import type { CoreContext } from "../ctx.js";
 import { backoffDelay } from "../retry.js";
-import { sshBin } from "../remote/ssh.js";
+import { isSafeSshHost, sshBin } from "../remote/ssh.js";
 import { SSH_NETWORK_EXIT } from "./remote-pty.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 
@@ -83,6 +83,7 @@ class LspServer {
     /** Called when the ssh transport itself died (exit 255) and we didn't dispose it. */
     onTransportDrop?: () => void,
   ) {
+    if (ssh && !isSafeSshHost(ssh)) throw new Error("invalid ssh host");
     if (ssh) {
       // Run on the remote host; stdio is the LSP byte stream. `bash -lc` picks up the login PATH so a
       // user-installed server is found; `exec` avoids an extra shell on stdout.
@@ -302,6 +303,7 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
 
   async function available(space: Space, bin: string): Promise<boolean> {
     if (!space.folder?.ssh) return whichLocal(bin);
+    if (!isSafeSshHost(space.folder.ssh)) return false;
     const key = `${space.folder.ssh}::${bin}`;
     const cached = remoteAvail.get(key);
     if (cached !== undefined) return cached;

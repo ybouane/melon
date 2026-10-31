@@ -13,11 +13,13 @@ import type { SshHost } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 import { logUnlessMissing } from "../log.js";
+import { isSafeSshHost } from "../remote/ssh.js";
 
 /// Preflight a host: `ssh -o BatchMode=yes <host> true`. BatchMode means no interactive prompts — it
 /// fails fast (rather than hanging) if keys/agent aren't set up, which is exactly the signal we want.
 function checkHost(host: string): Promise<{ ok: boolean; error?: string }> {
   return new Promise((resolve) => {
+    if (!isSafeSshHost(host)) return resolve({ ok: false, error: "invalid ssh host" });
     let done = false;
     const finish = (r: { ok: boolean; error?: string }) => {
       if (done) return;

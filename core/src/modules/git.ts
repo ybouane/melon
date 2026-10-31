@@ -27,6 +27,12 @@ import type { CoreModule, ModuleFactory } from "./module.js";
 import { remoteGit } from "./remote-fs.js";
 import { logDebug } from "../log.js";
 
+/** Refs/paths handed to git positionally must not be parseable as options (`--upload-pack=…`, `-f`) or contain NUL/newlines. */
+export function assertGitRef(ref: unknown, what = "ref"): asserts ref is string {
+  if (typeof ref !== "string" || ref.length === 0 || ref.length > 1024 || ref.startsWith("-") || /[\0\r\n]/.test(ref))
+    throw new Error(`invalid ${what}`);
+}
+
 /** Run `git <args>` for a Space (local: cwd = root; remote: over ssh). Rejects with stderr on failure. */
 function gitRaw(space: Space, args: string[], input?: string): Promise<string> {
   if (space.folder?.ssh) return remoteGit(space.folder.ssh, space.folder.path ?? "~", args, input);
@@ -272,13 +278,18 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       },
       "git.checkout": async ({ spaceId, branch, create }) => {
         const space = await ctx.requireSpace(spaceId);
+        assertGitRef(branch, "branch");
         await gitRaw(space, create ? ["checkout", "-b", branch] : ["checkout", branch]);
         await emitStatus(space);
       },
       "git.log": async ({ spaceId, limit }) => {
         const space = await ctx.requireSpace(spaceId);
         const fmt = `%H${SEP}%an${SEP}%aI${SEP}%s`;
-        const out = await gitRaw(space, ["log", `--max-count=${limit ?? 50}`, `--pretty=format:${fmt}`]);
+        const out = await gitRaw(space, [
+          "log",
+          `--max-count=${Math.max(1, Math.min(Math.trunc(Number(limit ?? 50)) || 50, 10_000))}`,
+          `--pretty=format:${fmt}`,
+        ]);
         return out
           .split("\n")
           .filter(Boolean)
@@ -314,6 +325,9 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           const slug = (branch || commitish || "wt").replace(/[^A-Za-z0-9._-]+/g, "-");
           dest = posix.join(posix.dirname(top), `${posix.basename(top)}-${slug}`);
         }
+        if (branch) assertGitRef(branch, "branch");
+        if (commitish) assertGitRef(commitish, "commitish");
+        assertGitRef(dest, "path");
         const args = ["worktree", "add"];
         if (force) args.push("--force");
         if (branch) args.push("-b", branch);
@@ -333,6 +347,7 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       },
       "git.worktreeRemove": async ({ spaceId, path, force }) => {
         const space = await ctx.requireSpace(spaceId);
+        assertGitRef(path, "path");
         try {
           await gitRaw(space, ["worktree", "remove", ...(force ? ["--force"] : []), path]);
         } catch (e) {

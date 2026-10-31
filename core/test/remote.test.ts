@@ -402,6 +402,24 @@ test("never silently downgrade: plaintext http to a non-loopback address is refu
   );
 });
 
+test("tcp bridge: a ports-scoped device cannot tunnel back into the authenticated server itself", async () => {
+  resetLimits();
+  const { WebSocket } = await import("ws");
+  const dev = loadOrCreateDevice(await mkdtemp(join(tmpdir(), "melon-dev-tcp-")), "tunneler");
+  const { token } = runtime.auth.createPairingToken({ scopes: ["ports"] });
+  const paired = await pairDevice({ baseUrl: base }, pin(), token, dev);
+  const status = await new Promise<number>((resolve) => {
+    const ws = new WebSocket(`${base.replace("http", "ws")}/v1/tcp?port=${new URL(base).port}`, {
+      headers: { authorization: `Bearer ${paired.session.token}` },
+    });
+    ws.on("unexpected-response", (_r, res) => resolve(res.statusCode ?? 0));
+    ws.on("open", () => (ws.close(), resolve(101)));
+    ws.on("error", () => resolve(-1));
+  });
+  assert.equal(status, 403);
+  resetLimits();
+});
+
 test("exposure requires TLS: non-loopback plaintext refused; TLS server pins its certificate", async () => {
   await assert.rejects(() => runtime.listen({ host: "0.0.0.0", port: 0, tls: false }), /without TLS/);
   const s = await runtime.listen({ host: "127.0.0.1", port: 0, tls: true });
