@@ -10,6 +10,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { TerminalSession } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
+import { logWarn } from "../log.js";
+import { openText, sealText } from "../secrets-store.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 
 const SCROLLBACK_CAP = 256 * 1024; // keep the last ~256KB of each terminal's output
@@ -47,7 +49,7 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     if (!r || !r.dirty) return;
     r.dirty = false;
     if (r.timer) { clearTimeout(r.timer); r.timer = null; }
-    try { mkdirSync(scrollDir, { recursive: true }); writeFileSync(sbPath(sid), r.buf); } catch { /* best-effort */ }
+    try { mkdirSync(scrollDir, { recursive: true }); writeFileSync(sbPath(sid), sealText(ctx.config.home, r.buf), { mode: 0o600 }); } catch (e) { logWarn("pty", `could not persist scrollback for ${sid}`, e); }
   };
   const appendScroll = (sid: string, data: string) => {
     const r = rings.get(sid) ?? { buf: "", dirty: false, timer: null };
@@ -58,7 +60,9 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     rings.set(sid, r);
   };
   const loadScroll = (sid: string): string => {
-    try { return readFileSync(sbPath(sid), "utf8"); } catch { return ""; }
+    let raw: string;
+    try { raw = readFileSync(sbPath(sid), "utf8"); } catch { return ""; } // no prior scrollback
+    return openText(ctx.config.home, raw); // legacy plaintext passes through; re-sealed on next flush
   };
 
   async function ptyLib(): Promise<NodePty> {
@@ -114,7 +118,7 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           const remoteCmd = `${cd}exec "\${SHELL:-/bin/bash}" -l`;
           p = lib.spawn(
             "ssh",
-            ["-tt", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", remote, remoteCmd],
+            ["-tt", "-o", "ConnectTimeout=12", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", remote, remoteCmd],
             {
               name: "xterm-256color",
               cols,

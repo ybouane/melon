@@ -122,3 +122,19 @@ export function allSecrets(home: string): Record<string, string> {
   }
   return out;
 }
+
+// ── Encrypted-at-rest text files (terminal scrollback) ───────────────────────────────────────────────────
+// Same master key + AES-256-GCM envelope as the secret blob. A magic prefix distinguishes encrypted files from
+// legacy plaintext ones so existing scrollback keeps working and is re-encrypted on its next write.
+export const ENC_PREFIX = "MLNENC1:";
+
+/** Encrypt text for storage in a file. */
+export function sealText(home: string, plain: string): string {
+  return ENC_PREFIX + encrypt(home, plain);
+}
+
+/** Read sealed text. Legacy plaintext (no prefix) is returned as-is; an undecryptable file yields "". */
+export function openText(home: string, stored: string): string {
+  if (!stored.startsWith(ENC_PREFIX)) return stored;
+  return decrypt(home, stored.slice(ENC_PREFIX.length)) ?? "";
+}
