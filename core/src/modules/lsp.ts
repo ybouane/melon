@@ -79,7 +79,7 @@ class LspServer {
       const remoteCmd = `exec ${bin} ${args.join(" ")}`.trim();
       this.proc = spawn(
         "ssh",
-        ["-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=20", ssh,
+        ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=12", "-o", "ServerAliveInterval=20", "-o", "ServerAliveCountMax=3", ssh,
           `cd ${shq(rootDirFromUri(rootUri))} && exec bash -lc ${shq(remoteCmd)}`],
         { stdio: ["pipe", "pipe", "pipe"] },
       );
@@ -229,10 +229,11 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     const ok = await new Promise<boolean>((resolve) => {
       const p = spawn("ssh", ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", space.folder!.ssh!,
         `bash -lc 'command -v ${bin}'`], { stdio: ["ignore", "ignore", "ignore"] });
-      p.on("exit", (code) => resolve(code === 0));
-      p.on("error", () => resolve(false));
+      const timer = setTimeout(() => p.kill("SIGKILL"), 15_000); // hard cap on top of ConnectTimeout
+      p.on("exit", (code) => { clearTimeout(timer); resolve(code === 0); });
+      p.on("error", () => { clearTimeout(timer); resolve(false); });
     });
-    remoteAvail.set(key, ok);
+    if (ok) remoteAvail.set(key, ok); // don't cache a (possibly transient) failure forever
     return ok;
   }
 

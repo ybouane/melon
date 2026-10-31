@@ -25,7 +25,7 @@ export interface SshOptions {
   connectTimeoutSec?: number;
 }
 
-const sshBin = (): string => process.env.MELON_SSH_BIN || "ssh";
+export const sshBin = (): string => process.env.MELON_SSH_BIN || "ssh";
 const q = (s: string): string => `'${s.replace(/'/g, "'\\''")}'`;
 
 export function baseArgs(o: SshOptions = {}): string[] {
