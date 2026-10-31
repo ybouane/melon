@@ -13,6 +13,7 @@ import { startSyncServer } from "./sync/server.js";
 import { RemoteRuntime, type ListenOptions } from "./remote/runtime.js";
 import { EnvironmentSupervisor } from "./remote/supervisor.js";
 import { ConnectService } from "./remote/connect.js";
+import { pinSecretKeyFromEnv } from "./secrets-store.js";
 import { CORE_VERSION, CORE_PROTOCOL } from "./version.js";
 
 export interface BootOptions {
@@ -109,6 +110,7 @@ export async function boot(opts: BootOptions = {}): Promise<BootResult> {
 // Run when invoked directly (node dist/index.js / tsx src/index.ts).
 const isMain = import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith("index.ts");
 if (isMain) {
+  pinSecretKeyFromEnv(); // keep the master key out of the env every spawned terminal/agent inherits
   boot()
     .then(({ port }) => {
       // eslint-disable-next-line no-console

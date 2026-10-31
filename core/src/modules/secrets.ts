@@ -6,7 +6,7 @@
  */
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
-import { deleteSecret, getSecret, listSecretNames, setSecret } from "../secrets-store.js";
+import { assertSecretName, deleteSecret, getSecret, listSecretNames, setSecret } from "../secrets-store.js";
 
 export const secretsModule: ModuleFactory = (ctx: CoreContext): CoreModule => ({
   name: "secrets",
@@ -14,6 +14,8 @@ export const secretsModule: ModuleFactory = (ctx: CoreContext): CoreModule => ({
     "secrets.list": () => ({ names: listSecretNames(ctx.config.home) }),
     "secrets.get": ({ name }) => ({ value: getSecret(ctx.config.home, name) }),
     "secrets.set": ({ name, value }) => {
+      assertSecretName(name);
+      if (typeof value !== "string" || value.length > 1024 * 1024) throw new Error("invalid secret value");
       setSecret(ctx.config.home, name, value);
     },
     "secrets.delete": ({ name }) => {

@@ -11,7 +11,7 @@
  * process lifetime only, never written to the remote disk).
  */
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 const ALG = "aes-256-gcm";
@@ -23,6 +23,21 @@ function blobFile(home: string): string {
   return join(home, "secrets.json");
 }
 
+let pinnedEnvKey: Buffer | null = null;
+
+/**
+ * Move the shell-vended master key out of `process.env` into memory. Every terminal, agent and language server
+ * the Core spawns inherits its environment; leaving MELON_SECRET_KEY there would let any program (or agent) the
+ * user runs decrypt `secrets.json`. Call once at Core startup, before any child process is spawned.
+ */
+export function pinSecretKeyFromEnv(): void {
+  const fromEnv = process.env.MELON_SECRET_KEY;
+  if (!fromEnv) return;
+  const buf = Buffer.from(fromEnv, "base64");
+  if (buf.length === 32) pinnedEnvKey = buf;
+  delete process.env.MELON_SECRET_KEY;
+}
+
 /** The 32-byte master key: from the shell-vended env var, else a local 0600 key file (created on demand). */
 function masterKey(home: string): Buffer {
   const fromEnv = process.env.MELON_SECRET_KEY;
@@ -30,6 +45,7 @@ function masterKey(home: string): Buffer {
     const buf = Buffer.from(fromEnv, "base64");
     if (buf.length === 32) return buf;
   }
+  if (pinnedEnvKey) return pinnedEnvKey;
   const path = keyFile(home);
   try {
     if (existsSync(path)) {
@@ -39,7 +55,7 @@ function masterKey(home: string): Buffer {
   } catch {
     /* regenerate below */
   }
-  mkdirSync(home, { recursive: true });
+  mkdirSync(home, { recursive: true, mode: 0o700 });
   const key = randomBytes(32);
   writeFileSync(path, key.toString("base64"), { mode: 0o600 });
   try {
@@ -82,14 +98,32 @@ function readBlob(home: string): Record<string, string> {
 }
 
 function writeBlob(home: string, blob: Record<string, string>): void {
-  mkdirSync(home, { recursive: true });
-  writeFileSync(blobFile(home), JSON.stringify(blob), { mode: 0o600 });
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const tmp = blobFile(home) + ".tmp";
+  writeFileSync(tmp, JSON.stringify(blob), { mode: 0o600 });
+  renameSync(tmp, blobFile(home)); // atomic: a crash mid-write can't truncate the store
+  try {
+    chmodSync(blobFile(home), 0o600);
+  } catch {
+    /* best-effort on platforms without POSIX perms */
+  }
 }
 
 /** Get one decrypted secret (null if absent/unreadable). */
 export function getSecret(home: string, name: string): string | null {
   const packed = readBlob(home)[name];
   return packed ? decrypt(home, packed) : null;
+}
+
+const SECRET_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+/** Names that, injected as environment variables into an agent process, would hijack execution. */
+const RESERVED_ENV =
+  /^(PATH|HOME|SHELL|USER|LOGNAME|TMPDIR|IFS|BASH_ENV|ENV|NODE_OPTIONS|NODE_PATH|NODE_EXTRA_CA_CERTS|LD_[A-Z_]+|DYLD_[A-Z_]+|MELON_[A-Z0-9_]+)$/;
+
+/** Secret names double as env-var names for agent processes, so they must be valid and non-hijacking. */
+export function assertSecretName(name: unknown): asserts name is string {
+  if (typeof name !== "string" || !SECRET_NAME_RE.test(name)) throw new Error("invalid secret name");
+  if (RESERVED_ENV.test(name)) throw new Error(`secret name '${name}' is reserved`);
 }
 
 /** Store/overwrite a secret. */
