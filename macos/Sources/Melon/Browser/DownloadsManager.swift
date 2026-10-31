@@ -25,6 +25,34 @@ final class DownloadsManager: NSObject, ObservableObject, WKDownloadDelegate {
 
     func attach(_ download: WKDownload) { download.delegate = self }
 
+    private var engineItems: [String: UUID] = [:]
+
+    /// Wire Chromium-engine downloads (which Chromium saves itself) into the same tray.
+    func observeEngine() {
+        EngineBridge.shared.engine?.setDownloadObserver? { [weak self] guid, name, path, progress, state, error in
+            Task { @MainActor in self?.engineUpdate(guid, name, path, progress, state, error) }
+        }
+    }
+
+    private func engineUpdate(_ guid: String, _ name: String, _ path: String, _ progress: Double,
+                              _ state: String, _ error: String) {
+        let st: DownloadItem.State = state == "done" ? .done : (state == "failed" ? .failed : .active)
+        let url = path.isEmpty ? nil : URL(fileURLWithPath: path)
+        if let id = engineItems[guid], let i = items.firstIndex(where: { $0.id == id }) {
+            items[i].filename = name.isEmpty ? items[i].filename : name
+            items[i].progress = max(0, progress)
+            items[i].state = st
+            items[i].localURL = url ?? items[i].localURL
+            items[i].error = st == .failed ? (error.isEmpty ? "Download failed" : error) : nil
+        } else {
+            var item = DownloadItem(filename: name.isEmpty ? "Download" : name, progress: max(0, progress),
+                                    state: st, localURL: url)
+            item.error = st == .failed ? (error.isEmpty ? "Download failed" : error) : nil
+            items.insert(item, at: 0)
+            engineItems[guid] = item.id
+        }
+    }
+
     func reveal(_ item: DownloadItem) {
         guard let url = item.localURL else { return }
         NSWorkspace.shared.activateFileViewerSelecting([url])

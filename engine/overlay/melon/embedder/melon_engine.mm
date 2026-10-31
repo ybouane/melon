@@ -230,6 +230,8 @@
 #include "third_party/blink/public/mojom/context_menu/context_menu.mojom.h"
 #include "components/download/public/common/download_url_parameters.h"
 #include "content/public/browser/download_manager.h"
+#include "components/download/public/common/download_item.h"
+#include "components/download/public/common/download_interrupt_reasons.h"
 #include "chrome/browser/extensions/menu_manager.h"
 
 // The chrome layer (Profile/ProfileManager) is what gives us the full //extensions MV3 stack
@@ -2433,6 +2435,77 @@ std::string MelonSanitizeProfileDirName(const std::string& profile_id) {
 }
 }  // namespace
 
+// Chromium-engine downloads -> shell. The profile's DownloadManagerDelegate saves the file; this observer
+// only reports lifecycle so the shell's downloads popover (progress, done, failure reason) sees them.
+// Installed via -setDownloadObserver:. Args: guid, filename, full path, progress (0-1, -1 unknown),
+// state ("active"|"paused"|"done"|"failed"), error text ("" unless failed).
+inline void (^g_downloadObserver)(NSString*, NSString*, NSString*, double, NSString*, NSString*) = nil;
+
+class MelonDownloadReporter : public content::DownloadManager::Observer,
+                              public download::DownloadItem::Observer {
+ public:
+  explicit MelonDownloadReporter(content::DownloadManager* manager) : manager_(manager) {
+    manager_->AddObserver(this);
+    std::vector<raw_ptr<download::DownloadItem, VectorExperimental>> existing;
+    manager_->GetAllDownloads(&existing);
+    for (auto& item : existing) Track(item);
+  }
+  ~MelonDownloadReporter() override {
+    if (manager_) manager_->RemoveObserver(this);
+    for (auto* item : items_) item->RemoveObserver(this);
+  }
+
+  // Create (once) the reporter for `ctx`'s DownloadManager.
+  static void EnsureFor(content::BrowserContext* ctx) {
+    static base::NoDestructor<std::map<content::DownloadManager*, std::unique_ptr<MelonDownloadReporter>>> all;
+    content::DownloadManager* dm = ctx ? ctx->GetDownloadManager() : nullptr;
+    if (!dm || all->count(dm)) return;
+    (*all)[dm] = std::make_unique<MelonDownloadReporter>(dm);
+  }
+
+  void OnDownloadCreated(content::DownloadManager*, download::DownloadItem* item) override {
+    Track(item);
+    Report(item);
+  }
+  void OnDownloadUpdated(download::DownloadItem* item) override { Report(item); }
+  void OnDownloadDestroyed(download::DownloadItem* item) override { items_.erase(item); }
+  void ManagerGoingDown(content::DownloadManager*) override {
+    for (auto* item : items_) item->RemoveObserver(this);
+    items_.clear();
+    manager_ = nullptr;
+  }
+
+ private:
+  void Track(download::DownloadItem* item) {
+    if (items_.insert(item).second) item->AddObserver(this);
+  }
+  void Report(download::DownloadItem* item) {
+    if (!g_downloadObserver) return;
+    NSString* state = @"active";
+    NSString* error = @"";
+    switch (item->GetState()) {
+      case download::DownloadItem::COMPLETE: state = @"done"; break;
+      case download::DownloadItem::CANCELLED: state = @"failed"; error = @"Cancelled"; break;
+      case download::DownloadItem::INTERRUPTED:
+        state = @"failed";
+        error = base::SysUTF8ToNSString(
+            download::DownloadInterruptReasonToString(item->GetLastReason()));
+        break;
+      default: state = item->IsPaused() ? @"paused" : @"active"; break;
+    }
+    int64_t total = item->GetTotalBytes();
+    double progress = total > 0 ? double(item->GetReceivedBytes()) / double(total)
+                                : (item->IsDone() ? 1.0 : -1.0);
+    base::FilePath path = item->GetFullPath().empty() ? item->GetTargetFilePath() : item->GetFullPath();
+    NSString* name = base::SysUTF8ToNSString(item->GetFileNameToReportUser().AsUTF8Unsafe());
+    g_downloadObserver(base::SysUTF8ToNSString(item->GetGuid()), name,
+                       base::SysUTF8ToNSString(path.AsUTF8Unsafe()), progress, state, error);
+  }
+
+  raw_ptr<content::DownloadManager> manager_;
+  std::set<download::DownloadItem*> items_;
+};
+
 // Observes one WebContents and pushes chrome-state snapshots up to the Swift shell's block. Also
 // observes the WebContents' favicon::ContentFaviconDriver (as a FaviconDriverObserver) so the page
 // favicon is included in the state dict. One instance per hosted WebContents; owned by MelonTab.
@@ -2452,6 +2525,7 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
   MelonWebContentsObserver(content::WebContents* contents, StateCallback callback)
       : content::WebContentsObserver(contents), callback_([callback copy]) {
     ShareableTabs().insert(contents);
+    MelonDownloadReporter::EnsureFor(contents->GetBrowserContext());
     // Register with the per-WebContents favicon driver (created in makeWebContentsView). If for any
     // reason it isn't present, favicon updates simply won't arrive — the rest of the state dict is
     // unaffected.
@@ -4975,6 +5049,12 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 
 // Register the observer fired when a pending request is withdrawn (page navigated / tab closed) so
 // the shell can drop its card. Pass nil to clear.
+// Register the observer for Chromium-engine downloads (see MelonDownloadReporter). Pass nil to clear.
+- (void)setDownloadObserver:(void (^)(NSString* guid, NSString* filename, NSString* path, double progress,
+                                      NSString* state, NSString* error))handler {
+  melon::g_downloadObserver = [handler copy];
+}
+
 - (void)setPermissionCanceledObserver:(void (^)(NSString* requestId))handler {
   melon::g_permissionCanceledObserver = [handler copy];
 }

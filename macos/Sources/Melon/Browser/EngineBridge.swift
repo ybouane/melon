@@ -166,6 +166,9 @@ final class EngineBridge {
     /// Fired when a pending request is withdrawn (page navigated / tab closed) so the shell drops the
     /// card. ObjC selector `setPermissionCanceledObserver:`.
     @objc optional func setPermissionCanceledObserver(_ handler: @escaping (String) -> Void)
+    /// Register a callback for Chromium-engine downloads (guid, filename, path, progress 0…1 or -1, state
+    /// "active"|"paused"|"done"|"failed", error text). ObjC selector `setDownloadObserver:`.
+    @objc optional func setDownloadObserver(_ handler: @escaping (String, String, String, Double, String, String) -> Void)
     /// Resolve a pending permission request. Chrome persists the decision per Profile (= per Space).
     /// ObjC selector `respondToPermission:allow:`.
     @objc optional func respondToPermission(_ requestId: String, allow: Bool)
