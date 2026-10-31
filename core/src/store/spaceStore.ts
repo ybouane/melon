@@ -16,6 +16,7 @@ import {
   type SpaceId,
 } from "@melon/types";
 import type { Config } from "../config.js";
+import { logUnlessMissing } from "../log.js";
 
 export class SpaceStore {
   constructor(private config: Config) {}
@@ -57,7 +58,8 @@ export class SpaceStore {
     let ids: string[];
     try {
       ids = await readdir(this.config.spacesDir);
-    } catch {
+    } catch (e) {
+      logUnlessMissing("spaces", "cannot list spaces dir", e);
       return [];
     }
     const spaces: Space[] = [];
@@ -98,7 +100,8 @@ export class SpaceStore {
       const layout = await this.readLayout(id);
       if (layout) space.layout = layout;
       return space;
-    } catch {
+    } catch (e) {
+      logUnlessMissing("spaces", `space ${id} unreadable`, e);
       return null;
     }
   }
@@ -165,7 +168,8 @@ export class SpaceStore {
   private async readLayout(id: SpaceId): Promise<SavedLayout | null> {
     try {
       return JSON.parse(await readFile(join(this.spaceDir(id), "layout.json"), "utf8")) as SavedLayout;
-    } catch {
+    } catch (e) {
+      logUnlessMissing("spaces", `layout for ${id} unreadable`, e);
       return null;
     }
   }
@@ -184,7 +188,8 @@ export class SpaceStore {
   async listProfiles(): Promise<Profile[]> {
     try {
       return JSON.parse(await readFile(this.profilesIndex(), "utf8")) as Profile[];
-    } catch {
+    } catch (e) {
+      logUnlessMissing("spaces", "profiles.json unreadable", e);
       return [];
     }
   }

@@ -11,6 +11,7 @@ import { hostname, arch, platform } from "node:os";
 import { join } from "node:path";
 import { fingerprintOf, generateEd25519, signMessage, verifyMessage } from "./crypto.js";
 import { deleteSecret, getSecret, setSecret } from "../secrets-store.js";
+import { logWarn } from "../log.js";
 
 export interface RotationLink {
   /** Previous public key (raw b64url) whose private half signed this link. */
@@ -58,7 +59,8 @@ export function loadOrCreateIdentity(home: string, name?: string): EnvironmentId
   let file: IdentityFile | null = null;
   try {
     if (existsSync(fileOf(home))) file = JSON.parse(readFileSync(fileOf(home), "utf8")) as IdentityFile;
-  } catch {
+  } catch (e) {
+    logWarn("identity", "identity file unreadable; regenerating", e);
     file = null;
   }
   let priv = getSecret(home, SECRET);
@@ -109,8 +111,8 @@ export function destroyIdentity(home: string): void {
   deleteSecret(home, SECRET);
   try {
     writeFileSync(fileOf(home), "");
-  } catch {
-    /* ignore */
+  } catch (e) {
+    logWarn("identity", "could not blank identity file", e);
   }
 }
 

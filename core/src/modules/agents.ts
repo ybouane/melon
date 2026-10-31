@@ -15,6 +15,7 @@ import { computeSnapshot } from "./activity.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 import { allSecrets } from "../secrets-store.js";
 import { AgentStore } from "../remote/agentStore.js";
+import { logDebug, logWarn } from "../log.js";
 
 export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   const runs = ctx.runtime.agentRuns; // shared with the activity module
@@ -31,8 +32,8 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     let seq = 0;
     try {
       seq = store?.appendEvent(runId, event) ?? 0;
-    } catch {
-      /* durable log is best-effort; the live stream must never break */
+    } catch (e) {
+      logWarn("agents", `durable event log failed for run ${runId} (live stream unaffected)`, e);
     }
     return seq;
   }
@@ -45,7 +46,7 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
 
   function update(run: AgentRun): void {
     runs.set(run.id, run);
-    try { store?.upsertRun(run, providerSessions.get(run.id)); } catch { /* best-effort */ }
+    try { store?.upsertRun(run, providerSessions.get(run.id)); } catch (e) { logWarn("agents", `could not persist run ${run.id}`, e); }
     ctx.bus.emit("agent.updated", { run });
     ctx.bus.emit("activity.updated", { snapshot: snapshot() });
   }
@@ -196,7 +197,7 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
 
       "agents.sendMessage": async ({ runId, text }) => {
         const run = runs.get(runId);
-        let instance = instances.get(runId);
+        const instance = instances.get(runId);
         if (run && !instance) {
           // The live process is gone (Core restart / earlier crash). Resume from the provider's own saved session
           // when it supports that; otherwise say so. This is an explicit user action — never automatic.
@@ -268,8 +269,8 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
             try {
               const { ts: _ts, ...event } = JSON.parse(line) as AgentEvent & { ts?: number };
               events.push(event as AgentEvent);
-            } catch {
-              /* skip malformed line */
+            } catch (e) {
+              logDebug("agents", "skipping malformed transcript line", e);
             }
           }
           return events;

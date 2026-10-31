@@ -7,6 +7,7 @@ import { basename, join, resolve } from "node:path";
 import { asNoteId, type Backlink, type Note, type Space } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
+import { logUnlessMissing } from "../log.js";
 
 const WIKILINK = /\[\[([^\]]+)\]\]/g;
 
@@ -48,7 +49,8 @@ export const notesModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         let content = "";
         try {
           content = await readFile(file, "utf8");
-        } catch {
+        } catch (e) {
+          logUnlessMissing("notes", `cannot read ${file}`, e);
           continue;
         }
         const links = [...content.matchAll(WIKILINK)].map((m) => (m[1] ?? "").split("|")[0]!.trim());
@@ -80,8 +82,8 @@ export const notesModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           let content = "";
           try {
             content = await readFile(n.path, "utf8");
-          } catch {
-            /* ignore */
+          } catch (e) {
+            logUnlessMissing("notes", `cannot read ${n.path}`, e);
           }
           const line = content.split("\n").find((l) => l.includes(`[[${targetTitle}`)) ?? "";
           out.push({ from: n.id, fromTitle: n.title, context: line.trim().slice(0, 240) });

@@ -12,6 +12,7 @@ import { join } from "node:path";
 import type { SshHost } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
+import { logUnlessMissing } from "../log.js";
 
 /// Preflight a host: `ssh -o BatchMode=yes <host> true`. BatchMode means no interactive prompts — it
 /// fails fast (rather than hanging) if keys/agent aren't set up, which is exactly the signal we want.
@@ -46,7 +47,8 @@ async function parseSshConfig(): Promise<SshHost[]> {
   let text: string;
   try {
     text = await readFile(join(homedir(), ".ssh", "config"), "utf8");
-  } catch {
+  } catch (e) {
+    logUnlessMissing("ssh", "cannot read ~/.ssh/config", e);
     return [];
   }
   const hosts: SshHost[] = [];

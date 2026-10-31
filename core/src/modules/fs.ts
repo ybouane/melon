@@ -12,6 +12,7 @@ import chokidar, { type FSWatcher } from "chokidar";
 import type { FsEntry, Space } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
+import { logUnlessMissing } from "../log.js";
 
 export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   const watchers = new Map<string, FSWatcher>();
@@ -65,8 +66,8 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
             const s = await stat(full);
             size = s.size;
             mtime = s.mtimeMs;
-          } catch {
-            /* ignore */
+          } catch (e) {
+            logUnlessMissing("fs", `stat failed for ${full}`, e); // entry vanished/unreadable: list it without size
           }
           out.push({
             path: relative(root, full),

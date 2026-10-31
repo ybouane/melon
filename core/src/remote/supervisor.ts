@@ -30,6 +30,7 @@ import { localService } from "./service.js";
 import type { ConnectService } from "./connect.js";
 import type { SshOptions } from "./ssh.js";
 import { randomUUID } from "node:crypto";
+import { logDebug } from "../log.js";
 
 export interface SupervisorOptions {
   artifactDirs?: string[];
@@ -126,7 +127,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         const local = this.reverse.get(`${envId}:${r.spaceId}`);
         if (local && gap) this.ctx.bus.emit("agent.updated", { run: { ...r, spaceId: local as never } });
       }
-    } catch { /* best effort */ }
+    } catch (e) { logDebug("supervisor", "agent-run gap replay failed (best effort)", e); }
   }
 
   private async rebuildReverse(envId: string): Promise<void> {
@@ -198,7 +199,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       await this.link(rec.environmentId).ready(30_000);
       return this.summarize(rec.environmentId);
     } catch (e) {
-      await l.stop().catch(() => {});
+      await l.stop().catch((err) => logDebug("supervisor", "link stop after failed connect", err));
       throw e;
     }
   }

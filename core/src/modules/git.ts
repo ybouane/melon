@@ -25,6 +25,7 @@ import type {
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 import { remoteGit } from "./remote-fs.js";
+import { logDebug } from "../log.js";
 
 /** Run `git <args>` for a Space (local: cwd = root; remote: over ssh). Rejects with stderr on failure. */
 function gitRaw(space: Space, args: string[], input?: string): Promise<string> {
@@ -88,7 +89,7 @@ export function parsePorcelainStatus(raw: string): GitStatus {
     if (!entry) continue;
     const x = entry[0] ?? " ";
     const y = entry[1] ?? " ";
-    let path = entry.slice(3);
+    const path = entry.slice(3);
     // Rename/copy: the ORIGINAL path follows in the next NUL-terminated token; consume it.
     if (x === "R" || x === "C" || y === "R" || y === "C") i++;
     if (!path) continue;
@@ -199,8 +200,8 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       "git.discard": async ({ spaceId, paths }) => {
         const space = await ctx.requireSpace(spaceId);
         // Revert tracked changes to HEAD, then remove any untracked files among the given paths.
-        await gitRaw(space, ["checkout", "--", ...paths]).catch(() => {});
-        await gitRaw(space, ["clean", "-fd", "--", ...paths]).catch(() => {});
+        await gitRaw(space, ["checkout", "--", ...paths]).catch((e) => logDebug("git", "discard: checkout skipped", e));
+        await gitRaw(space, ["clean", "-fd", "--", ...paths]).catch((e) => logDebug("git", "discard: clean skipped", e));
         await emitStatus(space);
       },
       "git.commit": async ({ spaceId, message }) => {

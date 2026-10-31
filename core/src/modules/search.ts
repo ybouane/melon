@@ -15,6 +15,7 @@ import { remoteFiles } from "./remote-fs.js";
 import type { SearchHit, Space } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
+import { logDebug } from "../log.js";
 
 const MAX_HITS = 500;
 
@@ -52,8 +53,8 @@ function rgContent(
       done = true;
       try {
         proc.kill();
-      } catch {
-        /* ignore */
+      } catch (e) {
+        logDebug("search", "rg already exited", e);
       }
       resolve();
     };

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import type { McpServerInfo, Space, SpaceId } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
+import { logDebug } from "../log.js";
 
 interface McpConfigEntry {
   command?: string;
@@ -100,12 +101,12 @@ export const mcpModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       },
       "mcp.disconnect": async ({ spaceId, name }) => {
         const k = key(spaceId, name);
-        await clients.get(k)?.close().catch(() => {});
+        await clients.get(k)?.close().catch((e) => logDebug("mcp", "close failed", e));
         clients.delete(k);
       },
     },
     async dispose() {
-      for (const c of clients.values()) await c.close().catch(() => {});
+      for (const c of clients.values()) await c.close().catch((e) => logDebug("mcp", "close failed", e));
       clients.clear();
     },
   };

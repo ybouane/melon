@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { asTaskId, type Space, type Task } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
+import { logUnlessMissing } from "../log.js";
 
 export const tasksModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   function file(space: Space): string {
@@ -17,7 +18,8 @@ export const tasksModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   async function read(space: Space): Promise<Task[]> {
     try {
       return JSON.parse(await readFile(file(space), "utf8")) as Task[];
-    } catch {
+    } catch (e) {
+      logUnlessMissing("tasks", "tasks.json unreadable", e);
       return [];
     }
   }
