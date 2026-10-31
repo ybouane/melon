@@ -481,6 +481,21 @@ inline void (^g_webContentsFocusedObserver)(NSView* view) = nil;
 // "Inspect Element" can tell it apart from a normal page and (a) target DevTools at the POPUP (not the
 // active tab) and (b) ask the shell to keep the popover open while its DevTools is up.
 inline content::WebContents* g_extPopupWebContents = nullptr;
+// Owns the validity of g_extPopupWebContents: it is set on construction and cleared on destruction OR when the
+// WebContents itself is destroyed first (renderer-initiated close, profile teardown), so the raw global can
+// never dangle. Held by the engine next to the popup's unique_ptr; destroy it BEFORE the WebContents.
+class MelonExtPopupGuard : public content::WebContentsObserver {
+ public:
+  explicit MelonExtPopupGuard(content::WebContents* wc) : content::WebContentsObserver(wc) {
+    g_extPopupWebContents = wc;
+  }
+  ~MelonExtPopupGuard() override {
+    if (g_extPopupWebContents == web_contents()) g_extPopupWebContents = nullptr;
+  }
+  void WebContentsDestroyed() override {
+    if (g_extPopupWebContents == web_contents()) g_extPopupWebContents = nullptr;
+  }
+};
 // Fired when the user inspects the extension popup — the shell pins the popover open so it (and its
 // DevTools target) survive the outside-clicks that DevTools generates.
 inline void (^g_extPopupInspectObserver)(void) = nil;
@@ -4133,6 +4148,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   void (^_devToolsDockObserver)(NSString*);
   // Extension action popup (one at a time): the WebContents hosting the current popup, retained so it
   // outlives the shell's NSPopover. Replaced on each open; released by -dismissExtensionPopup.
+  std::unique_ptr<melon::MelonExtPopupGuard> _extPopupGuard;   // declared BEFORE the contents: destroyed after
   std::unique_ptr<content::WebContents> _extPopupContents;
   // The popup's auto-sizing delegate (receives UpdatePreferredSize). Owned here so it outlives the
   // WebContents that points at it; reset alongside _extPopupContents.
@@ -5740,6 +5756,21 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 // so we don't re-enter teardown synchronously inside the renderer/extension call.
 - (void)handleCloseContents:(content::WebContents*)wc {
   if (!wc) {
+    return;
+  }
+  // window.close() inside an extension popup / side panel: these WebContents are not in _tabs, and the
+  // default delegate close is a no-op, so the popup could never close itself (Chrome closes its bubble).
+  // Ask the shell to close the host window; it then calls -dismissExtension…, which destroys the contents.
+  if (wc == (_extPopupContents ? _extPopupContents.get() : nullptr)) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [[NSNotificationCenter defaultCenter] postNotificationName:@"MelonExtensionPopupCloseRequested" object:nil];
+    });
+    return;
+  }
+  if (wc == (_extSidePanelContents ? _extSidePanelContents.get() : nullptr)) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [[NSNotificationCenter defaultCenter] postNotificationName:@"MelonExtensionSidePanelCloseRequested" object:nil];
+    });
     return;
   }
   NSView* view = nil;
@@ -7553,7 +7584,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   }
   NSView* v = raw->GetNativeView().GetNativeNSView();
   _extPopupContents = std::move(popup);   // single popup at a time; replaces/destroys the previous
-  melon::g_extPopupWebContents = raw;     // so context-menu Inspect can target the popup, not a tab
+  _extPopupGuard = std::make_unique<melon::MelonExtPopupGuard>(raw);  // sets g_extPopupWebContents (Inspect target)
   NSLog(@"[MelonEngine] EXT_POPUP %@: hosting popup %s (tabId=%d)", extId,
         popup_url.spec().c_str(), tab_id);
   return v;
@@ -7589,7 +7620,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 // WebContents holds a raw pointer to the delegate, so it must drop FIRST.
 - (void)dismissExtensionPopup {
   if (_extPopupContents) {
-    melon::g_extPopupWebContents = nullptr;
+    _extPopupGuard.reset();   // clears g_extPopupWebContents while the WebContents is still alive
     _extPopupContents.reset();
     _extPopupDelegate.reset();
     _extPopupPreferredSize = NSZeroSize;

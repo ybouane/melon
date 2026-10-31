@@ -366,6 +366,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if #available(macOS 15.4, *) { WebExtensionsManager.shared.attach(browser: browser) }
         // Chromium-engine downloads show up in the same downloads tray as WKWebView ones.
         DownloadsManager.shared.observeEngine()
+        // window.close() inside an extension popup / side panel: close the host window (which dismisses the engine side).
+        NotificationCenter.default.addObserver(forName: Notification.Name("MelonExtensionPopupCloseRequested"), object: nil, queue: .main) { _ in
+            ExtensionPopupWindow.dismiss()
+        }
+        NotificationCenter.default.addObserver(forName: Notification.Name("MelonExtensionSidePanelCloseRequested"), object: nil, queue: .main) { _ in
+            SidePanelWindow.close()
+        }
         // The DevTools front-end's own ⋮ "Dock side" menu + close button: when the user picks one
         // from inside DevTools, the engine relays the action so we can re-lay (or close) the split —
         // this is what makes docked DevTools feel native (close/dock-right/etc. all work from within).
