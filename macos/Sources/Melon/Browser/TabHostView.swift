@@ -91,7 +91,8 @@ final class TabHostView: NSView {
     func showCard(_ card: NSView) {
         promptCard?.removeFromSuperview()
         let m: CGFloat = 16
-        card.frame.origin = NSPoint(x: bounds.maxX - card.frame.width - m, y: bounds.maxY - card.frame.height - m)
+        // Below the top bar (which overlaps the top of this view) so the card doesn't cover the address pill.
+        card.frame.origin = NSPoint(x: bounds.maxX - card.frame.width - m, y: bounds.maxY - card.frame.height - m - 44)
         card.autoresizingMask = [.minXMargin, .minYMargin]
         addSubview(card, positioned: .above, relativeTo: nil)
         promptCard = card

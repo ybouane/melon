@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index 35416d5..729394c 100644
+index 35416d5..286f942 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -1189,7 +1189,14 @@ BrowserWindow* BrowserWindow::FindBrowserWindowWithWebContents(
@@ -14,7 +14,7 @@ index 35416d5..729394c 100644
 +  if (BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser)) {
 +    return view;
 +  }
-+  return browser->window();
++  return static_cast<BrowserWindow*>(const_cast<ui::BaseWindow*>(browser->GetWindow()));
  }
  
  // static
