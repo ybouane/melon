@@ -51,7 +51,7 @@ enum PasswordMigration {
         for s in spaces { ids.insert(SpaceProfiles.map[s.id] ?? s.profileId) }
         var done = Set((try? Data(contentsOf: marker)).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? [])
         let todo = ids.subtracting(done)
-        guard !todo.isEmpty else { finish(); return }
+        guard !todo.isEmpty else { if !spaces.isEmpty { finish() }; return }
         running = true
         // Decrypt off the main thread (Keychain read can block on an ACL prompt).
         DispatchQueue.global(qos: .utility).async {
@@ -71,7 +71,9 @@ enum PasswordMigration {
                     done.insert(pid)
                 }
                 if let d = try? JSONEncoder().encode(Array(done)) { try? d.write(to: marker, options: .atomic) }
-                finish()
+                // An empty Space list means the Core hasn't delivered them yet (or none exist): keep the legacy
+                // files until a populated list confirms every profile was imported.
+                if !spaces.isEmpty { finish() }
             }
         }
     }

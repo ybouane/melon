@@ -760,7 +760,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             .sink { [weak self] spaces in
                 self?.syncActiveSpaceAccent(); self?.browser.hostView?.refreshPaneAccents()
                 // One-time import of the legacy Keychain password store into each Space's Chrome login DB.
-                if !spaces.isEmpty { PasswordMigration.runIfNeeded(spaces: spaces) }
+                PasswordMigration.runIfNeeded(spaces: spaces)
             }
             .store(in: &cancellables)
         // Live colour preview while editing a Space — repaint the frame INSTANTLY (no animation) so it
