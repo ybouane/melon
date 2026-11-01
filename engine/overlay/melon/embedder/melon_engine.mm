@@ -2278,6 +2278,9 @@ MelonArgv& GetMelonArgv() {
     if (getenv("MELON_MOCK_KEYCHAIN")) {  // unattended CI/smoke only; real Keychain otherwise
       a->store.push_back("--use-mock-keychain");
     }
+    if (getenv("MELON_TEST_IGNORE_CERT_ERRORS")) {  // local HTTPS test pages only (card-save needs a secure context)
+      a->store.push_back("--ignore-certificate-errors");
+    }
     // Suppress the standalone Chrome Browser window. Because Melon.framework links //chrome and
     // runs ChromeMainDelegate, chrome's normal startup (StartupBrowserCreator::ProcessCmdLineImpl,
     // invoked from ChromeBrowserMainParts after PreMainMessageLoopRun) would auto-create a regular
@@ -4444,6 +4447,9 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     // CI/smoke runs opt back into a mock keychain with MELON_MOCK_KEYCHAIN=1 (it never prompts).
     if (getenv("MELON_MOCK_KEYCHAIN")) {
       arg_store->push_back("--use-mock-keychain");
+    }
+    if (getenv("MELON_TEST_IGNORE_CERT_ERRORS")) {
+      arg_store->push_back("--ignore-certificate-errors");
     }
     // Suppress the standalone Chrome Browser window (see GetMelonArgv() for the full rationale):
     // without this, chrome's StartupBrowserCreator opens a normal Browser window with the standard

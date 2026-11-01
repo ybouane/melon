@@ -183,6 +183,7 @@ autofill::AutofillBubbleBase* MelonAutofillBubbleHandler::ShowSaveCreditCardBubb
     content::WebContents*, autofill::SaveCardBubbleController* controller, bool) {
   // Only the local save offer is a prompt; "manage cards" / upload states have no Melon UI (no Google Pay).
   const auto type = controller->GetPaymentsBubbleType();
+  NSLog(@"MELON_AUTOFILL ShowSaveCreditCardBubble type=%d", static_cast<int>(type));
   if (type != autofill::PaymentsBubbleType::kLocalSave && type != autofill::PaymentsBubbleType::kLocalCvcSave) {
     return nullptr;
   }
