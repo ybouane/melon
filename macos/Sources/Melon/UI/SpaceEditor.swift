@@ -8,8 +8,7 @@ import UniformTypeIdentifiers
 /// it survives the original file moving). Image icons are recorded as `img:<uuid>` in Space.icon.
 enum SpaceIcons {
     static var dir: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("Melon/space-icons", isDirectory: true)
+        let base = AppPaths.support.appendingPathComponent("space-icons", isDirectory: true)
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         return base
     }

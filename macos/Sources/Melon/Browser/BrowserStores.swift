@@ -13,7 +13,9 @@ struct LinkEntry: Identifiable, Codable, Equatable {
 /// Melon's app-data dir (PLAN.md §1.1) — bookmarks/history live here, not in any repo.
 enum AppPaths {
     static var support: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        // MELON_APP_SUPPORT redirects every per-user store (tests/smoke runs must never touch real user data).
+        let base = ProcessInfo.processInfo.environment["MELON_APP_SUPPORT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
             .appendingPathComponent("Melon", isDirectory: true)
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         return base
