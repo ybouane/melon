@@ -24,7 +24,6 @@
     "chokidar": "^3.6.0",
     "qrcode": "^1.5.4",
     "selfsigned": "^5.5.0",
-    "simple-git": "^3.25.0",
     "vscode-jsonrpc": "^9.0.0",
     "ws": "^8.18.0"
   },
