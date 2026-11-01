@@ -127,6 +127,14 @@ final class ExtensionPopupWindow: NSObject, NSWindowDelegate {
     private func resize(to size: NSSize) {
         guard let p = panel else { return }
         position(p, size: size)
+        // The engine already set the web view's frame to the reported size, and the container's autoresizing mask then
+        // applied the window's size DELTA on top of it — leaving the view out of step with the panel (the page painted
+        // only its first, smaller frame). Pin the view to the panel's bounds so the renderer lays out at exactly the
+        // window's size, then re-attach the surface.
+        if let content = p.contentView, let web = content.subviews.first {
+            web.frame = content.bounds
+            DispatchQueue.main.async { _ = EngineBridge.shared.engine?.presentExtensionPopupContents?() }
+        }
     }
 
     private func close() {
