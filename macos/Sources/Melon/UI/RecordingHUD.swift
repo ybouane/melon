@@ -50,7 +50,7 @@ private struct RecordingHUDView: View {
         HStack(spacing: 10) {
             Circle().fill(Color.red).frame(width: 11, height: 11)
                 .opacity(pulse ? 0.35 : 1)
-                .animation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true), value: pulse)
+                .animation(Motion.anim(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)), value: pulse)
             Text(recorder.formattedElapsed)
                 .font(.system(size: 13, weight: .semibold, design: .monospaced))
                 .foregroundStyle(.white)

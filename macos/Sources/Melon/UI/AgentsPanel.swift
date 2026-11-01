@@ -72,7 +72,7 @@ struct AgentsPanel: View {
                     }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
                     Color.clear.frame(height: 1).id("bottom")
                 }
-                .onChange(of: activeLog.count) { _ in withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+                .onChange(of: activeLog.count) { _ in Motion.with { proxy.scrollTo("bottom", anchor: .bottom) } }
             }
             Divider().overlay(Theme.separator)
             composer

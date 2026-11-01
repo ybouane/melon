@@ -160,7 +160,7 @@ private struct FilePickerView: View {
             }
             .frame(height: 360)
             .onChange(of: sel) { s in
-                if s >= 0, s < shown.count { withAnimation(.linear(duration: 0.08)) { proxy.scrollTo(shown[s].id, anchor: .center) } }
+                if s >= 0, s < shown.count { Motion.with(.linear(duration: 0.08)) { proxy.scrollTo(shown[s].id, anchor: .center) } }
             }
         }
     }

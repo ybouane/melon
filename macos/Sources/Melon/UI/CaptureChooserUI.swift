@@ -60,7 +60,7 @@ private struct CaptureCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hover = $0 }
-        .animation(.easeOut(duration: 0.12), value: hover)
+        .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
     }
 }
 

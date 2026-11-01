@@ -428,7 +428,7 @@ private struct SpaceEditorView: View {
                         }.buttonStyle(.plain)
                     }
                     Spacer(minLength: 6)
-                    Button { withAnimation(.easeInOut(duration: 0.18)) { showPicker = true } } label: {
+                    Button { Motion.with(.easeInOut(duration: 0.18)) { showPicker = true } } label: {
                         HStack(spacing: 3) { Text("Custom"); Image(systemName: "chevron.right").font(.system(size: 9)) }
                             .font(.system(size: 11, weight: .medium)).foregroundStyle(EditorTheme.label)
                             .lineLimit(1).fixedSize()
@@ -436,7 +436,7 @@ private struct SpaceEditorView: View {
                 }
             } else {
                 HStack {
-                    Button { withAnimation(.easeInOut(duration: 0.18)) { showPicker = false } } label: {
+                    Button { Motion.with(.easeInOut(duration: 0.18)) { showPicker = false } } label: {
                         HStack(spacing: 4) { Image(systemName: "chevron.left"); Text("Presets") }
                             .font(.system(size: 11, weight: .medium)).foregroundStyle(EditorTheme.label)
                     }.buttonStyle(.plain)
@@ -457,7 +457,7 @@ private struct SpaceEditorView: View {
 
     private var folderDisclosure: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button { withAnimation(.easeInOut(duration: 0.18)) { folderOpen.toggle() } } label: {
+            Button { Motion.with(.easeInOut(duration: 0.18)) { folderOpen.toggle() } } label: {
                 HStack(spacing: 10) {
                     Image(systemName: isRemote && folderOpen ? "network" : "folder")
                         .font(.system(size: 13)).foregroundStyle(EditorTheme.text).frame(width: 18)
