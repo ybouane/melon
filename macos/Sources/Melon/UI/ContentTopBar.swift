@@ -5,10 +5,19 @@ import SwiftUI
 /// floating widget). Every pane has its own — so a 2-pane split shows two address bars. The focused
 /// pane also shows the action cluster (CWS add / downloads / extensions / split menu); a split pane also
 /// shows a close-pane control. Back/forward expose the full session history on right-click (§5).
+/// Extra leading space the left-most pane header reserves while the sidebar is hidden: the traffic lights and the
+/// "Show Sidebar" button then sit over the content area's top-left, and the nav cluster must start after them.
+@MainActor
+final class ChromeInset: ObservableObject {
+    static let shared = ChromeInset()
+    @Published var leading: CGFloat = 0
+}
+
 struct PaneHeader: View {
     @ObservedObject var browser: BrowserModel
     @ObservedObject private var a11yState = A11yState.shared   // re-render on Increase Contrast / Reduce Motion toggles
     @ObservedObject var downloads = DownloadsManager.shared
+    @ObservedObject private var inset = ChromeInset.shared
     let tabId: UUID
     var openCommandBar: () -> Void
     /// Set by the hosting PaneView: true when this pane is one of 2+ in a split (shows the close-pane
@@ -31,6 +40,8 @@ struct PaneHeader: View {
                 // them into the control-center button (back/forward/reload move into its popover). The pill +
                 // controls button always stay.
                 let compact = geo.size.width < 322
+                // Only the pane touching the window's left edge needs to clear the traffic lights / sidebar toggle.
+                let leadingInset = geo.frame(in: .global).minX < 24 ? inset.leading : 0
                 HStack(spacing: 1) {
                     if focused && !compact {
                         backForward(forward: false)
@@ -62,7 +73,8 @@ struct PaneHeader: View {
                     }
                     if split { splitPaneMenu }
                 }
-                .padding(.horizontal, 8)
+                .padding(.leading, 8 + leadingInset)
+                .padding(.trailing, 8)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }

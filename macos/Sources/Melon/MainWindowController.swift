@@ -573,6 +573,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private func hideSidebarToFloat() {
         guard !sidebarHidden, let cv = window?.contentView else { return }
         sidebarHidden = true
+        ChromeInset.shared.leading = 104   // clear the traffic lights + the Show Sidebar button
         sidebarItem.animator().isCollapsed = true
 
         let edge = EdgeHoverView(frame: NSRect(x: 0, y: 0, width: 6, height: cv.bounds.height))
@@ -584,7 +585,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let btn = NSButton(image: NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Show Sidebar") ?? NSImage(),
                            target: self, action: #selector(showSidebarTapped))
         btn.isBordered = false; btn.bezelStyle = .regularSquare; btn.contentTintColor = .secondaryLabelColor
-        btn.frame = NSRect(x: 80, y: cv.bounds.height - 32, width: 26, height: 26)
+        btn.frame = NSRect(x: 74, y: cv.bounds.height - 32, width: 26, height: 26)
         btn.autoresizingMask = [.minYMargin]
         btn.toolTip = "Show Sidebar"
         cv.addSubview(btn)
@@ -594,6 +595,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Pin the sidebar back open (stop floating).
     private func showSidebarPinned() {
         sidebarHidden = false
+        ChromeInset.shared.leading = 0
         hideFloatingSidebar()
         edgeReveal?.removeFromSuperview(); edgeReveal = nil
         showSidebarBtn?.removeFromSuperview(); showSidebarBtn = nil
