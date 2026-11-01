@@ -97,5 +97,7 @@ private struct FindBarView: View {
                 .foregroundStyle(Theme.textMuted).frame(width: 22, height: 22)
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
+        .accessibilityLabel(icon == "chevron.up" ? "Previous match"
+                            : icon == "chevron.down" ? "Next match" : icon == "xmark" ? "Close find bar" : icon)
     }
 }

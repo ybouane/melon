@@ -89,6 +89,12 @@ private struct SettingsView: View {
                     ForEach(AppearanceMode.allCases) { m in
                         AppearancePreviewCard(mode: m, selected: prefs.appearanceMode == m)
                             .onTapGesture { Motion.with(.easeOut(duration: 0.15)) { prefs.appearanceMode = m } }
+                            .a11yButton("\(m.title) appearance", value: prefs.appearanceMode == m ? "Selected" : nil,
+                                        hint: m == .glass && A11y.reduceTransparency
+                                            ? "Reduce Transparency is on, so Glass is shown as opaque" : nil,
+                                        selected: prefs.appearanceMode == m,
+                                        activate: { prefs.appearanceMode = m })
+                            .a11yKeyboard(cornerRadius: 10, activate: { prefs.appearanceMode = m })
                     }
                     Spacer(minLength: 0)
                 }
@@ -147,7 +153,7 @@ private struct SettingsView: View {
         HStack(spacing: 10) {
             Label(title, systemImage: icon).frame(width: 90, alignment: .leading)
             Image(systemName: "minus").font(.system(size: 9)).foregroundStyle(.tertiary)
-            Slider(value: value, in: 0...1)
+            Slider(value: value, in: 0...1).accessibilityLabel(title).accessibilityValue("\(Int((value.wrappedValue * 100).rounded())) percent")
             Image(systemName: "plus").font(.system(size: 9)).foregroundStyle(.tertiary)
             Text("\(Int((value.wrappedValue * 100).rounded()))%")
                 .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).frame(width: 38, alignment: .trailing)

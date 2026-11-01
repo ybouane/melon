@@ -48,6 +48,7 @@ extension EnvironmentValues {
 /// active pill, no accent bar). Bottom: the Space switcher (the project switcher, §1.1).
 struct SidebarView: View {
     @ObservedObject var browser: BrowserModel
+    @ObservedObject private var a11yState = A11yState.shared   // re-render on Increase Contrast / Reduce Motion toggles
     @ObservedObject var model: AppModel
     @ObservedObject var bookmarks: BookmarksStore
     @ObservedObject private var downloads = DownloadsManager.shared
@@ -75,7 +76,7 @@ struct SidebarView: View {
                             .foregroundStyle(Theme.frameText(activeSpace?.accent).opacity(0.75))
                             .frame(width: 26, height: 26).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).help("Hide Sidebar")
+                    .buttonStyle(.plain).help("Hide Sidebar").accessibilityLabel("Hide Sidebar")
                 }
                 .frame(height: 30).padding(.horizontal, 8).padding(.top, 6)
                 spaceHeader            // Space name/icon first (Arc).
@@ -189,6 +190,9 @@ struct SidebarView: View {
             Spacer()
         }
         .padding(.horizontal, 14).padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityLabel("Space: \(activeSpace?.name ?? "Melon")")
     }
 
     // MARK: - Tab list
@@ -245,7 +249,7 @@ struct SidebarView: View {
                         }
                 }
                 .frame(minHeight: geo.size.height, alignment: .top)
-                .animation(.spring(response: 0.32, dampingFraction: 0.82), value: open.map(\.id))  // smooth reorder
+                .animation(Motion.anim(.spring(response: 0.32, dampingFraction: 0.82)), value: open.map(\.id))  // smooth reorder
                 .padding(.horizontal, 8)
             }
         }
@@ -283,6 +287,8 @@ struct SidebarView: View {
             }
         }
         .padding(.vertical, 3)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Split view with \(members.count) tabs")
         .contextMenu {
             // Per-pane focus (works for any group, active or not) …
             ForEach(members, id: \.id) { t in
@@ -307,7 +313,7 @@ struct SidebarView: View {
     @ViewBuilder private var bookmarksZone: some View {
         if !bookmarks.items.isEmpty {
             VStack(alignment: .leading, spacing: 1) {
-                Button { withAnimation(.easeOut(duration: 0.15)) { bookmarksCollapsed.toggle() } } label: {
+                Button { Motion.with(.easeOut(duration: 0.15)) { bookmarksCollapsed.toggle() } } label: {
                     HStack(spacing: 6) {
                         Image(systemName: bookmarksCollapsed ? "chevron.right" : "chevron.down")
                             .font(.system(size: 9, weight: .semibold)).frame(width: 10)
@@ -319,6 +325,9 @@ struct SidebarView: View {
                     .foregroundStyle(Theme.frameTextMuted(activeSpace?.accent))
                     .padding(.horizontal, 8).padding(.vertical, 5).contentShape(Rectangle())
                 }.buttonStyle(.plain)
+                .accessibilityLabel("Bookmarks, \(bookmarks.items.count)")
+                .accessibilityValue(bookmarksCollapsed ? "collapsed" : "expanded")
+                .accessibilityHint("Shows or hides the bookmarks list")
                 if !bookmarksCollapsed {
                     // Cap the list so a large bookmark set scrolls in place instead of pushing the
                     // regular tab list off-screen.
@@ -361,7 +370,14 @@ struct SidebarView: View {
                toggleHeader: { browser.toggleHeader(tab.id) },
                addToNewFolder: { browser.newFolder(containing: tab.id) },
                moveToFolder: { browser.setFolder(tab.id, $0) },
-               rename: { browser.renameTab(tab.id, to: $0) })
+               rename: { browser.renameTab(tab.id, to: $0) },
+               selectNeighbor: { d in
+                   let list = open
+                   guard let i = list.firstIndex(where: { $0.id == tab.id }), list.indices.contains(i + d) else { return }
+                   TabKeyNav.pending = list[i + d].id
+                   browser.select(list[i + d].id)
+                   DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { TabKeyNav.pending = nil }
+               })
     }
 
     private func promptRenameFolder(_ folder: TabFolder) {
@@ -407,6 +423,8 @@ struct SidebarView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("New Tab")
+        .accessibilityHint("Opens the address bar to start a new tab")
     }
 
     // MARK: - Bottom spaces bar
@@ -442,6 +460,18 @@ private struct SpaceSwitcher: View {
     private let gap: CGFloat = 6
     private let plusW: CGFloat = 30
 
+    private func spaceA11yLabel(_ space: Space) -> String {
+        var l = space.name
+        if space.folder?.ssh != nil { l += model.sshConnected[space.id] == true ? ", remote, connected" : ", remote" }
+        switch model.spaceStatus[space.id] ?? .idle {
+        case .running: l += ", agent running"
+        case .needsYou: l += ", needs your attention"
+        case .doneUnseen: l += ", agent finished"
+        case .idle: break
+        }
+        return l
+    }
+
     var body: some View {
         GeometryReader { geo in
             let spaces = model.spaces
@@ -472,6 +502,10 @@ private struct SpaceSwitcher: View {
                     }
                     .contentShape(Rectangle())
                     .onTapGesture { select(space.id) }
+                    .a11yButton(spaceA11yLabel(space), value: isActive ? "Current space" : nil,
+                                hint: "Switch to this space", selected: isActive, activate: { select(space.id) },
+                                actions: [A11yAction("Edit Space") { edit(space) }, A11yAction("Rename Space") { rename(space) }])
+                    .a11yKeyboard(cornerRadius: 8, activate: { select(space.id) })
                     .contextMenu {
                         Button("Edit Space…") { edit(space) }
                         Button("Rename…") { rename(space) }
@@ -498,6 +532,8 @@ private struct SpaceSwitcher: View {
                     .contentShape(Rectangle())
                     .onTapGesture { onNew() }
                     .help("New Space")
+                    .a11yButton("New Space", activate: onNew)
+                    .a11yKeyboard(cornerRadius: 8, activate: onNew)
             }
         }
         .frame(height: 34)
@@ -714,6 +750,25 @@ private struct TabRow: View {
     /// This row's live drop mode, from the shared (single-target) coordinator.
     private var dropMode: TabDropMode { dropIndicator.mode(for: tab.id) }
 
+    /// Set by the list: selects the previous/next tab (keyboard Up/Down within the tab list).
+    var selectNeighbor: ((Int) -> Void)? = nil
+
+    private var tabA11yLabel: String { tab.displayTitle.isEmpty ? "New Tab" : tab.displayTitle }
+    private var tabA11yValue: String? {
+        var parts: [String] = []
+        if tab.pinned { parts.append("pinned") }
+        if tab.incognito { parts.append("private") }
+        if tab.isLoading { parts.append("loading") }
+        if tab.audible { parts.append(tab.muted ? "muted" : "playing audio") } else if tab.muted { parts.append("muted") }
+        if tab.isCapturing { parts.append("using camera, microphone or screen") }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+    private var tabA11yActions: [A11yAction] {
+        [A11yAction("Close Tab", close), A11yAction(tab.pinned ? "Unpin Tab" : "Pin Tab", pin),
+         A11yAction(tab.muted ? "Unmute Tab" : "Mute Tab", mute), A11yAction("Duplicate Tab", duplicate),
+         A11yAction("Rename Tab") { startRename() }]
+    }
+
     private func startRename() { draft = tab.displayTitle; editing = true; DispatchQueue.main.async { nameFocused = true } }
     private func commitRename() { if editing { rename(draft); editing = false } }
 
@@ -756,6 +811,7 @@ private struct TabRow: View {
                         .font(.system(size: 9)).foregroundStyle(Theme.frameTextMuted(accentHex))
                         .frame(width: 16, height: 16).contentShape(Rectangle())
                 }.buttonStyle(.plain).help(tab.muted ? "Unmute" : "Mute")
+                .accessibilityLabel(tab.muted ? "Unmute tab" : "Mute tab")
             }
             // Fixed-size trailing slot: hovering reveals the close button WITHOUT shifting the row
             // (the slot is always 18×18). Spinner shows while loading & not hovered.
@@ -771,6 +827,7 @@ private struct TabRow: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Close tab")
                 .opacity(hover ? 1 : 0)
                 .allowsHitTesting(hover)
             }
@@ -783,8 +840,8 @@ private struct TabRow: View {
                 .fill(active ? Theme.framePill(accentHex, active: true) : (hover ? Theme.framePill(accentHex, active: false) : .clear))
                 .padding(.leading, indented ? 14 : 0)
         )
-        .animation(.easeOut(duration: 0.18), value: active)   // Arc's smooth tab transitions
-        .animation(.easeOut(duration: 0.12), value: hover)
+        .animation(Motion.anim(.easeOut(duration: 0.18)), value: active)   // Arc's smooth tab transitions
+        .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
         .background(GeometryReader { g in Color.clear.onAppear { rowHeight = g.size.height } })
         // Drop feedback: an insertion bar (reorder, dropping near an edge) OR a full-row accent ring
         // (split, dropping on the row's center → side-by-side split with this tab).
@@ -806,8 +863,12 @@ private struct TabRow: View {
                         .foregroundStyle(Color.white.opacity(0.85)), alignment: .trailing)
             }
         }
-        .animation(.easeOut(duration: 0.1), value: dropMode)
+        .animation(Motion.anim(.easeOut(duration: 0.1)), value: dropMode)
         .contentShape(Rectangle())
+        .a11yButton(tabA11yLabel, value: tabA11yValue, hint: "Switch to this tab", selected: active, activate: select,
+                    actions: tabA11yActions, enabled: !editing)
+        .a11yKeyboard(cornerRadius: 8, activate: select, arrow: { d in selectNeighbor?(d) },
+                      grabFocus: active && TabKeyNav.pending == tab.id)
         .overlay(MiddleClick(action: close))   // middle-click closes the tab (Chrome parity)
         // First click selects; clicking the ALREADY-active tab again enters rename (Arc/Finder style).
         .onTapGesture { if editing { return } else if active { startRename() } else { select() } }
@@ -905,6 +966,12 @@ private struct FolderRow: View {
             .fill(dropTargeted ? Theme.elevatedHover : (hover ? Theme.elevated : .clear)))
         .contentShape(Rectangle())
         .onTapGesture(perform: toggle)
+        .a11yButton("Folder \(folder.name), \(count) \(count == 1 ? "tab" : "tabs")",
+                    value: folder.collapsed ? "collapsed" : "expanded", hint: "Expands or collapses the folder",
+                    activate: toggle,
+                    actions: [A11yAction("New Tab in Folder", newTabInside), A11yAction("Rename Folder", rename),
+                              A11yAction("Delete Folder", delete)])
+        .a11yKeyboard(cornerRadius: 8, activate: toggle)
         .onHover { hover = $0 }
         .onDrop(of: [.melonTab], isTargeted: $dropTargeted) { providers in
             TabRow.loadDraggedID(providers, dropTab)
@@ -947,6 +1014,10 @@ private struct PinnedTile: View {
             )
             .contentShape(Rectangle())
             .onTapGesture(perform: select)
+            .a11yButton("Pinned tab: " + (tab.title.isEmpty ? "New Tab" : tab.title),
+                        value: live ? nil : "not loaded", hint: "Switch to this pinned tab", selected: active,
+                        activate: select, actions: [A11yAction("Unpin Tab", unpin), A11yAction("Remove Pinned Tab", remove)])
+            .a11yKeyboard(cornerRadius: 11, activate: select)
             .onHover { hover = $0 }
             .onDrag { TabDragState.dragged = tab.id; return TabRow.dragProvider(for: tab.id) } preview: {
                 TabEntryDragView(tab: tab, accentHex: accentHex)
@@ -1015,6 +1086,7 @@ private struct SplitPaneChip: View {
                             .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: 16, height: 16)
                             .contentShape(Rectangle())
                     }.buttonStyle(.plain).help("Remove from split").opacity(hover || active ? 1 : 0.65)
+                    .accessibilityLabel("Remove \(tab.title.isEmpty ? "tab" : tab.title) from split")
                 }
             }
             .padding(.leading, showTitle ? 8 : 0).padding(.trailing, showClose ? 3 : 0).padding(.vertical, 6)
@@ -1024,6 +1096,10 @@ private struct SplitPaneChip: View {
             .onTapGesture(perform: focus)
             .onHover { hover = $0 }
             .help(tab.title.isEmpty ? "New Tab" : tab.title)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Split pane: " + (tab.title.isEmpty ? "New Tab" : tab.title))
+            .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction(.default, focus)
         }
         .frame(height: 30)
     }
@@ -1055,6 +1131,9 @@ private struct BookmarkRow: View {
         .background(RoundedRectangle(cornerRadius: 7).fill(hover ? Theme.framePill(accentHex, active: false) : .clear))
         .contentShape(Rectangle())
         .onTapGesture(perform: open)
+        .a11yButton("Bookmark: " + (entry.title.isEmpty ? entry.url : entry.title), hint: "Opens in a new tab",
+                    activate: open, actions: [A11yAction("Remove Bookmark", remove)])
+        .a11yKeyboard(cornerRadius: 7, activate: open)
         .onHover { hover = $0 }
         .contextMenu {
             Button("Open", action: open)
@@ -1193,6 +1272,8 @@ struct CoreStatusBanner: View {
             if failed { Button("Retry") { model.retryCore?() }.buttonStyle(.link).font(.system(size: 11)) }
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
+        .onAppear { A11y.announce(text, urgent: failed) }
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.18)))
         .padding(.horizontal, 10).padding(.bottom, 4)
     }

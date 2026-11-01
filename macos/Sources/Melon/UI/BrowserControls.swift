@@ -128,6 +128,8 @@ private struct BrowserControlsPopover: View {
                     }.contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(secure ? "Connection secure" : (hasPage ? "Connection not secure" : "No page"))
+                .accessibilityHint("Shows certificate details")
                 Spacer()
                 Menu {
                     Button("Open Web Store") { browser.newTab(url: URL(string: "https://chromewebstore.google.com")) }
@@ -219,7 +221,7 @@ private struct BrowserControlsPopover: View {
                 .frame(maxWidth: .infinity).frame(height: 38)
                 .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 9))
                 .contentShape(Rectangle())
-        }.buttonStyle(.plain).help(help)
+        }.buttonStyle(.plain).help(help).accessibilityLabel(help)
     }
 
     /// A compact nav button for the popover's collapsed-header nav row (back/forward/reload).
@@ -230,7 +232,7 @@ private struct BrowserControlsPopover: View {
                 .frame(maxWidth: .infinity).frame(height: 34)
                 .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 8))
                 .contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(!enabled).help(help)
+        }.buttonStyle(.plain).disabled(!enabled).help(help).accessibilityLabel(help)
     }
 
     /// Screen-recording control: while idle it's a menu to pick the scope (this tab / window / full
@@ -259,6 +261,7 @@ private struct BrowserControlsPopover: View {
                 .foregroundStyle(Theme.text).background(Theme.elevated, in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
+        .accessibilityLabel(icon == "minus" ? "Zoom out" : icon == "plus" ? "Zoom in" : icon)
     }
 
     // MARK: - Actions
@@ -393,6 +396,8 @@ private struct ExtensionTile: View {
         }
         .buttonStyle(.plain)
         .help(item.name)
+        .accessibilityLabel(item.name)
+        .accessibilityValue(item.enabled ? "" : "disabled")
         .contextMenu {
             let m = WebExtensionsManager.shared
             Button(m.isPinned(item.id) ? "Unpin from Toolbar" : "Pin to Toolbar") { m.togglePinned(item.id) }
@@ -456,7 +461,7 @@ struct ExtensionToolbarButton: View {
             }
             .frame(width: 26, height: 26).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).help(item.name)
+        .buttonStyle(.plain).help(item.name).accessibilityLabel(item.name)
         .contextMenu {
             let m = WebExtensionsManager.shared
             Button("Unpin from Toolbar") { m.togglePinned(item.id) }
@@ -490,7 +495,7 @@ private struct ControlsTapRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
-        .animation(.easeOut(duration: 0.12), value: hover)
+        .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
     }
 }
 
@@ -510,14 +515,15 @@ private struct RecordMenu: View {
                         .frame(maxWidth: .infinity).frame(height: 38)
                         .background(Color.red, in: RoundedRectangle(cornerRadius: 9))
                         .contentShape(Rectangle())
-                }.buttonStyle(.plain).help("Stop Recording")
+                }.buttonStyle(.plain).help("Stop Recording").accessibilityLabel("Stop Recording")
             } else {
                 Button { begin() } label: {
                     Image(systemName: "record.circle").font(.system(size: 14)).foregroundStyle(Theme.text)
                         .frame(maxWidth: .infinity).frame(height: 38)
                         .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 9))
                         .contentShape(Rectangle())
-                }.buttonStyle(.plain).help("Record")
+                }.buttonStyle(.plain).help("Record").accessibilityLabel("Record")
+                    .accessibilityHint("Choose what to record")
             }
         }
     }

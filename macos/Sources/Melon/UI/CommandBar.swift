@@ -163,6 +163,11 @@ private struct CommandBarView: View {
         }
         .onDisappear { if let m = keyMonitor { NSEvent.removeMonitor(m); keyMonitor = nil } }
         .onChange(of: text) { _ in sel = 0; search?.query(text) }
+        // Combobox behaviour for VoiceOver: speak the suggestion that Up/Down highlights.
+        .onChange(of: sel) { _ in
+            let r = allRows
+            if !r.isEmpty { let i = min(max(sel, 0), r.count - 1); A11y.announce("\(r[i].title), \(i + 1) of \(r.count)") }
+        }
         .onExitCommand(perform: onCancel)
     }
 
@@ -183,6 +188,8 @@ private struct CommandBarView: View {
                 TextField(mode == .newTab ? "Search or enter address…" : "Edit address…", text: $text)
                     .textFieldStyle(.plain).font(.system(size: 16)).foregroundStyle(Theme.text)
                     .focused($focused).onSubmit(runSelected)
+                    .accessibilityLabel(mode == .newTab ? "Search or enter address" : "Edit address")
+                    .accessibilityHint("Type, then use Up and Down to choose a suggestion and Return to open it. Escape closes.")
             }
             .padding(.horizontal, 16).padding(.vertical, 14)
 
@@ -301,6 +308,8 @@ private struct Row: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hover = $0 }
+        .accessibilityLabel(candidate.title + (candidate.subtitle.isEmpty || isCommand ? "" : ", " + candidate.subtitle))
+        .accessibilityAddTraits(highlighted ? .isSelected : [])
     }
 
     // Arc highlights the selected row with the Space accent (a translucent colored pill).

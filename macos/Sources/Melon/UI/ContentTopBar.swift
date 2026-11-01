@@ -7,6 +7,7 @@ import SwiftUI
 /// shows a close-pane control. Back/forward expose the full session history on right-click (§5).
 struct PaneHeader: View {
     @ObservedObject var browser: BrowserModel
+    @ObservedObject private var a11yState = A11yState.shared   // re-render on Increase Contrast / Reduce Motion toggles
     @ObservedObject var downloads = DownloadsManager.shared
     let tabId: UUID
     var openCommandBar: () -> Void
@@ -145,7 +146,7 @@ struct PaneHeader: View {
                     Button { copyURL() } label: {
                         Image(systemName: "link").font(.system(size: 11))
                             .foregroundStyle(Theme.frameTextMuted(accent)).contentShape(Rectangle())
-                    }.buttonStyle(.plain).help("Copy link")
+                    }.buttonStyle(.plain).help("Copy link").accessibilityLabel("Copy link")
                 }
             }.frame(width: 18)
         }
@@ -157,6 +158,11 @@ struct PaneHeader: View {
         // CLICK the address pill → URL prompt. DRAGGING the header to move the tab is handled in AppKit by
         // the hosting `DragHostingView` (so it can't fall through to a window move) — see TabHostView.swift.
         .onTapGesture { browser.focusPane(tabId); openCommandBar() }
+        .a11yButton("Address bar", value: hasURL ? (info?.url ?? "") : "Empty",
+                    hint: "Opens the address bar to search or enter a web address",
+                    activate: { browser.focusPane(tabId); openCommandBar() },
+                    actions: hasURL ? [A11yAction("Copy Link") { copyURL() }] : [])
+        .a11yKeyboard(cornerRadius: 16, activate: { browser.focusPane(tabId); openCommandBar() })
     }
 
     private func copyURL() {
@@ -204,7 +210,10 @@ struct PaneHeader: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .popover(isPresented: $showDownloads, arrowEdge: .bottom) { DownloadsPopover(model: downloads) }
+            .accessibilityLabel("Downloads")
+            .accessibilityValue(downloads.hasActive ? "In progress" : "")
+            .help("Downloads")
+            .popover(isPresented: $showDownloads, arrowEdge: .bottom) { DownloadsPopover(model: downloads).onExitCommand { showDownloads = false } }
         }
     }
 
@@ -220,6 +229,7 @@ struct PaneHeader: View {
         .buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden)
         .frame(width: 30)
         .help("Split View")
+        .accessibilityLabel("Split View")
     }
 
     private func navButton(_ icon: String, _ enabled: Bool, action: @escaping () -> Void) -> some View {
@@ -231,6 +241,17 @@ struct PaneHeader: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(!enabled)
+        .accessibilityLabel(Self.navLabel(icon))
+    }
+
+    private static func navLabel(_ icon: String) -> String {
+        switch icon {
+        case "chevron.backward": return "Back"
+        case "chevron.forward": return "Forward"
+        case "arrow.clockwise": return "Reload"
+        case "xmark": return "Stop Loading"
+        default: return icon
+        }
     }
 
     // MARK: - Per-pane split menu (replaces the old close-pane "X")
@@ -250,6 +271,7 @@ struct PaneHeader: View {
         }
         .buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 30)
         .help("Split options")
+        .accessibilityLabel("Split options")
     }
 }
 
@@ -272,6 +294,7 @@ struct PaneHeader: View {
 /// with the Space frame color like the rest of the chrome.
 struct ToolHeader: View {
     @ObservedObject var browser: BrowserModel
+    @ObservedObject private var a11yState = A11yState.shared   // re-render on Increase Contrast / Reduce Motion toggles
     let tabId: UUID
     var split = false
 
@@ -318,7 +341,7 @@ struct ToolHeader: View {
                         Image(systemName: dirty ? "square.and.arrow.down.fill" : "square.and.arrow.down")
                             .font(.system(size: 13, weight: .medium)).frame(width: 30, height: 30)
                             .foregroundStyle(dirty ? Theme.frameText(accent) : Theme.frameText(accent).opacity(0.82)).contentShape(Rectangle())
-                    }.buttonStyle(.plain).help("Save (⌘S)")
+                    }.buttonStyle(.plain).help("Save (⌘S)").accessibilityLabel(dirty ? "Save, unsaved changes" : "Save")
                     Divider().frame(height: 16).padding(.horizontal, 2)
                 }
                 // Zoom + screenshot + record collapse into a control-center popover (matching the web-tab
@@ -326,7 +349,7 @@ struct ToolHeader: View {
                 Button { showControls.toggle() } label: {
                     Image(systemName: "slider.horizontal.3").font(.system(size: 13, weight: .medium)).frame(width: 30, height: 30)
                         .foregroundStyle(Theme.frameText(accent).opacity(0.82)).contentShape(Rectangle())
-                }.buttonStyle(.plain).help("View controls")
+                }.buttonStyle(.plain).help("View controls").accessibilityLabel("View controls")
                 .popover(isPresented: $showControls, arrowEdge: .bottom) {
                     ToolControlsPopover(browser: browser, tabId: tabId, screenshot: screenshot)
                 }
@@ -348,6 +371,7 @@ struct ToolHeader: View {
         }
         .buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 30)
         .help("Split options")
+        .accessibilityLabel("Split options")
     }
 
     private func screenshot() {
@@ -400,6 +424,8 @@ private struct ToolControlsPopover: View {
                     Text("\(browser.activeZoomPercent)%").font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Theme.textMuted).frame(width: 40)
                         .contentShape(Rectangle()).onTapGesture { browser.focusPane(tabId); browser.zoomReset() }
+                        .a11yButton("Zoom", value: "\(browser.activeZoomPercent) percent", hint: "Resets zoom to 100 percent",
+                                    activate: { browser.focusPane(tabId); browser.zoomReset() })
                     miniBtn("plus") { browser.focusPane(tabId); browser.zoomIn() }
                 }
             }
@@ -420,7 +446,7 @@ private struct ToolControlsPopover: View {
                 .frame(maxWidth: .infinity).frame(height: 38)
                 .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 9))
                 .contentShape(Rectangle())
-        }.buttonStyle(.plain).help(help)
+        }.buttonStyle(.plain).help(help).accessibilityLabel(help)
     }
     private func settingRow<T: View>(_ icon: String, _ title: String, @ViewBuilder trailing: () -> T) -> some View {
         HStack(spacing: 10) {
@@ -436,6 +462,7 @@ private struct ToolControlsPopover: View {
                 .foregroundStyle(Theme.text).background(Theme.elevated, in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
+        .accessibilityLabel(icon == "minus" ? "Zoom out" : icon == "plus" ? "Zoom in" : icon)
     }
 }
 
@@ -460,6 +487,7 @@ private struct ToolRecordAction: View {
                 .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 9))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).help(recorder.isRecording ? "Stop Recording" : "Record View")
+        .accessibilityLabel(recorder.isRecording ? "Stop Recording" : "Record View")
     }
 }
 
@@ -481,6 +509,7 @@ private struct RecordingStopPill: View {
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain).help("Stop recording").padding(.leading, 2)
+            .accessibilityLabel("Stop recording, elapsed \(recorder.formattedElapsed)")
         }
     }
 }

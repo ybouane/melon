@@ -125,7 +125,15 @@ private struct SwitcherRoot: View {
                 SwitcherCard(tab: tab, image: thumbs[tab.id], selected: i == sel.index, accent: accent)
                     .contentShape(RoundedRectangle(cornerRadius: 12))
                     .onTapGesture { pick(i) }
+                    .a11yButton(tab.displayTitle, hint: "Switch to this tab", selected: i == sel.index,
+                                activate: { pick(i) })
             }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Tab switcher, \(items.count) recent tabs")
+        // VoiceOver: speak the highlighted tab as ⌃Tab steps through them.
+        .onChange(of: sel.index) { i in
+            if items.indices.contains(i) { A11y.announce("\(items[i].displayTitle), \(i + 1) of \(items.count)") }
         }
         .padding(16)
         .background(

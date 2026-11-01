@@ -32,6 +32,8 @@ struct DownloadsPopover: View {
         }
         .frame(width: 320)
         .background(Theme.sidebarTop)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Downloads")
     }
 
     private func row(_ d: DownloadItem) -> some View {
@@ -51,13 +53,18 @@ struct DownloadsPopover: View {
                 Spacer()
                 Button { model.reveal(d) } label: {
                     Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Theme.textMuted)
-                }.buttonStyle(.plain)
+                }.buttonStyle(.plain).accessibilityLabel("Show \(d.filename) in Finder")
             }
             .padding(.horizontal, 8).padding(.vertical, 7)
             .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 7))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(d.filename)
+        .accessibilityValue(d.state == .active ? "Downloading, \(Int(d.progress * 100)) percent"
+                            : d.state == .done ? "Completed" : "Failed" + (d.error.map { ", \($0)" } ?? ""))
+        .accessibilityHint(d.state == .done ? "Opens the file" : "Shows the file in Finder")
     }
 
     private func icon(_ d: DownloadItem) -> String {
