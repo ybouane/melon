@@ -27,8 +27,8 @@ enum Theme {
 
     // Text — low contrast like Arc
     static let text = Color(hex: 0xECECEF)
-    static let textMuted = Color(hex: 0x9B9BA3)
-    static let textFaint = Color(hex: 0x6C6C75)
+    static var textMuted: Color { A11y.increaseContrast ? Color(hex: 0xC4C4CC) : Color(hex: 0x9B9BA3) }
+    static var textFaint: Color { A11y.increaseContrast ? Color(hex: 0xA2A2AB) : Color(hex: 0x6C6C75) }
 
     // Status (ambient badges, §13.3)
     static let running = Color(hex: 0xE7B85B)
@@ -76,8 +76,16 @@ enum Theme {
     /// On dark/colored frames we use WHITE-with-opacity (not the fixed slate greys, which vanish on a
     /// saturated space color) so muted/faint text stays legible on any space color.
     static func frameText(_ hex: String?) -> Color { frameIsLight(hex) ? Color.black.opacity(0.92) : Color.white.opacity(0.95) }
-    static func frameTextMuted(_ hex: String?) -> Color { frameIsLight(hex) ? Color.black.opacity(0.62) : Color.white.opacity(0.74) }
-    static func frameTextFaint(_ hex: String?) -> Color { frameIsLight(hex) ? Color.black.opacity(0.45) : Color.white.opacity(0.52) }
+    /// Increase Contrast (System Settings ▸ Accessibility ▸ Display) lifts the muted/faint tones to
+    /// near-full strength so secondary text stays above ~4.5:1 on any space color.
+    static func frameTextMuted(_ hex: String?) -> Color {
+        let hc = A11y.increaseContrast
+        return frameIsLight(hex) ? Color.black.opacity(hc ? 0.85 : 0.62) : Color.white.opacity(hc ? 0.92 : 0.74)
+    }
+    static func frameTextFaint(_ hex: String?) -> Color {
+        let hc = A11y.increaseContrast
+        return frameIsLight(hex) ? Color.black.opacity(hc ? 0.72 : 0.45) : Color.white.opacity(hc ? 0.80 : 0.52)
+    }
     /// The active/hover tab pill tint — light overlay on dark frames, dark overlay on light frames.
     static func framePill(_ hex: String?, active: Bool) -> Color {
         frameIsLight(hex) ? Color.black.opacity(active ? 0.13 : 0.06) : Color.white.opacity(active ? 0.16 : 0.06)

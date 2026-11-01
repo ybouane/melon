@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wc.applyInitialLayout()
         NSApp.activate(ignoringOtherApps: true)
         installCaptureSignal()
+        AXDump.install(for: wc)   // --melon-dump-ax / SIGUSR2 → accessibility tree on stderr
         // Dev: --melon-shot <path> captures the window a few seconds after launch (deterministic).
         let shotArg = MainWindowController.argValue("--melon-shot")
         NSLog("[Melon] --melon-shot = \(shotArg ?? "nil")")
@@ -171,6 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(window, "Show Previous Tab", #selector(MainWindowController.selectPrevTabCommand(_:)), "\t", [.control, .shift], target: wc)
         window.addItem(.separator())
         add(window, "Bring All to Front", #selector(NSApplication.arrangeInFront(_:)))
+        AccessibilityMenu.install(window: window, view: view, target: wc)   // ⌘1…9, ⌃⌘↑/↓, ⌘⇧S discoverable
         NSApp.windowsMenu = window
 
         // Help
