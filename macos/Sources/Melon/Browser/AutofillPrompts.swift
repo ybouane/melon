@@ -45,6 +45,11 @@ final class AutofillPromptController {
             c = PromptCard(promptId: id, symbol: "creditcard.fill", title: str(d, "title"),
                            lines: [str(d, "summary") + (str(d, "expiry").isEmpty ? "" : " · " + str(d, "expiry")), str(d, "body")],
                            fields: fields, primary: primary, secondary: secondary, onChoice: reply)
+        case "iban-save":
+            c = PromptCard(promptId: id, symbol: "banknote.fill", title: str(d, "title"),
+                           lines: [str(d, "summary"), str(d, "body")],
+                           fields: [.init(id: "nickname", placeholder: "Nickname (optional)", value: "")],
+                           primary: primary, secondary: secondary, onChoice: reply)
         case "address-update":
             c = PromptCard(promptId: id, symbol: "location.fill", title: str(d, "title"),
                            lines: [str(d, "summary"), str(d, "footer")], primary: primary, secondary: secondary, onChoice: reply)

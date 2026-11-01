@@ -13,12 +13,16 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/sys_string_conversions.h"
 #include "chrome/browser/ui/autofill/autofill_bubble_base.h"
+#include "chrome/browser/ui/autofill/payments/iban_bubble_controller.h"
+#include "chrome/browser/ui/autofill/payments/mandatory_reauth_bubble_controller.h"
+#include "chrome/browser/ui/autofill/payments/save_iban_ui.h"
 #include "chrome/browser/ui/autofill/payments/save_card_bubble_controller.h"
 #include "chrome/browser/ui/autofill/payments/save_card_ui.h"
 #include "chrome/browser/ui/autofill/save_address_bubble_controller.h"
 #include "chrome/browser/ui/autofill/update_address_bubble_controller.h"
 #include "components/autofill/core/browser/data_model/addresses/autofill_profile.h"
 #include "components/autofill/core/browser/data_model/payments/credit_card.h"
+#include "components/autofill/core/browser/data_model/payments/iban.h"
 #include "components/autofill/core/browser/field_types.h"
 #include "components/autofill/core/browser/ui/payments/payments_ui_closed_reasons.h"
 #include "components/autofill/core/browser/payments/payments_autofill_client.h"
@@ -41,10 +45,14 @@ class MelonAutofillBubble : public autofill::AutofillBubbleBase {
   // `answer(action, values)` runs once with "accept" / "decline" / "closed" (withdrawn by the engine).
   using Answer = base::RepeatingCallback<void(NSString* action, NSDictionary* values)>;
 
-  MelonAutofillBubble(NSString* kind, NSDictionary* details, Answer answer)
+  // `silent` bubbles (states that have no Melon UI) never reach the shell; the controller still gets a live
+  // AutofillBubbleBase to hold (Chrome dereferences the handler's result) and can Hide() it normally.
+  MelonAutofillBubble(NSString* kind, NSDictionary* details, Answer answer, bool silent = false)
       : id_("af-" + base::NumberToString(++g_counter)), answer_(std::move(answer)) {
     Registry()[id_] = this;
-    if (g_autofillPromptDispatch) {
+    if (silent) {
+      // nothing to show
+    } else if (g_autofillPromptDispatch) {
       g_autofillPromptDispatch(base::SysUTF8ToNSString(id_), kind, details);
     } else {
       // No shell to ask: behave like an ignored bubble.
@@ -183,7 +191,6 @@ autofill::AutofillBubbleBase* MelonAutofillBubbleHandler::ShowSaveCreditCardBubb
     content::WebContents*, autofill::SaveCardBubbleController* controller, bool) {
   // Only the local save offer is a prompt; "manage cards" / upload states have no Melon UI (no Google Pay).
   const auto type = controller->GetPaymentsBubbleType();
-  NSLog(@"MELON_AUTOFILL ShowSaveCreditCardBubble type=%d", static_cast<int>(type));
   if (type != autofill::PaymentsBubbleType::kLocalSave && type != autofill::PaymentsBubbleType::kLocalCvcSave) {
     return nullptr;
   }
@@ -217,9 +224,62 @@ autofill::AutofillBubbleBase* MelonAutofillBubbleHandler::ShowSaveCreditCardBubb
       base::Unretained(controller)));
 }
 
+namespace {
+// A bubble with no Melon UI: Chrome's controllers CHECK/dereference the handler's result, so these states get a
+// live no-op bubble (closed through Hide()) rather than nullptr.
+template <typename Controller>
+autofill::AutofillBubbleBase* SilentBubble(Controller* controller, void (Controller::*on_closed)(autofill::PaymentsUiClosedReason)) {
+  return new MelonAutofillBubble(@"silent", @{}, base::BindRepeating(
+      [](Controller* c, void (Controller::*fn)(autofill::PaymentsUiClosedReason), NSString*, NSDictionary*) {
+        (c->*fn)(autofill::PaymentsUiClosedReason::kClosed);
+      },
+      base::Unretained(controller), on_closed), /*silent=*/true);
+}
+}  // namespace
+
 autofill::AutofillBubbleBase* MelonAutofillBubbleHandler::ShowSaveCardConfirmationBubble(
-    content::WebContents*, autofill::SaveCardBubbleController*) {
-  return nullptr;  // The shell's save card prompt already confirmed the action; no separate toast.
+    content::WebContents*, autofill::SaveCardBubbleController* controller) {
+  // The shell's save card prompt already confirmed the action; no separate toast.
+  return SilentBubble<autofill::SaveCardBubbleController>(controller, &autofill::SaveCardBubbleController::OnBubbleClosed);
+}
+
+autofill::AutofillBubbleBase* MelonAutofillBubbleHandler::ShowSaveIbanConfirmationBubble(
+    content::WebContents*, autofill::IbanBubbleController* controller) {
+  return SilentBubble<autofill::IbanBubbleController>(controller, &autofill::IbanBubbleController::OnBubbleClosed);
+}
+
+autofill::AutofillBubbleBase* MelonAutofillBubbleHandler::ShowMandatoryReauthBubble(
+    content::WebContents*, autofill::MandatoryReauthBubbleController* controller, bool,
+    autofill::MandatoryReauthBubbleType) {
+  return SilentBubble<autofill::MandatoryReauthBubbleController>(
+      controller, &autofill::MandatoryReauthBubbleController::OnBubbleClosed);
+}
+
+autofill::AutofillBubbleBase* MelonAutofillBubbleHandler::ShowIbanBubble(
+    content::WebContents*, autofill::IbanBubbleController* controller, bool, autofill::IbanBubbleType type) {
+  // Only the local save offer has a prompt (upload / manage states need Google Pay).
+  if (type != autofill::IbanBubbleType::kLocalSave) {
+    return SilentBubble<autofill::IbanBubbleController>(controller, &autofill::IbanBubbleController::OnBubbleClosed);
+  }
+  NSDictionary* d = @{
+    @"title" : S(controller->GetWindowTitle()),
+    @"body" : S(controller->GetExplanatoryMessage()),
+    @"summary" : S(controller->GetIban().GetIdentifierStringForAutofillDisplay()),
+    @"ok" : S(controller->GetAcceptButtonText()),
+    @"cancel" : S(controller->GetDeclineButtonText()),
+  };
+  return new MelonAutofillBubble(@"iban-save", d, base::BindRepeating(
+      [](autofill::IbanBubbleController* c, NSString* action, NSDictionary* values) {
+        if ([action isEqualToString:@"accept"]) {
+          c->OnAcceptButton(base::SysNSStringToUTF16(values[@"nickname"] ?: @""));
+          c->OnBubbleClosed(autofill::PaymentsUiClosedReason::kAccepted);
+        } else if ([action isEqualToString:@"decline"]) {
+          c->OnBubbleClosed(autofill::PaymentsUiClosedReason::kCancelled);
+        } else {
+          c->OnBubbleClosed(autofill::PaymentsUiClosedReason::kClosed);
+        }
+      },
+      base::Unretained(controller)));
 }
 
 }  // namespace melon

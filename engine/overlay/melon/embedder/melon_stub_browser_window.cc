@@ -123,6 +123,12 @@ bool MelonStubBrowserWindow::StubLocationBar::HasSecurityStateChanged() {
 
 MelonStubBrowserWindow::MelonStubBrowserWindow() = default;
 
+void MelonStubBrowserWindow::SetHostBrowser(Browser* browser) {
+  browser_ = browser;
+  autofill_handler_ = std::make_unique<melon::MelonAutofillBubbleHandler>();
+  if (browser) autofill_handler_->RegisterWith(browser->GetUnownedUserDataHost());
+}
+
 MelonStubBrowserWindow::~MelonStubBrowserWindow() = default;
 
 void MelonStubBrowserWindow::Close() {}
@@ -262,8 +268,7 @@ LocationBar* MelonStubBrowserWindow::GetLocationBar() const {
 
 autofill::AutofillBubbleHandler*
 MelonStubBrowserWindow::GetAutofillBubbleHandler() {
-  static base::NoDestructor<melon::MelonAutofillBubbleHandler> handler;
-  return handler.get();
+  return autofill_handler_.get();
 }
 
 content::KeyboardEventProcessingResult

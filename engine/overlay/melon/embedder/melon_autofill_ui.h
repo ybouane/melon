@@ -14,10 +14,14 @@
 #import <Foundation/Foundation.h>
 #endif
 
+#include <memory>
+#include <optional>
 #include <string>
 
 #include "chrome/browser/ui/autofill/autofill_bubble_handler.h"
 #include "components/signin/public/base/signin_buildflags.h"
+#include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
+#include "ui/base/unowned_user_data/unowned_user_data_host.h"
 
 
 namespace melon {
@@ -37,11 +41,17 @@ class MelonAutofillBubbleHandler : public autofill::AutofillBubbleHandler {
  public:
   MelonAutofillBubbleHandler() = default;
 
+  // Chrome's SaveCardBubbleController (and the offer/IBAN controllers) find their handler through the window's
+  // UnownedUserDataHost — BrowserView registers itself there — not through BrowserWindow::GetAutofillBubbleHandler().
+  // Without this registration a card save is dropped silently ("no handler"), so the stub window registers its
+  // handler with the host Browser exactly like BrowserView does.
+  void RegisterWith(ui::UnownedUserDataHost& host) { scoped_.emplace(host, *this); }
+
   autofill::AutofillBubbleBase* ShowSaveCreditCardBubble(content::WebContents* wc,
                                                          autofill::SaveCardBubbleController* controller,
                                                          bool is_user_gesture) override;
-  autofill::AutofillBubbleBase* ShowIbanBubble(content::WebContents*, autofill::IbanBubbleController*, bool,
-                                               autofill::IbanBubbleType) override { return nullptr; }
+  autofill::AutofillBubbleBase* ShowIbanBubble(content::WebContents*, autofill::IbanBubbleController* controller,
+                                               bool, autofill::IbanBubbleType type) override;
   autofill::AutofillBubbleBase* ShowOfferNotificationBubble(content::WebContents*,
                                                             autofill::OfferNotificationBubbleController*,
                                                             bool) override { return nullptr; }
@@ -73,15 +83,11 @@ class MelonAutofillBubbleHandler : public autofill::AutofillBubbleHandler {
       content::WebContents*, autofill::VirtualCardEnrollBubbleController*) override { return nullptr; }
   autofill::AutofillBubbleBase* ShowMandatoryReauthBubble(content::WebContents*,
                                                           autofill::MandatoryReauthBubbleController*, bool,
-                                                          autofill::MandatoryReauthBubbleType) override {
-    return nullptr;
-  }
+                                                          autofill::MandatoryReauthBubbleType) override;
   autofill::AutofillBubbleBase* ShowSaveCardConfirmationBubble(content::WebContents*,
                                                                autofill::SaveCardBubbleController*) override;
   autofill::AutofillBubbleBase* ShowSaveIbanConfirmationBubble(content::WebContents*,
-                                                               autofill::IbanBubbleController*) override {
-    return nullptr;
-  }
+                                                               autofill::IbanBubbleController*) override;
   autofill::AutofillBubbleBase* ShowOmniboxAutofillBubble(content::WebContents*,
                                                           autofill::OmniboxAutofillBubbleController*) override {
     return nullptr;
@@ -92,6 +98,9 @@ class MelonAutofillBubbleHandler : public autofill::AutofillBubbleHandler {
       content::WebContents*, autofill::PaymentsChurnedUsersBubbleController*) override { return nullptr; }
   autofill::AutofillBubbleBase* ShowWalletReminderNoticeBubble(
       content::WebContents*, autofill::WalletReminderNoticeBubbleController*, bool) override { return nullptr; }
+
+ private:
+  std::optional<ui::ScopedUnownedUserData<autofill::AutofillBubbleHandler>> scoped_;
 };
 
 }  // namespace melon
