@@ -1,0 +1,20 @@
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index 35416d5..729394c 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -1189,7 +1189,14 @@ BrowserWindow* BrowserWindow::FindBrowserWindowWithWebContents(
+   }
+   const auto* browser =
+       GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(web_contents);
+-  return browser ? BrowserView::GetBrowserViewForBrowser(browser) : nullptr;
++  if (!browser) {
++    return nullptr;
++  }
++  // Melon (Mode B): the host Browser's window is an embedder BrowserWindow, not a BrowserView.
++  if (BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser)) {
++    return view;
++  }
++  return browser->window();
+ }
+ 
+ // static

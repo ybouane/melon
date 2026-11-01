@@ -167,6 +167,7 @@
 #include "content/public/browser/login_delegate.h"
 #include "content/public/browser/global_request_id.h"
 #include "content/public/browser/site_instance.h"
+#include "components/autofill/core/common/autofill_prefs.h"
 #include "melon/embedder/melon_autofill_ui.h"
 #include "melon/embedder/melon_content_browser_client.h"
 #include "melon/embedder/melon_logo_data.h"   // embedded Melon logo for chrome:// page branding
@@ -4106,6 +4107,13 @@ inline void MelonEnsurePasswordPrefs(Profile* profile) {
   PrefService* prefs = profile->GetPrefs();
   if (!prefs->GetBoolean(password_manager::prefs::kCredentialsEnableService)) {
     prefs->SetBoolean(password_manager::prefs::kCredentialsEnableService, true);
+  }
+  // ungoogled defaults address/card autofill OFF. Default them on once (only while the user has no explicit
+  // choice) so Chrome's save prompts and fill work out of the box, and a user who turns them off stays off.
+  for (const char* pref : {autofill::prefs::kAutofillProfileEnabled, autofill::prefs::kAutofillCreditCardEnabled}) {
+    if (!prefs->GetUserPrefValue(pref)) {
+      prefs->SetBoolean(pref, true);
+    }
   }
   NSLog(@"[MelonEngine] PASSWORD_PREFS profile=%s credentials_enable_service=%d", profile->GetPath().BaseName().AsUTF8Unsafe().c_str(),
         prefs->GetBoolean(password_manager::prefs::kCredentialsEnableService));
