@@ -495,6 +495,31 @@ final class DividerView: NSView {
     // and aborts the resize. We track the pointer in WINDOW coords (where y grows up) and diff it, rather
     // than `event.deltaY` whose sign is device-dependent — that was making the vertical resize run backwards.
     override func mouseDown(with event: NSEvent) { lastDrag = event.locationInWindow }
+
+    // MARK: Accessibility + keyboard — a splitter VoiceOver can find and arrow keys can resize.
+    override var acceptsFirstResponder: Bool { true }
+    override func isAccessibilityElement() -> Bool { !isHidden }
+    override func accessibilityRole() -> NSAccessibility.Role? { .splitter }
+    override func accessibilityLabel() -> String? { axis == .horizontal ? "Resize panes side by side" : "Resize panes top and bottom" }
+    override func accessibilityHelp() -> String? { "Use the arrow keys to resize the neighbouring panes" }
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        let (grow, shrink) = axis == .horizontal ? ("Move divider right", "Move divider left") : ("Move divider down", "Move divider up")
+        return [NSAccessibilityCustomAction(name: grow) { [weak self] in self?.nudge(24); return true },
+                NSAccessibilityCustomAction(name: shrink) { [weak self] in self?.nudge(-24); return true }]
+    }
+    private func nudge(_ d: CGFloat) { onDrag?(d); onDragEnded?() }
+    override func drawFocusRingMask() { NSBezierPath(rect: bounds).fill() }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func keyDown(with event: NSEvent) {
+        let step: CGFloat = event.modifierFlags.contains(.shift) ? 64 : 16
+        switch (axis, event.keyCode) {
+        case (.horizontal, 123): nudge(-step)   // ←
+        case (.horizontal, 124): nudge(step)    // →
+        case (.vertical, 126):   nudge(-step)   // ↑
+        case (.vertical, 125):   nudge(step)    // ↓
+        default: super.keyDown(with: event)
+        }
+    }
     override func mouseDragged(with event: NSEvent) {
         let p = event.locationInWindow
         defer { lastDrag = p }
@@ -743,6 +768,16 @@ final class PaneView: NSView {
     // The pane never auto-moves the window from its background — only the explicit top strip below does, so
     // dragging anywhere else (margins, header) can't move the window.
     override var mouseDownCanMoveWindow: Bool { false }
+
+    // A pane is an accessibility group named after its tab, so VoiceOver users can jump between panes and
+    // hear which one holds the content they are reading.
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func accessibilityLabel() -> String? {
+        guard let t = browser?.info(tabId) else { return "Pane" }
+        let name = t.displayTitle.isEmpty ? "New Tab" : t.displayTitle
+        return split ? "Pane: \(name)" : name
+    }
 
     override func mouseDown(with event: NSEvent) {
         // The thin EMPTY band at the very top of a top-edge pane (above the header) is the window-control

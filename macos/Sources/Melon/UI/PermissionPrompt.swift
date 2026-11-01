@@ -131,6 +131,9 @@ struct PermissionRequestBanner: View {
                 .font(.system(size: 12.5, weight: .semibold))
             }
             .padding(12)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Permission request: \(PermissionStore.host(p.origin)) wants to \(label)")
+            .onAppear { A11y.announce("\(PermissionStore.host(p.origin)) wants to \(label). Allow or Block.", urgent: true) }
             .background(Theme.accent(nil).opacity(0.12))
             .overlay(alignment: .bottom) { Divider().overlay(Theme.separator) }
         }

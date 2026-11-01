@@ -9,6 +9,15 @@ final class PasswordSaveBanner: NSView {
     private let onChoice: (String) -> Void
     private var timer: Timer?
     private var answered = false
+    private var promptSummary = ""
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if superview != nil { A11y.announce(promptSummary, urgent: true) }
+    }
+    /// Esc dismisses the card ("not now") when it holds keyboard focus.
+    override func cancelOperation(_ sender: Any?) { answer("notnow") }
+    override var acceptsFirstResponder: Bool { true }
 
     init(promptId: String, host: String, username: String, isUpdate: Bool, onChoice: @escaping (String) -> Void) {
         self.promptId = promptId
@@ -24,6 +33,11 @@ final class PasswordSaveBanner: NSView {
         layer?.shadowRadius = 18
         layer?.shadowOffset = NSSize(width: 0, height: -6)
         setAccessibilityIdentifier("melon.passwordSaveBanner")
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel((isUpdate ? "Update password" : "Save password") + (username.isEmpty ? " for " : " for \(username) on ") + host)
+        setAccessibilityHelp("Press Escape to dismiss")
+        promptSummary = (isUpdate ? "Update password?" : "Save password?") + " " + (username.isEmpty ? host : "\(username), \(host)")
 
         let key = NSImageView(image: NSImage(systemSymbolName: "key.fill", accessibilityDescription: nil) ?? NSImage())
         key.contentTintColor = NSColor(calibratedRed: 0.55, green: 0.78, blue: 0.45, alpha: 1)
@@ -40,6 +54,7 @@ final class PasswordSaveBanner: NSView {
         let notNowBtn = button("Not now", primary: false, action: #selector(notNow))
         let never = button("Never", primary: false, action: #selector(never))
         let dismiss = button("✕", primary: false, action: #selector(notNow))
+        dismiss.setAccessibilityLabel("Dismiss"); dismiss.toolTip = "Dismiss"
         dismiss.isBordered = false; dismiss.contentTintColor = NSColor(calibratedWhite: 0.6, alpha: 1)
         let actions = NSStackView(views: isUpdate ? [save, notNowBtn] : [save, notNowBtn, never]); actions.spacing = 8
 
@@ -57,7 +72,9 @@ final class PasswordSaveBanner: NSView {
             dismiss.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             dismiss.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
         ])
-        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: false) { [weak self] _ in
+        // The auto-dismiss is generous for VoiceOver users, who need time to hear and reach the buttons.
+        let timeout: TimeInterval = NSWorkspace.shared.isVoiceOverEnabled ? 180 : 30
+        timer = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in
             Task { @MainActor in self?.answer("notnow") }
         }
     }
