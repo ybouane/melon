@@ -8,6 +8,10 @@ struct LinkEntry: Identifiable, Codable, Equatable {
     var title: String
     var faviconURL: String?
     var date: Double   // epoch seconds (last visit / created)
+    /// Set by profile import (optional → older files still decode).
+    var visitCount: Int? = nil
+    /// Bookmark folder path ("Bookmarks Bar/Dev"), set by profile import.
+    var folder: String? = nil
 }
 
 /// Melon's app-data dir (PLAN.md §1.1) — bookmarks/history live here, not in any repo.
@@ -39,6 +43,14 @@ final class BookmarksStore: ObservableObject {
     }
 
     func remove(_ entry: LinkEntry) { items.removeAll { $0.id == entry.id }; save() }
+
+    /// Merge imported bookmarks (dedupe on URL, existing entries win). Returns (added, duplicates).
+    func merge(_ incoming: [LinkEntry]) -> (added: Int, duplicates: Int) {
+        var seen = Set(items.map(\.url)); var added = 0
+        for e in incoming where seen.insert(e.url).inserted { items.append(e); added += 1 }
+        if added > 0 { save() }
+        return (added, incoming.count - added)
+    }
 
     /// Import bookmarks from installed Chromium-family browsers (Chrome · Brave · Edge · Vivaldi ·
     /// Chromium). Dedupes by URL. Returns the number added.
@@ -143,6 +155,29 @@ final class HistoryStore: ObservableObject {
 
     func clear() { items = []; save() }
     func remove(_ entry: LinkEntry) { items.removeAll { $0.id == entry.id }; save() }
+
+    /// Merge imported history (dedupe on URL: keep the newest visit time, the larger visit count and a
+    /// non-empty title), newest first, within the store cap. Returns (added, merged into existing, dropped by cap).
+    func merge(_ incoming: [LinkEntry]) -> (added: Int, updated: Int, trimmed: Int) {
+        var index = Dictionary(items.enumerated().map { ($1.url, $0) }, uniquingKeysWith: { a, _ in a })
+        var added = 0, updated = 0
+        for e in incoming {
+            if let i = index[e.url] {
+                var cur = items[i]
+                cur.date = max(cur.date, e.date)
+                cur.visitCount = max(cur.visitCount ?? 1, e.visitCount ?? 1)
+                if cur.title == cur.url, e.title != e.url { cur.title = e.title }
+                if cur != items[i] { items[i] = cur; updated += 1 }
+            } else {
+                index[e.url] = items.count; items.append(e); added += 1
+            }
+        }
+        items.sort { $0.date > $1.date }
+        let trimmed = max(0, items.count - cap)
+        if trimmed > 0 { items.removeLast(trimmed) }
+        if added + updated > 0 { save() }
+        return (added, updated, trimmed)
+    }
 
     /// Most recent N for the History menu.
     func recent(_ n: Int) -> [LinkEntry] { Array(items.prefix(n)) }
