@@ -24,7 +24,7 @@ launch() {
   local args=(--melon-open "$url")
   [ -n "$js" ] && args+=(--melon-eval "$js" --melon-eval-out "$W/$name.eval" --melon-eval-delay "$delay")
   open -n "$APP" --stderr "$W/$name.log" --env MELON_FORCE_ENGINE=1 --env MELON_USER_DATA_DIR="$W/ud" \
-       --env MELON_APP_SUPPORT="$W/support" --env MELON_HOME="$W/home" --env MELON_SECRET_KEY=smoke-test-key --args "${args[@]}"
+       --env MELON_APP_SUPPORT="$W/support" --env MELON_HOME="$W/home" --env MELON_SECRET_KEY=smoke-test-key --env MELON_MOCK_KEYCHAIN=1 --args "${args[@]}"
   local waited=0
   while [ $waited -lt 90 ] && ! grep -q "engine live\|Core ready" "$W/$name.log" 2>/dev/null; do sleep 2; waited=$((waited+2)); done
   sleep "$((delay + 6))"

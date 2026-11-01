@@ -38,10 +38,14 @@ cd "$SRC"
 
 if [ "${1:-}" = "--check" ]; then
   echo "==> Compile-checking the Melon embedding source_set (no full link)…"
-  "$NINJA" -C out/Default obj/melon/embedder/melon_embedder/melon_engine.o \
-                         obj/melon/embedder/melon_embedder/melon_main_delegate.o \
-                         obj/melon/embedder/melon_embedder/melon_device_chooser.o \
-                         obj/melon/embedder/melon_embedder/melon_content_browser_client.o
+  # Every overlay translation unit (listed explicitly: the source_set's own stamp would also pull the link deps).
+  OBJS=""
+  for f in melon_engine.mm melon_main_delegate.mm melon_device_chooser.mm melon_content_browser_client.cc \
+           melon_stub_browser_window.cc melon_url_loader_factory.cc melon_content_client.cc \
+           melon_content_renderer_client.cc melon_autofill_ui.mm melon_webapps.mm melon_blocklist.cc; do
+    OBJS="$OBJS obj/melon/embedder/melon_embedder/${f%.*}.o"
+  done
+  "$NINJA" -C out/Default $OBJS
   echo "==> melon_embedder compiles. Re-run without --check for the full framework link."
   exit 0
 fi
