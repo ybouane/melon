@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Fragment for Touch ID passkeys. NOT applied by build-app.sh: keychain-access-groups is restricted and the
+     app is killed at launch unless an embedded provisioning profile authorizes it. See docs/PASSKEYS.md. -->
+<plist version="1.0">
+<dict>
+  <key>keychain-access-groups</key>
+  <array><string>XVSWBMK947.com.melon.browser.webauthn</string></array>
+  <key>com.apple.developer.web-browser.public-key-credential</key><true/>
+</dict>
+</plist>
