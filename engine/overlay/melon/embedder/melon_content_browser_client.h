@@ -14,6 +14,7 @@
 #include "chrome/browser/chrome_content_browser_client.h"
 #include "content/public/browser/frame_tree_node_id.h"
 #include "content/public/browser/login_delegate.h"
+#include "content/public/browser/navigation_throttle_registry.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "services/network/public/mojom/url_loader_factory.mojom.h"
 
@@ -35,6 +36,9 @@ class MelonContentBrowserClient : public ChromeContentBrowserClient {
       int render_frame_id,
       const std::optional<url::Origin>& request_initiator_origin,
       NonNetworkURLLoaderFactoryMap* factories) override;
+
+  // Chrome's throttles + Melon's local blocklist (the Safe Browsing replacement).
+  void CreateThrottlesForNavigation(content::NavigationThrottleRegistry& registry) override;
 
   // HTTP 401 auth: show a native username/password dialog (defined in melon_engine.mm so it can use
   // AppKit). The default Mode-B path returned nullptr, so basic/digest-protected sites silently failed.

@@ -5,6 +5,7 @@
 #include "melon/embedder/melon_content_browser_client.h"
 
 #include "components/permissions/bluetooth_delegate_impl.h"
+#include "melon/embedder/melon_blocklist.h"
 #include "melon/embedder/melon_content_client.h"
 #include "melon/embedder/melon_device_chooser.h"
 #include "melon/embedder/melon_url_loader_factory.h"
@@ -32,7 +33,17 @@ void MelonContentBrowserClient::RegisterNonNetworkSubresourceURLLoaderFactories(
     NonNetworkURLLoaderFactoryMap* factories) {
   ChromeContentBrowserClient::RegisterNonNetworkSubresourceURLLoaderFactories(
       render_process_id, render_frame_id, request_initiator_origin, factories);
-  factories->emplace(kMelonScheme, MelonURLLoaderFactory::Create());
+  // Only Melon's own pages (and browser-initiated loads) may reach the Core relay. A web page's fetch()/XHR/
+  // <img> to melon:// gets no factory, so it fails as an unsupported scheme — the engine-level half of the
+  // Core's origin gating (docs/SECURITY-REVIEW.md).
+  if (!request_initiator_origin || request_initiator_origin->scheme() == kMelonScheme) {
+    factories->emplace(kMelonScheme, MelonURLLoaderFactory::Create());
+  }
+}
+
+void MelonContentBrowserClient::CreateThrottlesForNavigation(content::NavigationThrottleRegistry& registry) {
+  ChromeContentBrowserClient::CreateThrottlesForNavigation(registry);
+  MaybeAddBlocklistThrottle(registry);
 }
 
 content::UsbDelegate* MelonContentBrowserClient::GetUsbDelegate() {
