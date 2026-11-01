@@ -18,7 +18,19 @@ struct DownloadItem: Identifiable {
 @MainActor
 final class DownloadsManager: NSObject, ObservableObject, WKDownloadDelegate {
     static let shared = DownloadsManager()
-    @Published private(set) var items: [DownloadItem] = []
+    @Published private(set) var items: [DownloadItem] = [] {
+        didSet { announceChanges(from: oldValue) }
+    }
+
+    /// VoiceOver: announce a download starting, finishing or failing.
+    private func announceChanges(from old: [DownloadItem]) {
+        let before = Dictionary(uniqueKeysWithValues: old.map { ($0.id, $0.state) })
+        for d in items {
+            guard let prev = before[d.id] else { A11y.announce("Download started: \(d.filename)"); continue }
+            if prev == .active, d.state == .done { A11y.announce("Download complete: \(d.filename)") }
+            else if prev == .active, d.state == .failed { A11y.announce("Download failed: \(d.filename)", urgent: true) }
+        }
+    }
 
     private var idFor: [ObjectIdentifier: UUID] = [:]
     private var obs: [ObjectIdentifier: NSKeyValueObservation] = [:]

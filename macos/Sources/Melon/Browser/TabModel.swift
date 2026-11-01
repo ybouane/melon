@@ -464,7 +464,7 @@ final class BrowserModel: ObservableObject {
         }
         navigate(host, to: url ?? Self.startPage)
         extOpened(id)
-        if activate { select(id) }
+        if activate { select(id); A11y.announce("New tab opened") }
         persistSession()
         return id
     }
@@ -570,7 +570,10 @@ final class BrowserModel: ObservableObject {
             activeTabId = id
         }
         refreshContent()
-        if prev != id { extActivated(id, prev) }
+        if prev != id {
+            extActivated(id, prev)
+            if prev != nil, let t = info(id) { A11y.announce("Switched to \(t.displayTitle.isEmpty ? "new tab" : t.displayTitle)") }
+        }
     }
 
     /// Click a pane to focus it (keeps the split; just moves focus).
@@ -648,6 +651,7 @@ final class BrowserModel: ObservableObject {
             return
         }
         if let u = URL(string: tabs[idx].url), !tabs[idx].url.isEmpty { closed.append(u) }
+        A11y.announce("Closed tab \(tabs[idx].displayTitle)")
         tabs.remove(at: idx)
         hosts[id] = nil
         recordedURL[id] = nil
