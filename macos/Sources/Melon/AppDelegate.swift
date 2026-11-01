@@ -91,6 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(file, "Save", #selector(MainWindowController.saveCommand(_:)), "s", target: wc)
         file.addItem(.separator())
         add(file, "Import Bookmarks…", #selector(MainWindowController.importBookmarksCommand(_:)), "", target: wc)
+        add(file, "Import From Browser…", #selector(MainWindowController.importFromBrowserCommand(_:)), "", target: wc)
         file.addItem(.separator())
         add(file, "Print…", #selector(MainWindowController.printCommand(_:)), "p", target: wc)
         file.addItem(.separator())

@@ -58,6 +58,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         browser.history = history
         browser.bookmarks = bookmarks
         browser.session = session
+        ImportSheetController.shared.attach(bookmarks: bookmarks, history: history, model: model)
         buildUI()
         model.start()
         bind()
@@ -344,6 +345,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         NotificationCenter.default.addObserver(self, selector: #selector(appearanceChanged),
                                                name: .melonAppearanceChanged, object: nil)
+        // Reduce Transparency / Increase Contrast / Reduce Motion toggled in System Settings → re-apply live.
+        a11yObserver = A11y.observeDisplayOptions { [weak self] in
+            A11yState.shared.refresh()
+            self?.applyAppearance()
+        }
 
         // Paint the LAST session's Space color immediately (before the window shows + before the Core
         // sends spaces) so the window opens already in the right tone — no slate flash / load delay.
@@ -639,10 +645,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let target = Theme.nsFrame(accentHex)
         chromeBackground?.frameColor = target          // tints the glass (used in glass mode)
         // In GLASS mode the window stays clear (the blur shows the desktop); only NOISE paints an opaque bg.
-        let glass = (Prefs.shared.appearanceMode == .glass)
+        let glass = (Prefs.shared.effectiveAppearanceMode == .glass)   // Reduce Transparency ⇒ opaque
         frameAnim?.invalidate()
         guard let split = splitVC.splitView as? SeamlessSplitView else { window?.backgroundColor = target; return }
-        guard animated, !glass, let from = split.frameColor.usingColorSpace(.sRGB),
+        guard animated, !A11y.reduceMotion, !glass, let from = split.frameColor.usingColorSpace(.sRGB),
               let to = target.usingColorSpace(.sRGB) else {
             split.frameColor = target; window?.backgroundColor = glass ? .clear : target; return
         }
@@ -661,14 +667,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    private var a11yObserver: NSObjectProtocol?
     @objc private func appearanceChanged() { applyAppearance() }
 
     /// Apply the browser-wide appearance (noise vs glass) + per-mode intensity from Prefs to the chrome.
     private func applyAppearance() {
         let p = Prefs.shared
-        let glass = (p.appearanceMode == .glass)
+        let glass = (p.effectiveAppearanceMode == .glass)   // Reduce Transparency forces the opaque (noise) look
         if let split = splitVC.splitView as? SeamlessSplitView {
-            split.mode = p.appearanceMode
+            split.mode = p.effectiveAppearanceMode
             split.noiseAmount = CGFloat(p.noiseAmount)
         }
         chromeBackground?.glassFrost = CGFloat(p.glassFrost)

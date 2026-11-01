@@ -88,7 +88,7 @@ private struct SettingsView: View {
                 HStack(spacing: 16) {
                     ForEach(AppearanceMode.allCases) { m in
                         AppearancePreviewCard(mode: m, selected: prefs.appearanceMode == m)
-                            .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { prefs.appearanceMode = m } }
+                            .onTapGesture { Motion.with(.easeOut(duration: 0.15)) { prefs.appearanceMode = m } }
                     }
                     Spacer(minLength: 0)
                 }
@@ -115,6 +115,14 @@ private struct SettingsView: View {
                         Label("Remote environments, devices & Melon Connect…", systemImage: "network")
                         Spacer()
                         Image(systemName: "arrow.up.right").font(.system(size: 10)).foregroundStyle(.tertiary)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+            Section("Import") {
+                Button { ImportSheetController.shared.present() } label: {
+                    HStack {
+                        Label("Import bookmarks, history & passwords from another browser…", systemImage: "square.and.arrow.down")
+                        Spacer()
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
