@@ -13,6 +13,7 @@ import { startSyncServer } from "./sync/server.js";
 import { RemoteRuntime, type ListenOptions } from "./remote/runtime.js";
 import { EnvironmentSupervisor } from "./remote/supervisor.js";
 import { ConnectService } from "./remote/connect.js";
+import { startBlocklistUpdater } from "./blocklist.js";
 import { pinSecretKeyFromEnv } from "./secrets-store.js";
 import { CORE_VERSION, CORE_PROTOCOL } from "./version.js";
 
@@ -133,6 +134,7 @@ if (isMain) {
         }, 2000);
         watchdog.unref();
       }
+      startBlocklistUpdater();
       if (process.env.MELON_SOCK) console.log(`[melon-core] ready (portless: unix socket ${process.env.MELON_SOCK})`);
       else console.log(`[melon-core] listening on http+ws://127.0.0.1:${port} (workspace + RPC)`);
     })
