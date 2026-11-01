@@ -26,6 +26,8 @@ import("//content/public/app/mac_helpers.gni")
 # Compiles standalone so we can validate the embedding surface before the full framework link.
 source_set("melon_embedder") {
   sources = [
+    "melon_blocklist.cc",
+    "melon_blocklist.h",
     "melon_content_browser_client.cc",
     "melon_content_browser_client.h",
     "melon_content_client.cc",
@@ -33,6 +35,8 @@ source_set("melon_embedder") {
     "melon_content_renderer_client.cc",
     "melon_content_renderer_client.h",
     "melon_engine.h",
+    "melon_autofill_ui.h",
+    "melon_autofill_ui.mm",
     "melon_device_chooser.h",
     "melon_device_chooser.mm",
     "melon_engine.mm",
@@ -40,6 +44,8 @@ source_set("melon_embedder") {
     "melon_main_delegate.mm",
     "melon_stub_browser_window.cc",
     "melon_stub_browser_window.h",
+    "melon_webapps.h",
+    "melon_webapps.mm",
     "melon_url_loader_factory.cc",
     "melon_url_loader_factory.h",
   ]

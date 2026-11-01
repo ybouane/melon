@@ -5,6 +5,9 @@
 
 #include "melon/embedder/melon_stub_browser_window.h"
 
+#include "base/no_destructor.h"
+#include "melon/embedder/melon_autofill_ui.h"
+
 #include <algorithm>
 #include <utility>
 
@@ -259,7 +262,8 @@ LocationBar* MelonStubBrowserWindow::GetLocationBar() const {
 
 autofill::AutofillBubbleHandler*
 MelonStubBrowserWindow::GetAutofillBubbleHandler() {
-  return nullptr;
+  static base::NoDestructor<melon::MelonAutofillBubbleHandler> handler;
+  return handler.get();
 }
 
 content::KeyboardEventProcessingResult

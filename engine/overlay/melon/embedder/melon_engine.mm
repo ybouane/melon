@@ -167,9 +167,11 @@
 #include "content/public/browser/login_delegate.h"
 #include "content/public/browser/global_request_id.h"
 #include "content/public/browser/site_instance.h"
+#include "melon/embedder/melon_autofill_ui.h"
 #include "melon/embedder/melon_content_browser_client.h"
 #include "melon/embedder/melon_logo_data.h"   // embedded Melon logo for chrome:// page branding
 #include "melon/embedder/melon_stub_browser_window.h"
+#include "melon/embedder/melon_webapps.h"
 #include "net/base/auth.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -2272,7 +2274,9 @@ MelonArgv& GetMelonArgv() {
     // in a second switch. CalculateNativeWinOcclusion drives the OS occlusion tracker that would
     // mark an off-Space/occluded window OCCLUDED and stop the WebContents painting.
     a->store.push_back("--disable-features=DialMediaRouteProvider,CalculateNativeWinOcclusion");
-    a->store.push_back("--use-mock-keychain");
+    if (getenv("MELON_MOCK_KEYCHAIN")) {  // unattended CI/smoke only; real Keychain otherwise
+      a->store.push_back("--use-mock-keychain");
+    }
     // Suppress the standalone Chrome Browser window. Because Melon.framework links //chrome and
     // runs ChromeMainDelegate, chrome's normal startup (StartupBrowserCreator::ProcessCmdLineImpl,
     // invoked from ChromeBrowserMainParts after PreMainMessageLoopRun) would auto-create a regular
@@ -4427,12 +4431,12 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     // Disable native-window occlusion in the SAME --disable-features switch (last one wins) so the
     // harness exercises the exact occlusion-disabling config the production argv uses.
     arg_store->push_back("--disable-features=DialMediaRouteProvider,CalculateNativeWinOcclusion");
-    // Use a mock keychain so the browser does NOT block on the macOS Keychain (Security.framework)
-    // to derive the OSCrypt key. Under an ad-hoc-signed / non-foreground embed, the real Keychain
-    // access deadlocks in SecItemCopyMatching during PreMainMessageLoopRun (verified via `sample`).
-    // The mock keychain returns a deterministic key — fine for an embedded engine; real Keychain
-    // integration (proper code-signing entitlements) is a release-signing concern (§16).
-    arg_store->push_back("--use-mock-keychain");
+    // Real macOS Keychain for OSCrypt (cookies/passwords/cards are encrypted under the "Melon Safe Storage"
+    // key). The app is signed with a stable Developer ID, so the Always Allow ACL survives rebuilds. Unattended
+    // CI/smoke runs opt back into a mock keychain with MELON_MOCK_KEYCHAIN=1 (it never prompts).
+    if (getenv("MELON_MOCK_KEYCHAIN")) {
+      arg_store->push_back("--use-mock-keychain");
+    }
     // Suppress the standalone Chrome Browser window (see GetMelonArgv() for the full rationale):
     // without this, chrome's StartupBrowserCreator opens a normal Browser window with the standard
     // Chrome UI alongside Melon's embedded WebContents. --no-startup-window makes
@@ -5294,6 +5298,36 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   base::WeakPtr<melon::MelonPasswordManagerClient> client = it->second;
   client->Respond(base::SysNSStringToUTF8(action));
   NSLog(@"[MelonEngine] PASSWORD_PROMPT %@ -> %@", promptId, action);
+}
+
+- (void)installWebAppInTab:(NSView*)view
+                    prompt:(void (^)(NSString*, NSString*, NSData*, void (^)(BOOL)))prompt
+                completion:(void (^)(NSString*, NSString*))done {
+  content::WebContents* wc = [self contentsForView:view];
+  if (!wc) {
+    done(nil, @"No page to install.");
+    return;
+  }
+  melon::InstallWebApp(wc, prompt, done);
+}
+- (NSArray<NSDictionary*>*)webAppsForProfileId:(NSString*)profileId {
+  return melon::ListWebApps([self profileForId:profileId]);
+}
+- (NSString*)webAppIdForURL:(NSString*)url profileId:(NSString*)profileId {
+  return melon::WebAppIdForURL([self profileForId:profileId], url);
+}
+- (void)uninstallWebApp:(NSString*)appId profileId:(NSString*)profileId completion:(void (^)(BOOL))done {
+  melon::UninstallWebApp([self profileForId:profileId], appId, done);
+}
+
+- (void)setAutofillPromptObserver:(void (^)(NSString*, NSString*, NSDictionary*))handler {
+  melon::g_autofillPromptDispatch = [handler copy];
+}
+- (void)setAutofillPromptCanceledObserver:(void (^)(NSString*))handler {
+  melon::g_autofillPromptCanceled = [handler copy];
+}
+- (void)respondToAutofillPrompt:(NSString*)promptId action:(NSString*)action values:(NSDictionary*)values {
+  melon::RespondToAutofillPrompt(base::SysNSStringToUTF8(promptId), action, values);
 }
 
 // One-time import of the shell's legacy Keychain-backed logins into this Space's Chrome login DB.

@@ -405,6 +405,31 @@ NS_ASSUME_NONNULL_BEGIN
     NS_SWIFT_NAME(setPasswordSaveCanceledObserver(_:));
 - (void)respondToPasswordPrompt:(NSString*)promptId action:(NSString*)action
     NS_SWIFT_NAME(respondToPasswordPrompt(_:action:));
+// "Install as app" (PWA) via Chrome's web-app system. `prompt` asks the user (call decide once); `done` gets
+// the app id, or nil + an error ("cancelled" when the user declined).
+- (void)installWebAppInTab:(NSView*)view
+                    prompt:(void (^)(NSString* name, NSString* startURL, NSData* _Nullable iconPNG,
+                                     void (^decide)(BOOL accept)))prompt
+                completion:(void (^)(NSString* _Nullable appId, NSString* _Nullable error))done
+    NS_SWIFT_NAME(installWebApp(inTab:prompt:completion:));
+// [{id, name, startURL, scope}] for the profile's installed apps.
+- (NSArray<NSDictionary*>*)webAppsForProfileId:(NSString*)profileId NS_SWIFT_NAME(webApps(forProfileId:));
+- (nullable NSString*)webAppIdForURL:(NSString*)url profileId:(NSString*)profileId
+    NS_SWIFT_NAME(webAppId(forURL:profileId:));
+- (void)uninstallWebApp:(NSString*)appId profileId:(NSString*)profileId completion:(void (^)(BOOL ok))done
+    NS_SWIFT_NAME(uninstallWebApp(_:profileId:completion:));
+// Chrome's address / card save prompts (autofill). Mode B has no toolbar for Chrome's bubbles, so the shell
+// presents them. dispatch(promptId, kind, details): kind is "address-save" | "address-update" | "card-save";
+// details has title/body/summary/ok/cancel (+ original, holder, expiry, requestName, requestExpiry).
+// Answer exactly once via -respondToAutofillPrompt:action:values: (action "accept" | "decline"; values
+// {name, month, year} when the card prompt asked for them).
+- (void)setAutofillPromptObserver:(nullable void (^)(NSString* promptId, NSString* kind,
+                                                     NSDictionary* details))handler
+    NS_SWIFT_NAME(setAutofillPromptObserver(_:));
+- (void)setAutofillPromptCanceledObserver:(nullable void (^)(NSString* promptId))handler
+    NS_SWIFT_NAME(setAutofillPromptCanceledObserver(_:));
+- (void)respondToAutofillPrompt:(NSString*)promptId action:(NSString*)action values:(nullable NSDictionary*)values
+    NS_SWIFT_NAME(respondToAutofillPrompt(_:action:values:));
 // One-time import of logins from Melon's legacy Keychain-backed store into the Space's Chrome login DB.
 // Each entry: {origin, username, password}. Returns the number queued (async write).
 - (NSInteger)importPasswords:(NSArray<NSDictionary<NSString*, NSString*>*>*)entries
