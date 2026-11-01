@@ -63,7 +63,15 @@ final class CoreProcess {
         return nil
     }
 
-    private static func resolveNode() -> String {
+    /// The Core's native addons (better-sqlite3, node-pty) are compiled against the Node that built the Core;
+    /// running it under a different ABI silently disables durable state. `core/dist/.node` (written by the
+    /// Core build) records that interpreter, so prefer it, then fall back to the usual locations.
+    private static func resolveNode(entry: String? = nil) -> String {
+        if let o = ProcessInfo.processInfo.environment["MELON_NODE"], FileManager.default.isExecutableFile(atPath: o) { return o }
+        if let entry,
+           let rec = try? String(contentsOfFile: (entry as NSString).deletingLastPathComponent + "/.node", encoding: .utf8)
+               .trimmingCharacters(in: .whitespacesAndNewlines),
+           FileManager.default.isExecutableFile(atPath: rec) { return rec }
         for path in ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"] {
             if FileManager.default.fileExists(atPath: path) { return path }
         }
@@ -94,7 +102,7 @@ final class CoreProcess {
 
     private func launch(entry: String, secretKey: String?) {
         let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: Self.resolveNode())
+        proc.executableURL = URL(fileURLWithPath: Self.resolveNode(entry: entry))
         proc.arguments = [entry]
         var env = ProcessInfo.processInfo.environment
         env["MELON_PORT"] = env["MELON_PORT"] ?? "8787"
