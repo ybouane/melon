@@ -13,6 +13,12 @@ MainActor.assumeIsolated {
         setenv("MELON_SOCK", sock, 1)
     }
 
+    // Local blocklist (the Safe Browsing replacement): the Core keeps this hosts-style file fresh, the engine's
+    // navigation throttle reads it. Both consume the path from the environment.
+    if getenv("MELON_BLOCKLIST_FILE") == nil {
+        setenv("MELON_BLOCKLIST_FILE", AppPaths.support.appendingPathComponent("blocklist/hosts.txt").path, 1)
+    }
+
     // Load the Chromium engine framework FIRST — before NSApp is created. Chromium's browser
     // process requires NSApp to be its `BrowserCrApplication` subclass (it CHECKs this in
     // RegisterBrowserCrApp during bring-up; a plain NSApplication created first would crash it).

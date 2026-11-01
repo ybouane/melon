@@ -176,6 +176,19 @@ final class EngineBridge {
     /// A pending password prompt was withdrawn (navigation / tab closed). ObjC `setPasswordSaveCanceledObserver:`.
     @objc optional func setPasswordSaveCanceledObserver(_ handler: @escaping (String) -> Void)
     @objc optional func respondToPasswordPrompt(_ promptId: String, action: String)
+    /// Chrome's address / card save prompts (autofill). `(promptId, kind, details)`; kind is "address-save",
+    /// "address-update" or "card-save". Reply once via `respondToAutofillPrompt` ("accept" | "decline").
+    @objc optional func setAutofillPromptObserver(_ handler: @escaping (String, String, [String: Any]) -> Void)
+    @objc optional func setAutofillPromptCanceledObserver(_ handler: @escaping (String) -> Void)
+    @objc optional func respondToAutofillPrompt(_ promptId: String, action: String, values: [String: Any]?)
+    /// "Install as app" through Chrome's web-app system. `prompt(name, startURL, iconPNG, decide)` is the
+    /// confirmation; `completion(appId, error)` ends the flow ("cancelled" when declined).
+    @objc optional func installWebApp(inTab view: NSView,
+                                      prompt: @escaping (String, String, Data?, @escaping (Bool) -> Void) -> Void,
+                                      completion: @escaping (String?, String?) -> Void)
+    @objc optional func webApps(forProfileId profileId: String) -> [[String: Any]]
+    @objc optional func webAppId(forURL url: String, profileId: String) -> String?
+    @objc optional func uninstallWebApp(_ appId: String, profileId: String, completion: @escaping (Bool) -> Void)
     /// One-time import of legacy Keychain-store logins into a Space's Chrome login DB. Entries are
     /// `{origin, username, password}` (or `{origin, blocked:"1"}` for a "never save" site). Returns #queued.
     @objc optional func importPasswords(_ entries: [[String: String]], intoProfileId profileId: String) -> Int

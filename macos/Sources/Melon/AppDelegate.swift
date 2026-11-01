@@ -94,6 +94,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(file, "Import Bookmarks…", #selector(MainWindowController.importBookmarksCommand(_:)), "", target: wc)
         add(file, "Import From Browser…", #selector(MainWindowController.importFromBrowserCommand(_:)), "", target: wc)
         file.addItem(.separator())
+        add(file, "Install Page as App…", #selector(MainWindowController.installAppCommand(_:)), "", target: wc)
+        let appsItem = NSMenuItem(title: "Web Apps", action: nil, keyEquivalent: "")
+        let appsMenu = NSMenu(title: "Web Apps"); appsMenu.delegate = WebAppsController.shared
+        appsItem.submenu = appsMenu; file.addItem(appsItem)
+        file.addItem(.separator())
         add(file, "Print…", #selector(MainWindowController.printCommand(_:)), "p", target: wc)
         file.addItem(.separator())
         add(file, "Reopen Closed Tab", #selector(MainWindowController.reopenClosedTabCommand(_:)), "t", [.command, .shift], target: wc)

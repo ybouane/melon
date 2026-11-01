@@ -421,6 +421,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         PermissionPromptController.shared.install()
         // Chrome's password engine: native Save/Update banner + one-time legacy-store import.
         PasswordPromptController.shared.install(hostView: { [weak self] in self?.browser.hostView })
+        AutofillPromptController.shared.install(hostView: { [weak self] in self?.browser.hostView })
+        WebAppsController.shared.install(hostView: { [weak self] in self?.browser.hostView }, model: { [weak self] in self?.browser },
+                                         activeSpace: { [weak self] in self?.model.activeSpaceId })
     }
 
     /// Show an EXTENSION-created tab (chrome.tabs.create) as a Little-Melon peek, hosting the engine view
@@ -1080,6 +1083,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     @objc func saveCommand(_ sender: Any?) { _ = saveActiveDocument() }
 
     /// Import bookmarks from other installed browsers (Chrome/Brave/Edge/…), then show the Bookmarks page.
+    @objc func installAppCommand(_ sender: Any?) { WebAppsController.shared.installActiveTab() }
     @objc func importBookmarksCommand(_ sender: Any?) {
         let n = BookmarksStore().importFromBrowsers()
         let a = NSAlert()

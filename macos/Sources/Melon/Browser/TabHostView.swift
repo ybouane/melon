@@ -86,6 +86,17 @@ final class TabHostView: NSView {
         return banner
     }
 
+    private weak var promptCard: NSView?
+    /// Present a transient card (autofill / web-app prompts) pinned to the top-right, replacing any previous one.
+    func showCard(_ card: NSView) {
+        promptCard?.removeFromSuperview()
+        let m: CGFloat = 16
+        card.frame.origin = NSPoint(x: bounds.maxX - card.frame.width - m, y: bounds.maxY - card.frame.height - m)
+        card.autoresizingMask = [.minXMargin, .minYMargin]
+        addSubview(card, positioned: .above, relativeTo: nil)
+        promptCard = card
+    }
+
     /// The leaf pane under the drop + which EDGE (quadrant) the cursor is in — so dropping near a pane's
     /// left/right/top/bottom splits THAT pane on THAT side, enabling arbitrary grids (Arc / tmux style).
     private func paneAndEdge(_ sender: NSDraggingInfo) -> (UUID, PaneEdge)? {
