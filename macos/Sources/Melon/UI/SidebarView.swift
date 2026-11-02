@@ -36,10 +36,16 @@ private struct MiddleClick: NSViewRepresentable {
 /// The active Space's accent hex, pushed into the environment so every sidebar row can auto-adapt its
 /// text/pill colors to the space color's luminance (feature §11) without threading params everywhere.
 private struct SpaceAccentKey: EnvironmentKey { static let defaultValue: String? = nil }
+private struct TabPillNamespaceKey: EnvironmentKey { static let defaultValue: Namespace.ID? = nil }
 extension EnvironmentValues {
     var spaceAccentHex: String? {
         get { self[SpaceAccentKey.self] }
         set { self[SpaceAccentKey.self] = newValue }
+    }
+    /// Shared by every tab row so the active pill slides between rows instead of blinking.
+    var tabPillNamespace: Namespace.ID? {
+        get { self[TabPillNamespaceKey.self] }
+        set { self[TabPillNamespaceKey.self] = newValue }
     }
 }
 
@@ -58,7 +64,9 @@ struct SidebarView: View {
     var onToggleSidebar: () -> Void = {}
 
     @State private var showDownloads = false
+    @Namespace private var tabPillNS
 
+    private var addressInSidebar: Bool { Theme.look.address == .sidebar }
     private var activeSpace: Space? { model.spaces.first { $0.id == model.activeSpaceId } }
     private var accent: Color { Theme.accent(activeSpace?.accent) }
 
@@ -70,27 +78,37 @@ struct SidebarView: View {
             VStack(spacing: 0) {
                 // Traffic-light strip: the toggle sits to the RIGHT of the (window-drawn) traffic lights.
                 HStack(spacing: 0) {
-                    Spacer()
+                    if addressInSidebar { Spacer().frame(width: 66) } else { Spacer() }
                     Button(action: onToggleSidebar) {
                         Image(systemName: "sidebar.left").font(.system(size: 13, weight: .medium))
                             .foregroundStyle(Theme.frameText(activeSpace?.accent).opacity(0.75))
-                            .frame(width: 26, height: 26).contentShape(Rectangle())
+                            .frame(width: 28, height: 28).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).help("Hide Sidebar").accessibilityLabel("Hide Sidebar")
+                    .buttonStyle(ChromeButtonStyle(accentHex: activeSpace?.accent))
+                    .help("Hide Sidebar").accessibilityLabel("Hide Sidebar")
+                    if addressInSidebar {
+                        Spacer(minLength: 0)
+                        SidebarNavCluster(browser: browser, accentHex: activeSpace?.accent)
+                    }
                 }
                 .frame(height: 30).padding(.horizontal, 8).padding(.top, 6)
-                spaceHeader            // Space name/icon first (Arc).
+
+                if addressInSidebar {
+                    SidebarAddressField(browser: browser, accentHex: activeSpace?.accent,
+                                        open: { openCommandBar(.editURL) })
+                        .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 2)
+                }
 
                 // ZONE 1 — pinned tabs (always-loaded app grid), capped at 50% of the sidebar height.
-                pinnedZone(maxHeight: geo.size.height * 0.5)
+                pinnedZone(maxHeight: geo.size.height * 0.5).padding(.top, 6)
 
                 // ZONE 2 — bookmarks / favorites (between pinned and the regular list).
                 if !bookmarks.items.isEmpty {
-                    zoneSeparator
-                    bookmarksZone
+                    bookmarksZone.padding(.top, 6)
                 }
 
-                zoneSeparator
+                // The Space's name labels the tabs under it, so it sits with them rather than above the pins.
+                spaceHeader.padding(.top, 8)
                 // ZONE 3 — the regular (unpinned) tab list, taking the remaining space.
                 tabList
                 Spacer(minLength: 0)
@@ -102,12 +120,8 @@ struct SidebarView: View {
         // + grain for the whole window, so the sidebar shares it seamlessly.
         .ignoresSafeArea(.container, edges: .top)
         .environment(\.spaceAccentHex, activeSpace?.accent)   // rows auto-adapt text contrast (§11)
+        .environment(\.tabPillNamespace, tabPillNS)
         .frame(minWidth: 230)
-    }
-
-    private var zoneSeparator: some View {
-        Rectangle().fill(Color.white.opacity(0.10)).frame(height: 1)
-            .padding(.horizontal, 12).padding(.top, 2).padding(.bottom, 4)
     }
 
     // MARK: - Pinned favicon tiles (Arc top grid of large icons)
@@ -184,12 +198,12 @@ struct SidebarView: View {
 
     private var spaceHeader: some View {
         HStack(spacing: 7) {
-            SpaceIconView(icon: activeSpace?.icon, size: 13)
+            SpaceIconView(icon: activeSpace?.icon, size: 12)
             Text(activeSpace?.name ?? "Melon")
                 .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.frameTextMuted(activeSpace?.accent))
             Spacer()
         }
-        .padding(.horizontal, 14).padding(.vertical, 6)
+        .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 5)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
         .accessibilityLabel("Space: \(activeSpace?.name ?? "Melon")")
@@ -418,9 +432,10 @@ struct SidebarView: View {
                 Text("New Tab").font(.system(size: 13))
                 Spacer()
             }
-            .foregroundStyle(Theme.frameTextFaint(activeSpace?.accent))
-            .padding(.horizontal, 8).padding(.vertical, 5)
+            .foregroundStyle(Theme.frameTextMuted(activeSpace?.accent))
+            .padding(.horizontal, 8).frame(height: 30)
             .contentShape(Rectangle())
+            .modifier(ChromeHover(accentHex: activeSpace?.accent, radius: 8))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("New Tab")
@@ -431,7 +446,6 @@ struct SidebarView: View {
 
     private var spaceBar: some View {
         VStack(spacing: 0) {
-            Divider().overlay(Theme.separator)
             SpaceSwitcher(
                 model: model, accentHex: activeSpace?.accent,
                 select: { id in model.activeSpaceId = id; browser.currentSpaceId = id },
@@ -528,8 +542,8 @@ private struct SpaceSwitcher: View {
                 Image(systemName: "plus")
                     .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.frameTextMuted(accentHex))
                     .frame(width: plusW, height: 30)
-                    .background(Theme.framePill(accentHex, active: false), in: RoundedRectangle(cornerRadius: 8))
                     .contentShape(Rectangle())
+                    .modifier(ChromeHover(accentHex: accentHex, radius: 8))
                     .onTapGesture { onNew() }
                     .help("New Space")
                     .a11yButton("New Space", activate: onNew)
@@ -574,6 +588,14 @@ private struct SpaceTile: View {
 
     var body: some View {
         Group {
+            if Theme.look.switcher == .orbs { orb } else { tile }
+        }
+        .overlay(alignment: .topTrailing) { badges }
+        .help(space.name)
+    }
+
+    private var tile: some View {
+        Group {
             if SpaceIcons.image(for: space.icon) != nil {
                 SpaceIconView(icon: space.icon, size: size * 0.6)
             } else {
@@ -582,10 +604,27 @@ private struct SpaceTile: View {
             }
         }
         .frame(width: size, height: size)
-        .background(active ? Theme.framePill(accentHex, active: true) : .clear, in: RoundedRectangle(cornerRadius: 8))
-        .opacity(active ? 1 : 0.6)
-        .overlay(alignment: .topTrailing) { badges }
-        .help(space.name)
+        .background(active ? Theme.framePill(accentHex, active: true) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .opacity(active ? 1 : 0.72)
+        .modifier(ChromeHover(accentHex: accentHex, radius: 8))
+    }
+
+    /// The Space's own gradient, so each Space is recognizable by its color before you've switched to it.
+    private var orb: some View {
+        let d: CGFloat = active ? 20 : 16
+        return Group {
+            if let img = Theme.meshImage(space.accent, mode: .gradient) {
+                Image(decorative: img, scale: 1).resizable().scaledToFill()
+            }
+        }
+        .frame(width: d, height: d)
+        .clipShape(Circle())
+        .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5))
+        .padding(active ? 2.5 : 0)
+        .overlay(Circle().strokeBorder(Theme.frameText(accentHex).opacity(active ? 0.9 : 0), lineWidth: 1.5))
+        .frame(width: size, height: size)
+        .modifier(ChromeHover(accentHex: accentHex, radius: 8))
+        .animation(Motion.anim(.spring(response: 0.3, dampingFraction: 0.7)), value: active)
     }
 
     @ViewBuilder private var badges: some View {
@@ -753,6 +792,8 @@ private struct TabRow: View {
     /// Set by the list: selects the previous/next tab (keyboard Up/Down within the tab list).
     var selectNeighbor: ((Int) -> Void)? = nil
 
+    @Environment(\.tabPillNamespace) private var pillNamespace
+    private var onSolidPill: Bool { active && Theme.look.pill == .solid }
     private var tabA11yLabel: String { tab.displayTitle.isEmpty ? "New Tab" : tab.displayTitle }
     private var tabA11yValue: String? {
         var parts: [String] = []
@@ -779,7 +820,7 @@ private struct TabRow: View {
                 Image(systemName: "eyeglasses").font(.system(size: 12))
                     .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: 16).help("Private tab")
             } else {
-                Favicon(tab: tab, size: 16)
+                Favicon(tab: tab, size: 16, ink: onSolidPill ? Color.black.opacity(0.6) : nil)
             }
             if editing {
                 TextField("", text: $draft)
@@ -792,7 +833,7 @@ private struct TabRow: View {
             } else {
                 Text(tab.displayTitle)
                     .font(.system(size: 13))
-                    .foregroundStyle(active ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex))
+                    .foregroundStyle(onSolidPill ? Color.black.opacity(0.88) : active ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex))
                     .lineLimit(1).truncationMode(.tail)
             }
             Spacer(minLength: 0)
@@ -821,9 +862,10 @@ private struct TabRow: View {
                 }
                 Button(action: close) {
                     Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(Theme.frameTextMuted(accentHex))
-                        .frame(width: 18, height: 18)
-                        .background(Theme.framePill(accentHex, active: false), in: RoundedRectangle(cornerRadius: 5))
+                        .foregroundStyle(onSolidPill ? Color.black.opacity(0.55) : Theme.frameTextMuted(accentHex))
+                        .frame(width: 20, height: 20)
+                        .background(onSolidPill ? Color.black.opacity(0.06) : Theme.framePill(accentHex, active: false),
+                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -831,16 +873,23 @@ private struct TabRow: View {
                 .opacity(hover ? 1 : 0)
                 .allowsHitTesting(hover)
             }
-            .frame(width: 18, height: 18)
+            .frame(width: 20, height: 20)
         }
-        .padding(.horizontal, 8).padding(.vertical, 5)
+        .padding(.horizontal, 8).frame(minHeight: 32)
         .padding(.leading, indented ? 14 : 0)                 // nested under a folder (Arc)
         .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(active ? Theme.framePill(accentHex, active: true) : (hover ? Theme.framePill(accentHex, active: false) : .clear))
-                .padding(.leading, indented ? 14 : 0)
+            Group {
+                if active {
+                    if let ns = pillNamespace {
+                        ActiveTabPill(accentHex: accentHex).matchedGeometryEffect(id: "activeTabPill", in: ns)
+                    } else { ActiveTabPill(accentHex: accentHex) }
+                } else if hover {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.framePill(accentHex, active: false))
+                }
+            }
+            .padding(.leading, indented ? 14 : 0)
         )
-        .animation(Motion.anim(.easeOut(duration: 0.18)), value: active)   // Arc's smooth tab transitions
+        .animation(Motion.anim(.spring(response: 0.28, dampingFraction: 0.86)), value: active)   // the pill slides between rows
         .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
         .background(GeometryReader { g in Color.clear.onAppear { rowHeight = g.size.height } })
         // Drop feedback: an insertion bar (reorder, dropping near an edge) OR a full-row accent ring
@@ -1005,13 +1054,15 @@ private struct PinnedTile: View {
             .frame(height: 46)
             .opacity(live ? 1 : 0.45)            // dim when hibernated (closed-but-kept)
             .background(
-                RoundedRectangle(cornerRadius: 11)
-                    .fill(Theme.framePill(accentHex, active: active || hover))
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(active && Theme.look.pill == .solid ? Color.white.opacity(0.94)
+                          : Theme.framePill(accentHex, active: active || hover))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 11)
-                    .strokeBorder(Theme.accent(accentHex).opacity(active ? 0.7 : 0), lineWidth: 1.5)
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(Color.white.opacity(active ? 0.28 : 0.05), lineWidth: 0.5)
             )
+            .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
             .contentShape(Rectangle())
             .onTapGesture(perform: select)
             .a11yButton("Pinned tab: " + (tab.title.isEmpty ? "New Tab" : tab.title),
@@ -1069,8 +1120,9 @@ private struct SplitPaneChip: View {
         // clip the sidebar: full (icon + title + ✕) → icon + ✕ → icon only.
         GeometryReader { geo in
             let w = geo.size.width
-            let showTitle = w >= 80
-            let showClose = w >= 46
+            // ✕ appears on hover only, so a third of a sidebar still fits a readable title.
+            let showTitle = w >= 54
+            let showClose = w >= 46 && hover
             HStack(spacing: showTitle ? 6 : 0) {
                 Favicon(tab: tab, size: 15)
                 if showTitle {
@@ -1085,7 +1137,7 @@ private struct SplitPaneChip: View {
                         Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
                             .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: 16, height: 16)
                             .contentShape(Rectangle())
-                    }.buttonStyle(.plain).help("Remove from split").opacity(hover || active ? 1 : 0.65)
+                    }.buttonStyle(.plain).help("Remove from split")
                     .accessibilityLabel("Remove \(tab.title.isEmpty ? "tab" : tab.title) from split")
                 }
             }
@@ -1148,6 +1200,7 @@ private struct BookmarkRow: View {
 private struct Favicon: View {
     let tab: TabInfo
     var size: CGFloat
+    var ink: Color? = nil
     @Environment(\.spaceAccentHex) private var accentHex
 
     var body: some View {
@@ -1169,7 +1222,7 @@ private struct Favicon: View {
     // illegible. Matches the tab title's muted colour.
     private var placeholder: some View {
         Image(systemName: symbol)
-            .font(.system(size: size * 0.78)).foregroundStyle(Theme.frameTextMuted(accentHex))
+            .font(.system(size: size * 0.78)).foregroundStyle(ink ?? Theme.frameTextMuted(accentHex))
     }
     private var symbol: String {
         switch tab.kind {
@@ -1222,6 +1275,93 @@ struct TabEntryDragView: View {
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.frame(accentHex)))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.white.opacity(0.14), lineWidth: 1))
         .environment(\.spaceAccentHex, accentHex)
+    }
+}
+
+/// Back / forward / reload, when the address lives in the sidebar. Acts on the focused pane.
+private struct SidebarNavCluster: View {
+    @ObservedObject var browser: BrowserModel
+    @ObservedObject private var downloads = DownloadsManager.shared
+    var accentHex: String?
+    @State private var showDownloads = false
+
+    private var id: UUID? { browser.activeTabId }
+    private var info: TabInfo? { id.flatMap { browser.info($0) } }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if !downloads.items.isEmpty {
+                Button { showDownloads.toggle() } label: { icon(downloads.hasActive ? "arrow.down.circle.fill" : "arrow.down.circle", true) }
+                    .buttonStyle(ChromeButtonStyle(accentHex: accentHex)).help("Downloads").accessibilityLabel("Downloads")
+                    .popover(isPresented: $showDownloads, arrowEdge: .bottom) { DownloadsPopover(model: downloads).onExitCommand { showDownloads = false } }
+            }
+            button("chevron.backward", "Back", info?.canGoBack ?? false) { if let id { browser.back(id) } }
+            button("chevron.forward", "Forward", info?.canGoForward ?? false) { if let id { browser.forward(id) } }
+            let loading = info?.isLoading == true
+            button(loading ? "xmark" : "arrow.clockwise", loading ? "Stop Loading" : "Reload", info != nil) {
+                if let id { if loading { browser.stop(id) } else { browser.reload(id) } }
+            }
+        }
+    }
+
+    private func icon(_ name: String, _ enabled: Bool) -> some View {
+        Image(systemName: name).font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(enabled ? Theme.frameText(accentHex).opacity(0.82) : Theme.frameTextFaint(accentHex))
+            .frame(width: 28, height: 28).contentShape(Rectangle())
+    }
+    private func button(_ name: String, _ label: String, _ enabled: Bool, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) { icon(name, enabled) }
+            .buttonStyle(ChromeButtonStyle(accentHex: accentHex)).disabled(!enabled).accessibilityLabel(label)
+    }
+}
+
+/// The address field, in the sidebar (Arc / Zen): site + security on the left, page controls on the right.
+private struct SidebarAddressField: View {
+    @ObservedObject var browser: BrowserModel
+    var accentHex: String?
+    var open: () -> Void
+    @State private var hover = false
+
+    private var id: UUID? { browser.activeTabId }
+    private var info: TabInfo? { id.flatMap { browser.info($0) } }
+
+    var body: some View {
+        let hasURL = !(info?.url.isEmpty ?? true)
+        HStack(spacing: 7) {
+            Group {
+                if !hasURL {
+                    Image(systemName: "magnifyingglass").foregroundStyle(Theme.frameTextMuted(accentHex))
+                } else if info?.incognito == true {
+                    Image(systemName: "eyeglasses").foregroundStyle(Theme.frameText(accentHex)).help("Private tab")
+                } else if PaneHeader.isInsecure(info?.url) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(Color(hex: Theme.frameIsLight(accentHex) ? 0xB4690E : 0xFFC069)).help("Not secure")
+                } else if info?.url.hasPrefix("https://") == true {
+                    Image(systemName: "lock.fill").foregroundStyle(Theme.frameTextFaint(accentHex))
+                } else {
+                    Image(systemName: "globe").foregroundStyle(Theme.frameTextFaint(accentHex))
+                }
+            }
+            .font(.system(size: 10.5, weight: .medium)).frame(width: 14)
+            Text(PaneHeader.addressText(for: info))
+                .font(.system(size: 12.5))
+                .foregroundStyle(hasURL ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex))
+                .lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 0)
+            if let id, #available(macOS 15.4, *) {
+                BrowserControlsButton(browser: browser, tabId: id, accentHex: accentHex,
+                                      refreshKey: (info?.url.hashValue ?? 0) ^ browser.tabs.count)
+                    .scaleEffect(0.92)
+            }
+        }
+        .padding(.leading, 10).padding(.trailing, 2).frame(height: 34)
+        .background(Theme.frameField(accentHex, hover: hover), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .onHover { hover = $0 }
+        .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
+        .onTapGesture(perform: open)
+        .a11yButton("Address bar", value: hasURL ? (info?.url ?? "") : "Empty",
+                    hint: "Opens the address bar to search or enter a web address", activate: open)
     }
 }
 

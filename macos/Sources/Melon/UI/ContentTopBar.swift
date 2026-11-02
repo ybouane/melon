@@ -30,6 +30,8 @@ struct PaneHeader: View {
     private var info: TabInfo? { browser.info(tabId) }
     private var focused: Bool { browser.activeTabId == tabId }
     private var accent: String? { browser.accentHex }
+    /// The sidebar carries back/forward/reload, unless it's hidden (the header then has to).
+    private var navInSidebar: Bool { Theme.look.address == .sidebar && inset.leading == 0 }
 
     var body: some View {
         // The header is JUST the address row — the window-drag strip is a separate band ABOVE this header
@@ -43,7 +45,7 @@ struct PaneHeader: View {
                 // Only the pane touching the window's left edge needs to clear the traffic lights / sidebar toggle.
                 let leadingInset = geo.frame(in: .global).minX < 24 ? inset.leading : 0
                 HStack(spacing: 1) {
-                    if focused && !compact {
+                    if focused && !compact && !navInSidebar {
                         backForward(forward: false)
                         backForward(forward: true)
                         navButton(reloadIcon, info != nil) {
@@ -142,8 +144,13 @@ struct PaneHeader: View {
             ZStack {
                 if !hasURL {
                     Image(systemName: "magnifyingglass").font(.system(size: 10)).foregroundStyle(Theme.frameTextMuted(accent))
+                } else if info?.incognito == true {
+                    Image(systemName: "eyeglasses").font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.frameText(accent)).help("Private tab")
                 } else if insecure {
-                    Image(systemName: "lock.open.fill").font(.system(size: 10)).foregroundStyle(.red)
+                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10))
+                        .foregroundStyle(Color(hex: Theme.frameIsLight(accent) ? 0xB4690E : 0xFFC069)).help("Not secure")
+                        .accessibilityLabel("Not secure")
                 }
             }.frame(width: 18)
             Text(addressText)
@@ -162,11 +169,12 @@ struct PaneHeader: View {
                 }
             }.frame(width: 18)
         }
-        .padding(.horizontal, 12).padding(.vertical, 6)
-        .background(Theme.framePill(accent, active: focused), in: Capsule())
-        .overlay(Capsule().stroke(Theme.framePill(accent, active: false), lineWidth: 1))
-        .contentShape(Capsule())
+        .padding(.horizontal, 10).frame(height: 28)
+        .background(Theme.frameField(accent, hover: capsuleHover), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .opacity(focused ? 1 : 0.8)
+        .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         .onHover { capsuleHover = $0 }
+        .animation(Motion.anim(.easeOut(duration: 0.12)), value: capsuleHover)
         // CLICK the address pill → URL prompt. DRAGGING the header to move the tab is handled in AppKit by
         // the hosting `DragHostingView` (so it can't fall through to a window move) — see TabHostView.swift.
         .onTapGesture { browser.focusPane(tabId); openCommandBar() }
@@ -185,16 +193,19 @@ struct PaneHeader: View {
     private var hasURL: Bool { !(info?.url.isEmpty ?? true) }
     private var secure: Bool { info?.url.hasPrefix("https://") ?? false }
     /// An explicitly insecure page (http://) worth flagging — melon:// and https:// are not "insecure".
-    private var insecure: Bool {
-        guard let u = info?.url, !u.isEmpty else { return false }
-        return u.hasPrefix("http://")
+    private var insecure: Bool { Self.isInsecure(info?.url) }
+    /// Loopback is a secure context to the browser too, so a local dev server shouldn't be flagged.
+    static func isInsecure(_ raw: String?) -> Bool {
+        guard let raw, raw.hasPrefix("http://"), let host = URL(string: raw)?.host else { return false }
+        return !(host == "localhost" || host.hasSuffix(".localhost") || host == "127.0.0.1" || host == "[::1]" || host == "::1")
     }
-    private var addressText: String {
+    private var addressText: String { Self.addressText(for: info) }
+    static func addressText(for info: TabInfo?) -> String {
         guard let raw = info?.url, !raw.isEmpty else { return "Search or enter address" }
         if raw.hasPrefix("melon://") { return raw }
         // A workspace tool tab (terminal/agent/editor/… served by the Core) reads as its tool name, not
         // the loopback host. Prefer the page title (e.g. an editor's file name) when one is set.
-        if let name = Self.toolName(for: raw) {
+        if let name = toolName(for: raw) {
             if let t = info?.title, !t.isEmpty, t != "Melon" { return t }
             return name
         }
@@ -236,9 +247,10 @@ struct PaneHeader: View {
         } label: {
             Image(systemName: "rectangle.split.2x1").font(.system(size: 13))
                 .frame(width: 30, height: 30).foregroundStyle(Theme.frameText(accent).opacity(0.8))
-                .contentShape(Rectangle())
+                .contentShape(Rectangle()).modifier(ChromeHover(accentHex: accent))
         }
         .buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden)
+        .colorScheme(Theme.frameIsLight(accent) ? .light : .dark)   // a Menu label inks itself from the scheme, not foregroundStyle
         .frame(width: 30)
         .help("Split View")
         .accessibilityLabel("Split View")
@@ -252,7 +264,7 @@ struct PaneHeader: View {
                 .foregroundStyle(enabled ? Theme.frameText(accent).opacity(0.82) : Theme.frameTextFaint(accent))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).disabled(!enabled)
+        .buttonStyle(ChromeButtonStyle(accentHex: accent)).disabled(!enabled)
         .accessibilityLabel(Self.navLabel(icon))
     }
 
@@ -279,9 +291,10 @@ struct PaneHeader: View {
         } label: {
             Image(systemName: "square.split.2x2").font(.system(size: 13, weight: .medium))
                 .frame(width: 30, height: 30).foregroundStyle(Theme.frameText(accent).opacity(0.82))
-                .contentShape(Rectangle())
+                .contentShape(Rectangle()).modifier(ChromeHover(accentHex: accent))
         }
-        .buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 30)
+        .buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden)
+        .colorScheme(Theme.frameIsLight(accent) ? .light : .dark).frame(width: 30)
         .help("Split options")
         .accessibilityLabel("Split options")
     }
@@ -361,7 +374,7 @@ struct ToolHeader: View {
                 Button { showControls.toggle() } label: {
                     Image(systemName: "slider.horizontal.3").font(.system(size: 13, weight: .medium)).frame(width: 30, height: 30)
                         .foregroundStyle(Theme.frameText(accent).opacity(0.82)).contentShape(Rectangle())
-                }.buttonStyle(.plain).help("View controls").accessibilityLabel("View controls")
+                }.buttonStyle(ChromeButtonStyle(accentHex: accent)).help("View controls").accessibilityLabel("View controls")
                 .popover(isPresented: $showControls, arrowEdge: .bottom) {
                     ToolControlsPopover(browser: browser, tabId: tabId, screenshot: screenshot)
                 }
@@ -381,7 +394,8 @@ struct ToolHeader: View {
             Image(systemName: "square.split.2x2").font(.system(size: 13, weight: .medium)).frame(width: 30, height: 30)
                 .foregroundStyle(Theme.frameText(accent).opacity(0.82)).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 30)
+        .buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden)
+        .colorScheme(Theme.frameIsLight(accent) ? .light : .dark).frame(width: 30)
         .help("Split options")
         .accessibilityLabel("Split options")
     }

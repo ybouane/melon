@@ -29,7 +29,7 @@ struct BrowserControlsButton: View {
                 .background { if hasPending { Circle().fill(Theme.accent(accentHex).opacity(0.16)) } }
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ChromeButtonStyle(accentHex: accentHex))
         .help("Controls & Extensions")
         .popover(isPresented: $show, arrowEdge: .bottom) {
             BrowserControlsPopover(browser: browser, tabId: tabId, compact: compact, dismiss: { show = false }).id(refreshKey)
@@ -54,6 +54,8 @@ private struct BrowserControlsPopover: View {
     private var info: TabInfo? { browser.info(tabId) }
     private var secure: Bool { info?.url.hasPrefix("https://") ?? false }
     private var hasPage: Bool { !(info?.url.isEmpty ?? true) }
+    /// Plain HTTP on loopback: not encrypted, but not exposed either, and the browser treats it as a secure context.
+    private var local: Bool { (info?.url.hasPrefix("http://") ?? false) && !PaneHeader.isInsecure(info?.url) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -120,15 +122,15 @@ private struct BrowserControlsPopover: View {
                 // Opens the connection-security / certificate details in a standalone modal window.
                 Button { if hasPage { SecurityInfoWindow.show(info: browser.securityInfo(tabId)) } } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: secure ? "lock.fill" : "exclamationmark.triangle.fill")
-                            .font(.system(size: 11)).foregroundStyle(secure ? Theme.doneUnseen : Theme.needsYou)
-                        Text(secure ? "Secure" : (hasPage ? "Not Secure" : "—"))
+                        Image(systemName: secure ? "lock.fill" : (local ? "house" : "exclamationmark.triangle.fill"))
+                            .font(.system(size: 11)).foregroundStyle(secure ? Theme.doneUnseen : (local ? Theme.textMuted : Theme.needsYou))
+                        Text(secure ? "Secure" : (local ? "Local page" : (hasPage ? "Not Secure" : "—")))
                             .font(.system(size: 12)).foregroundStyle(Theme.text)
                         if hasPage { Image(systemName: "info.circle").font(.system(size: 10)).foregroundStyle(Theme.textFaint) }
                     }.contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(secure ? "Connection secure" : (hasPage ? "Connection not secure" : "No page"))
+                .accessibilityLabel(secure ? "Connection secure" : (local ? "Local page" : (hasPage ? "Connection not secure" : "No page")))
                 .accessibilityHint("Shows certificate details")
                 Spacer()
                 Menu {
