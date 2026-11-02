@@ -231,10 +231,16 @@ private struct SpaceEditorView: View {
             // Hero
             VStack(spacing: 14) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .fill(LinearGradient(colors: [accent, accent.opacity(0.7)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .frame(width: 68, height: 68)
-                        .shadow(color: accent.opacity(0.55), radius: 18, y: 6)
+                    // The real gradient this Space will wear, so the hero previews the result rather than the raw swatch.
+                    Group {
+                        if let img = Theme.meshImage(accentHex, mode: .gradient) {
+                            Image(decorative: img, scale: 1).resizable()
+                        } else { accent }
+                    }
+                    .frame(width: 68, height: 68)
+                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(.white.opacity(0.14), lineWidth: 0.5))
+                    .shadow(color: .black.opacity(0.4), radius: 16, y: 6)
                     SpaceIconView(icon: icon, size: 34)
                 }
                 TextField("", text: $name, prompt: Text(space == nil ? "Name your space" : "Space name").foregroundColor(.white.opacity(0.3)))
@@ -422,7 +428,10 @@ private struct SpaceEditorView: View {
                         Button {
                             hue = Double(c.hueComponent); sat = Double(c.saturationComponent); bri = Double(c.brightnessComponent)
                         } label: {
-                            Circle().fill(Color(hex: UInt32(hex, radix: 16) ?? 0)).frame(width: 20, height: 20)
+                            Group {
+                                if let img = Theme.meshImage(hex, mode: .gradient) { Image(decorative: img, scale: 1).resizable() }
+                            }
+                            .frame(width: 20, height: 20).clipShape(Circle())
                                 .overlay(Circle().stroke(.white.opacity(accentHex.caseInsensitiveCompare(hex) == .orderedSame ? 0.95 : 0.1),
                                                          lineWidth: accentHex.caseInsensitiveCompare(hex) == .orderedSame ? 2.5 : 1))
                         }.buttonStyle(.plain)
