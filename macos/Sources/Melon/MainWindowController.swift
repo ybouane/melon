@@ -654,7 +654,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var sidebarHidden = false
     private var floatOverlay: NSView?
     private var edgeReveal: NSView?
-    private var showSidebarBtn: NSButton?
+    private var showSidebarBtn: NSHostingView<ShowSidebarButton>?
+    /// Where the Show Sidebar button goes: 10pt past the zoom button, wherever AppKit put it.
+    private var showSidebarButtonX: CGFloat {
+        let zoomEnd = window?.standardWindowButton(.zoomButton)?.frame.maxX ?? 70
+        return zoomEnd + 10
+    }
 
     private func makeSidebarRoot() -> SidebarView {
         SidebarView(
@@ -671,7 +676,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private func hideSidebarToFloat() {
         guard !sidebarHidden, let cv = window?.contentView else { return }
         sidebarHidden = true
-        ChromeInset.shared.leading = 104; NotificationCenter.default.post(name: .melonChromeLayoutChanged, object: nil)   // clear the traffic lights + the Show Sidebar button
+        ChromeInset.shared.leading = showSidebarButtonX + 28 + 2 - Theme.cardInset - 8; NotificationCenter.default.post(name: .melonChromeLayoutChanged, object: nil)   // clear the traffic lights + the Show Sidebar button
         sidebarItem.animator().isCollapsed = true
 
         let edge = EdgeHoverView(frame: NSRect(x: 0, y: 0, width: 6, height: cv.bounds.height))
@@ -680,13 +685,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         cv.addSubview(edge)
         edgeReveal = edge
 
-        let btn = NSButton(image: NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Show Sidebar") ?? NSImage(),
-                           target: self, action: #selector(showSidebarTapped))
-        btn.isBordered = false; btn.bezelStyle = .regularSquare
-        btn.contentTintColor = NSColor(Theme.frameText(lastAccentHex.flatMap { $0 }))
-        btn.frame = NSRect(x: 74, y: cv.bounds.height - Theme.chromeCenterY - 13, width: 26, height: 26)
+        // The same control the sidebar shows, one gap past the zoom button, on the line the traffic lights sit on.
+        let btn = NSHostingView(rootView: ShowSidebarButton(accentHex: lastAccentHex.flatMap { $0 }) { [weak self] in self?.showSidebarPinned() })
+        btn.frame = NSRect(x: showSidebarButtonX, y: cv.bounds.height - Theme.chromeCenterY - 14, width: 28, height: 28)
         btn.autoresizingMask = [.minYMargin]
-        btn.toolTip = "Show Sidebar"
         cv.addSubview(btn)
         showSidebarBtn = btn
     }
@@ -700,7 +702,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         showSidebarBtn?.removeFromSuperview(); showSidebarBtn = nil
         sidebarItem.animator().isCollapsed = false
     }
-    @objc private func showSidebarTapped() { showSidebarPinned() }
 
     private func revealFloatingSidebar() {
         guard sidebarHidden, floatOverlay == nil, let cv = window?.contentView else { return }
@@ -761,7 +762,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         window?.backgroundColor = mode.isTranslucent ? .clear : Theme.nsFrame(accentHex)
         // Native menus and sheets opened from this window match its chrome rather than the system setting.
         window?.appearance = NSAppearance(named: mode == .paper ? .aqua : .darkAqua)
-        showSidebarBtn?.contentTintColor = NSColor(Theme.frameText(accentHex))
+        showSidebarBtn?.rootView.accentHex = accentHex
         chromeBackground?.apply(hex: accentHex, hex2: second, mode: mode, frost: CGFloat(p.glassFrost), noise: CGFloat(p.noiseAmount),
                                 animated: animated && !A11y.reduceMotion)
         if modeChanged {
@@ -1445,4 +1446,20 @@ final class FloatHoverView: NSView {
             options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
     }
     override func mouseExited(with event: NSEvent) { onExit?() }
+}
+
+/// The sidebar toggle shown in the title-bar line while the sidebar is hidden. It matches the sidebar's own toggle.
+struct ShowSidebarButton: View {
+    var accentHex: String?
+    var action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "sidebar.left").font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Theme.frameText(accentHex).opacity(0.75))
+                .frame(width: 28, height: 28).contentShape(Rectangle())
+        }
+        .buttonStyle(ChromeButtonStyle(accentHex: accentHex))
+        .help("Show Sidebar").accessibilityLabel("Show Sidebar")
+        .ignoresSafeArea()   // it sits in the title bar on purpose; the safe-area inset would push it below the traffic lights
+    }
 }
