@@ -115,7 +115,7 @@ final class CoreProcess {
         // written to disk by us (read off the main thread in start()).
         if env["MELON_SECRET_KEY"] == nil, let secretKey { env["MELON_SECRET_KEY"] = secretKey }
         // A GUI app launched from Finder/launchd inherits a minimal PATH (/usr/bin:/bin:…) that omits
-        // where dev CLIs live — so the agent harness detection (`which claude`) and dash-p's `claude`
+        // where dev CLIs live — so the agent harness detection (`which claude`) and the SDK's `claude`
         // spawn fail ("not installed"). Prepend the usual user/dev bin dirs so the Core finds them.
         let home = NSHomeDirectory()
         let extraPath = ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin",

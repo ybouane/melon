@@ -216,9 +216,6 @@ importers:
       '@openai/codex-sdk':
         specifier: ^0.137.0
         version: 0.137.0
-      '@ybouane/dash-p':
-        specifier: ^0.1.1
-        version: 0.1.1
     devDependencies:
       '@types/node':
         specifier: ^20.14.0
@@ -1398,16 +1395,8 @@ packages:
   '@xterm/addon-webgl@0.19.0':
     resolution: {integrity: sha512-b3fMOsyLVuCeNJWxolACEUED0vm7qC0cy4wRvf3oURSzDTYVQiGPhTnhWZwIHdvC48Y+oLhvYXnY4XDXPoJo6A==}
 
-  '@xterm/headless@5.5.0':
-    resolution: {integrity: sha512-5xXB7kdQlFBP82ViMJTwwEc3gKCLGKR/eoxQm4zge7GPBl86tCdI0IdPJjoKd8mUSFXz5V7i/25sfsEkP4j46g==}
-
   '@xterm/xterm@5.5.0':
     resolution: {integrity: sha512-hqJHYaQb5OptNunnyAnkHyM8aCjZ1MEIDTQu1iIbbTD/xops91NB5yq1ZK/dC2JDbVWtF23zUtl9JE2NqwT87A==}
-
-  '@ybouane/dash-p@0.1.1':
-    resolution: {integrity: sha512-iuGOnr0k95B3Sph1MehyuinwZ5grZPlgsc7X4uTj+3OK/Qy0sfGppfRNYCjHR0C0zragj+k2bNi8g9fVRjLuEA==}
-    engines: {node: '>=20'}
-    hasBin: true
 
   accepts@2.0.0:
     resolution: {integrity: sha512-5cvg6CtKwfgdmVqY1WIiXKc3Q1bkRqGLi+2W/6ao+6Y7gu/RCwRuAhGEzh5B4KlszSuTLgZYuqFqo5bImjNKng==}
@@ -1573,10 +1562,6 @@ packages:
 
   color-name@1.1.4:
     resolution: {integrity: sha512-dOy+3AuW3a2wNbZHIuMZpTcgjGuLU/uBL/ubcZF9OXbDo8ff4O8yVp5Bf0efS8uEoYo5q4Fx7dY9OgQGXgAsQA==}
-
-  commander@12.1.0:
-    resolution: {integrity: sha512-Vw8qHK3bZM9y/P10u3Vib8o/DdkvA2OtPtZvD871QKjy74Wj1WSKFILMPRPSdUSx5RFK1arlJzEtA4PkFgnbuA==}
-    engines: {node: '>=18'}
 
   concat-map@0.0.1:
     resolution: {integrity: sha512-/Srv4dswyQNBfohGpz9o6Yb3Gz3SrUDqBH5rTuhGR7ahtlbYKnVxw2bCFMRljaA7EXHaXZ8wsHdodFvbkhKmqg==}
@@ -3798,15 +3783,7 @@ snapshots:
 
   '@xterm/addon-webgl@0.19.0': {}
 
-  '@xterm/headless@5.5.0': {}
-
   '@xterm/xterm@5.5.0': {}
-
-  '@ybouane/dash-p@0.1.1':
-    dependencies:
-      '@xterm/headless': 5.5.0
-      commander: 12.1.0
-      node-pty: 1.1.0
 
   accepts@2.0.0:
     dependencies:
@@ -4001,8 +3978,6 @@ snapshots:
       color-name: 1.1.4
 
   color-name@1.1.4: {}
-
-  commander@12.1.0: {}
 
   concat-map@0.0.1: {}
 
@@ -4569,11 +4544,13 @@ snapshots:
       semver: 7.8.2
     optional: true
 
-  node-addon-api@7.1.1: {}
+  node-addon-api@7.1.1:
+    optional: true
 
   node-pty@1.1.0:
     dependencies:
       node-addon-api: 7.1.1
+    optional: true
 
   node-releases@2.0.47: {}
 

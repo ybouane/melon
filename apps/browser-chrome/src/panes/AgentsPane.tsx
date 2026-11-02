@@ -2,8 +2,8 @@
  * Agents pane (PLAN.md §7, §13) — a premium coding-agent chat on par with Claude Code / Codex.
  *
  * A session picks a PLATFORM up front (Claude | Codex | …), fixed for its life; the MODEL and
- * permission mode can change mid-session. Claude is driven by @ybouane/dash-p (the real, logged-in
- * `claude` TUI) as ONE long-lived multi-turn session. The pane renders markdown + code, collapsible
+ * permission mode can change mid-session. Claude is driven by the official Claude Agent SDK (spawns the logged-in
+ * `claude` binary) as ONE long-lived multi-turn session. The pane renders markdown + code, collapsible
  * tool-call cards, live token streaming, and inline permission prompts; the composer has command
  * history (↑/↓), Enter-to-send / Shift+Enter newline, and a control footer (mode · model · stop).
  * The tab title + favicon reflect the session state (processing · needs-you · done).
@@ -268,11 +268,6 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const [draftPlatform, setDraftPlatform] = useState<string | null>(() => lsGet("melon.agent.platform"));
   const [draftModel, setDraftModel] = useState<string>(() => lsGet("melon.agent.model") ?? "");
   const [permMode, setPermMode] = useState<string>("default");
-  // Claude engine: dash-p (your Claude subscription via the TUI) is the DEFAULT; the official Agent SDK
-  // (API-token pricing) is opt-in.
-  const [backend, setBackend] = useState<"sdk" | "dashp">(
-    () => (lsGet("melon.agent.backend") as "sdk" | "dashp") ?? "dashp",
-  );
   const [effort, setEffort] = useState<Effort>(() => (lsGet("melon.agent.effort") as Effort) ?? "high");
   // Persist the picks so they're the default next time.
   useEffect(() => {
@@ -281,9 +276,6 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   useEffect(() => {
     if (draftModel) lsSet("melon.agent.model", draftModel);
   }, [draftModel]);
-  useEffect(() => {
-    lsSet("melon.agent.backend", backend);
-  }, [backend]);
   useEffect(() => {
     lsSet("melon.agent.effort", effort);
   }, [effort]);
@@ -442,7 +434,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     const run = await client.call("agents.start", {
       spaceId,
       model: draftModel,
-      request: { cwd: ".", prompt, extra: { permissionMode: permMode, backend, effort, thinking } },
+      request: { cwd: ".", prompt, extra: { permissionMode: permMode, effort, thinking } },
     });
     historyRef.current = [firstPrompt];
     histIdxRef.current = -1;
@@ -700,8 +692,6 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
               const m = pl?.models.find((x) => x.available) ?? pl?.models[0];
               if (m) setDraftModel(m.id);
             }}
-            backend={backend}
-            setBackend={setBackend}
             recent={runs}
             onContinue={(id) => {
               setActiveRun(id);
@@ -926,8 +916,8 @@ function ContextMeter({ usage, window: win }: { usage?: { i: number; o: number }
  * only here: we only learn whether one is SAVED (via secrets.list), never read it back into the field.
  */
 /// Where to GET an API key for a given secret env var, so onboarding links straight to the provider's
-/// key page instead of leaving the user to hunt for it. (The default Claude path uses @ybouane/dash-p,
-/// which reuses your existing `claude` CLI login — no key needed there; this is for the API-key platforms.)
+/// key page instead of leaving the user to hunt for it. (The Claude path uses the Agent SDK, which
+/// reuses your existing `claude` CLI login — no key needed there; this is for the API-key platforms.)
 function keyHelpURL(env: string): string | null {
   if (env.includes("ANTHROPIC")) return "https://console.anthropic.com/settings/keys";
   if (env.includes("OPENAI")) return "https://platform.openai.com/api-keys";
@@ -1020,8 +1010,6 @@ function NewSession(props: {
   platforms: PlatformInfo[];
   draftPlatform: string | null;
   setDraftPlatform: (p: string) => void;
-  backend: "sdk" | "dashp";
-  setBackend: (b: "sdk" | "dashp") => void;
   recent: AgentRun[];
   onContinue: (id: AgentRunId) => void;
   spaceId?: string;
@@ -1033,10 +1021,7 @@ function NewSession(props: {
     window.open(toolURL("terminal", props.spaceId ? { spaceId: props.spaceId, command } : { command }), "_blank");
   };
   const isClaude = props.draftPlatform === "claude";
-  const usesDashp = isClaude && props.backend === "dashp";
-  // An API key is only needed when NOT using a subscription-OAuth engine; dash-p uses your Claude
-  // subscription, so it needs none.
-  const showApiKey = !!pl?.apiKeyEnv && !usesDashp;
+  const showApiKey = !!pl?.apiKeyEnv;
 
   return (
     <div className="agent-new">
@@ -1116,11 +1101,9 @@ function NewSession(props: {
                     {pl.label} installed
                   </div>
                   <div className="agent-setup-d">
-                    {usesDashp
-                      ? "dash-p uses your signed-in Claude CLI — run its /login once if needed."
-                      : pl.auth === "oauth"
-                        ? "Sign in to use your subscription, or paste an API key below."
-                        : "Sign in, or paste an API key below."}
+                    {pl.auth === "oauth"
+                      ? "Sign in to use your subscription, or paste an API key below."
+                      : "Sign in, or paste an API key below."}
                   </div>
                 </div>
                 {pl.authHint && (
@@ -1133,25 +1116,6 @@ function NewSession(props: {
                     Docs ↗
                   </a>
                 )}
-              </div>
-            )}
-
-            {isClaude && pl.available && (
-              <div className="agent-setup-row col">
-                <div className="agent-field-k">Engine</div>
-                <div className="agent-seg wide">
-                  <button className={props.backend === "dashp" ? "on" : ""} onClick={() => props.setBackend("dashp")}>
-                    dash-p
-                  </button>
-                  <button className={props.backend === "sdk" ? "on" : ""} onClick={() => props.setBackend("sdk")}>
-                    Agent SDK
-                  </button>
-                </div>
-                <div className="agent-engine-note">
-                  {props.backend === "dashp"
-                    ? "dash-p drives the Claude TUI under the hood, so you use your Claude subscription (no API charges)."
-                    : "The official Claude Agent SDK uses API-token pricing."}
-                </div>
               </div>
             )}
 

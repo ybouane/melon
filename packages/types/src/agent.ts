@@ -95,7 +95,7 @@ export interface AgentAdapter {
   readonly id: AdapterId;
   /**
    * Begin the session and return its long-lived normalized event stream. For multi-turn harnesses
-   * (e.g. Claude via dash-p) the stream stays open across turns; `req.prompt` is the first turn.
+   * (e.g. Claude) the stream stays open across turns; `req.prompt` is the first turn.
    */
   start(req: AgentRequest): AsyncIterable<AgentEvent>;
   /** Push a follow-up user turn into a live session (multi-turn adapters only). */

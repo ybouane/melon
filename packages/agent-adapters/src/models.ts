@@ -1,6 +1,6 @@
 /**
  * Model registry + harness routing (PLAN.md §7). The UI presents *models*; the Core routes each
- * to the right *harness* behind the scenes: Claude models → Claude Code (dash-p), GPT models →
+ * to the right *harness* behind the scenes: Claude models → Claude Code (Agent SDK), GPT models →
  * Codex, Cursor models → cursor-agent, plus a mock for offline/CI. One agent UI, the correct SDK
  * underneath the selected model.
  *
@@ -18,7 +18,7 @@ export interface ModelSpec {
 }
 
 export const MODELS: ModelSpec[] = [
-  // Claude → Claude Code harness via @ybouane/dash-p (drives the `claude` CLI).
+  // Claude → Claude Code harness via @anthropic-ai/claude-agent-sdk.
   { id: "claude-opus-4-8", label: "Claude Opus 4.8", harness: "claude", modelArg: "opus" },
   { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", harness: "claude", modelArg: "sonnet" },
   { id: "claude-haiku-4-5", label: "Claude Haiku 4.5", harness: "claude", modelArg: "haiku" },
@@ -93,7 +93,7 @@ const PLATFORM_ONBOARD: Record<
 
 /** The CLI each harness needs installed (null = none). */
 const HARNESS_BIN: Record<string, string | null> = {
-  claude: "claude", // dash-p drives the claude CLI
+  claude: "claude", // Agent SDK drives the claude binary
   codex: "codex", // codex-sdk spawns the codex CLI
   cursor: "cursor-agent",
   opencode: "opencode",

@@ -29,7 +29,7 @@ macOS shell. The repo dir is historically named `commander`; the product is **Me
 - **Web tools** — React/TypeScript (`apps/browser-chrome/`, shared `packages/`). Each tool renders as a
   native web‑view tab from its **own origin** `melon://<tool>/` (unforgeable identity for capability
   gating). Built with Vite.
-- Agents: `@ybouane/dash-p` (Claude, default) + `@openai/codex-sdk` (Codex). Secrets in the macOS Keychain.
+- Agents: `@anthropic-ai/claude-agent-sdk` (Claude) + `@openai/codex-sdk` (Codex). Secrets in the macOS Keychain.
 
 ## Architecture (4 layers)
 
