@@ -1,9 +1,8 @@
 /**
- * Terminal pane — a state-of-the-art xterm.js terminal bound to a Core PTY over raw streams
- * (PLAN.md §9.2). The PTY is a Core-owned resource: closing the view detaches it but does NOT kill it
- * (§1.3). VSCode-grade features: WebGL renderer, clickable web links + file:line detection, find
- * (⌘F), copy/paste/clear shortcuts, Unicode 11 widths, a block cursor, and a robust reflow so
- * switching tabs never corrupts a running TUI.
+ * Terminal pane: an xterm.js terminal bound to a Core PTY over raw streams (PLAN.md §9.2). The PTY is a Core-owned
+ * resource, so closing the view detaches it but does NOT kill it (§1.3). WebGL renderer, clickable web links and
+ * file:line links, find in scrollback, copy/paste/clear shortcuts, Unicode 11 widths, a token-built theme, and
+ * designed connecting, exited and disconnected states over a quiet status footer.
  */
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -13,73 +12,100 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal, type IDisposable, type ILink } from "@xterm/xterm";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-// Exposed for the NATIVE tool context menu (engine, melon://terminal) to drive xterm — its selection
-// lives on a canvas, not the DOM, so the engine routes Copy/Paste/Select All/Clear back through here.
+// Exposed for the NATIVE tool context menu (engine, melon://terminal) to drive xterm: its selection lives on a canvas,
+// not the DOM, so the engine routes Copy/Paste/Select All/Clear back through here. `find` is for the shell's ⌘F.
 declare global {
   interface Window {
-    __melonTerm?: { hasSelection(): boolean; copy(): void; paste(): void; selectAll(): void; clear(): void };
+    __melonTerm?: {
+      hasSelection(): boolean;
+      copy(): void;
+      paste(): void;
+      selectAll(): void;
+      clear(): void;
+      find(): void;
+    };
   }
 }
 import type { IDockviewPanelProps } from "dockview";
 import { useClient } from "@melon/client";
+import { useApp } from "../store.js";
 import { paneParams } from "./util.js";
 import { toolURL } from "../toolUrl.js";
-import { statusLabel, statusMatches, type PtyStatusLike } from "./termStatus.js";
+import { LineIcon } from "./gitIcons.js";
+import { buildTheme, readMonoFont, readTokens, searchDecorations } from "./terminalTheme.js";
+import {
+  closedPhase,
+  displayCwd,
+  exitSummary,
+  findCountLabel,
+  findFileLinks,
+  footerState,
+  isInside,
+  parseGitHead,
+  parseOsc7,
+  resolveLinkPath,
+  spaceRelative,
+  statusLabel,
+  statusMatches,
+  type PtyStatusLike,
+  type TermPhase,
+} from "./termStatus.js";
 
-// A VSCode-grade dark palette so TUIs (Claude, vim, htop…) render with correct, vivid ANSI colors.
-const THEME = {
-  background: "#1a1b1e",
-  foreground: "#e6e7ea",
-  cursor: "#e6e7ea",
-  cursorAccent: "#1a1b1e",
-  selectionBackground: "#3a4a63",
-  black: "#2a2c31",
-  red: "#ff5c57",
-  green: "#5af78e",
-  yellow: "#f3f99d",
-  blue: "#57c7ff",
-  magenta: "#ff6ac1",
-  cyan: "#9aedfe",
-  white: "#d7dae0",
-  brightBlack: "#686a6f",
-  brightRed: "#ff5c57",
-  brightGreen: "#5af78e",
-  brightYellow: "#f3f99d",
-  brightBlue: "#57c7ff",
-  brightMagenta: "#ff6ac1",
-  brightCyan: "#9aedfe",
-  brightWhite: "#f1f1f0",
-};
-
-// file or file:line[:col] — needs either a slash OR a trailing :line so plain words/versions (1.2.3)
-// don't match. Opens the matched path in an editor tab.
-const FILE_RE =
-  /(?:\.{0,2}\/)?(?:[\w.\-]+\/)+[\w.\-]+\.[A-Za-z][\w]{0,8}(?::\d+(?::\d+)?)?|[\w.\-]+\.[A-Za-z][\w]{0,8}:\d+(?::\d+)?/g;
+interface FindResults {
+  resultIndex: number;
+  resultCount: number;
+}
 
 export function TerminalPane(props: IDockviewPanelProps): ReactNode {
   const client = useClient();
+  const { spaces } = useApp();
   const { spaceId, command, sid } = paneParams(props);
+  const space = spaces.find((s) => s.id === spaceId);
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const searchRef = useRef<SearchAddon | null>(null);
+  const decorationsRef = useRef<ReturnType<typeof searchDecorations> | null>(null);
+  const reconnectRef = useRef<() => void>(() => {});
+  const findOpenRef = useRef(false);
+  const findInputRef = useRef<HTMLInputElement>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [findText, setFindText] = useState("");
+  const [findResults, setFindResults] = useState<FindResults | null>(null);
   const [connStatus, setConnStatus] = useState<PtyStatusLike | null>(null);
+  const [phase, setPhase] = useState<TermPhase>({ kind: "connecting" });
+  const [session, setSession] = useState<{ cwd: string; shell: string } | null>(null);
+  const [cwd, setCwd] = useState<string | null>(null);
+  const [branch, setBranch] = useState<string | null>(null);
+  findOpenRef.current = findOpen;
+
+  const hostName = space?.folder?.ssh;
+
+  const openFind = () => {
+    // Reopening restores the last search's highlights and count.
+    if (!findOpen && findText) runFind(findText);
+    setFindOpen(true);
+    requestAnimationFrame(() => {
+      findInputRef.current?.focus();
+      findInputRef.current?.select();
+    });
+  };
+  const openFindRef = useRef(openFind);
+  openFindRef.current = openFind;
 
   useEffect(() => {
     if (!spaceId || !hostRef.current) return;
+    const initial = readTokens();
     const term = new Terminal({
       fontSize: 13,
-      // A LITERAL font stack — xterm measures the font on a canvas, where CSS var() does NOT resolve.
-      fontFamily:
-        '"SFMono-Regular", "SF Mono", Menlo, Monaco, "JetBrains Mono", "Cascadia Code", "Courier New", monospace',
+      fontFamily: readMonoFont(),
       fontWeight: "400",
       fontWeightBold: "600",
-      lineHeight: 1.2,
+      lineHeight: 1.3,
       letterSpacing: 0,
-      theme: THEME,
+      theme: buildTheme(initial.tokens, initial.mode),
       cursorBlink: true,
-      cursorStyle: "block", // VSCode/iTerm-style block cursor
+      cursorStyle: "bar",
+      cursorWidth: 2,
       cursorInactiveStyle: "outline",
       scrollback: 10000,
       macOptionIsMeta: true,
@@ -88,8 +114,8 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       drawBoldTextInBrightColors: true,
     });
     termRef.current = term;
-    // Expose terminal actions so the native tool context menu (engine, melon://terminal) can drive xterm
-    // — its selection lives on a canvas, not the DOM, so the generic copy/paste path can't reach it.
+    decorationsRef.current = searchDecorations(initial.tokens);
+    // Expose terminal actions so the native tool context menu (engine, melon://terminal) can drive xterm.
     window.__melonTerm = {
       hasSelection: () => term.hasSelection(),
       copy: () => {
@@ -104,6 +130,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       },
       selectAll: () => term.selectAll(),
       clear: () => term.clear(),
+      find: () => openFindRef.current(),
     };
 
     const fit = new FitAddon();
@@ -111,6 +138,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
     searchRef.current = search;
     term.loadAddon(fit);
     term.loadAddon(search);
+    const offResults = search.onDidChangeResults((r) => setFindResults(r));
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
     // Clickable web links → open in a new Melon tab.
@@ -125,8 +153,31 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       /* DOM renderer */
     }
 
-    // Scrollback is persisted + replayed by the CORE (keyed by the tab's stable `sid`) — it returns the
-    // prior output in the pty.create response, which we paint before the fresh shell runs (see connect()).
+    // Rebuild the theme when the shell switches light/dark, or when SinglePane sets the Space's accent (its effect
+    // runs after this one, and the Space list can arrive later still).
+    const applyTheme = () => {
+      const { tokens, mode } = readTokens();
+      term.options.theme = buildTheme(tokens, mode);
+      decorationsRef.current = searchDecorations(tokens);
+    };
+    window.addEventListener("melon-theme", applyTheme);
+    const accentWatch = new MutationObserver(applyTheme);
+    accentWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
+
+    // The shell's cwd (OSC 7) and the Space folder, which relative links and the footer resolve against.
+    let cwdNow: string | null = null;
+    let rootNow: string | null = null;
+    const offOsc7 = term.parser.registerOscHandler(7, (data) => {
+      const next = parseOsc7(data);
+      if (next) {
+        cwdNow = next;
+        setCwd(next);
+      }
+      return true;
+    });
+
+    // Scrollback is persisted + replayed by the CORE (keyed by the tab's stable `sid`): it returns the prior output
+    // in the pty.create response, which we paint before the fresh shell runs (see connect()).
     let restored = false;
 
     // file:line detection → open the file in an editor tab.
@@ -137,32 +188,30 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
           cb(undefined);
           return;
         }
-        const text = line.translateToString(true);
-        const links: ILink[] = [];
-        for (const m of text.matchAll(FILE_RE)) {
-          const raw = m[0];
-          const idx = m.index ?? 0;
-          const [path, lineNo] = raw.split(":");
-          links.push({
-            range: { start: { x: idx + 1, y }, end: { x: idx + raw.length, y } },
-            text: raw,
-            activate: () => window.open(toolURL("editor", { path, line: lineNo }), "_blank"),
-          });
-        }
+        const links: ILink[] = findFileLinks(line.translateToString(true)).map((l) => ({
+          range: { start: { x: l.start + 1, y }, end: { x: l.end, y } },
+          text: l.path,
+          activate: () =>
+            window.open(
+              toolURL("editor", { spaceId, path: resolveLinkPath(l.path, cwdNow, rootNow), line: l.line }),
+              "_blank",
+            ),
+        }));
         cb(links.length ? links : undefined);
       },
     });
 
-    // Connection state for reconnect-on-⏎ (remote ssh sessions can drop). Declared before the key
-    // handler so it can read them; `reconnect` is wired to connect() once that's defined below.
+    // Connection state for restart-on-Return. Declared before the key handler so it can read them; `reconnect` is
+    // wired to connect() once that's defined below.
     let disconnected = false;
     let reconnect: () => void = () => {};
 
-    // ⌘-shortcuts handled here (return false → NOT forwarded to the PTY). Everything else — including
-    // Ctrl-C/Ctrl-K/arrows/etc. — passes straight through to the shell.
+    // ⌘-shortcuts handled here (return false → NOT forwarded to the PTY). Everything else, including
+    // Ctrl-C/Ctrl-K/arrows, passes straight through to the shell.
     term.attachCustomKeyEventHandler((e) => {
-      // While disconnected, swallow keystrokes; ⏎ reconnects the session in place.
-      if (disconnected) {
+      // After the session ends, plain keystrokes are swallowed and Return restarts in place. ⌘-shortcuts keep working
+      // so the last output can still be searched and copied.
+      if (disconnected && !e.metaKey) {
         if (e.type === "keydown" && e.key === "Enter") reconnect();
         return false;
       }
@@ -174,9 +223,9 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
             return false;
           }
           return true;
-        // Paste: read the clipboard ourselves and write into the PTY. (The native Edit▸Paste path is
-        // unreliable for xterm; doing it here + ACCEPT_ALL clipboard perms on internal views makes it
-        // work.) Returning false stops xterm from also inserting the keystroke.
+        // Paste: read the clipboard ourselves and write into the PTY. (The native Edit▸Paste path is unreliable for
+        // xterm; doing it here + ACCEPT_ALL clipboard perms on internal views makes it work.) Returning false stops
+        // xterm from also inserting the keystroke.
         case "v":
           void navigator.clipboard
             .readText()
@@ -192,19 +241,19 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
           term.clear();
           return false; // clear screen + scrollback (iTerm/VSCode ⌘K)
         case "f":
-          setFindOpen((o) => !o);
-          return false;
+          return false; // handled by the window listener below, which also covers focus outside xterm
         default:
           return true;
       }
     });
 
-    // Copy-on-select (like tmux / Linux terminals): selecting text copies it immediately, so it works
-    // even though the native Edit▸Copy menu intercepts ⌘C (xterm's selection isn't a DOM selection the
-    // browser's Copy() can see). ⌘V / right-click paste from the clipboard.
+    // Copy-on-select (like tmux / Linux terminals): selecting text copies it immediately, so it works even though the
+    // native Edit▸Copy menu intercepts ⌘C (xterm's selection isn't a DOM selection the browser's Copy() can see). ⌘V /
+    // right-click paste from the clipboard. Find moves the selection too; that must not overwrite the clipboard.
     term.onSelectionChange(() => {
+      if (findOpenRef.current) return;
       const sel = term.getSelection();
-      if (sel) void navigator.clipboard.writeText(sel);
+      if (sel) void navigator.clipboard.writeText(sel).catch(() => {});
     });
 
     let disposed = false;
@@ -213,79 +262,164 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
     let termId: string | null = null;
     let firstConnect = true;
     let connected = false; // gates the first PTY connect on real layout + a measured font (startWhenReady)
+    let closedId: string | null = null;
+    let lastExit: { id: string; code: number } | null = null;
+    let connFailed: string | undefined;
+    let remote = false; // the session's shell is ssh, known once pty.create answers
+    let liveTimer: ReturnType<typeof setTimeout> | null = null;
 
-    // Forward typed input to the current PTY. Registered ONCE — the Terminal persists across reconnects,
-    // so it reads the live `termId` and always targets the active session (no stacked/duplicate handlers).
-    // While disconnected `termId` is null, so input is dropped (⏎-to-reconnect is handled in the key handler).
+    const markLive = () => {
+      if (liveTimer) clearTimeout(liveTimer);
+      liveTimer = null;
+      setPhase((p) => (p.kind === "connecting" ? { kind: "live" } : p));
+    };
+
+    // The branch in the footer. This origin can't call git.*, but it can read `.git/HEAD` at the Space root, which is
+    // all the footer needs. A worktree (where `.git` is a file) or a non-repo simply shows no branch.
+    const readBranch = () => {
+      void client
+        .call("fs.read", { spaceId, path: ".git/HEAD" })
+        .then((r) => {
+          if (!disposed) setBranch(parseGitHead(r.content));
+        })
+        .catch(() => {
+          if (!disposed) setBranch(null);
+        });
+    };
+    let branchTimer: ReturnType<typeof setTimeout> | null = null;
+
+    // Forward typed input to the current PTY. Registered ONCE: the Terminal persists across reconnects, so it reads
+    // the live `termId` and always targets the active session (no stacked/duplicate handlers). While disconnected
+    // `termId` is null, so input is dropped (Return-to-restart is handled in the key handler).
     term.onData((d) => {
       if (termId) client.sendStream(termId, d);
+      // A command may have switched branch. Remote spaces skip this: each read is an ssh round trip.
+      if (d.includes("\r") && !remote) {
+        if (branchTimer) clearTimeout(branchTimer);
+        branchTimer = setTimeout(readBranch, 1500);
+      }
     });
+    term.onTitleChange((t) => {
+      if (t) document.title = t;
+    }); // OSC 0/2 → tab title
 
     // Remote (ssh) sessions auto-reconnect in the Core; surface that as a small non-blocking badge.
     const offStatus = client.on("pty.status", (p) => {
       if (disposed || !statusMatches(p, termId, sid)) return;
+      if (p.state === "connected") markLive();
+      if (p.state === "failed") connFailed = p.error?.message ?? "";
       setConnStatus(p.state === "reconnecting" || p.state === "failed" ? p : null);
     });
+    // `pty.exited` is sent just before the stream closes, so the close handler normally has the code already. If it
+    // does arrive second, update the card. Not in the typed event map until @melon/rpc-protocol's dist is rebuilt.
+    const offExited = (
+      client as unknown as {
+        on(event: string, handler: (p: { id: string; exitCode: number }) => void): () => void;
+      }
+    ).on("pty.exited", (p) => {
+      if (disposed) return;
+      lastExit = { id: p.id, code: p.exitCode };
+      if (p.id === closedId) {
+        setPhase(
+          closedPhase({
+            remote,
+            exitCode: p.exitCode,
+            failed: connFailed !== undefined,
+            message: connFailed || undefined,
+          }),
+        );
+      }
+    });
 
-    // Connect (or reconnect) the PTY. A remote (ssh) space's session can drop; on close we surface a
-    // clear message and ⏎ reconnects in place — so a flaky network never leaves a silently-dead terminal.
+    // Connect (or reconnect) the PTY. A session can end at any time, and a remote one can drop; either way the card
+    // over the output says why and Return (or its button) starts over in place, so a terminal is never silently dead.
     const connect = () => {
       disconnected = false;
+      closedId = null;
+      connFailed = undefined;
       unsub?.();
       unsubClose?.();
+      setConnStatus(null);
+      setPhase({ kind: "connecting" });
       void client
         .call("pty.create", { spaceId, cols: term.cols, rows: term.rows, sid })
-        .then((session) => {
+        .then((created) => {
           if (disposed) return;
-          termId = session.id;
-          // Paint the Core-persisted history before live output, on the FIRST connect only (a reconnect
-          // already shows it). The fresh shell's prompt then appends below the restored buffer.
-          if (firstConnect && session.scrollback) {
-            term.write(session.scrollback);
+          termId = created.id;
+          rootNow = created.cwd;
+          remote = created.shell.startsWith("ssh ");
+          setSession({ cwd: created.cwd, shell: created.shell });
+          readBranch();
+          // Paint the Core-persisted history before live output, on the FIRST connect only (a reconnect already shows
+          // it). The fresh shell's prompt then appends below the restored buffer.
+          if (firstConnect && created.scrollback) {
+            term.write(created.scrollback);
             // Visually separate the recovered buffer from the live session that resumes below.
             term.writeln("\r\n\x1b[90m──────── session recovered · new output below ────────\x1b[0m");
             restored = true;
+            markLive();
           }
-          unsub = client.onStream(session.id, (data) => term.write(data));
-          unsubClose = client.onStreamClose(session.id, () => {
-            disconnected = true;
-            termId = null;
-            term.writeln("\r\n\x1b[90m── session ended · press ⏎ to reconnect ──\x1b[0m");
+          unsub = client.onStream(created.id, (data) => {
+            markLive();
+            term.write(data);
           });
-          term.onTitleChange((t) => {
-            if (t) document.title = t;
-          }); // OSC 0/2 → tab title
-          // Don't re-run the launch command when the session is being REVIVED (its output is already in
-          // the restored buffer) — only on the very first open.
-          if (firstConnect && command && !restored) client.sendStream(session.id, command + "\n");
+          unsubClose = client.onStreamClose(created.id, () => {
+            disconnected = true;
+            closedId = created.id;
+            termId = null;
+            if (liveTimer) clearTimeout(liveTimer);
+            setPhase(
+              closedPhase({
+                remote,
+                exitCode: lastExit?.id === created.id ? lastExit.code : null,
+                failed: connFailed !== undefined,
+                message: connFailed || undefined,
+              }),
+            );
+          });
+          // Don't re-run the launch command when the session is being REVIVED (its output is already in the restored
+          // buffer), only on the very first open.
+          if (firstConnect && command && !restored) client.sendStream(created.id, command + "\n");
           firstConnect = false;
+          // A silent shell must not leave the connecting state up. A remote one gets longer: ssh can take a while.
+          liveTimer = setTimeout(markLive, remote ? 15000 : 3000);
           // Ensure the PTY winsize matches the grid we actually rendered at (belt-and-suspenders after a
           // recovery/reconnect) so the shell wraps at the right column.
           if (termId) void client.call("pty.resize", { id: termId, cols: term.cols, rows: term.rows });
         })
         .catch((e) => {
+          if (disposed) return;
           disconnected = true;
-          term.writeln(`\r\n[failed to start terminal: ${String(e)}]`);
+          setPhase({ kind: "error", message: e instanceof Error ? e.message : String(e) });
         });
     };
-    reconnect = connect;
+    reconnect = () => {
+      // Leave a dead TUI's alternate screen and hidden cursor behind before the new shell's prompt.
+      term.write("\x1b[?1049l\x1b[?25h\x1b[0m\r\n");
+      connect();
+      term.focus();
+    };
+    reconnectRef.current = () => reconnect();
 
-    // xterm fits to a WHOLE number of rows, leaving a few leftover pixels at the bottom. Because the
-    // host background is the terminal's own colour, that gap is invisible — so the bottom line is never
-    // a clipped partial line. (We do NOT reposition the .xterm element — doing so detaches the hidden
-    // input textarea and kills keyboard focus.)
+    // xterm fits to a WHOLE number of rows, leaving a few leftover pixels at the bottom. The surface behind it is the
+    // terminal's own color, so that gap is invisible and the bottom line is never clipped.
+    // The fit only happens when the grid would actually change, so a resize that stays within one cell repaints
+    // nothing and doesn't send the shell a SIGWINCH.
     const reflow = () => {
       if (disposed || !hostRef.current || hostRef.current.clientHeight < 4 || hostRef.current.clientWidth < 20) return;
+      const next = fit.proposeDimensions();
+      if (!next || !Number.isFinite(next.cols) || !Number.isFinite(next.rows)) return;
+      if (next.cols === term.cols && next.rows === term.rows) return;
       fit.fit();
       if (termId) void client.call("pty.resize", { id: termId, cols: term.cols, rows: term.rows });
     };
-    // Coalesce rapid ResizeObserver bursts (window drag), and only reflow once the size SETTLES (a short
-    // debounce) so the terminal snaps straight to the final grid instead of reflowing every frame.
-    // Defer the first fit + PTY connect until the host has real layout AND the monospace font is measured.
-    // xterm derives its column count from the measured cell width; fitting before the font loads (or before
-    // flex layout gives the host a width) computes a too-wide cell → far too few columns, so the recovered
-    // scrollback and the first prompt wrap every couple of characters (then "unwrap with gaps" on a later
-    // resize). Driven from rAF, the ResizeObserver, and re-show — whichever sizes the host first.
+    // Reflow only once the size SETTLES (a short debounce): during a drag the grid stays put and is simply clipped or
+    // backed by the surface color, then snaps once to the final size, instead of re-wrapping every frame.
+    // Defer the first fit + PTY connect until the host has real layout AND the monospace font is measured. xterm
+    // derives its column count from the measured cell width; fitting before the font loads (or before flex layout
+    // gives the host a width) computes a too-wide cell → far too few columns, so the recovered scrollback and the
+    // first prompt wrap every couple of characters. Driven from rAF, the ResizeObserver, and re-show, whichever sizes
+    // the host first.
     const sized = () => !!hostRef.current && hostRef.current.clientWidth >= 20 && hostRef.current.clientHeight >= 4;
     const startWhenReady = () => {
       if (disposed || connected || !sized()) return;
@@ -306,118 +440,336 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       resizeTimer = setTimeout(() => {
         resizeTimer = null;
         reflow();
-      }, 60);
+      }, 80);
     };
     const ro = new ResizeObserver(scheduleReflow);
     ro.observe(hostRef.current);
-    // The engine keeps this WebContents mounted on tab switch (no detach), but a redraw + refocus on
-    // re-show is still nice.
+    // The engine keeps this WebContents mounted on tab switch (no detach), but a redraw + refocus on re-show is still
+    // nice. The find bar keeps the focus if it's open.
     const onVisible = () => {
       if (document.visibilityState === "visible")
         requestAnimationFrame(() => {
           if (!connected) startWhenReady();
-          else reflow();
-          term.focus();
+          else {
+            reflow();
+            readBranch();
+          }
+          if (!findOpenRef.current) term.focus();
         });
     };
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", onVisible);
     window.addEventListener("pageshow", onVisible);
+    // ⌘F wherever the focus is. Capture, so it also fires from the find field and before the page default.
+    const onFindKey = (e: KeyboardEvent) => {
+      if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        openFindRef.current();
+      }
+    };
+    window.addEventListener("keydown", onFindKey, true);
 
     return () => {
       disposed = true;
       if (resizeTimer) clearTimeout(resizeTimer);
+      if (liveTimer) clearTimeout(liveTimer);
+      if (branchTimer) clearTimeout(branchTimer);
       ro.disconnect();
+      accentWatch.disconnect();
+      window.removeEventListener("melon-theme", applyTheme);
+      window.removeEventListener("keydown", onFindKey, true);
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
       window.removeEventListener("pageshow", onVisible);
       fileLinks.dispose();
+      offOsc7.dispose();
+      offResults.dispose();
       unsub?.();
       unsubClose?.();
       offStatus();
+      offExited();
       term.dispose();
       termRef.current = null;
+      reconnectRef.current = () => {};
       if (window.__melonTerm) delete window.__melonTerm;
-      // Intentionally NOT killing the PTY — it survives the view (resource, §1.3).
+      // Intentionally NOT killing the PTY: it survives the view (resource, §1.3).
     };
   }, [client, spaceId, command, sid]);
 
-  const runFind = (back = false) => {
+  const runFind = (text: string) => {
+    const s = searchRef.current;
+    const decorations = decorationsRef.current ?? undefined;
+    if (!s) return;
+    if (!text) {
+      s.clearDecorations();
+      termRef.current?.clearSelection();
+      setFindResults(null);
+      return;
+    }
+    s.findNext(text, { decorations, incremental: true });
+  };
+  const step = (back: boolean) => {
     const s = searchRef.current;
     if (!s || !findText) return;
-    back ? s.findPrevious(findText) : s.findNext(findText);
+    const decorations = decorationsRef.current ?? undefined;
+    if (back) s.findPrevious(findText, { decorations });
+    else s.findNext(findText, { decorations });
+  };
+  const closeFind = () => {
+    setFindOpen(false);
+    searchRef.current?.clearDecorations();
+    termRef.current?.clearSelection();
+    termRef.current?.focus();
   };
 
   if (!spaceId)
     return (
       <div className="pane">
-        <div className="muted" style={{ padding: 12 }}>
-          Terminal needs a folder-backed Space.
+        <div className="mln-empty">
+          <span className="mln-empty__icon">
+            <LineIcon name="folder" size={20} />
+          </span>
+          <div className="mln-empty__title">No folder for this Space</div>
+          <div className="mln-empty__hint">
+            The terminal opens in the Space's folder. Add one to this Space to use it.
+          </div>
         </div>
       </div>
     );
+
+  const root = session?.cwd ?? space?.folder?.path ?? null;
+  const shownCwd = cwd ?? root;
+  const shell = session?.shell ?? (hostName ? `ssh ${hostName}` : "");
+  const shellName = shell.startsWith("ssh ") ? shell : shell.split("/").pop() || "";
+  const state = footerState(phase, connStatus);
+  const badge = statusLabel(connStatus);
+  // The branch is read at the Space root, so it only applies while the shell is inside that root.
+  const showBranch = !!branch && (!cwd || !root || root === "~" || isInside(cwd, root));
+  const filesDir = cwd ? spaceRelative(cwd, root) : undefined;
+  const exit = phase.kind === "exited" ? exitSummary(phase.code) : null;
+
   return (
-    <div
-      className="pane"
-      style={{ position: "relative", background: THEME.background }}
-      onMouseDown={() => termRef.current?.focus()}
-    >
-      {findOpen && (
-        <div className="term-find">
-          <input
-            autoFocus
-            value={findText}
-            placeholder="Find"
-            onChange={(e) => {
-              setFindText(e.target.value);
-              requestAnimationFrame(() => runFind());
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") runFind(e.shiftKey);
-              if (e.key === "Escape") {
-                setFindOpen(false);
-                termRef.current?.focus();
-              }
-            }}
+    <div className="pane term">
+      <div
+        className="term-surface"
+        onMouseDown={(e) => {
+          // A click on the padding still means "the terminal". Cards and the find bar keep their own focus.
+          if (e.target === e.currentTarget) termRef.current?.focus();
+        }}
+      >
+        <div ref={hostRef} className="term-host" />
+
+        {phase.kind === "connecting" && (
+          <div className="term-connecting" aria-hidden={!hostName}>
+            {hostName ? (
+              <span className="term-connecting__label" role="status">
+                <LineIcon name="spinner" size={14} className="term-spin" />
+                Connecting to {hostName}
+              </span>
+            ) : (
+              <>
+                <span className="mln-skeleton" style={{ width: 220 }} />
+                <span className="mln-skeleton" style={{ width: 140 }} />
+              </>
+            )}
+          </div>
+        )}
+
+        {findOpen && (
+          <div className="term-find mln-pop" role="search">
+            <LineIcon name="search" size={14} className="term-find__icon" />
+            <input
+              ref={findInputRef}
+              autoFocus
+              value={findText}
+              placeholder="Find"
+              aria-label="Find in scrollback"
+              spellCheck={false}
+              onChange={(e) => {
+                setFindText(e.target.value);
+                runFind(e.target.value);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  step(e.shiftKey);
+                }
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  closeFind();
+                }
+              }}
+            />
+            <span className="term-find__count" aria-live="polite">
+              {findCountLabel(findText, findResults)}
+            </span>
+            <button
+              className="term-find__btn"
+              title="Previous (Shift Return)"
+              aria-label="Previous"
+              onClick={() => step(true)}
+            >
+              <LineIcon name="up" size={14} />
+            </button>
+            <button className="term-find__btn" title="Next (Return)" aria-label="Next" onClick={() => step(false)}>
+              <LineIcon name="down" size={14} />
+            </button>
+            <button className="term-find__btn" title="Close (Escape)" aria-label="Close" onClick={closeFind}>
+              <LineIcon name="close" size={14} />
+            </button>
+          </div>
+        )}
+
+        {badge && phase.kind === "live" && (
+          <div className={`term-badge ${badge.tone}`} role="status" aria-live="polite">
+            {connStatus?.state === "reconnecting" && <LineIcon name="spinner" size={12} className="term-spin" />}
+            {badge.text}
+          </div>
+        )}
+
+        {exit && (
+          <TermCard
+            icon="check"
+            tone={exit.failed ? "bad" : "plain"}
+            title="Process exited"
+            detail={exit.text}
+            action="Restart"
+            onAction={() => reconnectRef.current()}
           />
-          <button onClick={() => runFind(true)} title="Previous">
-            ↑
-          </button>
-          <button onClick={() => runFind(false)} title="Next">
-            ↓
-          </button>
+        )}
+        {phase.kind === "disconnected" && (
+          <TermCard
+            icon="unplug"
+            tone="bad"
+            title={hostName ? `Disconnected from ${hostName}` : "Disconnected"}
+            detail={phase.message || "The connection to the server was lost."}
+            action="Reconnect"
+            onAction={() => reconnectRef.current()}
+          />
+        )}
+        {phase.kind === "error" && (
+          <TermCard
+            icon="warning"
+            tone="bad"
+            title="The terminal could not start"
+            detail={phase.message}
+            action="Try again"
+            onAction={() => reconnectRef.current()}
+          />
+        )}
+      </div>
+
+      <footer className="term-foot">
+        {shownCwd && (
           <button
-            onClick={() => {
-              setFindOpen(false);
-              termRef.current?.focus();
-            }}
-            title="Close"
+            className="term-foot__item term-foot__cwd"
+            title={`${shownCwd}\nOpen in Files`}
+            onClick={() => window.open(toolURL("files", { spaceId, dir: filesDir }), "_blank")}
           >
-            ✕
+            <LineIcon name="folder" size={12} />
+            <span className="term-foot__text">{displayCwd(shownCwd, root)}</span>
           </button>
-        </div>
-      )}
-      {statusLabel(connStatus) && (
-        <div className={`term-status ${statusLabel(connStatus)!.tone}`} role="status" aria-live="polite">
-          {statusLabel(connStatus)!.text}
-        </div>
-      )}
-      {/* position:relative + overflow:hidden = the bottom-anchor context; bg = terminal colour so the
-          top rounding gap and any resize clear are imperceptible (dark-on-dark). */}
-      <div ref={hostRef} style={{ flex: 1, minHeight: 0, padding: 6, background: THEME.background }} />
+        )}
+        {showBranch && (
+          <button
+            className="term-foot__item term-foot__branch"
+            title={`On ${branch}\nOpen Git`}
+            onClick={() => window.open(toolURL("git", { spaceId }), "_blank")}
+          >
+            <LineIcon name="branch" size={12} />
+            <span className="term-foot__text">{branch}</span>
+          </button>
+        )}
+        <span className="term-foot__spacer" />
+        <span className="term-foot__state" title={shell || undefined}>
+          {shellName && <span className="term-foot__shell">{shellName}</span>}
+          <span className={`term-foot__dot ${state.tone}`} />
+          {state.label}
+        </span>
+      </footer>
       <style>{CSS}</style>
     </div>
   );
 }
 
+/** The card over the output when a session is no longer running. The last output stays readable above it. */
+function TermCard(props: {
+  icon: "check" | "unplug" | "warning";
+  tone: "plain" | "bad";
+  title: string;
+  detail: string;
+  action: string;
+  onAction: () => void;
+}): ReactNode {
+  return (
+    <div className={`term-card ${props.tone}`} role="status">
+      <span className="term-card__icon">
+        <LineIcon name={props.icon} size={16} />
+      </span>
+      <span className="term-card__copy">
+        <span className="term-card__title">{props.title}</span>
+        <span className="term-card__detail" title={props.detail}>
+          {props.detail}
+        </span>
+      </span>
+      <button className="mln-btn mln-btn--primary term-card__btn" title="Return" onClick={props.onAction}>
+        <LineIcon name="restart" size={14} />
+        {props.action}
+      </button>
+    </div>
+  );
+}
+
 const CSS = `
-.term-status{position:absolute;bottom:10px;right:14px;z-index:5;pointer-events:none;font-size:11px;padding:3px 9px;
-  border-radius:999px;background:rgba(38,39,43,.92);color:#f3f99d;border:1px solid var(--border,#3a3b40)}
-.term-status.error{color:#ff8a85}
-.term-find{position:absolute;top:8px;right:14px;z-index:5;display:flex;gap:4px;align-items:center;
-  background:var(--bg-raised,#26272b);border:1px solid var(--border,#3a3b40);border-radius:8px;padding:4px 6px;
-  box-shadow:0 4px 14px rgba(0,0,0,.4)}
-.term-find input{background:transparent;border:0;outline:0;color:var(--text,#eee);font-size:12px;width:140px}
-.term-find button{background:transparent;border:0;color:var(--text-muted,#aaa);cursor:pointer;font-size:12px;padding:2px 5px;border-radius:5px}
-.term-find button:hover{background:var(--bg-hover,#34353a);color:#fff}
+.term{width:100%;container-type:size}
+/* The fit addon measures the host's computed height, which includes padding under border-box: the padding has to live
+   on the surface around the host. The right side is 2px + xterm's 10px scrollbar gutter, so text sits 12px from the edge. */
+.term-surface{position:relative;flex:1;min-height:0;padding:12px 2px 4px 12px;background:var(--bg)}
+.term-host{width:100%;height:100%;overflow:hidden}
+.term-host .xterm{height:100%}
+.term-connecting{position:absolute;top:14px;left:12px;display:flex;flex-direction:column;gap:9px;pointer-events:none;animation:term-fade .16s var(--ease) .18s both}
+.term-connecting__label{display:inline-flex;align-items:center;gap:7px;color:var(--text-muted);font-size:12px}
+@keyframes term-fade{from{opacity:0}}
+.term-spin{animation:term-spin .8s linear infinite}
+@keyframes term-spin{to{transform:rotate(360deg)}}
+
+.term-find{position:absolute;top:8px;right:18px;z-index:5;display:flex;align-items:center;gap:2px;height:36px;padding:0 4px 0 10px;width:min(320px,calc(100% - 36px))}
+.term-find__icon{color:var(--text-faint);margin-right:6px}
+.term-find input{flex:1;min-width:40px;height:26px;background:transparent;border:0;outline:0;color:var(--text);font:13px/1 var(--font-ui)}
+.term-find input::placeholder{color:var(--text-faint)}
+.term-find__count{margin:0 6px;color:var(--text-muted);font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.term-find__btn{display:grid;place-items:center;width:26px;height:26px;border:0;border-radius:7px;background:transparent;color:var(--text-muted);cursor:default;transition:background var(--dur) var(--ease),color var(--dur) var(--ease),transform var(--dur) var(--ease)}
+.term-find__btn:hover{background:var(--bg-hover);color:var(--text)}
+.term-find__btn:active{transform:scale(.94)}
+.term-find__btn:focus-visible{outline:none;box-shadow:inset 0 0 0 1.5px var(--accent-line)}
+
+.term-badge{position:absolute;bottom:10px;right:18px;z-index:5;display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:999px;background:var(--bg-raised);box-shadow:0 0 0 .5px var(--border-strong),var(--shadow-sm);color:var(--warning);font-size:12px;pointer-events:none}
+.term-badge.error{color:var(--danger)}
+
+.term-card{position:absolute;left:50%;bottom:14px;z-index:4;display:flex;align-items:center;gap:12px;width:min(440px,calc(100% - 24px));padding:10px 10px 10px 12px;border-radius:var(--radius-xl);background:var(--bg-raised);box-shadow:0 0 0 .5px var(--border-strong),var(--shadow-md);transform:translateX(-50%);animation:mln-rise var(--dur) var(--ease)}
+.term-card__icon{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:10px;background:var(--bg-hover);color:var(--text-muted)}
+.term-card.bad .term-card__icon{background:color-mix(in srgb,var(--danger) 14%,transparent);color:var(--danger)}
+.term-card__copy{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
+.term-card__title{color:var(--text);font:600 13px/1.3 var(--font-ui)}
+.term-card__detail{color:var(--text-muted);font-size:12px;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.term-card__btn{flex:none}
+
+.term-foot{flex:0 0 25px;display:flex;align-items:center;gap:2px;height:25px;padding:0 8px 0 6px;border-top:1px solid var(--border-subtle);color:var(--text-faint);font-size:11.5px;overflow:hidden}
+.term-foot__item{display:inline-flex;align-items:center;gap:5px;height:21px;min-width:0;padding:0 6px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;cursor:default;transition:background var(--dur) var(--ease),color var(--dur) var(--ease)}
+.term-foot__item:hover{background:var(--bg-hover);color:var(--text-muted)}
+.term-foot__item:active{background:var(--bg-active)}
+.term-foot__item:focus-visible{outline:none;box-shadow:inset 0 0 0 1.5px var(--accent-line)}
+.term-foot__cwd{flex:0 1 auto}
+.term-foot__branch{flex:0 2 auto}
+.term-foot__text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.term-foot__spacer{flex:1;min-width:8px}
+.term-foot__state{display:inline-flex;align-items:center;gap:6px;flex:none;white-space:nowrap}
+.term-foot__shell{margin-right:6px}
+.term-foot__dot{width:6px;height:6px;border-radius:50%;background:var(--text-faint)}
+.term-foot__dot.ok{background:var(--success)}
+.term-foot__dot.busy{background:var(--warning)}
+.term-foot__dot.bad{background:var(--danger)}
+/* Quiet in tight spots: the footer leaves very short panes, details leave narrow ones. */
+@container (max-height: 150px){.term-foot{display:none}}
+@container (max-width: 420px){.term-foot__shell,.term-foot__branch{display:none}}
 `;
