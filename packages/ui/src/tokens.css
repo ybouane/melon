@@ -40,10 +40,22 @@
   --bg-raised: #26272c; /* a control / card surface raised above the panel */
   --bg-sunken: #131418; /* a recessed well (canvas backdrop, inputs) */
   --border-strong: #3f4147;
-  --accent-2: #8a6dff;
-  --accent-soft: rgba(91, 140, 255, 0.16);
-  --accent-grad: linear-gradient(135deg, var(--accent), var(--accent-2));
+  --accent-2: var(--accent);
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
+  --accent-line: color-mix(in srgb, var(--accent) 48%, transparent);
+  --accent-text: color-mix(in srgb, var(--accent) 62%, #ffffff);
+  --accent-grad: var(--accent); /* one flat color: a Space has one identity, gradients belong to the frame */
   --on-accent: #ffffff;
+  --success: #57c785;
+  --warning: #e0a84a;
+  --danger: #ef6a62;
+  --diff-add-bg: rgba(87, 199, 133, 0.12);
+  --diff-add-fg: #7ad9a0;
+  --diff-del-bg: rgba(239, 106, 98, 0.12);
+  --diff-del-fg: #f08a83;
+  --row-h: 28px;
+  --toolbar-h: 42px;
+  --tree-indent: 14px;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.32);
   --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.36);
   --shadow-lg: 0 20px 56px rgba(0, 0, 0, 0.52);
@@ -62,7 +74,16 @@
   --bg-raised: #ffffff;
   --bg-sunken: #e9e9eb;
   --border-strong: #c8c8cd;
-  --accent-soft: rgba(91, 140, 255, 0.14);
+  --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+  --accent-line: color-mix(in srgb, var(--accent) 45%, transparent);
+  --accent-text: color-mix(in srgb, var(--accent) 78%, #000000);
+  --success: #1f8a50;
+  --warning: #a86d10;
+  --danger: #c93a32;
+  --diff-add-bg: rgba(31, 138, 80, 0.11);
+  --diff-add-fg: #1a7a46;
+  --diff-del-bg: rgba(201, 58, 50, 0.1);
+  --diff-del-fg: #b5332c;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.08);
   --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.12);
   --shadow-lg: 0 20px 56px rgba(0, 0, 0, 0.18);
@@ -93,4 +114,38 @@ body {
   font-family: var(--font-ui);
   font-size: 13px;
   -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 34%, transparent);
+}
+
+/* Quiet overlay-style scrollbars: tools share one look, and nothing shifts when a list starts to scroll. */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text) 16%, transparent);
+  border: 3px solid transparent;
+  border-radius: 8px;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text) 30%, transparent);
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

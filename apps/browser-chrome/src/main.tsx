@@ -12,7 +12,11 @@ import { AppProvider } from "./store.js";
 import { isSinglePane } from "./toolUrl.js";
 import { applyTheme, getTheme } from "./theme.js";
 
-applyTheme(getTheme()); // restore persisted light/dark theme (§4)
+// The native shell passes the theme on the tool URL (per-tool origins share no storage) and pushes changes through
+// window.__melonSetTheme; the dev host falls back to its own persisted value.
+const urlTheme = new URLSearchParams(window.location.search).get("theme");
+applyTheme(urlTheme === "light" || urlTheme === "dark" ? urlTheme : getTheme());
+(window as unknown as { __melonSetTheme?: (t: "light" | "dark") => void }).__melonSetTheme = applyTheme;
 
 // A `?tool=…` document is a native tool tab → render JUST that pane (the Swift shell draws the chrome);
 // otherwise render the full dev-host composition (sidebar + content + rail).

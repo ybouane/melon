@@ -7,7 +7,12 @@ export function getTheme(): Theme {
 }
 export function applyTheme(t: Theme): void {
   document.documentElement.dataset.theme = t;
-  localStorage.setItem(KEY, t);
+  try {
+    localStorage.setItem(KEY, t);
+  } catch {
+    /* storage can be unavailable; the attribute above is what matters */
+  }
+  window.dispatchEvent(new CustomEvent("melon-theme", { detail: t }));
 }
 export function toggleTheme(): Theme {
   const next: Theme = getTheme() === "dark" ? "light" : "dark";

@@ -29,8 +29,23 @@ const TOOL_TITLE: Record<string, string> = {
   videostudio: "Recording",
 };
 
+/** A tool wears its Space's color. Pale or very dark accents are pulled into a range text and buttons can sit on. */
+function toolAccent(hex: string | undefined): string | null {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex ?? "");
+  if (!m) return null;
+  const n = parseInt(m[1]!, 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => v / 255) as [number, number, number];
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  const h = d === 0 ? 215 : 60 * (max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4);
+  const light = (max + min) / 2;
+  const sat = d === 0 ? 0 : d / (1 - Math.abs(2 * light - 1));
+  return `hsl(${h.toFixed(0)} ${Math.max(sat * 100, d === 0 ? 0 : 45).toFixed(0)}% ${Math.min(Math.max(light * 100, 44), 54).toFixed(0)}%)`;
+}
+
 export function SinglePane(): ReactNode {
-  const { activeSpaceId } = useApp();
+  const { activeSpaceId, spaces } = useApp();
   const q = new URLSearchParams(window.location.search);
   // The tool kind is the URL HOST under a per-tool origin (melon://terminal/), or the ?tool= query in
   // the dev host. Params still ride the query string in both modes.
@@ -38,11 +53,20 @@ export function SinglePane(): ReactNode {
   const Comp = PANE_COMPONENTS[tool];
 
   // Name the tab after the tool (e.g. a file path for the editor) so it doesn't read "127.0.0.1".
+  // Once per document: panes then own the title (the editor's "• " dirty prefix), so a re-render mustn't reset it.
+  const search = window.location.search;
   useEffect(() => {
-    const path = q.get("path");
+    const path = new URLSearchParams(search).get("path");
     const base = TOOL_TITLE[tool] ?? "Melon";
     document.title = tool === "editor" && path ? path.split("/").pop() || base : base;
-  }, [tool, q]);
+  }, [tool, search]);
+
+  const spaceId = q.get("spaceId") ?? activeSpaceId;
+  const accent = toolAccent(spaces.find((sp) => sp.id === spaceId)?.accent);
+  useEffect(() => {
+    if (accent) document.documentElement.style.setProperty("--accent", accent);
+    else document.documentElement.style.removeProperty("--accent");
+  }, [accent]);
 
   if (!Comp) {
     return <div style={fill}>Unknown tool: {String(tool)}</div>;
@@ -70,5 +94,5 @@ const fill: React.CSSProperties = {
   display: "flex",
   flexDirection: "column",
   overflow: "hidden",
-  background: "var(--surface, #1a1b1e)",
+  background: "var(--bg)",
 };
