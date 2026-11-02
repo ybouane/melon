@@ -136,11 +136,11 @@ private struct CommandBarView: View {
         GeometryReader { geo in
             ZStack(alignment: .top) {
                 // Dimming backdrop over the page (Arc) — click outside the box to dismiss.
-                Color.black.opacity(0.30).ignoresSafeArea()
+                Color.black.opacity(0.24).ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture(perform: onCancel)
                 arrowKeys(commandBox)
-                    .frame(width: 680)
+                    .frame(width: min(640, geo.size.width - 48))
                     .padding(.top, max(80, geo.size.height * 0.16))
             }
         }
@@ -184,7 +184,7 @@ private struct CommandBarView: View {
     private var commandBox: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.text)
+                Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.textMuted)
                 TextField(mode == .newTab ? "Search or enter address…" : "Edit address…", text: $text)
                     .textFieldStyle(.plain).font(.system(size: 16)).foregroundStyle(Theme.text)
                     .focused($focused).onSubmit(runSelected)
@@ -202,15 +202,34 @@ private struct CommandBarView: View {
                             Row(candidate: r, highlighted: idx == min(sel, rows.count - 1)) { activate(r) }
                         }
                     }.padding(6)
-                }.frame(maxHeight: 320)
+                }
+                // ScrollView takes all offered height, so it needs the content's own, or short lists leave a blank band.
+                .frame(height: min(344, CGFloat(rows.count) * Row.height + 12))
+                keyHints
             }
         }
         // Opaque background so the bar stays legible over LIGHT web pages (a translucent material let
         // white content bleed through and washed out the gray text/icons).
         .background(Theme.raised)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.raisedBorder, lineWidth: 1))
-        .shadow(color: .black.opacity(0.45), radius: 28, y: 10)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.raisedBorder, lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.42), radius: 32, y: 14)
+    }
+
+    private var keyHints: some View {
+        HStack(spacing: 14) {
+            hint("return", "Open"); hint("option", "Split"); hint("command", "Background")
+            Spacer()
+            Text("esc").font(.system(size: 10, weight: .medium)).padding(.horizontal, 4).padding(.vertical, 1)
+                .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 4))
+            Text("Close")
+        }
+        .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+        .padding(.horizontal, 14).frame(height: 30)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.separator).frame(height: 0.5) }
+    }
+    private func hint(_ symbol: String, _ title: String) -> some View {
+        HStack(spacing: 5) { Image(systemName: symbol).font(.system(size: 9, weight: .semibold)); Text(title) }
     }
 
     /// Multi-modal results (PLAN.md §5): a literal URL first; then matching open-tabs · history · the
@@ -260,6 +279,7 @@ private struct CommandBarView: View {
 }
 
 private struct Row: View {
+    static let height: CGFloat = 36
     let candidate: CommandCandidate
     let highlighted: Bool
     var run: () -> Void
@@ -299,12 +319,13 @@ private struct Row: View {
                         HStack(spacing: 4) { Text("Switch to Tab"); Image(systemName: "arrow.right") }
                             .font(.system(size: 11))
                     }.foregroundStyle(subColor)
-                } else if isCommand {
-                    Image(systemName: "return").font(.system(size: 10)).foregroundStyle(subColor)
+                } else if isCommand && highlighted {
+                    // Only on the row Return will run; on every row it read as a column of noise.
+                    Image(systemName: "return").font(.system(size: 10, weight: .semibold)).foregroundStyle(subColor)
                 }
             }
-            .padding(.horizontal, 10).padding(.vertical, 9)
-            .background(highlightFill, in: RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, 10).frame(height: Self.height)
+            .background(highlightFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hover = $0 }
@@ -314,7 +335,7 @@ private struct Row: View {
 
     // Arc highlights the selected row with the Space accent (a translucent colored pill).
     private var highlightFill: Color {
-        if highlighted { return Theme.accent(nil).opacity(0.85) }
+        if highlighted { return Theme.selectionFill(Theme.look.accentHex) }
         if hover { return Theme.elevatedHover }
         return .clear
     }
