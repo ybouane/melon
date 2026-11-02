@@ -203,6 +203,99 @@ export function parseUnifiedDiff(patch: string): GitFileDiff[] {
   return files.filter((f) => f.path || f.oldPath);
 }
 
+/** Undo git's C-style path quoting (`"a/caf\\303\\251 \\"x\\".txt"`); plain paths pass through. */
+function unquoteGitPath(raw: string): string {
+  if (!raw.startsWith('"') || !raw.endsWith('"')) return raw;
+  const bytes: number[] = [];
+  const body = raw.slice(1, -1);
+  const named: Record<string, number> = { n: 10, t: 9, r: 13, '"': 34, "\\": 92, a: 7, b: 8, f: 12, v: 11 };
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] !== "\\") {
+      bytes.push(...Buffer.from(body[i]!, "utf8"));
+      continue;
+    }
+    const octal = /^[0-7]{3}/.exec(body.slice(i + 1));
+    if (octal) {
+      bytes.push(parseInt(octal[0], 8));
+      i += 3;
+    } else {
+      bytes.push(named[body[++i] ?? ""] ?? 92);
+    }
+  }
+  return Buffer.from(bytes).toString("utf8");
+}
+
+const stripDiffPrefix = (p: string): string => unquoteGitPath(p).replace(/^[ab]\//, "");
+
+/**
+ * Parse a patch for the Git app's viewer. Unlike parseUnifiedDiff this keeps files that have no ---/+++ lines
+ * (binary, pure rename, mode change) by reading the `diff --git` header, reports a deleted file under its real
+ * path, and counts each hunk's lines so a removed `-- comment` is never mistaken for a file header.
+ */
+export function parseDiffDetail(patch: string): GitFileDiff[] {
+  const files: GitFileDiff[] = [];
+  let cur: GitFileDiff | null = null;
+  let hunk: GitDiffHunk | null = null;
+  let oldLeft = 0;
+  let newLeft = 0;
+  for (const line of patch.split("\n")) {
+    if (hunk && (oldLeft > 0 || newLeft > 0)) {
+      if (line.startsWith("+")) {
+        hunk.lines.push({ kind: "add", content: line.slice(1) });
+        newLeft--;
+      } else if (line.startsWith("-")) {
+        hunk.lines.push({ kind: "del", content: line.slice(1) });
+        oldLeft--;
+      } else if (!line.startsWith("\\")) {
+        hunk.lines.push({ kind: "context", content: line.slice(1) });
+        oldLeft--;
+        newLeft--;
+      }
+      continue;
+    }
+    if (line.startsWith("diff --cc ") || line.startsWith("diff --combined ")) {
+      // A conflicted file's combined diff has no two-sided form; the app shows it as a conflict instead.
+      cur = null;
+      hunk = null;
+    } else if (line.startsWith("diff --git ")) {
+      const m = /^diff --git (?:"a\/.*"|a\/.*) ("b\/.*"|b\/.*)$/.exec(line);
+      cur = { path: m ? stripDiffPrefix(m[1]!) : "", hunks: [], binary: false };
+      hunk = null;
+      files.push(cur);
+    } else if (!cur) {
+      continue;
+    } else if (line.startsWith("rename from ") || line.startsWith("copy from ")) {
+      cur.oldPath = unquoteGitPath(line.slice(line.indexOf(" from ") + 6));
+    } else if (line.startsWith("rename to ") || line.startsWith("copy to ")) {
+      cur.path = unquoteGitPath(line.slice(line.indexOf(" to ") + 4));
+    } else if (line.startsWith("--- ")) {
+      // git appends a tab after a path containing spaces.
+      if (line !== "--- /dev/null") cur.path = stripDiffPrefix(line.slice(4).replace(/\t$/, ""));
+    } else if (line.startsWith("+++ ")) {
+      if (line !== "+++ /dev/null") cur.path = stripDiffPrefix(line.slice(4).replace(/\t$/, ""));
+    } else if (line.startsWith("Binary files ") || line === "GIT binary patch") {
+      cur.binary = true;
+    } else if (line.startsWith("@@")) {
+      const m = /@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+      oldLeft = m && m[2] !== undefined ? Number(m[2]) : 1;
+      newLeft = m && m[4] !== undefined ? Number(m[4]) : 1;
+      hunk = {
+        header: line,
+        oldStart: m ? Number(m[1]) : 0,
+        oldLines: oldLeft,
+        newStart: m ? Number(m[3]) : 0,
+        newLines: newLeft,
+        lines: [],
+      };
+      cur.hunks.push(hunk);
+    }
+  }
+  return files.filter((f) => f.path);
+}
+
+/** Stable output for parseDiffDetail whatever the user's diff.* config says. */
+const DIFF_FLAGS = ["--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"];
+
 const SEP = "\x1f"; // unit separator for --pretty fields (safe inside commit subjects)
 
 export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
@@ -226,6 +319,27 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const args = ["diff", ...(staged ? ["--cached"] : [])];
         if (path) args.push("--", path);
         return parseUnifiedDiff(await gitRaw(space, args));
+      },
+      "git.diffDetail": async ({ spaceId, path, staged, untracked, commit }) => {
+        const space = await ctx.requireSpace(spaceId);
+        if (commit !== undefined) {
+          if (!/^[0-9a-f]{7,64}$/i.test(commit)) throw new Error("invalid commit");
+          const args = ["show", "--format=", ...DIFF_FLAGS, "-M", "-m", "--first-parent", commit];
+          if (path) args.push("--", path);
+          return parseDiffDetail(await gitRaw(space, args));
+        }
+        if (untracked) {
+          if (!path || /[\0\r\n]/.test(path)) throw new Error("invalid path");
+          // `git diff --no-index` exits 1 when the files differ, which is the point here; a function alias turns
+          // that into success on both the local and the ssh path, and still fails on a real error (exit 128+).
+          const noIndex = `!f() { git diff --no-index ${DIFF_FLAGS.join(" ")} -- /dev/null "$1"; test $? -le 1; }; f`;
+          return parseDiffDetail(
+            await gitRaw(space, ["-c", `alias.melon-new-file=${noIndex}`, "melon-new-file", path]),
+          );
+        }
+        const args = ["diff", ...(staged ? ["--cached"] : []), ...DIFF_FLAGS, "-M"];
+        if (path) args.push("--", path);
+        return parseDiffDetail(await gitRaw(space, args));
       },
       "git.stage": async ({ spaceId, paths }) => {
         const space = await ctx.requireSpace(spaceId);

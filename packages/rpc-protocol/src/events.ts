@@ -51,6 +51,8 @@ export interface CoreEvents {
   "lsp.diagnostics": { spaceId: string; path: string; diagnostics: LspDiagnostic[] };
   /** Remote (ssh) terminal connection lifecycle; `id` is the terminal/stream id. */
   "pty.status": PtyStatusEvent;
+  /** A terminal's process ended; sent just before its stream closes. `exitCode` is what the shell (or ssh) returned. */
+  "pty.exited": { spaceId: string; id: string; sid?: string; exitCode: number };
   /** Remote (ssh) language-server connection lifecycle. */
   "lsp.status": LspStatusEvent;
   "agent.event": {

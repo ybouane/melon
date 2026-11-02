@@ -43,6 +43,10 @@ export interface Space {
   icon?: string;
   /** Accent color (hex) for per-Space theming. */
   accent?: string;
+  /** The gradient's second color (hex). Absent derives a family from `accent`. */
+  accent2?: string | null;
+  /** This Space's own window background (noise|gradient|aurora|glass|midnight|paper). Absent uses the browser-wide choice. */
+  background?: string | null;
   /**
    * The project root. Usually present (folder-backed Space). Absent → a pure browse
    * Space (just tabs). Multi-root is a possible later extension; the model assumes one.

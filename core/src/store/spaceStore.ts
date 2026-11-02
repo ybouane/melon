@@ -112,6 +112,8 @@ export class SpaceStore {
     profileId?: string;
     icon?: string;
     accent?: string;
+    accent2?: string;
+    background?: string;
   }): Promise<Space> {
     const id = randomUUID();
     // Never persist an empty folder binding (`{}`) — a folder must have a path; otherwise drop it so it
@@ -128,6 +130,8 @@ export class SpaceStore {
       name: input.name,
       icon: input.icon,
       accent: input.accent,
+      accent2: input.accent2,
+      background: input.background,
       folder,
       profileId: asProfileId(profileId),
       pinned: [],

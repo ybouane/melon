@@ -118,6 +118,47 @@ export async function remoteTree(host: string, root: string, dir: string): Promi
 export const remoteRead = (host: string, root: string, path: string): Promise<string> =>
   sshExec(host, `cd ${rootArg(root)} && cat -- ${q(path)}`, undefined, { idempotent: true });
 
+/// Metadata for one remote path. GNU and BSD `stat` differ, so try both; every line after the kind is best effort.
+export async function remoteStat(
+  host: string,
+  root: string,
+  path: string,
+): Promise<{ exists: boolean; kind?: "file" | "dir"; size?: number; mtime?: number; writable?: boolean }> {
+  const p = q(path);
+  const out = await sshExec(
+    host,
+    `cd ${rootArg(root)} && if [ -e ${p} ]; then ` +
+      `if [ -d ${p} ]; then echo dir; else echo file; fi; ` +
+      `if [ -w ${p} ]; then echo w; else echo r; fi; ` +
+      `if [ -d ${p} ]; then echo; else wc -c < ${p} 2>/dev/null || echo; fi; ` +
+      `stat -c %Y ${p} 2>/dev/null || stat -f %m ${p} 2>/dev/null || echo; ` +
+      `else echo missing; fi`,
+    undefined,
+    { idempotent: true },
+  );
+  return parseRemoteStat(out);
+}
+
+export function parseRemoteStat(out: string): {
+  exists: boolean;
+  kind?: "file" | "dir";
+  size?: number;
+  mtime?: number;
+  writable?: boolean;
+} {
+  const [kind, access, size, mtime] = out.split("\n").map((l) => l.trim());
+  if (kind !== "file" && kind !== "dir") return { exists: false };
+  const num = (s: string | undefined) => (s && /^\d+$/.test(s) ? Number(s) : undefined);
+  const seconds = num(mtime);
+  return {
+    exists: true,
+    kind,
+    writable: access === "w",
+    size: num(size),
+    mtime: seconds === undefined ? undefined : seconds * 1000,
+  };
+}
+
 /// Read a (possibly binary) file as base64 — used to preview images/PDFs/media without corrupting bytes.
 export const remoteReadBase64 = (host: string, root: string, path: string): Promise<string> =>
   sshExec(host, `cd ${rootArg(root)} && base64 < ${q(path)}`, undefined, { idempotent: true }).then((s) =>

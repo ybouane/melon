@@ -3,7 +3,7 @@
  * §9.3). Virtualized (one level per request); a chokidar watcher per open Space emits
  * incremental fs.changed events.
  */
-import { readFile, readdir, mkdir, rename, rm, stat, writeFile, cp } from "node:fs/promises";
+import { access, constants, cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { execFile, spawn } from "node:child_process";
 import type { Dirent } from "node:fs";
 import {
@@ -17,6 +17,7 @@ import {
   remoteDelete,
   remoteCopy,
   remoteUpload,
+  remoteStat,
 } from "./remote-fs.js";
 import { basename, dirname, relative } from "node:path";
 import chokidar, { type FSWatcher } from "chokidar";
@@ -191,6 +192,25 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const abs = ctx.resolveInSpace(space, path);
         await mkdir(dirname(abs), { recursive: true });
         await writeFile(abs, Buffer.from(dataBase64, "base64"));
+      },
+      // Metadata for one path (Quick Look, external-change checks, the editor's read-only state). A missing path
+      // is an answer rather than an error, so callers can tell "deleted" from "couldn't ask".
+      "fs.stat": async ({ spaceId, path }) => {
+        const space = await ctx.requireSpace(spaceId);
+        if (space.folder?.ssh) return remoteStat(space.folder.ssh, space.folder.path ?? "~", path);
+        const abs = ctx.resolveInSpace(space, path);
+        let s: Awaited<ReturnType<typeof stat>>;
+        try {
+          s = await stat(abs);
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code === "ENOENT") return { exists: false };
+          throw e;
+        }
+        const writable = await access(abs, constants.W_OK).then(
+          () => true,
+          () => false,
+        );
+        return { exists: true, kind: s.isDirectory() ? "dir" : "file", size: s.size, mtime: s.mtimeMs, writable };
       },
       // Reveal a LOCAL file/folder in macOS Finder. No-op for remote SSH spaces (can't reveal a remote path
       // in the local Finder). `open -R` via execFile (no shell → no injection).

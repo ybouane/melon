@@ -46,6 +46,8 @@ export interface RpcMethods {
       profileId?: string;
       icon?: string;
       accent?: string;
+      accent2?: string;
+      background?: string;
     };
     result: Space;
   };
@@ -76,11 +78,24 @@ export interface RpcMethods {
   "fs.copy": { params: { spaceId: SpaceId; from: string; to: string }; result: void };
   "fs.upload": { params: { spaceId: SpaceId; path: string; dataBase64: string }; result: void };
   "fs.reveal": { params: { spaceId: SpaceId; path: string }; result: { ok: boolean; remote?: boolean } };
+  /** Metadata for one path, local or remote. A missing path resolves `exists: false` rather than rejecting. */
+  "fs.stat": {
+    params: { spaceId: SpaceId; path: string };
+    result: { exists: boolean; kind?: "file" | "dir"; size?: number; mtime?: number; writable?: boolean };
+  };
 
   // ── git (assumes the Space's folder IS the repo — PLAN.md §9.4) ──────────────
   "git.status": { params: { spaceId: SpaceId }; result: GitStatus };
   "git.diff": {
     params: { spaceId: SpaceId; path?: string; staged?: boolean };
+    result: GitFileDiff[];
+  };
+  /**
+   * The Git app's diff: like git.diff but keeps binary, rename-only and mode-only files, and also covers an
+   * untracked file (`untracked`) or a whole commit (`commit`, against its first parent).
+   */
+  "git.diffDetail": {
+    params: { spaceId: SpaceId; path?: string; staged?: boolean; untracked?: boolean; commit?: string };
     result: GitFileDiff[];
   };
   "git.stage": { params: { spaceId: SpaceId; paths: string[] }; result: void };

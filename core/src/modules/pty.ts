@@ -178,9 +178,10 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           ctx.streamOut({ t: "stream.data", streamId: id, data });
           if (sid) appendScroll(sid, data);
         });
-        p.onExit(() => {
+        p.onExit(({ exitCode }) => {
           session.alive = false;
           if (sid) flush(sid);
+          ctx.bus.emit("pty.exited", { spaceId, id, sid, exitCode });
           ctx.streamOut({ t: "stream.close", streamId: id });
           terms.delete(id);
         });
