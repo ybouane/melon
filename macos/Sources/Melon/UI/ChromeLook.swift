@@ -232,8 +232,25 @@ struct ActiveTabPill: View {
 
 /// Everything behind the transparent split: the blur (translucent modes), the Space's gradient or flat tone, and grain.
 /// A Space switch cross-fades the image layer, so all regions change together rather than stepping a flat color.
+///
+/// The blur is the system's own material. On macOS 26 and later that is Liquid Glass (`NSGlassEffectView`), tinted toward the
+/// Space color by the glass itself, so the desktop stays visible through it; earlier systems get a behind-window
+/// `NSVisualEffectView` with the tint laid on top.
 final class ChromeBackgroundView: NSView {
-    private let glass = NSVisualEffectView()
+    private let glass: NSView = {
+        if #available(macOS 26, *) {
+            let g = NSGlassEffectView()
+            g.style = .regular
+            g.cornerRadius = 0          // the window's own corner mask shapes it
+            g.contentView = NSView()
+            return g
+        }
+        let v = NSVisualEffectView()
+        v.blendingMode = .behindWindow
+        v.state = .active
+        v.material = .hudWindow
+        return v
+    }()
     // Real subviews, not bare sublayers: AppKit keeps subview layers above any sublayer, which hid these under the blur.
     private let surfaceView = NSView()
     private let grainView = NSView()
@@ -245,10 +262,7 @@ final class ChromeBackgroundView: NSView {
 
     private func setup() {
         wantsLayer = true
-        glass.blendingMode = .behindWindow
-        glass.state = .active
-        glass.material = .hudWindow
-        glass.appearance = NSAppearance(named: .darkAqua)   // stable dark blur, however light the desktop is
+        glass.appearance = NSAppearance(named: .darkAqua)   // stable dark glass under light text, however light the desktop is
         glass.frame = bounds; glass.autoresizingMask = [.width, .height]
         glass.isHidden = true
         addSubview(glass)
@@ -270,11 +284,16 @@ final class ChromeBackgroundView: NSView {
         case .noise:
             image = Self.flatImage(Theme.nsFrame(hex))
         case .glass:
-            image = Self.flatImage(Theme.nsFrame(hex))
-            opacity = Float(min(0.8, frost * 0.55))
+            if #available(macOS 26, *) {
+                // The glass tints itself; a layer on top would only flatten it.
+                image = nil
+            } else {
+                image = Self.flatImage(Theme.nsFrame(hex))
+                opacity = Float(min(0.8, frost * 0.55))
+            }
         case .aurora:
             image = Theme.meshImage(hex, hex2: hex2, mode: .gradient)
-            opacity = Float(0.35 + frost * 0.5)
+            opacity = Float(0.3 + frost * 0.45)
         case .gradient, .midnight, .paper:
             image = Theme.meshImage(hex, hex2: hex2, mode: mode)
         }
@@ -289,6 +308,12 @@ final class ChromeBackgroundView: NSView {
         }
         surface.contents = image
         surface.opacity = opacity
+        if #available(macOS 26, *), let g = glass as? NSGlassEffectView {
+            // Tint strength follows the Tint slider: from a whisper of the Space color to a clearly colored pane. The
+            // tint leans dark so the sidebar's light text holds up over a bright desktop.
+            let ink = Theme.nsFrame(hex).blended(withFraction: 0.45, of: .black) ?? Theme.nsFrame(hex)
+            g.tintColor = mode == .glass ? ink.withAlphaComponent(0.3 + frost * 0.45) : nil
+        }
         grain.opacity = Float(noise * (mode == .paper ? 0.05 : 0.11)) * (mode == .glass ? 0.4 : 1)
         CATransaction.commit()
     }
