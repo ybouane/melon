@@ -1,22 +1,50 @@
 /**
- * Agents pane (PLAN.md §7, §13) — a premium coding-agent chat on par with Claude Code / Codex.
+ * Agents pane (PLAN.md §7, §13): a coding-agent conversation in the spirit of T3 Code. The tab IS the session.
  *
- * A session picks a PLATFORM up front (Claude | Codex | …), fixed for its life; the MODEL and
- * permission mode can change mid-session. Claude is driven by the official Claude Agent SDK (spawns the logged-in
- * `claude` binary) as ONE long-lived multi-turn session. The pane renders markdown + code, collapsible
- * tool-call cards, live token streaming, and inline permission prompts; the composer has command
- * history (↑/↓), Enter-to-send / Shift+Enter newline, and a control footer (mode · model · stop).
- * The tab title + favicon reflect the session state (processing · needs-you · done).
+ * - A new session opens on a centered composer that asks what to build, with recent sessions underneath. The provider,
+ *   model, effort, permission mode and branch sit on the composer, so starting is one step.
+ * - The conversation reads as turns: your prompt, then the agent's words, a compact work log ("Read harvest.ts",
+ *   "Ran npm test", "Edited harvest.ts +3 −1") and inline approval cards. Each turn ends with the files it changed.
+ * - A Changes panel beside the conversation shows the diffs, using the Git tool's diff view.
+ *
+ * Claude is driven by the Claude Agent SDK as one long-lived multi-turn session; the model and permission mode can
+ * change mid-session, the provider can't. The tab title and favicon follow the session's state.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { useClient, useCoreEvent } from "@melon/client";
-import type { AgentEvent, AgentRun, AgentRunId, AgentState, PlatformInfo } from "@melon/types";
+import type {
+  AgentEvent,
+  AgentRun,
+  AgentRunId,
+  AgentState,
+  GitFileDiff,
+  GitFileStatus,
+  PlatformInfo,
+} from "@melon/types";
 import { paneParams } from "./util.js";
 import { toolURL } from "../toolUrl.js";
 import { EffortSlider, type Effort } from "../components/EffortSlider.js";
+import { fileIconName, LineIcon } from "./gitIcons.js";
+import { FileDiffPanel, type DiffData, type DiffView } from "./gitDiffView.js";
+import { GIT_CSS } from "./gitStyles.js";
+import {
+  baseName,
+  buildItems,
+  buildTurns,
+  describeTool,
+  duration,
+  mentionAt,
+  relTime,
+  shortPath,
+  type Block,
+  type FileChange,
+  type Item,
+  type StepIcon,
+  type Turn,
+} from "./agentModel.js";
 
 const lsGet = (k: string): string | null => {
   try {
@@ -35,35 +63,6 @@ const lsSet = (k: string, v: string): void => {
 const kfmt = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n));
 
 marked.setOptions({ gfm: true, breaks: true });
-
-/** Group consecutive tool calls into ONE collapsible block (summarised as "N tool calls" when folded, so
- *  a finished run doesn't leave a stack of empty hr-like cards). Messages/permissions render inline. */
-function renderBlocks(
-  items: Item[],
-  onRespond: (id: string, allow: boolean) => void,
-  busy: boolean,
-  openFile: (p: string) => void,
-): ReactNode[] {
-  const out: ReactNode[] = [];
-  let group: Extract<Item, { kind: "tool" }>[] = [];
-  const flush = (key: string, live: boolean) => {
-    if (!group.length) return;
-    out.push(<ToolGroup key={key} tools={group} live={live} />);
-    group = [];
-  };
-  items.forEach((it, i) => {
-    if (it.kind === "tool") {
-      group.push(it);
-      return;
-    }
-    // The trailing tool group is "live" only while the agent is still working.
-    flush(`g${i}`, false);
-    if (it.kind === "perm") out.push(<Row key={i} item={it} onRespond={onRespond} openFile={openFile} />);
-    else out.push(<Row key={i} item={it} onRespond={onRespond} openFile={openFile} />);
-  });
-  flush("gEnd", busy);
-  return out;
-}
 
 // ── Platform brand logos (official SVG marks, simple-icons) ──────────────────────────────────────
 const PLATFORM_LOGOS: Record<string, { d: string; color: string }> = {
@@ -103,12 +102,7 @@ function PlatformLogo({ id, size = 20 }: { id: string; size?: number }): ReactNo
 
 /** Premium animated indicator — a dual-arc conic ring with a soft glow (not the overused spinner glyph). */
 function Spinner({ size = 14, color }: { size?: number; color?: string }): ReactNode {
-  return (
-    <span
-      className="agent-spinner"
-      style={{ width: size, height: size, ...(color ? { ["--sp" as string]: color } : {}) }}
-    />
-  );
+  return <span className="agent-spinner" style={{ width: size, height: size, ...(color ? { color } : {}) }} />;
 }
 
 // ── State → visual language ──────────────────────────────────────────────────────────────────
@@ -139,19 +133,11 @@ const SLASH_COMMANDS = [
 // Project-local custom slash commands (e.g. /goal) live in .claude/commands and aren't enumerable here,
 // but typing any "/name" still sends it through — the inline menu just autocompletes the known ones.
 // Composer control icons (premium footer).
-const ICON = {
-  plus: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
-  send: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',
-  stop: '<svg viewBox="0 0 24 24" width="13" height="13"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></svg>',
-  shield:
-    '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.4-3 7.6-7 9-4-1.4-7-4.6-7-9V6z"/></svg>',
-  warn: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg>',
-};
 const PERM_MODES = [
-  { id: "plan", label: "Plan", desc: "Read-only — proposes a plan first" },
-  { id: "default", label: "Ask", desc: "Asks before each action" },
-  { id: "acceptEdits", label: "Accept edits", desc: "Auto-approves file edits" },
-  { id: "bypassPermissions", label: "Full access", desc: "No prompts — use with care" },
+  { id: "plan", label: "Plan", desc: "Reads and proposes a plan before changing anything" },
+  { id: "default", label: "Ask", desc: "Asks before edits and commands" },
+  { id: "acceptEdits", label: "Accept edits", desc: "Edits files freely, asks before commands" },
+  { id: "bypassPermissions", label: "Full access", desc: "Never asks. Use with care" },
 ];
 const PERM_LABEL: Record<string, string> = Object.fromEntries(PERM_MODES.map((m) => [m.id, m.label]));
 
@@ -178,80 +164,45 @@ function renderMarkdown(text: string): string {
   return DOMPurify.sanitize(marked.parse(text, { async: false }) as string);
 }
 
-// ── Conversation model: fold the raw event stream into ordered render items ─────────────────────
-type Item =
-  | { kind: "msg"; role: "user" | "assistant" | "system"; text: string; streaming?: boolean }
-  | { kind: "tool"; id: string; tool: string; args: unknown; result?: unknown; isError?: boolean; done: boolean }
-  | { kind: "perm"; id: string; question: string; options: string[] };
-
-function buildItems(
-  events: AgentEvent[],
-  resolvedPerms: Set<string>,
-): { items: Item[]; usage?: { i: number; o: number; cost?: number } } {
-  const items: Item[] = [];
-  let delta = "";
-  let usage: { i: number; o: number; cost?: number } | undefined;
-  const flushDelta = (): void => {
-    if (delta) {
-      items.push({ kind: "msg", role: "assistant", text: delta, streaming: true });
-      delta = "";
-    }
-  };
-  for (const e of events) {
-    switch (e.t) {
-      case "delta":
-        delta += e.text;
-        break;
-      case "message":
-        // A full assistant message supersedes any streamed buffer for the same turn.
-        if (e.role === "assistant") delta = "";
-        items.push({ kind: "msg", role: e.role, text: e.text });
-        break;
-      case "tool_call":
-        flushDelta();
-        items.push({ kind: "tool", id: e.id, tool: e.tool, args: e.args, done: false });
-        break;
-      case "tool_result": {
-        const t = [...items].reverse().find((x) => x.kind === "tool" && x.id === e.id) as
-          Extract<Item, { kind: "tool" }> | undefined;
-        if (t) {
-          t.result = e.result;
-          t.isError = e.isError;
-          t.done = true;
-        }
-        break;
-      }
-      case "permission_request":
-        if (!resolvedPerms.has(e.id))
-          items.push({
-            kind: "perm",
-            id: e.id,
-            question: e.tool,
-            options: Array.isArray(e.args) ? (e.args as string[]) : [],
-          });
-        break;
-      case "usage":
-        usage = { i: e.inputTokens, o: e.outputTokens, cost: e.costUsd };
-        break;
-      default:
-        break;
-    }
-  }
-  // Trailing in-progress stream.
-  if (delta) items.push({ kind: "msg", role: "assistant", text: delta, streaming: true });
-  return { items, usage };
+/** Line icons the work log needs on top of the Git tool's set (16px grid, 1.6 stroke). */
+const STEP_PATHS: Record<StepIcon, string> = {
+  file: "M4 2.25h5l3.25 3.25v8.25H4ZM9 2.25V5.5h3.25",
+  edit: "M3 13l.75-3L10.5 3.25l2.25 2.25L6 12.25ZM9.25 4.5l2.25 2.25",
+  terminal: "M2.5 3.25h11v9.5h-11ZM5 6.25 7 8l-2 1.75M8.5 10h2.5",
+  search: "M7 2.75a4.25 4.25 0 1 0 0 8.5 4.25 4.25 0 0 0 0-8.5ZM10.25 10.25 13.5 13.5",
+  globe:
+    "M8 2.25a5.75 5.75 0 1 0 0 11.5 5.75 5.75 0 0 0 0-11.5ZM2.25 8h11.5M8 2.25c1.6 1.6 2.4 3.5 2.4 5.75S9.6 12.15 8 13.75M8 2.25C6.4 3.85 5.6 5.75 5.6 8s.8 4.15 2.4 5.75",
+  agent:
+    "M8 2.5l1.3 3.2L12.5 7 9.3 8.3 8 11.5 6.7 8.3 3.5 7l3.2-1.3ZM12.5 11l.55 1.45L14.5 13l-1.45.55L12.5 15l-.55-1.45L10.5 13l1.45-.55Z",
+  list: "M6 4h7M6 8h7M6 12h7M3 4h.01M3 8h.01M3 12h.01",
+  tool: "M10.75 2.75a3 3 0 0 0-2.9 3.8L3 11.4 4.6 13l4.85-4.85a3 3 0 0 0 3.8-2.9l-1.7 1.7-1.75-.25-.25-1.75Z",
+};
+function StepGlyph({ icon, size = 14 }: { icon: StepIcon; size?: number }): ReactNode {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d={STEP_PATHS[icon]} />
+    </svg>
+  );
 }
 
-function previewArgs(args: unknown): string {
-  if (args == null) return "";
-  if (typeof args === "string") return args;
-  try {
-    const s = JSON.stringify(args);
-    return s.length > 80 ? s.slice(0, 80) + "…" : s;
-  } catch {
-    return "";
-  }
-}
+const SEND_SVG =
+  '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3.5M3.75 7.5 8 3.25l4.25 4.25"/></svg>';
+const STOP_SVG =
+  '<svg viewBox="0 0 16 16" width="12" height="12"><rect x="3" y="3" width="10" height="10" rx="2.25" fill="currentColor"/></svg>';
+const PAPERCLIP_SVG =
+  '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13 7.5 8.1 12.4a3 3 0 0 1-4.25-4.25l5.3-5.3a2 2 0 0 1 2.85 2.85l-5.3 5.3a1 1 0 0 1-1.4-1.4L10.2 4.7"/></svg>';
+const SHIELD_SVG =
+  '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M8 2 13 4v3.5c0 3-2 5.2-5 6.5-3-1.3-5-3.5-5-6.5V4Z"/></svg>';
 
 export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const client = useClient();
@@ -264,21 +215,38 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const [resolved, setResolved] = useState<Set<string>>(new Set());
   const [composer, setComposer] = useState("");
   const [creating, setCreating] = useState(true); // start in the new-session flow
-  // Defaults persist across sessions — the last platform/model/engine/effort becomes the new default.
+  // Defaults persist across sessions — the last platform/model/effort becomes the new default.
   const [draftPlatform, setDraftPlatform] = useState<string | null>(() => lsGet("melon.agent.platform"));
   const [draftModel, setDraftModel] = useState<string>(() => lsGet("melon.agent.model") ?? "");
-  const [permMode, setPermMode] = useState<string>("default");
+  const [permMode, setPermMode] = useState<string>(() => lsGet("melon.agent.perm") ?? "default");
   const [effort, setEffort] = useState<Effort>(() => (lsGet("melon.agent.effort") as Effort) ?? "high");
-  // Persist the picks so they're the default next time.
+  const [thinking, setThinking] = useState(true);
+  const [slashSel, setSlashSel] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const [menuOpen, setMenuOpen] = useState<"perm" | "model" | "more" | null>(null);
+  const [attachments, setAttachments] = useState<{ name: string; dataUrl: string }[]>([]);
+  const [dragOver, setDragOver] = useState(false);
+  const [mention, setMention] = useState<{ start: number; query: string; hits: string[]; sel: number } | null>(null);
+  const [changesOpen, setChangesOpen] = useState(false);
+  const [changesFocus, setChangesFocus] = useState<string | null>(null);
+  const [git, setGit] = useState<{ branch: string; files: GitFileStatus[] } | null>(null);
+  const [now, setNow] = useState(Date.now());
+  const imgInput = useRef<HTMLInputElement>(null);
+  const logRef = useRef<HTMLDivElement>(null);
+  const stickToBottom = useRef(true);
+  const taRef = useRef<HTMLTextAreaElement>(null);
+  const historyRef = useRef<string[]>([]);
+  const histIdxRef = useRef(-1);
+
   useEffect(() => {
     if (draftPlatform) lsSet("melon.agent.platform", draftPlatform);
   }, [draftPlatform]);
   useEffect(() => {
     if (draftModel) lsSet("melon.agent.model", draftModel);
   }, [draftModel]);
-  useEffect(() => {
-    lsSet("melon.agent.effort", effort);
-  }, [effort]);
+  useEffect(() => lsSet("melon.agent.effort", effort), [effort]);
+  useEffect(() => lsSet("melon.agent.perm", permMode), [permMode]);
+
   // When platforms load, default to a sensible platform/model if none (or an invalid one) is selected.
   useEffect(() => {
     if (platforms.length === 0) return;
@@ -293,17 +261,6 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       if (m) setDraftModel(m.id);
     }
   }, [platforms, draftPlatform]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [thinking, setThinking] = useState(true);
-  const [slashSel, setSlashSel] = useState(0); // highlighted inline slash item
-  const [slashDismissed, setSlashDismissed] = useState(false);
-  const [menuOpen, setMenuOpen] = useState<"perm" | "model" | null>(null); // footer popover
-  const [attachments, setAttachments] = useState<{ name: string; dataUrl: string }[]>([]);
-  const imgInput = useRef<HTMLInputElement>(null);
-
-  const listEndRef = useRef<HTMLDivElement>(null);
-  const taRef = useRef<HTMLTextAreaElement>(null);
-  const historyRef = useRef<string[]>([]);
-  const histIdxRef = useRef(-1);
 
   const refreshRuns = useCallback(() => {
     if (!spaceId) return;
@@ -311,6 +268,14 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       .call("agents.list", { spaceId })
       .then(setRuns)
       .catch(() => {});
+  }, [client, spaceId]);
+
+  const refreshGit = useCallback(() => {
+    if (!spaceId) return;
+    client
+      .call("git.status", { spaceId })
+      .then((s) => setGit({ branch: s.branch, files: s.files }))
+      .catch(() => setGit(null));
   }, [client, spaceId]);
 
   useEffect(() => {
@@ -327,12 +292,11 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       })
       .catch(() => {});
     refreshRuns();
-  }, [client, refreshRuns]);
+    refreshGit();
+  }, [client, refreshRuns, refreshGit]);
 
-  // Dynamic model detection (PLAN.md §7) — once a platform is authenticated, ask the Core for the models
-  // the user ACTUALLY has access to (it queries the provider per-platform when an API key is set, else
-  // returns the curated list) and merge them into the picker. The detectedRef guards against re-running on
-  // the platforms-state churn; `force` re-detects after a sign-in / key change.
+  // Dynamic model detection (PLAN.md §7): once a platform is authenticated, ask the Core for the models the user
+  // actually has. The ref guards against re-running on platform-state churn; `force` re-detects after a key change.
   const detectedRef = useRef<Set<string>>(new Set());
   const detectFor = useCallback(
     (platformId: string | null, force = false) => {
@@ -351,7 +315,6 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     },
     [client],
   );
-  // Detect when the selected platform changes (auth is usually already done by then).
   useEffect(() => {
     detectFor(draftPlatform);
   }, [draftPlatform, detectFor]);
@@ -368,29 +331,51 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   useCoreEvent("agent.updated", () => refreshRuns());
   useCoreEvent("agent.event", (p) => {
     setEventsByRun((m) => ({ ...m, [p.runId]: [...(m[p.runId] ?? []), p.event] }));
+    if (
+      p.event.t === "tool_result" ||
+      p.event.t === "file_changed" ||
+      (p.event.t === "status" && p.event.state === "done")
+    )
+      refreshGit();
   });
 
   // Load transcript history when switching to a session we haven't streamed yet.
   useEffect(() => {
-    if (!activeRun) return;
-    if (eventsByRun[activeRun]) return;
+    if (!activeRun || eventsByRun[activeRun]) return;
     client
       .call("agents.history", { runId: activeRun })
-      .then((evs) => {
-        setEventsByRun((m) => (m[activeRun] ? m : { ...m, [activeRun]: evs }));
-      })
+      .then((evs) => setEventsByRun((m) => (m[activeRun] ? m : { ...m, [activeRun]: evs })))
       .catch(() => {});
   }, [client, activeRun, eventsByRun]);
 
   const current = activeRun ? (runs.find((r) => r.id === activeRun) ?? null) : null;
   const events = activeRun ? (eventsByRun[activeRun] ?? []) : [];
   const { items, usage } = useMemo(() => buildItems(events, resolved), [events, resolved]);
+  const turns = useMemo(() => buildTurns(items), [items]);
   const state: AgentState = current?.state ?? "done";
   const busy = state === "thinking" || state === "running";
+  const sessionFiles = useMemo(() => {
+    const m = new Map<string, FileChange>();
+    for (const t of turns) for (const f of t.files) m.set(f.path, f);
+    return [...m.values()];
+  }, [turns]);
 
+  // A live clock for "Working for 12s", only while something is running.
   useEffect(() => {
-    listEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [items.length, activeRun]);
+    if (!busy) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [busy]);
+
+  // Follow the conversation while it grows, unless you've scrolled up to read.
+  useLayoutEffect(() => {
+    const el = logRef.current;
+    if (el && stickToBottom.current) el.scrollTop = el.scrollHeight;
+  }, [items, activeRun]);
+  const onLogScroll = () => {
+    const el = logRef.current;
+    if (el) stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  };
 
   // Reflect session state in the tab title + favicon.
   useEffect(() => {
@@ -409,8 +394,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     link.href = faviconFor(state);
   }, [creating, current, state]);
 
-  // Upload any attached images into the project and return [text + image-path references] (every harness
-  // can then Read the image by path — works local + remote without a per-adapter content model).
+  // Upload any attached images into the project and return [text + image-path references] (every harness can then
+  // Read the image by path — works local + remote without a per-adapter content model).
   const withAttachments = async (text: string): Promise<string> => {
     if (!attachments.length || !spaceId) return text;
     const refs: string[] = [];
@@ -438,6 +423,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     });
     historyRef.current = [firstPrompt];
     histIdxRef.current = -1;
+    stickToBottom.current = true;
     setActiveRun(run.id);
     setCreating(false);
     setComposer("");
@@ -453,14 +439,14 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     }
     historyRef.current.unshift(text);
     histIdxRef.current = -1;
+    stickToBottom.current = true;
     setComposer("");
     void withAttachments(text)
       .then((msg) => client.call("agents.sendMessage", { runId: activeRun, text: msg }))
       .catch(() => {});
   };
 
-  // Inline slash autocomplete (Claude Code-style): the menu is derived from the composer text when it
-  // starts with "/" and has no space yet. Selecting inserts the command + a space (ready for args / ⏎).
+  // Inline slash autocomplete: derived from the composer text when it starts with "/" and has no space yet.
   const slashMatch = /^\/(\S*)$/.exec(composer);
   const slashItems = slashMatch
     ? SLASH_COMMANDS.filter((s) => s.cmd.slice(1).toLowerCase().startsWith(slashMatch[1]!.toLowerCase()))
@@ -473,6 +459,40 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     setSlashSel(0);
     requestAnimationFrame(() => taRef.current?.focus());
   };
+
+  // "@" mentions a project file: search as you type, insert the path.
+  const mentionSeq = useRef(0);
+  const updateMention = (text: string, caret: number) => {
+    const m = mentionAt(text, caret);
+    if (!m || !spaceId) {
+      setMention(null);
+      return;
+    }
+    const seq = ++mentionSeq.current;
+    setMention((cur) => ({ start: m.start, query: m.query, hits: cur?.hits ?? [], sel: 0 }));
+    if (m.query.length < 1) return;
+    client
+      .call("search.files", { spaceId, query: m.query, limit: 8 })
+      .then((hits) => {
+        if (seq === mentionSeq.current) setMention({ start: m.start, query: m.query, hits, sel: 0 });
+      })
+      .catch(() => {});
+  };
+  const pickMention = (path: string) => {
+    if (!mention) return;
+    const end = mention.start + 1 + mention.query.length;
+    const next = composer.slice(0, mention.start) + "@" + path + " " + composer.slice(end);
+    setComposer(next);
+    setMention(null);
+    requestAnimationFrame(() => {
+      const ta = taRef.current;
+      if (!ta) return;
+      ta.focus();
+      const pos = mention.start + path.length + 2;
+      ta.setSelectionRange(pos, pos);
+    });
+  };
+
   const attachImages = async (files: FileList | File[]) => {
     const add: { name: string; dataUrl: string }[] = [];
     for (const f of Array.from(files)) {
@@ -494,8 +514,11 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   };
   // Open a file referenced in agent output as a native editor tab.
   const openFile = useCallback(
-    (path: string) => {
-      window.open(toolURL("editor", spaceId ? { spaceId, path } : { path }), "_blank");
+    (path: string, line?: number) => {
+      const params: Record<string, string> = { path };
+      if (spaceId) params.spaceId = spaceId;
+      if (line) params.line = String(line);
+      window.open(toolURL("editor", params), "_blank");
     },
     [spaceId],
   );
@@ -520,8 +543,32 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     setPermMode(mode);
     if (activeRun && !creating) void client.call("agents.setPermission", { runId: activeRun, mode }).catch(() => {});
   };
+  const newSession = () => {
+    setCreating(true);
+    setActiveRun(null);
+    setChangesOpen(false);
+    requestAnimationFrame(() => taRef.current?.focus());
+  };
 
   const onComposerKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mention && mention.hits.length) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const d = e.key === "ArrowDown" ? 1 : -1;
+        setMention({ ...mention, sel: (mention.sel + d + mention.hits.length) % mention.hits.length });
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        pickMention(mention.hits[mention.sel]!);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setMention(null);
+        return;
+      }
+    }
     // The inline slash menu owns the arrow/enter/tab keys while it's open.
     if (showSlash) {
       if (e.key === "ArrowDown") {
@@ -545,7 +592,12 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         return;
       }
     }
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Escape" && busy) {
+      e.preventDefault();
+      stop();
+      return;
+    }
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       send();
       return;
@@ -563,19 +615,16 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     }
   };
 
-  // Autogrow the textarea: ONE row when empty, growing to a 180px cap. useLayoutEffect runs pre-paint
-  // (no flash), and the scrollHeight>0 guard means a not-yet-laid-out element (opened in a background/
-  // hidden tab) keeps the CSS one-row base instead of mis-measuring into a full-height box.
+  // Autogrow the textarea from one row up to a cap, before paint so it never flashes.
   useLayoutEffect(() => {
     const ta = taRef.current;
     if (!ta) return;
     ta.style.height = "auto";
     const sh = ta.scrollHeight;
-    if (sh > 0) ta.style.height = Math.min(Math.max(sh, 44), 180) + "px";
-  }, [composer]);
+    if (sh > 0) ta.style.height = Math.min(Math.max(sh, 24), 220) + "px";
+  }, [composer, creating]);
 
-  // Auto-focus the composer on mount and whenever this tab becomes visible/focused, so you can type
-  // immediately after switching to the agent without clicking first.
+  // Focus the composer on mount and whenever this tab becomes visible, so you can type immediately.
   useEffect(() => {
     const focus = () => {
       if (document.visibilityState === "visible") requestAnimationFrame(() => taRef.current?.focus());
@@ -591,16 +640,20 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     };
   }, []);
 
-  // Close the footer popover (permission / model) on any outside click.
+  // Close the footer popovers on any outside click or Escape.
   useEffect(() => {
     if (!menuOpen) return;
     const close = () => setMenuOpen(null);
+    const key = (e: KeyboardEvent) => e.key === "Escape" && setMenuOpen(null);
     window.addEventListener("click", close);
-    return () => window.removeEventListener("click", close);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", key);
+    };
   }, [menuOpen]);
 
-  // Keep the reasoning controls valid for the selected model: clamp the effort to the model's scale and
-  // turn off extended thinking for models that don't have it (e.g. Codex/OpenAI).
+  // Keep the reasoning controls valid for the selected model.
   useEffect(() => {
     const ap = platforms.find((p) => p.id === (current?.adapter ?? draftPlatform));
     const mid = creating ? draftModel : (current?.model ?? draftModel);
@@ -612,8 +665,16 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
 
   if (!spaceId)
     return (
-      <div className="agent">
-        <div className="agent-empty">Agents run in a folder-backed Space.</div>
+      <div className="ag">
+        <div className="mln-empty">
+          <div className="mln-empty__icon">
+            <StepGlyph icon="agent" size={20} />
+          </div>
+          <div className="mln-empty__title">Agents need a project</div>
+          <div className="mln-empty__hint">
+            Open this from a Space that has a folder, so the agent knows where to work.
+          </div>
+        </div>
         <style>{CSS}</style>
       </div>
     );
@@ -624,287 +685,961 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const modelShort = (models.find((m) => m.id === curModelId)?.label ?? "Model").replace(/^Claude\s+/, "");
   const caps = modelCaps(models.find((m) => m.id === curModelId)?.harness ?? activePlatform?.id);
   const shownEffort = caps.efforts.includes(effort) ? effort : caps.efforts[caps.efforts.length - 1]!;
+  const needsSetup = creating && activePlatform && !activePlatform.available;
+  const changedCount = git?.files.length ?? 0;
+  const runningFor = current && busy ? duration(now - current.startedAt) : null;
 
-  return (
-    <div className="agent">
-      {/* Main column — the TAB itself IS the session (no session rail). */}
-      <main className="agent-main">
-        {!creating && current && (
-          <header className="agent-head">
-            <PlatformLogo id={current.adapter} />
-            <span className="agent-head-title">{current.title || activePlatform?.label || "Agent"}</span>
-            <span className="agent-head-state" style={{ color: STATE_META[state].color }}>
-              {busy ? (
-                <Spinner size={12} color={STATE_META[state].color} />
-              ) : (
-                <span className="agent-statedot" style={{ background: STATE_META[state].color }} />
-              )}{" "}
-              {STATE_META[state].label}
-            </span>
-            <span style={{ flex: 1 }} />
-            <ContextMeter usage={usage} window={activePlatform?.contextWindow ?? 200_000} />
-            <button
-              className="agent-head-btn"
-              title={
-                usage
-                  ? `Tokens — in ${usage.i.toLocaleString()} · out ${usage.o.toLocaleString()}${usage.cost != null ? ` · $${usage.cost.toFixed(3)}` : ""}\nClick to ask the agent for full usage (/cost)`
-                  : "Check usage & cost (/cost)"
-              }
-              onClick={() => {
-                if (activeRun)
-                  void client.call("agents.sendMessage", { runId: activeRun, text: "/cost" }).catch(() => {});
-              }}
-            >
-              {usage
-                ? `↑${kfmt(usage.i)} ↓${kfmt(usage.o)}${usage.cost != null ? ` · $${usage.cost.toFixed(2)}` : ""}`
-                : "Usage"}
-            </button>
-            <button
-              className="agent-head-btn"
-              title="Compact the conversation to free up context"
-              onClick={() => {
-                if (activeRun) {
-                  void client.call("agents.sendMessage", { runId: activeRun, text: "/compact" }).catch(() => {});
-                }
-              }}
-            >
-              Compact
-            </button>
-            <button
-              className="agent-head-btn"
-              title="Start a new session in this tab"
-              onClick={() => {
-                setCreating(true);
-                setActiveRun(null);
-              }}
-            >
-              ＋ New
-            </button>
-          </header>
-        )}
-        {creating ? (
-          <NewSession
-            platforms={platforms}
-            draftPlatform={draftPlatform}
-            setDraftPlatform={(p) => {
-              setDraftPlatform(p);
-              const pl = platforms.find((x) => x.id === p);
-              const m = pl?.models.find((x) => x.available) ?? pl?.models[0];
-              if (m) setDraftModel(m.id);
-            }}
-            recent={runs}
-            onContinue={(id) => {
-              setActiveRun(id);
-              setCreating(false);
-            }}
-            spaceId={spaceId}
-            onRecheck={recheck}
-            onKeyChanged={() => detectFor(draftPlatform, true)}
-          />
-        ) : (
-          <div className="agent-log">
-            {items.length === 0 && (
-              <div className="agent-empty">Send a message to {activePlatform?.label ?? "the agent"}.</div>
-            )}
-            {renderBlocks(items, respond, busy, openFile)}
-            {busy && (
-              <div className="agent-typing">
-                <Spinner size={13} color={STATE_META[state].color} /> {STATE_META[state].label}…
-              </div>
-            )}
-            <div ref={listEndRef} />
-          </div>
-        )}
-
-        {/* Composer — the field is the focal point; controls are a slim premium bar beneath it. */}
-        <div className={`agent-composer ${busy ? "busy" : ""}`}>
-          {attachments.length > 0 && (
-            <div className="agent-attachments">
-              {attachments.map((a, i) => (
-                <div key={i} className="agent-attach" title={a.name}>
-                  <img src={a.dataUrl} alt={a.name} />
-                  <button onClick={() => setAttachments((arr) => arr.filter((_, j) => j !== i))}>×</button>
-                </div>
-              ))}
+  const composerCard = (
+    <div
+      className={`ag-composer ${busy ? "is-busy" : ""} ${dragOver ? "is-drop" : ""}`}
+      onDragOver={(e) => {
+        if (Array.from(e.dataTransfer.items).some((i) => i.type.startsWith("image/"))) {
+          e.preventDefault();
+          setDragOver(true);
+        }
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={(e) => {
+        setDragOver(false);
+        if (e.dataTransfer.files.length) {
+          e.preventDefault();
+          void attachImages(e.dataTransfer.files);
+        }
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) taRef.current?.focus();
+      }}
+    >
+      {attachments.length > 0 && (
+        <div className="ag-attachments">
+          {attachments.map((a, i) => (
+            <div key={i} className="ag-attach" title={a.name}>
+              <img src={a.dataUrl} alt={a.name} />
+              <button
+                aria-label={`Remove ${a.name}`}
+                onClick={() => setAttachments((arr) => arr.filter((_, j) => j !== i))}
+              >
+                <LineIcon name="close" size={10} />
+              </button>
             </div>
-          )}
-          {/* Inline slash autocomplete — appears as you type "/" right inside the field (no separate button). */}
-          {showSlash && (
-            <div className="agent-slash-inline">
-              {slashItems.map((s, i) => (
+          ))}
+        </div>
+      )}
+      {showSlash && (
+        <div className="ag-suggest mln-pop">
+          {slashItems.map((s, i) => (
+            <button
+              key={s.cmd}
+              className={`mln-pop__item ${i === slashIdx ? "is-active" : ""}`}
+              onMouseEnter={() => setSlashSel(i)}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                selectSlash(s.cmd);
+              }}
+            >
+              <span className="ag-suggest__cmd">{s.cmd}</span>
+              <span className="ag-suggest__desc">{s.desc}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {mention && mention.hits.length > 0 && (
+        <div className="ag-suggest mln-pop">
+          <div className="mln-pop__label">Files</div>
+          {mention.hits.map((h, i) => (
+            <button
+              key={h}
+              className={`mln-pop__item ${i === mention.sel ? "is-active" : ""}`}
+              onMouseEnter={() => setMention({ ...mention, sel: i })}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                pickMention(h);
+              }}
+            >
+              <LineIcon name={fileIconName(h)} size={14} />
+              <span className="ag-suggest__cmd">{baseName(h)}</span>
+              <span className="ag-suggest__desc">{h}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      <textarea
+        ref={taRef}
+        value={composer}
+        rows={1}
+        aria-label="Message"
+        onChange={(e) => {
+          setComposer(e.target.value);
+          setSlashDismissed(false);
+          updateMention(e.target.value, e.target.selectionStart);
+        }}
+        onKeyDown={onComposerKey}
+        onPaste={(e) => {
+          // Attach pasted images. Some sources expose them as files, others only as clipboard items.
+          const dt = e.clipboardData;
+          const files = Array.from(dt.files).filter((f) => f.type.startsWith("image/"));
+          const fromItems = files.length
+            ? []
+            : Array.from(dt.items)
+                .filter((it) => it.type.startsWith("image/"))
+                .map((it) => it.getAsFile())
+                .filter((f): f is File => !!f);
+          const imgs = files.length ? files : fromItems;
+          if (imgs.length) {
+            e.preventDefault();
+            void attachImages(imgs);
+          }
+        }}
+        placeholder={
+          creating
+            ? `Ask ${activePlatform?.label ?? "the agent"} to build, fix or explain something`
+            : busy
+              ? "Add to the conversation. It's sent when the agent is ready"
+              : "Reply"
+        }
+      />
+      <div className="ag-controls">
+        <button
+          className="ag-icon"
+          title="Attach images"
+          aria-label="Attach images"
+          onClick={() => imgInput.current?.click()}
+        >
+          <span dangerouslySetInnerHTML={{ __html: PAPERCLIP_SVG }} />
+        </button>
+        <input
+          ref={imgInput}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={(e) => {
+            if (e.target.files) void attachImages(e.target.files);
+            e.currentTarget.value = "";
+          }}
+        />
+        <div className="ag-menuwrap">
+          <button
+            className={`ag-chip ${permMode === "bypassPermissions" ? "is-warn" : ""} ${permMode === "plan" ? "is-plan" : ""}`}
+            aria-haspopup="menu"
+            onClick={(e) => {
+              e.stopPropagation();
+              setMenuOpen(menuOpen === "perm" ? null : "perm");
+            }}
+          >
+            <span className="ag-chip__ic" dangerouslySetInnerHTML={{ __html: SHIELD_SVG }} />
+            {PERM_LABEL[permMode] ?? "Ask"}
+            <LineIcon name="down" size={11} />
+          </button>
+          {menuOpen === "perm" && (
+            <div className="ag-pop mln-pop" role="menu" onClick={(e) => e.stopPropagation()}>
+              <div className="mln-pop__label">Permissions</div>
+              {PERM_MODES.map((m) => (
                 <button
-                  key={s.cmd}
-                  className={`agent-slash-item ${i === slashIdx ? "on" : ""}`}
-                  onMouseEnter={() => setSlashSel(i)}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    selectSlash(s.cmd);
+                  key={m.id}
+                  role="menuitemradio"
+                  aria-checked={permMode === m.id}
+                  className={`mln-pop__item ag-pop__row ${permMode === m.id ? "is-active" : ""}`}
+                  onClick={() => {
+                    changePerm(m.id);
+                    setMenuOpen(null);
                   }}
                 >
-                  <span className="agent-slash-cmd">{s.cmd}</span>
-                  <span className="agent-slash-desc">{s.desc}</span>
+                  <span className="ag-pop__text">
+                    <span className="ag-pop__title">{m.label}</span>
+                    <span className="ag-pop__desc">{m.desc}</span>
+                  </span>
+                  {permMode === m.id && <LineIcon name="check" size={13} />}
                 </button>
               ))}
             </div>
           )}
-          <textarea
-            ref={taRef}
-            value={composer}
-            onChange={(e) => {
-              setComposer(e.target.value);
-              setSlashDismissed(false);
+        </div>
+        <div className="ag-menuwrap">
+          <button
+            className="ag-chip"
+            aria-haspopup="menu"
+            onClick={(e) => {
+              e.stopPropagation();
+              setMenuOpen(menuOpen === "model" ? null : "model");
             }}
-            onKeyDown={onComposerKey}
-            onPaste={(e) => {
-              // Attach pasted images. Some sources expose them as files, others only as clipboard items.
-              const dt = e.clipboardData;
-              const files = Array.from(dt.files).filter((f) => f.type.startsWith("image/"));
-              const items = files.length
-                ? []
-                : Array.from(dt.items)
-                    .filter((it) => it.type.startsWith("image/"))
-                    .map((it) => it.getAsFile())
-                    .filter((f): f is File => !!f);
-              const imgs = files.length ? files : items;
-              if (imgs.length) {
-                e.preventDefault();
-                void attachImages(imgs);
-              }
-            }}
-            placeholder={
-              creating
-                ? `Describe a task for ${platforms.find((p) => p.id === draftPlatform)?.label ?? "the agent"}…`
-                : "Reply…    /  for commands  ·  ↑ history  ·  ⏎ to send"
-            }
-            rows={1}
-          />
-          <div className="agent-bar">
-            <button className="agent-circ ghost" title="Attach images" onClick={() => imgInput.current?.click()}>
-              <span dangerouslySetInnerHTML={{ __html: ICON.plus }} />
-            </button>
-            <input
-              ref={imgInput}
-              type="file"
-              accept="image/*"
-              multiple
-              hidden
-              onChange={(e) => {
-                if (e.target.files) void attachImages(e.target.files);
-                e.currentTarget.value = "";
-              }}
-            />
-
-            {/* permission mode (turns amber for Full access) */}
-            <div className="agent-menuwrap">
-              <button
-                className={`agent-modebtn ${permMode === "bypassPermissions" ? "warn" : ""}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setMenuOpen(menuOpen === "perm" ? null : "perm");
-                }}
-              >
-                <span
-                  className="agent-mode-ic"
-                  dangerouslySetInnerHTML={{ __html: permMode === "bypassPermissions" ? ICON.warn : ICON.shield }}
-                />
-                <span>{PERM_LABEL[permMode] ?? "Ask"}</span>
-                <span className="agent-caret">▾</span>
-              </button>
-              {menuOpen === "perm" && (
-                <div className="agent-popmenu" onClick={(e) => e.stopPropagation()}>
-                  {PERM_MODES.map((m) => (
+          >
+            {activePlatform && <PlatformLogo id={activePlatform.id} size={13} />}
+            <span className="ag-chip__strong">{modelShort}</span>
+            <span className="ag-chip__dim">{shownEffort[0]!.toUpperCase() + shownEffort.slice(1)}</span>
+            <LineIcon name="down" size={11} />
+          </button>
+          {menuOpen === "model" && (
+            <div className="ag-pop ag-pop--wide mln-pop" role="menu" onClick={(e) => e.stopPropagation()}>
+              {creating && platforms.length > 1 && (
+                <div className="ag-tabs" role="tablist" aria-label="Provider">
+                  {platforms.map((p) => (
                     <button
-                      key={m.id}
-                      className={permMode === m.id ? "on" : ""}
+                      key={p.id}
+                      role="tab"
+                      aria-selected={draftPlatform === p.id}
+                      className={`ag-tab ${draftPlatform === p.id ? "is-on" : ""} ${p.available ? "" : "is-off"}`}
+                      title={p.available ? p.label : `${p.label} isn't installed`}
                       onClick={() => {
-                        changePerm(m.id);
-                        setMenuOpen(null);
+                        setDraftPlatform(p.id);
+                        const m = p.models.find((x) => x.available) ?? p.models[0];
+                        if (m) setDraftModel(m.id);
                       }}
                     >
-                      <span className="agent-pm-l">{m.label}</span>
-                      <span className="agent-pm-d">{m.desc}</span>
+                      <PlatformLogo id={p.id} size={14} />
+                      {p.label}
                     </button>
                   ))}
                 </div>
               )}
+              <div className="mln-pop__label">Model</div>
+              {models.map((m) => (
+                <button
+                  key={m.id}
+                  role="menuitemradio"
+                  aria-checked={curModelId === m.id}
+                  className={`mln-pop__item ag-pop__row ${curModelId === m.id ? "is-active" : ""}`}
+                  disabled={!m.available}
+                  onClick={() => changeModel(m.id)}
+                >
+                  <span className="ag-pop__title">{m.label}</span>
+                  {!m.available ? (
+                    <span className="ag-pop__desc">Not installed</span>
+                  ) : (
+                    curModelId === m.id && <LineIcon name="check" size={13} />
+                  )}
+                </button>
+              ))}
+              <div className="mln-pop__label">Reasoning effort</div>
+              <div className="ag-effort">
+                <EffortSlider value={shownEffort} levels={caps.efforts} onChange={setEffort} />
+              </div>
+              {caps.thinking && (
+                <button
+                  className="mln-pop__item ag-pop__row"
+                  role="menuitemcheckbox"
+                  aria-checked={thinking}
+                  onClick={() => setThinking((t) => !t)}
+                >
+                  <span className="ag-pop__title">Extended thinking</span>
+                  <span className={`ag-switch ${thinking ? "is-on" : ""}`} aria-hidden />
+                </button>
+              )}
             </div>
+          )}
+        </div>
+        <span className="ag-spacer" />
+        {busy ? (
+          <button className="ag-send is-stop" title="Stop (Esc)" aria-label="Stop" onClick={stop}>
+            <span dangerouslySetInnerHTML={{ __html: STOP_SVG }} />
+          </button>
+        ) : (
+          <button
+            className="ag-send"
+            title={creating ? "Start (Return)" : "Send (Return)"}
+            aria-label={creating ? "Start session" : "Send"}
+            onClick={send}
+            disabled={(!composer.trim() && !attachments.length) || !!needsSetup}
+          >
+            <span dangerouslySetInnerHTML={{ __html: SEND_SVG }} />
+          </button>
+        )}
+      </div>
+    </div>
+  );
 
-            <span className="agent-spacer" />
+  const contextBar = git && (
+    <div className="ag-context">
+      <span className="ag-context__item" title="The agent works in the Space's folder, on this branch">
+        <LineIcon name="branch" size={13} />
+        {git.branch}
+      </span>
+      <button
+        className="ag-context__item ag-context__btn"
+        disabled={!changedCount}
+        onClick={() => {
+          setChangesFocus(null);
+          setChangesOpen(true);
+        }}
+      >
+        <LineIcon name="diff" size={13} />
+        {changedCount ? `${changedCount} changed file${changedCount === 1 ? "" : "s"}` : "No changes"}
+      </button>
+      <span className="ag-spacer" />
+      <span className="ag-context__hint">
+        <kbd className="mln-kbd">/</kbd> commands <kbd className="mln-kbd">@</kbd> files
+      </span>
+    </div>
+  );
 
-            {/* model + reasoning effort + extended thinking, consolidated */}
-            <div className="agent-menuwrap right">
+  return (
+    <div className="ag">
+      <main className="ag-main">
+        {!creating && current && (
+          <header className="mln-bar ag-head">
+            {/* The tab's own header already names the session, so this bar is about its state. */}
+            <PlatformLogo id={current.adapter} size={16} />
+            <span className="ag-head__title">{activePlatform?.label ?? "Agent"}</span>
+            <span className={`ag-state is-${state}`}>
+              {busy ? <Spinner size={11} /> : <span className="ag-state__dot" />}
+              {STATE_META[state].label}
+              {runningFor && <span className="ag-state__time">{runningFor}</span>}
+            </span>
+            <span className="mln-bar__spacer" />
+            <ContextMeter usage={usage} window={activePlatform?.contextWindow ?? 200_000} />
+            <button
+              className={`ag-headbtn ${changesOpen ? "is-on" : ""}`}
+              title="Changes in the project"
+              onClick={() => {
+                setChangesFocus(null);
+                setChangesOpen((o) => !o);
+              }}
+            >
+              <LineIcon name="diff" size={14} />
+              Changes
+              {changedCount > 0 && <span className="ag-count">{changedCount}</span>}
+            </button>
+            <div className="ag-menuwrap">
               <button
-                className="agent-modelbtn"
+                className="mln-icon-btn ag-iconbtn"
+                aria-label="More"
+                title="More"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setMenuOpen(menuOpen === "model" ? null : "model");
+                  setMenuOpen(menuOpen === "more" ? null : "more");
                 }}
               >
-                <span className="agent-mm">{modelShort}</span>
-                <span className="agent-eff">{shownEffort[0]!.toUpperCase() + shownEffort.slice(1)}</span>
-                <span className="agent-caret">▾</span>
+                <LineIcon name="more" />
               </button>
-              {menuOpen === "model" && (
-                <div className="agent-popmenu wide" onClick={(e) => e.stopPropagation()}>
-                  <div className="agent-pm-h">Model</div>
-                  {models.map((m) => (
-                    <button
-                      key={m.id}
-                      className={curModelId === m.id ? "on" : ""}
-                      disabled={!m.available}
-                      onClick={() => changeModel(m.id)}
-                    >
-                      <span className="agent-pm-l">{m.label}</span>
-                      {!m.available && <span className="agent-pm-d">not installed</span>}
-                    </button>
-                  ))}
-                  <div className="agent-pm-h">Reasoning effort</div>
-                  <div className="agent-effwrap">
-                    <EffortSlider value={shownEffort} levels={caps.efforts} onChange={setEffort} />
-                  </div>
-                  {caps.thinking && (
-                    <button className={`agent-thinkrow ${thinking ? "on" : ""}`} onClick={() => setThinking((t) => !t)}>
-                      Extended thinking<span className="agent-think-state">{thinking ? "On" : "Off"}</span>
-                    </button>
+              {menuOpen === "more" && (
+                <div className="ag-pop ag-pop--down mln-pop" role="menu" onClick={(e) => e.stopPropagation()}>
+                  {usage && (
+                    <div className="ag-usage">
+                      <span>In {usage.i.toLocaleString()}</span>
+                      <span>Out {usage.o.toLocaleString()}</span>
+                      {usage.cost != null && <span>${usage.cost.toFixed(2)}</span>}
+                    </div>
                   )}
+                  <button
+                    className="mln-pop__item"
+                    onClick={() => {
+                      setMenuOpen(null);
+                      newSession();
+                    }}
+                  >
+                    New session
+                  </button>
+                  <button
+                    className="mln-pop__item"
+                    disabled={busy}
+                    onClick={() => {
+                      setMenuOpen(null);
+                      if (activeRun)
+                        void client.call("agents.sendMessage", { runId: activeRun, text: "/compact" }).catch(() => {});
+                    }}
+                  >
+                    Compact the conversation
+                  </button>
+                  <button
+                    className="mln-pop__item"
+                    onClick={() => {
+                      setMenuOpen(null);
+                      if (activeRun)
+                        void client.call("agents.sendMessage", { runId: activeRun, text: "/cost" }).catch(() => {});
+                    }}
+                  >
+                    Show usage and cost
+                  </button>
+                  <button
+                    className="mln-pop__item"
+                    onClick={() => {
+                      setMenuOpen(null);
+                      window.open(toolURL("git", { spaceId }), "_blank");
+                    }}
+                  >
+                    Open Source Control
+                  </button>
                 </div>
               )}
             </div>
+          </header>
+        )}
 
-            {busy ? (
-              <button className="agent-circ send stop" title="Stop" onClick={stop}>
-                <span dangerouslySetInnerHTML={{ __html: ICON.stop }} />
-              </button>
-            ) : (
-              <button
-                className="agent-circ send"
-                title={creating ? "Start" : "Send (⏎)"}
-                onClick={send}
-                disabled={!composer.trim() && !attachments.length}
-              >
-                <span dangerouslySetInnerHTML={{ __html: ICON.send }} />
-              </button>
-            )}
+        {creating ? (
+          <div className="ag-welcome">
+            <div className="ag-welcome__inner">
+              <h1 className="ag-welcome__title">What should we work on?</h1>
+              {needsSetup && activePlatform && (
+                <SetupCard
+                  platform={activePlatform}
+                  spaceId={spaceId}
+                  onRecheck={recheck}
+                  onKeyChanged={() => detectFor(draftPlatform, true)}
+                />
+              )}
+              {!needsSetup && activePlatform?.apiKeyEnv && activePlatform.auth === "apikey" && (
+                <SetupCard
+                  platform={activePlatform}
+                  spaceId={spaceId}
+                  onRecheck={recheck}
+                  onKeyChanged={() => detectFor(draftPlatform, true)}
+                />
+              )}
+              {composerCard}
+              {contextBar}
+              {runs.length > 0 && (
+                <section className="ag-recent" aria-label="Recent sessions">
+                  <div className="ag-recent__label">Recent</div>
+                  {runs
+                    .slice()
+                    .sort((a, b) => b.startedAt - a.startedAt)
+                    .slice(0, 6)
+                    .map((r) => (
+                      <button
+                        key={r.id}
+                        className="mln-listrow ag-recent__row"
+                        onClick={() => {
+                          setActiveRun(r.id);
+                          setCreating(false);
+                          stickToBottom.current = true;
+                        }}
+                      >
+                        <PlatformLogo id={r.adapter} size={14} />
+                        <span className="ag-recent__title">{r.title || "Untitled session"}</span>
+                        <span className={`ag-state is-${r.state}`}>
+                          {r.state === "thinking" || r.state === "running" ? (
+                            <Spinner size={10} />
+                          ) : (
+                            <span className="ag-state__dot" />
+                          )}
+                          {STATE_META[r.state].label}
+                        </span>
+                        <span className="ag-recent__time">{relTime(r.endedAt ?? r.startedAt)}</span>
+                      </button>
+                    ))}
+                </section>
+              )}
+            </div>
           </div>
-        </div>
+        ) : (
+          <>
+            <div className="ag-log" ref={logRef} onScroll={onLogScroll}>
+              <div className="ag-column">
+                {turns.length === 0 && !busy && (
+                  <div className="ag-quiet">Send a message to {activePlatform?.label ?? "the agent"}.</div>
+                )}
+                {turns.map((t, i) => (
+                  <TurnView
+                    key={i}
+                    turn={t}
+                    live={busy && i === turns.length - 1}
+                    cwd={current?.cwd}
+                    onRespond={respond}
+                    onOpen={openFile}
+                    onReview={(p) => {
+                      setChangesFocus(p);
+                      setChangesOpen(true);
+                    }}
+                  />
+                ))}
+                {busy && (
+                  <div className="ag-working" aria-live="polite">
+                    <span className="ag-shimmer">{state === "thinking" ? "Thinking" : "Working"}</span>
+                    {runningFor && <span className="ag-working__time">{runningFor}</span>}
+                    <span className="ag-working__hint">
+                      <kbd className="mln-kbd">esc</kbd> to stop
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="ag-dock">
+              <div className="ag-column">
+                {composerCard}
+                {contextBar}
+              </div>
+            </div>
+          </>
+        )}
       </main>
+      {changesOpen && (
+        <ChangesPanel
+          spaceId={spaceId}
+          files={git?.files ?? []}
+          session={sessionFiles}
+          cwd={current?.cwd}
+          focus={changesFocus}
+          onFocus={setChangesFocus}
+          onClose={() => setChangesOpen(false)}
+          onOpen={openFile}
+          onRefresh={refreshGit}
+        />
+      )}
+      <style>{GIT_CSS}</style>
       <style>{CSS}</style>
     </div>
   );
 }
 
-/** Latest-turn input tokens ≈ current context size; a slim meter + %, amber past 80%. */
+/** One turn: the prompt, then what the agent said and did, then the files it changed. */
+function TurnView(props: {
+  turn: Turn;
+  live: boolean;
+  cwd?: string;
+  onRespond: (id: string, allow: boolean) => void;
+  onOpen: (p: string, line?: number) => void;
+  onReview: (path: string | null) => void;
+}): ReactNode {
+  const { turn } = props;
+  const lastWork = turn.blocks.reduce((n, b, i) => (b.kind === "work" ? i : n), -1);
+  return (
+    <div className="ag-turn">
+      {turn.prompt != null && <UserMessage text={turn.prompt} />}
+      {turn.blocks.map((b, i) => (
+        <BlockView
+          key={i}
+          block={b}
+          live={props.live && i === lastWork}
+          cwd={props.cwd}
+          onRespond={props.onRespond}
+          onOpen={props.onOpen}
+        />
+      ))}
+      {!props.live && turn.files.length > 0 && (
+        <div className="ag-files">
+          <div className="ag-files__head">
+            <span>
+              {turn.files.length} file{turn.files.length === 1 ? "" : "s"} changed
+            </span>
+            <Counts add={turn.files.reduce((n, f) => n + f.add, 0)} del={turn.files.reduce((n, f) => n + f.del, 0)} />
+            <span className="ag-spacer" />
+            <button className="ag-link" onClick={() => props.onReview(null)}>
+              Review changes
+            </button>
+          </div>
+          {turn.files.map((f) => (
+            <button
+              key={f.path}
+              className="mln-listrow ag-files__row"
+              onClick={() => props.onReview(shortPath(f.path, props.cwd))}
+            >
+              <LineIcon name={fileIconName(f.path)} size={14} />
+              <span className="ag-files__name">{baseName(f.path)}</span>
+              <span className="ag-files__dir">{dirOf(shortPath(f.path, props.cwd))}</span>
+              {f.created && <span className="ag-tag">New</span>}
+              <span className="ag-spacer" />
+              <Counts add={f.add} del={f.del} />
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const dirOf = (p: string): string => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
+
+function Counts({ add, del }: { add: number; del: number }): ReactNode {
+  if (!add && !del) return null;
+  return (
+    <span className="ag-counts">
+      {add > 0 && <span className="gd-add">+{add}</span>}
+      {del > 0 && <span className="gd-del">−{del}</span>}
+    </span>
+  );
+}
+
+function UserMessage({ text }: { text: string }): ReactNode {
+  return (
+    <div className="ag-user">
+      <div className="ag-user__bubble">{text}</div>
+      <CopyButton text={text} className="ag-copy ag-copy--user" />
+    </div>
+  );
+}
+
+function BlockView(props: {
+  block: Block;
+  live: boolean;
+  cwd?: string;
+  onRespond: (id: string, allow: boolean) => void;
+  onOpen: (p: string, line?: number) => void;
+}): ReactNode {
+  const b = props.block;
+  if (b.kind === "text") return <AssistantText text={b.text} streaming={b.streaming} onOpen={props.onOpen} />;
+  if (b.kind === "system") return <div className="ag-notice">{b.text}</div>;
+  if (b.kind === "perm") return <Approval id={b.id} tool={b.question} args={b.args} onRespond={props.onRespond} />;
+  return <WorkLog steps={b.steps} live={props.live} cwd={props.cwd} onOpen={props.onOpen} />;
+}
+
+// A token that looks like a project file path (optionally with :line) — clicked inline-code opens it.
+function AssistantText(props: {
+  text: string;
+  streaming?: boolean;
+  onOpen: (p: string, line?: number) => void;
+}): ReactNode {
+  const html = useMemo(() => renderMarkdown(props.text), [props.text]);
+  const onClick = (e: React.MouseEvent) => {
+    const code = (e.target as HTMLElement).closest("code");
+    const t = code?.textContent?.trim();
+    if (t && FILE_TOKEN.test(t) && !code?.closest("pre")) {
+      e.preventDefault();
+      const [p, line] = t.split(":");
+      props.onOpen(p!, line ? Number(line) : undefined);
+    }
+  };
+  return (
+    <div className="ag-say">
+      <div className="ag-prose" onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />
+      {props.streaming && <span className="ag-caret" aria-hidden />}
+      {!props.streaming && <CopyButton text={props.text} className="ag-copy" />}
+    </div>
+  );
+}
+
+/** Consecutive tool calls as one compact log. Open while the agent works, folded to a summary once it's done. */
+function WorkLog(props: {
+  steps: Extract<Item, { kind: "tool" }>[];
+  live: boolean;
+  cwd?: string;
+  onOpen: (p: string, line?: number) => void;
+}): ReactNode {
+  const [open, setOpen] = useState(props.live);
+  const [touched, setTouched] = useState(false);
+  useEffect(() => {
+    if (!touched) setOpen(props.live);
+  }, [props.live, touched]);
+  const failed = props.steps.filter((s) => s.isError).length;
+  const verbs = Array.from(new Set(props.steps.map((s) => describeTool(s.tool, s.args).verb))).slice(0, 3);
+  return (
+    <div className={`ag-work ${open ? "is-open" : ""}`}>
+      <button
+        className="ag-work__head"
+        aria-expanded={open}
+        onClick={() => {
+          setTouched(true);
+          setOpen((o) => !o);
+        }}
+      >
+        <span className={`ag-work__chev ${open ? "is-open" : ""}`}>
+          <LineIcon name="right" size={12} />
+        </span>
+        <span className="ag-work__summary">
+          {props.live ? "Working" : `${props.steps.length} step${props.steps.length === 1 ? "" : "s"}`}
+          <span className="ag-work__verbs">{verbs.join(", ")}</span>
+        </span>
+        {failed > 0 && <span className="ag-work__failed">{failed} failed</span>}
+      </button>
+      {open && (
+        <div className="ag-work__list">
+          {props.steps.map((s, i) => (
+            <Step key={s.id || i} step={s} cwd={props.cwd} onOpen={props.onOpen} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Step(props: {
+  step: Extract<Item, { kind: "tool" }>;
+  cwd?: string;
+  onOpen: (p: string, line?: number) => void;
+}): ReactNode {
+  const s = props.step;
+  const d = describeTool(s.tool, s.args);
+  const [open, setOpen] = useState(false);
+  const resultText =
+    s.result == null
+      ? ""
+      : typeof s.result === "string"
+        ? s.result
+        : (() => {
+            try {
+              return JSON.stringify(s.result, null, 2);
+            } catch {
+              return String(s.result);
+            }
+          })();
+  const argsText = s.args == null ? "" : typeof s.args === "string" ? s.args : JSON.stringify(s.args, null, 2);
+  const editArgs = (s.args ?? {}) as { old_string?: string; new_string?: string; content?: string };
+  return (
+    <div className={`ag-step ${s.isError ? "is-error" : ""}`}>
+      <button className="ag-step__row" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <span className="ag-step__ic">{!s.done ? <Spinner size={11} /> : <StepGlyph icon={d.icon} size={13} />}</span>
+        <span className="ag-step__verb">{d.verb}</span>
+        {d.target && <span className={`ag-step__target ${d.icon === "terminal" ? "is-mono" : ""}`}>{d.target}</span>}
+        {d.edit && <Counts add={d.edit.add} del={d.edit.del} />}
+        {s.isError && <span className="ag-step__err">Failed</span>}
+      </button>
+      {open && (
+        <div className="ag-step__body">
+          {d.edit && (editArgs.old_string != null || editArgs.content != null) ? (
+            <pre className="ag-code ag-code--diff">
+              {(editArgs.old_string ?? "")
+                .split("\n")
+                .filter(Boolean)
+                .map((l, i) => (
+                  <span key={`d${i}`} className="ag-dl">
+                    {"− " + l + "\n"}
+                  </span>
+                ))}
+              {(editArgs.new_string ?? editArgs.content ?? "").split("\n").map((l, i) => (
+                <span key={`a${i}`} className="ag-al">
+                  {"+ " + l + "\n"}
+                </span>
+              ))}
+            </pre>
+          ) : (
+            argsText && (
+              <div className="ag-codewrap">
+                <pre className="ag-code">{argsText}</pre>
+                <CopyButton className="ag-copy ag-copy--code" text={argsText} />
+              </div>
+            )
+          )}
+          {s.done && resultText && (
+            <div className="ag-codewrap">
+              <pre className="ag-code ag-code--result">{resultText.slice(0, 4000)}</pre>
+              <CopyButton className="ag-copy ag-copy--code" text={resultText} />
+            </div>
+          )}
+          {d.edit && (
+            <button className="ag-link" onClick={() => props.onOpen(shortPath(d.edit!.path, props.cwd))}>
+              Open {baseName(d.edit.path)}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** An inline approval: what the agent wants to do, in words, with the detail one click away. */
+function Approval(props: {
+  id: string;
+  tool: string;
+  args: unknown;
+  onRespond: (id: string, allow: boolean) => void;
+}): ReactNode {
+  const d = describeTool(props.tool, props.args);
+  const [detail, setDetail] = useState(false);
+  const argsText =
+    props.args == null ? "" : typeof props.args === "string" ? props.args : JSON.stringify(props.args, null, 2);
+  const allowRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => allowRef.current?.focus(), []);
+  return (
+    <div className="ag-approve" role="alertdialog" aria-label="Permission needed">
+      <div className="ag-approve__head">
+        <span className="ag-approve__ic" dangerouslySetInnerHTML={{ __html: SHIELD_SVG }} />
+        <span className="ag-approve__q">
+          Allow the agent to <strong>{d.ask}</strong>
+          {d.target && <span className="ag-approve__target"> {d.target}</span>}?
+        </span>
+      </div>
+      {argsText && (
+        <button className="ag-link ag-approve__more" onClick={() => setDetail((x) => !x)}>
+          {detail ? "Hide details" : "Show details"}
+        </button>
+      )}
+      {detail && <pre className="ag-code">{argsText}</pre>}
+      <div className="ag-approve__actions">
+        <button className="mln-btn mln-btn--ghost" onClick={() => props.onRespond(props.id, false)}>
+          Deny
+        </button>
+        <button ref={allowRef} className="mln-btn mln-btn--primary" onClick={() => props.onRespond(props.id, true)}>
+          Allow
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The project's changes beside the conversation: files this session touched first, then everything else. */
+function ChangesPanel(props: {
+  spaceId: string;
+  files: GitFileStatus[];
+  session: FileChange[];
+  cwd?: string;
+  focus: string | null;
+  onFocus: (p: string | null) => void;
+  onClose: () => void;
+  onOpen: (p: string, line?: number) => void;
+  onRefresh: () => void;
+}): ReactNode {
+  const client = useClient();
+  const [data, setData] = useState<DiffData>({ kind: "idle" });
+  const [view, setView] = useState<DiffView>(() => (lsGet("melon.agent.diffView") as DiffView) ?? "unified");
+  const sessionPaths = new Set(props.session.map((f) => shortPath(f.path, props.cwd)));
+  const ordered = [...props.files].sort((a, b) => Number(sessionPaths.has(b.path)) - Number(sessionPaths.has(a.path)));
+  const focused = props.focus ? props.files.find((f) => f.path === props.focus) : undefined;
+
+  useEffect(() => {
+    if (!props.focus) return;
+    setData({ kind: "loading" });
+    const f = props.files.find((x) => x.path === props.focus);
+    const untracked = f?.worktree === "untracked";
+    (client as unknown as { call(m: string, p: unknown): Promise<GitFileDiff[]> })
+      .call("git.diffDetail", { spaceId: props.spaceId, path: props.focus, untracked })
+      .then((files) => setData({ kind: "ready", files }))
+      .catch((e: unknown) => setData({ kind: "error", message: e instanceof Error ? e.message : String(e) }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [client, props.focus, props.spaceId]);
+
+  return (
+    <aside className="ag-changes" aria-label="Changes">
+      {props.focus ? (
+        <FileDiffPanel
+          path={props.focus}
+          deleted={focused?.worktree === "deleted" || focused?.index === "deleted"}
+          conflict={focused?.worktree === "conflicted" || focused?.index === "conflicted"}
+          data={data}
+          view={view}
+          onView={(v) => {
+            setView(v);
+            lsSet("melon.agent.diffView", v);
+          }}
+          onOpen={props.onOpen}
+          onBack={() => props.onFocus(null)}
+          onRetry={() => props.onFocus(props.focus)}
+        />
+      ) : (
+        <>
+          <div className="mln-bar">
+            <span className="ag-changes__title">Changes</span>
+            <span className="ag-count">{props.files.length}</span>
+            <span className="mln-bar__spacer" />
+            <button className="mln-icon-btn ag-iconbtn" title="Refresh" aria-label="Refresh" onClick={props.onRefresh}>
+              <LineIcon name="sync" />
+            </button>
+            <button
+              className="mln-icon-btn ag-iconbtn"
+              title="Close"
+              aria-label="Close changes"
+              onClick={props.onClose}
+            >
+              <LineIcon name="close" />
+            </button>
+          </div>
+          <div className="ag-changes__list mln-scroll">
+            {ordered.length === 0 ? (
+              <div className="mln-empty">
+                <div className="mln-empty__icon">
+                  <LineIcon name="check" size={20} />
+                </div>
+                <div className="mln-empty__title">No changes</div>
+                <div className="mln-empty__hint">The working tree matches the last commit.</div>
+              </div>
+            ) : (
+              ordered.map((f, i) => {
+                const mine = sessionPaths.has(f.path);
+                const prevMine = i > 0 && sessionPaths.has(ordered[i - 1]!.path);
+                const state = f.worktree !== "clean" ? f.worktree : f.index;
+                return (
+                  <div key={f.path}>
+                    {(i === 0 || prevMine !== mine) && (
+                      <div className="ag-changes__group">{mine ? "This session" : "Other changes"}</div>
+                    )}
+                    <button className="mln-listrow ag-changes__row" onClick={() => props.onFocus(f.path)}>
+                      <LineIcon name={fileIconName(f.path)} size={14} />
+                      <span className="ag-files__name">{baseName(f.path)}</span>
+                      <span className="ag-files__dir">{dirOf(f.path)}</span>
+                      <span className="ag-spacer" />
+                      <span className={`ag-letter is-${state}`}>
+                        {state === "untracked" ? "U" : state[0]!.toUpperCase()}
+                      </span>
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </>
+      )}
+    </aside>
+  );
+}
+
+/** Shown on the welcome screen when the chosen provider needs installing, signing in, or a key. */
+function SetupCard(props: {
+  platform: PlatformInfo;
+  spaceId?: string;
+  onRecheck: () => void;
+  onKeyChanged: () => void;
+}): ReactNode {
+  const pl = props.platform;
+  const runInTerminal = (command: string) => {
+    window.open(toolURL("terminal", props.spaceId ? { spaceId: props.spaceId, command } : { command }), "_blank");
+  };
+  return (
+    <div className="ag-setup">
+      {!pl.available ? (
+        <div className="ag-setup__row">
+          <PlatformLogo id={pl.id} size={20} />
+          <div className="ag-setup__text">
+            <div className="ag-setup__title">{pl.label} isn't installed</div>
+            {pl.installHint && <code className="ag-setup__cmd">{pl.installHint}</code>}
+          </div>
+          {pl.installHint && (
+            <button className="mln-btn mln-btn--primary" onClick={() => runInTerminal(pl.installHint!)}>
+              Install in Terminal
+            </button>
+          )}
+          <button className="mln-btn mln-btn--ghost" onClick={props.onRecheck}>
+            Check again
+          </button>
+        </div>
+      ) : (
+        <div className="ag-setup__row">
+          <PlatformLogo id={pl.id} size={20} />
+          <div className="ag-setup__text">
+            <div className="ag-setup__title">{pl.label} needs a key or a sign-in</div>
+            <div className="ag-setup__hint">Paste an API key below, or sign in from the terminal.</div>
+          </div>
+          {pl.authHint && (
+            <button className="mln-btn" onClick={() => runInTerminal(pl.authHint!)}>
+              Sign in
+            </button>
+          )}
+          {pl.docsUrl && (
+            <a className="ag-link" href={pl.docsUrl} target="_blank" rel="noreferrer">
+              Docs
+            </a>
+          )}
+        </div>
+      )}
+      {pl.apiKeyEnv && (
+        <SecretField envName={pl.apiKeyEnv} label="Stored in your Keychain as" onChanged={props.onKeyChanged} />
+      )}
+    </div>
+  );
+}
+
+/** Latest-turn input tokens ≈ current context size, as a small ring that turns amber past 80%. */
 function ContextMeter({ usage, window: win }: { usage?: { i: number; o: number }; window: number }): ReactNode {
   if (!usage || !usage.i) return null;
   const pct = Math.min(100, Math.round((usage.i / win) * 100));
+  const r = 6.5;
+  const c = 2 * Math.PI * r;
   return (
     <span
-      className={`agent-ctx ${pct >= 80 ? "warn" : ""}`}
-      title={`~${usage.i.toLocaleString()} / ${win.toLocaleString()} context tokens — Compact to free space`}
+      className={`ag-ctx ${pct >= 80 ? "is-warn" : ""}`}
+      title={`About ${kfmt(usage.i)} of ${kfmt(win)} context tokens used. Compact from the menu to free space.`}
     >
-      <span className="agent-ctx-bar">
-        <span className="agent-ctx-fill" style={{ width: `${pct}%` }} />
-      </span>
+      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden>
+        <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeOpacity=".2" strokeWidth="2" />
+        <circle
+          cx="8"
+          cy="8"
+          r={r}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeDasharray={`${(pct / 100) * c} ${c}`}
+          transform="rotate(-90 8 8)"
+        />
+      </svg>
       {pct}%
     </span>
   );
@@ -1006,141 +1741,11 @@ function SecretField({
   );
 }
 
-function NewSession(props: {
-  platforms: PlatformInfo[];
-  draftPlatform: string | null;
-  setDraftPlatform: (p: string) => void;
-  recent: AgentRun[];
-  onContinue: (id: AgentRunId) => void;
-  spaceId?: string;
-  onRecheck: () => void;
-  onKeyChanged: () => void;
-}): ReactNode {
-  const pl = props.platforms.find((p) => p.id === props.draftPlatform);
-  const runInTerminal = (command: string) => {
-    window.open(toolURL("terminal", props.spaceId ? { spaceId: props.spaceId, command } : { command }), "_blank");
-  };
-  const isClaude = props.draftPlatform === "claude";
-  const showApiKey = !!pl?.apiKeyEnv;
-
-  return (
-    <div className="agent-new">
-      <div className="agent-new-inner">
-        <div className="agent-new-head">
-          <div className="agent-new-title">New agent session</div>
-          <div className="agent-new-sub">
-            Pick a platform — it's fixed for the session. You can change the model anytime.
-          </div>
-        </div>
-
-        {props.recent.length > 0 && (
-          <div className="agent-continue">
-            <div className="agent-field-k">Continue a session</div>
-            <div className="agent-continue-row">
-              {props.recent.slice(0, 6).map((r) => {
-                const m = STATE_META[r.state];
-                return (
-                  <button key={r.id} className="agent-continue-card" onClick={() => props.onContinue(r.id)}>
-                    <PlatformLogo id={r.adapter} />
-                    <span className="agent-continue-title">{r.title || r.adapter}</span>
-                    <span className="dot" style={{ color: m.color }}>
-                      {r.state === "thinking" || r.state === "running" ? (
-                        <Spinner size={11} color={m.color} />
-                      ) : (
-                        <span className="agent-statedot" style={{ background: m.color }} />
-                      )}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* Square platform tiles */}
-        <div className="agent-platgrid">
-          {props.platforms.map((p) => (
-            <button
-              key={p.id}
-              className={`agent-platcard ${props.draftPlatform === p.id ? "on" : ""} ${p.available ? "" : "off"}`}
-              onClick={() => props.setDraftPlatform(p.id)}
-            >
-              <span className="agent-platcard-logo">
-                <PlatformLogo id={p.id} size={32} />
-              </span>
-              <span className="agent-platcard-name">{p.label}</span>
-              <span className={`agent-platcard-meta ${p.available ? "ok" : "warn"}`}>
-                {p.available ? `${p.models.length} model${p.models.length === 1 ? "" : "s"}` : "Not installed"}
-              </span>
-            </button>
-          ))}
-        </div>
-
-        {pl && (
-          <div className="agent-setup">
-            {!pl.available ? (
-              <div className="agent-setup-row">
-                <div className="agent-setup-l">
-                  <div className="agent-setup-h">Install {pl.label}</div>
-                  {pl.installHint && <code className="agent-setup-cmd">{pl.installHint}</code>}
-                </div>
-                {pl.installHint && (
-                  <button className="agent-btn primary" onClick={() => runInTerminal(pl.installHint!)}>
-                    Install in Terminal
-                  </button>
-                )}
-                <button className="agent-btn ghost" onClick={props.onRecheck}>
-                  Re-check
-                </button>
-              </div>
-            ) : (
-              <div className="agent-setup-row">
-                <div className="agent-setup-l">
-                  <div className="agent-setup-h">
-                    <span className="agent-ok-dot" />
-                    {pl.label} installed
-                  </div>
-                  <div className="agent-setup-d">
-                    {pl.auth === "oauth"
-                      ? "Sign in to use your subscription, or paste an API key below."
-                      : "Sign in, or paste an API key below."}
-                  </div>
-                </div>
-                {pl.authHint && (
-                  <button className="agent-btn" onClick={() => runInTerminal(pl.authHint!)}>
-                    Sign in
-                  </button>
-                )}
-                {pl.docsUrl && (
-                  <a className="agent-setup-link" href={pl.docsUrl} target="_blank" rel="noreferrer">
-                    Docs ↗
-                  </a>
-                )}
-              </div>
-            )}
-
-            {showApiKey && pl.apiKeyEnv && (
-              <div className="agent-setup-row col">
-                <div className="agent-field-k">API key {pl.auth === "oauth" ? "(optional)" : ""}</div>
-                <SecretField envName={pl.apiKeyEnv} label="Stored securely as" onChanged={props.onKeyChanged} />
-              </div>
-            )}
-
-            {pl.available && (
-              <div className="agent-setup-hint">Choose the model &amp; reasoning effort under the prompt, below.</div>
-            )}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
 const COPY_SVG =
   '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>';
 const ARROWS_OUT_SVG =
   '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M21 3l-7 7M9 21H3v-6M3 21l7-7"/></svg>';
-function CopyButton({ text, className = "agent-copy" }: { text: string; className?: string }): ReactNode {
+function CopyButton({ text, className = "ag-copy" }: { text: string; className?: string }): ReactNode {
   const [done, setDone] = useState(false);
   return (
     <button
@@ -1153,375 +1758,226 @@ function CopyButton({ text, className = "agent-copy" }: { text: string; classNam
         setTimeout(() => setDone(false), 1100);
       }}
     >
-      {done ? <span className="agent-copied">Copied</span> : <span dangerouslySetInnerHTML={{ __html: COPY_SVG }} />}
+      {done ? <span className="ag-copied">Copied</span> : <span dangerouslySetInnerHTML={{ __html: COPY_SVG }} />}
     </button>
   );
 }
 
 // A token that looks like a project file path (optionally with :line) — clicked inline-code opens it.
 const FILE_TOKEN = /^[~]?[\w./@-]+\.[A-Za-z0-9]{1,8}(:\d+)?$/;
-function MessageRow({
-  item,
-  openFile,
-}: {
-  item: Extract<Item, { kind: "msg" }>;
-  openFile: (p: string) => void;
-}): ReactNode {
-  const html = useMemo(() => renderMarkdown(item.text), [item.text]);
-  const onClick = (e: React.MouseEvent) => {
-    const code = (e.target as HTMLElement).closest("code");
-    const t = code?.textContent?.trim();
-    if (t && FILE_TOKEN.test(t)) {
-      e.preventDefault();
-      openFile(t.split(":")[0]!);
-    }
-  };
-  return (
-    <div className={`agent-msg ${item.role}`}>
-      <div className="agent-msg-role">{item.role === "user" ? "You" : "Agent"}</div>
-      <CopyButton text={item.text} />
-      <div className="agent-md" onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />
-      {item.streaming && <span className="agent-cursor" />}
-    </div>
-  );
-}
-
-function Row(props: {
-  item: Item;
-  onRespond: (id: string, allow: boolean) => void;
-  openFile: (p: string) => void;
-}): ReactNode {
-  const it = props.item;
-  if (it.kind === "msg") {
-    if (it.role === "system") return <div className="agent-system">{it.text}</div>;
-    return <MessageRow item={it} openFile={props.openFile} />;
-  }
-  if (it.kind === "tool") return <ToolCard item={it} />;
-  // permission
-  return (
-    <div className="agent-perm">
-      <div className="agent-perm-q">{it.question || "Allow this action?"}</div>
-      <div className="agent-perm-actions">
-        <button className="agent-allow" onClick={() => props.onRespond(it.id, true)}>
-          Allow
-        </button>
-        <button className="agent-deny" onClick={() => props.onRespond(it.id, false)}>
-          Deny
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/** Consecutive tool calls, collapsed to a "N tool calls" summary (auto-expanded while live). */
-function ToolGroup({ tools, live }: { tools: Extract<Item, { kind: "tool" }>[]; live: boolean }): ReactNode {
-  const [open, setOpen] = useState(live);
-  const [touched, setTouched] = useState(false);
-  // Auto-collapse when the run finishes (live → false), unless the user has toggled it manually.
-  useEffect(() => {
-    if (!touched) setOpen(live);
-  }, [live, touched]);
-  const n = tools.length;
-  const label = `${n} tool call${n > 1 ? "s" : ""}`;
-  const toggle = () => {
-    setTouched(true);
-    setOpen((o) => !o);
-  };
-  if (!open) {
-    return (
-      <button className="agent-tg-summary" onClick={toggle}>
-        <span className="agent-tg-caret">▸</span> {label}
-        <span className="agent-tg-names">
-          {tools
-            .slice(0, 4)
-            .map((t) => t.tool)
-            .join(" · ")}
-          {n > 4 ? " · …" : ""}
-        </span>
-      </button>
-    );
-  }
-  return (
-    <div className="agent-tg open">
-      <button className="agent-tg-head" onClick={toggle}>
-        <span className="agent-tg-caret">▾</span> {label}
-      </button>
-      {tools.map((t, i) => (
-        <ToolCard key={t.id || i} item={t} />
-      ))}
-    </div>
-  );
-}
-
-function ToolCard(props: { item: Extract<Item, { kind: "tool" }> }): ReactNode {
-  const it = props.item;
-  const [open, setOpen] = useState(false);
-  const resultText =
-    it.result == null
-      ? ""
-      : typeof it.result === "string"
-        ? it.result
-        : (() => {
-            try {
-              return JSON.stringify(it.result, null, 2);
-            } catch {
-              return String(it.result);
-            }
-          })();
-  return (
-    <div className={`agent-tool ${it.isError ? "err" : ""}`}>
-      <button className="agent-tool-head" onClick={() => setOpen((o) => !o)}>
-        <span className="agent-tool-stat">{it.done ? it.isError ? "✕" : "✓" : <Spinner size={11} />}</span>
-        <span className="agent-tool-name">{it.tool}</span>
-        <span className="agent-tool-prev">{previewArgs(it.args)}</span>
-        <span className="agent-tool-caret">{open ? "▾" : "▸"}</span>
-      </button>
-      {open && (
-        <div className="agent-tool-body">
-          {it.args != null && (
-            <div className="agent-codewrap">
-              <pre className="agent-code">
-                {typeof it.args === "string" ? it.args : JSON.stringify(it.args, null, 2)}
-              </pre>
-              <CopyButton
-                className="agent-codecopy"
-                text={typeof it.args === "string" ? it.args : JSON.stringify(it.args, null, 2)}
-              />
-            </div>
-          )}
-          {it.done && resultText && (
-            <div className="agent-codewrap">
-              <pre className="agent-code result">{resultText.slice(0, 4000)}</pre>
-              <CopyButton className="agent-codecopy" text={resultText} />
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
 
 const CSS = `
-.agent{display:flex;height:100%;width:100%;background:var(--bg,#191a1d);color:var(--text,#e6e7ea);font-size:13px}
-.agent-empty,.agent-rail-empty{color:var(--text-faint,#888);padding:14px;font-size:12px}
-.agent-rail{width:212px;flex:0 0 212px;border-right:1px solid var(--border-subtle,#26272b);display:flex;flex-direction:column;background:var(--bg-sunken,#161719)}
-.agent-new{margin:10px;padding:8px 10px;border:1px solid var(--border,#34353a);background:var(--bg-raised,#232327);color:var(--text,#e6e7ea);border-radius:9px;cursor:pointer;font-size:12.5px;font-weight:600}
-.agent-new:hover{background:#2c2d31}
-.agent-sessions{flex:1;overflow:auto;padding:0 6px}
-.agent-session{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:8px 9px;margin-bottom:3px;border:0;background:transparent;color:var(--text,#e6e7ea);border-radius:8px;cursor:pointer}
-.agent-session:hover{background:var(--bg-hover,#222327)}
-.agent-session.on{background:var(--bg-raised,#2a2b30)}
-.agent-session .dot{font-size:11px;width:12px;text-align:center}
-.agent-session-title{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px}
-.agent-session-plat{font-size:10px;color:var(--text-faint,#777);text-transform:capitalize}
-.agent-main{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
-.agent-log{flex:1;min-height:0;overflow:auto;padding:18px 20px;display:flex;flex-direction:column;gap:14px}
-.agent-msg{display:flex;flex-direction:column;gap:3px;max-width:760px}
-.agent-msg.user{align-self:flex-end;align-items:flex-end}
-.agent-msg-role{font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text-faint,#7a7b80)}
-.agent-md{background:var(--bg-raised,#232327);border:1px solid var(--border-subtle,#2c2d31);border-radius:12px;padding:9px 13px;line-height:1.55;overflow-wrap:anywhere}
-.agent-msg.user .agent-md{background:#2b3a55;border-color:#385074}
-.agent-md p{margin:.35em 0}.agent-md p:first-child{margin-top:0}.agent-md p:last-child{margin-bottom:0}
-.agent-md pre{background:#15161a;border:1px solid #2c2d31;border-radius:8px;padding:9px 11px;overflow:auto;font-family:var(--font-mono,ui-monospace,Menlo,monospace);font-size:12px}
-.agent-md code{font-family:var(--font-mono,ui-monospace,Menlo,monospace);font-size:12px;background:#15161a;padding:.1em .35em;border-radius:5px}
-.agent-md pre code{background:none;padding:0}
-.agent-md a{color:#57c7ff}
-.agent-md ul,.agent-md ol{margin:.35em 0;padding-left:1.4em}
-.agent-md table{border-collapse:collapse}.agent-md td,.agent-md th{border:1px solid #34353a;padding:3px 7px}
-.agent-system{color:var(--text-faint,#8a8b90);font-size:11.5px;font-style:italic;align-self:center}
-.agent-cursor{display:inline-block;width:7px;height:14px;background:#57c7ff;animation:ac 1s steps(2) infinite;vertical-align:text-bottom;margin-left:2px;border-radius:1px}
-@keyframes ac{0%,50%{opacity:1}50.01%,100%{opacity:0}}
-.agent-typing{color:var(--text-faint,#9a9b9f);font-size:12px;display:flex;align-items:center;gap:7px}
-.spin{display:inline-block;animation:sp 1s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}
-.agent-tool{border:1px solid var(--border-subtle,#2c2d31);border-radius:10px;overflow:hidden;max-width:760px;background:#1d1e22}
-.agent-tool.err{border-color:#5a2d2d}
-.agent-tool-head{display:flex;align-items:center;gap:9px;width:100%;text-align:left;border:0;background:transparent;color:var(--text,#e6e7ea);padding:8px 11px;cursor:pointer;font-size:12.5px}
-.agent-tool-head:hover{background:#232429}
-.agent-tool-stat{width:13px;text-align:center;color:#5af78e}.agent-tool.err .agent-tool-stat{color:#ff5c57}
-.agent-tool-name{font-weight:600;font-family:var(--font-mono,monospace)}
-.agent-tool-prev{flex:1;color:var(--text-faint,#83848a);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-mono,monospace);font-size:11.5px}
-.agent-tool-caret{color:var(--text-faint,#83848a)}
-.agent-tool-body{border-top:1px solid var(--border-subtle,#2c2d31);padding:8px 11px;display:flex;flex-direction:column;gap:7px}
-.agent-code{margin:0;background:#15161a;border:1px solid #2c2d31;border-radius:7px;padding:8px 10px;overflow:auto;font-family:var(--font-mono,monospace);font-size:11.5px;line-height:1.5;max-height:280px}
-.agent-code.result{color:#b8c0cc}
-.agent-perm{align-self:flex-start;max-width:760px;border:1px solid #ff9f43;background:#2a2218;border-radius:12px;padding:11px 13px}
-.agent-perm-q{font-size:12.5px;margin-bottom:9px;line-height:1.5}
-.agent-perm-actions{display:flex;gap:8px}
-.agent-allow,.agent-deny{padding:6px 16px;border-radius:8px;border:1px solid;cursor:pointer;font-size:12.5px;font-weight:600}
-.agent-allow{background:#1f6f43;border-color:#2a8a55;color:#fff}
-.agent-deny{background:transparent;border-color:#444;color:var(--text,#ddd)}
-.agent-composer{border-top:1px solid var(--border-subtle,#26272b);padding:10px 12px 12px;background:var(--bg,#191a1d);position:relative}
-.agent-composer textarea{display:block;width:100%;resize:none;background:var(--bg-raised,#232327);border:1px solid var(--border,#34353a);border-radius:13px;color:var(--text,#e6e7ea);padding:11px 13px;font:inherit;font-size:13px;line-height:1.5;outline:none;box-sizing:border-box;min-height:44px;max-height:180px;height:44px;overflow-y:auto}
-.agent-composer textarea:focus{border-color:#3f6fb0}
-.agent-composer.busy textarea{border-color:#7a3a3a}
-/* inline slash autocomplete — rendered just above the field as you type "/" */
-.agent-slash-inline{position:absolute;left:12px;right:12px;bottom:calc(100% - 4px);background:var(--bg-raised,#202126);border:1px solid var(--border,#34353a);border-radius:11px;box-shadow:0 -14px 36px rgba(0,0,0,.5);padding:5px;z-index:20;max-height:230px;overflow:auto}
-.agent-slash-item{display:flex;align-items:baseline;gap:10px;width:100%;text-align:left;border:0;background:transparent;color:var(--text,#e6e7ea);font:inherit;padding:7px 10px;border-radius:8px;cursor:pointer}
-.agent-slash-item.on{background:#2f5b97;color:#fff}
-.agent-slash-cmd{font-family:var(--font-mono,monospace);font-size:12.5px;font-weight:700;min-width:74px}
-.agent-slash-desc{font-size:11.5px;color:var(--text-faint,#9a9b9f)}
-.agent-slash-item.on .agent-slash-desc{color:#cfe3ff}
-/* premium control bar */
-.agent-bar{display:flex;align-items:center;gap:8px;margin-top:9px}
-.agent-spacer{flex:1}
-.agent-menuwrap{position:relative}
-.agent-circ{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:50%;border:1px solid var(--border,#34353a);background:var(--bg-raised,#232327);color:var(--text-muted,#b3b4b9);cursor:pointer;flex:0 0 auto;padding:0}
-.agent-circ span{display:flex;align-items:center;justify-content:center;line-height:0}
-.agent-circ svg{display:block}
-.agent-circ.ghost:hover{border-color:#4f8ff7;color:var(--text)}
-.agent-circ.send{background:#3a6fb5;border-color:#3a6fb5;color:#fff}
-.agent-circ.send:hover{background:#4279c4}
-.agent-circ.send:disabled{opacity:.4;cursor:default}
-.agent-circ.send.stop{background:#d6453f;border-color:#d6453f}
-.agent-modebtn,.agent-modelbtn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 11px;border-radius:9px;border:1px solid var(--border,#313238);background:var(--bg-raised,#232327);color:var(--text,#e6e7ea);font:inherit;font-size:12px;cursor:pointer}
-.agent-modebtn:hover,.agent-modelbtn:hover{border-color:#4279c4}
-.agent-modebtn.warn{color:#e2b340;border-color:#5e4a1e;background:#2a2415}
-.agent-mode-ic{display:inline-flex;opacity:.85}
-.agent-caret{color:var(--text-faint,#83848a);font-size:9px}
-.agent-mm{font-weight:600}
-.agent-eff{font-size:11px;color:var(--text-faint,#9a9b9f);border-left:1px solid var(--border,#34353a);padding-left:7px}
-.agent-popmenu{position:absolute;bottom:38px;min-width:210px;background:var(--bg-raised,#202126);border:1px solid var(--border,#34353a);border-radius:11px;box-shadow:0 -14px 40px rgba(0,0,0,.55);padding:5px;z-index:25;display:flex;flex-direction:column;gap:1px}
-.agent-menuwrap .agent-popmenu{left:0}
-.agent-menuwrap.right .agent-popmenu{right:0;left:auto}
-.agent-popmenu.wide{min-width:248px;max-height:340px;overflow:auto}
-.agent-popmenu>button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;border:0;background:transparent;color:var(--text,#e6e7ea);font:inherit;font-size:12.5px;padding:7px 10px;border-radius:8px;cursor:pointer}
-.agent-popmenu>button:hover:not(:disabled){background:#2f5b97;color:#fff}
-.agent-popmenu>button.on{color:#6ca8ff}
-.agent-popmenu>button:disabled{opacity:.4;cursor:default}
-.agent-pm-l{font-weight:600}
-.agent-pm-d{font-size:11px;color:var(--text-faint,#9a9b9f)}
-.agent-popmenu>button:hover:not(:disabled) .agent-pm-d{color:#cfe3ff}
-.agent-pm-h{font-size:9.5px;text-transform:uppercase;letter-spacing:.5px;color:var(--text-faint,#73747a);padding:7px 8px 3px}
-.agent-effseg{display:flex;gap:4px;padding:2px 6px 6px}
-.agent-effseg button{flex:1;border:1px solid var(--border,#34353a);background:transparent;color:var(--text-muted,#9a9b9f);font:inherit;font-size:11.5px;padding:5px 0;border-radius:7px;cursor:pointer}
-.agent-effseg button.on{background:#3a6fb5;color:#fff;border-color:#3a6fb5}
-.agent-thinkrow{flex-direction:row!important;align-items:center!important;justify-content:space-between;margin:4px 6px 2px;border:1px solid var(--border,#34353a)!important;border-radius:8px!important}
-.agent-thinkrow .agent-think-state{font-size:11px;color:var(--text-faint,#9a9b9f);font-weight:600}
-.agent-thinkrow.on{color:#6ca8ff!important;border-color:#3a6fb5!important}
-.agent-thinkrow.on .agent-think-state{color:#6ca8ff}
-.agent-new-flow{flex:1;overflow:auto;padding:34px 28px;display:flex;flex-direction:column;gap:20px}
-.agent-new-title{font-size:18px;font-weight:700}
-.agent-new-sub{color:var(--text-faint,#8a8b90);font-size:12.5px;margin-top:4px}
-/* ── Redesigned new-agent-session (centered, square cards, premium controls) ─────────────────── */
-.agent-new{flex:1;overflow:auto;display:flex;justify-content:center;padding:40px 24px}
-.agent-new-inner{width:100%;max-width:640px;display:flex;flex-direction:column;gap:22px}
-.agent-new .agent-new-head{text-align:center}
-.agent-new .agent-new-sub{color:var(--text-muted,#9a9b9f)}
-.agent-platgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:12px}
-.agent-platcard{aspect-ratio:1/.86;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:14px;border:1px solid var(--border,#34353a);border-radius:14px;background:var(--bg-raised,#202126);cursor:pointer;transition:border-color .12s,background .12s}
-.agent-platcard:hover{border-color:#4279c4}
-.agent-platcard.on{border-color:#4f8ff7;background:#1f2a3d;box-shadow:0 0 0 1px #4f8ff7}
-.agent-platcard.off{opacity:.62}
-.agent-platcard-logo{display:flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:11px;background:rgba(255,255,255,.04)}
-.agent-platcard-name{font-size:14px;font-weight:600;color:var(--text,#e6e7ea)}
-.agent-platcard-meta{font-size:11px}
-.agent-platcard-meta.ok{color:#73c991}.agent-platcard-meta.warn{color:#e2c08d}
-.agent-setup{display:flex;flex-direction:column;gap:16px;padding:18px;border:1px solid var(--border,#34353a);border-radius:14px;background:var(--bg-raised,#1e1f23)}
-.agent-setup-row{display:flex;align-items:center;gap:12px}
-.agent-setup-row.col{flex-direction:column;align-items:stretch;gap:8px}
-.agent-setup-row.gap{gap:20px;align-items:flex-end}
-.agent-setup-l{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
-.agent-setup-h{font-size:13.5px;font-weight:600;color:var(--text,#e6e7ea);display:flex;align-items:center;gap:7px}
-.agent-setup-d{font-size:12px;color:var(--text-muted,#9a9b9f)}
-.agent-setup-cmd{font-family:var(--font-mono,monospace);font-size:11.5px;background:#15161a;border:1px solid var(--border,#34353a);border-radius:7px;padding:5px 9px;color:#cfe3ff;align-self:flex-start}
-.agent-ok-dot{width:8px;height:8px;border-radius:50%;background:#73c991;box-shadow:0 0 7px rgba(115,201,145,.6)}
-.agent-setup-link{font-size:12px;color:#6ca8ff;text-decoration:none;white-space:nowrap}
-.agent-btn{border:1px solid var(--border,#34353a);background:var(--bg-raised,#26272b);color:var(--text,#e6e7ea);font:inherit;font-size:12.5px;font-weight:600;padding:7px 13px;border-radius:9px;cursor:pointer;white-space:nowrap}
-.agent-btn:hover{filter:brightness(1.12)}
-.agent-btn.primary{background:#3a6fb5;border-color:#3a6fb5;color:#fff}
-.agent-btn.ghost{background:transparent}
-.agent-field{display:flex;flex-direction:column;gap:7px}
-.agent-field.grow{flex:1}
-.agent-field-k{font-size:11px;text-transform:uppercase;letter-spacing:.04em;font-weight:700;color:var(--text-faint,#83848a)}
-.agent-seg.wide{display:inline-flex}
-.agent-seg.wide button{padding:6px 16px}
-.agent-engine-note{font-size:11.5px;color:var(--text-muted,#9a9b9f);line-height:1.5}
-.agent-effwrap{padding:6px 8px 9px}
-.agent-platforms{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:11px;max-width:560px}
-.agent-platform{display:flex;flex-direction:column;gap:5px;align-items:flex-start;padding:14px;border:1px solid var(--border,#34353a);border-radius:13px;background:var(--bg-raised,#202126);cursor:pointer;text-align:left}
-.agent-platform:hover{border-color:#4279c4}
-.agent-platform.on{border-color:#4279c4;background:#212d40;box-shadow:0 0 0 1px #4279c4}
-.agent-platform.off{opacity:.5;cursor:default}
-.agent-platform-name{font-size:15px;font-weight:700}
-.agent-platform-meta{font-size:11px;color:var(--text-faint,#83848a)}
-.agent-model-row{display:flex;align-items:center;gap:8px;background:var(--bg-raised,#202126);border:1px solid var(--border,#34353a);border-radius:9px;padding:6px 10px;width:max-content}
-.agent-backend{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.agent-seg{display:inline-flex;background:var(--bg-raised,#202126);border:1px solid var(--border,#34353a);border-radius:9px;padding:2px}
-.agent-seg button{border:0;background:transparent;color:var(--text-faint,#9a9b9f);font:inherit;font-size:12px;font-weight:600;padding:5px 12px;border-radius:7px;cursor:pointer}
-.agent-seg button.on{background:#3a6fb5;color:#fff}
-.agent-backend-note{font-size:11px;color:var(--text-faint,#83848a)}
-/* Session header (tab = session) */
-.agent-head{display:flex;align-items:center;gap:9px;padding:8px 12px;border-bottom:1px solid var(--border-subtle,#26272b);background:var(--bg-sunken,#161719)}
-.agent-head-title{font-size:13px;font-weight:600;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.agent-head-state{font-size:11px;font-weight:600;display:flex;align-items:center;gap:4px}
-.agent-head-btn{border:1px solid var(--border,#34353a);background:var(--bg-raised,#202126);color:var(--text,#e6e7ea);font:inherit;font-size:11px;font-weight:600;padding:4px 9px;border-radius:7px;cursor:pointer}
-.agent-head-btn:hover{border-color:#4279c4}
-.agent-ctx{display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--text-faint,#9a9b9f)}
-.agent-ctx-bar{width:60px;height:5px;border-radius:3px;background:#2c2d32;overflow:hidden}
-.agent-ctx-fill{display:block;height:100%;background:#57c7ff;border-radius:3px}
-.agent-ctx.warn .agent-ctx-fill{background:#ff9f43}
-.agent-ctx.warn{color:#ffb86b}
-/* Brand logos */
-.agent-logo,.agent-logo svg{display:inline-flex;width:20px;height:20px;flex:0 0 auto}
-.agent-logo-fallback{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:5px;background:#34353a;font-size:11px;font-weight:700}
-/* Continue + platform cards */
-.agent-continue{display:flex;flex-direction:column;gap:8px}
-.agent-continue-row{display:flex;gap:9px;flex-wrap:wrap}
-.agent-continue-card{display:flex;align-items:center;gap:8px;padding:8px 11px;border:1px solid var(--border,#34353a);border-radius:10px;background:var(--bg-raised,#202126);cursor:pointer;max-width:220px}
-.agent-continue-card:hover{border-color:#4279c4}
-.agent-continue-title{font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.agent-platform{flex-direction:row !important;align-items:center !important;gap:9px !important}
-.agent-platform-name{font-size:14px}
-/* Onboarding */
-.agent-onboard{display:flex;flex-direction:column;gap:9px;max-width:560px;padding:14px;border:1px solid var(--border,#34353a);border-radius:13px;background:var(--bg-raised,#202126)}
-.agent-onboard-title{font-size:13px;font-weight:700}
-.agent-onboard-row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
-.agent-onboard-cmd{font-family:var(--font-mono,monospace);font-size:11.5px;background:#15161a;border:1px solid var(--border,#34353a);border-radius:7px;padding:5px 9px;color:#cfe3ff}
-.agent-onboard-btn{border:1px solid #3a6fb5;background:#2f5b97;color:#fff;font:inherit;font-size:11.5px;font-weight:600;padding:5px 11px;border-radius:7px;cursor:pointer}
-.agent-onboard-btn.ghost{background:transparent;border-color:var(--border,#34353a);color:var(--text,#e6e7ea)}
-.agent-onboard-btn:hover{filter:brightness(1.1)}
-.agent-onboard-note{font-size:12px;color:var(--text-faint,#9a9b9f)}
-.agent-onboard-link{font-size:12px;color:#6ca8ff;text-decoration:none}
-.agent-secret-input{flex:1;min-width:170px;background:#15161a;border:1px solid var(--border,#34353a);border-radius:7px;color:var(--text,#e6e7ea);font:inherit;font-size:12px;padding:6px 9px;outline:none}
-.agent-secret-input:focus{border-color:#4f8ff7}
-.agent-secret-env{font-family:var(--font-mono,monospace);font-size:11px;color:#cfe3ff;background:#15161a;border:1px solid var(--border,#34353a);border-radius:5px;padding:1px 5px}
-.agent-secret-ok{font-size:11.5px;color:#73c991;font-weight:600}
-/* Premium spinner — dual conic arc with a soft glow */
-.agent-spinner{--sp:#57c7ff;display:inline-block;border-radius:50%;background:conic-gradient(from 0deg,transparent 0 25%,var(--sp) 80% 100%);mask:radial-gradient(closest-side,transparent 62%,#000 64%);-webkit-mask:radial-gradient(closest-side,transparent 62%,#000 64%);animation:agsp .85s cubic-bezier(.5,.1,.5,.9) infinite;filter:drop-shadow(0 0 3px color-mix(in srgb,var(--sp) 55%,transparent))}
+.ag{display:flex;height:100%;width:100%;background:var(--bg);color:var(--text);font:13px/1.5 var(--font-ui);overflow:hidden}
+.ag-main{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+.ag-spacer{flex:1;min-width:0}
+.ag-column{width:100%;max-width:760px;margin:0 auto;padding:0 24px;box-sizing:border-box}
+
+/* header */
+.ag-head{gap:9px;padding:0 10px 0 14px}
+.ag-head__title{font-weight:600;font-size:13px;min-width:0;max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ag-state{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:var(--text-muted);white-space:nowrap}
+.ag-state__dot{width:7px;height:7px;border-radius:50%;background:currentColor}
+.ag-state.is-thinking,.ag-state.is-running{color:var(--accent-text)}
+.ag-state.is-waiting{color:var(--warning)}
+.ag-state.is-done{color:var(--text-muted)}
+.ag-state.is-done .ag-state__dot{background:var(--success)}
+.ag-state.is-error{color:var(--danger)}
+.ag-state__time{color:var(--text-faint);font-variant-numeric:tabular-nums}
+.ag-headbtn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:0;border-radius:8px;background:transparent;color:var(--text-muted);font:500 12.5px/1 var(--font-ui);cursor:default;transition:background var(--dur) var(--ease),color var(--dur) var(--ease)}
+.ag-headbtn:hover,.ag-headbtn.is-on{background:var(--bg-hover);color:var(--text)}
+.ag-headbtn:focus-visible,.ag-chip:focus-visible,.ag-icon:focus-visible,.ag-send:focus-visible,.ag-link:focus-visible,.ag-work__head:focus-visible,.ag-step__row:focus-visible{outline:none;box-shadow:0 0 0 2px var(--accent-line)}
+.ag-iconbtn{width:28px;height:28px}
+.ag-count{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--accent-soft);color:var(--accent-text);font:600 11px/1 var(--font-ui);font-variant-numeric:tabular-nums}
+.ag-ctx{display:inline-flex;align-items:center;gap:5px;font:500 11.5px/1 var(--font-ui);color:var(--text-muted);font-variant-numeric:tabular-nums}
+.ag-ctx svg{color:var(--accent-text)}
+.ag-ctx.is-warn,.ag-ctx.is-warn svg{color:var(--warning)}
+.ag-usage{display:flex;gap:10px;padding:6px 9px 8px;color:var(--text-muted);font-size:12px;font-variant-numeric:tabular-nums;border-bottom:1px solid var(--border-subtle);margin-bottom:4px}
+
+/* conversation */
+.ag-log{flex:1;min-height:0;overflow-y:auto;padding:28px 0 12px;scroll-behavior:auto}
+.ag-turn{display:flex;flex-direction:column;gap:14px;padding-bottom:26px}
+.ag-quiet{color:var(--text-faint);text-align:center;padding:48px 0}
+.ag-user{position:relative;display:flex;justify-content:flex-end;padding-left:48px}
+.ag-user__bubble{max-width:100%;background:var(--bg-raised);border-radius:16px 16px 5px 16px;padding:9px 14px;white-space:pre-wrap;overflow-wrap:anywhere;box-shadow:inset 0 0 0 .5px var(--border)}
+.ag-say{position:relative}
+.ag-prose{line-height:1.62;overflow-wrap:anywhere}
+.ag-prose>:first-child{margin-top:0}.ag-prose>:last-child{margin-bottom:0}
+.ag-prose p{margin:.5em 0}
+.ag-prose h1,.ag-prose h2,.ag-prose h3{font-size:14px;font-weight:650;margin:1.1em 0 .4em}
+.ag-prose ul,.ag-prose ol{margin:.4em 0;padding-left:1.4em}
+.ag-prose li{margin:.15em 0}
+.ag-prose a{color:var(--accent-text);text-decoration:none}
+.ag-prose a:hover{text-decoration:underline}
+.ag-prose code{font:12px var(--font-mono);background:var(--bg-raised);padding:.12em .38em;border-radius:5px}
+.ag-prose :not(pre)>code{cursor:pointer}
+.ag-prose :not(pre)>code:hover{box-shadow:inset 0 0 0 1px var(--accent-line)}
+.ag-prose pre{background:var(--bg-sunken);border-radius:10px;padding:11px 13px;overflow:auto;box-shadow:inset 0 0 0 .5px var(--border-subtle)}
+.ag-prose pre code{background:none;padding:0;cursor:text}
+.ag-prose blockquote{margin:.5em 0;padding-left:12px;border-left:2px solid var(--border-strong);color:var(--text-muted)}
+.ag-prose table{border-collapse:collapse;margin:.5em 0}
+.ag-prose th,.ag-prose td{border:1px solid var(--border);padding:4px 9px}
+.ag-caret{display:inline-block;width:7px;height:15px;margin-left:2px;vertical-align:text-bottom;border-radius:2px;background:var(--accent);animation:ag-blink 1s steps(2) infinite}
+@keyframes ag-blink{50%{opacity:0}}
+.ag-notice{align-self:center;color:var(--text-muted);font-size:12px;background:var(--bg-raised);border-radius:8px;padding:5px 11px}
+.ag-copy{position:absolute;top:-4px;right:-30px;width:24px;height:24px;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:var(--text-faint);opacity:0;cursor:default;transition:opacity var(--dur) var(--ease),background var(--dur) var(--ease)}
+.ag-copy:hover{background:var(--bg-hover);color:var(--text)}
+.ag-say:hover .ag-copy,.ag-user:hover .ag-copy,.ag-codewrap:hover .ag-copy,.ag-copy:focus-visible{opacity:1}
+.ag-copy--user{position:static;align-self:center;order:-1;margin-right:6px}
+.ag-copy--code{top:6px;right:6px;background:var(--bg-raised)}
+.ag-copied{font-size:10.5px;font-weight:600;color:var(--success)}
+
+/* work log */
+.ag-work{display:flex;flex-direction:column;align-self:stretch}
+.ag-work__head{display:inline-flex;align-items:center;gap:7px;align-self:flex-start;max-width:100%;height:26px;padding:0 8px 0 4px;margin-left:-4px;border:0;border-radius:7px;background:transparent;color:var(--text-muted);font:500 12.5px/1 var(--font-ui);cursor:default;transition:background var(--dur) var(--ease),color var(--dur) var(--ease)}
+.ag-work__head:hover{background:var(--bg-hover);color:var(--text)}
+.ag-work__chev{display:inline-flex;transition:transform .16s var(--ease)}
+.ag-work__chev.is-open{transform:rotate(90deg)}
+.ag-work__summary{display:inline-flex;gap:8px;align-items:baseline;min-width:0;overflow:hidden;white-space:nowrap}
+.ag-work__verbs{color:var(--text-faint);font-weight:400;overflow:hidden;text-overflow:ellipsis}
+.ag-work__failed{color:var(--danger);font-weight:500}
+.ag-work__list{display:flex;flex-direction:column;margin:4px 0 0 9px;padding-left:12px;border-left:1px solid var(--border-subtle);animation:ag-in .16s var(--ease)}
+@keyframes ag-in{from{opacity:0;transform:translateY(-2px)}}
+.ag-step__row{display:flex;align-items:center;gap:8px;width:100%;min-height:26px;padding:0 6px;border:0;border-radius:6px;background:transparent;color:var(--text);font:12.5px/1.3 var(--font-ui);text-align:left;cursor:default}
+.ag-step__row:hover{background:var(--bg-hover)}
+.ag-step__ic{display:inline-flex;width:14px;justify-content:center;color:var(--text-muted);flex:none}
+.ag-step.is-error .ag-step__ic{color:var(--danger)}
+.ag-step__verb{font-weight:500;flex:none}
+.ag-step__target{color:var(--text-muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ag-step__target.is-mono{font:11.5px var(--font-mono)}
+.ag-step__err{color:var(--danger);font-size:11.5px;margin-left:auto}
+.ag-step__body{display:flex;flex-direction:column;gap:6px;padding:4px 6px 8px 28px}
+.ag-codewrap{position:relative}
+.ag-code{margin:0;background:var(--bg-sunken);border-radius:8px;padding:8px 11px;overflow:auto;max-height:260px;font:11.5px/1.55 var(--font-mono);color:var(--text);white-space:pre}
+.ag-code--result{color:var(--text-muted)}
+.ag-code--diff .ag-dl{display:block;background:var(--diff-del-bg);color:var(--diff-del-fg)}
+.ag-code--diff .ag-al{display:block;background:var(--diff-add-bg);color:var(--diff-add-fg)}
+.ag-counts{display:inline-flex;gap:5px;font:500 11.5px/1 var(--font-mono);flex:none}
+
+/* approvals */
+.ag-approve{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border-radius:12px;background:color-mix(in srgb,var(--warning) 8%,var(--bg-raised));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warning) 35%,transparent);animation:ag-in .18s var(--ease)}
+.ag-approve__head{display:flex;gap:9px;align-items:flex-start}
+.ag-approve__ic{color:var(--warning);display:inline-flex;margin-top:2px}
+.ag-approve__q{line-height:1.45}
+.ag-approve__target{font:12px var(--font-mono);color:var(--text-muted);overflow-wrap:anywhere}
+.ag-approve__more{align-self:flex-start;margin-left:22px}
+.ag-approve__actions{display:flex;justify-content:flex-end;gap:8px}
+
+/* files changed in a turn */
+.ag-files{border-radius:12px;box-shadow:inset 0 0 0 1px var(--border-subtle);padding:4px}
+.ag-files__head{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 10px;font-size:12.5px;font-weight:500;color:var(--text-muted)}
+.ag-files__row{gap:8px;font-size:12.5px}
+.ag-files__name{font-weight:500;white-space:nowrap}
+.ag-files__dir{color:var(--text-faint);font-size:12px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}
+.ag-tag{font:600 10.5px/1 var(--font-ui);color:var(--success);background:color-mix(in srgb,var(--success) 14%,transparent);border-radius:4px;padding:3px 5px}
+.ag-link{border:0;background:transparent;color:var(--accent-text);font:500 12.5px/1 var(--font-ui);padding:4px 6px;border-radius:6px;cursor:default;text-decoration:none}
+.ag-link:hover{background:var(--accent-soft)}
+
+/* working indicator */
+.ag-working{display:flex;align-items:center;gap:10px;padding:2px 0 24px;font-size:12.5px}
+.ag-shimmer{font-weight:500;background:linear-gradient(90deg,var(--text-faint) 0%,var(--text) 45%,var(--text-faint) 90%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:ag-shimmer 1.8s linear infinite}
+@keyframes ag-shimmer{from{background-position:100% 0}to{background-position:-100% 0}}
+.ag-working__time{color:var(--text-faint);font-variant-numeric:tabular-nums}
+.ag-working__hint{margin-left:auto;color:var(--text-faint);display:inline-flex;gap:6px;align-items:center}
+
+/* composer */
+.ag-dock{flex:none;padding:6px 0 14px;background:linear-gradient(to bottom,transparent,var(--bg) 18px)}
+.ag-composer{position:relative;display:flex;flex-direction:column;gap:6px;padding:12px 12px 10px 14px;border-radius:18px;background:var(--bg-raised);box-shadow:inset 0 0 0 1px var(--border),var(--shadow-sm);transition:box-shadow var(--dur) var(--ease)}
+.ag-composer:focus-within{box-shadow:inset 0 0 0 1px var(--accent-line),0 0 0 3px var(--accent-soft),var(--shadow-sm)}
+.ag-composer.is-drop{box-shadow:inset 0 0 0 1.5px var(--accent),0 0 0 4px var(--accent-soft)}
+.ag-composer textarea{display:block;width:100%;resize:none;border:0;outline:none;background:transparent;color:var(--text);font:14px/1.55 var(--font-ui);padding:0 2px;min-height:24px;max-height:220px;overflow-y:auto}
+.ag-composer textarea::placeholder{color:var(--text-faint)}
+.ag-controls{display:flex;align-items:center;gap:4px;margin-left:-4px}
+.ag-icon{display:inline-grid;place-items:center;width:30px;height:30px;border:0;border-radius:9px;background:transparent;color:var(--text-muted);cursor:default;transition:background var(--dur) var(--ease),color var(--dur) var(--ease)}
+.ag-icon:hover{background:var(--bg-hover);color:var(--text)}
+.ag-menuwrap{position:relative}
+.ag-chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 9px;border:0;border-radius:9px;background:transparent;color:var(--text-muted);font:500 12.5px/1 var(--font-ui);cursor:default;white-space:nowrap;transition:background var(--dur) var(--ease),color var(--dur) var(--ease)}
+.ag-chip:hover{background:var(--bg-hover);color:var(--text)}
+.ag-chip__ic{display:inline-flex}
+.ag-chip__strong{color:var(--text)}
+.ag-chip__dim{color:var(--text-faint)}
+.ag-chip.is-warn{color:var(--warning)}
+.ag-chip.is-plan{color:var(--accent-text)}
+.ag-send{display:inline-grid;place-items:center;width:32px;height:32px;border:0;border-radius:50%;background:var(--accent);color:var(--on-accent);cursor:default;transition:transform var(--dur) var(--ease),opacity var(--dur) var(--ease),background var(--dur) var(--ease)}
+.ag-send:hover:not(:disabled){filter:brightness(1.08)}
+.ag-send:active:not(:disabled){transform:scale(.92)}
+.ag-send:disabled{background:var(--bg-active);color:var(--text-faint)}
+.ag-send.is-stop{background:var(--text);color:var(--bg)}
+.ag-pop{position:absolute;bottom:calc(100% + 8px);left:0;z-index:30;min-width:240px;display:flex;flex-direction:column;gap:1px}
+.ag-pop--wide{min-width:280px;max-height:420px;overflow:auto}
+.ag-pop--down{bottom:auto;top:calc(100% + 6px);left:auto;right:0;min-width:220px}
+.ag-pop__row{justify-content:space-between}
+.ag-pop__text{display:flex;flex-direction:column;gap:2px}
+.ag-pop__title{font-weight:500}
+.ag-pop__desc{font-size:11.5px;color:var(--text-faint)}
+.ag-tabs{display:flex;gap:2px;padding:3px;margin:2px 2px 6px;border-radius:9px;background:var(--bg-sunken)}
+.ag-tab{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:5px;height:26px;border:0;border-radius:7px;background:transparent;color:var(--text-muted);font:500 12px/1 var(--font-ui);cursor:default;white-space:nowrap}
+.ag-tab.is-on{background:var(--bg-raised);color:var(--text);box-shadow:var(--shadow-sm)}
+.ag-tab.is-off{opacity:.55}
+.ag-effort{padding:4px 10px 8px}
+.ag-switch{width:28px;height:16px;border-radius:8px;background:var(--bg-active);position:relative;flex:none;transition:background var(--dur) var(--ease)}
+.ag-switch::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#fff;box-shadow:var(--shadow-sm);transition:transform .16s var(--ease)}
+.ag-switch.is-on{background:var(--accent)}
+.ag-switch.is-on::after{transform:translateX(12px)}
+.ag-suggest{position:absolute;left:8px;right:8px;bottom:calc(100% + 6px);z-index:25;max-height:260px;overflow:auto}
+.ag-suggest__cmd{font:500 12.5px var(--font-mono);min-width:80px}
+.ag-suggest__desc{font-size:12px;color:var(--text-faint);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ag-attachments{display:flex;gap:8px;flex-wrap:wrap}
+.ag-attach{position:relative;width:56px;height:56px;border-radius:10px;overflow:hidden;box-shadow:inset 0 0 0 1px var(--border)}
+.ag-attach img{width:100%;height:100%;object-fit:cover}
+.ag-attach button{position:absolute;top:3px;right:3px;width:18px;height:18px;display:grid;place-items:center;border:0;border-radius:50%;background:rgba(0,0,0,.62);color:#fff;cursor:default}
+.ag-context{display:flex;align-items:center;gap:4px;padding:7px 4px 0;color:var(--text-faint);font-size:12px}
+.ag-context__item{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 6px;border-radius:6px;border:0;background:transparent;color:inherit;font:inherit;white-space:nowrap}
+.ag-context__btn{cursor:default}
+.ag-context__btn:hover:not(:disabled){background:var(--bg-hover);color:var(--text)}
+.ag-context__btn:disabled{opacity:.8}
+.ag-context__hint{display:inline-flex;align-items:center;gap:5px}
+.ag-context__hint .mln-kbd{margin-left:6px}
+
+/* welcome */
+.ag-welcome{flex:1;min-height:0;overflow:auto;display:flex;justify-content:center;padding:0 24px}
+.ag-welcome__inner{width:100%;max-width:700px;display:flex;flex-direction:column;gap:14px;padding:min(22vh,200px) 0 40px}
+.ag-welcome__title{margin:0 0 8px;text-align:center;font:600 22px/1.25 var(--font-ui);letter-spacing:-.01em}
+.ag-welcome .ag-composer{padding:14px 12px 10px 16px}
+.ag-welcome .ag-composer textarea{min-height:48px}
+.ag-recent{display:flex;flex-direction:column;gap:1px;margin-top:22px}
+.ag-recent__label{font:600 11.5px/1 var(--font-ui);color:var(--text-faint);padding:0 8px 8px}
+.ag-recent__row{gap:10px;min-height:34px}
+.ag-recent__title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ag-recent__time{color:var(--text-faint);font-size:12px;font-variant-numeric:tabular-nums;width:64px;text-align:right}
+.ag-setup{display:flex;flex-direction:column;gap:12px;padding:14px 16px;border-radius:14px;background:var(--bg-raised);box-shadow:inset 0 0 0 1px var(--border-subtle)}
+.ag-setup__row{display:flex;align-items:center;gap:12px}
+.ag-setup__text{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+.ag-setup__title{font-weight:600}
+.ag-setup__hint{color:var(--text-muted);font-size:12.5px}
+.ag-setup__cmd{align-self:flex-start;font:11.5px var(--font-mono);background:var(--bg-sunken);border-radius:6px;padding:4px 8px}
+.agent-onboard-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.agent-onboard-note{font-size:12px;color:var(--text-muted)}
+.agent-onboard-note a{color:var(--accent-text);text-decoration:none}
+.agent-secret-env{font:11px var(--font-mono);background:var(--bg-sunken);border-radius:4px;padding:1px 5px}
+.agent-secret-input{flex:1;min-width:180px;height:30px;background:var(--bg-sunken);border:0;box-shadow:inset 0 0 0 1px var(--border);border-radius:8px;color:var(--text);font:12.5px var(--font-ui);padding:0 10px;outline:none}
+.agent-secret-input:focus{box-shadow:inset 0 0 0 1px var(--accent-line),0 0 0 3px var(--accent-soft)}
+.agent-onboard-btn{height:30px;padding:0 12px;border:0;border-radius:8px;background:var(--accent);color:var(--on-accent);font:600 12.5px var(--font-ui);cursor:default}
+.agent-onboard-btn.ghost{background:transparent;color:var(--text-muted)}
+.agent-onboard-btn:disabled{opacity:.45}
+.agent-secret-ok{font-size:12px;color:var(--success);font-weight:500}
+
+/* changes panel */
+.ag-changes{flex:0 0 min(46%,620px);min-width:340px;display:flex;flex-direction:column;border-left:1px solid var(--border-subtle);background:var(--bg);animation:ag-slide .2s var(--ease)}
+@keyframes ag-slide{from{opacity:0;transform:translateX(12px)}}
+.ag-changes__title{font-weight:600}
+.ag-changes__list{flex:1;min-height:0;overflow:auto;padding:6px}
+.ag-changes__group{font:600 11.5px/1 var(--font-ui);color:var(--text-faint);padding:12px 8px 6px}
+.ag-changes__row{gap:8px;font-size:12.5px}
+.ag-changes .git-right__body{flex:1;min-height:0;overflow:auto}
+.ag-letter{font:600 11px var(--font-mono);width:14px;text-align:center}
+.ag-letter.is-modified{color:var(--warning)}
+.ag-letter.is-added,.ag-letter.is-untracked{color:var(--success)}
+.ag-letter.is-deleted{color:var(--danger)}
+
+/* shared bits */
+.agent-logo,.agent-logo svg{display:inline-flex;flex:none}
+.agent-logo-fallback{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:4px;background:var(--bg-active);font-size:10px;font-weight:700}
+.agent-spinner{display:inline-block;flex:none;border-radius:50%;background:conic-gradient(from 0deg,transparent 0 25%,currentColor 80% 100%);-webkit-mask:radial-gradient(closest-side,transparent 60%,#000 63%);mask:radial-gradient(closest-side,transparent 60%,#000 63%);animation:agsp .85s cubic-bezier(.5,.1,.5,.9) infinite}
 @keyframes agsp{to{transform:rotate(360deg)}}
-.agent-statedot{display:inline-block;width:8px;height:8px;border-radius:50%;box-shadow:0 0 5px currentColor}
-.agent-statedot{background:currentColor}
-/* Copy buttons */
-.agent-copy{position:absolute;top:6px;right:6px;opacity:0;border:0;background:rgba(20,21,26,.7);color:var(--text-muted,#b3b4b9);border-radius:6px;padding:3px 5px;cursor:pointer;display:flex;align-items:center;transition:opacity .12s}
-.agent-msg{position:relative}
-.agent-msg:hover .agent-copy{opacity:1}
-.agent-copied{font-size:10.5px;font-weight:600}
-.agent-codewrap{position:relative}
-.agent-codecopy{position:absolute;top:5px;right:5px;opacity:0;border:0;background:rgba(20,21,26,.8);color:var(--text-muted,#b3b4b9);border-radius:6px;padding:3px 5px;cursor:pointer;transition:opacity .12s}
-.agent-codewrap:hover .agent-codecopy{opacity:1}
-.agent-md code{cursor:pointer}
-.agent-md code:hover{outline:1px solid #3f6fb0}
-/* Tool-call group fold */
-.agent-tg-summary{display:flex;align-items:center;gap:8px;max-width:760px;width:max-content;border:1px solid var(--border-subtle,#2c2d31);background:#1b1c20;border-radius:9px;padding:6px 12px;color:var(--text-muted,#aab0b6);font-size:12px;cursor:pointer}
-.agent-tg-summary:hover{background:#232429;border-color:#3a3b41}
-.agent-tg-caret{color:var(--text-faint,#83848a);font-size:10px}
-.agent-tg-names{color:var(--text-faint,#73747a);font-family:var(--font-mono,monospace);font-size:11px}
-.agent-tg{display:flex;flex-direction:column;gap:6px;max-width:760px}
-.agent-tg-head{display:flex;align-items:center;gap:8px;border:0;background:transparent;color:var(--text-faint,#9a9b9f);font:inherit;font-size:12px;cursor:pointer;padding:2px 0;text-align:left}
-/* Composer extras */
-.agent-toggle{border:1px solid var(--border,#313238);background:var(--bg-raised,#232327);color:var(--text-faint,#9a9b9f);font:inherit;font-size:11.5px;font-weight:600;padding:5px 10px;border-radius:8px;cursor:pointer}
-.agent-toggle.on{background:#27405f;border-color:#3a6fb5;color:#cfe3ff}
-.agent-iconbtn{display:inline-flex;align-items:center;justify-content:center;width:28px;height:26px;border:1px solid var(--border,#313238);background:var(--bg-raised,#232327);color:var(--text-muted,#b3b4b9);border-radius:8px;cursor:pointer;font-weight:700}
-.agent-iconbtn:hover{border-color:#4279c4}
-.agent-slashwrap{position:relative}
-.agent-slashmenu{position:absolute;bottom:calc(100% + 6px);left:0;z-index:30;width:230px;background:var(--bg-raised,#202126);border:1px solid var(--border,#34353a);border-radius:10px;box-shadow:0 14px 34px rgba(0,0,0,.5);padding:5px}
-.agent-slashmenu button{display:flex;flex-direction:column;width:100%;text-align:left;border:0;background:transparent;color:var(--text);font:inherit;padding:6px 9px;border-radius:6px;cursor:pointer}
-.agent-slashmenu button:hover{background:#2f5b97;color:#fff}
-.agent-slash-cmd{font-family:var(--font-mono,monospace);font-size:12px;font-weight:600}
-.agent-slash-desc{font-size:10.5px;color:var(--text-faint,#9a9b9f)}
-.agent-slashmenu button:hover .agent-slash-desc{color:#cfe0ff}
-.agent-attachments{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
-.agent-attach{position:relative;width:54px;height:54px;border-radius:8px;overflow:hidden;border:1px solid var(--border,#34353a)}
-.agent-attach img{width:100%;height:100%;object-fit:cover}
-.agent-attach button{position:absolute;top:2px;right:2px;width:16px;height:16px;border:0;border-radius:50%;background:rgba(0,0,0,.65);color:#fff;cursor:pointer;font-size:11px;line-height:1;display:flex;align-items:center;justify-content:center}
+@media (max-width:720px){.ag-changes{position:absolute;inset:0;min-width:0;z-index:40}.ag-context__hint{display:none}.ag-copy{right:-6px;top:-26px}}
 `;

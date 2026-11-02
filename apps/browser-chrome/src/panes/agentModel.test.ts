@@ -1,0 +1,105 @@
+import { describe, expect, it } from "vitest";
+import type { AgentEvent } from "@melon/types";
+import { buildItems, buildTurns, describeTool, duration, lineDelta, mentionAt, shortPath } from "./agentModel.js";
+
+describe("describeTool", () => {
+  it("names reads, runs and searches the way a person would", () => {
+    expect(describeTool("Read", { file_path: "/p/src/harvest.ts" })).toMatchObject({
+      verb: "Read",
+      target: "harvest.ts",
+    });
+    expect(describeTool("Bash", { command: "npm test\n--watch" })).toMatchObject({
+      verb: "Ran",
+      ask: "run",
+      target: "npm test",
+    });
+    expect(describeTool("Grep", { pattern: "harvest" })).toMatchObject({ verb: "Searched", target: "harvest" });
+    expect(describeTool("mcp__fs__read_file", { path: "a.md" })).toMatchObject({ verb: "Read", target: "a.md" });
+  });
+
+  it("counts lines for edits, including multi-edits and new files", () => {
+    expect(describeTool("Edit", { file_path: "a.ts", old_string: "a\nb", new_string: "a\nc\nd" }).edit).toEqual({
+      path: "a.ts",
+      add: 2,
+      del: 1,
+      created: false,
+    });
+    expect(
+      describeTool("MultiEdit", {
+        file_path: "a.ts",
+        edits: [
+          { old_string: "x", new_string: "y" },
+          { old_string: "", new_string: "z" },
+        ],
+      }).edit,
+    ).toMatchObject({ add: 2, del: 1 });
+    expect(describeTool("Write", { file_path: "n.ts", content: "1\n2\n3" }).edit).toMatchObject({
+      add: 3,
+      created: true,
+    });
+  });
+
+  it("falls back to the tool name for unknown tools", () => {
+    expect(describeTool("Frobnicate", { x: 1 })).toMatchObject({ icon: "tool", verb: "Frobnicate" });
+  });
+});
+
+describe("lineDelta", () => {
+  it("ignores unchanged lines", () => {
+    expect(lineDelta("a\nb\nc", "a\nb\nc")).toEqual({ add: 0, del: 0 });
+    expect(lineDelta("", "a")).toEqual({ add: 1, del: 0 });
+  });
+});
+
+describe("turns", () => {
+  const ev: AgentEvent[] = [
+    { t: "message", role: "user", text: "fix it" },
+    { t: "delta", text: "Looking" },
+    { t: "message", role: "assistant", text: "Looking at it." },
+    { t: "tool_call", tool: "Read", args: { file_path: "a.ts" }, id: "1" },
+    { t: "tool_result", id: "1", result: "ok" },
+    { t: "tool_call", tool: "Edit", args: { file_path: "a.ts", old_string: "a", new_string: "b" }, id: "2" },
+    { t: "tool_result", id: "2", result: "ok" },
+    { t: "tool_call", tool: "Edit", args: { file_path: "a.ts", old_string: "c", new_string: "d\ne" }, id: "3" },
+    { t: "tool_result", id: "3", result: "ok" },
+    { t: "message", role: "assistant", text: "Done." },
+    { t: "message", role: "user", text: "thanks" },
+  ];
+
+  it("groups consecutive tool calls into one block of work and sums file changes", () => {
+    const turns = buildTurns(buildItems(ev, new Set()).items);
+    expect(turns).toHaveLength(2);
+    expect(turns[0]!.prompt).toBe("fix it");
+    expect(turns[0]!.blocks.map((b) => b.kind)).toEqual(["text", "work", "text"]);
+    expect(turns[0]!.files).toEqual([{ path: "a.ts", add: 3, del: 2, created: false }]);
+    expect(turns[1]!.blocks).toEqual([]);
+  });
+
+  it("doesn't count an edit that is still waiting for approval", () => {
+    const items = buildItems(
+      [{ t: "tool_call", tool: "Edit", args: { file_path: "a.ts", old_string: "a", new_string: "b" }, id: "e" }],
+      new Set(),
+    ).items;
+    expect(buildTurns(items)[0]!.files).toEqual([]);
+  });
+
+  it("drops a resolved permission request", () => {
+    const items = buildItems([{ t: "permission_request", id: "p", tool: "Bash", args: {} }], new Set(["p"])).items;
+    expect(items).toEqual([]);
+  });
+});
+
+describe("helpers", () => {
+  it("formats durations", () => {
+    expect(duration(48_000)).toBe("48s");
+    expect(duration(72_000)).toBe("1m 12s");
+  });
+  it("shortens paths inside the project", () => {
+    expect(shortPath("/p/src/a.ts", "/p")).toBe("src/a.ts");
+    expect(shortPath("/q/a.ts", "/p")).toBe("/q/a.ts");
+  });
+  it("finds a mention before the caret", () => {
+    expect(mentionAt("look at @src/ha", 15)).toEqual({ start: 8, query: "src/ha" });
+    expect(mentionAt("mail me@x", 9)).toBeNull();
+  });
+});
