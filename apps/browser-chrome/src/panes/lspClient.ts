@@ -50,22 +50,51 @@ export interface AttachArgs {
   spaceId: SpaceId;
   path: string;
   languageId: string;
+  /** Reports the server's state, for the editor's status footer. */
+  onState?: (state: LspState) => void;
 }
+
+/** "none": no language server for this language here. "error": one should exist but couldn't start. */
+export type LspState =
+  | { status: "starting" }
+  | { status: "ready"; features: string[] }
+  | { status: "none" }
+  | { status: "error"; detail: string };
+
+const FEATURE_LABELS: [keyof LspCapabilities, string][] = [
+  ["completion", "completion"],
+  ["hover", "hover"],
+  ["definition", "go to definition"],
+  ["references", "references"],
+  ["formatting", "formatting"],
+  ["rename", "rename"],
+];
 
 export async function attachLsp(
   monaco: typeof Monaco,
   editor: Monaco.editor.IStandaloneCodeEditor,
   client: MelonClient,
-  { spaceId, path, languageId }: AttachArgs,
+  { spaceId, path, languageId, onState }: AttachArgs,
 ): Promise<() => void> {
   const model = editor.getModel();
   if (!model) return () => {};
   const modelUri = model.uri.toString();
   const mine = (m: Monaco.editor.ITextModel) => m.uri.toString() === modelUri;
 
-  const opened = await client.call("lsp.open", { spaceId, path, languageId, text: model.getValue() });
-  if (!opened.ok || !opened.capabilities) return () => {};
+  onState?.({ status: "starting" });
+  let opened: { ok: boolean; capabilities: LspCapabilities | null };
+  try {
+    opened = await client.call("lsp.open", { spaceId, path, languageId, text: model.getValue() });
+  } catch (e) {
+    onState?.({ status: "error", detail: e instanceof Error ? e.message : String(e) });
+    return () => {};
+  }
+  if (!opened.ok || !opened.capabilities) {
+    onState?.({ status: "none" });
+    return () => {};
+  }
   const caps: LspCapabilities = opened.capabilities;
+  onState?.({ status: "ready", features: FEATURE_LABELS.filter(([k]) => caps[k]).map(([, label]) => label) });
   const disposables: Monaco.IDisposable[] = [];
   let version = 1;
   let disposed = false;
