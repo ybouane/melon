@@ -58,10 +58,11 @@ enum SpaceEditor {
         model.loadSshHosts()
         let view = SpaceEditorView(
             space: space, model: model,
-            onLivePreview: { hex in if let space { model.previewAccent(space.id, hex) } },
-            onSave: { name, icon, accent, folder, ssh, profileId, importExtensions in
+            onLivePreview: { hex, hex2, background in if let space { model.previewAccent(space.id, hex, hex2: hex2, background: background) } },
+            onSave: { name, icon, accent, hex2, background, folder, ssh, profileId, importExtensions in
                 if let space {
-                    var patch: [String: Any] = ["name": name, "accent": accent, "icon": icon]
+                    var patch: [String: Any] = ["name": name, "accent": accent, "icon": icon,
+                                                "accent2": hex2 ?? NSNull(), "background": background ?? NSNull()]
                     if let profileId, !profileId.isEmpty { patch["profileId"] = profileId }
                     if let folder, !folder.isEmpty {
                         var fb: [String: Any] = ["path": folder]
@@ -76,7 +77,7 @@ enum SpaceEditor {
                         _ = EngineBridge.shared.engine?.importExtensions?(intoProfileId: pid)
                     }
                 } else {
-                    model.createSpace(name: name, folder: folder, icon: icon, accent: accent, ssh: ssh,
+                    model.createSpace(name: name, folder: folder, icon: icon, accent: accent, accent2: hex2, background: background, ssh: ssh,
                                       profileId: profileId, importExtensionsFromDefault: importExtensions)
                 }
                 model.endLivePreview()
@@ -167,8 +168,8 @@ private enum EditorTheme {
 private struct SpaceEditorView: View {
     let space: Space?
     @ObservedObject var model: AppModel
-    var onLivePreview: (_ hex: String) -> Void
-    var onSave: (_ name: String, _ icon: String, _ accent: String, _ folder: String?, _ ssh: String?, _ profileId: String?, _ importExtensions: Bool) -> Void
+    var onLivePreview: (_ hex: String, _ hex2: String?, _ background: String?) -> Void
+    var onSave: (_ name: String, _ icon: String, _ accent: String, _ hex2: String?, _ background: String?, _ folder: String?, _ ssh: String?, _ profileId: String?, _ importExtensions: Bool) -> Void
     var onCancel: () -> Void
 
     @State private var name: String
@@ -191,9 +192,15 @@ private struct SpaceEditorView: View {
     @State private var importExt: Bool = false
     /// Color: presets shown by default; the full picker is revealed on demand.
     @State private var showPicker = false
+    /// The gradient's second color; nil derives a family from the main color.
+    @State private var hex2: String?
+    /// This Space's own background (an AppearanceMode raw value); nil follows Settings.
+    @State private var background: String?
 
-    init(space: Space?, model: AppModel, onLivePreview: @escaping (String) -> Void,
-         onSave: @escaping (String, String, String, String?, String?, String?, Bool) -> Void, onCancel: @escaping () -> Void) {
+    init(space: Space?, model: AppModel, onLivePreview: @escaping (String, String?, String?) -> Void,
+         onSave: @escaping (String, String, String, String?, String?, String?, String?, String?, Bool) -> Void, onCancel: @escaping () -> Void) {
+        _hex2 = State(initialValue: space?.accent2?.replacingOccurrences(of: "#", with: ""))
+        _background = State(initialValue: space?.background)
         self.space = space; self.model = model; self.onLivePreview = onLivePreview
         self.onSave = onSave; self.onCancel = onCancel
         // New spaces default to the shared "Default" profile (""); an existing space shows its actual
@@ -233,7 +240,7 @@ private struct SpaceEditorView: View {
                 ZStack {
                     // The real gradient this Space will wear, so the hero previews the result rather than the raw swatch.
                     Group {
-                        if let img = Theme.meshImage(accentHex, mode: .gradient) {
+                        if let img = Theme.meshImage(accentHex, hex2: hex2, mode: .gradient) {
                             Image(decorative: img, scale: 1).resizable()
                         } else { accent }
                     }
@@ -254,6 +261,8 @@ private struct SpaceEditorView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     section("Icon") { iconPicker }
                     section("Color") { colorSection }
+                    section("Second color") { secondColorSection }
+                    section("Background") { backgroundSection }
                     section("Profile") { profilePicker }
                     folderDisclosure
                 }
@@ -275,7 +284,7 @@ private struct SpaceEditorView: View {
                     if profileId == "__own__" { pid = space?.id ?? "__own__" }
                     else if profileId.isEmpty { pid = defaultProfileId }
                     else { pid = profileId }
-                    onSave(nm, icon, accentHex, f.folder, f.ssh, pid, importExt && profileIsScoped)
+                    onSave(nm, icon, accentHex, hex2, background, f.folder, f.ssh, pid, importExt && profileIsScoped)
                 } label: { Text(space == nil ? "Create Space" : "Save").frame(minWidth: 96) }
                     .buttonStyle(SoftButton(prominent: true)).keyboardShortcut(.defaultAction)
             }
@@ -288,7 +297,9 @@ private struct SpaceEditorView: View {
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
         // Reflect the colour LIVE on the window behind the floating card as the wheel/brightness changes.
-        .onChange(of: accentHex) { hex in onLivePreview(hex) }
+        .onChange(of: accentHex) { hex in onLivePreview(hex, hex2, background) }
+        .onChange(of: hex2) { v in onLivePreview(accentHex, v, background) }
+        .onChange(of: background) { v in onLivePreview(accentHex, hex2, v) }
         .onAppear { model.loadSshHosts(); model.loadProfiles() }
     }
 
@@ -458,6 +469,44 @@ private struct SpaceEditorView: View {
                 }
                 ColorWheel(hue: $hue, sat: $sat, brightness: bri).frame(width: 210, height: 210)
                 BrightnessSlider(hue: hue, sat: sat, brightness: $bri).frame(height: 22)
+            }
+        }
+    }
+
+    /// A second color for the far side of the gradient. Off by default, since one color already makes a good family.
+    private var secondColorSection: some View {
+        HStack(spacing: 6) {
+            Button { hex2 = nil } label: {
+                Image(systemName: "nosign").font(.system(size: 11)).foregroundStyle(EditorTheme.label)
+                    .frame(width: 20, height: 20)
+                    .overlay(Circle().stroke(.white.opacity(hex2 == nil ? 0.95 : 0.1), lineWidth: hex2 == nil ? 2.5 : 1))
+            }.buttonStyle(.plain).help("One color").accessibilityLabel("No second color")
+            ForEach(pastelAccents, id: \.self) { hex in
+                Button { hex2 = hex } label: {
+                    Circle().fill(Theme.accent(hex)).frame(width: 20, height: 20)
+                        .overlay(Circle().stroke(.white.opacity(hex2?.caseInsensitiveCompare(hex) == .orderedSame ? 0.95 : 0.1),
+                                                 lineWidth: hex2?.caseInsensitiveCompare(hex) == .orderedSame ? 2.5 : 1))
+                }.buttonStyle(.plain)
+            }
+            Spacer(minLength: 6)
+            ColorPicker("", selection: Binding(
+                get: { Color(nsColor: NSColor(hex6: hex2 ?? accentHex)) },
+                set: { hex2 = NSColor($0).usingColorSpace(.sRGB)?.hex6 }), supportsOpacity: false)
+                .labelsHidden().help("Pick any color")
+        }
+    }
+
+    private var backgroundSection: some View {
+        let options: [(String?, String)] = [(nil, "Default")] + AppearanceMode.allCases.map { ($0.rawValue, $0.title) }
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+            ForEach(options, id: \.1) { value, title in
+                Button { background = value } label: {
+                    Text(title).font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(background == value ? EditorTheme.text : EditorTheme.label)
+                        .frame(maxWidth: .infinity).frame(height: 28)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(background == value ? Color.white.opacity(0.13) : EditorTheme.card))
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain)
             }
         }
     }

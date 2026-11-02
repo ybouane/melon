@@ -51,6 +51,11 @@ final class AppModel: ObservableObject {
     /// The active Space. Persisted so reopening the app returns to the LAST active Space (not the first),
     /// and so the launch frame-color cache matches it (no neutral flash). See restore in `refresh()`.
     @Published var activeSpaceId: String? {
+        willSet {
+            if let from = spaces.firstIndex(where: { $0.id == activeSpaceId }), let to = spaces.firstIndex(where: { $0.id == newValue }) {
+                spaceSlideForward = to >= from
+            }
+        }
         didSet { if let id = activeSpaceId { UserDefaults.standard.set(id, forKey: "melon.lastActiveSpaceId") } }
     }
     @Published var spaceStatus: [String: AmbientStatus] = [:]
@@ -198,7 +203,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func createSpace(name: String, folder: String?, icon: String? = nil, accent: String? = nil, ssh: String? = nil,
+    func createSpace(name: String, folder: String?, icon: String? = nil, accent: String? = nil, accent2: String? = nil, background: String? = nil, ssh: String? = nil,
                      profileId: String? = nil, importExtensionsFromDefault: Bool = false) {
         var params: [String: Any] = ["name": name]
         if let folder, !folder.isEmpty {
@@ -208,6 +213,8 @@ final class AppModel: ObservableObject {
         }
         if let icon, !icon.isEmpty { params["icon"] = icon }
         if let accent, !accent.isEmpty { params["accent"] = accent }
+        if let accent2, !accent2.isEmpty { params["accent2"] = accent2 }
+        if let background, !background.isEmpty { params["background"] = background }
         if let profileId, !profileId.isEmpty { params["profileId"] = profileId }
         Task {
             let created = await client.tryCall("spaces.create", params: params, as: Space.self)
@@ -262,8 +269,12 @@ final class AppModel: ObservableObject {
     /// `spaces`, which would animate the frame and lag behind a drag) so the window can repaint INSTANTLY
     /// on every wheel update. The window controller applies it non-animated; nil reverts to the saved colour.
     @Published var livePreviewAccent: LivePreview? = nil
-    struct LivePreview: Equatable { var id: String; var hex: String? }
-    func previewAccent(_ id: String, _ hex: String?) { livePreviewAccent = LivePreview(id: id, hex: hex) }
+    struct LivePreview: Equatable { var id: String; var hex: String?; var hex2: String?; var background: String? }
+    func previewAccent(_ id: String, _ hex: String?, hex2: String? = nil, background: String? = nil) {
+        livePreviewAccent = LivePreview(id: id, hex: hex, hex2: hex2, background: background)
+    }
+    /// Which way the sidebar's contents slide on a Space switch: toward the switcher's direction of travel.
+    private(set) var spaceSlideForward = true
     func endLivePreview() { livePreviewAccent = nil }
 
     /// Reorder the spaces IN MEMORY only (live drag feedback) — no Core round-trip.

@@ -50,7 +50,10 @@ final class Prefs: ObservableObject {
     @Published var addressPlacement: AddressPlacement { didSet { d.set(addressPlacement.rawValue, forKey: "addressPlacement"); notifyAppearance() } }
     @Published var tabPillStyle: TabPillStyle { didSet { d.set(tabPillStyle.rawValue, forKey: "tabPillStyle"); notifyAppearance() } }
     @Published var spaceSwitcherStyle: SpaceSwitcherStyle { didSet { d.set(spaceSwitcherStyle.rawValue, forKey: "spaceSwitcherStyle"); notifyAppearance() } }
-    @Published var cardStyle: CardStyle { didSet { d.set(cardStyle.rawValue, forKey: "cardStyle"); notifyAppearance() } }
+    @Published var cardInset: Double { didSet { d.set(cardInset, forKey: "cardInset"); notifyAppearance() } }
+    @Published var cardRadius: Double { didSet { d.set(cardRadius, forKey: "cardRadius"); notifyAppearance() } }
+    @Published var tabDensity: TabDensity { didSet { d.set(tabDensity.rawValue, forKey: "tabDensity"); notifyAppearance() } }
+    @Published var toolTheme: ToolTheme { didSet { d.set(toolTheme.rawValue, forKey: "toolTheme"); notifyAppearance() } }
 
     private init() {
         searchEngine = d.string(forKey: "searchEngine") ?? "Google"
@@ -67,7 +70,10 @@ final class Prefs: ObservableObject {
         addressPlacement = AddressPlacement(rawValue: stored("addressPlacement") ?? "") ?? .top
         tabPillStyle = TabPillStyle(rawValue: stored("tabPillStyle") ?? "") ?? .soft
         spaceSwitcherStyle = SpaceSwitcherStyle(rawValue: stored("spaceSwitcherStyle") ?? "") ?? .tiles
-        cardStyle = CardStyle(rawValue: stored("cardStyle") ?? "") ?? .snug
+        cardInset = amount("cardInset") ?? 8
+        cardRadius = amount("cardRadius") ?? 11
+        tabDensity = TabDensity(rawValue: stored("tabDensity") ?? "") ?? .regular
+        toolTheme = ToolTheme(rawValue: stored("toolTheme") ?? "") ?? .match
         syncLook()
     }
 
@@ -76,7 +82,25 @@ final class Prefs: ObservableObject {
         Theme.look.address = addressPlacement
         Theme.look.pill = tabPillStyle
         Theme.look.switcher = spaceSwitcherStyle
-        Theme.look.card = cardStyle
+        Theme.look.cardInset = CGFloat(cardInset)
+        Theme.look.cardRadius = CGFloat(cardRadius)
+        Theme.look.density = tabDensity
+    }
+
+    /// What the mini apps should render as right now.
+    var resolvedToolTheme: String {
+        switch toolTheme {
+        case .dark: return "dark"
+        case .light: return "light"
+        case .match: return Theme.look.mode == .paper ? "light" : "dark"
+        }
+    }
+
+    /// Puts every appearance choice back to how Melon ships. Search and homepage aren't appearance, so they stay.
+    func resetAppearance() {
+        appearanceMode = .noise; noiseAmount = 0.5; glassFrost = 0.5
+        addressPlacement = .top; tabPillStyle = .soft; spaceSwitcherStyle = .tiles
+        cardInset = 8; cardRadius = 11; tabDensity = .regular; toolTheme = .match
     }
 
     private func notifyAppearance() { syncLook(); NotificationCenter.default.post(name: .melonAppearanceChanged, object: nil) }
@@ -96,7 +120,7 @@ final class Prefs: ObservableObject {
 @MainActor
 final class SettingsWindowController: NSWindowController {
     convenience init() {
-        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 640),
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 720),
                            styleMask: [.titled, .closable], backing: .buffered, defer: false)
         win.title = "Settings"; win.center()
         win.contentView = NSHostingView(rootView: SettingsView())
@@ -122,7 +146,7 @@ private struct SettingsView: View {
             Section("General") {
                 TextField("Homepage", text: $prefs.homepage)
             }
-            Section("Appearance") {
+            Section("Background") {
                 // Pick the browser-wide chrome texture with a live preview of each (like the macOS
                 // appearance picker) — not a plain menu.
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 12) {
@@ -138,33 +162,26 @@ private struct SettingsView: View {
                     }
                 }
                 .padding(.vertical, 4)
-
-                // Per-mode intensity — only the relevant control shows.
+                intensityRow("Grain", "circle.grid.cross", value: $prefs.noiseAmount)
                 if prefs.appearanceMode.isTranslucent {
                     intensityRow("Tint", "drop.halffull", value: $prefs.glassFrost)
-                } else {
-                    intensityRow("Grain", "circle.grid.cross", value: $prefs.noiseAmount)
                 }
-                Picker("Address bar", selection: $prefs.addressPlacement) {
-                    ForEach(AddressPlacement.allCases) { Text($0.title).tag($0) }
+                note("paintpalette", "This is the default for every Space. To give a Space its own background or a second gradient color, right-click it in the sidebar and choose Edit Space.")
+            }
+            Section("Layout") {
+                segmented("Address bar", $prefs.addressPlacement) { $0.title }
+                if prefs.addressPlacement == .sidebar {
+                    note("sidebar.left", "The field follows the focused pane. In a split, each pane keeps a small label, and a mini map in the field shows which pane it means. Tools show their name and project; clicking opens a new search instead of replacing the tool.")
                 }
-                Picker("Active tab", selection: $prefs.tabPillStyle) {
-                    ForEach(TabPillStyle.allCases) { Text($0.title).tag($0) }
-                }
-                Picker("Space switcher", selection: $prefs.spaceSwitcherStyle) {
-                    ForEach(SpaceSwitcherStyle.allCases) { Text($0.title).tag($0) }
-                }
-                Picker("Page margins", selection: $prefs.cardStyle) {
-                    ForEach(CardStyle.allCases) { Text($0.title).tag($0) }
-                }
-
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "paintpalette").foregroundStyle(.secondary)
-                    Text("Each Space keeps its OWN color — pick it from the circle next to a Space's name in "
-                       + "the sidebar. That color tints whichever appearance you choose here.")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                segmented("Active tab", $prefs.tabPillStyle) { $0.title }
+                segmented("Tab rows", $prefs.tabDensity) { $0.title }
+                segmented("Space switcher", $prefs.spaceSwitcherStyle) { $0.title }
+                pointsRow("Page margin", "rectangle.inset.filled", value: $prefs.cardInset, range: 3...18)
+                pointsRow("Page corners", "app", value: $prefs.cardRadius, range: 0...22)
+            }
+            Section("Mini apps") {
+                segmented("Theme", $prefs.toolTheme) { $0.title }
+                Button("Reset Appearance to Defaults") { prefs.resetAppearance() }
             }
             Section("Connections") {
                 Button { ConnectionsWindowController.shared.present() } label: {
@@ -197,7 +214,30 @@ private struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 540, height: 640)
+        .frame(width: 560, height: 720)
+    }
+
+    private func segmented<T: Hashable & Identifiable & CaseIterable>(_ title: String, _ value: Binding<T>, label: @escaping (T) -> String) -> some View where T.AllCases: RandomAccessCollection {
+        Picker(title, selection: value) {
+            ForEach(T.allCases) { Text(label($0)).tag($0) }
+        }
+        .pickerStyle(.segmented)
+    }
+
+    private func note(_ icon: String, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: icon).foregroundStyle(.secondary).frame(width: 16)
+            Text(text).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func pointsRow(_ title: String, _ icon: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
+        HStack(spacing: 10) {
+            Label(title, systemImage: icon).frame(width: 118, alignment: .leading)
+            Slider(value: value, in: range, step: 1).accessibilityLabel(title).accessibilityValue("\(Int(value.wrappedValue)) points")
+            Text("\(Int(value.wrappedValue)) pt")
+                .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).frame(width: 38, alignment: .trailing)
+        }
     }
 
     private func intensityRow(_ title: String, _ icon: String, value: Binding<Double>) -> some View {
@@ -224,7 +264,7 @@ private struct SettingsView: View {
     /// Open a chrome:// / melon:// page as a tab in the main browser window (and bring it to front).
     private func openPage(_ urlString: String) {
         guard let url = URL(string: urlString),
-              let mwc = NSApp.windows.compactMap({ $0.windowController as? MainWindowController }).first
+              let mwc = NSApp.windows.compactMap({ $0.windowController as? MainWindowController }).first(where: { !$0.isPrivate })
         else { return }
         mwc.window?.makeKeyAndOrderFront(nil)
         mwc.browser.newTab(url: url)

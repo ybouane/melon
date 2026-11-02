@@ -131,12 +131,17 @@ private struct KeyboardActivate: ViewModifier {
 
 extension Prefs {
     /// The appearance actually rendered: translucent modes fall back to their opaque twin under Reduce Transparency.
-    var effectiveAppearanceMode: AppearanceMode {
-        guard A11y.reduceTransparency else { return appearanceMode }
-        switch appearanceMode {
+    var effectiveAppearanceMode: AppearanceMode { effective(appearanceMode) }
+    /// A Space's own background when it has one, else the browser-wide choice.
+    func effectiveMode(spaceBackground raw: String?) -> AppearanceMode {
+        effective(raw.flatMap(AppearanceMode.init(rawValue:)) ?? appearanceMode)
+    }
+    private func effective(_ mode: AppearanceMode) -> AppearanceMode {
+        guard A11y.reduceTransparency else { return mode }
+        switch mode {
         case .glass: return .noise
         case .aurora: return .gradient
-        default: return appearanceMode
+        default: return mode
         }
     }
 }

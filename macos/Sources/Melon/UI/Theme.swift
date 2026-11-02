@@ -8,27 +8,35 @@ import CoreImage.CIFilterBuiltins
 /// floating rounded content card.
 enum Theme {
     // Surfaces — neutral near-black, barely-there gradient (Arc's "Entertainment" space look).
-    static let sidebarTop = Color(hex: 0x1C1C20)
-    static let sidebarBottom = Color(hex: 0x171719)
+    private static var light: Bool { look.mode == .paper }
+    static var sidebarTop: Color { light ? Color(hex: 0xF6F5F2) : Color(hex: 0x1C1C20) }
+    static var sidebarBottom: Color { light ? Color(hex: 0xEFEEEA) : Color(hex: 0x171719) }
     static let cardBackground = Color(hex: 0x121214)   // dark backing behind the inset web card
     /// Opaque dark for floating chrome (command bar, find bar, popovers) so it stays legible over LIGHT
     /// web pages — a translucent material let white page content bleed through and wash out gray text.
-    static let raised = Color(hex: 0x232327)
-    static let raisedBorder = Color.white.opacity(0.10)
+    static var raised: Color { light ? Color(hex: 0xFBFAF8) : Color(hex: 0x232327) }
+    static var raisedBorder: Color { light ? Color.black.opacity(0.12) : Color.white.opacity(0.10) }
 
-    static let elevated = Color.white.opacity(0.05)
-    static let elevatedHover = Color.white.opacity(0.06)
-    static let activePill = Color.white.opacity(0.16)   // Arc's active-tab pill — prominent, no accent bar
-    static let separator = Color.white.opacity(0.06)
+    private static var ink: Color { light ? .black : .white }
+    static var elevated: Color { ink.opacity(0.05) }
+    static var elevatedHover: Color { ink.opacity(0.07) }
+    static var activePill: Color { ink.opacity(light ? 0.12 : 0.16) }   // Arc's active-tab pill — prominent, no accent bar
+    static var separator: Color { ink.opacity(light ? 0.09 : 0.06) }
 
     // URL capsule (top bar)
-    static let capsule = Color.white.opacity(0.08)
-    static let capsuleHover = Color.white.opacity(0.11)
+    static var capsule: Color { ink.opacity(0.08) }
+    static var capsuleHover: Color { ink.opacity(0.11) }
 
     // Text — low contrast like Arc
-    static let text = Color(hex: 0xECECEF)
-    static var textMuted: Color { A11y.increaseContrast ? Color(hex: 0xC4C4CC) : Color(hex: 0x9B9BA3) }
-    static var textFaint: Color { A11y.increaseContrast ? Color(hex: 0xA2A2AB) : Color(hex: 0x6C6C75) }
+    static var text: Color { light ? Color(hex: 0x1D1D21) : Color(hex: 0xECECEF) }
+    static var textMuted: Color {
+        if light { return A11y.increaseContrast ? Color(hex: 0x3A3A40) : Color(hex: 0x62626A) }
+        return A11y.increaseContrast ? Color(hex: 0xC4C4CC) : Color(hex: 0x9B9BA3)
+    }
+    static var textFaint: Color {
+        if light { return A11y.increaseContrast ? Color(hex: 0x55555C) : Color(hex: 0x8C8C94) }
+        return A11y.increaseContrast ? Color(hex: 0xA2A2AB) : Color(hex: 0x6C6C75)
+    }
 
     // Status (ambient badges, §13.3)
     static let running = Color(hex: 0xE7B85B)
@@ -37,15 +45,19 @@ enum Theme {
 
     static let radius: CGFloat = 9
     static let radiusSmall: CGFloat = 7
-    static var cardRadius: CGFloat { look.card.radius }
-    static var cardInset: CGFloat { look.card.inset }
+    static var cardRadius: CGFloat { look.cardRadius }
+    static var cardInset: CGFloat { look.cardInset }
     /// Height of the EMPTY window-drag / double-click-maximize strip at the very top of a pane that sits at
     /// the WINDOW's top edge — a dedicated title-bar band ABOVE the tab header (so dragging a tab never moves
     /// the window). Stacked panes get 0 (no band; the inter-tab gap stays just the resize gutter).
-    static let headerDragStrip: CGFloat = 12
+    static let headerDragStrip: CGFloat = 8
     /// Height of the address-bar / tool-title ROW itself (snug around the 30pt controls). The full header is
     /// this plus the drag strip — so a stacked pane (no strip) has a short header and hugs the gutter.
     static let addressRowHeight: CGFloat = 34
+    /// The one line the traffic lights, the sidebar toggle and every pane header sit on, measured from the window's top.
+    static var chromeCenterY: CGFloat { headerDragStrip + addressRowHeight / 2 }
+    /// The left edge shared by the traffic lights and the sidebar's favicons.
+    static let chromeLeading: CGFloat = 16
 
     /// Resolve a Space's accent (hex like "#7AC74F") into a Color, default melon green.
     static func accent(_ hex: String?) -> Color { Color(hex: accentHex(hex)) }

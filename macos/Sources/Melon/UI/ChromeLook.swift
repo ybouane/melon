@@ -23,13 +23,19 @@ enum SpaceSwitcherStyle: String, CaseIterable, Identifiable {
     var title: String { self == .tiles ? "Icons" : "Orbs" }
 }
 
-/// The margin around, and corner radius of, the page card.
-enum CardStyle: String, CaseIterable, Identifiable {
-    case snug, roomy, tight
+/// How tall sidebar tab rows are.
+enum TabDensity: String, CaseIterable, Identifiable {
+    case compact, regular, comfortable
     var id: String { rawValue }
-    var title: String { self == .snug ? "Standard" : self == .roomy ? "Roomy" : "Tight" }
-    var inset: CGFloat { self == .snug ? 8 : self == .roomy ? 12 : 5 }
-    var radius: CGFloat { self == .snug ? 11 : self == .roomy ? 16 : 8 }
+    var title: String { rawValue.capitalized }
+    var rowHeight: CGFloat { self == .compact ? 28 : self == .regular ? 32 : 36 }
+}
+
+/// Which theme the mini apps (agent, terminal, editor, files, git…) use. Match follows the Space's background.
+enum ToolTheme: String, CaseIterable, Identifiable {
+    case match, dark, light
+    var id: String { rawValue }
+    var title: String { self == .match ? "Match" : rawValue.capitalized }
 }
 
 /// A snapshot of the chrome choices, readable from non-isolated Theme helpers. Prefs keeps it current.
@@ -38,9 +44,14 @@ struct ChromeLook {
     var address: AddressPlacement = .top
     var pill: TabPillStyle = .soft
     var switcher: SpaceSwitcherStyle = .tiles
-    var card: CardStyle = .snug
-    /// The active Space's accent, for surfaces that have no direct access to the Space (command bar, start page).
+    var cardInset: CGFloat = 8
+    var cardRadius: CGFloat = 11
+    var density: TabDensity = .regular
+    /// The active Space's colors, for surfaces that have no direct access to the Space (command bar, start page).
     var accentHex: String?
+    var accent2Hex: String?
+    /// The key window is a private window, so shared surfaces (the start page) say so.
+    var isPrivate = false
 }
 
 // MARK: - Palette + mesh
@@ -54,7 +65,10 @@ extension Theme {
         var base: NSColor, primary: NSColor, warm: NSColor, cool: NSColor
     }
 
-    static func meshPalette(_ hex: String?, mode: AppearanceMode = Theme.look.mode) -> MeshPalette {
+    /// A private window's fixed color. It never comes from a Space, so it can't be mistaken for one.
+    static let privateAccent = "#4B3F72"
+
+    static func meshPalette(_ hex: String?, hex2: String? = nil, mode: AppearanceMode = Theme.look.mode) -> MeshPalette {
         let c = nsAccent(hex).usingColorSpace(.sRGB) ?? .gray
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         c.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
@@ -63,34 +77,46 @@ extension Theme {
             var nh = (h + dh).truncatingRemainder(dividingBy: 1); if nh < 0 { nh += 1 }
             return NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1).hsbColor(nh, sat, bri)
         }
+        // A second color replaces the derived neighbors, so the far side of the gradient is exactly what was picked.
+        var second: (h: CGFloat, s: CGFloat)?
+        if let hex2, !hex2.isEmpty, let c2 = nsAccent(hex2).usingColorSpace(.sRGB) {
+            var h2: CGFloat = 0, s2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
+            c2.getHue(&h2, saturation: &s2, brightness: &b2, alpha: &a2)
+            second = (h2, s2)
+        }
+        func far(_ sat: CGFloat, _ bri: CGFloat) -> NSColor? {
+            guard let second else { return nil }
+            let scale = second.s < 0.14 ? second.s / max(sat, 0.01) : 1
+            return NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1).hsbColor(second.h, sat * scale, bri)
+        }
         switch mode {
         case .midnight:
             let sat = neutral ? s : 0.55
             return MeshPalette(base: hsb(0, min(sat, 0.22), 0.075), primary: hsb(0, sat, 0.26),
-                               warm: hsb(0.06, sat, 0.13), cool: hsb(-0.07, sat, 0.17))
+                               warm: far(sat, 0.15) ?? hsb(0.06, sat, 0.13), cool: far(sat, 0.24) ?? hsb(-0.07, sat, 0.17))
         case .paper:
             let sat = neutral ? s * 0.5 : 0.22
             return MeshPalette(base: hsb(0, sat * 0.35, 0.965), primary: hsb(0, sat, 0.93),
-                               warm: hsb(0.08, sat * 0.8, 0.96), cool: hsb(-0.09, sat * 0.8, 0.93))
+                               warm: far(sat * 0.8, 0.96) ?? hsb(0.08, sat * 0.8, 0.96), cool: far(sat, 0.92) ?? hsb(-0.09, sat * 0.8, 0.93))
         default:
             let sat = neutral ? s : min(0.86, max(0.52, s * 1.3))
             return MeshPalette(base: hsb(0, sat * 0.9, 0.34).cappedLuminance(0.05),
                                primary: hsb(0, sat, 0.72).cappedLuminance(0.2),
-                               warm: hsb(0.07, sat * 0.95, 0.58).cappedLuminance(0.15),
-                               cool: hsb(-0.09, sat * 0.95, 0.46).cappedLuminance(0.1))
+                               warm: far(sat * 0.9, 0.5)?.cappedLuminance(0.12) ?? hsb(0.07, sat * 0.95, 0.58).cappedLuminance(0.15),
+                               cool: far(sat, 0.7)?.cappedLuminance(0.2) ?? hsb(-0.09, sat * 0.95, 0.46).cappedLuminance(0.1))
         }
     }
 
     /// A small soft-blob bitmap, scaled up by the layer. Radial blobs over a base so it reads as a lit surface and not a
     /// two-stop linear gradient. Low-res is deliberate: the blobs have no detail, and the grain layer hides any banding.
-    static func meshImage(_ hex: String?, mode: AppearanceMode) -> CGImage? {
-        let key = "\(hex ?? "-")/\(mode.rawValue)"
+    static func meshImage(_ hex: String?, hex2: String? = nil, mode: AppearanceMode) -> CGImage? {
+        let key = "\(hex ?? "-")/\(hex2 ?? "-")/\(mode.rawValue)"
         if let hit = meshCache[key] { return hit }
         let w = 240, h = 150
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        let p = meshPalette(hex, mode: mode)
+        let p = meshPalette(hex, hex2: hex2, mode: mode)
         ctx.setFillColor(p.base.cgColor); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
         func blob(_ color: NSColor, _ x: CGFloat, _ y: CGFloat, _ r: CGFloat) {
             let center = CGPoint(x: x * CGFloat(w), y: y * CGFloat(h))
@@ -111,8 +137,8 @@ extension Theme {
     nonisolated(unsafe) private static var meshCache: [String: CGImage] = [:]
 
     /// A 135° CSS gradient of the same palette, for HTML surfaces (start page).
-    static func cssMesh(_ hex: String?) -> String {
-        let p = meshPalette(hex)
+    static func cssMesh(_ hex: String?, hex2: String? = nil) -> String {
+        let p = meshPalette(hex, hex2: hex2)
         return "radial-gradient(90% 90% at 12% 0%, \(p.primary.cssHex) 0%, transparent 70%),"
             + "radial-gradient(80% 90% at 95% 100%, \(p.cool.cssHex) 0%, transparent 72%),"
             + "radial-gradient(70% 70% at 70% 0%, \(p.warm.cssHex) 0%, transparent 70%),"
@@ -236,7 +262,7 @@ final class ChromeBackgroundView: NSView {
         grain.backgroundColor = NSColor(patternImage: Theme.grain).cgColor
     }
 
-    func apply(hex: String?, mode: AppearanceMode, frost: CGFloat, noise: CGFloat, animated: Bool) {
+    func apply(hex: String?, hex2: String? = nil, mode: AppearanceMode, frost: CGFloat, noise: CGFloat, animated: Bool) {
         glass.isHidden = !mode.isTranslucent
         var image: CGImage?
         var opacity: Float = 1
@@ -247,10 +273,10 @@ final class ChromeBackgroundView: NSView {
             image = Self.flatImage(Theme.nsFrame(hex))
             opacity = Float(min(0.8, frost * 0.55))
         case .aurora:
-            image = Theme.meshImage(hex, mode: .gradient)
+            image = Theme.meshImage(hex, hex2: hex2, mode: .gradient)
             opacity = Float(0.35 + frost * 0.5)
         case .gradient, .midnight, .paper:
-            image = Theme.meshImage(hex, mode: mode)
+            image = Theme.meshImage(hex, hex2: hex2, mode: mode)
         }
         CATransaction.begin()
         if animated {

@@ -43,6 +43,10 @@ struct Space: Codable, Identifiable, Hashable {
     var name: String
     var icon: String?
     var accent: String?
+    /// The gradient's second color. nil derives a family from `accent`.
+    var accent2: String?
+    /// This Space's own background (an AppearanceMode raw value). nil uses the browser-wide choice.
+    var background: String?
     var folder: FolderBinding?
     var profileId: String
     var pinned: [String]
