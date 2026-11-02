@@ -56,3 +56,4 @@ engine/.depot_tools/
 engine/build/download_cache/
 docs/audit/shots/
 __pycache__/
+docs/audit/design/
