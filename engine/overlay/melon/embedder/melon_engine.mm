@@ -218,6 +218,8 @@
 #include "content/public/browser/web_ui_controller_factory.h"
 #include "chrome/browser/sessions/exit_type_service.h"
 #include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_manager_service.h"
+#include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"   // tab → its browser window (FindBrowserWithTab was removed upstream)
 #include "components/tabs/public/tab_interface.h"
@@ -5671,6 +5673,10 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
           static_cast<tabs::TabModel*>(ti)->DestroyTabFeatures();
         }
         tsm->DetachAndDeleteWebContentsAt(idx);
+        if (profile->IsOffTheRecord() && tsm->empty()) {
+          Profile* otr = profile;   // copy: releasing erases this map entry
+          [self releaseOffTheRecordHostBrowser:otr];
+        }
         break;
       }
     }
@@ -6885,6 +6891,35 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   _hostStripObservers[profile] = std::move(stripObserver);
   NSLog(@"[MelonEngine] created host Browser (%p) with stub window for profile %p", browser, profile);
   return browser;
+}
+
+// A private window's data must not outlive it. Chrome drops an incognito profile (its cookies, cache and storage) when
+// the profile's last Browser is deleted (BrowserManagerService::DeleteBrowser → ProfileDestroyer). Melon's private tabs
+// live in a windowless stub host Browser that nothing ever closed, so the profile outlived every private window. Once
+// the strip is empty, forget the host Browser and delete it on the next turn (we're inside the strip's detach). If a
+// new private tab arrived in between it got a fresh host Browser, and DeleteBrowser then keeps the profile alive.
+- (void)releaseOffTheRecordHostBrowser:(Profile*)profile {
+  auto it = _hostBrowsers.find(profile);
+  if (it == _hostBrowsers.end()) {
+    return;
+  }
+  Browser* browser = it->second;
+  auto ob = _hostStripObservers.find(profile);
+  if (ob != _hostStripObservers.end()) {
+    browser->tab_strip_model()->RemoveObserver(ob->second.get());
+    _hostStripObservers.erase(ob);
+  }
+  _hostBrowsers.erase(it);
+  base::WeakPtr<BrowserWindowInterface> weak = browser->GetWeakPtr();
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(
+                     [](base::WeakPtr<BrowserWindowInterface> b) {
+                       if (b && b->GetTabStripModel()->empty()) {
+                         BrowserManagerService::SynchronouslyDestroyBrowser(b.get());
+                       }
+                     },
+                     weak));
+  NSLog(@"[MelonEngine] released private host Browser %p; the off-the-record profile is dropped with it", browser);
 }
 
 // Back-compat shim: the chrome:// WebUI path uses the default profile's host Browser.
