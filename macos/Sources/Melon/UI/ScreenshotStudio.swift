@@ -9,7 +9,7 @@ final class ScreenshotStudio: NSObject, NSWindowDelegate {
     static let shared = ScreenshotStudio()
 
     private var panel: StudioPanel?
-    private var dim: NSPanel?
+    private var dim: WindowScrim?
     private var host: WebTabHosting?
 
     /// Present the screenshot editor for a stashed capture `shotId`.
@@ -31,15 +31,8 @@ final class ScreenshotStudio: NSObject, NSWindowDelegate {
 
         let pf = parent.frame
 
-        // Dim backdrop (click to dismiss).
-        let dim = NSPanel(contentRect: NSRect(origin: .zero, size: pf.size),
-                          styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        dim.isFloatingPanel = true; dim.level = .modalPanel
-        dim.backgroundColor = NSColor.black.withAlphaComponent(0.42); dim.isOpaque = false; dim.hasShadow = false
-        dim.contentView?.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(closeTapped)))
-        dim.setFrameOrigin(pf.origin)
-        parent.addChildWindow(dim, ordered: .above)
-        self.dim = dim
+        // Dim backdrop inside the window, so it keeps the window's round corners (click to dismiss).
+        dim = WindowScrim.show(over: parent, alpha: 0.42) { [weak self] in self?.closeTapped() }
 
         let w = min(1180, (pf.width * 0.86).rounded())
         let h = min(800, (pf.height * 0.86).rounded())
@@ -65,7 +58,7 @@ final class ScreenshotStudio: NSObject, NSWindowDelegate {
 
     func dismiss() {
         if let panel { panel.parent?.removeChildWindow(panel); panel.orderOut(nil); self.panel = nil }
-        if let dim { dim.parent?.removeChildWindow(dim); dim.orderOut(nil); self.dim = nil }
+        dim?.remove(); dim = nil
         host = nil
     }
     func windowDidResignKey(_ notification: Notification) { /* keep open while interacting */ }

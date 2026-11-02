@@ -10,6 +10,7 @@ import SwiftUI
 final class FilePickerController: NSObject, NSWindowDelegate {
     static let shared = FilePickerController()
     private var panel: NSPanel?
+    private var dim: WindowScrim?
 
     func present(model: AppModel, browser: BrowserModel, over parent: NSWindow) {
         dismiss()
@@ -25,12 +26,14 @@ final class FilePickerController: NSObject, NSWindowDelegate {
         p.backgroundColor = .clear; p.isOpaque = false; p.hasShadow = false
         p.contentView = hosting; p.delegate = self
         p.setFrameOrigin(pf.origin)
+        dim = WindowScrim.show(over: parent, alpha: 0.30, animated: false) { [weak self] in self?.dismiss() }
         parent.addChildWindow(p, ordered: .above)
         p.makeKeyAndOrderFront(nil)
         panel = p
     }
 
     func dismiss() {
+        dim?.remove(animated: false); dim = nil
         guard let panel else { return }
         panel.parent?.removeChildWindow(panel); panel.orderOut(nil); self.panel = nil
     }
@@ -83,7 +86,8 @@ private struct FilePickerView: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .top) {
-                Color.black.opacity(0.30).ignoresSafeArea().contentShape(Rectangle()).onTapGesture(perform: onClose)
+                // The dim is drawn by the window underneath (WindowScrim), so it keeps the window's round corners.
+                Color.clear.ignoresSafeArea().contentShape(Rectangle()).onTapGesture(perform: onClose)
                 box
                     .frame(width: 680)
                     .padding(.top, max(70, geo.size.height * 0.13))

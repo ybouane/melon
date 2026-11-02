@@ -8,7 +8,7 @@ import SwiftUI
 @MainActor
 final class LittleArcController: NSObject, NSWindowDelegate {
     private var panel: KeyPeekPanel?
-    private var dim: NSPanel?
+    private var dim: WindowScrim?
     private var host: WebTabHosting?
     private var url: URL = URL(string: "about:blank")!
     private var onPromote: ((URL) -> Void)?
@@ -65,16 +65,8 @@ final class LittleArcController: NSObject, NSWindowDelegate {
 
         let pf = parent.frame
 
-        // Dimming backdrop behind the peek — click it to dismiss.
-        let dim = NSPanel(contentRect: NSRect(origin: .zero, size: pf.size),
-                          styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        dim.isFloatingPanel = true; dim.level = .modalPanel
-        dim.backgroundColor = NSColor.black.withAlphaComponent(0.34); dim.isOpaque = false; dim.hasShadow = false
-        let dimClick = NSClickGestureRecognizer(target: self, action: #selector(closeTapped))
-        dim.contentView?.addGestureRecognizer(dimClick)
-        dim.setFrameOrigin(pf.origin)
-        parent.addChildWindow(dim, ordered: .above)
-        self.dim = dim
+        // Dimming backdrop behind the peek, inside the window so its corners stay round. Click it to dismiss.
+        dim = WindowScrim.show(over: parent, alpha: 0.34) { [weak self] in self?.closeTapped() }
 
         // Big enough to read the page rather than preview it, with the actions in a rail beside the card (Zen's Glance).
         let railW: CGFloat = 54
@@ -107,12 +99,10 @@ final class LittleArcController: NSObject, NSWindowDelegate {
         self.panel = panel
 
         if !A11y.reduceMotion {
-            dim.alphaValue = 0
             panel.alphaValue = 0
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.18
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                dim.animator().alphaValue = 1
                 panel.animator().alphaValue = 1
             }
             container.playEntrance()
@@ -123,7 +113,10 @@ final class LittleArcController: NSObject, NSWindowDelegate {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.host?.evaluateJS("window.__melonDirty===true") { r in
-                    self.saveButton.isHidden = (r != "true")
+                    let hide = (r != "true")
+                    guard self.saveButton.isHidden != hide else { return }
+                    self.saveButton.isHidden = hide
+                    self.saveButton.superview?.needsLayout = true
                 }
             }
         }
@@ -133,19 +126,16 @@ final class LittleArcController: NSObject, NSWindowDelegate {
 
     private func makeToolbar() -> NSView {
         titleLabel.font = .systemFont(ofSize: 12, weight: .medium)
-        titleLabel.textColor = .labelColor
+        titleLabel.textColor = NSColor(Theme.textMuted)
         titleLabel.alignment = .center
         titleLabel.lineBreakMode = .byTruncatingMiddle
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)   // take the bar's width, so the title centers
         saveButton.target = self; saveButton.action = #selector(saveTapped)
         saveButton.bezelStyle = .rounded; saveButton.controlSize = .small
         saveButton.keyEquivalent = "s"; saveButton.keyEquivalentModifierMask = .command
         saveButton.isHidden = true   // shown only when the peeked editor is dirty
-        let stack = NSStackView(views: [titleLabel, saveButton])
-        stack.orientation = .horizontal; stack.spacing = 10
-        stack.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 10)
-        stack.distribution = .fill
-        return stack
+        return PeekToolbar(title: titleLabel, save: saveButton)
     }
 
     private func promoteTapped() { let u = url; dismiss(); onPromote?(u) }
@@ -154,8 +144,9 @@ final class LittleArcController: NSObject, NSWindowDelegate {
 
     func dismiss() {
         dirtyTimer?.invalidate(); dirtyTimer = nil
-        let leaving = [panel, dim].compactMap { $0 }
-        panel = nil; dim = nil
+        dim?.remove(); dim = nil
+        let leaving = [panel].compactMap { $0 }
+        panel = nil
         host = nil   // release the peek's WebContents
         guard !leaving.isEmpty else { return }
         func remove() { for w in leaving { w.parent?.removeChildWindow(w); w.orderOut(nil) } }
@@ -214,6 +205,28 @@ private struct PeekRailButton: View {
         .buttonStyle(.plain)
         .onHover { hover = $0 }
         .help(label).accessibilityLabel(label)
+    }
+}
+
+/// The peek's title bar: the page title centered across the whole bar, and Save (when shown) at the right edge.
+private final class PeekToolbar: NSView {
+    private let title: NSTextField
+    private let save: NSButton
+    init(title: NSTextField, save: NSButton) {
+        self.title = title; self.save = save
+        super.init(frame: .zero)
+        addSubview(title); addSubview(save)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func layout() {
+        super.layout()
+        let saveW = save.isHidden ? 0 : save.fittingSize.width
+        save.frame = NSRect(x: bounds.width - 10 - saveW, y: (bounds.height - save.fittingSize.height) / 2,
+                            width: saveW, height: save.fittingSize.height)
+        // Symmetric side margins keep the title centered on the bar even while Save is showing.
+        let side = 14 + (saveW > 0 ? saveW + 10 : 0)
+        let h = title.fittingSize.height
+        title.frame = NSRect(x: side, y: (bounds.height - h) / 2, width: max(0, bounds.width - side * 2), height: h)
     }
 }
 

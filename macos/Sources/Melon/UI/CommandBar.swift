@@ -57,6 +57,7 @@ final class OmniSearch: ObservableObject {
 @MainActor
 final class CommandBarController: NSObject, NSWindowDelegate {
     private var panel: KeyPanel?
+    private var dim: WindowScrim?
     /// When the omnibar opens, record the moment so a transient key-loss right after present (see
     /// windowDidResignKey) doesn't instantly dismiss it.
     private var presentedAt = Date.distantPast
@@ -86,6 +87,8 @@ final class CommandBarController: NSObject, NSWindowDelegate {
         panel.contentView = hosting; panel.delegate = self
 
         panel.setFrameOrigin(pf.origin)
+        // The dim lives in the window itself so its corners stay round; the panel above it is clear.
+        dim = WindowScrim.show(over: parent, alpha: 0.24, animated: false) { [weak self] in self?.dismiss() }
         parent.addChildWindow(panel, ordered: .above)
         panel.makeKeyAndOrderFront(nil)
         self.panel = panel
@@ -93,6 +96,7 @@ final class CommandBarController: NSObject, NSWindowDelegate {
     }
 
     func dismiss() {
+        dim?.remove(animated: false); dim = nil
         guard let panel else { return }
         panel.parent?.removeChildWindow(panel); panel.orderOut(nil); self.panel = nil
     }
@@ -146,8 +150,8 @@ private struct CommandBarView: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .top) {
-                // Dimming backdrop over the page (Arc) — click outside the box to dismiss.
-                Color.black.opacity(0.24).ignoresSafeArea()
+                // Click outside the box to dismiss. The dim itself is drawn by the window underneath (WindowScrim).
+                Color.clear.ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture(perform: onCancel)
                 arrowKeys(commandBox)
