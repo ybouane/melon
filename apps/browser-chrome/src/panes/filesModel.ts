@@ -1,0 +1,451 @@
+/**
+ * Pure logic behind the Files tool: paths, sorting, the flattened tree, breadcrumb fitting, navigation history,
+ * type-ahead, naming and display formatting. Nothing here touches the DOM or the Core, so it stays unit-tested.
+ */
+import type { FsEntry, GitFileState } from "@melon/types";
+import type { MelonClient } from "@melon/client";
+
+// ── Paths (always Space-relative, "." is the root) ───────────────────────────────────────────────────
+export const baseName = (p: string): string => p.split("/").filter(Boolean).pop() ?? p;
+export const parentOf = (p: string): string => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) || "." : ".");
+export const joinPath = (dir: string, name: string): string => (dir === "." || dir === "" ? name : `${dir}/${name}`);
+export const isInside = (p: string, dir: string): boolean => dir === "." || p.startsWith(`${dir}/`);
+
+/** Tidy a typed destination: no leading "./" or trailing "/", empty means the root. */
+export function cleanRelPath(raw: string): string {
+  const t = raw
+    .trim()
+    .replace(/^(\.\/)+/, "")
+    .replace(/\/+$/, "");
+  return t || ".";
+}
+
+/** Rewrite paths under `from` to live under `to` (a folder was renamed or moved). */
+export function remapPaths(paths: Iterable<string>, from: string, to: string): Set<string> {
+  const out = new Set<string>();
+  for (const p of paths) {
+    if (p === from) out.add(to);
+    else if (p.startsWith(`${from}/`)) out.add(to + p.slice(from.length));
+    else out.add(p);
+  }
+  return out;
+}
+
+/** Drop paths whose ancestor is also listed, so a multi-delete or multi-move touches each subtree once. */
+export function topLevelPaths(paths: string[]): string[] {
+  const set = new Set(paths);
+  return paths.filter((p) => {
+    for (let d = parentOf(p); d !== "."; d = parentOf(d)) if (set.has(d)) return false;
+    return true;
+  });
+}
+
+/** May `path` be moved into `dest`? Not onto itself, not into its own subtree, not where it already is. */
+export function canMoveInto(path: string, dest: string): boolean {
+  if (path === dest || parentOf(path) === dest) return false;
+  return !(dest !== "." && dest.startsWith(`${path}/`));
+}
+
+// ── Git ──────────────────────────────────────────────────────────────────────────────────────────────
+const GIT_LETTER: Partial<Record<GitFileState, string>> = {
+  modified: "M",
+  staged: "M",
+  added: "A",
+  deleted: "D",
+  renamed: "R",
+  untracked: "U",
+  conflicted: "C",
+};
+const GIT_LABEL: Partial<Record<GitFileState, string>> = {
+  modified: "Modified",
+  staged: "Staged",
+  added: "Added",
+  deleted: "Deleted",
+  renamed: "Renamed",
+  untracked: "Untracked",
+  conflicted: "Conflicted",
+};
+// Sort order: what needs attention first.
+const GIT_RANK: Partial<Record<GitFileState, number>> = {
+  conflicted: 0,
+  deleted: 1,
+  modified: 2,
+  staged: 3,
+  renamed: 4,
+  added: 5,
+  untracked: 6,
+};
+export const gitLetter = (s?: GitFileState): string => (s ? (GIT_LETTER[s] ?? "") : "");
+export const gitLabel = (s?: GitFileState): string => (s ? (GIT_LABEL[s] ?? "") : "");
+
+/** Every folder that has a changed file somewhere beneath it (a folder shows a dot, never a letter). */
+export function dirtyFolders(changed: Iterable<string>): Set<string> {
+  const out = new Set<string>();
+  for (const p of changed) {
+    for (let d = parentOf(p); d !== "."; d = parentOf(d)) {
+      if (out.has(d)) break;
+      out.add(d);
+    }
+  }
+  return out;
+}
+
+// ── Sorting ──────────────────────────────────────────────────────────────────────────────────────────
+export type SortKey = "name" | "git" | "modified" | "size";
+export interface SortSpec {
+  key: SortKey;
+  dir: "asc" | "desc";
+}
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+/** Folders always come first; entries missing the sorted field sink to the bottom whichever way it runs. */
+export function sortEntries(
+  entries: FsEntry[],
+  sort: SortSpec,
+  gitOf: (path: string) => GitFileState | undefined = () => undefined,
+): FsEntry[] {
+  const sign = sort.dir === "asc" ? 1 : -1;
+  const value = (e: FsEntry): number | undefined => {
+    if (sort.key === "size") return e.kind === "dir" ? undefined : e.size;
+    if (sort.key === "modified") return e.mtime;
+    if (sort.key === "git") {
+      const st = gitOf(e.path);
+      return st ? (GIT_RANK[st] ?? 9) : undefined;
+    }
+    return undefined;
+  };
+  return [...entries].sort((a, b) => {
+    if (a.kind !== b.kind) return a.kind === "dir" ? -1 : 1;
+    if (sort.key === "name") return sign * collator.compare(a.name, b.name);
+    const va = value(a);
+    const vb = value(b);
+    if (va === undefined && vb === undefined) return collator.compare(a.name, b.name);
+    if (va === undefined) return 1;
+    if (vb === undefined) return -1;
+    return va === vb ? collator.compare(a.name, b.name) : sign * (va - vb);
+  });
+}
+
+/** Clicking a column header: the same column flips direction; a new one starts in its natural direction. */
+export function nextSort(cur: SortSpec, key: SortKey): SortSpec {
+  if (cur.key === key) return { key, dir: cur.dir === "asc" ? "desc" : "asc" };
+  return { key, dir: key === "modified" || key === "size" ? "desc" : "asc" };
+}
+
+// ── Tree ─────────────────────────────────────────────────────────────────────────────────────────────
+export type TreeRow =
+  { t: "entry"; key: string; entry: FsEntry; depth: number } | { t: "loading"; key: string; depth: number };
+
+/** Flatten the loaded tree into visible rows, children right after their expanded parent. */
+export function flattenTree(
+  root: string,
+  children: Record<string, FsEntry[] | undefined>,
+  expanded: ReadonlySet<string>,
+  order: (entries: FsEntry[]) => FsEntry[],
+): TreeRow[] {
+  const out: TreeRow[] = [];
+  const walk = (dir: string, depth: number) => {
+    for (const entry of order(children[dir] ?? [])) {
+      out.push({ t: "entry", key: entry.path, entry, depth });
+      if (entry.kind !== "dir" || !expanded.has(entry.path)) continue;
+      if (children[entry.path]) walk(entry.path, depth + 1);
+      else out.push({ t: "loading", key: `${entry.path}/\0loading`, depth: depth + 1 });
+    }
+  };
+  walk(root, 0);
+  return out;
+}
+
+// ── Selection and keyboard ───────────────────────────────────────────────────────────────────────────
+/** Inclusive slice between two paths in list order (shift-selection); falls back to just `to`. */
+export function rangeBetween(paths: string[], from: string, to: string): string[] {
+  const a = paths.indexOf(from);
+  const b = paths.indexOf(to);
+  if (a < 0 || b < 0) return [to];
+  return paths.slice(Math.min(a, b), Math.max(a, b) + 1);
+}
+
+/** Finder-style type-ahead: the next name starting with `buffer`, wrapping. A single letter steps past the
+ *  current row so repeated presses cycle; a longer buffer keeps the current row if it still matches. */
+export function typeAheadMatch(
+  rows: { path: string; name: string }[],
+  buffer: string,
+  current: string | null,
+): string | null {
+  if (!buffer || rows.length === 0) return null;
+  const q = buffer.toLowerCase();
+  const cur = current ? rows.findIndex((r) => r.path === current) : -1;
+  const start = cur < 0 ? 0 : q.length === 1 ? cur + 1 : cur;
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[(start + i) % rows.length]!;
+    if (r.name.toLowerCase().startsWith(q)) return r.path;
+  }
+  return null;
+}
+
+/** Number of columns a CSS grid is laying out, from its computed `grid-template-columns`. */
+export const gridColumnCount = (template: string): number => Math.max(1, template.trim().split(/\s+/).length);
+
+// ── Breadcrumb ───────────────────────────────────────────────────────────────────────────────────────
+export interface Crumb {
+  path: string;
+  label: string;
+}
+export function crumbsFor(dir: string, rootLabel: string): Crumb[] {
+  const out: Crumb[] = [{ path: ".", label: rootLabel }];
+  if (dir === "." || dir === "") return out;
+  const parts = dir.split("/").filter(Boolean);
+  parts.forEach((label, i) => out.push({ path: parts.slice(0, i + 1).join("/"), label }));
+  return out;
+}
+
+export interface CrumbFit {
+  head: number[];
+  hidden: number[];
+  tail: number[];
+}
+/**
+ * Which breadcrumb segments fit in `avail` px, truncating the MIDDLE: the root and the current folder always stay,
+ * then parents are restored nearest-first while there is room. `moreWidth` is the "…" button's cost.
+ */
+export function fitCrumbs(widths: number[], avail: number, moreWidth = 28): CrumbFit {
+  const n = widths.length;
+  const all = (from: number, to: number) => Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i);
+  if (n <= 2 || widths.reduce((a, b) => a + b, 0) <= avail) return { head: all(0, n), hidden: [], tail: [] };
+  let used = widths[0]! + widths[n - 1]! + moreWidth;
+  let first = n - 1;
+  while (first > 1 && used + widths[first - 1]! <= avail) {
+    used += widths[first - 1]!;
+    first--;
+  }
+  return { head: [0], hidden: all(1, first), tail: all(first, n) };
+}
+
+// ── Navigation history ───────────────────────────────────────────────────────────────────────────────
+export interface NavHistory {
+  stack: string[];
+  index: number;
+}
+export const navInit = (dir: string): NavHistory => ({ stack: [dir], index: 0 });
+export const navCurrent = (h: NavHistory): string => h.stack[h.index] ?? ".";
+export const canGoBack = (h: NavHistory): boolean => h.index > 0;
+export const canGoForward = (h: NavHistory): boolean => h.index < h.stack.length - 1;
+/** Going somewhere new drops the forward history; re-entering the current folder is not a new step. */
+export function navPush(h: NavHistory, dir: string): NavHistory {
+  if (navCurrent(h) === dir) return h;
+  return { stack: [...h.stack.slice(0, h.index + 1), dir], index: h.index + 1 };
+}
+export const navBack = (h: NavHistory): NavHistory => (canGoBack(h) ? { ...h, index: h.index - 1 } : h);
+export const navForward = (h: NavHistory): NavHistory => (canGoForward(h) ? { ...h, index: h.index + 1 } : h);
+
+// ── Names ────────────────────────────────────────────────────────────────────────────────────────────
+/** End of the stem to preselect when renaming: before the last dot, or everything for dotfiles and no-extension names. */
+export function stemEnd(name: string): number {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? dot : name.length;
+}
+
+/** First free "name copy.ext", "name copy 2.ext", … among `taken`. */
+export function duplicateName(name: string, taken: ReadonlySet<string>): string {
+  const end = stemEnd(name);
+  const stem = name.slice(0, end);
+  const ext = name.slice(end);
+  let candidate = `${stem} copy${ext}`;
+  for (let i = 2; taken.has(candidate); i++) candidate = `${stem} copy ${i}${ext}`;
+  return candidate;
+}
+
+/** A human reason a name can't be used, or null. `allowNested` is for "New File", which accepts "a/b.txt". */
+export function nameProblem(name: string, allowNested = false): string | null {
+  const nm = name.trim();
+  if (!nm) return "A name is required.";
+  if (nm === "." || nm === "..") return `“${nm}” can't be used as a name.`;
+  if (!allowNested && nm.includes("/")) return "A name can't contain “/”.";
+  if (nm.split("/").includes("..")) return "A name can't contain “..”.";
+  return null;
+}
+
+// ── File families (icon + tint) ──────────────────────────────────────────────────────────────────────
+export type Family = "folder" | "code" | "doc" | "data" | "image" | "media" | "archive" | "file";
+const FAMILY_EXT: Record<Exclude<Family, "folder" | "file">, string> = {
+  code: "ts tsx mts cts js jsx mjs cjs py pyi rs go c cc cpp cxx h hh hpp mm m java kt kts rb php swift cs sh bash zsh fish lua r dart ex exs erl hs ml scala clj vue svelte astro html htm css scss sass less sql graphql gql proto",
+  doc: "md markdown mdx txt rtf rst tex pdf doc docx pages log",
+  data: "json jsonc json5 yaml yml toml xml plist ini cfg conf env lock csv tsv",
+  image: "png jpg jpeg gif webp svg heic bmp ico avif apng tiff",
+  media: "mp4 mov webm m4v mkv ogv mp3 wav ogg m4a flac aac opus",
+  archive: "zip tar gz tgz bz2 xz 7z rar dmg pkg iso jar",
+};
+const EXT_FAMILY = new Map<string, Family>();
+for (const [family, exts] of Object.entries(FAMILY_EXT)) {
+  for (const ext of exts.split(" ")) EXT_FAMILY.set(ext, family as Family);
+}
+export function extension(name: string): string {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+}
+export function familyOf(e: { name: string; kind: string }): Family {
+  if (e.kind === "dir") return "folder";
+  return EXT_FAMILY.get(extension(e.name)) ?? "file";
+}
+
+const FAMILY_LABEL: Record<Family, string> = {
+  folder: "Folder",
+  code: "Source code",
+  doc: "Document",
+  data: "Data",
+  image: "Image",
+  media: "Media",
+  archive: "Archive",
+  file: "File",
+};
+/** "PNG image"-style kind line for metadata panels. */
+export function kindLabel(e: { name: string; kind: string }): string {
+  const fam = familyOf(e);
+  const ext = extension(e.name);
+  if (fam === "folder" || !ext) return FAMILY_LABEL[fam];
+  return `${ext.toUpperCase()} ${FAMILY_LABEL[fam].toLowerCase()}`;
+}
+
+// ── Display ──────────────────────────────────────────────────────────────────────────────────────────
+export function formatBytes(n?: number): string {
+  if (n == null) return "";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`;
+  if (n < 1024 ** 3) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  return `${(n / 1024 ** 3).toFixed(1)} GB`;
+}
+
+export function formatModified(ms: number | undefined, now: number = Date.now()): string {
+  if (ms == null || !Number.isFinite(ms)) return "";
+  const diff = now - ms;
+  if (diff >= 0 && diff < 60_000) return "Just now";
+  if (diff >= 0 && diff < 3_600_000) return `${Math.floor(diff / 60_000)} min ago`;
+  const d = new Date(ms);
+  const today = new Date(now);
+  const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const dayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  if (ms >= dayStart && ms < dayStart + 86_400_000) return `Today, ${time}`;
+  if (ms >= dayStart - 86_400_000 && ms < dayStart) return `Yesterday, ${time}`;
+  const opts: Intl.DateTimeFormatOptions =
+    d.getFullYear() === today.getFullYear()
+      ? { month: "short", day: "numeric" }
+      : { month: "short", day: "numeric", year: "numeric" };
+  return d.toLocaleDateString(undefined, opts);
+}
+
+/** Strip the "Error:" noise RPC failures carry, leaving a sentence to show the user. */
+export function errorText(e: unknown): string {
+  const raw = e instanceof Error ? e.message : String(e);
+  return raw.replace(/^(\w*Error:\s*)+/, "").trim() || "Something went wrong.";
+}
+
+export interface TextPart {
+  text: string;
+  hit: boolean;
+}
+/** Split `text` around what `query` matched: an exact substring if there is one, else the fuzzy subsequence
+ *  (the Core's file search is fuzzy, so "fpn" must still light up "F…P…n"). No match returns the text as is. */
+export function highlightParts(text: string, query: string, fuzzy = true): TextPart[] {
+  const q = query.trim().toLowerCase();
+  const plain = [{ text, hit: false }];
+  if (!q || !text) return plain;
+  const lower = text.toLowerCase();
+  const at = lower.indexOf(q);
+  if (at >= 0) {
+    const parts = [
+      { text: text.slice(0, at), hit: false },
+      { text: text.slice(at, at + q.length), hit: true },
+      { text: text.slice(at + q.length), hit: false },
+    ];
+    return parts.filter((p) => p.text);
+  }
+  if (!fuzzy) return plain;
+  const hits = new Set<number>();
+  let from = 0;
+  for (const ch of q) {
+    if (ch === " " || ch === "/") continue;
+    const i = lower.indexOf(ch, from);
+    if (i < 0) return plain;
+    hits.add(i);
+    from = i + 1;
+  }
+  const out: TextPart[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const hit = hits.has(i);
+    const last = out[out.length - 1];
+    if (last && last.hit === hit) last.text += text[i];
+    else out.push({ text: text[i]!, hit });
+  }
+  return out;
+}
+
+// ── Preferences (localStorage can be unavailable; the defaults always work) ──────────────────────────
+export interface FilesPrefs {
+  view: "list" | "grid";
+  sort: SortSpec;
+  quickLook: boolean;
+  quickLookWidth: number;
+}
+export const QUICKLOOK_MIN = 240;
+export const QUICKLOOK_MAX = 640;
+export const DEFAULT_PREFS: FilesPrefs = {
+  view: "list",
+  sort: { key: "name", dir: "asc" },
+  quickLook: false,
+  quickLookWidth: 320,
+};
+const PREFS_KEY = "melon.files.prefs";
+const SORT_KEYS: SortKey[] = ["name", "git", "modified", "size"];
+
+export const clampQuickLook = (w: number): number =>
+  Math.round(Math.min(QUICKLOOK_MAX, Math.max(QUICKLOOK_MIN, Number.isFinite(w) ? w : DEFAULT_PREFS.quickLookWidth)));
+
+/** Coerce whatever was stored (older shapes, hand edits) into valid prefs. */
+export function sanitizePrefs(raw: unknown): FilesPrefs {
+  if (raw === null || typeof raw !== "object") return DEFAULT_PREFS;
+  const r = raw as Record<string, unknown>;
+  const s = (r.sort ?? {}) as Record<string, unknown>;
+  return {
+    view: r.view === "grid" ? "grid" : "list",
+    sort: {
+      key: SORT_KEYS.includes(s.key as SortKey) ? (s.key as SortKey) : "name",
+      dir: s.dir === "desc" ? "desc" : "asc",
+    },
+    quickLook: r.quickLook === true,
+    quickLookWidth: clampQuickLook(typeof r.quickLookWidth === "number" ? r.quickLookWidth : NaN),
+  };
+}
+export function loadPrefs(): FilesPrefs {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    return raw ? sanitizePrefs(JSON.parse(raw)) : DEFAULT_PREFS;
+  } catch {
+    return DEFAULT_PREFS;
+  }
+}
+export function savePrefs(p: FilesPrefs): void {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(p));
+  } catch {
+    /* storage can be unavailable; prefs then last for this session */
+  }
+}
+
+// ── fs.stat ──────────────────────────────────────────────────────────────────────────────────────────
+export interface FsStat {
+  exists: boolean;
+  kind?: "file" | "dir";
+  size?: number;
+  mtime?: number;
+  writable?: boolean;
+}
+/** `fs.stat`, resolving null if it failed or the Core predates it, so every caller degrades instead of erroring.
+ *  The cast keeps this compiling against a not-yet-rebuilt @melon/rpc-protocol dist. */
+export async function fsStat(client: MelonClient, spaceId: string, path: string): Promise<FsStat | null> {
+  try {
+    const call = client.call as unknown as (m: string, p: unknown) => Promise<FsStat>;
+    return await call.call(client, "fs.stat", { spaceId, path });
+  } catch {
+    return null;
+  }
+}

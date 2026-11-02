@@ -1,253 +1,364 @@
 /**
- * Files pane — a full file explorer over the Space folder (PLAN.md §9.3), local OR remote (everything
- * goes through the Core's remote-aware fs.*). Breadcrumb navigation, list/grid views, RECURSIVE fuzzy
- * search (ripgrep/find — VS Code "Go to File" style), right-click context menu (open · run · rename ·
- * duplicate · move · delete), drag-and-drop upload, and inline (rename-mode) file/folder creation.
+ * Files tool: a full file explorer over the Space folder (PLAN.md §9.3), local OR remote (everything goes through
+ * the Core's remote-aware fs.*). Back/forward/up plus a breadcrumb, list view with sortable columns and in-place
+ * tree disclosure, grid view with thumbnails, recursive fuzzy search, Quick Look, multi-select, type-ahead, inline
+ * rename and create, drag to move, drag from Finder to upload, git decorations, and a native context menu.
+ *
+ * Pure logic lives in filesModel.ts (tested); shared widgets in filesUi.tsx; styles in filesCss.ts.
  */
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
-  type ReactNode,
-  type MouseEvent as ReactMouseEvent,
+  type CSSProperties,
+  type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
 } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import { useClient, useCoreEvent } from "@melon/client";
-import type { FsEntry, GitFileState, GitStatus, SpaceId } from "@melon/types";
+import type { FsEntry, GitFileState, GitStatus } from "@melon/types";
 import { paneParams } from "./util.js";
 import { toolURL } from "../toolUrl.js";
 import { nativeMenu, type MenuItem } from "../nativeMenu.js";
+import { PREVIEW_CSS } from "./filePreview.js";
+import { FILES_CSS, FILES_UI_CSS } from "./filesCss.js";
+import { FileTypeIcon, Ico } from "./filesIcons.js";
+import {
+  baseName,
+  canGoBack,
+  canGoForward,
+  canMoveInto,
+  cleanRelPath,
+  clampQuickLook,
+  crumbsFor,
+  dirtyFolders,
+  duplicateName,
+  errorText,
+  flattenTree,
+  formatBytes,
+  formatModified,
+  gitLabel,
+  gitLetter,
+  gridColumnCount,
+  highlightParts,
+  isInside,
+  joinPath,
+  loadPrefs,
+  nameProblem,
+  navBack,
+  navCurrent,
+  navForward,
+  navInit,
+  navPush,
+  nextSort,
+  parentOf,
+  rangeBetween,
+  remapPaths,
+  savePrefs,
+  sortEntries,
+  topLevelPaths,
+  typeAheadMatch,
+  type FilesPrefs,
+  type NavHistory,
+  type SortKey,
+  type TextPart,
+  type TreeRow,
+} from "./filesModel.js";
+import { Banner, ConfirmSheet, PathBar, PopItem, Popover, PromptSheet, RenameInput, Thumb } from "./filesUi.js";
+import { QuickLook } from "./filesQuickLook.js";
 
-// Git status → single-letter badge (VS Code's explorer decorations, PLAN.md §9.3). The class drives
-// the color (see CSS); ignored files are dimmed instead of badged.
-const GIT_BADGE: Partial<Record<GitFileState, string>> = {
-  modified: "M",
-  added: "A",
-  deleted: "D",
-  renamed: "R",
-  untracked: "U",
-  conflicted: "!",
-  staged: "M",
+const DRAG_ONE = "application/x-melon-path";
+const DRAG_MANY = "application/x-melon-paths";
+const SPRING_MS = 650; // hovering a drag over a closed folder opens it
+const COLLAPSE_MS = 130; // keep in step with the fx-row-out animation
+const TYPE_AHEAD_MS = 700;
+const SKELETON_WIDTHS = [38, 52, 30, 46, 60, 34, 42, 28];
+
+const SORT_LABELS: Record<SortKey, string> = {
+  name: "Name",
+  git: "Git status",
+  modified: "Date modified",
+  size: "Size",
 };
 
 const sh = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
-function runCommandFor(name: string): string | null {
-  const ext = name.split(".").pop()?.toLowerCase();
+function runCommandFor(path: string): string | null {
+  const ext = path.split(".").pop()?.toLowerCase();
   switch (ext) {
     case "sh":
     case "bash":
-      return `bash ${sh(name)}`;
+      return `bash ${sh(path)}`;
     case "js":
     case "mjs":
     case "cjs":
-      return `node ${sh(name)}`;
+      return `node ${sh(path)}`;
     case "ts":
-      return `npx -y tsx ${sh(name)}`;
+      return `npx -y tsx ${sh(path)}`;
     case "py":
-      return `python3 ${sh(name)}`;
+      return `python3 ${sh(path)}`;
     case "rb":
-      return `ruby ${sh(name)}`;
+      return `ruby ${sh(path)}`;
     case "go":
-      return `go run ${sh(name)}`;
+      return `go run ${sh(path)}`;
     case "php":
-      return `php ${sh(name)}`;
+      return `php ${sh(path)}`;
     default:
       return null;
   }
-}
-
-const IMG = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "heic", "bmp", "ico"]);
-function iconKind(e: { name: string; kind: string }): string {
-  if (e.kind === "dir") return "dir";
-  const ext = e.name.split(".").pop()?.toLowerCase() ?? "";
-  if (IMG.has(ext)) return "img";
-  if (["ts", "tsx", "js", "jsx", "py", "rs", "go", "c", "cpp", "h", "mm", "java", "rb", "php", "swift"].includes(ext))
-    return "code";
-  if (["md", "txt", "rtf"].includes(ext)) return "doc";
-  if (["json", "yaml", "yml", "toml", "xml", "lock"].includes(ext)) return "data";
-  if (["mp4", "mov", "webm", "mp3", "wav"].includes(ext)) return "media";
-  if (["zip", "tar", "gz", "tgz"].includes(ext)) return "arch";
-  return "file";
-}
-const PATHS: Record<string, string> = {
-  dir: '<path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
-  file: '<path d="M6 3h8l4 4v14H6z" fill="none" stroke="currentColor" stroke-width="1.6"/>',
-  code: '<path d="M9 8l-4 4 4 4M15 8l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
-  doc: '<path d="M6 3h8l4 4v14H6z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 12h8M8 16h6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>',
-  data: '<path d="M9 5c-2 0-2 3-2 4s0 2-2 2c2 0 2 1 2 2s0 4 2 4M15 5c2 0 2 3 2 4s0 2 2 2c-2 0-2 1-2 2s0 4-2 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
-  img: '<rect x="4" y="5" width="16" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="9" cy="10" r="1.5" fill="currentColor"/><path d="M5 17l4-4 3 3 3-3 4 4" fill="none" stroke="currentColor" stroke-width="1.5"/>',
-  media:
-    '<rect x="4" y="5" width="16" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 9l5 3-5 3z" fill="currentColor"/>',
-  arch: '<rect x="5" y="4" width="14" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 4v3M12 9v2M12 13v2" stroke="currentColor" stroke-width="1.4"/>',
-};
-function FileIcon({ kind }: { kind: string }): ReactNode {
-  return (
-    <span
-      className={`fx-icon ${kind}`}
-      dangerouslySetInnerHTML={{
-        __html: `<svg viewBox="0 0 24 24" width="100%" height="100%">${PATHS[kind] ?? PATHS.file}</svg>`,
-      }}
-    />
-  );
-}
-// Toolbar glyphs (no emojis).
-const T: Record<string, string> = {
-  up: '<path d="M12 19V6M6 11l6-6 6 6"/>',
-  list: '<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01" stroke-width="1.8"/>',
-  grid: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>',
-  newfile: '<path d="M7 3h7l4 4v14H7z"/><path d="M12 11v6M9 14h6" stroke-linecap="round"/>',
-  newfolder:
-    '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5" stroke-linecap="round"/>',
-  upload: '<path d="M12 16V4M7 9l5-5 5 5M5 20h14" stroke-linecap="round"/>',
-  refresh: '<path d="M21 12a9 9 0 1 1-3-6.7M21 4v5h-5" stroke-linecap="round"/>',
-  search: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3" stroke-linecap="round"/>',
-};
-function Tool({ g, on }: { g: string; on?: boolean }): ReactNode {
-  return (
-    <span
-      className={`fx-tico ${on ? "on" : ""}`}
-      dangerouslySetInnerHTML={{
-        __html: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">${T[g] ?? ""}</svg>`,
-      }}
-    />
-  );
 }
 
 function readBase64(file: File): Promise<string> {
   return new Promise((res, rej) => {
     const r = new FileReader();
     r.onload = () => res(String(r.result).split(",")[1] ?? "");
-    r.onerror = () => rej(new Error("read"));
+    r.onerror = () => rej(new Error(`Couldn't read ${file.name}`));
     r.readAsDataURL(file);
   });
 }
 
-// Grid thumbnails for images (lazy, cached, size-capped). Falls back to the icon for non-images / big files.
-const THUMB_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif", "svg"]);
-const thumbCache = new Map<string, string>();
-function Thumb({ spaceId, e }: { spaceId?: SpaceId; e: FsEntry }): ReactNode {
-  const client = useClient();
-  const ext = e.name.split(".").pop()?.toLowerCase() ?? "";
-  const isImg = e.kind === "file" && THUMB_EXT.has(ext) && (e.size ?? 0) < 3_000_000;
-  const key = spaceId ? `${spaceId}:${e.path}` : e.path;
-  const [url, setUrl] = useState<string | null>(() => thumbCache.get(key) ?? null);
-  useEffect(() => {
-    if (!isImg || !spaceId || url) return;
-    let alive = true;
-    client
-      .call("fs.readBase64", { spaceId, path: e.path })
-      .then((r) => {
-        const mime =
-          ext === "svg" ? "image/svg+xml" : ext === "ico" ? "image/x-icon" : `image/${ext === "jpg" ? "jpeg" : ext}`;
-        const u = `data:${mime};base64,${r.dataBase64}`;
-        thumbCache.set(key, u);
-        if (alive) setUrl(u);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [isImg, spaceId, e.path, url, client, ext, key]);
-  if (isImg && url)
-    return (
-      <span className="fx-thumb">
-        <img src={url} alt="" loading="lazy" />
-      </span>
-    );
-  return <FileIcon kind={iconKind(e)} />;
+/** Everything dropped from Finder, folders walked recursively, with paths relative to the drop target. */
+async function collectDropped(dt: DataTransfer): Promise<{ file: File; rel: string }[]> {
+  const roots = [...dt.items]
+    .filter((i) => i.kind === "file")
+    .map((i) => i.webkitGetAsEntry())
+    .filter((e): e is FileSystemEntry => !!e);
+  if (roots.length === 0) return [...dt.files].map((file) => ({ file, rel: file.name }));
+  const out: { file: File; rel: string }[] = [];
+  const walk = async (entry: FileSystemEntry, prefix: string): Promise<void> => {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isFile) {
+      const file = await new Promise<File>((res, rej) => (entry as FileSystemFileEntry).file(res, rej));
+      out.push({ file, rel });
+      return;
+    }
+    const reader = (entry as FileSystemDirectoryEntry).createReader();
+    for (;;) {
+      const batch = await new Promise<FileSystemEntry[]>((res, rej) => reader.readEntries(res, rej));
+      if (batch.length === 0) break;
+      for (const child of batch) await walk(child, rel);
+    }
+  };
+  for (const root of roots) await walk(root, "");
+  return out;
 }
 
-// Inline rename field: auto-focuses and selects the BASENAME (not the extension), like VS Code/Finder;
-// ⌘A selects all; Enter commits, Escape cancels. Stops propagation so the explorer's handlers don't fire.
-function RenameInput({
-  name,
-  onCommit,
-  onCancel,
-}: {
-  name: string;
-  onCommit: (v: string) => void;
-  onCancel: () => void;
-}): ReactNode {
-  const [val, setVal] = useState(name);
-  const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    el.focus();
-    const dot = name.lastIndexOf(".");
-    el.setSelectionRange(0, dot > 0 ? dot : name.length);
-  }, [name]);
-  return (
-    <input
-      ref={ref}
-      className="fx-rename"
-      value={val}
-      spellCheck={false}
-      autoComplete="off"
-      onChange={(ev) => setVal(ev.target.value)}
-      onClick={(ev) => ev.stopPropagation()}
-      onDoubleClick={(ev) => ev.stopPropagation()}
-      onBlur={() => onCommit(val)}
-      onKeyDown={(ev) => {
-        ev.stopPropagation();
-        if (ev.key === "Enter") {
-          ev.preventDefault();
-          onCommit(val);
-        } else if (ev.key === "Escape") {
-          ev.preventDefault();
-          onCancel();
-        } else if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "a") {
-          ev.preventDefault();
-          ev.currentTarget.select();
-        }
-      }}
-    />
-  );
+function saveBase64(dataBase64: string, name: string): void {
+  const bytes = Uint8Array.from(atob(dataBase64), (c) => c.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes]));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
+
+function Highlighted({ parts }: { parts: TextPart[] }): ReactNode {
+  return <>{parts.map((p, i) => (p.hit ? <mark key={i}>{p.text}</mark> : <span key={i}>{p.text}</span>))}</>;
+}
+
+type Sheet = { t: "delete"; paths: string[] } | { t: "move"; path: string } | { t: "moveMany"; paths: string[] };
+type Creating = { kind: "file" | "dir"; parent: string };
 
 export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const client = useClient();
   const { spaceId, dir: initialDir } = paneParams(props);
-  const [dir, setDir] = useState(initialDir || ".");
-  // Multi-selection (VS Code/Finder): `sel` = the selected paths, `cursor` = the keyboard-focused row,
-  // `anchor` = the shift-range pivot.
+
+  // ── Where we are ──
+  const [nav, setNav] = useState<NavHistory>(() => navInit(initialDir || "."));
+  const dir = navCurrent(nav);
+  const [rootLabel, setRootLabel] = useState("Project");
+  const [remote, setRemote] = useState(false); // SSH-backed Space: Download replaces Reveal in Finder
+  const [spaceGrace, setSpaceGrace] = useState(true); // the Space id can arrive just after first paint
+
+  // ── What's loaded ──
+  const [tree, setTree] = useState<Record<string, FsEntry[] | undefined>>({});
+  const [rootError, setRootError] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [collapsing, setCollapsing] = useState<Set<string>>(new Set());
+  const fetchSeq = useRef(new Map<string, number>());
+
+  // ── Selection: `sel` = selected paths, `cursor` = the keyboard row, `anchor` = the shift-range pivot ──
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [cursor, setCursor] = useState<string | null>(null);
   const anchorRef = useRef<string | null>(null);
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const [entries, setEntries] = useState<FsEntry[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [view, setView] = useState<"list" | "grid">("list");
+  const [kbd, setKbd] = useState(false);
+  const typeAhead = useRef({ buffer: "", timer: 0 as ReturnType<typeof setTimeout> | 0 });
+
+  // ── View ──
+  const [prefs, setPrefs] = useState<FilesPrefs>(loadPrefs);
+  const updatePrefs = useCallback((patch: Partial<FilesPrefs>) => {
+    setPrefs((p) => {
+      const next = { ...p, ...patch };
+      savePrefs(next);
+      return next;
+    });
+  }, []);
+  const [qlWidth, setQlWidth] = useState(prefs.quickLookWidth);
+  const [qlReload, setQlReload] = useState(0);
+
+  // ── Search ──
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<string[] | null>(null); // recursive search hits (null = browse)
-  const [searchBusy, setSearchBusy] = useState(false); // a debounced search is in flight
+  const [results, setResults] = useState<string[] | null>(null);
+  const [searchBusy, setSearchBusy] = useState(false);
+  const searching = query.trim().length > 0;
+
+  // ── Editing and transient state ──
   const [renaming, setRenaming] = useState<string | null>(null);
-  const [creating, setCreating] = useState<null | "file" | "dir">(null);
-  const [draftName, setDraftName] = useState("");
-  const [dragOver, setDragOver] = useState(false);
-  const [git, setGit] = useState<GitStatus | null>(null);
-  const [ignored, setIgnored] = useState<Set<string>>(new Set());
-  const [remote, setRemote] = useState(false); // SSH-backed space → Download instead of Reveal in Finder
-  const [downloading, setDownloading] = useState<Set<string>>(new Set()); // paths with a download in flight
+  const [creating, setCreating] = useState<Creating | null>(null);
+  const [sheet, setSheet] = useState<Sheet | null>(null);
+  const [banner, setBanner] = useState<{ text: string; retry?: () => void } | null>(null);
+  const [downloading, setDownloading] = useState<Set<string>>(new Set());
+  const [uploading, setUploading] = useState<{ done: number; total: number } | null>(null);
+  const [drop, setDrop] = useState<{ dir: string; external: boolean } | null>(null);
+  const [plusAnchor, setPlusAnchor] = useState<HTMLElement | null>(null);
+  const [sortAnchor, setSortAnchor] = useState<HTMLElement | null>(null);
+
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const uploadDest = useRef(".");
+  const dragging = useRef<string[] | null>(null);
+  const spring = useRef<{ path: string; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const focusBody = () => bodyRef.current?.focus({ preventScroll: true });
+
+  // ── Space ──
+  useEffect(() => {
+    const t = setTimeout(() => setSpaceGrace(false), 800);
+    return () => clearTimeout(t);
+  }, []);
   useEffect(() => {
     if (!spaceId) return;
     client
       .call("spaces.get", { id: spaceId })
-      .then((s) => setRemote(!!s?.folder?.ssh))
+      .then((s) => {
+        setRemote(!!s?.folder?.ssh);
+        const base = s?.folder?.path ? baseName(s.folder.path) : "";
+        // A folder-less Space browses the home directory, which is what its root is.
+        setRootLabel(base && base !== "~" && base !== "/" ? base : "Home");
+      })
       .catch(() => {});
   }, [client, spaceId]);
-  const fileInput = useRef<HTMLInputElement>(null);
-  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const join = (d: string, name: string) => (d === "." ? name : `${d}/${name}`);
-  const crumbs = dir === "." ? [] : dir.split("/");
+  // ── Loading ──
+  const fetchDir = useCallback(
+    async (d: string): Promise<FsEntry[] | null> => {
+      if (!spaceId) return null;
+      const seq = (fetchSeq.current.get(d) ?? 0) + 1;
+      fetchSeq.current.set(d, seq);
+      try {
+        const list = await client.call("fs.tree", { spaceId, dir: d });
+        if (fetchSeq.current.get(d) === seq) {
+          setTree((t) => ({ ...t, [d]: list }));
+          setRootError((err) => (d === navRef.current ? null : err));
+        }
+        return list;
+      } catch (e) {
+        if (fetchSeq.current.get(d) === seq) {
+          if (d === navRef.current) setRootError(errorText(e));
+          else {
+            setExpanded((s) => {
+              const n = new Set(s);
+              n.delete(d);
+              return n;
+            });
+            setBanner({ text: `Couldn't open ${baseName(d)}: ${errorText(e)}` });
+          }
+        }
+        return null;
+      }
+    },
+    [client, spaceId],
+  );
+  const navRef = useRef(dir);
+  navRef.current = dir;
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
 
-  // ── Git-aware decorations (PLAN.md §9.3): repo-wide status (paths are repo-root-relative = Space-root
-  // relative since the folder IS the repo), refreshed live; works local + remote via the Core's git layer.
+  const reloadDirs = useCallback(
+    (dirs: Iterable<string>) => {
+      for (const d of new Set(dirs)) {
+        if (d === navRef.current || expandedRef.current.has(d)) void fetchDir(d);
+      }
+    },
+    [fetchDir],
+  );
+  const reloadVisible = useCallback(() => reloadDirs([navRef.current, ...expandedRef.current]), [reloadDirs]);
+
+  useEffect(() => {
+    setRootError(null);
+    void fetchDir(dir);
+  }, [dir, fetchDir]);
+  // A dev-host panel can be pointed at another folder after mount.
+  const initialDirRef = useRef(initialDir);
+  useEffect(() => {
+    if (initialDirRef.current === initialDir) return;
+    initialDirRef.current = initialDir;
+    setNav((h) => navPush(h, initialDir || "."));
+  }, [initialDir]);
+
+  const clearSelection = useCallback(() => {
+    setSel(new Set());
+    setCursor(null);
+    anchorRef.current = null;
+  }, []);
+  const selectOnly = useCallback((path: string) => {
+    setSel(new Set([path]));
+    setCursor(path);
+    anchorRef.current = path;
+  }, []);
+
+  /** Go to a folder. Moving up keeps the folder you came from selected, like Finder. */
+  const goTo = useCallback(
+    (d: string, select?: string) => {
+      setNav((h) => navPush(h, d));
+      setCreating(null);
+      setRenaming(null);
+      setQuery("");
+      if (select) selectOnly(select);
+      else clearSelection();
+    },
+    [clearSelection, selectOnly],
+  );
+  const goUp = () => {
+    if (dir !== ".") goTo(parentOf(dir), dir);
+  };
+  const goBack = () => {
+    setNav(navBack);
+    clearSelection();
+    setQuery("");
+  };
+  const goForward = () => {
+    setNav(navForward);
+    clearSelection();
+    setQuery("");
+  };
+
+  // Live refresh (local Spaces have a watcher). Bursts during builds coalesce into one reload per folder.
+  const changedDirs = useRef(new Set<string>());
+  const changedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cursorRef = useRef(cursor);
+  cursorRef.current = cursor;
+  useCoreEvent("fs.changed", (p) => {
+    if (p.spaceId !== spaceId) return;
+    const changed = (p.event as { path?: string }).path ?? "";
+    changedDirs.current.add(parentOf(changed));
+    if (changed === cursorRef.current) setQlReload((n) => n + 1);
+    if (changedTimer.current) clearTimeout(changedTimer.current);
+    changedTimer.current = setTimeout(() => {
+      const dirs = [...changedDirs.current];
+      changedDirs.current.clear();
+      reloadDirs(dirs);
+    }, 150);
+  });
+
+  // ── Git decorations (PLAN.md §9.3): repo-wide status, live; paths are Space-root relative; local + remote ──
+  const [git, setGit] = useState<GitStatus | null>(null);
+  const [ignored, setIgnored] = useState<Set<string>>(new Set());
   useEffect(() => {
     if (!spaceId) return setGit(null);
     client
@@ -258,17 +369,6 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   useCoreEvent("git.changed", (p) => {
     if (p.spaceId === spaceId) setGit(p.status);
   });
-
-  // Ignored files for the *current* directory only — lazy + batched (one `git check-ignore`), like VS Code.
-  useEffect(() => {
-    if (!spaceId || entries.length === 0) return setIgnored(new Set());
-    client
-      .call("git.ignored", { spaceId, paths: entries.map((e) => e.path) })
-      .then((ig) => setIgnored(new Set(ig)))
-      .catch(() => setIgnored(new Set()));
-  }, [entries, spaceId, client]);
-
-  // path → effective state (prefer the working-tree change, else the staged one).
   const gitMap = useMemo(() => {
     const m = new Map<string, GitFileState>();
     for (const f of git?.files ?? []) {
@@ -277,168 +377,371 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     }
     return m;
   }, [git]);
-  const changedPaths = useMemo(() => (git?.files ?? []).map((f) => f.path), [git]);
-  // A folder "propagates" if any changed file lives under it (VS Code's FileDecoration.propagate).
-  const deco = useCallback(
-    (e: { path: string; kind: string }): { badge?: string; cls: string; dim: boolean } => {
-      const dim = ignored.has(e.path);
-      if (e.kind === "dir") {
-        const has = changedPaths.some((p) => p.startsWith(e.path + "/"));
-        return { cls: has ? "git-folder" : "", dim };
-      }
-      const st = gitMap.get(e.path);
-      if (!st) return { cls: "", dim };
-      return { badge: GIT_BADGE[st], cls: `git-${st}`, dim };
-    },
-    [gitMap, changedPaths, ignored],
-  );
+  const gitDirs = useMemo(() => dirtyFolders(gitMap.keys()), [gitMap]);
 
-  const load = useCallback(
-    (d: string) => {
-      if (!spaceId) return;
-      setLoading(true);
-      setDir(d);
-      setEntries([]);
-      setCreating(null);
-      setSel(new Set());
-      setCursor(null);
-      anchorRef.current = null;
+  // ── Rows ──
+  const order = useCallback(
+    (list: FsEntry[]) => sortEntries(list, prefs.sort, (p) => gitMap.get(p)),
+    [prefs.sort, gitMap],
+  );
+  const isGrid = prefs.view === "grid" && !searching;
+  const rows: TreeRow[] = useMemo(() => {
+    if (searching) {
+      return (results ?? []).map((p) => ({
+        t: "entry" as const,
+        key: p,
+        depth: 0,
+        entry: { path: p, name: baseName(p), kind: "file" as const },
+      }));
+    }
+    return flattenTree(dir, tree, isGrid ? new Set<string>() : expanded, order);
+  }, [searching, results, dir, tree, isGrid, expanded, order]);
+  const entryRows = useMemo(() => rows.filter((r): r is Extract<TreeRow, { t: "entry" }> => r.t === "entry"), [rows]);
+  const isLeaving = useCallback(
+    (path: string) => {
+      for (const c of collapsing) if (path.startsWith(`${c}/`)) return true;
+      return false;
+    },
+    [collapsing],
+  );
+  const navigable = useMemo(() => entryRows.filter((r) => !isLeaving(r.entry.path)), [entryRows, isLeaving]);
+  const paths = useMemo(() => navigable.map((r) => r.entry.path), [navigable]);
+  const byPath = useMemo(() => new Map(entryRows.map((r) => [r.entry.path, r])), [entryRows]);
+
+  const loadedHere = tree[dir] !== undefined;
+  const hasMeta = !remote || entryRows.some((r) => r.entry.mtime !== undefined || r.entry.size !== undefined);
+
+  // Which visible paths are ignored: one batched `git check-ignore`, only for what's on screen.
+  const pathsKey = useMemo(() => entryRows.map((r) => r.entry.path).join("\n"), [entryRows]);
+  useEffect(() => {
+    if (!spaceId || !git || !pathsKey) return setIgnored(new Set());
+    let alive = true;
+    const t = setTimeout(() => {
       client
-        .call("fs.tree", { spaceId, dir: d })
-        .then((t) => {
-          setEntries(t);
-          setError(null);
-        })
-        .catch((e) => setError(String(e)))
-        .finally(() => setLoading(false));
-    },
-    [client, spaceId],
-  );
+        .call("git.ignored", { spaceId, paths: pathsKey.split("\n") })
+        .then((ig) => alive && setIgnored(new Set(ig)))
+        .catch(() => alive && setIgnored(new Set()));
+    }, 160);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [pathsKey, spaceId, client, !!git]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ── Recursive fuzzy search (VS Code "Go to File"): debounced ripgrep/find via the Core ──
   useEffect(() => {
-    load(initialDir || ".");
-  }, [load, initialDir]);
-  useCoreEvent("fs.changed", (p) => {
-    if (p.spaceId !== spaceId || results !== null) return;
-    const ed = (p.event as { path?: string }).path ?? "";
-    const parent = ed.includes("/") ? ed.slice(0, ed.lastIndexOf("/")) : ".";
-    if (parent === dir) load(dir);
-  });
-
-  // Recursive fuzzy search (VS Code "Go to File"): debounced ripgrep/find via the Core.
-  useEffect(() => {
-    if (searchTimer.current) clearTimeout(searchTimer.current);
     const q = query.trim();
     if (!q || !spaceId) {
       setResults(null);
       setSearchBusy(false);
       return;
     }
+    let alive = true;
     setSearchBusy(true);
-    searchTimer.current = setTimeout(() => {
+    const t = setTimeout(() => {
       client
         .call("search.files", { spaceId, query: q, limit: 200 })
-        .then((r) => setResults(r as string[]))
-        .catch(() => setResults([]))
-        .finally(() => setSearchBusy(false));
+        .then((r) => {
+          if (!alive) return;
+          setResults(r as string[]);
+          setSel(new Set());
+          setCursor(null);
+        })
+        .catch(() => alive && setResults([]))
+        .finally(() => alive && setSearchBusy(false));
     }, 170);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
   }, [query, spaceId, client]);
 
-  const openEditor = (path: string) => window.open(toolURL("editor", spaceId ? { spaceId, path } : { path }), "_blank");
-  const run = (e: FsEntry) => {
-    const cmd = runCommandFor(e.name);
-    if (cmd) window.open(toolURL("terminal", spaceId ? { spaceId, command: cmd } : { command: cmd }), "_blank");
-  };
-  const activate = (e: FsEntry) => {
-    if (e.kind === "dir") load(e.path);
-    else openEditor(e.path);
-  };
-
-  const mutate = async (fn: () => Promise<unknown>) => {
-    try {
-      await fn();
-    } catch (e) {
-      setError(String(e));
-    }
-    load(dir);
-  };
-  const del = (e: FsEntry) => {
-    if (window.confirm(`Delete “${e.name}”?${e.kind === "dir" ? " This folder and its contents." : ""}`))
-      void mutate(() => client.call("fs.delete", { spaceId: spaceId!, path: e.path }));
-  };
-  const duplicate = (e: FsEntry) => {
-    const dot = e.name.lastIndexOf(".");
-    const copy = dot > 0 ? `${e.name.slice(0, dot)} copy${e.name.slice(dot)}` : `${e.name} copy`;
-    void mutate(() => client.call("fs.copy", { spaceId: spaceId!, from: e.path, to: join(dir, copy) }));
-  };
-  const move = (e: FsEntry) => {
-    const to = window.prompt(`Move “${e.name}” to (path relative to root):`, e.path);
-    if (to && to !== e.path) void mutate(() => client.call("fs.rename", { spaceId: spaceId!, from: e.path, to }));
-  };
-  const reveal = (e: FsEntry) => {
-    void client.call("fs.reveal", { spaceId: spaceId!, path: e.path });
-  };
-  // Save base64 bytes to the user's machine via a transient blob URL + click.
-  const saveBase64 = (dataBase64: string, name: string) => {
-    const bytes = Uint8Array.from(atob(dataBase64), (c) => c.charCodeAt(0));
-    const url = URL.createObjectURL(new Blob([bytes]));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 2000);
-  };
-  // Download a file OR a whole folder to the user's local machine (works for both local AND remote SSH
-  // spaces — the Core reads/archives the bytes, the browser saves them). Folders come back as an archive
-  // (.zip local / .tar.gz remote) with the right filename from the Core.
-  const download = async (e: FsEntry) => {
-    // Archiving a folder (remote: tar|base64 over SSH) can take a while; show a per-row spinner so it's
-    // clearly working rather than appearing frozen.
-    setDownloading((s) => new Set(s).add(e.path));
-    try {
-      if (e.kind === "dir") {
-        const r = await client.call("fs.archiveBase64", { spaceId: spaceId!, path: e.path });
-        saveBase64(r.dataBase64, r.filename);
-      } else {
-        const r = await client.call("fs.readBase64", { spaceId: spaceId!, path: e.path });
-        saveBase64(r.dataBase64, e.name);
-      }
-    } catch (err) {
-      setError(String(err));
-    } finally {
-      setDownloading((s) => {
+  // ── Disclosure ──
+  const collapsingRef = useRef(collapsing);
+  collapsingRef.current = collapsing;
+  const expand = useCallback(
+    (path: string) => {
+      setCollapsing((s) => {
+        if (!s.has(path)) return s;
         const n = new Set(s);
-        n.delete(e.path);
+        n.delete(path);
         return n;
       });
-    }
+      setExpanded((s) => new Set(s).add(path));
+      void fetchDir(path);
+    },
+    [fetchDir],
+  );
+  const collapse = useCallback(
+    (path: string) => {
+      setCollapsing((s) => new Set(s).add(path));
+      const cur = cursorRef.current;
+      if (cur && cur.startsWith(`${path}/`)) selectOnly(path);
+      setTimeout(() => {
+        if (!collapsingRef.current.has(path)) return; // re-expanded meanwhile
+        const without = (s: Set<string>) => {
+          const n = new Set(s);
+          n.delete(path);
+          return n;
+        };
+        setCollapsing(without);
+        setExpanded(without);
+      }, COLLAPSE_MS);
+    },
+    [selectOnly],
+  );
+  const isOpen = (path: string) => expanded.has(path) && !collapsing.has(path);
+  const toggle = (path: string) => (isOpen(path) ? collapse(path) : expand(path));
+
+  // ── Actions ──
+  const openEditor = useCallback(
+    (path: string) => window.open(toolURL("editor", spaceId ? { spaceId, path } : { path }), "_blank"),
+    [spaceId],
+  );
+  const activate = useCallback(
+    (e: FsEntry) => {
+      if (e.kind === "dir") goTo(e.path);
+      else openEditor(e.path);
+    },
+    [goTo, openEditor],
+  );
+  const run = (e: FsEntry) => {
+    const cmd = runCommandFor(e.path);
+    if (cmd) window.open(toolURL("terminal", spaceId ? { spaceId, command: cmd } : { command: cmd }), "_blank");
   };
-  // Drag-to-move WITHIN the explorer: move `fromPath` into `destDir`. Guards against moving onto itself or
-  // into its own subtree.
-  const moveInto = (fromPath: string, destDir: string) => {
-    const base = fromPath.split("/").pop()!;
-    const to = destDir === "." || destDir === "" ? base : join(destDir, base);
-    if (to === fromPath || to.startsWith(fromPath + "/")) return;
-    void mutate(() => client.call("fs.rename", { spaceId: spaceId!, from: fromPath, to }));
+  const reveal = useCallback(
+    (e: FsEntry) => {
+      if (!spaceId) return;
+      client
+        .call("fs.reveal", { spaceId, path: e.path })
+        .catch((err) => setBanner({ text: `Couldn't reveal ${e.name}: ${errorText(err)}` }));
+    },
+    [client, spaceId],
+  );
+  // Download a file OR a whole folder to this machine, local or remote: the Core reads or archives the bytes and
+  // the browser saves them. Folders come back as .zip (local) or .tar.gz (remote), named by the Core. Archiving
+  // can take a while over SSH, hence the per-row spinner.
+  const download = useCallback(
+    async (e: FsEntry) => {
+      if (!spaceId) return;
+      setDownloading((s) => new Set(s).add(e.path));
+      try {
+        if (e.kind === "dir") {
+          const r = await client.call("fs.archiveBase64", { spaceId, path: e.path });
+          // The Core names the archive after the path, which is just "." at the root.
+          saveBase64(
+            r.dataBase64,
+            e.path === "." ? `${rootLabel}${r.filename.endsWith(".tar.gz") ? ".tar.gz" : ".zip"}` : r.filename,
+          );
+        } else {
+          const r = await client.call("fs.readBase64", { spaceId, path: e.path });
+          saveBase64(r.dataBase64, e.name);
+        }
+      } catch (err) {
+        setBanner({ text: `Couldn't download ${e.name}: ${errorText(err)}`, retry: () => void download(e) });
+      } finally {
+        setDownloading((s) => {
+          const n = new Set(s);
+          n.delete(e.path);
+          return n;
+        });
+      }
+    },
+    [client, spaceId, rootLabel],
+  );
+
+  /** Names already in a folder, from the cache or a fresh listing (null if it can't be read). */
+  const namesIn = useCallback(
+    async (d: string): Promise<Set<string> | null> => {
+      const list = (await fetchDir(d)) ?? tree[d];
+      return list ? new Set(list.map((e) => e.name)) : null;
+    },
+    [fetchDir, tree],
+  );
+
+  const followMove = (from: string, to: string) => {
+    setExpanded((s) => remapPaths(s, from, to));
+    setSel((s) => remapPaths(s, from, to));
+    setCursor((c) => (c === null ? c : ([...remapPaths([c], from, to)][0] ?? c)));
+    if (anchorRef.current) anchorRef.current = [...remapPaths([anchorRef.current], from, to)][0] ?? null;
   };
 
-  // Right-click → a NATIVE macOS context menu (the engine shows it; we run the picked action). Shared
-  // helper, so every web tool gets real NSMenus instead of fake HTML menus. Reveal-in-Finder only makes
-  // sense for LOCAL spaces; a remote (SSH) space offers Download instead.
+  const renameTo = async (from: string, to: string) => {
+    if (!spaceId || from === to) return;
+    const destDir = parentOf(to);
+    const taken = await namesIn(destDir);
+    if (taken?.has(baseName(to))) {
+      setBanner({ text: `“${baseName(to)}” already exists in ${destDir === "." ? rootLabel : baseName(destDir)}.` });
+      return;
+    }
+    try {
+      await client.call("fs.rename", { spaceId, from, to });
+      followMove(from, to);
+    } catch (e) {
+      setBanner({ text: `Couldn't move ${baseName(from)}: ${errorText(e)}` });
+    }
+    reloadDirs([parentOf(from), destDir]);
+  };
+
+  const moveMany = useCallback(
+    async (list: string[], dest: string) => {
+      if (!spaceId) return;
+      const movable = topLevelPaths(list).filter((p) => canMoveInto(p, dest));
+      if (movable.length === 0) return;
+      const taken = await namesIn(dest);
+      const clashes = movable.filter((p) => taken?.has(baseName(p)));
+      if (clashes.length) {
+        setBanner({
+          text:
+            clashes.length === 1
+              ? `“${baseName(clashes[0]!)}” already exists in ${dest === "." ? rootLabel : baseName(dest)}.`
+              : `${clashes.length} items already exist in ${dest === "." ? rootLabel : baseName(dest)}.`,
+        });
+        return;
+      }
+      const touched = new Set<string>([dest]);
+      for (const from of movable) {
+        const to = joinPath(dest, baseName(from));
+        touched.add(parentOf(from));
+        try {
+          await client.call("fs.rename", { spaceId, from, to });
+          followMove(from, to);
+        } catch (e) {
+          setBanner({ text: `Couldn't move ${baseName(from)}: ${errorText(e)}` });
+        }
+      }
+      reloadDirs(touched);
+    },
+    [client, spaceId, namesIn, rootLabel, reloadDirs],
+  );
+
+  const duplicate = async (e: FsEntry) => {
+    if (!spaceId) return;
+    const parent = parentOf(e.path);
+    const taken = (await namesIn(parent)) ?? new Set<string>();
+    const to = joinPath(parent, duplicateName(e.name, taken));
+    try {
+      await client.call("fs.copy", { spaceId, from: e.path, to });
+      selectOnly(to);
+    } catch (err) {
+      setBanner({ text: `Couldn't duplicate ${e.name}: ${errorText(err)}` });
+    }
+    reloadDirs([parent]);
+  };
+
+  const commitRename = (e: FsEntry, raw: string) => {
+    const nm = raw.trim();
+    setRenaming(null);
+    focusBody();
+    if (!nm || nm === e.name) return;
+    const problem = nameProblem(nm);
+    if (problem) return setBanner({ text: problem });
+    void renameTo(e.path, joinPath(parentOf(e.path), nm));
+  };
+
+  const beginCreate = (kind: "file" | "dir", parent: string = dir) => {
+    if (searching) setQuery("");
+    // The grid has no tree to open in place, so a folder's "New File Inside" goes into the folder first.
+    if (parent !== dir && isGrid) goTo(parent);
+    else if (parent !== dir) expand(parent);
+    setCreating({ kind, parent });
+  };
+  const commitCreate = async (raw: string) => {
+    const c = creating;
+    const nm = raw.trim();
+    setCreating(null);
+    focusBody();
+    if (!c || !nm || !spaceId) return;
+    const problem = nameProblem(nm, true);
+    if (problem) return setBanner({ text: problem });
+    const path = joinPath(c.parent, nm);
+    const taken = await namesIn(parentOf(path));
+    if (taken?.has(baseName(path))) return setBanner({ text: `“${baseName(path)}” already exists.` });
+    try {
+      if (c.kind === "dir") await client.call("fs.mkdir", { spaceId, path });
+      else {
+        await client.call("fs.write", { spaceId, path, content: "" });
+        openEditor(path);
+      }
+      selectOnly(path);
+    } catch (e) {
+      setBanner({ text: `Couldn't create ${nm}: ${errorText(e)}` });
+    }
+    reloadDirs([c.parent, parentOf(path)]);
+  };
+
+  const uploadFiles = useCallback(
+    async (items: { file: File; rel: string }[], dest: string) => {
+      if (!spaceId || items.length === 0) return;
+      setUploading({ done: 0, total: items.length });
+      const failed: string[] = [];
+      for (const [i, { file, rel }] of items.entries()) {
+        try {
+          await client.call("fs.upload", { spaceId, path: joinPath(dest, rel), dataBase64: await readBase64(file) });
+        } catch (e) {
+          failed.push(`${file.name}: ${errorText(e)}`);
+        }
+        setUploading({ done: i + 1, total: items.length });
+      }
+      setUploading(null);
+      if (failed.length) {
+        setBanner({
+          text: failed.length === 1 ? `Couldn't upload ${failed[0]}` : `Couldn't upload ${failed.length} files.`,
+          retry: () => void uploadFiles(items, dest),
+        });
+      }
+      reloadDirs([dest]);
+    },
+    [client, spaceId, reloadDirs],
+  );
+
+  const confirmDelete = async (list: string[]) => {
+    if (!spaceId) return;
+    setSheet(null);
+    focusBody();
+    // Land on the row after the deleted block, so the keyboard flow carries on.
+    const gone = new Set(list);
+    const lastAt = Math.max(...list.map((p) => paths.indexOf(p)));
+    const next = paths.slice(lastAt + 1).find((p) => !gone.has(p) && !list.some((d) => isInside(p, d)));
+    const touched = new Set<string>();
+    for (const p of topLevelPaths(list)) {
+      touched.add(parentOf(p));
+      try {
+        await client.call("fs.delete", { spaceId, path: p });
+      } catch (e) {
+        setBanner({ text: `Couldn't delete ${baseName(p)}: ${errorText(e)}` });
+      }
+    }
+    if (next) selectOnly(next);
+    else clearSelection();
+    if (searching) setResults((r) => r?.filter((p) => !gone.has(p)) ?? r);
+    reloadDirs(touched);
+  };
+  const askDelete = (list: string[]) => {
+    if (list.length) setSheet({ t: "delete", paths: list });
+  };
+
+  // ── Context menus: real NSMenus through the engine ──
   const showContextMenu = async (e: FsEntry, x: number, y: number) => {
     const isFile = e.kind === "file";
     const multi = sel.size > 1 && sel.has(e.path);
     const items: MenuItem[] = [
       { id: "open", label: isFile ? "Open in Editor" : "Open" },
-      ...(isFile && runCommandFor(e.name) ? [{ id: "run", label: "Run" } as MenuItem] : []),
-      { id: "rename", label: "Rename" },
-      { id: "duplicate", label: "Duplicate" },
-      { id: "move", label: "Move…" },
-      ...(remote
-        ? [{ id: "download", label: isFile ? "Download…" : "Download as Archive…" } as MenuItem]
-        : [{ id: "reveal", label: "Reveal in Finder" } as MenuItem]),
+      ...(isFile && runCommandFor(e.path) ? [{ id: "run", label: "Run" } as MenuItem] : []),
+      ...(!isFile
+        ? ([
+            { id: "newFile", label: "New File Inside" },
+            { id: "newFolder", label: "New Folder Inside" },
+          ] as MenuItem[])
+        : []),
       { type: "separator" },
-      { id: "delete", label: multi ? `Delete ${sel.size} items` : "Delete" },
+      { id: "rename", label: "Rename", enabled: !multi },
+      { id: "duplicate", label: "Duplicate", enabled: !multi },
+      { id: "move", label: multi ? `Move ${sel.size} Items…` : "Move…" },
+      ...(remote ? [] : [{ id: "reveal", label: "Reveal in Finder" } as MenuItem]),
+      { id: "download", label: isFile ? "Download…" : "Download as Archive…" },
+      { type: "separator" },
+      { id: "delete", label: multi ? `Delete ${sel.size} Items` : "Delete" },
     ];
     switch (await nativeMenu(items, x, y)) {
       case "open":
@@ -447,14 +750,20 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       case "run":
         run(e);
         break;
+      case "newFile":
+        beginCreate("file", e.path);
+        break;
+      case "newFolder":
+        beginCreate("dir", e.path);
+        break;
       case "rename":
-        startRename(e);
+        setRenaming(e.path);
         break;
       case "duplicate":
-        duplicate(e);
+        void duplicate(e);
         break;
       case "move":
-        move(e);
+        setSheet(multi ? { t: "moveMany", paths: [...sel] } : { t: "move", path: e.path });
         break;
       case "download":
         void download(e);
@@ -463,165 +772,194 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         reveal(e);
         break;
       case "delete":
-        if (multi) deleteSelection();
-        else del(e);
+        askDelete(multi ? [...sel] : [e.path]);
         break;
     }
   };
-  const startRename = (e: FsEntry) => {
-    setRenaming(e.path);
-  };
-  const commitRename = (e: FsEntry, raw: string) => {
-    const nm = raw.trim();
-    setRenaming(null);
-    if (nm && nm !== e.name)
-      void mutate(() => client.call("fs.rename", { spaceId: spaceId!, from: e.path, to: join(dir, nm) }));
-  };
-
-  // Inline (rename-mode) create — a draft row with a focused input; Enter commits, Escape cancels.
-  const beginCreate = (kind: "file" | "dir") => {
-    setCreating(kind);
-    setDraftName("");
-  };
-  const commitCreate = async () => {
-    const nm = draftName.trim();
-    const kind = creating;
-    setCreating(null);
-    if (!nm || !spaceId || !kind) return;
-    const path = join(dir, nm);
-    try {
-      if (kind === "dir") await client.call("fs.mkdir", { spaceId, path });
-      else {
-        await client.call("fs.write", { spaceId, path, content: "" });
-        openEditor(path);
-      }
-    } catch (e) {
-      setError(String(e));
+  const showBackgroundMenu = async (x: number, y: number) => {
+    const here = { path: dir, name: baseName(dir), kind: "dir" as const };
+    const items: MenuItem[] = [
+      { id: "newFile", label: "New File" },
+      { id: "newFolder", label: "New Folder" },
+      { id: "upload", label: "Upload Files…" },
+      { type: "separator" },
+      { id: "refresh", label: "Refresh" },
+      ...(remote ? [] : [{ id: "reveal", label: "Reveal in Finder" } as MenuItem]),
+      { id: "download", label: "Download as Archive…" },
+    ];
+    switch (await nativeMenu(items, x, y)) {
+      case "newFile":
+        beginCreate("file");
+        break;
+      case "newFolder":
+        beginCreate("dir");
+        break;
+      case "upload":
+        pickUpload(dir);
+        break;
+      case "refresh":
+        reloadVisible();
+        break;
+      case "reveal":
+        reveal(here);
+        break;
+      case "download":
+        void download(here);
+        break;
     }
-    load(dir);
+  };
+  const pickUpload = (dest: string) => {
+    uploadDest.current = dest;
+    fileInput.current?.click();
   };
 
-  const upload = async (files: FileList | File[]) => {
-    for (const file of Array.from(files)) {
-      try {
-        await client.call("fs.upload", {
-          spaceId: spaceId!,
-          path: join(dir, file.name),
-          dataBase64: await readBase64(file),
-        });
-      } catch (e) {
-        setError(String(e));
-      }
-    }
-    load(dir);
-  };
-
-  const sorted = useMemo(
-    () => [...entries].sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "dir" ? -1 : 1)),
-    [entries],
-  );
-
-  // ── Selection: one-click selects; Cmd-click toggles; Shift-click extends a range (VS Code/Finder) ──
-  const onRowClick = (e: FsEntry, ev: ReactMouseEvent) => {
-    setCursor(e.path);
+  // ── Selection by mouse: click selects, Command toggles, Shift extends ──
+  const onRowClick = (path: string, ev: ReactMouseEvent) => {
+    setKbd(false);
     if (ev.metaKey || ev.ctrlKey) {
+      setCursor(path);
       setSel((s) => {
         const n = new Set(s);
-        if (n.has(e.path)) n.delete(e.path);
-        else n.add(e.path);
+        if (n.has(path)) n.delete(path);
+        else n.add(path);
         return n;
       });
-      anchorRef.current = e.path;
+      anchorRef.current = path;
     } else if (ev.shiftKey && anchorRef.current) {
-      const paths = sorted.map((x) => x.path);
-      const a = paths.indexOf(anchorRef.current),
-        b = paths.indexOf(e.path);
-      if (a >= 0 && b >= 0) {
-        const [lo, hi] = a < b ? [a, b] : [b, a];
-        setSel(new Set(paths.slice(lo, hi + 1)));
-      }
+      setCursor(path);
+      setSel(new Set(rangeBetween(paths, anchorRef.current, path)));
     } else {
-      setSel(new Set([e.path]));
-      anchorRef.current = e.path;
+      selectOnly(path);
     }
   };
-
-  /// Delete the whole selection (one or many), with a single confirm.
-  const deleteSelection = (override?: string[]) => {
-    const paths = override ?? [...sel];
-    if (paths.length === 0 || !spaceId) return;
-    const label = paths.length === 1 ? `“${paths[0]!.split("/").pop()}”` : `${paths.length} items`;
-    if (!window.confirm(`Delete ${label}?`)) return;
-    void (async () => {
-      for (const p of paths) {
-        try {
-          await client.call("fs.delete", { spaceId, path: p });
-        } catch (e) {
-          setError(String(e));
-        }
-      }
-      load(dir);
-    })();
+  const onRowContextMenu = (e: FsEntry, ev: ReactMouseEvent) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (!sel.has(e.path)) selectOnly(e.path);
+    void showContextMenu(e, ev.clientX, ev.clientY);
   };
 
-  // ── Keyboard navigation: ↑/↓ move, Enter opens, ⌫ up a dir, ⌘A select-all, Delete, F2 rename, Esc ──
+  // ── Keyboard ──
+  const moveTo = (path: string, extend: boolean) => {
+    setCursor(path);
+    if (extend && anchorRef.current) setSel(new Set(rangeBetween(paths, anchorRef.current, path)));
+    else {
+      setSel(new Set([path]));
+      anchorRef.current = path;
+    }
+    bodyRef.current?.querySelector(`[data-path="${window.CSS.escape(path)}"]`)?.scrollIntoView({ block: "nearest" });
+  };
+
   const onBodyKeyDown = (ev: ReactKeyboardEvent) => {
-    if (renaming || creating || searching) return; // an inline input / the search box owns keys
-    const paths = sorted.map((x) => x.path);
+    if (renaming || creating || sheet) return; // an inline input or sheet owns the keys
+    if ((ev.target as HTMLElement).tagName === "INPUT") return;
+    const mod = ev.metaKey || ev.ctrlKey;
     const idx = cursor ? paths.indexOf(cursor) : -1;
-    const focusAt = (i: number) => {
-      const p = paths[Math.max(0, Math.min(paths.length - 1, i))];
-      if (!p) return;
-      setCursor(p);
-      if (ev.shiftKey && anchorRef.current) {
-        const a = paths.indexOf(anchorRef.current),
-          b = paths.indexOf(p);
-        const [lo, hi] = a < b ? [a, b] : [b, a];
-        setSel(new Set(paths.slice(lo, hi + 1)));
-      } else {
-        setSel(new Set([p]));
-        anchorRef.current = p;
-      }
-      bodyRef.current?.querySelector(`[data-path="${window.CSS.escape(p)}"]`)?.scrollIntoView({ block: "nearest" });
+    const row = cursor ? byPath.get(cursor) : undefined;
+    const step = (delta: number) => {
+      setKbd(true);
+      ev.preventDefault();
+      const i = idx < 0 ? 0 : Math.max(0, Math.min(paths.length - 1, idx + delta));
+      const p = paths[i];
+      if (p) moveTo(p, ev.shiftKey);
     };
+    const cols = () => {
+      const g = bodyRef.current?.querySelector(".fx-grid");
+      return g ? gridColumnCount(getComputedStyle(g).gridTemplateColumns) : 1;
+    };
+
+    // Type-ahead. A space only means Quick Look when nothing is being typed.
+    if (ev.key.length === 1 && !mod && !ev.altKey) {
+      const ta = typeAhead.current;
+      if (ev.key === " " && !ta.buffer) {
+        ev.preventDefault();
+        updatePrefs({ quickLook: !prefs.quickLook });
+        return;
+      }
+      ev.preventDefault();
+      ta.buffer += ev.key;
+      if (ta.timer) clearTimeout(ta.timer);
+      ta.timer = setTimeout(() => (ta.buffer = ""), TYPE_AHEAD_MS);
+      const hit = typeAheadMatch(
+        navigable.map((r) => ({ path: r.entry.path, name: r.entry.name })),
+        ta.buffer,
+        cursor,
+      );
+      if (hit) {
+        setKbd(true);
+        moveTo(hit, false);
+      }
+      return;
+    }
+
     switch (ev.key) {
       case "ArrowDown":
-        ev.preventDefault();
-        focusAt(idx < 0 ? 0 : idx + 1);
+        if (mod) {
+          ev.preventDefault();
+          if (row) activate(row.entry);
+        } else step(isGrid ? cols() : 1);
         break;
       case "ArrowUp":
-        ev.preventDefault();
-        focusAt(idx < 0 ? 0 : idx - 1);
-        break;
-      case "Enter": {
-        ev.preventDefault();
-        const e = sorted.find((x) => x.path === cursor);
-        if (e) activate(e);
-        break;
-      }
-      case "Backspace":
-        if (!ev.metaKey && dir !== ".") {
+        if (mod) {
           ev.preventDefault();
-          const p = crumbs.slice(0, -1);
-          load(p.length ? p.join("/") : ".");
+          goUp();
+        } else step(isGrid ? -cols() : -1);
+        break;
+      case "ArrowRight":
+        if (isGrid) step(1);
+        else if (row?.entry.kind === "dir" && !searching) {
+          ev.preventDefault();
+          setKbd(true);
+          if (!isOpen(row.entry.path)) expand(row.entry.path);
+          else {
+            const firstChild = paths[idx + 1];
+            if (firstChild?.startsWith(`${row.entry.path}/`)) moveTo(firstChild, false);
+          }
         }
         break;
+      case "ArrowLeft":
+        if (isGrid) step(-1);
+        else if (row && !searching) {
+          ev.preventDefault();
+          setKbd(true);
+          if (row.entry.kind === "dir" && isOpen(row.entry.path)) collapse(row.entry.path);
+          else if (row.depth > 0) moveTo(parentOf(row.entry.path), false);
+        }
+        break;
+      case "Enter":
+        ev.preventDefault();
+        if (row) activate(row.entry);
+        break;
+      case "Backspace":
       case "Delete":
+        // On a Mac keyboard the delete key sends Backspace. With a selection it deletes (behind a confirm);
+        // with nothing selected it keeps its old meaning of going up a level.
         ev.preventDefault();
-        deleteSelection();
+        if (sel.size > 0) askDelete([...sel]);
+        else if (ev.key === "Backspace") goUp();
         break;
-      case "F2": {
+      case "F2":
         ev.preventDefault();
-        const e = sorted.find((x) => x.path === cursor);
-        if (e) startRename(e);
+        if (row) setRenaming(row.entry.path);
         break;
-      }
       case "Escape":
-        setSel(new Set());
-        setCursor(null);
+        if (searching) {
+          setQuery("");
+        } else {
+          clearSelection();
+        }
+        break;
+      case "ContextMenu":
+        if (row) {
+          ev.preventDefault();
+          const r = bodyRef.current
+            ?.querySelector(`[data-path="${window.CSS.escape(row.entry.path)}"]`)
+            ?.getBoundingClientRect();
+          void showContextMenu(row.entry, r?.left ?? 0, r?.bottom ?? 0);
+        }
         break;
       case "a":
-        if (ev.metaKey || ev.ctrlKey) {
+        if (mod) {
           ev.preventDefault();
           setSel(new Set(paths));
         }
@@ -629,92 +967,528 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     }
   };
 
-  if (!spaceId)
+  // Shortcuts that work from anywhere in the pane, including the search box.
+  const onRootKeyDown = (ev: ReactKeyboardEvent) => {
+    if (!(ev.metaKey || ev.ctrlKey)) return;
+    if (ev.key === "f") {
+      ev.preventDefault();
+      searchRef.current?.focus();
+      searchRef.current?.select();
+    } else if (ev.key === "[") {
+      ev.preventDefault();
+      goBack();
+    } else if (ev.key === "]") {
+      ev.preventDefault();
+      goForward();
+    }
+  };
+
+  useEffect(focusBody, [spaceId]);
+
+  // ── Drag and drop ──
+  const validInternal = useCallback((dest: string): boolean => {
+    const list = dragging.current;
+    return !list || list.some((p) => canMoveInto(p, dest)); // no list: dragged from another Files tab
+  }, []);
+  const clearSpring = () => {
+    if (spring.current) clearTimeout(spring.current.timer);
+    spring.current = null;
+  };
+  const dropHandlers = useCallback(
+    (dest: string) => ({
+      onDragOver: (ev: ReactDragEvent) => {
+        const types = ev.dataTransfer.types;
+        const internal = types.includes(DRAG_ONE);
+        if (!internal && !types.includes("Files")) return;
+        if (searching) return;
+        if (internal && !validInternal(dest)) {
+          ev.stopPropagation();
+          setDrop(null);
+          return;
+        }
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.dataTransfer.dropEffect = internal ? "move" : "copy";
+        setDrop((d) => (d?.dir === dest && d.external === !internal ? d : { dir: dest, external: !internal }));
+        // Spring-loaded folders: hover a closed one and it opens.
+        const closed = dest !== navRef.current && isInside(dest, navRef.current) && !expandedRef.current.has(dest);
+        if (closed && !isGrid) {
+          if (spring.current?.path !== dest) {
+            clearSpring();
+            spring.current = {
+              path: dest,
+              timer: setTimeout(() => {
+                spring.current = null;
+                expand(dest);
+              }, SPRING_MS),
+            };
+          }
+        } else clearSpring();
+      },
+      onDrop: (ev: ReactDragEvent) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        setDrop(null);
+        clearSpring();
+        const many = ev.dataTransfer.getData(DRAG_MANY);
+        const one = ev.dataTransfer.getData(DRAG_ONE);
+        if (many || one) {
+          let list: string[] = one ? [one] : [];
+          try {
+            if (many) list = JSON.parse(many) as string[];
+          } catch {
+            /* the single path stands */
+          }
+          dragging.current = null;
+          void moveMany(list, dest);
+          return;
+        }
+        void collectDropped(ev.dataTransfer)
+          .then((items) => uploadFiles(items, dest))
+          .catch((e) => setBanner({ text: `Couldn't read what was dropped: ${errorText(e)}` }));
+      },
+    }),
+    [searching, isGrid, validInternal, expand, moveMany, uploadFiles],
+  );
+  const startDrag = (e: FsEntry, ev: ReactDragEvent) => {
+    const list = sel.has(e.path) ? [...sel] : [e.path];
+    if (!sel.has(e.path)) selectOnly(e.path);
+    dragging.current = list;
+    ev.dataTransfer.setData(DRAG_ONE, list[0]!);
+    ev.dataTransfer.setData(DRAG_MANY, JSON.stringify(list));
+    ev.dataTransfer.effectAllowed = "move";
+    if (list.length > 1) {
+      const pill = document.createElement("div");
+      pill.className = "fx-dragimg";
+      pill.textContent = `${list.length} items`;
+      document.body.append(pill);
+      ev.dataTransfer.setDragImage(pill, 12, 12);
+      setTimeout(() => pill.remove(), 0);
+    }
+  };
+  const endDrag = () => {
+    dragging.current = null;
+    setDrop(null);
+    clearSpring();
+  };
+
+  // ── Quick Look target ──
+  const qlEntry = useMemo(() => {
+    const path = cursor && sel.has(cursor) ? cursor : ([...sel][0] ?? null);
+    return path ? (byPath.get(path)?.entry ?? null) : null;
+  }, [cursor, sel, byPath]);
+  const selSize = useMemo(() => {
+    let total = 0;
+    for (const p of sel) total += byPath.get(p)?.entry.size ?? 0;
+    return total;
+  }, [sel, byPath]);
+
+  const crumbs = useMemo(() => crumbsFor(dir, rootLabel), [dir, rootLabel]);
+  const dropLabel = (d: string) => (d === "." ? rootLabel : baseName(d));
+
+  // ── States that replace everything ──
+  if (!spaceId) {
     return (
-      <div className="pane">
-        <div className="muted" style={{ padding: 12 }}>
-          This Space has no project directory.
+      <div className="fx">
+        <style>{FILES_UI_CSS + FILES_CSS}</style>
+        {spaceGrace ? (
+          <SkeletonRows />
+        ) : (
+          <div className="mln-empty">
+            <div className="mln-empty__icon">
+              <Ico name="folder" size={22} />
+            </div>
+            <div className="mln-empty__title">No folder here</div>
+            <div className="mln-empty__hint">
+              This Space isn't linked to a project folder. Link one in the Space settings to browse its files.
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ── Row rendering ──
+  const gitCell = (e: FsEntry) => {
+    if (ignored.has(e.path)) return null;
+    if (e.kind === "dir") return gitDirs.has(e.path) ? <span className="fx-gitdot" title="Contains changes" /> : null;
+    const st = gitMap.get(e.path);
+    const letter = gitLetter(st);
+    return letter ? (
+      <span className={`fx-git-${st}`} title={gitLabel(st)}>
+        {letter}
+      </span>
+    ) : null;
+  };
+
+  const stop = {
+    onClick: (ev: ReactMouseEvent) => ev.stopPropagation(),
+    onDoubleClick: (ev: ReactMouseEvent) => ev.stopPropagation(),
+    onMouseDown: (ev: ReactMouseEvent) => ev.preventDefault(), // keep keyboard focus on the list
+  };
+
+  const renderDraft = (depth: number) =>
+    creating && (
+      <div className="mln-listrow fx-row" key="\0draft" style={{ "--depth": depth } as CSSProperties}>
+        <div className="fx-c fx-c-name">
+          <span className="fx-disc-gap" />
+          <FileTypeIcon entry={{ name: "", kind: creating.kind }} />
+          <RenameInput
+            name=""
+            placeholder={creating.kind === "dir" ? "Folder name" : "File name"}
+            onCommit={(v) => void commitCreate(v)}
+            onCancel={() => {
+              setCreating(null);
+              focusBody();
+            }}
+          />
         </div>
       </div>
     );
-  // Search mode is active whenever there's a query — so the spinner shows during the first (debounced) run.
-  const searching = query.trim().length > 0;
+
+  const renderRow = (row: TreeRow): ReactNode => {
+    if (row.t === "loading") {
+      return (
+        <div key={row.key} className="fx-skel is-nested is-child" style={{ "--depth": row.depth } as CSSProperties}>
+          <span className="mln-skeleton fx-skel-ico" />
+          <span className="mln-skeleton" style={{ width: "28%" }} />
+        </div>
+      );
+    }
+    const e = row.entry;
+    const isDir = e.kind === "dir";
+    const on = sel.has(e.path);
+    const dest = isDir ? e.path : parentOf(e.path);
+    const parts = searching ? highlightParts(e.name, query) : null;
+    const parent = searching ? parentOf(e.path) : ".";
+    return (
+      <div
+        key={row.key}
+        data-path={e.path}
+        role="treeitem"
+        aria-level={row.depth + 1}
+        aria-expanded={isDir && !searching ? isOpen(e.path) : undefined}
+        aria-selected={on}
+        className={[
+          "mln-listrow fx-row",
+          on ? "is-on" : "",
+          cursor === e.path ? "is-cursor" : "",
+          ignored.has(e.path) ? "is-dim" : "",
+          row.depth > 0 ? "is-child" : "",
+          isLeaving(e.path) ? "is-leaving" : "",
+          drop?.dir === e.path ? "is-drop" : "",
+        ].join(" ")}
+        style={{ "--depth": row.depth } as CSSProperties}
+        draggable={renaming !== e.path && !searching}
+        onDragStart={(ev) => startDrag(e, ev)}
+        onDragEnd={endDrag}
+        {...dropHandlers(dest)}
+        onClick={(ev) => onRowClick(e.path, ev)}
+        onDoubleClick={() => activate(e)}
+        onContextMenu={(ev) => onRowContextMenu(e, ev)}
+      >
+        <div className="fx-c fx-c-name">
+          {!searching &&
+            (isDir ? (
+              <button
+                className={`fx-disc ${isOpen(e.path) ? "is-open" : ""}`}
+                tabIndex={-1}
+                aria-label={isOpen(e.path) ? "Collapse" : "Expand"}
+                {...stop}
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  toggle(e.path);
+                }}
+              >
+                <Ico name="chevron" size={12} />
+              </button>
+            ) : (
+              <span className="fx-disc-gap" />
+            ))}
+          {downloading.has(e.path) ? <span className="fx-spin" title="Downloading" /> : <FileTypeIcon entry={e} />}
+          {renaming === e.path ? (
+            <RenameInput
+              name={e.name}
+              onCommit={(v) => commitRename(e, v)}
+              onCancel={() => {
+                setRenaming(null);
+                focusBody();
+              }}
+            />
+          ) : parts ? (
+            <>
+              <span className="fx-name" title={e.path}>
+                <Highlighted parts={parts} />
+              </span>
+              {parent !== "." && (
+                <span className="fx-rdir">
+                  <Highlighted parts={highlightParts(parent, query, false)} />
+                </span>
+              )}
+            </>
+          ) : (
+            <span className="fx-name" title={e.name}>
+              {e.name}
+            </span>
+          )}
+        </div>
+        <div className="fx-c fx-c-git">{gitCell(e)}</div>
+        <div className="fx-c fx-c-mod" title={e.mtime ? new Date(e.mtime).toLocaleString() : undefined}>
+          {formatModified(e.mtime)}
+        </div>
+        <div className="fx-c fx-c-size">{isDir ? "" : formatBytes(e.size)}</div>
+        <div className="fx-c fx-c-act">
+          <button
+            className="fx-act fx-act-wide"
+            tabIndex={-1}
+            title={isDir ? "Open folder" : "Open in Editor"}
+            {...stop}
+            onClick={(ev) => {
+              ev.stopPropagation();
+              activate(e);
+            }}
+          >
+            <Ico name="open" />
+          </button>
+          <button
+            className="fx-act fx-act-wide"
+            tabIndex={-1}
+            title={remote ? (isDir ? "Download as archive" : "Download") : "Reveal in Finder"}
+            {...stop}
+            onClick={(ev) => {
+              ev.stopPropagation();
+              if (remote) void download(e);
+              else reveal(e);
+            }}
+          >
+            <Ico name={remote ? "download" : "reveal"} />
+          </button>
+          <button
+            className="fx-act"
+            tabIndex={-1}
+            title="More"
+            {...stop}
+            onClick={(ev) => {
+              ev.stopPropagation();
+              if (!sel.has(e.path)) selectOnly(e.path);
+              const r = ev.currentTarget.getBoundingClientRect();
+              void showContextMenu(e, r.left, r.bottom + 2);
+            }}
+          >
+            <Ico name="more" />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const renderTile = (row: Extract<TreeRow, { t: "entry" }>): ReactNode => {
+    const e = row.entry;
+    const st = gitMap.get(e.path);
+    const letter = gitLetter(st);
+    return (
+      <div
+        key={row.key}
+        data-path={e.path}
+        role="gridcell"
+        aria-selected={sel.has(e.path)}
+        className={[
+          "fx-tile",
+          sel.has(e.path) ? "is-on" : "",
+          cursor === e.path ? "is-cursor" : "",
+          ignored.has(e.path) ? "is-dim" : "",
+          drop?.dir === e.path ? "is-drop" : "",
+        ].join(" ")}
+        title={e.name}
+        draggable={renaming !== e.path}
+        onDragStart={(ev) => startDrag(e, ev)}
+        onDragEnd={endDrag}
+        {...dropHandlers(e.kind === "dir" ? e.path : dir)}
+        onClick={(ev) => onRowClick(e.path, ev)}
+        onDoubleClick={() => activate(e)}
+        onContextMenu={(ev) => onRowContextMenu(e, ev)}
+      >
+        <span className="fx-tile-pic">
+          {downloading.has(e.path) ? (
+            <span className="fx-thumb">
+              <span className="fx-spin" title="Downloading" />
+            </span>
+          ) : (
+            <Thumb spaceId={spaceId} entry={e} />
+          )}
+          {letter && !ignored.has(e.path) && (
+            <span className={`fx-tile-git fx-git-${st}`} title={gitLabel(st)}>
+              {letter}
+            </span>
+          )}
+        </span>
+        {renaming === e.path ? (
+          <RenameInput
+            name={e.name}
+            onCommit={(v) => commitRename(e, v)}
+            onCancel={() => {
+              setRenaming(null);
+              focusBody();
+            }}
+          />
+        ) : (
+          <span className="fx-tile-name">{e.name}</span>
+        )}
+      </div>
+    );
+  };
+
+  const sortHeader = (key: SortKey, label: string, cls = "") => {
+    const on = prefs.sort.key === key;
+    return (
+      <button
+        className={`fx-hbtn ${on ? "is-on" : ""} ${cls}`}
+        aria-sort={on ? (prefs.sort.dir === "asc" ? "ascending" : "descending") : "none"}
+        title={`Sort by ${SORT_LABELS[key].toLowerCase()}`}
+        onClick={() => updatePrefs({ sort: nextSort(prefs.sort, key) })}
+      >
+        {label}
+        {on && <Ico name={prefs.sort.dir === "asc" ? "sortAsc" : "sortDesc"} size={12} />}
+      </button>
+    );
+  };
+
+  const emptyFolder = (
+    <div className="mln-empty">
+      <div className="mln-empty__icon">
+        <Ico name="folder" size={22} />
+      </div>
+      <div className="mln-empty__title">This folder is empty</div>
+      <div className="mln-empty__hint">Create a file here, or drag files in from Finder to upload them.</div>
+      <button className="mln-btn" onClick={() => beginCreate("file")}>
+        <Ico name="newFile" />
+        New File
+      </button>
+    </div>
+  );
+
+  const listClass = `fx-list ${git ? "" : "no-git"} ${hasMeta && !searching ? "" : "no-meta"}`;
+  const q = query.trim();
 
   return (
     <div
-      className={`fx ${dragOver ? "drag" : ""}`}
-      onDragOver={(e) => {
-        e.preventDefault();
-        setDragOver(true);
-      }}
-      onDragLeave={() => setDragOver(false)}
-      onDrop={(e) => {
-        e.preventDefault();
-        setDragOver(false);
-        const from = e.dataTransfer.getData("application/x-melon-path");
-        if (from) {
-          moveInto(from, dir);
-          return;
-        } // internal drag → move to the current folder
-        if (e.dataTransfer.files.length) void upload(e.dataTransfer.files); // external files → upload
+      className="fx"
+      onKeyDown={onRootKeyDown}
+      onDragLeave={(ev) => {
+        const to = ev.relatedTarget as Node | null;
+        if (!to || !ev.currentTarget.contains(to)) {
+          setDrop(null);
+          clearSpring();
+        }
       }}
     >
-      <style>{CSS}</style>
-      <div className="fx-bar">
-        <button
-          className="fx-ico"
-          title="Up"
-          disabled={dir === "." || searching}
-          onClick={() => {
-            const p = crumbs.slice(0, -1);
-            load(p.length ? p.join("/") : ".");
-          }}
-        >
-          <Tool g="up" />
-        </button>
-        <div className="fx-crumbs">
-          <button onClick={() => load(".")}>Project</button>
-          {crumbs.map((c, i) => (
-            <span key={i}>
-              <span className="fx-sep">/</span>
-              <button onClick={() => load(crumbs.slice(0, i + 1).join("/"))}>{c}</button>
-            </span>
-          ))}
-        </div>
-        <span style={{ flex: 1 }} />
-        <div className="fx-searchbox">
-          <Tool g="search" />
+      <style>{FILES_UI_CSS + FILES_CSS + PREVIEW_CSS}</style>
+
+      <div className="mln-bar fx-bar">
+        <span className="fx-nav">
+          <button className="mln-icon-btn" title="Back" disabled={!canGoBack(nav)} onClick={goBack}>
+            <Ico name="back" />
+          </button>
+          <button className="mln-icon-btn" title="Forward" disabled={!canGoForward(nav)} onClick={goForward}>
+            <Ico name="forward" />
+          </button>
+          <button className="mln-icon-btn" title="Up one level" disabled={dir === "."} onClick={goUp}>
+            <Ico name="up" />
+          </button>
+        </span>
+        <PathBar
+          crumbs={crumbs}
+          onSelect={(c) => (c.path === dir && !searching ? undefined : goTo(c.path))}
+          dropProps={(c) => dropHandlers(c.path)}
+          dropTarget={drop?.dir === dir ? null : drop?.dir}
+        />
+        <label className="fx-search">
+          {searchBusy ? <span className="fx-spin" /> : <Ico name="search" size={15} />}
           <input
-            className="fx-search"
-            placeholder="Search files…"
+            ref={searchRef}
             value={query}
+            placeholder="Search files"
+            spellCheck={false}
             onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setQuery("");
+                focusBody();
+              } else if (e.key === "ArrowDown") {
+                e.preventDefault();
+                focusBody();
+                const first = paths[0];
+                if (first) {
+                  setKbd(true);
+                  moveTo(first, false);
+                }
+              } else if (e.key === "Enter") {
+                e.preventDefault();
+                const target = (cursor && byPath.get(cursor)?.entry) || entryRows[0]?.entry;
+                if (target) activate(target);
+              }
+            }}
           />
           {query && (
-            <button className="fx-clear" onClick={() => setQuery("")}>
-              ×
+            <button
+              className="fx-search-x"
+              title="Clear search"
+              onClick={(e) => {
+                e.preventDefault();
+                setQuery("");
+                searchRef.current?.focus();
+              }}
+            >
+              <Ico name="close" size={13} />
             </button>
           )}
-        </div>
-        <div className="fx-seg">
-          <button className={view === "list" ? "on" : ""} title="List" onClick={() => setView("list")}>
-            <Tool g="list" />
+        </label>
+        <div className="mln-segmented" role="group" aria-label="View">
+          <button
+            className={prefs.view === "list" ? "is-on" : ""}
+            title="List view"
+            aria-pressed={prefs.view === "list"}
+            onClick={() => updatePrefs({ view: "list" })}
+          >
+            <Ico name="list" size={15} />
           </button>
-          <button className={view === "grid" ? "on" : ""} title="Grid" onClick={() => setView("grid")}>
-            <Tool g="grid" />
+          <button
+            className={prefs.view === "grid" ? "is-on" : ""}
+            title="Grid view"
+            aria-pressed={prefs.view === "grid"}
+            onClick={() => updatePrefs({ view: "grid" })}
+          >
+            <Ico name="grid" size={15} />
           </button>
         </div>
-        <button className="fx-ico" title="New file" disabled={searching} onClick={() => beginCreate("file")}>
-          <Tool g="newfile" />
+        <button
+          className={`mln-icon-btn ${sortAnchor ? "is-open" : ""}`}
+          title={`Sort: ${SORT_LABELS[prefs.sort.key]}`}
+          aria-haspopup="menu"
+          onClick={(e) => setSortAnchor(sortAnchor ? null : e.currentTarget)}
+        >
+          <Ico name="sort" />
         </button>
-        <button className="fx-ico" title="New folder" disabled={searching} onClick={() => beginCreate("dir")}>
-          <Tool g="newfolder" />
+        <button
+          className={`mln-icon-btn ${prefs.quickLook ? "is-open" : ""}`}
+          title="Quick Look (Space)"
+          aria-pressed={prefs.quickLook}
+          onClick={() => updatePrefs({ quickLook: !prefs.quickLook })}
+        >
+          <Ico name="panel" />
         </button>
-        <button className="fx-ico" title="Upload files" disabled={searching} onClick={() => fileInput.current?.click()}>
-          <Tool g="upload" />
-        </button>
-        <button className="fx-ico" title="Refresh" onClick={() => load(dir)}>
-          <Tool g="refresh" />
+        {remote && (
+          <button className="mln-icon-btn" title="Refresh" onClick={reloadVisible}>
+            <Ico name="refresh" />
+          </button>
+        )}
+        <button
+          className={`mln-icon-btn ${plusAnchor ? "is-open" : ""}`}
+          title="New"
+          aria-haspopup="menu"
+          onClick={(e) => setPlusAnchor(plusAnchor ? null : e.currentTarget)}
+        >
+          <Ico name="plus" />
         </button>
         <input
           ref={fileInput}
@@ -722,213 +1496,315 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
           multiple
           hidden
           onChange={(e) => {
-            if (e.target.files) void upload(e.target.files);
+            const files = [...(e.target.files ?? [])];
             e.currentTarget.value = "";
+            void uploadFiles(
+              files.map((file) => ({ file, rel: file.name })),
+              uploadDest.current,
+            );
           }}
         />
       </div>
 
-      {error && <div className="fx-err">{error}</div>}
+      {sortAnchor && (
+        <Popover anchor={sortAnchor} align="end" label="Sort" onClose={() => setSortAnchor(null)}>
+          <div className="mln-pop__label">Sort by</div>
+          {(["name", "modified", "size", "git"] as SortKey[])
+            .filter((k) => (k === "modified" || k === "size" ? hasMeta : k === "git" ? !!git : true))
+            .map((k) => (
+              <PopItem
+                key={k}
+                label={SORT_LABELS[k]}
+                checked={prefs.sort.key === k}
+                onSelect={() => {
+                  updatePrefs({ sort: prefs.sort.key === k ? prefs.sort : nextSort(prefs.sort, k) });
+                  setSortAnchor(null);
+                }}
+              />
+            ))}
+          <div className="fx-pop-sep" />
+          <PopItem
+            label="Ascending"
+            checked={prefs.sort.dir === "asc"}
+            onSelect={() => {
+              updatePrefs({ sort: { ...prefs.sort, dir: "asc" } });
+              setSortAnchor(null);
+            }}
+          />
+          <PopItem
+            label="Descending"
+            checked={prefs.sort.dir === "desc"}
+            onSelect={() => {
+              updatePrefs({ sort: { ...prefs.sort, dir: "desc" } });
+              setSortAnchor(null);
+            }}
+          />
+        </Popover>
+      )}
+      {plusAnchor && (
+        <Popover anchor={plusAnchor} align="end" label="New" onClose={() => setPlusAnchor(null)}>
+          <PopItem
+            icon={<Ico name="newFile" />}
+            label="New File"
+            onSelect={() => {
+              setPlusAnchor(null);
+              beginCreate("file");
+            }}
+          />
+          <PopItem
+            icon={<Ico name="newFolder" />}
+            label="New Folder"
+            onSelect={() => {
+              setPlusAnchor(null);
+              beginCreate("dir");
+            }}
+          />
+          <div className="fx-pop-sep" />
+          <PopItem
+            icon={<Ico name="upload" />}
+            label="Upload Files…"
+            onSelect={() => {
+              setPlusAnchor(null);
+              pickUpload(dir);
+            }}
+          />
+        </Popover>
+      )}
 
-      <div ref={bodyRef} className={`fx-body mln-scroll ${view}`} tabIndex={0} onKeyDown={onBodyKeyDown}>
-        {searching ? (
-          searchBusy && !results ? (
-            <div className="fx-empty">
-              <span className="fx-spin" /> Searching…
-            </div>
-          ) : !results || results.length === 0 ? (
-            <div className="fx-empty">No files match “{query}”</div>
-          ) : (
-            results.map((p) => {
-              const d = deco({ path: p, kind: "file" });
-              return (
-                <div
-                  key={p}
-                  className={`fx-row ${view} ${d.cls} ${d.dim ? "git-dim" : ""}`}
-                  onClick={() => openEditor(p)}
-                  title={p}
-                  onContextMenu={(ev) => {
-                    ev.preventDefault();
-                    void showContextMenu(
-                      { path: p, name: p.split("/").pop() || p, kind: "file" },
-                      ev.clientX,
-                      ev.clientY,
-                    );
-                  }}
-                >
-                  <FileIcon kind={iconKind({ name: p, kind: "file" })} />
-                  <span className="fx-name">{p.split("/").pop()}</span>
-                  {d.badge && <span className="fx-badge">{d.badge}</span>}
-                  <span className="fx-resultdir">{p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : ""}</span>
-                </div>
-              );
-            })
-          )
-        ) : (
-          <>
-            {creating && (
-              <div className={`fx-row ${view} creating`}>
-                <FileIcon kind={creating === "dir" ? "dir" : "file"} />
-                <input
-                  className="fx-rename"
-                  autoFocus
-                  value={draftName}
-                  placeholder={creating === "dir" ? "Folder name" : "File name"}
-                  onChange={(e) => setDraftName(e.target.value)}
-                  onBlur={() => void commitCreate()}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") void commitCreate();
-                    if (e.key === "Escape") setCreating(null);
-                  }}
-                />
-              </div>
-            )}
-            {loading ? (
-              <div className="fx-empty">
-                <span className="fx-spin" /> Loading…
-              </div>
-            ) : sorted.length === 0 && !creating ? (
-              <div className="fx-empty">Empty folder — drag files here to upload</div>
-            ) : (
-              sorted.map((e) => {
-                const d = deco(e);
-                return (
-                  <div
-                    key={e.path}
-                    data-path={e.path}
-                    className={`fx-row ${view} ${d.cls} ${d.dim ? "git-dim" : ""} ${sel.has(e.path) ? "sel" : ""} ${cursor === e.path ? "cursor" : ""}`}
-                    draggable
-                    onDragStart={(ev) => {
-                      ev.dataTransfer.setData("application/x-melon-path", e.path);
-                      ev.dataTransfer.effectAllowed = "move";
-                    }}
-                    onDragOver={
-                      e.kind === "dir"
-                        ? (ev) => {
-                            if (ev.dataTransfer.types.includes("application/x-melon-path")) {
-                              ev.preventDefault();
-                              ev.dataTransfer.dropEffect = "move";
-                            }
-                          }
-                        : undefined
-                    }
-                    onDrop={
-                      e.kind === "dir"
-                        ? (ev) => {
-                            const from = ev.dataTransfer.getData("application/x-melon-path");
-                            if (from) {
-                              ev.preventDefault();
-                              ev.stopPropagation();
-                              moveInto(from, e.path);
-                            }
-                          }
-                        : undefined
-                    }
-                    onDoubleClick={() => activate(e)}
-                    onClick={(ev) => onRowClick(e, ev)}
-                    onContextMenu={(ev) => {
-                      ev.preventDefault();
-                      if (!sel.has(e.path)) {
-                        setSel(new Set([e.path]));
-                        setCursor(e.path);
-                        anchorRef.current = e.path;
-                      }
-                      void showContextMenu(e, ev.clientX, ev.clientY);
-                    }}
-                    title={e.name}
-                  >
-                    {downloading.has(e.path) ? (
-                      <span className="fx-spin" title="Downloading…" />
-                    ) : view === "grid" ? (
-                      <Thumb spaceId={spaceId} e={e} />
-                    ) : (
-                      <FileIcon kind={iconKind(e)} />
-                    )}
-                    {renaming === e.path ? (
-                      <RenameInput
-                        name={e.name}
-                        onCommit={(v) => commitRename(e, v)}
-                        onCancel={() => setRenaming(null)}
-                      />
-                    ) : (
-                      <span className="fx-name">{e.name}</span>
-                    )}
-                    {d.badge && <span className="fx-badge">{d.badge}</span>}
+      {banner && (
+        <Banner
+          actions={
+            banner.retry && (
+              <button
+                className="fx-banner-btn"
+                onClick={() => {
+                  const retry = banner.retry;
+                  setBanner(null);
+                  retry?.();
+                }}
+              >
+                Retry
+              </button>
+            )
+          }
+          onDismiss={() => setBanner(null)}
+        >
+          <span title={banner.text}>{banner.text}</span>
+        </Banner>
+      )}
+
+      <div className="fx-split">
+        <div className="fx-main" {...dropHandlers(dir)}>
+          <div
+            ref={bodyRef}
+            className={`fx-body mln-scroll ${kbd ? "is-kbd" : ""}`}
+            tabIndex={0}
+            role="tree"
+            aria-multiselectable="true"
+            aria-label="Files"
+            onKeyDown={onBodyKeyDown}
+            onMouseDown={() => setKbd(false)}
+            onClick={(ev) => {
+              const t = ev.target as HTMLElement;
+              if (t === ev.currentTarget || t.matches(".fx-rows, .fx-list, .fx-grid")) clearSelection();
+            }}
+            onContextMenu={(ev) => {
+              ev.preventDefault();
+              void showBackgroundMenu(ev.clientX, ev.clientY);
+            }}
+          >
+            {searching ? (
+              <div className={listClass}>
+                {results === null ? (
+                  <SkeletonRows />
+                ) : results.length === 0 ? (
+                  <div className="mln-empty">
+                    <div className="mln-empty__icon">
+                      <Ico name="search" size={22} />
+                    </div>
+                    <div className="mln-empty__title">No files match “{q}”</div>
+                    <div className="mln-empty__hint">Check the spelling, or search for part of the name.</div>
+                    <button className="mln-btn" onClick={() => setQuery("")}>
+                      Clear search
+                    </button>
                   </div>
-                );
-              })
+                ) : (
+                  <>
+                    <div className="fx-count">
+                      {results.length >= 200
+                        ? "Showing the first 200 matches"
+                        : `${results.length} ${results.length === 1 ? "match" : "matches"}`}
+                    </div>
+                    <div className="fx-rows">{rows.map(renderRow)}</div>
+                  </>
+                )}
+              </div>
+            ) : rootError && !loadedHere ? (
+              <div className="mln-empty">
+                <div className="mln-empty__icon">
+                  <Ico name="error" size={22} />
+                </div>
+                <div className="mln-empty__title">Couldn't open this folder</div>
+                <div className="mln-empty__hint">{rootError}</div>
+                <button className="mln-btn" onClick={() => void fetchDir(dir)}>
+                  Try again
+                </button>
+              </div>
+            ) : !loadedHere ? (
+              <SkeletonRows />
+            ) : entryRows.length === 0 && !creating ? (
+              emptyFolder
+            ) : isGrid ? (
+              <div className="fx-grid" role="grid">
+                {creating && creating.parent === dir && (
+                  <div className="fx-tile">
+                    <span className="fx-tile-pic">
+                      <span className="fx-thumb">
+                        <FileTypeIcon entry={{ name: "", kind: creating.kind }} size={30} />
+                      </span>
+                    </span>
+                    <RenameInput
+                      name=""
+                      placeholder={creating.kind === "dir" ? "Folder name" : "File name"}
+                      onCommit={(v) => void commitCreate(v)}
+                      onCancel={() => {
+                        setCreating(null);
+                        focusBody();
+                      }}
+                    />
+                  </div>
+                )}
+                {entryRows.map(renderTile)}
+              </div>
+            ) : (
+              <div className={listClass}>
+                <div className="fx-head" role="row">
+                  {sortHeader("name", "Name")}
+                  {sortHeader("git", "Git", "is-center")}
+                  {sortHeader("modified", "Modified")}
+                  {sortHeader("size", "Size", "is-right")}
+                  <span />
+                </div>
+                <div className="fx-rows">
+                  {creating?.parent === dir && renderDraft(0)}
+                  {rows.map((row) => (
+                    <Fragment key={row.key}>
+                      {renderRow(row)}
+                      {row.t === "entry" &&
+                        creating?.parent === row.entry.path &&
+                        tree[row.entry.path] &&
+                        renderDraft(row.depth + 1)}
+                    </Fragment>
+                  ))}
+                </div>
+              </div>
             )}
-          </>
+          </div>
+
+          {drop && (drop.external || drop.dir === dir) && (
+            <div className="fx-dropzone">
+              <span className="fx-dropzone-label">
+                <Ico name={drop.external ? "upload" : "reveal"} />
+                {drop.external ? "Drop to upload to" : "Move to"} {dropLabel(drop.dir)}
+              </span>
+            </div>
+          )}
+          {uploading && (
+            <div className="mln-toast">
+              <span className="fx-spin" />
+              Uploading {Math.min(uploading.done + 1, uploading.total)} of {uploading.total}
+            </div>
+          )}
+        </div>
+
+        {prefs.quickLook && (
+          <QuickLook
+            spaceId={spaceId}
+            entry={qlEntry}
+            selectionCount={sel.size}
+            selectionSize={selSize}
+            gitLabel={qlEntry ? gitLabel(gitMap.get(qlEntry.path)) : undefined}
+            ignored={qlEntry ? ignored.has(qlEntry.path) : false}
+            remote={remote}
+            width={qlWidth}
+            reloadKey={qlReload}
+            onResize={setQlWidth}
+            onResizeEnd={(w) => {
+              const next = clampQuickLook(w);
+              setQlWidth(next);
+              updatePrefs({ quickLookWidth: next });
+            }}
+            onOpen={activate}
+            onReveal={reveal}
+            onDownload={(e) => void download(e)}
+          />
         )}
       </div>
 
-      {dragOver && <div className="fx-droplay">Drop to upload to {dir === "." ? "the project root" : dir}</div>}
+      {sheet?.t === "delete" && (
+        <ConfirmSheet
+          title={
+            sheet.paths.length === 1 ? `Delete “${baseName(sheet.paths[0]!)}”?` : `Delete ${sheet.paths.length} items?`
+          }
+          detail="This permanently removes them from disk, and can't be undone."
+          confirmLabel="Delete"
+          danger
+          onConfirm={() => void confirmDelete(sheet.paths)}
+          onCancel={() => {
+            setSheet(null);
+            focusBody();
+          }}
+        />
+      )}
+      {sheet?.t === "move" && (
+        <PromptSheet
+          title={`Move “${baseName(sheet.path)}”`}
+          detail="New path, relative to the project root."
+          initial={sheet.path}
+          confirmLabel="Move"
+          validate={(v) => (cleanRelPath(v) === "." ? "A path is required." : nameProblem(cleanRelPath(v), true))}
+          onConfirm={(v) => {
+            setSheet(null);
+            focusBody();
+            const to = cleanRelPath(v);
+            if (to !== sheet.path && !to.startsWith(`${sheet.path}/`)) void renameTo(sheet.path, to);
+          }}
+          onCancel={() => {
+            setSheet(null);
+            focusBody();
+          }}
+        />
+      )}
+      {sheet?.t === "moveMany" && (
+        <PromptSheet
+          title={`Move ${sheet.paths.length} items`}
+          detail="Destination folder, relative to the project root."
+          initial={dir === "." ? "" : dir}
+          confirmLabel="Move"
+          onConfirm={(v) => {
+            setSheet(null);
+            focusBody();
+            void moveMany(sheet.paths, cleanRelPath(v));
+          }}
+          onCancel={() => {
+            setSheet(null);
+            focusBody();
+          }}
+        />
+      )}
     </div>
   );
 }
 
-const CSS = `
-.fx{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--bg,#191a1d);color:var(--text,#e6e7ea);font-size:13px}
-.fx.drag{outline:2px dashed #4f8ff7;outline-offset:-6px}
-.fx-bar{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--border-subtle,#26272b)}
-.fx-ico{display:inline-flex;align-items:center;justify-content:center;width:28px;height:26px;border:1px solid var(--border,#34353a);background:var(--bg-raised,#202126);color:var(--text-muted,#b3b4b9);border-radius:7px;cursor:pointer}
-.fx-ico:hover:not(:disabled){border-color:#4f8ff7;color:var(--text)}
-.fx-ico:disabled{opacity:.35;cursor:default}
-.fx-tico{display:inline-flex;color:inherit}.fx-tico.on{color:#cfe3ff}
-.fx-crumbs{display:flex;align-items:center;gap:1px;overflow:hidden}
-.fx-crumbs button{border:0;background:transparent;color:var(--text-muted,#b3b4b9);font:inherit;font-size:12.5px;padding:2px 5px;border-radius:5px;cursor:pointer;white-space:nowrap}
-.fx-crumbs button:hover{background:var(--bg-raised,#202126);color:var(--text)}
-.fx-sep{color:var(--text-faint,#6c6c75)}
-.fx-searchbox{display:flex;align-items:center;gap:6px;background:var(--bg-raised,#202126);border:1px solid var(--border,#34353a);border-radius:8px;padding:0 8px;color:var(--text-faint,#8a8b90)}
-.fx-searchbox:focus-within{border-color:#4f8ff7}
-.fx-search{width:150px;background:transparent;border:0;color:var(--text);font:inherit;font-size:12.5px;padding:5px 0;outline:none}
-.fx-clear{border:0;background:transparent;color:var(--text-faint,#8a8b90);cursor:pointer;font-size:14px;line-height:1}
-.fx-seg{display:inline-flex;border:1px solid var(--border,#34353a);border-radius:7px;overflow:hidden}
-.fx-seg button{display:inline-flex;align-items:center;border:0;background:transparent;color:var(--text-muted,#9a9b9f);padding:4px 8px;cursor:pointer}
-.fx-seg button.on{background:#3a6fb5;color:#fff}
-.fx-err{padding:6px 12px;font-size:12px;color:#ff8a8a;background:rgba(255,80,80,.08)}
-.fx-body{flex:1;overflow:auto;padding:6px}
-.fx-body.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:6px;align-content:start}
-.fx-empty{display:flex;align-items:center;justify-content:center;gap:8px;height:120px;color:var(--text-faint,#8a8b90);font-size:12.5px;grid-column:1/-1}
-.fx-spin{width:15px;height:15px;border-radius:50%;border:2px solid rgba(255,255,255,.18);border-top-color:rgba(255,255,255,.85);animation:fx-spin .7s linear infinite}
-@keyframes fx-spin{to{transform:rotate(360deg)}}
-.fx-row{display:flex;align-items:center;gap:9px;padding:6px 8px;border-radius:8px;cursor:default;user-select:none}
-.fx-row.list:hover,.fx-row.grid:hover{background:var(--bg-raised,#202126)}
-.fx-row.grid{flex-direction:column;gap:6px;text-align:center;padding:12px 6px}
-.fx-row.creating{background:#1e2430}
-.fx-icon{width:18px;height:18px;flex:0 0 auto;color:#9aa0a6}
-.fx-row.grid .fx-icon{width:40px;height:40px}
-.fx-icon.dir{color:#7fb0ff}.fx-icon.dir svg path{fill:#7fb0ff}
-.fx-icon.code{color:#9b8cff}.fx-icon.img{color:#5ec9a7}.fx-icon.media{color:#ff9f6b}.fx-icon.data{color:#e0c060}.fx-icon.doc{color:#bcd}
-.fx-name{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.fx-resultdir{margin-left:auto;font-size:11px;color:var(--text-faint,#73747a);font-family:var(--font-mono,monospace);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:45%}
-.fx-row.grid .fx-name{font-size:12px;max-width:100%;word-break:break-word;white-space:normal;line-height:1.2;max-height:2.4em;overflow:hidden}
-.fx-rename{flex:1;background:#15161a;border:1px solid #4f8ff7;border-radius:5px;color:var(--text);font:inherit;font-size:13px;padding:2px 5px;outline:none}
-.fx-menu{position:fixed;z-index:50;min-width:160px;background:var(--bg-raised,#202126);border:1px solid var(--border,#34353a);border-radius:10px;box-shadow:0 14px 34px rgba(0,0,0,.5);padding:5px}
-.fx-menu button{display:block;width:100%;text-align:left;border:0;background:transparent;color:var(--text);font:inherit;font-size:12.5px;padding:7px 9px;border-radius:6px;cursor:pointer}
-.fx-menu button:hover{background:#2f5b97;color:#fff}
-.fx-menu button.danger{color:#ff8a8a}.fx-menu button.danger:hover{background:#7a2020;color:#fff}
-.fx-menu-sep{height:1px;background:var(--border,#34353a);margin:4px 2px}
-.fx-droplay{position:absolute;inset:8px;border-radius:12px;background:rgba(79,143,247,.12);display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:600;color:#bcd6ff;pointer-events:none}
-/* Git decorations (VS Code's gitDecoration palette): the name is tinted, a letter badge sits at the right. */
-.fx-badge{margin-left:auto;font-family:var(--font-mono,monospace);font-size:11px;font-weight:700;width:14px;text-align:center;flex:0 0 auto}
-.fx-row.list .fx-resultdir{margin-left:8px}
-.fx-row.git-modified .fx-name,.fx-row.git-modified .fx-badge,.fx-row.git-staged .fx-name,.fx-row.git-staged .fx-badge{color:#e2c08d}
-.fx-row.git-added .fx-name,.fx-row.git-added .fx-badge,.fx-row.git-untracked .fx-name,.fx-row.git-untracked .fx-badge{color:#73c991}
-.fx-row.git-deleted .fx-name,.fx-row.git-deleted .fx-badge{color:#c74e39}
-.fx-row.git-renamed .fx-name,.fx-row.git-renamed .fx-badge{color:#6cb6ff}
-.fx-row.git-conflicted .fx-name,.fx-row.git-conflicted .fx-badge{color:#e4676b}
-.fx-row.git-folder .fx-name{color:#c9a978}
-.fx-row.git-dim{opacity:.5}
-/* selection (one click) vs open (double click); cursor = keyboard focus */
-.fx-body:focus{outline:none}
-.fx-row.sel{background:#26323f}
-.fx-row.list.sel,.fx-row.grid.sel{background:#26323f;box-shadow:inset 0 0 0 1px #3a6fb5}
-.fx-row.cursor{box-shadow:inset 0 0 0 1px #4f8ff7}
-.fx-row.sel.cursor{box-shadow:inset 0 0 0 1px #6ca8ff}
-/* grid image thumbnails */
-.fx-thumb{width:46px;height:46px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;border-radius:7px;overflow:hidden;background:var(--bg-sunken,#15161a);border:1px solid var(--border-subtle,#26272b)}
-.fx-thumb img{max-width:100%;max-height:100%;object-fit:contain}
-/* rename field sizing per view (grid was oversized + unusable) */
-.fx-row.grid .fx-rename{flex:0 0 auto;width:92%;max-width:100%;text-align:center;font-size:11px;padding:2px 4px}
-`;
+function SkeletonRows(): ReactNode {
+  return (
+    <div className="fx-rows" style={{ padding: "10px 6px" }} aria-busy="true">
+      {SKELETON_WIDTHS.map((w, i) => (
+        <div className="fx-skel" key={i}>
+          <span className="mln-skeleton fx-skel-ico" />
+          <span className="mln-skeleton" style={{ width: `${w}%` }} />
+        </div>
+      ))}
+    </div>
+  );
+}

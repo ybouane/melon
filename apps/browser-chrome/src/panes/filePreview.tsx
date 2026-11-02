@@ -4,9 +4,11 @@
  * triggers the "unusual line terminators" warning and corrupts the file). Markdown / SVG / HTML are text,
  * so they edit in Monaco but also render a live preview (Code · Preview · Split). Everything else is text.
  */
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
+import { FileTypeIcon } from "./filesIcons.js";
+import { formatBytes, kindLabel } from "./filesModel.js";
 
 export type FileKind = "image" | "svg" | "markdown" | "html" | "pdf" | "video" | "audio" | "binary" | "text";
 /** Text kinds that also have a rendered preview (Code · Preview · Split toggle in the status bar).
@@ -127,18 +129,19 @@ export function imageMimeFromBase64(b64: string): string | null {
   return null;
 }
 
-function fmtBytes(n?: number): string {
-  if (n == null) return "";
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
-}
-
 export function renderMarkdown(text: string): string {
   return DOMPurify.sanitize(marked.parse(text, { async: false }) as string);
 }
 export function sanitizeSvg(text: string): string {
   return DOMPurify.sanitize(text, { USE_PROFILES: { svg: true, svgFilters: true } });
+}
+
+/** A link in rendered markdown opens a new tab: following it in place would navigate the tool away and lose the buffer. */
+function openPreviewLink(e: ReactMouseEvent): void {
+  const a = (e.target as HTMLElement).closest("a");
+  if (!a) return;
+  e.preventDefault();
+  if (/^(https?|mailto):/i.test(a.href)) window.open(a.href, "_blank");
 }
 
 /** Live preview for a previewable TEXT file (markdown / svg / html) given its source text. */
@@ -153,36 +156,42 @@ export function TextPreview({ kind, text }: { kind: FileKind; text: string }): R
   }
   if (kind === "svg") {
     return (
-      <div className="ed-preview ed-preview-svg">
+      <div className="ed-preview-svg">
         <div className="ed-svg-stage" dangerouslySetInnerHTML={{ __html: html }} />
       </div>
     );
   }
-  return <div className="ed-preview ed-md" dangerouslySetInnerHTML={{ __html: html }} />;
+  return <div className="ed-preview ed-md" onClick={openPreviewLink} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
-/** Non-editable preview for media / binary, given base64 bytes + the resolved MIME. */
+/** Non-editable preview for media / binary, given base64 bytes + the resolved MIME. `actions` sit on the
+ *  binary card, the only kind with nothing to look at. */
 export function MediaPreview({
   kind,
   mime,
   dataBase64,
   name,
   size,
+  actions,
 }: {
   kind: FileKind;
   mime: string;
   dataBase64: string;
   name: string;
   size?: number;
+  actions?: ReactNode;
 }): ReactNode {
-  const url = `data:${mime};base64,${dataBase64}`;
+  const url = useMemo(() => `data:${mime};base64,${dataBase64}`, [mime, dataBase64]);
+  const [dims, setDims] = useState<string | null>(null);
   if (kind === "image") {
     return (
-      <div className="ed-media ed-media-img">
-        <img src={url} alt={name} />
-        <div className="ed-media-meta">
-          {name} · {fmtBytes(size)}
-        </div>
+      <div className="ed-media ed-media-check">
+        <img
+          src={url}
+          alt={name}
+          onLoad={(e) => setDims(`${e.currentTarget.naturalWidth} × ${e.currentTarget.naturalHeight}`)}
+        />
+        <div className="ed-media-meta">{[dims, formatBytes(size)].filter(Boolean).join(" · ")}</div>
       </div>
     );
   }
@@ -195,19 +204,55 @@ export function MediaPreview({
     );
   if (kind === "audio")
     return (
-      <div className="ed-media ed-media-audio">
+      <div className="ed-media">
         <audio src={url} controls />
         <div className="ed-media-meta">{name}</div>
       </div>
     );
-  // Generic binary — no inline preview.
+  // Generic binary: nothing to render, so say what it is and offer the way out.
   return (
-    <div className="ed-media ed-media-bin">
-      <div className="ed-bin-card">
-        <div className="ed-bin-title">Binary file</div>
-        <div className="ed-bin-sub">{name}</div>
-        <div className="ed-bin-sub">{fmtBytes(size)} · not shown</div>
+    <div className="mln-empty">
+      <div className="mln-empty__icon">
+        <FileTypeIcon entry={{ name, kind: "file" }} size={22} />
       </div>
+      <div className="mln-empty__title">{name}</div>
+      <div className="mln-empty__hint">
+        {[kindLabel({ name, kind: "file" }), formatBytes(size)].filter(Boolean).join(" · ")}. This is a binary file, so
+        it can't be shown as text.
+      </div>
+      {actions}
     </div>
   );
 }
+
+/** Styles for the previews above, shared by the Editor and the Files Quick Look panel. */
+export const PREVIEW_CSS = `
+.ed-preview{padding:24px 28px;max-width:860px;margin:0 auto}
+.ed-preview-frame{position:absolute;inset:0;width:100%;height:100%;border:0;background:white}
+.ed-md{line-height:1.6;font-size:14px;color:var(--text);user-select:text}
+.ed-md>:first-child{margin-top:0}
+.ed-md h1,.ed-md h2,.ed-md h3,.ed-md h4{font-weight:650;margin:1.3em 0 .5em;line-height:1.25}
+.ed-md h1{font-size:1.65em;padding-bottom:.3em;border-bottom:1px solid var(--border-subtle)}
+.ed-md h2{font-size:1.32em;padding-bottom:.25em;border-bottom:1px solid var(--border-subtle)}
+.ed-md h3{font-size:1.12em}
+.ed-md a{color:var(--accent-text);text-decoration:none}
+.ed-md a:hover{text-decoration:underline}
+.ed-md code{font:.88em var(--font-mono);background:var(--bg-raised);padding:.15em .4em;border-radius:5px}
+.ed-md pre{background:var(--bg-sunken);border-radius:9px;padding:12px 14px;overflow:auto}
+.ed-md pre code{background:none;padding:0;font-size:12px}
+.ed-md blockquote{margin:.8em 0;padding:.1em 1em;border-left:2px solid var(--border-strong);color:var(--text-muted)}
+.ed-md table{border-collapse:collapse;margin:.8em 0}
+.ed-md th,.ed-md td{border:1px solid var(--border-subtle);padding:5px 9px}
+.ed-md hr{border:0;border-top:1px solid var(--border-subtle);margin:1.6em 0}
+.ed-md img{max-width:100%;border-radius:6px}
+.ed-preview-svg{display:flex;align-items:center;justify-content:center;min-height:100%;padding:18px;background:repeating-conic-gradient(var(--bg-hover) 0% 25%,var(--bg-panel) 0% 50%) 50%/20px 20px}
+.ed-svg-stage{max-width:100%}
+.ed-svg-stage svg{display:block;max-width:100%;max-height:80vh;height:auto}
+.ed-media{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:18px;overflow:auto}
+.ed-media-check{background:repeating-conic-gradient(var(--bg-hover) 0% 25%,var(--bg-panel) 0% 50%) 50%/20px 20px}
+.ed-media img{max-width:100%;max-height:calc(100% - 34px);object-fit:contain;border-radius:6px;box-shadow:var(--shadow-md);min-height:0}
+.ed-media video{max-width:100%;max-height:100%;border-radius:8px}
+.ed-media-meta{flex:none;padding:3px 9px;border-radius:6px;background:var(--bg-raised);color:var(--text-muted);font-size:12px}
+.ed-media-meta:empty{display:none}
+.ed-media-frame{position:absolute;inset:0;width:100%;height:100%;border:0;background:var(--bg-sunken)}
+`;
