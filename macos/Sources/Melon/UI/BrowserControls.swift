@@ -15,14 +15,14 @@ struct BrowserControlsButton: View {
     /// True when the address bar is too narrow to show the nav cluster inline — the popover then hosts
     /// back/forward/reload at the top so they stay reachable.
     var compact: Bool = false
-    @State private var show = false
+    @State private var anchor = PanelAnchor()
 
     /// A pending permission request makes the sliders icon glow so it's obvious where to decide.
     private var hasPending: Bool { perms.pending != nil && browser.activeTabId == tabId }
 
     var body: some View {
-        Button { show.toggle() } label: {
-            Image(systemName: hasPending ? "slider.horizontal.3" : "slider.horizontal.3")
+        Button { toggle() } label: {
+            Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 13, weight: .medium))
                 .frame(width: 30, height: 30)
                 .foregroundStyle(hasPending ? Theme.accent(accentHex) : Theme.frameText(accentHex).opacity(0.82))
@@ -30,14 +30,23 @@ struct BrowserControlsButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(ChromeButtonStyle(accentHex: accentHex))
+        .background(PanelAnchorReader(anchor: anchor))
         .help("Controls & Extensions")
-        .popover(isPresented: $show, arrowEdge: .bottom) {
-            BrowserControlsPopover(browser: browser, tabId: tabId, compact: compact, dismiss: { show = false }).id(refreshKey)
-        }
+        .accessibilityLabel("Controls and Extensions")
         // A permission request for THIS (focused) tab pops the menu open so the user can decide right
         // where the address-bar tools live — the request UI is part of the same popover.
         .onChange(of: perms.pending?.id) { _, id in
-            if id != nil, browser.activeTabId == tabId { show = true }
+            if id != nil, browser.activeTabId == tabId, !InWindowPanel.isShowing(tabId) { present() }
+        }
+    }
+
+    private func toggle() {
+        if InWindowPanel.isShowing(tabId) { InWindowPanel.dismiss() } else { present() }
+    }
+    private func present() {
+        guard let view = anchor.view else { return }
+        InWindowPanel.show(owner: tabId, from: view) {
+            BrowserControlsPopover(browser: browser, tabId: tabId, compact: compact, dismiss: { InWindowPanel.dismiss() }).id(refreshKey)
         }
     }
 }
@@ -148,7 +157,6 @@ private struct BrowserControlsPopover: View {
             .padding(.horizontal, 12).padding(.vertical, 10)
         }
         .frame(width: 320)
-        .background(Theme.sidebarTop)
     }
 
     // MARK: - Extensions grid
@@ -317,7 +325,11 @@ private struct PermissionSettingsSection: View {
     @ObservedObject var browser: BrowserModel
     let tabId: UUID
     @State private var states: [String: String] = [:]
+    @State private var showAll = false
     private static let order = ["camera", "microphone", "location", "notifications", "clipboard"]
+    /// Permissions this site has an answer for. Anything still at the default stays behind the disclosure.
+    private var decided: [String] { Self.order.filter { (states[$0] ?? "ask") != "ask" } }
+    private var shown: [String] { showAll ? Self.order : decided }
 
     /// Only meaningful for real web pages (skip melon://, blank, chrome://).
     private var url: String? {
@@ -328,11 +340,25 @@ private struct PermissionSettingsSection: View {
     var body: some View {
         if let url, let view = browser.host(for: tabId)?.view {
             Divider().overlay(Theme.separator)
-            Text("SITE PERMISSIONS").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textFaint)
-                .padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 2)
-            ForEach(Self.order, id: \.self) { key in row(key: key, url: url, view: view) }
-            .padding(.bottom, 4)
+            Button { Motion.with(.easeOut(duration: 0.16)) { showAll.toggle() } } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "hand.raised").font(.system(size: 13)).foregroundStyle(Theme.textMuted).frame(width: 22)
+                    Text("Site permissions").font(.system(size: 12)).foregroundStyle(Theme.text)
+                    Spacer()
+                    if !showAll && decided.isEmpty {
+                        Text("Default").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                    }
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textFaint)
+                        .rotationEffect(.degrees(showAll ? 90 : 0))
+                }
+                .padding(.horizontal, 14).padding(.vertical, 8).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(showAll ? "expanded" : "collapsed")
             .onAppear { states = EngineBridge.shared.engine?.permissionStates?(forView: view, url: url) ?? [:] }
+            ForEach(shown, id: \.self) { key in row(key: key, url: url, view: view) }
+                .transition(.opacity)
+            Color.clear.frame(height: shown.isEmpty ? 0 : 4)
         }
     }
 
@@ -376,6 +402,7 @@ private struct ExtensionTile: View {
         Button {
             ExtensionPopupWindow.dismiss()   // tear down any existing popover BEFORE creating the new popup,
                                              // else the old popover's dismiss frees the NEW popup's WebContents
+            InWindowPanel.dismiss()          // the popup takes over from the controls panel it was opened from
             guard let activeView = browser.host(for: tabId)?.view else { return }
             // Borderless child window (an NSPopover renders the Chromium popup blank), anchored at the click.
             if let v = EngineBridge.shared.engine?.makeExtensionPopupView?(forId: item.id, inActiveView: activeView) ?? nil {

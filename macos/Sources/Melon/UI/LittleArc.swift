@@ -1,11 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// "Little Arc" (PLAN.md §UX / Arc parity): a lightweight floating peek window for a single URL —
-/// opened from the command bar ("Open in Little Arc") or for external/target=_blank links — that you
-/// can dismiss with ⎋ or promote into a real tab. It hosts its own Chromium `WebContents` (via the
-/// same `TabFactory` as a tab), independent of the main tab strip, so peeking never clutters the
-/// sidebar. Centered, rounded, ~72% of the parent window, on a dimmed backdrop.
+/// Peek (PLAN.md §UX / Arc's Little Arc, Zen's Glance): a floating preview of a single URL, opened from the command bar
+/// or for target=_blank links, that you can dismiss with ⎋, keep as a tab, or move into a split. It hosts its own Chromium
+/// `WebContents` (via the same `TabFactory` as a tab), independent of the tab strip, so peeking never clutters the
+/// sidebar. Large enough to actually read, on a dimmed backdrop, with its actions in a rail beside the card.
 @MainActor
 final class LittleArcController: NSObject, NSWindowDelegate {
     private var panel: KeyPeekPanel?
@@ -13,6 +12,7 @@ final class LittleArcController: NSObject, NSWindowDelegate {
     private var host: WebTabHosting?
     private var url: URL = URL(string: "about:blank")!
     private var onPromote: ((URL) -> Void)?
+    private var onSplit: ((URL) -> Void)?
     private let titleLabel = NSTextField(labelWithString: "")
     /// Shown when the peeked content is a DIRTY editor (window.__melonDirty) — a quick-view edit can be
     /// saved without promoting it to a full tab. Polled while the peek is open.
@@ -24,18 +24,20 @@ final class LittleArcController: NSObject, NSWindowDelegate {
     /// the moment the user clicks the main window.
     private var autoCloseOnBlur = true
 
-    func present(url: URL, over parent: NSWindow, spaceId: String?, onPromote: @escaping (URL) -> Void) {
+    func present(url: URL, over parent: NSWindow, spaceId: String?, incognito: Bool = false,
+                 onSplit: @escaping (URL) -> Void, onPromote: @escaping (URL) -> Void) {
         // Its own WebContents (same backend as a tab) — not added to the BrowserModel tab strip.
-        let host = TabFactory.make(spaceId: spaceId)
+        let host = TabFactory.make(spaceId: spaceId, incognito: incognito)
         host.load(url)
-        presentHost(host, url: url, over: parent, autoCloseOnBlur: true, onPromote: onPromote)
+        presentHost(host, url: url, over: parent, autoCloseOnBlur: true, onSplit: onSplit, onPromote: onPromote)
     }
 
     /// Peek an ALREADY-built host (no new WebContents, no reload) — used to ADOPT an extension-created tab
     /// (chrome.tabs.create) so its underlying tab + chrome.tabs id are preserved while it shows as a peek.
     /// It does NOT auto-close on blur (it's a real tab — only ✕/⎋/promote/extension-remove close it).
-    func present(adopting host: WebTabHosting, url: URL, over parent: NSWindow, onPromote: @escaping (URL) -> Void) {
-        presentHost(host, url: url, over: parent, autoCloseOnBlur: false, onPromote: onPromote)
+    func present(adopting host: WebTabHosting, url: URL, over parent: NSWindow,
+                 onSplit: @escaping (URL) -> Void, onPromote: @escaping (URL) -> Void) {
+        presentHost(host, url: url, over: parent, autoCloseOnBlur: false, onSplit: onSplit, onPromote: onPromote)
     }
 
     /// Close the live peek IFF it is hosting `view`; returns true if it did. Used when a peeked tab's
@@ -47,13 +49,15 @@ final class LittleArcController: NSObject, NSWindowDelegate {
         return true
     }
 
-    private func presentHost(_ host: WebTabHosting, url: URL, over parent: NSWindow,
-                             autoCloseOnBlur: Bool, onPromote: @escaping (URL) -> Void) {
+    private func presentHost(_ host: WebTabHosting, url: URL, over parent: NSWindow, autoCloseOnBlur: Bool,
+                             onSplit: @escaping (URL) -> Void, onPromote: @escaping (URL) -> Void) {
         dismiss()
         self.autoCloseOnBlur = autoCloseOnBlur
         self.url = url
         self.onPromote = onPromote
+        self.onSplit = onSplit
         self.host = host
+        titleLabel.stringValue = url.host ?? url.absoluteString
         host.onChange = { [weak self] info in
             self?.url = URL(string: info.url) ?? (self?.url ?? url)
             self?.titleLabel.stringValue = info.title.isEmpty ? info.url : info.title
@@ -61,31 +65,58 @@ final class LittleArcController: NSObject, NSWindowDelegate {
 
         let pf = parent.frame
 
-        // Dimming backdrop behind the peek (Arc) — click it to dismiss.
+        // Dimming backdrop behind the peek — click it to dismiss.
         let dim = NSPanel(contentRect: NSRect(origin: .zero, size: pf.size),
                           styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         dim.isFloatingPanel = true; dim.level = .modalPanel
-        dim.backgroundColor = NSColor.black.withAlphaComponent(0.30); dim.isOpaque = false; dim.hasShadow = false
+        dim.backgroundColor = NSColor.black.withAlphaComponent(0.34); dim.isOpaque = false; dim.hasShadow = false
         let dimClick = NSClickGestureRecognizer(target: self, action: #selector(closeTapped))
         dim.contentView?.addGestureRecognizer(dimClick)
         dim.setFrameOrigin(pf.origin)
         parent.addChildWindow(dim, ordered: .above)
         self.dim = dim
 
-        let w = (pf.width * 0.72).rounded(), h = (pf.height * 0.78).rounded()
-        let container = PeekContainer(toolbar: makeToolbar(), content: host.view)
-        container.frame = NSRect(x: 0, y: 0, width: w, height: h)
+        // Big enough to read the page rather than preview it, with the actions in a rail beside the card (Zen's Glance).
+        let railW: CGFloat = 54
+        let w = min((pf.width * 0.8).rounded(), pf.width - railW * 2 - 32)
+        let h = (pf.height - 44).rounded()
+        let rail = NSHostingView(rootView: PeekRail(
+            canSplit: autoCloseOnBlur,
+            close: { [weak self] in self?.closeTapped() },
+            promote: { [weak self] in self?.promoteTapped() },
+            split: { [weak self] in self?.splitTapped() },
+            copy: { [weak self] in
+                guard let self else { return }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(self.url.absoluteString, forType: .string)
+            }))
+        let container = PeekContainer(toolbar: makeToolbar(), content: host.view, rail: rail, railWidth: railW)
+        container.frame = NSRect(x: 0, y: 0, width: w + railW, height: h)
+        container.onOutsideClick = { [weak self] in self?.closeTapped() }
 
         let panel = KeyPeekPanel(contentRect: container.frame,
                                  styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isFloatingPanel = true; panel.level = .modalPanel
-        panel.backgroundColor = .clear; panel.isOpaque = false; panel.hasShadow = true
+        panel.backgroundColor = .clear; panel.isOpaque = false; panel.hasShadow = false
         panel.contentView = container; panel.delegate = self
         panel.onCancel = { [weak self] in self?.dismiss() }
-        panel.setFrameOrigin(NSPoint(x: pf.minX + (pf.width - w) / 2, y: pf.minY + (pf.height - h) / 2))
+        // The card, not card-plus-rail, is what's centered.
+        panel.setFrameOrigin(NSPoint(x: pf.minX + (pf.width - w) / 2, y: pf.minY + (pf.height - h) / 2 - 4))
         parent.addChildWindow(panel, ordered: .above)
         panel.makeKeyAndOrderFront(nil)
         self.panel = panel
+
+        if !A11y.reduceMotion {
+            dim.alphaValue = 0
+            panel.alphaValue = 0
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.18
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                dim.animator().alphaValue = 1
+                panel.animator().alphaValue = 1
+            }
+            container.playEntrance()
+        }
 
         // Surface a Save button while the peeked content reports unsaved editor changes.
         dirtyTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak self] _ in
@@ -103,32 +134,87 @@ final class LittleArcController: NSObject, NSWindowDelegate {
     private func makeToolbar() -> NSView {
         titleLabel.font = .systemFont(ofSize: 12, weight: .medium)
         titleLabel.textColor = .labelColor
+        titleLabel.alignment = .center
         titleLabel.lineBreakMode = .byTruncatingMiddle
-        let promote = NSButton(title: "Open as Tab", target: self, action: #selector(promoteTapped))
-        promote.bezelStyle = .rounded; promote.controlSize = .small
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         saveButton.target = self; saveButton.action = #selector(saveTapped)
         saveButton.bezelStyle = .rounded; saveButton.controlSize = .small
         saveButton.keyEquivalent = "s"; saveButton.keyEquivalentModifierMask = .command
         saveButton.isHidden = true   // shown only when the peeked editor is dirty
-        let close = NSButton(title: "✕", target: self, action: #selector(closeTapped))
-        close.bezelStyle = .circular; close.controlSize = .small
-        let stack = NSStackView(views: [close, titleLabel, NSView(), saveButton, promote])
+        let stack = NSStackView(views: [titleLabel, saveButton])
         stack.orientation = .horizontal; stack.spacing = 10
-        stack.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
-        stack.setHuggingPriority(.defaultLow, for: .horizontal)
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 10)
+        stack.distribution = .fill
         return stack
     }
 
-    @objc private func promoteTapped() { let u = url; dismiss(); onPromote?(u) }
+    private func promoteTapped() { let u = url; dismiss(); onPromote?(u) }
+    private func splitTapped() { let u = url; dismiss(); onSplit?(u) }
     @objc private func closeTapped() { dismiss() }
 
     func dismiss() {
         dirtyTimer?.invalidate(); dirtyTimer = nil
-        if let panel { panel.parent?.removeChildWindow(panel); panel.orderOut(nil); self.panel = nil }
-        if let dim { dim.parent?.removeChildWindow(dim); dim.orderOut(nil); self.dim = nil }
+        let leaving = [panel, dim].compactMap { $0 }
+        panel = nil; dim = nil
         host = nil   // release the peek's WebContents
+        guard !leaving.isEmpty else { return }
+        func remove() { for w in leaving { w.parent?.removeChildWindow(w); w.orderOut(nil) } }
+        if A11y.reduceMotion { remove(); return }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.12
+            for w in leaving { w.animator().alphaValue = 0 }
+        }, completionHandler: { MainActor.assumeIsolated { remove() } })
     }
     func windowDidResignKey(_ notification: Notification) { if autoCloseOnBlur { dismiss() } }
+}
+
+/// The actions beside a peek: close, keep as a tab, put in a split, copy the link.
+private struct PeekRail: View {
+    var canSplit: Bool
+    var close: () -> Void
+    var promote: () -> Void
+    var split: () -> Void
+    var copy: () -> Void
+    @State private var copied = false
+
+    var body: some View {
+        VStack(spacing: 8) {
+            PeekRailButton(icon: "xmark", label: "Close (Esc)", action: close)
+            PeekRailButton(icon: "arrow.up.left.and.arrow.down.right", label: "Open as Tab", action: promote)
+            if canSplit { PeekRailButton(icon: "rectangle.split.2x1", label: "Open in Split View", action: split) }
+            PeekRailButton(icon: copied ? "checkmark" : "link", label: "Copy Link") {
+                copy()
+                copied = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
+            }
+            Spacer()
+        }
+        .padding(.top, 2)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+private struct PeekRailButton: View {
+    let icon: String
+    let label: String
+    let action: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Theme.text)
+                .frame(width: 36, height: 36)
+                .background(hover ? Theme.elevatedHover : Color.clear)
+                .background(Theme.raised)
+                .clipShape(Circle())
+                .overlay(Circle().strokeBorder(Theme.raisedBorder, lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.3), radius: 6, y: 2)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help(label).accessibilityLabel(label)
+    }
 }
 
 /// Borderless panel that closes on ⎋.
@@ -141,22 +227,37 @@ private final class KeyPeekPanel: NSPanel {
     }
 }
 
-/// A rounded card: a thin toolbar on top, the peeked web view filling the rest.
+/// A rounded card with a thin title bar and the peeked page, and the action rail to its right.
 private final class PeekContainer: NSView {
     private let toolbar: NSView
     private let card = NSView()
+    private let surface = NSView()
     private let content: NSView
-    private let toolbarH: CGFloat = 34
+    private let rail: NSView
+    private let railWidth: CGFloat
+    private let toolbarH: CGFloat = 30
+    var onOutsideClick: () -> Void = {}
 
-    init(toolbar: NSView, content: NSView) {
-        self.toolbar = toolbar; self.content = content
+    init(toolbar: NSView, content: NSView, rail: NSView, railWidth: CGFloat) {
+        self.toolbar = toolbar; self.content = content; self.rail = rail; self.railWidth = railWidth
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = Theme.nsCardBackground.cgColor
-        layer?.cornerRadius = 12; layer?.masksToBounds = true
-        layer?.borderWidth = 1; layer?.borderColor = NSColor(white: 1, alpha: 0.08).cgColor
-        addSubview(toolbar); addSubview(card)
-        card.wantsLayer = true; card.layer?.cornerRadius = 10; card.layer?.masksToBounds = true
+        surface.wantsLayer = true
+        surface.layer?.shadowColor = NSColor.black.cgColor
+        surface.layer?.shadowOpacity = 0.4
+        surface.layer?.shadowRadius = 26
+        surface.layer?.shadowOffset = NSSize(width: 0, height: -10)
+        surface.layer?.backgroundColor = NSColor(Theme.raised).cgColor
+        surface.layer?.cornerRadius = 14
+        surface.layer?.cornerCurve = .continuous
+        surface.layer?.borderWidth = 0.5
+        surface.layer?.borderColor = NSColor(Theme.raisedBorder).cgColor
+        addSubview(surface); addSubview(rail)
+        surface.addSubview(toolbar); surface.addSubview(card)
+        card.wantsLayer = true
+        card.layer?.masksToBounds = true
+        card.layer?.cornerRadius = 11
+        card.layer?.cornerCurve = .continuous
         content.frame = card.bounds; content.autoresizingMask = [.width, .height]
         card.addSubview(content)
     }
@@ -164,9 +265,31 @@ private final class PeekContainer: NSView {
 
     override func layout() {
         super.layout()
-        let w = bounds.width, h = bounds.height
+        let w = bounds.width - railWidth, h = bounds.height
+        surface.frame = NSRect(x: 0, y: 0, width: w, height: h)
         toolbar.frame = NSRect(x: 0, y: h - toolbarH, width: w, height: toolbarH)
-        card.frame = NSRect(x: 8, y: 8, width: max(0, w - 16), height: max(0, h - toolbarH - 12))
+        card.frame = NSRect(x: 3, y: 3, width: max(0, w - 6), height: max(0, h - toolbarH - 3))
         content.frame = card.bounds
+        rail.frame = NSRect(x: w, y: 0, width: railWidth, height: h)
+        surface.layer?.shadowPath = CGPath(roundedRect: surface.bounds, cornerWidth: 14, cornerHeight: 14, transform: nil)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        // Only the transparent area around the rail reaches here; the card and buttons take their own clicks.
+        onOutsideClick()
+    }
+
+    /// Settles from slightly small, so the peek reads as growing out of the page rather than popping in.
+    func playEntrance() {
+        guard let layer else { return }
+        let cx = bounds.midX, cy = bounds.midY
+        var t = CATransform3DMakeTranslation(cx, cy, 0)
+        t = CATransform3DScale(t, 0.965, 0.965, 1)
+        t = CATransform3DTranslate(t, -cx, -cy, 0)
+        let a = CABasicAnimation(keyPath: "transform")
+        a.fromValue = t; a.toValue = CATransform3DIdentity
+        a.duration = 0.22
+        a.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1)
+        layer.add(a, forKey: "entrance")
     }
 }

@@ -14,6 +14,17 @@ struct CommandCandidate: Identifiable {
     var spaceName: String?
     var spaceIcon: String?
     var run: () -> Void
+
+    /// The identity of a page, ignoring differences that still land on the same page.
+    static func pageKey(_ raw: String) -> String {
+        guard var c = URLComponents(string: raw), let host = c.host else { return raw }
+        c.fragment = nil
+        c.scheme = nil
+        c.host = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        if c.path == "/" { c.path = "" }
+        if c.path.hasSuffix("/") { c.path.removeLast() }
+        return c.string ?? raw
+    }
 }
 
 /// Live, debounced project-file search for the omnibar (PLAN.md §5 multi-modal search). The host wires
@@ -247,7 +258,7 @@ private struct CommandBarView: View {
             let url = BrowserModel.resolve(q)
             rows.append(CommandCandidate(icon: "arrow.up.right", title: "Go to \(q)", subtitle: url.host ?? "",
                                          run: { onRun(url) }))
-            rows.append(CommandCandidate(icon: "macwindow.on.rectangle", title: "Peek “\(q)” in Little Arc",
+            rows.append(CommandCandidate(icon: "macwindow.on.rectangle", title: "Peek “\(q)”",
                                          subtitle: "Command", run: { onPeek(url) }))
         }
         let lc = q.lowercased()

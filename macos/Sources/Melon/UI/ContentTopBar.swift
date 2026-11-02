@@ -24,14 +24,17 @@ struct PaneHeader: View {
     /// control + keeps the focus affordance meaningful).
     var split = false
 
-    @State private var showDownloads = false
     @State private var capsuleHover = false
+    @State private var downloadsAnchor = PanelAnchor()
 
     private var info: TabInfo? { browser.info(tabId) }
     private var focused: Bool { browser.activeTabId == tabId }
     private var accent: String? { browser.accentHex }
     /// The sidebar carries back/forward/reload, unless it's hidden (the header then has to).
     private var navInSidebar: Bool { Theme.look.address == .sidebar && inset.leading == 0 }
+    /// With the address in the sidebar, a split pane's header is only a label saying what's in the pane. The sidebar
+    /// field follows the focused pane, so clicking an unfocused label focuses it first, and then the field speaks for it.
+    private var labelOnly: Bool { navInSidebar }
 
     var body: some View {
         // The header is JUST the address row — the window-drag strip is a separate band ABOVE this header
@@ -54,13 +57,13 @@ struct PaneHeader: View {
                         }
                     }
                     capsule
-                    if #available(macOS 13.0, *) { RecordingStopPill() }
-                    if focused {
+                    if #available(macOS 13.0, *), !labelOnly { RecordingStopPill() }
+                    if focused && !labelOnly {
                         if !compact {
                             downloadsButton
                             // ONE split control: the create/axis menu when SOLO; the per-pane menu (below)
                             // when in a split — showing both at once was the duplicate split icon.
-                            if !split { splitMenu }
+                            if !split { SplitMenuButton(browser: browser, tabId: tabId, accentHex: accent) }
                             if #available(macOS 15.4, *) { PinnedExtensionsStrip(browser: browser, tabId: tabId) }
                         }
                         // ONE Arc-style controls button (sliders): extensions, screenshot, share, dev tools,
@@ -80,7 +83,7 @@ struct PaneHeader: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .frame(height: Theme.addressRowHeight)
+        .frame(maxHeight: .infinity)
         // Ignore the title-bar safe-area inset (as the sidebar does) so the address bar keeps its height on
         // the top pane instead of being pushed down onto the card.
         .ignoresSafeArea(.container, edges: .top)
@@ -154,8 +157,8 @@ struct PaneHeader: View {
                 }
             }.frame(width: 18)
             Text(addressText)
-                .font(.system(size: 13))
-                .foregroundStyle(hasURL ? Theme.frameText(accent) : Theme.frameTextFaint(accent))
+                .font(.system(size: labelOnly ? 12 : 13, weight: labelOnly && focused ? .medium : .regular))
+                .foregroundStyle(hasURL ? (labelOnly && !focused ? Theme.frameTextMuted(accent) : Theme.frameText(accent)) : Theme.frameTextFaint(accent))
                 .lineLimit(1).truncationMode(.middle)
                 .frame(maxWidth: .infinity)
             // Trailing slot (FIXED width) — copy-link on hover. Reserving the slot keeps the URL centered
@@ -169,15 +172,18 @@ struct PaneHeader: View {
                 }
             }.frame(width: 18)
         }
-        .padding(.horizontal, 10).frame(height: 28)
-        .background(Theme.frameField(accent, hover: capsuleHover), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .padding(.horizontal, 10).frame(height: labelOnly ? 22 : 28)
+        .background(labelOnly && !capsuleHover ? Color.clear : Theme.frameField(accent, hover: capsuleHover),
+                    in: RoundedRectangle(cornerRadius: labelOnly ? 7 : 9, style: .continuous))
         .opacity(focused ? 1 : 0.8)
         .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         .onHover { capsuleHover = $0 }
         .animation(Motion.anim(.easeOut(duration: 0.12)), value: capsuleHover)
         // CLICK the address pill → URL prompt. DRAGGING the header to move the tab is handled in AppKit by
         // the hosting `DragHostingView` (so it can't fall through to a window move) — see TabHostView.swift.
-        .onTapGesture { browser.focusPane(tabId); openCommandBar() }
+        .onTapGesture {
+            if labelOnly && !focused { browser.focusPane(tabId) } else { browser.focusPane(tabId); openCommandBar() }
+        }
         .a11yButton("Address bar", value: hasURL ? (info?.url ?? "") : "Empty",
                     hint: "Opens the address bar to search or enter a web address",
                     activate: { browser.focusPane(tabId); openCommandBar() },
@@ -226,34 +232,18 @@ struct PaneHeader: View {
 
     @ViewBuilder private var downloadsButton: some View {
         if !downloads.items.isEmpty {
-            Button { showDownloads.toggle() } label: {
+            Button { DownloadsPopover.toggle(from: downloadsAnchor, model: downloads) } label: {
                 Image(systemName: downloads.hasActive ? "arrow.down.circle.fill" : "arrow.down.circle")
                     .font(.system(size: 13, weight: .medium)).frame(width: 30, height: 30)
                     .foregroundStyle(downloads.hasActive ? Theme.frameText(accent) : Theme.frameTextMuted(accent))
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ChromeButtonStyle(accentHex: accent))
+            .background(PanelAnchorReader(anchor: downloadsAnchor))
             .accessibilityLabel("Downloads")
             .accessibilityValue(downloads.hasActive ? "In progress" : "")
             .help("Downloads")
-            .popover(isPresented: $showDownloads, arrowEdge: .bottom) { DownloadsPopover(model: downloads).onExitCommand { showDownloads = false } }
         }
-    }
-
-    private var splitMenu: some View {
-        Menu {
-            // Solo pane → start a grid by splitting THIS tab on a side (same path as drag-to-split).
-            directionalSplits(for: tabId, browser: browser)
-        } label: {
-            Image(systemName: "rectangle.split.2x1").font(.system(size: 13))
-                .frame(width: 30, height: 30).foregroundStyle(Theme.frameText(accent).opacity(0.8))
-                .contentShape(Rectangle()).modifier(ChromeHover(accentHex: accent))
-        }
-        .buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden)
-        .colorScheme(Theme.frameIsLight(accent) ? .light : .dark)   // a Menu label inks itself from the scheme, not foregroundStyle
-        .frame(width: 30)
-        .help("Split View")
-        .accessibilityLabel("Split View")
     }
 
     private func navButton(_ icon: String, _ enabled: Bool, action: @escaping () -> Void) -> some View {
@@ -300,6 +290,27 @@ struct PaneHeader: View {
     }
 }
 
+/// Starts a grid from a lone pane by splitting this tab on a side (same path as drag-to-split).
+struct SplitMenuButton: View {
+    @ObservedObject var browser: BrowserModel
+    let tabId: UUID
+    var accentHex: String?
+    var body: some View {
+        Menu {
+            directionalSplits(for: tabId, browser: browser)
+        } label: {
+            Image(systemName: "rectangle.split.2x1").font(.system(size: 13))
+                .frame(width: 30, height: 30).foregroundStyle(Theme.frameText(accentHex).opacity(0.8))
+                .contentShape(Rectangle()).modifier(ChromeHover(accentHex: accentHex))
+        }
+        .buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden)
+        .colorScheme(Theme.frameIsLight(accentHex) ? .light : .dark)   // a Menu label inks itself from the scheme, not foregroundStyle
+        .frame(width: 30)
+        .help("Split View")
+        .accessibilityLabel("Split View")
+    }
+}
+
 /// The shared "Split Left / Right / Up / Down" block used by every split menu (regular tabs AND tool tabs).
 /// Each adds a blank pane on that side of `id` via the edge-split path, and disables itself when that side
 /// would push the grid past 4 panes on an axis or 3 levels deep — so the menu always reflects what's legal.
@@ -320,27 +331,30 @@ struct PaneHeader: View {
 struct ToolHeader: View {
     @ObservedObject var browser: BrowserModel
     @ObservedObject private var a11yState = A11yState.shared   // re-render on Increase Contrast / Reduce Motion toggles
+    @ObservedObject private var inset = ChromeInset.shared
     let tabId: UUID
     var split = false
 
     private var info: TabInfo? { browser.info(tabId) }
     private var accent: String? { browser.accentHex }
-    private var toolKind: String {
-        info?.toolKind ?? BrowserModel.toolKind(for: info?.url ?? "") ?? ""
-    }
-    private var title: String {
+    private var toolKind: String { Self.kind(of: info) }
+    private var title: String { Self.title(of: info) }
+    static func kind(of info: TabInfo?) -> String { info?.toolKind ?? BrowserModel.toolKind(for: info?.url ?? "") ?? "" }
+    static func title(of info: TabInfo?) -> String {
         if let c = info?.customTitle, !c.isEmpty { return c }
         let t = info?.title ?? ""
-        return (t.isEmpty || t == "Melon") ? toolKind.capitalized : t
+        let kind = kind(of: info)
+        return (t.isEmpty || t == "Melon") ? (PaneHeader.toolName(for: info?.url ?? "") ?? kind.capitalized) : t
     }
+    /// The sidebar field carries this pane's controls when it's focused, so the header stays a plain label.
+    private var labelOnly: Bool { Theme.look.address == .sidebar && inset.leading == 0 }
 
     private var focused: Bool { browser.activeTabId == tabId }
-    @State private var showControls = false
 
     var body: some View {
         // Just the tool title row — the window-drag strip is a separate band above it (owned by PaneView).
         toolRow
-            .frame(height: Theme.addressRowHeight)
+            .frame(maxHeight: .infinity)
             .ignoresSafeArea(.container, edges: .top)
     }
 
@@ -357,27 +371,13 @@ struct ToolHeader: View {
             Spacer(minLength: 8)
             // A recording in progress is always stoppable, even on an inactive pane.
             if #available(macOS 13.0, *) { RecordingStopPill() }
-            if focused {
+            if focused && !labelOnly {
                 // The editor's Save lives in this native title bar (the web pane has none) — calls the
                 // page's window.__melonSave hook; highlighted while the document is dirty (title shows "•").
-                if toolKind == "editor" {
-                    let dirty = (info?.title ?? "").hasPrefix("•")
-                    Button { browser.focusPane(tabId); browser.host(for: tabId)?.evaluateJS("window.__melonSave&&window.__melonSave();true", { _ in }) } label: {
-                        Image(systemName: dirty ? "square.and.arrow.down.fill" : "square.and.arrow.down")
-                            .font(.system(size: 13, weight: .medium)).frame(width: 30, height: 30)
-                            .foregroundStyle(dirty ? Theme.frameText(accent) : Theme.frameText(accent).opacity(0.82)).contentShape(Rectangle())
-                    }.buttonStyle(.plain).help("Save (⌘S)").accessibilityLabel(dirty ? "Save, unsaved changes" : "Save")
-                    Divider().frame(height: 16).padding(.horizontal, 2)
-                }
-                // Zoom + screenshot + record collapse into a control-center popover (matching the web-tab
+                if toolKind == "editor" { EditorSaveButton(browser: browser, tabId: tabId, accentHex: accent) }
+                // Zoom + screenshot + record collapse into a control-center panel (matching the web-tab
                 // controls button), instead of crowding the title bar.
-                Button { showControls.toggle() } label: {
-                    Image(systemName: "slider.horizontal.3").font(.system(size: 13, weight: .medium)).frame(width: 30, height: 30)
-                        .foregroundStyle(Theme.frameText(accent).opacity(0.82)).contentShape(Rectangle())
-                }.buttonStyle(ChromeButtonStyle(accentHex: accent)).help("View controls").accessibilityLabel("View controls")
-                .popover(isPresented: $showControls, arrowEdge: .bottom) {
-                    ToolControlsPopover(browser: browser, tabId: tabId, screenshot: screenshot)
-                }
+                ToolControlsButton(browser: browser, tabId: tabId, accentHex: accent)
             }
             if split { toolSplitMenu }
         }
@@ -400,11 +400,6 @@ struct ToolHeader: View {
         .accessibilityLabel("Split options")
     }
 
-    private func screenshot() {
-        guard let window = browser.hostView?.window ?? NSApp.keyWindow else { return }
-        ScreenshotCapture.shared.begin(browser: browser, over: window)
-    }
-
     /// SF Symbol per tool kind (mirrors the sidebar favicon mapping).
     static func icon(_ tool: String) -> String {
         switch tool {
@@ -420,6 +415,51 @@ struct ToolHeader: View {
         case "videostudio": return "video"
         default: return "wrench.and.screwdriver"
         }
+    }
+}
+
+/// The editor's Save, used by its header and by the sidebar field. Calls the page's window.__melonSave hook; filled while
+/// the document is dirty (the title starts with "•").
+struct EditorSaveButton: View {
+    @ObservedObject var browser: BrowserModel
+    let tabId: UUID
+    var accentHex: String?
+    var body: some View {
+        let dirty = (browser.info(tabId)?.title ?? "").hasPrefix("•")
+        Button { browser.focusPane(tabId); browser.host(for: tabId)?.evaluateJS("window.__melonSave&&window.__melonSave();true", { _ in }) } label: {
+            Image(systemName: dirty ? "square.and.arrow.down.fill" : "square.and.arrow.down")
+                .font(.system(size: 13, weight: .medium)).frame(width: 30, height: 30)
+                .foregroundStyle(dirty ? Theme.frameText(accentHex) : Theme.frameText(accentHex).opacity(0.82)).contentShape(Rectangle())
+        }
+        .buttonStyle(ChromeButtonStyle(accentHex: accentHex)).help("Save (⌘S)").accessibilityLabel(dirty ? "Save, unsaved changes" : "Save")
+    }
+}
+
+/// Opens a tool tab's control center.
+struct ToolControlsButton: View {
+    @ObservedObject var browser: BrowserModel
+    let tabId: UUID
+    var accentHex: String?
+    @State private var anchor = PanelAnchor()
+    var body: some View {
+        Button {
+            if InWindowPanel.isShowing(tabId) { InWindowPanel.dismiss(); return }
+            guard let view = anchor.view else { return }
+            let b = browser, id = tabId
+            InWindowPanel.show(owner: id, from: view) {
+                ToolControlsPopover(browser: b, tabId: id) {
+                    InWindowPanel.dismiss()
+                    guard let window = b.hostView?.window ?? NSApp.keyWindow else { return }
+                    ScreenshotCapture.shared.begin(browser: b, over: window)
+                }
+            }
+        } label: {
+            Image(systemName: "slider.horizontal.3").font(.system(size: 13, weight: .medium)).frame(width: 30, height: 30)
+                .foregroundStyle(Theme.frameText(accentHex).opacity(0.82)).contentShape(Rectangle())
+        }
+        .buttonStyle(ChromeButtonStyle(accentHex: accentHex))
+        .background(PanelAnchorReader(anchor: anchor))
+        .help("View controls").accessibilityLabel("View controls")
     }
 }
 
@@ -458,7 +498,6 @@ private struct ToolControlsPopover: View {
             .padding(.bottom, 6)
         }
         .frame(width: 320)
-        .background(Theme.sidebarTop)
     }
 
     // These mirror BrowserControlsPopover's private helpers verbatim so the two control centers match.
@@ -520,7 +559,7 @@ private struct ToolRecordAction: View {
 /// A red "Stop recording" pill shown in the address bar while a screen recording is in progress, so you
 /// can always stop it without hunting for the floating HUD. Renders nothing when not recording.
 @available(macOS 13.0, *)
-private struct RecordingStopPill: View {
+struct RecordingStopPill: View {
     @ObservedObject private var recorder = ScreenRecorder.shared
     var body: some View {
         if recorder.isRecording {

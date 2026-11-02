@@ -42,6 +42,15 @@ private final class FilePickerPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+private struct PickerHover: ViewModifier {
+    @State private var hover = false
+    func body(content: Content) -> some View {
+        content
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(hover ? Theme.elevatedHover : .clear))
+            .onHover { hover = $0 }
+    }
+}
+
 private struct FilePickerView: View {
     @ObservedObject var model: AppModel
     let browser: BrowserModel
@@ -55,13 +64,19 @@ private struct FilePickerView: View {
     @State private var loading = true
     @State private var renaming: String? = nil   // path being renamed
     @State private var renameText = ""
+    @State private var hovered: String?
+    /// Matches from the whole project, shown after the ones in this folder (search.files).
+    @State private var projectHits: [FsEntry] = []
+    @State private var searchTask: Task<Void, Never>?
     @FocusState private var searchFocused: Bool
     @FocusState private var renameFocused: Bool
 
     private var shown: [FsEntry] {
         let f = filter.trimmingCharacters(in: .whitespaces).lowercased()
-        let base = f.isEmpty ? entries : entries.filter { $0.name.lowercased().contains(f) }
-        return base
+        guard !f.isEmpty else { return entries }
+        let here = entries.filter { $0.name.lowercased().contains(f) }
+        let seen = Set(here.map(\.path))
+        return here + projectHits.filter { !seen.contains($0.path) }
     }
     private var crumbs: [String] { dir == "." ? [] : dir.split(separator: "/").map(String.init) }
 
@@ -81,59 +96,75 @@ private struct FilePickerView: View {
     private var box: some View {
         VStack(spacing: 0) {
             header
-            Divider().overlay(Theme.separator)
             list
-            Divider().overlay(Theme.separator)
             footer
         }
         .background(Theme.raised)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.raisedBorder, lineWidth: 1))
-        .shadow(color: .black.opacity(0.45), radius: 28, y: 10)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.raisedBorder, lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.42), radius: 32, y: 14)
     }
 
-    // MARK: Header (breadcrumb + search + actions)
+    // MARK: Header (search first, as it's what you came for; the location sits under it)
 
     private var header: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "folder").font(.system(size: 12)).foregroundStyle(Theme.textMuted)
-                Button { load(".") } label: { Text("Files").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.textMuted) }
-                    .buttonStyle(.plain)
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.textMuted)
+                filterField
+                if !filter.isEmpty {
+                    Button { filter = "" } label: {
+                        Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(Theme.textFaint).contentShape(Rectangle())
+                    }.buttonStyle(.plain).help("Clear search").accessibilityLabel("Clear search")
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 14)
+            Rectangle().fill(Theme.separator).frame(height: 0.5)
+            HStack(spacing: 3) {
+                crumb("Project", path: ".", current: crumbs.isEmpty)
                 ForEach(Array(crumbs.enumerated()), id: \.offset) { i, c in
-                    Image(systemName: "chevron.right").font(.system(size: 8)).foregroundStyle(Theme.textFaint)
-                    Button { load(crumbs.prefix(i + 1).joined(separator: "/")) } label: {
-                        Text(c).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text)
-                    }.buttonStyle(.plain)
+                    Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(Theme.textFaint)
+                    crumb(c, path: crumbs.prefix(i + 1).joined(separator: "/"), current: i == crumbs.count - 1)
                 }
                 Spacer(minLength: 8)
                 iconButton("folder.badge.plus", "New Folder") { promptNewFolder() }
-                iconButton("arrow.up.left.and.arrow.down.right", "Open in a full Files tab") {
+                iconButton("arrow.up.left.and.arrow.down.right", "Open in a Files tab") {
                     browser.newToolTab("files", params: dir == "." ? [:] : ["dir": dir]); onClose()
                 }
             }
-            .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 8)
-
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(Theme.textMuted)
-                filterField
-            }
-            .padding(.horizontal, 16).padding(.bottom, 12)
+            .padding(.horizontal, 10).frame(height: 34)
+            Rectangle().fill(Theme.separator).frame(height: 0.5)
         }
     }
 
+    private func crumb(_ title: String, path: String, current: Bool) -> some View {
+        Button { load(path) } label: {
+            Text(title).font(.system(size: 12, weight: current ? .medium : .regular))
+                .foregroundStyle(current ? Theme.text : Theme.textMuted).lineLimit(1)
+                .padding(.horizontal, 6).frame(height: 24)
+                .contentShape(Rectangle())
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.clear))
+        }.buttonStyle(.plain)
+    }
+
     private var filterField: some View {
-        let tf = TextField("Search files in this folder…", text: $filter)
-            .textFieldStyle(.plain).font(.system(size: 15)).foregroundStyle(Theme.text)
+        let tf = TextField("Find a file", text: $filter)
+            .textFieldStyle(.plain).font(.system(size: 16)).foregroundStyle(Theme.text)
             .focused($searchFocused)
-            .onChange(of: filter) { _ in sel = 0 }
+            .onChange(of: filter) { _ in sel = 0; searchProject() }
             .onSubmit { activateSelected() }
         if #available(macOS 14, *) {
             return AnyView(tf
                 // ↑/↓ move the selection; ⏎ opens/enters (onSubmit). The arrow keys must NOT steal
                 // left/right — those move the text cursor in the search field.
                 .onKeyPress(.downArrow) { sel = min(sel + 1, max(0, shown.count - 1)); return .handled }
-                .onKeyPress(.upArrow) { sel = max(sel - 1, 0); return .handled })
+                .onKeyPress(.upArrow) { sel = max(sel - 1, 0); return .handled }
+                // ⌫ on an empty search goes up a folder, the way a Finder column would.
+                .onKeyPress(.delete) {
+                    guard filter.isEmpty, !crumbs.isEmpty else { return .ignored }
+                    load(crumbs.dropLast().joined(separator: "/").isEmpty ? "." : crumbs.dropLast().joined(separator: "/"))
+                    return .handled
+                })
         }
         return AnyView(tf)
     }
@@ -145,20 +176,27 @@ private struct FilePickerView: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     if loading {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small).scaleEffect(0.8)
-                            Text("Loading…").font(.system(size: 12)).foregroundStyle(Theme.textFaint)
-                        }.frame(maxWidth: .infinity).padding(.vertical, 24)
+                        ForEach(0..<6, id: \.self) { i in
+                            HStack(spacing: 11) {
+                                RoundedRectangle(cornerRadius: 4).fill(Theme.elevated).frame(width: 16, height: 16)
+                                RoundedRectangle(cornerRadius: 3).fill(Theme.elevated).frame(width: CGFloat(120 + (i * 53) % 150), height: 10)
+                                Spacer()
+                            }.padding(.horizontal, 10).frame(height: 34)
+                        }
                     } else if shown.isEmpty {
-                        Text("Empty folder").font(.system(size: 12))
-                            .foregroundStyle(Theme.textFaint).frame(maxWidth: .infinity).padding(.vertical, 24)
+                        VStack(spacing: 8) {
+                            Image(systemName: filter.isEmpty ? "folder" : "magnifyingglass").font(.system(size: 20)).foregroundStyle(Theme.textFaint)
+                            Text(filter.isEmpty ? "This folder is empty" : "No files match “\(filter)”")
+                                .font(.system(size: 13)).foregroundStyle(Theme.textMuted)
+                        }
+                        .frame(maxWidth: .infinity).padding(.vertical, 56)
                     }
                     ForEach(Array(shown.enumerated()), id: \.element.id) { idx, e in
                         row(e, idx: idx).id(e.id)
                     }
                 }.padding(6)
             }
-            .frame(height: 360)
+            .frame(height: 340)
             .onChange(of: sel) { s in
                 if s >= 0, s < shown.count { Motion.with(.linear(duration: 0.08)) { proxy.scrollTo(shown[s].id, anchor: .center) } }
             }
@@ -167,9 +205,10 @@ private struct FilePickerView: View {
 
     @ViewBuilder private func row(_ e: FsEntry, idx: Int) -> some View {
         let highlighted = idx == min(sel, max(0, shown.count - 1))
+        let parent = (e.path as NSString).deletingLastPathComponent
         HStack(spacing: 11) {
             Image(systemName: e.isDir ? "folder.fill" : iconFor(e.name))
-                .font(.system(size: 13)).foregroundStyle(e.isDir ? Theme.accent(nil) : (highlighted ? .white : Theme.textMuted))
+                .font(.system(size: 13)).foregroundStyle(highlighted ? .white : (e.isDir ? Theme.accent(Theme.look.accentHex) : Theme.textMuted))
                 .frame(width: 18)
             if renaming == e.path {
                 TextField("", text: $renameText).textFieldStyle(.plain).font(.system(size: 13))
@@ -177,13 +216,20 @@ private struct FilePickerView: View {
                     .onExitCommand { renaming = nil }
             } else {
                 Text(e.name).font(.system(size: 13)).foregroundStyle(highlighted ? .white : Theme.text).lineLimit(1)
+                // A project-wide match needs its folder to tell two index.ts files apart.
+                if !filter.isEmpty, !parent.isEmpty, parent != dir, parent != "." {
+                    Text(parent).font(.system(size: 12)).foregroundStyle(highlighted ? Color.white.opacity(0.75) : Theme.textFaint)
+                        .lineLimit(1).truncationMode(.head)
+                }
             }
             Spacer(minLength: 8)
-            if e.isDir { Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(highlighted ? Color.white.opacity(0.8) : Theme.textFaint) }
+            if e.isDir { Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(highlighted ? Color.white.opacity(0.8) : Theme.textFaint) }
         }
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(highlighted ? Theme.accent(nil).opacity(0.85) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 10).frame(height: 34)
+        .background(highlighted ? Theme.selectionFill(Theme.look.accentHex) : (hovered == e.id ? Theme.elevatedHover : .clear),
+                    in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         .contentShape(Rectangle())
+        .onHover { hovered = $0 ? e.id : (hovered == e.id ? nil : hovered) }
         .onTapGesture { sel = idx; activate(e) }
         .contextMenu {
             Button(e.isDir ? "Open Folder" : "Open File") { activate(e) }
@@ -198,29 +244,31 @@ private struct FilePickerView: View {
 
     private var footer: some View {
         HStack(spacing: 14) {
-            hint("↑↓", "Navigate"); hint("⏎", "Open / enter folder")
+            hint("arrow.up.arrow.down", "Navigate"); hint("return", "Open")
+            if !crumbs.isEmpty && filter.isEmpty { hint("delete.left", "Up a folder") }
             Spacer()
-            Text(remoteBadge).font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+            if !remoteBadge.isEmpty {
+                HStack(spacing: 4) { Image(systemName: "network"); Text(remoteBadge) }
+            }
         }
-        .padding(.horizontal, 14).padding(.vertical, 9)
+        .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+        .padding(.horizontal, 14).frame(height: 30)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.separator).frame(height: 0.5) }
     }
     private var remoteBadge: String {
-        if let s = model.spaces.first(where: { $0.id == spaceId }), let ssh = s.folder?.ssh { return "ssh · \(ssh)" }
+        if let s = model.spaces.first(where: { $0.id == spaceId }), let ssh = s.folder?.ssh { return ssh }
         return ""
     }
-    private func hint(_ k: String, _ label: String) -> some View {
-        HStack(spacing: 4) {
-            Text(k).font(.system(size: 10, weight: .semibold)).padding(.horizontal, 5).padding(.vertical, 1)
-                .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 4)).foregroundStyle(Theme.textMuted)
-            Text(label).font(.system(size: 11)).foregroundStyle(Theme.textFaint)
-        }
+    private func hint(_ symbol: String, _ label: String) -> some View {
+        HStack(spacing: 5) { Image(systemName: symbol).font(.system(size: 9, weight: .semibold)); Text(label) }
     }
 
     private func iconButton(_ name: String, _ help: String, _ run: @escaping () -> Void) -> some View {
         Button(action: run) {
-            Image(systemName: name).font(.system(size: 13)).frame(width: 28, height: 24)
+            Image(systemName: name).font(.system(size: 12.5)).frame(width: 28, height: 26)
                 .foregroundStyle(Theme.textMuted).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(help)
+                .modifier(PickerHover())
+        }.buttonStyle(.plain).help(help).accessibilityLabel(help)
     }
 
     // MARK: Actions
@@ -233,6 +281,21 @@ private struct FilePickerView: View {
     private func activate(_ e: FsEntry) {
         if e.isDir { load(e.path); filter = ""; sel = 0 }
         else { browser.newToolTab("editor", params: ["path": e.path]); onClose() }
+    }
+
+    private func searchProject() {
+        searchTask?.cancel()
+        let q = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard q.count >= 2 else { projectHits = []; return }
+        searchTask = Task {
+            try? await Task.sleep(nanoseconds: 140_000_000)   // debounce keystrokes
+            guard !Task.isCancelled else { return }
+            let paths = (await model.client.tryCall("search.files", params: ["spaceId": spaceId, "query": q, "limit": 30], as: [String].self)) ?? []
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                projectHits = paths.map { FsEntry(path: $0, name: ($0 as NSString).lastPathComponent, kind: "file") }
+            }
+        }
     }
 
     private func load(_ d: String) {

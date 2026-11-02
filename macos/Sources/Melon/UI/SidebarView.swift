@@ -63,12 +63,13 @@ struct SidebarView: View {
     var onNewSpace: () -> Void
     var onToggleSidebar: () -> Void = {}
 
-    @State private var showDownloads = false
     @Namespace private var tabPillNS
 
     private var addressInSidebar: Bool { Theme.look.address == .sidebar }
     private var activeSpace: Space? { model.spaces.first { $0.id == model.activeSpaceId } }
-    private var accent: Color { Theme.accent(activeSpace?.accent) }
+    private var accent: Color { Theme.accent(spaceAccent) }
+    /// A private window has no Space; its chrome wears a fixed color instead.
+    private var spaceAccent: String? { browser.isPrivateWindow ? Theme.privateAccent : activeSpace?.accent }
 
     var body: some View {
         // The sidebar is three vertical zones (PLAN.md §5): PINNED tabs (always-loaded app grid, capped
@@ -76,52 +77,91 @@ struct SidebarView: View {
         // tab list. GeometryReader gives us the total height to cap the pinned zone at 50%.
         GeometryReader { geo in
             VStack(spacing: 0) {
-                // Traffic-light strip: the toggle sits to the RIGHT of the (window-drawn) traffic lights.
+                // Traffic-light strip: everything here sits on the same line as the traffic lights and the pane headers.
                 HStack(spacing: 0) {
-                    if addressInSidebar { Spacer().frame(width: 66) } else { Spacer() }
+                    if addressInSidebar { Spacer().frame(width: 72) } else { Spacer() }
                     Button(action: onToggleSidebar) {
                         Image(systemName: "sidebar.left").font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(Theme.frameText(activeSpace?.accent).opacity(0.75))
+                            .foregroundStyle(Theme.frameText(spaceAccent).opacity(0.75))
                             .frame(width: 28, height: 28).contentShape(Rectangle())
                     }
-                    .buttonStyle(ChromeButtonStyle(accentHex: activeSpace?.accent))
+                    .buttonStyle(ChromeButtonStyle(accentHex: spaceAccent))
                     .help("Hide Sidebar").accessibilityLabel("Hide Sidebar")
                     if addressInSidebar {
                         Spacer(minLength: 0)
-                        SidebarNavCluster(browser: browser, accentHex: activeSpace?.accent)
+                        SidebarNavCluster(browser: browser, accentHex: spaceAccent)
                     }
                 }
-                .frame(height: 30).padding(.horizontal, 8).padding(.top, 6)
+                .frame(height: Theme.chromeCenterY * 2 - 16, alignment: .center)
+                .padding(.horizontal, 8).padding(.vertical, 8)
+                .background(WindowDragArea())
 
                 if addressInSidebar {
-                    SidebarAddressField(browser: browser, accentHex: activeSpace?.accent,
-                                        open: { openCommandBar(.editURL) })
-                        .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 2)
+                    SidebarAddressField(browser: browser, accentHex: spaceAccent,
+                                        open: { openCommandBar($0) })
+                        .padding(.horizontal, 8).padding(.bottom, 2)
                 }
 
-                // ZONE 1 — pinned tabs (always-loaded app grid), capped at 50% of the sidebar height.
-                pinnedZone(maxHeight: geo.size.height * 0.5).padding(.top, 6)
-
-                // ZONE 2 — bookmarks / favorites (between pinned and the regular list).
-                if !bookmarks.items.isEmpty {
-                    bookmarksZone.padding(.top, 6)
+                if browser.isPrivateWindow {
+                    privateHeader.padding(.top, 8)
+                    tabList
+                    privateFootnote
+                } else {
+                    // Everything that belongs to a Space slides together as the background cross-fades, like Arc.
+                    ZStack(alignment: .top) {
+                        spaceContents(pinnedMax: geo.size.height * 0.5)
+                            .id(browser.currentSpaceId ?? "none")
+                            .transition(.asymmetric(
+                                insertion: .move(edge: model.spaceSlideForward ? .trailing : .leading).combined(with: .opacity),
+                                removal: .move(edge: model.spaceSlideForward ? .leading : .trailing).combined(with: .opacity)))
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .clipped()
+                    .animation(Motion.anim(.spring(response: 0.34, dampingFraction: 0.92)), value: browser.currentSpaceId)
+                    CoreStatusBanner(model: model)
+                    spaceBar
                 }
-
-                // The Space's name labels the tabs under it, so it sits with them rather than above the pins.
-                spaceHeader.padding(.top, 8)
-                // ZONE 3 — the regular (unpinned) tab list, taking the remaining space.
-                tabList
-                Spacer(minLength: 0)
-                CoreStatusBanner(model: model)
-                spaceBar
             }
         }
         // Transparent: the SeamlessSplitView behind every pane paints ONE continuous space-color frame
         // + grain for the whole window, so the sidebar shares it seamlessly.
         .ignoresSafeArea(.container, edges: .top)
-        .environment(\.spaceAccentHex, activeSpace?.accent)   // rows auto-adapt text contrast (§11)
+        .environment(\.spaceAccentHex, spaceAccent)   // rows auto-adapt text contrast (§11)
         .environment(\.tabPillNamespace, tabPillNS)
         .frame(minWidth: 230)
+    }
+
+    /// The three zones (PLAN.md §5): pinned apps (capped so the list always has room), bookmarks, then the Space's tabs.
+    private func spaceContents(pinnedMax: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            pinnedZone(maxHeight: pinnedMax).padding(.top, 6)
+            if !bookmarks.items.isEmpty {
+                bookmarksZone.padding(.top, 6)
+            }
+            // The Space's name labels the tabs under it, so it sits with them rather than above the pins.
+            spaceHeader.padding(.top, 8)
+            tabList
+        }
+    }
+
+    private var privateHeader: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "eyeglasses").font(.system(size: 13, weight: .medium))
+            Text("Private window").font(.system(size: 12, weight: .semibold))
+            Spacer()
+        }
+        .foregroundStyle(Theme.frameTextMuted(spaceAccent))
+        .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 5)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private var privateFootnote: some View {
+        Text("History, cookies and site data are deleted when you close all private windows.")
+            .font(.system(size: 11)).foregroundStyle(Theme.frameTextFaint(spaceAccent))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: - Pinned favicon tiles (Arc top grid of large icons)
@@ -178,14 +218,14 @@ struct SidebarView: View {
                 .scrollDisabled(natural <= maxHeight)
             } else if pinDropTargeted {
                 Text("Drop to pin").font(.system(size: 11))
-                    .foregroundStyle(Theme.frameTextMuted(activeSpace?.accent))
+                    .foregroundStyle(Theme.frameTextMuted(spaceAccent))
                     .frame(maxWidth: .infinity).frame(height: 30)
             }
         }
         .padding(.horizontal, 10).padding(.top, 2)
         .background(
             RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(Theme.accent(activeSpace?.accent).opacity(pinDropTargeted ? 0.8 : 0), lineWidth: 1.5)
+                .strokeBorder(Theme.accent(spaceAccent).opacity(pinDropTargeted ? 0.8 : 0), lineWidth: 1.5)
                 .padding(.horizontal, 6)
         )
         .contentShape(Rectangle())
@@ -200,7 +240,7 @@ struct SidebarView: View {
         HStack(spacing: 7) {
             SpaceIconView(icon: activeSpace?.icon, size: 12)
             Text(activeSpace?.name ?? "Melon")
-                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.frameTextMuted(activeSpace?.accent))
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.frameTextMuted(spaceAccent))
             Spacer()
         }
         .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 5)
@@ -291,7 +331,7 @@ struct SidebarView: View {
             }
         }
         .padding(3)
-        .background(RoundedRectangle(cornerRadius: 11).fill(Theme.framePill(activeSpace?.accent, active: isActiveSplit)))
+        .background(RoundedRectangle(cornerRadius: 11).fill(Theme.framePill(spaceAccent, active: isActiveSplit)))
         .contentShape(Rectangle())
         // Clicking the pill WRAPPER (anywhere not on a chip) switches to this split — restoring it + focusing
         // a member. Chips keep their own tap (the inner gesture wins), so a chip still focuses just that pane.
@@ -336,7 +376,7 @@ struct SidebarView: View {
                         Spacer()
                         Text("\(bookmarks.items.count)").font(.system(size: 10))
                     }
-                    .foregroundStyle(Theme.frameTextMuted(activeSpace?.accent))
+                    .foregroundStyle(Theme.frameTextMuted(spaceAccent))
                     .padding(.horizontal, 8).padding(.vertical, 5).contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 .accessibilityLabel("Bookmarks, \(bookmarks.items.count)")
@@ -432,10 +472,10 @@ struct SidebarView: View {
                 Text("New Tab").font(.system(size: 13))
                 Spacer()
             }
-            .foregroundStyle(Theme.frameTextMuted(activeSpace?.accent))
-            .padding(.horizontal, 8).frame(height: 30)
+            .foregroundStyle(Theme.frameTextMuted(spaceAccent))
+            .padding(.horizontal, 8).frame(height: Theme.look.density.rowHeight)
             .contentShape(Rectangle())
-            .modifier(ChromeHover(accentHex: activeSpace?.accent, radius: 8))
+            .modifier(ChromeHover(accentHex: spaceAccent, radius: 8))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("New Tab")
@@ -447,11 +487,11 @@ struct SidebarView: View {
     private var spaceBar: some View {
         VStack(spacing: 0) {
             SpaceSwitcher(
-                model: model, accentHex: activeSpace?.accent,
+                model: model, accentHex: spaceAccent,
                 select: { id in model.activeSpaceId = id; browser.currentSpaceId = id },
                 onNew: onNewSpace,
                 edit: { editSpace($0) }, rename: { promptRenameSpace($0) }, delete: { confirmDeleteSpace($0) })
-            .padding(.horizontal, 12).padding(.vertical, 9)
+            .padding(.horizontal, 8).padding(.vertical, 9)
         }
     }
 }
@@ -472,7 +512,7 @@ private struct SpaceSwitcher: View {
 
     private let full: CGFloat = 32
     private let gap: CGFloat = 6
-    private let plusW: CGFloat = 30
+    private let plusW: CGFloat = 28
 
     private func spaceA11yLabel(_ space: Space) -> String {
         var l = space.name
@@ -613,7 +653,7 @@ private struct SpaceTile: View {
     private var orb: some View {
         let d: CGFloat = active ? 20 : 16
         return Group {
-            if let img = Theme.meshImage(space.accent, mode: .gradient) {
+            if let img = Theme.meshImage(space.accent, hex2: space.accent2, mode: .gradient) {
                 Image(decorative: img, scale: 1).resizable().scaledToFill()
             }
         }
@@ -831,12 +871,20 @@ private struct TabRow: View {
                     .onExitCommand { editing = false }   // Esc cancels
                     .onChange(of: nameFocused) { f in if !f { commitRename() } }
             } else {
+                // Titles use the whole row. On hover the end fades out under the close button, rather than re-truncating and jumping.
                 Text(tab.displayTitle)
                     .font(.system(size: 13))
                     .foregroundStyle(onSolidPill ? Color.black.opacity(0.88) : active ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex))
                     .lineLimit(1).truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .mask {
+                        HStack(spacing: 0) {
+                            Color.black
+                            LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: hover ? 18 : 0)
+                            Color.clear.frame(width: hover ? 20 : 0)
+                        }
+                    }
             }
-            Spacer(minLength: 0)
             // Camera / microphone / screen in-use indicator (privacy dot, like Chrome/Safari).
             if tab.isCapturing {
                 Image(systemName: tab.capturingScreen ? "record.circle.fill" : (tab.capturingCamera ? "video.fill" : "mic.fill"))
@@ -854,34 +902,32 @@ private struct TabRow: View {
                 }.buttonStyle(.plain).help(tab.muted ? "Unmute" : "Mute")
                 .accessibilityLabel(tab.muted ? "Unmute tab" : "Mute tab")
             }
-            // Fixed-size trailing slot: hovering reveals the close button WITHOUT shifting the row
-            // (the slot is always 18×18). Spinner shows while loading & not hovered.
-            ZStack {
-                if tab.isLoading && !hover {
-                    ProgressView().controlSize(.small).scaleEffect(0.55)
-                }
-                Button(action: close) {
-                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(onSolidPill ? Color.black.opacity(0.55) : Theme.frameTextMuted(accentHex))
-                        .frame(width: 20, height: 20)
-                        .background(onSolidPill ? Color.black.opacity(0.06) : Theme.framePill(accentHex, active: false),
-                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close tab")
-                .opacity(hover ? 1 : 0)
-                .allowsHitTesting(hover)
+            if tab.isLoading && !hover {
+                ProgressView().controlSize(.small).scaleEffect(0.55).frame(width: 20, height: 20)
             }
-            .frame(width: 20, height: 20)
         }
-        .padding(.horizontal, 8).frame(minHeight: 32)
+        .padding(.horizontal, 8).frame(minHeight: Theme.look.density.rowHeight)
+        .overlay(alignment: .trailing) {
+            Button(action: close) {
+                Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(onSolidPill ? Color.black.opacity(0.55) : Theme.frameTextMuted(accentHex))
+                    .frame(width: 20, height: 20)
+                    .background(onSolidPill ? Color.black.opacity(0.06) : Theme.framePill(accentHex, active: false),
+                                in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close tab")
+            .opacity(hover ? 1 : 0)
+            .allowsHitTesting(hover)
+            .padding(.trailing, 6)
+        }
         .padding(.leading, indented ? 14 : 0)                 // nested under a folder (Arc)
         .background(
             Group {
                 if active {
                     if let ns = pillNamespace {
-                        ActiveTabPill(accentHex: accentHex).matchedGeometryEffect(id: "activeTabPill", in: ns)
+                        ActiveTabPill(accentHex: accentHex).matchedGeometryEffect(id: "activeTabPill-\(tab.spaceId ?? "")", in: ns)
                     } else { ActiveTabPill(accentHex: accentHex) }
                 } else if hover {
                     RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.framePill(accentHex, active: false))
@@ -1278,27 +1324,53 @@ struct TabEntryDragView: View {
     }
 }
 
-/// Back / forward / reload, when the address lives in the sidebar. Acts on the focused pane.
+/// Lets the empty part of the sidebar's top strip move the window, and double-click zoom it, as a title bar does.
+private struct WindowDragArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { DragView() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+    private final class DragView: NSView {
+        override var mouseDownCanMoveWindow: Bool { true }
+        override func mouseDown(with event: NSEvent) {
+            guard let w = window else { return }
+            if event.clickCount == 2 {
+                switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+                case "Minimize": w.miniaturize(nil)
+                case "None": break
+                default: MelonWindowZoom.toggle(w)
+                }
+                return
+            }
+            w.performDrag(with: event)
+        }
+    }
+}
+
+/// Back / forward / reload, when the address lives in the sidebar. Acts on the focused pane; a tool has no history and
+/// isn't reloadable, so these stay in place but dimmed.
 private struct SidebarNavCluster: View {
     @ObservedObject var browser: BrowserModel
     @ObservedObject private var downloads = DownloadsManager.shared
     var accentHex: String?
-    @State private var showDownloads = false
+    @State private var downloadsAnchor = PanelAnchor()
 
     private var id: UUID? { browser.activeTabId }
     private var info: TabInfo? { id.flatMap { browser.info($0) } }
+    private var isTool: Bool { info?.kind == .tool }
 
     var body: some View {
         HStack(spacing: 0) {
             if !downloads.items.isEmpty {
-                Button { showDownloads.toggle() } label: { icon(downloads.hasActive ? "arrow.down.circle.fill" : "arrow.down.circle", true) }
-                    .buttonStyle(ChromeButtonStyle(accentHex: accentHex)).help("Downloads").accessibilityLabel("Downloads")
-                    .popover(isPresented: $showDownloads, arrowEdge: .bottom) { DownloadsPopover(model: downloads).onExitCommand { showDownloads = false } }
+                Button { DownloadsPopover.toggle(from: downloadsAnchor, model: downloads) } label: {
+                    icon(downloads.hasActive ? "arrow.down.circle.fill" : "arrow.down.circle", true)
+                }
+                .buttonStyle(ChromeButtonStyle(accentHex: accentHex))
+                .background(PanelAnchorReader(anchor: downloadsAnchor))
+                .help("Downloads").accessibilityLabel("Downloads")
             }
-            button("chevron.backward", "Back", info?.canGoBack ?? false) { if let id { browser.back(id) } }
-            button("chevron.forward", "Forward", info?.canGoForward ?? false) { if let id { browser.forward(id) } }
-            let loading = info?.isLoading == true
-            button(loading ? "xmark" : "arrow.clockwise", loading ? "Stop Loading" : "Reload", info != nil) {
+            button("chevron.backward", "Back", !isTool && (info?.canGoBack ?? false)) { if let id { browser.back(id) } }
+            button("chevron.forward", "Forward", !isTool && (info?.canGoForward ?? false)) { if let id { browser.forward(id) } }
+            let loading = info?.isLoading == true && !isTool
+            button(loading ? "xmark" : "arrow.clockwise", loading ? "Stop Loading" : "Reload", info != nil && !isTool) {
                 if let id { if loading { browser.stop(id) } else { browser.reload(id) } }
             }
         }
@@ -1315,24 +1387,96 @@ private struct SidebarNavCluster: View {
     }
 }
 
-/// The address field, in the sidebar (Arc / Zen): site + security on the left, page controls on the right.
+/// A tiny map of the split's layout with the focused pane lit, so the sidebar field says which pane it's speaking for.
+private struct SplitFocusGlyph: View {
+    let node: PaneNode
+    let focused: UUID?
+    let ink: Color
+    var body: some View { cell(node) }
+
+    private func cell(_ n: PaneNode) -> AnyView {
+        if let id = n.tabId {
+            return AnyView(RoundedRectangle(cornerRadius: 1, style: .continuous).fill(ink.opacity(id == focused ? 1 : 0.28)))
+        }
+        let kids = n.children.indices.map { cell(n.children[$0]) }
+        if n.axis == .horizontal {
+            return AnyView(HStack(spacing: 1) { ForEach(kids.indices, id: \.self) { kids[$0] } })
+        }
+        return AnyView(VStack(spacing: 1) { ForEach(kids.indices, id: \.self) { kids[$0] } })
+    }
+}
+
+/// The address field in the sidebar (Arc / Zen). It always speaks for the focused pane:
+/// - A page shows its site and security state; clicking edits that pane's address.
+/// - A split adds a mini map of the panes, with the focused one lit. Each pane keeps a small label of its own.
+/// - A tool (terminal, editor, files…) has no address to edit. The field shows the tool and what it's working on, and
+///   clicking starts a new search rather than replacing the tool.
 private struct SidebarAddressField: View {
     @ObservedObject var browser: BrowserModel
+    @ObservedObject private var inset = ChromeInset.shared
     var accentHex: String?
-    var open: () -> Void
+    var open: (CommandBarMode) -> Void
     @State private var hover = false
 
     private var id: UUID? { browser.activeTabId }
     private var info: TabInfo? { id.flatMap { browser.info($0) } }
+    private var isTool: Bool { info?.kind == .tool }
+    private var splitTree: PaneNode? { browser.isSplit ? browser.paneTree : nil }
+
+    /// Tools read as "harvest.ts · Editor", web pages as their host.
+    private var label: (main: String, detail: String?) {
+        guard isTool else { return (PaneHeader.addressText(for: info), nil) }
+        let name = PaneHeader.toolName(for: info?.url ?? "") ?? ToolHeader.kind(of: info).capitalized
+        let title = ToolHeader.title(of: info)
+        return title == name ? (name, nil) : (title, name)
+    }
 
     var body: some View {
         let hasURL = !(info?.url.isEmpty ?? true)
         HStack(spacing: 7) {
+            leading(hasURL: hasURL).frame(width: 15)
+            HStack(spacing: 5) {
+                Text(label.main)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(hasURL ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex))
+                    .lineLimit(1).truncationMode(.middle)
+                if let d = label.detail {
+                    Text(d).font(.system(size: 11)).foregroundStyle(Theme.frameTextFaint(accentHex)).lineLimit(1).layoutPriority(-1)
+                }
+            }
+            Spacer(minLength: 0)
+            if #available(macOS 13.0, *) { RecordingStopPill() }
+            trailing
+        }
+        .padding(.leading, 10).padding(.trailing, 2).frame(height: 34)
+        .background(Theme.frameField(accentHex, hover: hover), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(alignment: .bottom) { progress }
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .onHover { hover = $0 }
+        .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
+        .onTapGesture(perform: activate)
+        .contextMenu {
+            if !isTool, hasURL, let id { Button("Copy Link") { browser.copyLink(id) } }
+            if let id, browser.isSplit { Button("Separate Tab") { browser.separateFromSplit(id) } }
+        }
+        .a11yButton(isTool ? "Current tool: \(label.main)" : "Address bar", value: isTool ? nil : (hasURL ? (info?.url ?? "") : "Empty"),
+                    hint: isTool ? "Opens a new search" : "Opens the address bar to search or enter a web address", activate: activate)
+    }
+
+    private func activate() { open(isTool ? .newTab : .editURL) }
+
+    @ViewBuilder private func leading(hasURL: Bool) -> some View {
+        if let tree = splitTree {
+            SplitFocusGlyph(node: tree, focused: id, ink: Theme.frameText(accentHex)).frame(width: 14, height: 11)
+                .accessibilityLabel("Split view, showing the focused pane")
+        } else {
             Group {
-                if !hasURL {
+                if isTool {
+                    Image(systemName: ToolHeader.icon(ToolHeader.kind(of: info))).foregroundStyle(Theme.frameTextMuted(accentHex))
+                } else if !hasURL {
                     Image(systemName: "magnifyingglass").foregroundStyle(Theme.frameTextMuted(accentHex))
                 } else if info?.incognito == true {
-                    Image(systemName: "eyeglasses").foregroundStyle(Theme.frameText(accentHex)).help("Private tab")
+                    Image(systemName: "eyeglasses").foregroundStyle(Theme.frameText(accentHex)).help("Private window")
                 } else if PaneHeader.isInsecure(info?.url) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(Color(hex: Theme.frameIsLight(accentHex) ? 0xB4690E : 0xFFC069)).help("Not secure")
@@ -1342,26 +1486,39 @@ private struct SidebarAddressField: View {
                     Image(systemName: "globe").foregroundStyle(Theme.frameTextFaint(accentHex))
                 }
             }
-            .font(.system(size: 10.5, weight: .medium)).frame(width: 14)
-            Text(PaneHeader.addressText(for: info))
-                .font(.system(size: 12.5))
-                .foregroundStyle(hasURL ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex))
-                .lineLimit(1).truncationMode(.middle)
-            Spacer(minLength: 0)
-            if let id, #available(macOS 15.4, *) {
-                BrowserControlsButton(browser: browser, tabId: id, accentHex: accentHex,
-                                      refreshKey: (info?.url.hashValue ?? 0) ^ browser.tabs.count)
-                    .scaleEffect(0.92)
-            }
+            .font(.system(size: 10.5, weight: .medium))
         }
-        .padding(.leading, 10).padding(.trailing, 2).frame(height: 34)
-        .background(Theme.frameField(accentHex, hover: hover), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .onHover { hover = $0 }
-        .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
-        .onTapGesture(perform: open)
-        .a11yButton("Address bar", value: hasURL ? (info?.url ?? "") : "Empty",
-                    hint: "Opens the address bar to search or enter a web address", activate: open)
+    }
+
+    @ViewBuilder private var trailing: some View {
+        if let id {
+            HStack(spacing: 0) {
+                if ToolHeader.kind(of: info) == "editor" && isTool {
+                    EditorSaveButton(browser: browser, tabId: id, accentHex: accentHex)
+                }
+                if !browser.isSplit && !browser.isPrivateWindow {
+                    SplitMenuButton(browser: browser, tabId: id, accentHex: accentHex)
+                }
+                if isTool {
+                    ToolControlsButton(browser: browser, tabId: id, accentHex: accentHex)
+                } else if #available(macOS 15.4, *) {
+                    BrowserControlsButton(browser: browser, tabId: id, accentHex: accentHex,
+                                          refreshKey: (info?.url.hashValue ?? 0) ^ browser.tabs.count)
+                } else {
+                    LegacyControlsMenu(browser: browser, tabId: id, accentHex: accentHex)
+                }
+            }
+            .scaleEffect(0.92)
+        }
+    }
+
+    @ViewBuilder private var progress: some View {
+        if let t = info, t.isLoading, t.progress > 0.01, t.progress < 1, t.kind != .tool {
+            GeometryReader { g in
+                Capsule().fill(Theme.frameText(accentHex).opacity(0.7)).frame(width: g.size.width * CGFloat(t.progress), height: 1.5)
+            }
+            .frame(height: 1.5).padding(.horizontal, 6)
+        }
     }
 }
 

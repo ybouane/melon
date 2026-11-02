@@ -566,7 +566,9 @@ final class PaneView: NSView {
     }
     /// The header is JUST the address row — the window-drag strip is a SEPARATE band ABOVE it (owned by the
     /// pane, not the header) so dragging the header never moves the window.
-    private var headerH: CGFloat { Theme.addressRowHeight }
+    private var headerH: CGFloat {
+        Theme.look.address == .sidebar && ChromeInset.shared.leading == 0 ? 26 : Theme.addressRowHeight
+    }
     /// Internal tool views (terminal / screenshot / editor …) show a slim TOOL header (icon + name +
     /// zoom) instead of the address bar.
     private var toolMode = false
@@ -749,9 +751,10 @@ final class PaneView: NSView {
         // A pane at the WINDOW's top edge reserves a thin EMPTY band above its header — the window-drag /
         // double-click-maximize strip (owned by the pane, see mouseDown). The header sits BELOW it, so
         // dragging the header never moves the window. A stacked pane has no strip (sits flush to the divider).
-        let topMargin: CGFloat = atWindowTop ? (headerHidden ? inset : Theme.headerDragStrip) : 0
         // Hidden header → no header height and no gap, so the card runs to the top inset.
         let hH = headerHidden ? 0 : headerH
+        // Whatever its height, a top header stays centered on the line the traffic lights sit on.
+        let topMargin: CGFloat = atWindowTop ? (headerHidden ? inset : Theme.chromeCenterY - hH / 2) : 0
         // The clear gap between the address bar and its card (the Arc float). Tightened so the address bar
         // hugs its page instead of leaving a wide band.
         let gap = headerHidden ? 0 : min(inset, 4)

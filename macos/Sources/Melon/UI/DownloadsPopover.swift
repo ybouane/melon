@@ -5,6 +5,13 @@ import SwiftUI
 struct DownloadsPopover: View {
     @ObservedObject var model: DownloadsManager
 
+    private static let panelOwner = "downloads"
+    static func toggle(from anchor: PanelAnchor, model: DownloadsManager) {
+        if InWindowPanel.isShowing(panelOwner) { InWindowPanel.dismiss(); return }
+        guard let view = anchor.view else { return }
+        InWindowPanel.show(owner: panelOwner, from: view) { DownloadsPopover(model: model) }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
