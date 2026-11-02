@@ -63,7 +63,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         window.backgroundColor = NSColor(srgbRed: 0x17/255, green: 0x17/255, blue: 0x19/255, alpha: 1)
         window.minSize = NSSize(width: 960, height: 640)
         window.isRestorable = false   // Melon restores its own session; macOS must never reopen a private window's state
-        if role == .primary {
+        // An isolated run (tests, audits: MELON_APP_SUPPORT set) must not overwrite the user's saved window frame.
+        let isolated = ProcessInfo.processInfo.environment["MELON_APP_SUPPORT"] != nil
+        if role == .primary && !isolated {
             window.setFrameAutosaveName("MelonMainWindowV4")
             // Restore the last session's window frame; only fall back to a centered default on first launch
             // (setFrameAutosaveName alone enables SAVING but doesn't RESTORE — that needs setFrameUsingName).
@@ -429,7 +431,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // Setting contentViewController RESIZES the window to fit the (empty) root view — so re-restore the
         // saved frame here (the init's restore happens before this and gets clobbered). First launch → a
         // sensible default size, centered.
-        if role == .primary, window?.setFrameUsingName("MelonMainWindowV4") != true {
+        if role == .primary, ProcessInfo.processInfo.environment["MELON_APP_SUPPORT"] != nil || window?.setFrameUsingName("MelonMainWindowV4") != true {
             window?.setContentSize(NSSize(width: 1380, height: 900)); window?.center()
         }
         NotificationCenter.default.addObserver(self, selector: #selector(appearanceChanged),
