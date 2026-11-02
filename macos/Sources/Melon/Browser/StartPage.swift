@@ -6,7 +6,8 @@ enum StartPage {
     /// Built per load so the page wears the active Space's own gradient, not a fixed navy unrelated to the chrome around it.
     static var html: String {
         let light = Theme.look.mode == .paper
-        let mesh = Theme.cssMesh(Theme.look.accentHex)
+        let priv = Theme.look.isPrivate
+        let mesh = Theme.cssMesh(priv ? Theme.privateAccent : Theme.look.accentHex, hex2: priv ? nil : Theme.look.accent2Hex)
         let ink = light ? "20,20,24" : "255,255,255"
         return """
     <!doctype html><html><head><meta charset="utf-8">
@@ -33,9 +34,8 @@ enum StartPage {
             background:rgba(\(ink),.12); box-shadow:inset 0 0 0 .5px rgba(\(ink),.18); }
     </style></head>
     <body><div class="wrap">
-      <img class="mark" src="\(Branding.logoDataURI)" alt="Melon" />
-      <h1>Melon</h1>
-      <p>Your project-centric, AI-first browser.</p>
+      \(priv ? "<h1>Private window</h1><p>Your history, cookies and site data are deleted when you close all private windows.<br>Downloads and bookmarks are kept.</p>"
+              : "<img class=\"mark\" src=\"\(Branding.logoDataURI)\" alt=\"Melon\" /><h1>Melon</h1><p>Your project-centric, AI-first browser.</p>")
       <div class="hint"><span><kbd>⌘ T</kbd> Go somewhere</span><span><kbd>⌘ L</kbd> Type a URL</span></div>
     </div></body></html>
     """

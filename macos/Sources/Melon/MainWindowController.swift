@@ -22,8 +22,27 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var splitVC: NSSplitViewController!
     private var chromeBackground: ChromeBackgroundView!
     private var cancellables: Set<AnyCancellable> = []
+    /// The first window owns session restore; other windows start with one tab; private windows also record nothing.
+    enum Role { case primary, secondary, privateBrowsing }
+    private(set) var role: Role = .primary
+    var isPrivate: Bool { role == .privateBrowsing }
 
-    convenience init() {
+    /// The browser window in front, looking through child panels (command bar, peek) to their parent window.
+    static var frontmost: MainWindowController? {
+        func owner(_ w: NSWindow?) -> MainWindowController? {
+            var cur = w
+            while let c = cur {
+                if let m = c.windowController as? MainWindowController { return m }
+                cur = c.parent
+            }
+            return nil
+        }
+        return owner(NSApp.keyWindow) ?? owner(NSApp.mainWindow)
+            ?? NSApp.orderedWindows.lazy.compactMap { $0.windowController as? MainWindowController }.first
+    }
+    private static var all: [MainWindowController] { NSApp.windows.compactMap { $0.windowController as? MainWindowController } }
+
+    convenience init(role: Role = .primary) {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1340, height: 860),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -43,25 +62,41 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         window.isMovable = true
         window.backgroundColor = NSColor(srgbRed: 0x17/255, green: 0x17/255, blue: 0x19/255, alpha: 1)
         window.minSize = NSSize(width: 960, height: 640)
-        window.setFrameAutosaveName("MelonMainWindowV4")
-        // Restore the last session's window frame; only fall back to a centered default on first launch
-        // (setFrameAutosaveName alone enables SAVING but doesn't RESTORE — that needs setFrameUsingName).
-        if !window.setFrameUsingName("MelonMainWindowV4") {
-            window.setContentSize(NSSize(width: 1380, height: 900))
-            window.center()
+        window.isRestorable = false   // Melon restores its own session; macOS must never reopen a private window's state
+        if role == .primary {
+            window.setFrameAutosaveName("MelonMainWindowV4")
+            // Restore the last session's window frame; only fall back to a centered default on first launch
+            // (setFrameAutosaveName alone enables SAVING but doesn't RESTORE — that needs setFrameUsingName).
+            if !window.setFrameUsingName("MelonMainWindowV4") {
+                window.setContentSize(NSSize(width: 1380, height: 900))
+                window.center()
+            }
         }
         self.init(window: window)
+        self.role = role
         // Keep the RESTORED frame: NSWindowController cascades (offsets) the window on showWindow by default,
         // which was overriding the autosaved position so the window never reopened where it was left.
         shouldCascadeWindows = false
         window.delegate = self   // defines the zoom "standard frame" → reliable double-click maximize⇄restore
-        browser.history = history
+        browser.isPrivateWindow = isPrivate
+        browser.history = isPrivate ? nil : history
         browser.bookmarks = bookmarks
-        browser.session = session
-        ImportSheetController.shared.attach(bookmarks: bookmarks, history: history, model: model)
+        browser.session = role == .primary ? session : nil
+        browser.onPrivateWindowEmptied = { [weak self] in self?.window?.performClose(nil) }
+        if role == .primary { ImportSheetController.shared.attach(bookmarks: bookmarks, history: history, model: model) }
         buildUI()
-        model.start()
+        if !isPrivate { model.start() }
         bind()
+        placeTrafficLights()
+        guard role == .primary else {
+            // A new window opens beside the one in front, at the same size.
+            let from = Self.frontmost?.window?.frame
+            let size = from?.size ?? NSSize(width: 1380, height: 900)
+            window.setFrame(NSRect(origin: from.map { NSPoint(x: $0.minX + 28, y: $0.minY - 28) } ?? .zero, size: size), display: false)
+            if from == nil { window.center() }
+            browser.newTab()
+            return
+        }
         // Restore last session, else open one tab. Dev override: --melon-open <url> or MELON_OPEN_URL.
         let overrideURL = Self.argValue("--melon-open") ?? ProcessInfo.processInfo.environment["MELON_OPEN_URL"]
         if let s = overrideURL, !s.isEmpty, let u = URL(string: s) {
@@ -275,6 +310,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             at(16.0) { NSLog("[Melon] tabcycle: re-open after closes"); _ = self.browser.newTab(url: URL(string: "https://example.org")) }
             at(18.0) { NSLog("[Melon] tabcycle: COMPLETE — survived open+close cycle") }
         }
+        // Dev: --melon-test-private proves a private window's data doesn't outlive it and doesn't reach this window: it sets
+        // a cookie in a private window, closes every private window, then reads the cookie back from a new one.
+        if let page = Self.argValue("--melon-test-private"), let url = URL(string: page) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in self?.runPrivateWindowTest(url) }
+        }
         // Dev: --melon-selftest exercises the LOGIC behind the gesture-driven features (drag-to-split,
         // move-to-end, pin-persists, View-Source/Print/Open-in-new-tab context actions) through the same
         // model/engine paths the gestures call, and writes PASS/FAIL to /tmp/melon-selftest.txt. The
@@ -290,6 +330,40 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 case "commandbar": self?.showCommandBar(.newTab)
                 case "find": self?.findCommand(nil)
                 default: break
+                }
+            }
+        }
+    }
+
+    private func runPrivateWindowTest(_ url: URL) {
+        func eval(_ b: BrowserModel, _ js: String, _ done: @escaping (String) -> Void) { b.evalActive(js) { done($0 ?? "<nil>") } }
+        newPrivateWindowCommand(nil)
+        guard let first = Self.frontmost, first.isPrivate else { NSLog("[Melon] private-test: FAIL no private window"); return }
+        first.commandBar.dismiss()
+        first.browser.go(url.absoluteString)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+            eval(first.browser, "document.cookie='melonPrivate=1;path=/';({cookie:document.cookie})") { set in
+                NSLog("[Melon] private-test: set in private window → \(set); incognito=\(first.browser.activeTab?.incognito == true)")
+                // Close it first: a page in a window that isn't frontmost may not answer script calls.
+                first.window?.performClose(nil)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                    if let id = self.browser.activeTabId { self.browser.load(id, url) } else { self.browser.newTab(url: url) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                        eval(self.browser, "({cookie:document.cookie})") { normal in
+                            NSLog("[Melon] private-test: seen from normal window → \(normal)")
+                            self.newPrivateWindowCommand(nil)
+                            guard let second = Self.frontmost, second.isPrivate else { return }
+                            second.commandBar.dismiss()
+                            second.browser.go(url.absoluteString)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                                eval(second.browser, "({cookie:document.cookie})") { after in
+                                    NSLog("[Melon] private-test: new private window after closing the last → \(after)")
+                                    let leaked = self.history.recent(100).filter { $0.url.contains("cookie.localhost") }.count
+                                    NSLog("[Melon] private-test: DONE windows=\(Self.all.count) private-history-entries=\(leaked == 1 ? "only the normal visit" : String(leaked))")
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -355,7 +429,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // Setting contentViewController RESIZES the window to fit the (empty) root view — so re-restore the
         // saved frame here (the init's restore happens before this and gets clobbered). First launch → a
         // sensible default size, centered.
-        if window?.setFrameUsingName("MelonMainWindowV4") != true {
+        if role == .primary, window?.setFrameUsingName("MelonMainWindowV4") != true {
             window?.setContentSize(NSSize(width: 1380, height: 900)); window?.center()
         }
         NotificationCenter.default.addObserver(self, selector: #selector(appearanceChanged),
@@ -368,7 +442,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
         // Paint the LAST session's Space color immediately (before the window shows + before the Core
         // sends spaces) so the window opens already in the right tone — no slate flash / load delay.
-        let cached = UserDefaults.standard.string(forKey: "melon.lastAccentHex")
+        let cached = isPrivate ? Theme.privateAccent : UserDefaults.standard.string(forKey: "melon.lastAccentHex")
         lastAccentHex = .some(cached)
         applyAppearance()            // sets mode (noise/glass) + opacity + the cached frame color
         browser.accentHex = cached   // seed the per-pane header tint too, so the WHOLE chrome opens in the
@@ -377,8 +451,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// Called after the window is shown (frame restored), so the sidebar width isn't clobbered by
     /// the autosaved frame restore.
-    func applyInitialLayout() {
+    func applyWindowLayout() {
         splitVC.splitView.setPosition(240, ofDividerAt: 0)   // Arc's default sidebar width
+        placeTrafficLights()
+    }
+
+    /// The engine hooks are process-wide, so they're installed once and act on whichever window is in front.
+    func applyInitialLayout() {
+        applyWindowLayout()
         // Dev: --melon-open-settings pops the Settings window (to screenshot the appearance picker).
         if CommandLine.arguments.contains("--melon-open-settings") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in self?.showSettingsCommand(nil) }
@@ -403,24 +483,26 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // Context-menu / renderer actions the engine can't do itself (Melon owns tabs + the print
         // path): Open Link/Image in New Tab, Search the web, target=_blank, window.open, View Page
         // Source, Print. The engine relays them here.
-        EngineBridge.shared.engine?.setContextMenuObserver? { [weak self] action, url in
-            DispatchQueue.main.async { self?.handleContextAction(action, url) }
+        EngineBridge.shared.engine?.setContextMenuObserver? { action, url in
+            DispatchQueue.main.async { Self.frontmost?.handleContextAction(action, url) }
         }
         // EXTENSION-initiated tabs (chrome.tabs.create/remove drive the host Browser strip directly, not
         // the context-menu path above). The engine ADOPTS the new tab (preserving its chrome.tabs id) and
         // hands us its view to peek; on extension-remove it asks us to close that peek.
         EngineBridge.shared.engine?.setEngineTabAdoptObserver? { [weak self] view, url, asPeek in
             DispatchQueue.main.async {
-                if asPeek { self?.peekAdoptedEngineTab(view, url) }   // chrome-extension:// → Little Melon
-                else { self?.browser.adoptEngineViewAsTab(view: view, url: url) }  // http(s) → regular tab
+                // Extensions don't run in private windows, so an extension's tab always belongs in a normal one.
+                let target = Self.all.first { !$0.isPrivate } ?? self
+                if asPeek { target?.peekAdoptedEngineTab(view, url) }   // chrome-extension:// → Little Melon
+                else { target?.browser.adoptEngineViewAsTab(view: view, url: url) }  // http(s) → regular tab
             }
         }
-        EngineBridge.shared.engine?.setEngineTabDropObserver? { [weak self] view in
-            DispatchQueue.main.async { self?.closeEngineHostedView(view) }
+        EngineBridge.shared.engine?.setEngineTabDropObserver? { view in
+            DispatchQueue.main.async { for wc in Self.all { wc.closeEngineHostedView(view) } }
         }
         // Clicking INSIDE a webview focuses its pane (not just clicking the address bar) — key in split view.
-        EngineBridge.shared.engine?.setWebContentsFocusedObserver? { [weak self] view in
-            DispatchQueue.main.async { self?.browser.focusPaneHostingEngineView(view) }
+        EngineBridge.shared.engine?.setWebContentsFocusedObserver? { view in
+            DispatchQueue.main.async { for wc in Self.all { wc.browser.focusPaneHostingEngineView(view) } }
         }
         // Inspecting an extension popup pins the popover open so it survives DevTools stealing focus; when
         // that DevTools window closes, un-pin so the normal dismiss-on-blur resumes.
@@ -435,8 +517,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // each request here; we show an Arc-style card and the decision is persisted per Space.
         PermissionPromptController.shared.install()
         // Chrome's password engine: native Save/Update banner + one-time legacy-store import.
-        PasswordPromptController.shared.install(hostView: { [weak self] in self?.browser.hostView })
-        AutofillPromptController.shared.install(hostView: { [weak self] in self?.browser.hostView })
+        PasswordPromptController.shared.install(hostView: { Self.frontmost?.browser.hostView })
+        AutofillPromptController.shared.install(hostView: { Self.frontmost?.browser.hostView })
         WebAppsController.shared.install(hostView: { [weak self] in self?.browser.hostView }, model: { [weak self] in self?.browser },
                                          activeSpace: { [weak self] in self?.model.activeSpaceId })
     }
@@ -446,7 +528,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private func peekAdoptedEngineTab(_ view: NSView, _ url: String) {
         guard let window = self.window else { return }
         let host = TabFactory.makeAdopting(view: view, spaceId: browser.currentSpaceId, url: url)
-        littleArc.present(adopting: host, url: URL(string: url) ?? BrowserModel.startPage, over: window) { [weak self] u in
+        littleArc.present(adopting: host, url: URL(string: url) ?? BrowserModel.startPage, over: window,
+                          onSplit: { [weak self] u in self?.browser.openInSplitWithCurrent(u) }) { [weak self] u in
             self?.browser.newTab(url: u)
         }
     }
@@ -599,8 +682,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
         let btn = NSButton(image: NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Show Sidebar") ?? NSImage(),
                            target: self, action: #selector(showSidebarTapped))
-        btn.isBordered = false; btn.bezelStyle = .regularSquare; btn.contentTintColor = .secondaryLabelColor
-        btn.frame = NSRect(x: 74, y: cv.bounds.height - 32, width: 26, height: 26)
+        btn.isBordered = false; btn.bezelStyle = .regularSquare
+        btn.contentTintColor = NSColor(Theme.frameText(lastAccentHex.flatMap { $0 }))
+        btn.frame = NSRect(x: 74, y: cv.bounds.height - Theme.chromeCenterY - 13, width: 26, height: 26)
         btn.autoresizingMask = [.minYMargin]
         btn.toolTip = "Show Sidebar"
         cv.addSubview(btn)
@@ -662,13 +746,62 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// Paint the active Space's chrome: the shared background view behind every region, plus the window background (which
     /// shows under the title bar). When `animated`, the background cross-fades (Arc's smooth Space switch).
-    private func applyFrameColor(_ accentHex: String?, animated: Bool = false) {
+    private func applyFrameColor(_ accentHex: String?, hex2: String?? = nil, background: String?? = nil, animated: Bool = false) {
         let p = Prefs.shared
-        let mode = p.effectiveAppearanceMode
+        let space = isPrivate ? nil : model.spaces.first { $0.id == model.activeSpaceId }
+        // A live preview from the Space editor passes its own values; otherwise they come from the Space.
+        let mode: AppearanceMode = isPrivate ? .midnight : p.effectiveMode(spaceBackground: background ?? space?.background)
+        let second = isPrivate ? nil : (hex2 ?? space?.accent2)
+        let modeChanged = Theme.look.mode != mode
+        Theme.look.mode = mode
         Theme.look.accentHex = accentHex
+        Theme.look.accent2Hex = second
+        Theme.look.isPrivate = isPrivate
+        window?.isOpaque = !mode.isTranslucent
         window?.backgroundColor = mode.isTranslucent ? .clear : Theme.nsFrame(accentHex)
-        chromeBackground?.apply(hex: accentHex, mode: mode, frost: CGFloat(p.glassFrost), noise: CGFloat(p.noiseAmount),
+        // Native menus and sheets opened from this window match its chrome rather than the system setting.
+        window?.appearance = NSAppearance(named: mode == .paper ? .aqua : .darkAqua)
+        showSidebarBtn?.contentTintColor = NSColor(Theme.frameText(accentHex))
+        chromeBackground?.apply(hex: accentHex, hex2: second, mode: mode, frost: CGFloat(p.glassFrost), noise: CGFloat(p.noiseAmount),
                                 animated: animated && !A11y.reduceMotion)
+        if modeChanged {
+            A11yState.shared.refresh()   // Paper flips ink and floating surfaces, and SwiftUI won't see that on its own
+            browser.pushToolTheme()
+        }
+        placeTrafficLights()
+    }
+
+    /// Centers the traffic lights on the line the sidebar toggle and pane headers share. AppKit re-lays them out on
+    /// resize and full screen, so this runs again from the window delegate.
+    private func placeTrafficLights() {
+        guard let w = window, !w.styleMask.contains(.fullScreen),
+              let close = w.standardWindowButton(.closeButton), let mini = w.standardWindowButton(.miniaturizeButton),
+              let zoom = w.standardWindowButton(.zoomButton), let bar = close.superview?.superview else { return }
+        let barHeight = Theme.chromeCenterY * 2
+        var f = bar.frame
+        f.size.height = barHeight
+        f.origin.y = w.frame.height - barHeight
+        if bar.frame != f { bar.frame = f }
+        let step = mini.frame.minX - close.frame.minX
+        for (i, b) in [close, mini, zoom].enumerated() {
+            b.setFrameOrigin(NSPoint(x: Theme.chromeLeading + CGFloat(i) * step, y: (barHeight - b.frame.height) / 2))
+        }
+    }
+    func windowDidResize(_ notification: Notification) { placeTrafficLights() }
+    func windowDidExitFullScreen(_ notification: Notification) { placeTrafficLights() }
+
+    /// Theme.look is shared, so the window coming forward puts its own look back.
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard Self.all.count > 1 else { return }
+        applyFrameColor(lastAccentHex.flatMap { $0 })
+        A11yState.shared.refresh()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard role != .primary else { return }
+        browser.tearDownForWindowClose()
+        // Released on the next turn: the close is still using this controller's window.
+        DispatchQueue.main.async { [self] in AppDelegate.extraWindows.removeAll { $0 === self } }
     }
 
     private var a11yObserver: NSObjectProtocol?
@@ -676,10 +809,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// Apply the browser-wide appearance (noise vs glass) + per-mode intensity from Prefs to the chrome.
     private func applyAppearance() {
-        window?.isOpaque = !Prefs.shared.effectiveAppearanceMode.isTranslucent
         applyFrameColor(lastAccentHex.flatMap { $0 })   // re-apply so the window bg / background match the mode
         A11yState.shared.refresh()                      // SwiftUI chrome re-reads Theme.look
         NotificationCenter.default.post(name: .melonChromeLayoutChanged, object: nil)
+        browser.pushToolTheme()
     }
 
     /// Recompute the frame tint from the CURRENT active Space — call when the active Space changes OR
@@ -728,6 +861,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func syncActiveSpaceAccent() {
+        guard !isPrivate else { return }
         let space = model.spaces.first { $0.id == model.activeSpaceId }
         browser.accentHex = space?.accent           // per-pane header tint follows the space
         let animate = (lastAccentHex != nil) && (lastAccentHex! != space?.accent)
@@ -741,7 +875,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         model.$activeSpaceId
             .receive(on: RunLoop.main)
             .sink { [weak self] id in
-                guard let self else { return }
+                guard let self, !self.isPrivate else { return }
                 // Apply the new Space's accent FIRST, then switch the content. The focused-pane border in
                 // TabHostView is AppKit and only re-reads browser.accentHex when refreshContent re-lays the
                 // panes — which currentSpaceId triggers — so the accent must already be updated by then, or
@@ -763,7 +897,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         model.$spaces
             .receive(on: RunLoop.main)
             .sink { [weak self] spaces in
-                self?.syncActiveSpaceAccent(); self?.browser.hostView?.refreshPaneAccents()
+                guard let self, !self.isPrivate else { return }
+                self.syncActiveSpaceAccent(); self.browser.hostView?.refreshPaneAccents()
                 // One-time import of the legacy Keychain password store into each Space's Chrome login DB.
                 PasswordMigration.runIfNeeded(spaces: spaces)
             }
@@ -773,10 +908,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         model.$livePreviewAccent
             .receive(on: RunLoop.main)
             .sink { [weak self] preview in
-                guard let self else { return }
+                guard let self, !self.isPrivate else { return }
                 if let preview, preview.id == self.model.activeSpaceId {
                     self.browser.accentHex = preview.hex
-                    self.applyFrameColor(preview.hex, animated: false)
+                    self.applyFrameColor(preview.hex, hex2: .some(preview.hex2), background: .some(preview.background), animated: false)
                 } else {
                     self.syncActiveSpaceAccent()
                 }
@@ -788,7 +923,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         NotificationCenter.default.publisher(for: .melonOpenInNewTab)
             .compactMap { $0.object as? URL }
             .receive(on: RunLoop.main)
-            .sink { [weak self] url in if self?.openToolURL(url) != true { self?.browser.newTab(url: url) } }
+            .sink { [weak self] url in
+                guard let self, Self.frontmost === self else { return }
+                if !self.openToolURL(url) { self.browser.newTab(url: url) }
+            }
             .store(in: &cancellables)
 
         // Browser keyboard shortcuts. Melon's NSApplication is Chromium's `BrowserCrApplication`,
@@ -851,9 +989,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         switch (shift, key) {
         case (false, "t"): showCommandBar(.newTab)
         case (true,  "t"): browser.reopenClosedTab()
-        case (true,  "p"): newPrivateTabCommand(nil)
+        case (true,  "p"): newPrivateWindowCommand(nil)
         case (false, "n"): newWindowCommand(nil)
-        case (true,  "n"): promptNewSpace()
+        case (true,  "n"): if !isPrivate { promptNewSpace() }
         case (false, "l"): showCommandBar(.editURL)
         case (false, "o"): openFileCommand(nil)
         case (false, "p"): printCommand(nil)
@@ -905,7 +1043,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    private func showCommandBar(_ mode: CommandBarMode, target: UUID? = nil) {
+    func showCommandBar(_ mode: CommandBarMode, target: UUID? = nil) {
         guard let window else { return }
         let targetId = target ?? browser.activeTabId
         let initial = mode == .editURL ? (targetId.flatMap { browser.info($0)?.url } ?? "") : ""
@@ -931,9 +1069,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     self.browser.select(id)
                 }))
         }
-        var seen = Set(cands.map { $0.subtitle })
-        for h in history.recent(40) where !seen.contains(h.url) {
-            seen.insert(h.url)
+        // A page that's already open offers "Switch to Tab" only, and http/https/www/trailing-slash variants count as one.
+        var seen = Set(browser.tabs.map { CommandCandidate.pageKey($0.url) })
+        for h in history.recent(40) where !seen.contains(CommandCandidate.pageKey(h.url)) {
+            seen.insert(CommandCandidate.pageKey(h.url))
             let u = h.url
             cands.append(CommandCandidate(icon: "clock", faviconURL: h.faviconURL,
                 title: h.title.isEmpty ? h.url : h.title, subtitle: h.url,
@@ -955,21 +1094,27 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             // Quick-launch the workspace tools as native tabs (PLAN.md §1.3) — these are the omnibar's
             // "open a new terminal / agent / files" launchers. `openTool` honours ⌥⏎ (split) / ⌘⏎ (background),
             // so the modifier-Enter routing works for native web-app tabs too — not just web pages.
-            action("terminal", "New Terminal") { [weak self] in self?.openTool("terminal") }
-            action("sparkles", "New Agent") { [weak self] in self?.openTool("agents") }
-            action("arrow.triangle.branch", "Source Control (Git)") { [weak self] in self?.openTool("git") }
-            action("folder.fill", "File Explorer") { [weak self] in self?.openTool("files") }
-            action("note.text", "Notes") { [weak self] in self?.openTool("notes") }
-            action("checklist", "Tasks") { [weak self] in self?.openTool("tasks") }
-            action("folder", "Find File…") { [weak self] in
-                guard let self, let window = self.window else { return }
-                FilePickerController.shared.present(model: self.model, browser: self.browser, over: window)
+            // Tools and Spaces belong to a project, which a private window deliberately doesn't have.
+            if !isPrivate {
+                action("terminal", "New Terminal") { [weak self] in self?.openTool("terminal") }
+                action("sparkles", "New Agent") { [weak self] in self?.openTool("agents") }
+                action("arrow.triangle.branch", "Source Control (Git)") { [weak self] in self?.openTool("git") }
+                action("folder.fill", "File Explorer") { [weak self] in self?.openTool("files") }
+                action("note.text", "Notes") { [weak self] in self?.openTool("notes") }
+                action("checklist", "Tasks") { [weak self] in self?.openTool("tasks") }
+                action("folder", "Find File…") { [weak self] in
+                    guard let self, let window = self.window else { return }
+                    FilePickerController.shared.present(model: self.model, browser: self.browser, over: window)
+                }
             }
             action("camera.viewfinder", "Capture Screenshot") { [weak self] in self?.captureScreenshotToEditor() }
             action("rectangle.split.2x1", "New Split View") { [weak self] in self?.browser.toggleSplit() }
-            action("square.grid.2x2", "New Space") { [weak self] in self?.promptNewSpace() }
-            action("folder.badge.plus", "New Folder") { [weak self] in self?.browser.newFolder() }
-            action("eyeglasses", "New Private Tab") { [weak self] in self?.newPrivateTabCommand(nil) }
+            if !isPrivate {
+                action("square.grid.2x2", "New Space") { [weak self] in self?.promptNewSpace() }
+                action("folder.badge.plus", "New Folder") { [weak self] in self?.browser.newFolder() }
+            }
+            action("macwindow", "New Window") { [weak self] in self?.newWindowCommand(nil) }
+            action("eyeglasses", "New Private Window") { [weak self] in self?.newPrivateWindowCommand(nil) }
             action("sidebar.left", "Toggle Sidebar") { [weak self] in self?.toggleSidebarCommand(nil) }
             action("doc.on.doc", "Copy Current URL") { [weak self] in self?.copyURLCommand(nil) }
             action("chevron.left.forwardslash.chevron.right", "View Source") { [weak self] in self?.viewSourceCommand(nil) }
@@ -1027,7 +1172,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Open a URL in a Little Arc peek window (promote → a real tab).
     func openLittleArc(_ url: URL) {
         guard let window else { return }
-        littleArc.present(url: url, over: window, spaceId: browser.currentSpaceId) { [weak self] u in
+        littleArc.present(url: url, over: window, spaceId: browser.currentSpaceId, incognito: isPrivate,
+                          onSplit: { [weak self] u in self?.browser.openInSplitWithCurrent(u) }) { [weak self] u in
             self?.browser.newTab(url: u)
         }
     }
@@ -1037,11 +1183,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     @objc func newTabCommand(_ sender: Any?)      { showCommandBar(.newTab) }
     @objc func focusAddressCommand(_ sender: Any?) { showCommandBar(.editURL) }
 
-    /// File ▸ New Private Tab (⇧⌘P) — an incognito (off-the-record) tab in the current Space, then
-    /// focus the address bar to type a URL into it. Private tabs aren't saved to the session.
-    @objc func newPrivateTabCommand(_ sender: Any?) {
-        browser.newTab(incognito: true)
-        showCommandBar(.editURL)
+    /// File ▸ New Private Window (⇧⌘P) — a separate off-the-record window, as in Arc. All private windows share one
+    /// session, which is deleted when the last of them closes. Nothing here reaches history or the saved session.
+    @objc func newPrivateWindowCommand(_ sender: Any?) {
+        let wc = MainWindowController(role: .privateBrowsing)
+        AppDelegate.extraWindows.append(wc)
+        wc.showWindow(nil); wc.window?.makeKeyAndOrderFront(nil)
+        wc.applyWindowLayout()
+        DispatchQueue.main.async { wc.showCommandBar(.editURL) }
     }
 
     /// File ▸ Open File… — pick a local file and open it in a new tab (file:// — works on both the
@@ -1190,6 +1339,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     @objc func addBookmarkCommand(_ sender: Any?) { browser.toggleBookmarkActive() }
 
     @objc func findCommand(_ sender: Any?) {
+        // The terminal has its own find bar over the scrollback; the shortcut is caught here before the page sees it.
+        if let id = browser.activeTabId, let t = browser.info(id), t.kind == .tool, ToolHeader.kind(of: t) == "terminal" {
+            browser.host(for: id)?.evaluateJS("window.__melonTerm&&window.__melonTerm.find&&window.__melonTerm.find();true") { _ in }
+            return
+        }
         guard let window else { return }
         // Anchor the find bar to the ACTIVE pane (top-right) so it tracks splits and never overlaps the
         // right rail. The terminal/tool tabs have their own in-pane find (Cmd+F handled in the web app).
@@ -1202,9 +1356,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     @objc func findPrevCommand(_ sender: Any?) { findBar.repeatLast(forward: false) { [weak self] t, f in self?.browser.find(t, forward: f) } }
 
     @objc func newWindowCommand(_ sender: Any?) {
-        let wc = MainWindowController()
+        let wc = MainWindowController(role: .secondary)
         AppDelegate.extraWindows.append(wc)
         wc.showWindow(nil); wc.window?.makeKeyAndOrderFront(nil)
+        wc.applyWindowLayout()
     }
 
     /// Open a URL (used by History/Bookmarks menu items via represented object).

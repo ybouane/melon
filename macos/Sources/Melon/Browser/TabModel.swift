@@ -276,6 +276,11 @@ final class BrowserModel: ObservableObject {
     var history: HistoryStore?
     var bookmarks: BookmarksStore?
     var session: SessionStore?
+    /// Every tab in this window is off the record: nothing reaches history, the session file or per-site zoom, and
+    /// workspace tools (which belong to a Space) aren't available. Fixed for the window's life.
+    var isPrivateWindow = false
+    /// Called when a private window's last tab closes; a private window has no Space to fall back to, so it closes too.
+    var onPrivateWindowEmptied: (() -> Void)?
     /// Whether the Core socket is up. Tool tabs (`melon://<tool>`) can only load once it is; ones navigated
     /// before then are remembered in `pendingCoreTabs` and reloaded by `notifyCoreReady`.
     private(set) var coreReady = false
@@ -415,7 +420,9 @@ final class BrowserModel: ObservableObject {
     /// which connects back to the Core. `params` are passed through to the pane (path, command, …).
     @discardableResult
     func newToolTab(_ kind: String, params: [String: String] = [:], activate: Bool = true) -> UUID {
+        if isPrivateWindow { return newTab(activate: activate) }
         var p = params
+        p["theme"] = Prefs.shared.resolvedToolTheme
         if p["spaceId"] == nil, let sid = currentSpaceId { p["spaceId"] = sid }
         // Terminals get a STABLE session id baked into the URL so their scrollback can be revived on
         // reopen (the URL is what session-restore persists). A restored terminal already carries its sid.
@@ -454,7 +461,7 @@ final class BrowserModel: ObservableObject {
             return newToolTab(tool, params: params, activate: activate)
         }
         let id = UUID()
-        let host = makeHost(id: id, spaceId: currentSpaceId, kind: kind, incognito: incognito)
+        let host = makeHost(id: id, spaceId: currentSpaceId, kind: kind, incognito: incognito || isPrivateWindow)
         hosts[id] = host
         // Insert just after the active tab (Arc/Chrome behavior), else append.
         if activate, let aid = activeTabId, let ai = tabs.firstIndex(where: { $0.id == aid }) {
@@ -665,12 +672,35 @@ final class BrowserModel: ObservableObject {
             if let next = paneOrder.first ?? pool.last?.id {
                 activeTabId = next
             } else {
-                paneOrder = []; activeTabId = nil; refreshContent(); persistSession(); return
+                paneOrder = []; activeTabId = nil; refreshContent(); persistSession()
+                if isPrivateWindow { onPrivateWindowEmptied?() }
+                return
             }
         }
         if paneOrder.isEmpty, let a = activeTabId { paneOrder = [a] }
         refreshContent()
         persistSession()
+    }
+
+    /// The window is closing: destroy every tab's WebContents now rather than whenever the controller is released. For a
+    /// private window this is what lets the engine drop the off-the-record profile and its data.
+    func tearDownForWindowClose() {
+        let ids = tabs.map(\.id)
+        tabs = []; paneOrder = []; activeTabId = nil
+        closed = []; tabThumbnails = [:]
+        for id in ids {
+            hosts[id] = nil
+            extClosed(id)
+        }
+    }
+
+    /// Tell a tool page which theme to use; idempotent, so it's safe on every load and pref change.
+    func pushToolTheme(to id: UUID? = nil) {
+        let theme = Prefs.shared.resolvedToolTheme
+        let js = "window.__melonSetTheme&&window.__melonSetTheme('\(theme)');true"
+        for t in tabs where t.kind == .tool && (id == nil || t.id == id) {
+            hosts[t.id]?.evaluateJS(js) { _ in }
+        }
     }
 
     /// Hibernate a (pinned) tab: drop its live host but KEEP the favorite TabInfo. Focus moves to a
@@ -1088,11 +1118,12 @@ final class BrowserModel: ObservableObject {
         // Favicon: the engine doesn't push favicons under Mode B, so derive one from the host
         // (Google's favicon service) — gives tabs real site icons regardless of backend. NOT for tool
         // tabs (their host is 127.0.0.1) — they use a per-tool SF Symbol from `toolKind`.
-        if info.kind != .tool, (info.faviconURL?.isEmpty ?? true), let u = URL(string: info.url),
+        if info.kind != .tool, !info.incognito, (info.faviconURL?.isEmpty ?? true), let u = URL(string: info.url),
            let host = u.host, u.scheme == "http" || u.scheme == "https" {
             info.faviconURL = "https://www.google.com/s2/favicons?sz=64&domain=\(host)"
         }
         let urlChanged = tabs[idx].url != info.url
+        let toolFinishedLoading = info.kind == .tool && tabs[idx].isLoading && !info.isLoading
         // MERGE, don't overwrite: the engine owns url/title/favicon/loading/nav; the MODEL owns
         // spaceId / pinned / folderId / incognito (sidebar-managed). A wholesale `tabs[idx] = info`
         // reset those on every navigation+title update — which silently un-scoped tabs (so Spaces
@@ -1111,10 +1142,11 @@ final class BrowserModel: ObservableObject {
         merged.capturingMic = info.capturingMic
         merged.capturingScreen = info.capturingScreen
         tabs[idx] = merged
+        if toolFinishedLoading { pushToolTheme(to: info.id) }
         // Record a history visit; re-record when the title finally resolves (so entries don't get
         // stuck on the placeholder "New Tab"). history.record upserts by URL.
         let key = info.url + "\u{1}" + info.title
-        if !info.isLoading, !info.url.isEmpty, !info.url.hasPrefix("melon://"), recordedURL[info.id] != key {
+        if !info.incognito, !info.isLoading, !info.url.isEmpty, !info.url.hasPrefix("melon://"), recordedURL[info.id] != key {
             recordedURL[info.id] = key
             history?.record(url: info.url, title: info.title, favicon: info.faviconURL, now: now)
             FaviconCache.shared.warm(for: info.url)   // so the back/forward history menu has its favicon
@@ -1122,7 +1154,7 @@ final class BrowserModel: ObservableObject {
         if urlChanged {
             persistSession()
             // Per-domain zoom: restore the remembered factor for this site (or 1.0 when leaving a zoomed one).
-            if info.kind != .tool, let h = hosts[info.id], ZoomStore.key(for: info.url) != nil {
+            if info.kind != .tool, !info.incognito, let h = hosts[info.id], ZoomStore.key(for: info.url) != nil {
                 let z = ZoomStore.shared.zoom(for: info.url)
                 if abs(h.zoom - z) > 0.001 { h.setZoom(z) }
             }
@@ -1271,7 +1303,7 @@ final class BrowserModel: ObservableObject {
     private func applyZoom(_ z: Double) {
         guard let h = activeHost else { return }
         h.setZoom(z)
-        if let url = activeTab?.url { ZoomStore.shared.set(z, for: url) }   // remembered per domain
+        if !isPrivateWindow, let url = activeTab?.url { ZoomStore.shared.set(z, for: url) }   // remembered per domain
         objectWillChange.send()
     }
     func zoomIn()    { if let h = activeHost { applyZoom(min(3.0, h.zoom + 0.1)) } }

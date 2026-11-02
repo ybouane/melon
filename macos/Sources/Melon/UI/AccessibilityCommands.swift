@@ -10,7 +10,7 @@ extension MainWindowController {
 
 enum AccessibilityMenu {
     /// Adds "Go to Tab ▸ 1…9", Move Tab Up/Down to the Window menu, and "Take Screenshot…" to View.
-    @MainActor static func install(window: NSMenu, view: NSMenu, target wc: MainWindowController) {
+    @MainActor static func install(window: NSMenu, view: NSMenu, target wc: AnyObject) {
         let goItem = NSMenuItem(title: "Go to Tab", action: nil, keyEquivalent: "")
         let go = NSMenu(title: "Go to Tab"); goItem.submenu = go
         for n in 1...9 {

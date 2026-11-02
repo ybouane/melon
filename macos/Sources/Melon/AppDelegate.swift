@@ -11,6 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     static var extraWindows: [MainWindowController] = []
 
     private let dynamicTag = 4242
+    /// Menu items target this rather than one window, so a command always acts on the window in front.
+    private let windowActions = ActiveWindowActions()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Load the Chromium engine framework (if embedded) BEFORE anything touches EngineBridge.
@@ -31,11 +33,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if st == .ready { self?.windowController?.model.refreshSoon() }
         }
         core.start()
-        let wc = MainWindowController()
+        let wc = MainWindowController(role: .primary)
         windowController = wc
         wc.model.coreStatus = core.status
         wc.model.retryCore = { [weak self] in self?.core.retry() }
-        installMenu(target: wc)
+        installMenu(target: windowActions)
         wc.showWindow(nil)
         wc.window?.makeKeyAndOrderFront(nil)
         wc.applyInitialLayout()
@@ -57,13 +59,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     /// Returns the controller for the key window (for multi-window correctness).
-    private var active: MainWindowController? {
-        (NSApp.keyWindow?.windowController as? MainWindowController) ?? windowController
-    }
+    private var active: MainWindowController? { MainWindowController.frontmost ?? windowController }
 
     // MARK: - Menu
 
-    private func installMenu(target wc: MainWindowController) {
+    private func installMenu(target wc: AnyObject) {
         let main = NSMenu()
 
         // App
@@ -82,8 +82,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // File
         let file = sub(main, "File")
         add(file, "New Tab", #selector(MainWindowController.newTabCommand(_:)), "t", target: wc)
-        add(file, "New Private Tab", #selector(MainWindowController.newPrivateTabCommand(_:)), "p", [.command, .shift], target: wc)
         add(file, "New Window", #selector(MainWindowController.newWindowCommand(_:)), "n", target: wc)
+        add(file, "New Private Window", #selector(MainWindowController.newPrivateWindowCommand(_:)), "p", [.command, .shift], target: wc)
         add(file, "New Space", #selector(MainWindowController.newSpaceCommand(_:)), "n", [.command, .shift], target: wc)
         file.addItem(.separator())
         add(file, "Open Location…", #selector(MainWindowController.focusAddressCommand(_:)), "l", target: wc)
@@ -240,6 +240,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         src.resume()
         signalSource = src
     }
+}
+
+/// Forwards menu actions to whichever browser window is in front, so ⌘T in a private window can't land in a normal one.
+final class ActiveWindowActions: NSObject {
+    @MainActor private var target: MainWindowController? { MainWindowController.frontmost }
+    override func responds(to selector: Selector!) -> Bool {
+        if super.responds(to: selector) { return true }
+        return MainActor.assumeIsolated { target?.responds(to: selector) ?? false }
+    }
+    override func forwardingTarget(for selector: Selector!) -> Any? { MainActor.assumeIsolated { target } }
 }
 
 /// The Edit menu. Standard editing key equivalents (⌘A/⌘Z/⌘X/⌘C/⌘V, ⇧⌘Z) are normally turned into menu
