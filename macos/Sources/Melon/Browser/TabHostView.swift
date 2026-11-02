@@ -456,7 +456,7 @@ private struct EmptyContentView: View {
             Color.clear
             VStack(spacing: 13) {
                 Image(nsImage: Branding.logoImage).resizable().scaledToFit()
-                    .frame(width: 64, height: 64).shadow(color: .green.opacity(0.18), radius: 18, y: 6)
+                    .frame(width: 64, height: 64).shadow(color: .black.opacity(0.25), radius: 14, y: 6)
                 Text("Melon").font(.system(size: 24, weight: .semibold))
                 Text("Your project-centric, AI-first browser.").font(.system(size: 13)).foregroundStyle(Color.white.opacity(0.62))
                 HStack(spacing: 7) {
@@ -599,10 +599,12 @@ final class PaneView: NSView {
         // Soft drop shadow so the card floats (Arc). The shadow lives on the pane layer; the rounded
         // card sits on top. Its path is set in layout().
         layer?.shadowColor = NSColor.black.cgColor
-        layer?.shadowOpacity = 0.30
-        layer?.shadowRadius = 14
-        layer?.shadowOffset = NSSize(width: 0, height: -3)
+        // Kept inside the card's margin: the split clips this pane, so a wider blur was cut into a hard line beside the sidebar.
+        layer?.shadowOpacity = 0.20
+        layer?.shadowRadius = 4
+        layer?.shadowOffset = NSSize(width: 0, height: -1)
         card.wantsLayer = true
+        card.layer?.cornerCurve = .continuous
         card.layer?.cornerRadius = Theme.cardRadius
         card.layer?.masksToBounds = true
         addSubview(card)
@@ -712,8 +714,9 @@ final class PaneView: NSView {
         // focus ring draws an accent border, to disambiguate which pane is active.
         let accent = Theme.nsAccent(browser?.accentHex)
         let show = ringShown && !recordingFlat   // hide the ring while recording so it isn't captured
-        card.layer?.borderColor = (show ? accent.withAlphaComponent(0.7) : NSColor.clear).cgColor
-        card.layer?.borderWidth = show ? 2 : 0
+        // Otherwise a hairline, so a white page doesn't bleed into a pale frame or a bright glass desktop.
+        card.layer?.borderColor = (show ? accent.withAlphaComponent(0.7) : NSColor.black.withAlphaComponent(0.14)).cgColor
+        card.layer?.borderWidth = show ? 2 : 0.5
     }
     /// Re-read the Space accent and repaint the focus outline (public so the host can force a refresh on a
     /// Space switch even when the ring/split state itself didn't change).
@@ -733,6 +736,10 @@ final class PaneView: NSView {
         }
         // Restore the correct header on exit (fullscreen hid both; setToolMode set which one shows). When
         // the header is HIDDEN (compact view), both stay hidden and the card fills the pane.
+        // With the address in the sidebar, a lone pane has nothing to put up here. A split keeps per-pane headers, since
+        // each pane has its own address; so does a hidden sidebar, or the page would have no controls at all.
+        let headerHidden = self.headerHidden
+            || (Theme.look.address == .sidebar && !split && ChromeInset.shared.leading == 0)
         headerHost.isHidden = toolMode || headerHidden
         toolHeaderHost.isHidden = !toolMode || headerHidden
         // Split panes use a HALF inset on every edge, so the visible gutter between two cards (and from the
@@ -742,7 +749,7 @@ final class PaneView: NSView {
         // A pane at the WINDOW's top edge reserves a thin EMPTY band above its header — the window-drag /
         // double-click-maximize strip (owned by the pane, see mouseDown). The header sits BELOW it, so
         // dragging the header never moves the window. A stacked pane has no strip (sits flush to the divider).
-        let topMargin: CGFloat = atWindowTop ? Theme.headerDragStrip : 0
+        let topMargin: CGFloat = atWindowTop ? (headerHidden ? inset : Theme.headerDragStrip) : 0
         // Hidden header → no header height and no gap, so the card runs to the top inset.
         let hH = headerHidden ? 0 : headerH
         // The clear gap between the address bar and its card (the Arc float). Tightened so the address bar

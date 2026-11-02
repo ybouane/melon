@@ -227,6 +227,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 self.browser.newTab(url: URL(string: "https://en.wikipedia.org"))
             }
         }
+        // Dev: --melon-lab <hex> fills the window with realistic local content, for the design-review screenshots.
+        if let hex = Self.argValue("--melon-lab") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) { [weak self] in
+                guard let self else { return }
+                if hex != "seed" {
+                    if let sid = self.model.activeSpaceId ?? self.model.spaces.first?.id { self.model.setSpaceAccent(sid, "#" + hex) }
+                    self.browser.accentHex = "#" + hex
+                    self.applyFrameColor("#" + hex)
+                }
+                let site = { (s: String) in URL(string: "http://\(s).localhost:18790/lab/\(s).html")! }
+                for s in ["mail", "dash", "code"] { let id = self.browser.newTab(url: site(s), activate: false); self.browser.setPinned(id, true) }
+                for s in ["notes", "shop"] { self.browser.newTab(url: site(s), activate: false) }
+                self.browser.newTab(url: site("docs"))
+            }
+        }
         // Dev: --melon-split opens a second tab and splits, to screenshot split view. An optional shape
         // arg drives the flexible layouts (§9): "3" = three panes, "v" = stacked (top/bottom), "3v" =
         // three stacked. Lets the agent screenshot per-pane headers, N-pane + axis, and the sidebar group.
@@ -573,7 +588,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private func hideSidebarToFloat() {
         guard !sidebarHidden, let cv = window?.contentView else { return }
         sidebarHidden = true
-        ChromeInset.shared.leading = 104   // clear the traffic lights + the Show Sidebar button
+        ChromeInset.shared.leading = 104; NotificationCenter.default.post(name: .melonChromeLayoutChanged, object: nil)   // clear the traffic lights + the Show Sidebar button
         sidebarItem.animator().isCollapsed = true
 
         let edge = EdgeHoverView(frame: NSRect(x: 0, y: 0, width: 6, height: cv.bounds.height))
@@ -595,7 +610,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Pin the sidebar back open (stop floating).
     private func showSidebarPinned() {
         sidebarHidden = false
-        ChromeInset.shared.leading = 0
+        ChromeInset.shared.leading = 0; NotificationCenter.default.post(name: .melonChromeLayoutChanged, object: nil)
         hideFloatingSidebar()
         edgeReveal?.removeFromSuperview(); edgeReveal = nil
         showSidebarBtn?.removeFromSuperview(); showSidebarBtn = nil
@@ -614,7 +629,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         container.wantsLayer = true
         // Opaque background = the Space frame color (same as the docked sidebar) so the floating sidebar
         // doesn't show the web page bleeding through behind it.
-        container.layer?.backgroundColor = (window?.backgroundColor ?? NSColor(srgbRed: 0x1C / 255, green: 0x1C / 255, blue: 0x20 / 255, alpha: 1)).cgColor
+        container.layer?.backgroundColor = Theme.nsFrame(lastAccentHex.flatMap { $0 }).cgColor
+        container.layer?.cornerRadius = 12
+        container.layer?.borderWidth = 0.5
+        container.layer?.borderColor = NSColor.white.withAlphaComponent(0.12).cgColor
         container.layer?.shadowColor = NSColor.black.cgColor
         container.layer?.shadowOpacity = 0.45; container.layer?.shadowRadius = 18
         container.layer?.shadowOffset = NSSize(width: 6, height: 0)
@@ -640,36 +658,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }, completionHandler: { c.removeFromSuperview() })
     }
 
-    private var frameAnim: Timer?
     private var lastAccentHex: String??   // double-optional: outer = "have we set it", inner = the value
 
-    /// Paint the active Space's frame tone on the seamless split view AND the window background (the
-    /// window bg shows under the title-bar / any 0.5px divider seam) so the whole window is one color.
-    /// When `animated`, the color eases from the current tone to the new one (Arc's smooth space switch).
+    /// Paint the active Space's chrome: the shared background view behind every region, plus the window background (which
+    /// shows under the title bar). When `animated`, the background cross-fades (Arc's smooth Space switch).
     private func applyFrameColor(_ accentHex: String?, animated: Bool = false) {
-        let target = Theme.nsFrame(accentHex)
-        chromeBackground?.frameColor = target          // tints the glass (used in glass mode)
-        // In GLASS mode the window stays clear (the blur shows the desktop); only NOISE paints an opaque bg.
-        let glass = (Prefs.shared.effectiveAppearanceMode == .glass)   // Reduce Transparency ⇒ opaque
-        frameAnim?.invalidate()
-        guard let split = splitVC.splitView as? SeamlessSplitView else { window?.backgroundColor = target; return }
-        guard animated, !A11y.reduceMotion, !glass, let from = split.frameColor.usingColorSpace(.sRGB),
-              let to = target.usingColorSpace(.sRGB) else {
-            split.frameColor = target; window?.backgroundColor = glass ? .clear : target; return
-        }
-        let steps = 20; var i = 0
-        func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat { a + (b - a) * t }
-        frameAnim = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] t in
-            i += 1
-            let p = min(1.0, CGFloat(i) / CGFloat(steps))
-            let e = p * p * (3 - 2 * p)   // smoothstep ease
-            let c = NSColor(srgbRed: lerp(from.redComponent, to.redComponent, e),
-                            green: lerp(from.greenComponent, to.greenComponent, e),
-                            blue: lerp(from.blueComponent, to.blueComponent, e), alpha: 1)
-            split.frameColor = c
-            self?.window?.backgroundColor = c
-            if p >= 1 { t.invalidate() }
-        }
+        let p = Prefs.shared
+        let mode = p.effectiveAppearanceMode
+        Theme.look.accentHex = accentHex
+        window?.backgroundColor = mode.isTranslucent ? .clear : Theme.nsFrame(accentHex)
+        chromeBackground?.apply(hex: accentHex, mode: mode, frost: CGFloat(p.glassFrost), noise: CGFloat(p.noiseAmount),
+                                animated: animated && !A11y.reduceMotion)
     }
 
     private var a11yObserver: NSObjectProtocol?
@@ -677,16 +676,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// Apply the browser-wide appearance (noise vs glass) + per-mode intensity from Prefs to the chrome.
     private func applyAppearance() {
-        let p = Prefs.shared
-        let glass = (p.effectiveAppearanceMode == .glass)   // Reduce Transparency forces the opaque (noise) look
-        if let split = splitVC.splitView as? SeamlessSplitView {
-            split.mode = p.effectiveAppearanceMode
-            split.noiseAmount = CGFloat(p.noiseAmount)
-        }
-        chromeBackground?.glassFrost = CGFloat(p.glassFrost)
-        chromeBackground?.glassActive = glass
-        window?.isOpaque = !glass
-        applyFrameColor(lastAccentHex.flatMap { $0 })   // re-apply so the window bg / glass tint match the mode
+        window?.isOpaque = !Prefs.shared.effectiveAppearanceMode.isTranslucent
+        applyFrameColor(lastAccentHex.flatMap { $0 })   // re-apply so the window bg / background match the mode
+        A11yState.shared.refresh()                      // SwiftUI chrome re-reads Theme.look
+        NotificationCenter.default.post(name: .melonChromeLayoutChanged, object: nil)
     }
 
     /// Recompute the frame tint from the CURRENT active Space — call when the active Space changes OR
@@ -1262,67 +1255,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 }
 
-/// A split view that paints the ENTIRE window as ONE seamless space-color frame + film-grain (Arc):
-/// because the sidebar / content / rail item views are transparent and the divider strips lie WITHIN
-/// this view's bounds, painting here fills every region AND the divider gaps with the same tone +
-/// continuous grain — so there are no lines or background seams anywhere. Updated per active Space.
+/// A transparent split with invisible dividers: `ChromeBackgroundView` behind it shows through every region and gap, so
+/// the sidebar, margins and dividers read as one continuous surface.
 final class SeamlessSplitView: NSSplitView {
-    var frameColor: NSColor = Theme.nsFrame(nil) { didSet { needsDisplay = true } }
-    /// Appearance mode + grain strength (0…1). In GLASS mode this view paints NOTHING — the translucent
-    /// `ChromeBackgroundView` behind it shows through instead.
-    var mode: AppearanceMode = .noise { didSet { needsDisplay = true } }
-    var noiseAmount: CGFloat = 0.5 { didSet { needsDisplay = true } }
-
     override var dividerColor: NSColor { .clear }
-    override var dividerThickness: CGFloat { 0.5 }   // thin but draggable; the gap is painted over anyway
+    override var dividerThickness: CGFloat { 0.5 }   // thin but draggable
+    override func drawDivider(in rect: NSRect) {}    // AppKit otherwise paints a grip dot mid-way down
     override init(frame: NSRect) { super.init(frame: frame); commonInit() }
     required init?(coder: NSCoder) { super.init(coder: coder); commonInit() }
     private func commonInit() { isVertical = true; wantsLayer = true }   // side-by-side panes
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard mode == .noise else { return }   // glass: the ChromeBackgroundView behind paints the chrome
-        frameColor.setFill()
-        dirtyRect.fill()
-        // Subtle film grain, TILED + continuous across the whole frame (same tile the sidebar used).
-        if let ctx = NSGraphicsContext.current?.cgContext, noiseAmount > 0.001 {
-            ctx.saveGState()
-            ctx.setAlpha(noiseAmount * 0.10)              // 0…1 → a gentle 0…0.10 grain alpha
-            ctx.setBlendMode(.plusLighter)
-            NSColor(patternImage: Theme.grain).setFill()   // pattern fill tiles the image
-            bounds.fill()
-            ctx.restoreGState()
-        }
-    }
-}
-
-/// The GLASS chrome background: a translucent `NSVisualEffectView` (behind-window blur) washed with the
-/// active Space's color (the "frost"). It sits BEHIND the transparent split and is shown only in glass mode
-/// — the sidebar + the margins around the web cards are transparent, so the glass shows through them while
-/// the opaque pages stay solid. (Noise mode hides this; the split paints the grain frame itself.)
-final class ChromeBackgroundView: NSView {
-    private let glass = NSVisualEffectView()
-    private let tint = NSView()
-    var frameColor: NSColor = Theme.nsFrame(nil) { didSet { tint.layer?.backgroundColor = tintCG } }
-    var glassFrost: CGFloat = 0.5 { didSet { tint.layer?.backgroundColor = tintCG } }
-    var glassActive = false { didSet { isHidden = !glassActive } }
-
-    override init(frame f: NSRect) { super.init(frame: f); setup() }
-    required init?(coder: NSCoder) { super.init(coder: coder); setup() }
-    private func setup() {
-        wantsLayer = true
-        glass.blendingMode = .behindWindow
-        glass.state = .active
-        glass.material = .underWindowBackground
-        glass.frame = bounds; glass.autoresizingMask = [.width, .height]
-        addSubview(glass)
-        tint.wantsLayer = true
-        tint.frame = bounds; tint.autoresizingMask = [.width, .height]
-        tint.layer?.backgroundColor = tintCG
-        addSubview(tint)                                  // a color wash OVER the blur
-        isHidden = true
-    }
-    /// The Space color, alpha-scaled by the frost amount (kept below opaque so the blur always reads).
-    private var tintCG: CGColor { frameColor.withAlphaComponent(min(0.8, CGFloat(glassFrost) * 0.55)).cgColor }
 }
 
 /// Thin left-edge hover detector — while the sidebar is hidden, entering it reveals the floating

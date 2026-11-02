@@ -4,15 +4,32 @@ import SwiftUI
 /// How the browser chrome (the frame behind the sidebar + around the cards) is rendered. A BROWSER-WIDE
 /// choice (not per-Space) — each Space's color tints whichever mode is active.
 enum AppearanceMode: String, CaseIterable, Identifiable {
-    case noise   // an opaque space-color frame with a subtle film grain (the original Arc look)
-    case glass   // a translucent, blurred "liquid glass" window (NSVisualEffectView) tinted by the color
+    case noise      // an opaque flat space-color frame with film grain
+    case gradient   // an opaque lit gradient derived from the space color, with grain (Arc)
+    case aurora     // the same gradient, translucent over a desktop blur
+    case glass      // a clear blurred window, lightly tinted by the color (Zen)
+    case midnight   // near-black, with only a faint glow of the space color
+    case paper      // a light, pastel frame with dark text
     var id: String { rawValue }
-    var title: String { self == .noise ? "Noise" : "Glass" }
+    var title: String {
+        switch self {
+        case .noise: return "Flat"
+        case .gradient: return "Gradient"
+        case .aurora: return "Aurora"
+        case .glass: return "Glass"
+        case .midnight: return "Midnight"
+        case .paper: return "Paper"
+        }
+    }
+    /// Whether the window is see-through (needs a blur, a non-opaque window, and falls back under Reduce Transparency).
+    var isTranslucent: Bool { self == .aurora || self == .glass }
 }
 
 extension Notification.Name {
     /// Posted when an appearance pref (mode / noise amount / frost) changes, so the window re-applies it.
     static let melonAppearanceChanged = Notification.Name("melonAppearanceChanged")
+    /// Posted when something that affects pane geometry changes (card size, address placement, sidebar shown/hidden).
+    static let melonChromeLayoutChanged = Notification.Name("melonChromeLayoutChanged")
 }
 
 /// Lightweight preferences (PLAN.md §6B configurable). Persists to UserDefaults; read by the
@@ -30,16 +47,39 @@ final class Prefs: ObservableObject {
     @Published var appearanceMode: AppearanceMode { didSet { d.set(appearanceMode.rawValue, forKey: "appearanceMode"); notifyAppearance() } }
     @Published var noiseAmount: Double { didSet { d.set(noiseAmount, forKey: "noiseAmount"); notifyAppearance() } }
     @Published var glassFrost: Double { didSet { d.set(glassFrost, forKey: "glassFrost"); notifyAppearance() } }
+    @Published var addressPlacement: AddressPlacement { didSet { d.set(addressPlacement.rawValue, forKey: "addressPlacement"); notifyAppearance() } }
+    @Published var tabPillStyle: TabPillStyle { didSet { d.set(tabPillStyle.rawValue, forKey: "tabPillStyle"); notifyAppearance() } }
+    @Published var spaceSwitcherStyle: SpaceSwitcherStyle { didSet { d.set(spaceSwitcherStyle.rawValue, forKey: "spaceSwitcherStyle"); notifyAppearance() } }
+    @Published var cardStyle: CardStyle { didSet { d.set(cardStyle.rawValue, forKey: "cardStyle"); notifyAppearance() } }
 
     private init() {
         searchEngine = d.string(forKey: "searchEngine") ?? "Google"
         homepage = d.string(forKey: "homepage") ?? "melon://start"
-        appearanceMode = AppearanceMode(rawValue: d.string(forKey: "appearanceMode") ?? "") ?? .noise
-        noiseAmount = d.object(forKey: "noiseAmount") as? Double ?? 0.5
-        glassFrost = d.object(forKey: "glassFrost") as? Double ?? 0.5
+        // MELON_UI_<key> overrides the stored value for one run, so tests never write to the user's real defaults domain.
+        let d = self.d
+        func stored(_ key: String) -> String? { ProcessInfo.processInfo.environment["MELON_UI_" + key] ?? d.string(forKey: key) }
+        func amount(_ key: String) -> Double? {
+            ProcessInfo.processInfo.environment["MELON_UI_" + key].flatMap(Double.init) ?? (d.object(forKey: key) as? Double)
+        }
+        appearanceMode = AppearanceMode(rawValue: stored("appearanceMode") ?? "") ?? .noise
+        noiseAmount = amount("noiseAmount") ?? 0.5
+        glassFrost = amount("glassFrost") ?? 0.5
+        addressPlacement = AddressPlacement(rawValue: stored("addressPlacement") ?? "") ?? .top
+        tabPillStyle = TabPillStyle(rawValue: stored("tabPillStyle") ?? "") ?? .soft
+        spaceSwitcherStyle = SpaceSwitcherStyle(rawValue: stored("spaceSwitcherStyle") ?? "") ?? .tiles
+        cardStyle = CardStyle(rawValue: stored("cardStyle") ?? "") ?? .snug
+        syncLook()
     }
 
-    private func notifyAppearance() { NotificationCenter.default.post(name: .melonAppearanceChanged, object: nil) }
+    private func syncLook() {
+        Theme.look.mode = effectiveAppearanceMode
+        Theme.look.address = addressPlacement
+        Theme.look.pill = tabPillStyle
+        Theme.look.switcher = spaceSwitcherStyle
+        Theme.look.card = cardStyle
+    }
+
+    private func notifyAppearance() { syncLook(); NotificationCenter.default.post(name: .melonAppearanceChanged, object: nil) }
 
     /// Build a search URL for the chosen engine.
     func searchURL(_ q: String) -> URL {
@@ -56,7 +96,7 @@ final class Prefs: ObservableObject {
 @MainActor
 final class SettingsWindowController: NSWindowController {
     convenience init() {
-        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 540),
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 640),
                            styleMask: [.titled, .closable], backing: .buffered, defer: false)
         win.title = "Settings"; win.center()
         win.contentView = NSHostingView(rootView: SettingsView())
@@ -85,26 +125,37 @@ private struct SettingsView: View {
             Section("Appearance") {
                 // Pick the browser-wide chrome texture with a live preview of each (like the macOS
                 // appearance picker) — not a plain menu.
-                HStack(spacing: 16) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 12) {
                     ForEach(AppearanceMode.allCases) { m in
                         AppearancePreviewCard(mode: m, selected: prefs.appearanceMode == m)
                             .onTapGesture { Motion.with(.easeOut(duration: 0.15)) { prefs.appearanceMode = m } }
                             .a11yButton("\(m.title) appearance", value: prefs.appearanceMode == m ? "Selected" : nil,
-                                        hint: m == .glass && A11y.reduceTransparency
-                                            ? "Reduce Transparency is on, so Glass is shown as opaque" : nil,
+                                        hint: m.isTranslucent && A11y.reduceTransparency
+                                            ? "Reduce Transparency is on, so this is shown as opaque" : nil,
                                         selected: prefs.appearanceMode == m,
                                         activate: { prefs.appearanceMode = m })
                             .a11yKeyboard(cornerRadius: 10, activate: { prefs.appearanceMode = m })
                     }
-                    Spacer(minLength: 0)
                 }
                 .padding(.vertical, 4)
 
                 // Per-mode intensity — only the relevant control shows.
-                if prefs.appearanceMode == .noise {
-                    intensityRow("Noise", "circle.grid.cross", value: $prefs.noiseAmount)
+                if prefs.appearanceMode.isTranslucent {
+                    intensityRow("Tint", "drop.halffull", value: $prefs.glassFrost)
                 } else {
-                    intensityRow("Frost", "snowflake", value: $prefs.glassFrost)
+                    intensityRow("Grain", "circle.grid.cross", value: $prefs.noiseAmount)
+                }
+                Picker("Address bar", selection: $prefs.addressPlacement) {
+                    ForEach(AddressPlacement.allCases) { Text($0.title).tag($0) }
+                }
+                Picker("Active tab", selection: $prefs.tabPillStyle) {
+                    ForEach(TabPillStyle.allCases) { Text($0.title).tag($0) }
+                }
+                Picker("Space switcher", selection: $prefs.spaceSwitcherStyle) {
+                    ForEach(SpaceSwitcherStyle.allCases) { Text($0.title).tag($0) }
+                }
+                Picker("Page margins", selection: $prefs.cardStyle) {
+                    ForEach(CardStyle.allCases) { Text($0.title).tag($0) }
                 }
 
                 HStack(alignment: .top, spacing: 8) {
@@ -146,7 +197,7 @@ private struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480, height: 540)
+        .frame(width: 540, height: 640)
     }
 
     private func intensityRow(_ title: String, _ icon: String, value: Binding<Double>) -> some View {
@@ -187,6 +238,7 @@ private struct AppearancePreviewCard: View {
     let selected: Bool
     /// A representative Space color for the preview (real windows use the active Space's own color).
     private let sample = Color(hex: 0x3E9B8F)
+    private var rowInk: Color { mode == .paper ? .black.opacity(0.45) : .white.opacity(0.55) }
 
     var body: some View {
         VStack(spacing: 7) {
@@ -194,7 +246,7 @@ private struct AppearancePreviewCard: View {
                 texture
                 miniWindow
             }
-            .frame(width: 138, height: 90)
+            .frame(height: 82)
             .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.14),
@@ -209,20 +261,22 @@ private struct AppearancePreviewCard: View {
         .contentShape(Rectangle())
     }
 
-    /// The frame texture itself — grain over the color (noise), or a blurred glass tinted by the color.
+    /// The frame texture itself, drawn by the same code as the real window.
     @ViewBuilder private var texture: some View {
+        let hex = "3E9B8F"
         switch mode {
         case .noise:
-            sample.overlay(
-                Image(nsImage: Theme.grain).resizable(resizingMode: .tile)
-                    .opacity(0.35).blendMode(.plusLighter))
-        case .glass:
+            Color(nsColor: Theme.nsFrame(hex))
+        case .gradient, .midnight, .paper:
+            if let img = Theme.meshImage(hex, mode: mode) { Image(decorative: img, scale: 1).resizable() }
+        case .aurora, .glass:
             ZStack {
-                // Something colorful behind so the material has a "desktop" to blur — selling the glass look.
-                LinearGradient(colors: [.orange, .pink, .purple, .blue],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                Rectangle().fill(.ultraThinMaterial)   // the frosted blur
-                sample.opacity(0.30)                    // the Space-color tint
+                // Something colorful behind so the material has a "desktop" to blur.
+                LinearGradient(colors: [.orange, .pink, .purple, .blue], startPoint: .topLeading, endPoint: .bottomTrailing)
+                Rectangle().fill(.ultraThinMaterial)
+                if mode == .aurora, let img = Theme.meshImage(hex, mode: .gradient) {
+                    Image(decorative: img, scale: 1).resizable().opacity(0.6)
+                } else { sample.opacity(0.22) }
             }
         }
     }
@@ -233,7 +287,7 @@ private struct AppearancePreviewCard: View {
         HStack(spacing: 5) {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(0..<3, id: \.self) { _ in
-                    Capsule().fill(.white.opacity(0.55)).frame(width: 24, height: 4)
+                    Capsule().fill(rowInk).frame(width: 24, height: 4)
                 }
                 Spacer()
             }

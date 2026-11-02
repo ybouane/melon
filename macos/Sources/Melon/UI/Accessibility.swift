@@ -95,6 +95,7 @@ private struct KeyboardActivate: ViewModifier {
     /// When this flips true the control takes keyboard focus (used so arrow-key list navigation follows the selection).
     var grabFocus = false
     @FocusState private var focused: Bool
+    @State private var ringVisible = false
 
     func body(content: Content) -> some View {
         if #available(macOS 14.0, *) {
@@ -103,11 +104,16 @@ private struct KeyboardActivate: ViewModifier {
                 .focused($focused)
                 .focusEffectDisabled()
                 .onChange(of: grabFocus) { _, now in if now { focused = true } }
+                // A click also moves focus; the ring is only for keyboard users, so it mustn't flash on every click.
+                .onChange(of: focused) { _, now in
+                    let t = NSApp.currentEvent?.type
+                    ringVisible = now && !(t == .leftMouseDown || t == .leftMouseUp || t == .rightMouseDown)
+                }
                 .overlay {
                     // Visible focus ring on custom (non-NSControl) rows; heavier under Increase Contrast.
                     RoundedRectangle(cornerRadius: cornerRadius)
                         .strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: A11y.increaseContrast ? 3 : 2)
-                        .opacity(focused ? 1 : 0).allowsHitTesting(false)
+                        .opacity(focused && ringVisible ? 1 : 0).allowsHitTesting(false)
                 }
                 .onKeyPress(keys: [.return, .space], phases: .down) { _ in activate(); return .handled }
                 .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
@@ -124,9 +130,14 @@ private struct KeyboardActivate: ViewModifier {
 @MainActor enum TabKeyNav { static var pending: UUID? }
 
 extension Prefs {
-    /// The appearance actually rendered: Glass falls back to the opaque Noise look under Reduce Transparency.
+    /// The appearance actually rendered: translucent modes fall back to their opaque twin under Reduce Transparency.
     var effectiveAppearanceMode: AppearanceMode {
-        (appearanceMode == .glass && A11y.reduceTransparency) ? .noise : appearanceMode
+        guard A11y.reduceTransparency else { return appearanceMode }
+        switch appearanceMode {
+        case .glass: return .noise
+        case .aurora: return .gradient
+        default: return appearanceMode
+        }
     }
 }
 

@@ -37,8 +37,8 @@ enum Theme {
 
     static let radius: CGFloat = 9
     static let radiusSmall: CGFloat = 7
-    static let cardRadius: CGFloat = 10
-    static let cardInset: CGFloat = 10
+    static var cardRadius: CGFloat { look.card.radius }
+    static var cardInset: CGFloat { look.card.inset }
     /// Height of the EMPTY window-drag / double-click-maximize strip at the very top of a pane that sits at
     /// the WINDOW's top edge — a dedicated title-bar band ABOVE the tab header (so dragging a tab never moves
     /// the window). Stacked panes get 0 (no band; the inter-tab gap stays just the resize gutter).
@@ -61,7 +61,13 @@ enum Theme {
     /// card floating inside the space's color. Dark-base blend keeps light text/icons legible.
     static func nsFrame(_ accent: NSColor) -> NSColor {
         let base = NSColor(srgbRed: 0x12/255, green: 0x12/255, blue: 0x14/255, alpha: 1)
-        return base.blended(withFraction: 0.66, of: accent) ?? accent
+        switch look.mode {
+        case .midnight: return base.blended(withFraction: 0.12, of: accent) ?? accent
+        case .paper:
+            let paper = NSColor(srgbRed: 0xF5/255, green: 0xF3/255, blue: 0xEF/255, alpha: 1)
+            return paper.blended(withFraction: 0.20, of: accent) ?? accent
+        default: return base.blended(withFraction: 0.66, of: accent) ?? accent
+        }
     }
     static func nsFrame(_ hex: String?) -> NSColor { nsFrame(nsAccent(hex)) }
     static func frame(_ hex: String?) -> Color { Color(nsColor: nsFrame(hex)) }
@@ -107,7 +113,7 @@ enum Theme {
     /// A cached monochrome film-grain tile — Arc's sidebar isn't a clean gradient; it has a subtle
     /// noisy texture. Overlaid at low opacity over the sidebar gradient. Generated once.
     static let grain: NSImage = makeGrain()
-    private static func makeGrain(_ side: CGFloat = 140) -> NSImage {
+    private static func makeGrain(_ side: CGFloat = 280) -> NSImage {
         let ctx = CIContext(options: nil)
         let rect = CGRect(x: 0, y: 0, width: side, height: side)
         guard let noise = CIFilter(name: "CIRandomGenerator")?.outputImage else { return NSImage(size: rect.size) }
@@ -115,7 +121,8 @@ enum Theme {
         let mono = noise.applyingFilter("CIColorControls",
             parameters: [kCIInputSaturationKey: 0.0, kCIInputBrightnessKey: 0.0, kCIInputContrastKey: 1.0])
         guard let cg = ctx.createCGImage(mono, from: rect) else { return NSImage(size: rect.size) }
-        return NSImage(cgImage: cg, size: rect.size)
+        // Sized at half its pixels so one grain speck is one device pixel on Retina (it read as blotches at 1:1 points).
+        return NSImage(cgImage: cg, size: NSSize(width: side / 2, height: side / 2))
     }
 }
 
