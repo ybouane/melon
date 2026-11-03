@@ -17,6 +17,7 @@ import DOMPurify from "dompurify";
 import { useClient, useCoreEvent } from "@melon/client";
 import type {
   AgentEvent,
+  AgentQuestion,
   AgentRun,
   AgentRunId,
   AgentState,
@@ -524,13 +525,13 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     [spaceId],
   );
 
-  const respond = (id: string, allow: boolean, remember = false) => {
+  const respond = (id: string, allow: boolean, remember = false, answers?: Record<string, string[]>) => {
     if (!activeRun) return;
     void client
       .call("agents.permission", {
         runId: activeRun,
         requestId: id,
-        decision: allow ? { decision: "allow", ...(remember ? { remember: true } : {}) } : { decision: "deny" },
+        decision: allow ? { decision: "allow", ...(remember ? { remember: true } : {}), ...(answers ? { answers } : {}) } : { decision: "deny" },
       })
       .catch(() => {});
     setResolved((s) => new Set(s).add(id));
@@ -1187,7 +1188,7 @@ function TurnView(props: {
   turn: Turn;
   live: boolean;
   cwd?: string;
-  onRespond: (id: string, allow: boolean, remember?: boolean) => void;
+  onRespond: (id: string, allow: boolean, remember?: boolean, answers?: Record<string, string[]>) => void;
   onOpen: (p: string, line?: number) => void;
   onReview: (path: string | null) => void;
 }): ReactNode {
@@ -1298,13 +1299,15 @@ function BlockView(props: {
   block: Block;
   live: boolean;
   cwd?: string;
-  onRespond: (id: string, allow: boolean, remember?: boolean) => void;
+  onRespond: (id: string, allow: boolean, remember?: boolean, answers?: Record<string, string[]>) => void;
   onOpen: (p: string, line?: number) => void;
 }): ReactNode {
   const b = props.block;
   if (b.kind === "text") return <AssistantText text={b.text} streaming={b.streaming} onOpen={props.onOpen} />;
   if (b.kind === "system") return <div className="ag-notice">{b.text}</div>;
   if (b.kind === "perm") return <Approval id={b.id} tool={b.question} args={b.args} reason={b.reason} onRespond={props.onRespond} />;
+  if (b.kind === "ask") return <QuestionCard id={b.id} questions={b.questions} onRespond={props.onRespond} />;
+  if (b.kind === "thought") return <Thought text={b.text} live={props.live} />;
   if (b.kind === "plan") return <PlanList steps={b.steps} explanation={b.explanation} />;
   return <WorkLog steps={b.steps} live={props.live} cwd={props.cwd} onOpen={props.onOpen} />;
 }
@@ -1478,7 +1481,7 @@ function Approval(props: {
   tool: string;
   args: unknown;
   reason?: string;
-  onRespond: (id: string, allow: boolean, remember?: boolean) => void;
+  onRespond: (id: string, allow: boolean, remember?: boolean, answers?: Record<string, string[]>) => void;
 }): ReactNode {
   const d = describeTool(props.tool, props.args);
   const [detail, setDetail] = useState(false);
@@ -1514,6 +1517,87 @@ function Approval(props: {
         </button>
       </div>
     </div>
+  );
+}
+
+/** The agent's question(s): pick an option (or type one), then the turn carries on with the answer. */
+function QuestionCard(props: {
+  id: string;
+  questions: AgentQuestion[];
+  onRespond: (id: string, allow: boolean, remember?: boolean, answers?: Record<string, string[]>) => void;
+}): ReactNode {
+  const [picked, setPicked] = useState<Record<string, string[]>>({});
+  const [other, setOther] = useState<Record<string, string>>({});
+  const answerFor = (q: AgentQuestion): string[] => {
+    const typed = (other[q.id] ?? "").trim();
+    return [...(picked[q.id] ?? []), ...(typed ? [typed] : [])];
+  };
+  const ready = props.questions.every((q) => answerFor(q).length > 0);
+  const toggle = (q: AgentQuestion, label: string) =>
+    setPicked((p) => {
+      const cur = p[q.id] ?? [];
+      return { ...p, [q.id]: q.multiSelect ? (cur.includes(label) ? cur.filter((x) => x !== label) : [...cur, label]) : [label] };
+    });
+  const submit = () => props.onRespond(props.id, true, false, Object.fromEntries(props.questions.map((q) => [q.id, answerFor(q)])));
+  return (
+    <div className="ag-ask" role="group" aria-label="The agent has a question">
+      {props.questions.map((q) => (
+        <div key={q.id} className="ag-ask__q">
+          {q.header && <div className="ag-ask__h">{q.header}</div>}
+          <div className="ag-ask__t">{q.question}</div>
+          <div className="ag-ask__opts">
+            {q.options.map((o) => {
+              const on = (picked[q.id] ?? []).includes(o.label);
+              return (
+                <button
+                  key={o.label}
+                  className={`ag-ask__opt${on ? " is-on" : ""}`}
+                  aria-pressed={on}
+                  onClick={() => {
+                    toggle(q, o.label);
+                    if (!q.multiSelect) setOther((x) => ({ ...x, [q.id]: "" }));
+                  }}
+                >
+                  <span className="ag-ask__l">{o.label}</span>
+                  {o.description && <span className="ag-ask__d">{o.description}</span>}
+                </button>
+              );
+            })}
+          </div>
+          {q.allowOther !== false && (
+            <input
+              className="ag-ask__other"
+              type={q.secret ? "password" : "text"}
+              placeholder="Or type your own answer"
+              value={other[q.id] ?? ""}
+              onChange={(e) => {
+                setOther((x) => ({ ...x, [q.id]: e.target.value }));
+                if (!q.multiSelect && e.target.value) setPicked((p) => ({ ...p, [q.id]: [] }));
+              }}
+              onKeyDown={(e) => e.key === "Enter" && ready && submit()}
+            />
+          )}
+        </div>
+      ))}
+      <div className="ag-approve__actions">
+        <button className="mln-btn mln-btn--ghost" title="Let the agent decide" onClick={() => props.onRespond(props.id, false)}>
+          Skip
+        </button>
+        <button className="mln-btn mln-btn--primary" disabled={!ready} onClick={submit}>
+          Send answer
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The model's reasoning: collapsed once the turn moves on, open while it's still thinking. */
+function Thought(props: { text: string; live: boolean }): ReactNode {
+  return (
+    <details className="ag-thought" open={props.live || undefined}>
+      <summary>{props.live ? "Thinking…" : "Thought"}</summary>
+      <div className="ag-thought__body">{props.text}</div>
+    </details>
   );
 }
 
@@ -1923,6 +2007,20 @@ const CSS = `
 .ag-approve__q{line-height:1.45}
 .ag-approve__target{font:12px var(--font-mono);color:var(--text-muted);overflow-wrap:anywhere}
 .ag-approve__more{align-self:flex-start;margin-left:22px}
+.ag-ask{display:flex;flex-direction:column;gap:12px;padding:12px 14px;border-radius:12px;background:color-mix(in srgb,var(--accent) 7%,var(--bg-raised));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 30%,transparent);animation:ag-in .18s var(--ease)}
+.ag-ask__q{display:flex;flex-direction:column;gap:6px}
+.ag-ask__h{font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--fg-muted)}
+.ag-ask__t{font-weight:600}
+.ag-ask__opts{display:flex;flex-direction:column;gap:6px}
+.ag-ask__opt{display:flex;flex-direction:column;gap:2px;text-align:left;padding:8px 10px;border-radius:9px;border:0;background:var(--bg-sunken);color:var(--fg);box-shadow:inset 0 0 0 1px var(--border);cursor:pointer}
+.ag-ask__opt:hover{background:color-mix(in srgb,var(--accent) 8%,var(--bg-sunken))}
+.ag-ask__opt.is-on{box-shadow:inset 0 0 0 1.5px var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--bg-sunken))}
+.ag-ask__d{font-size:12px;color:var(--fg-muted)}
+.ag-ask__other{padding:7px 10px;border-radius:9px;border:0;background:var(--bg-sunken);color:var(--fg);box-shadow:inset 0 0 0 1px var(--border);font:inherit}
+.ag-ask__other:focus{outline:none;box-shadow:inset 0 0 0 1.5px var(--accent)}
+.ag-thought{color:var(--fg-muted);font-size:12.5px}
+.ag-thought summary{cursor:pointer;user-select:none}
+.ag-thought__body{margin-top:4px;padding-left:10px;border-left:2px solid var(--border);white-space:pre-wrap}
 .ag-approve__actions{display:flex;justify-content:flex-end;gap:8px}
 
 /* files changed in a turn */

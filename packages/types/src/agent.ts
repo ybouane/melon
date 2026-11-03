@@ -90,7 +90,21 @@ export interface AgentRequest {
   extra?: Record<string, unknown>;
 }
 
-export type PermissionDecision = { decision: "allow"; remember?: boolean } | { decision: "deny"; reason?: string };
+export type PermissionDecision =
+  | { decision: "allow"; remember?: boolean; /** Answers to a `question` event: question id → chosen labels / typed text. */ answers?: Record<string, string[]> }
+  | { decision: "deny"; reason?: string };
+
+/** One question the agent asks the user mid-turn (Claude's AskUserQuestion, Codex's request_user_input). */
+export interface AgentQuestion {
+  id: string;
+  header?: string;
+  question: string;
+  options: Array<{ label: string; description?: string }>;
+  multiSelect?: boolean;
+  /** Free-text answers are welcome in addition to the options. */
+  allowOther?: boolean;
+  secret?: boolean;
+}
 
 /** Normalized event stream every adapter emits (PLAN.md §7.1). */
 export type AgentEvent =
@@ -99,6 +113,7 @@ export type AgentEvent =
   | { t: "delta"; text: string }
   | { t: "tool_call"; tool: string; args: unknown; id: string }
   | { t: "tool_result"; id: string; result: unknown; isError?: boolean }
+  | { t: "question"; id: string; questions: AgentQuestion[] }
   | { t: "permission_request"; id: string; tool: string; args: unknown; scope?: string; reason?: string }
   | { t: "usage"; inputTokens: number; outputTokens: number; costUsd?: number; contextTokens?: number; contextWindow?: number }
   /** The agent's reasoning summary (streamed). Shown collapsed in the work log. */

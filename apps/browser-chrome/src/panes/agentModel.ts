@@ -2,13 +2,15 @@
  * The agent tool's view model: folds the normalized event stream into turns (a prompt, then the agent's text, its work
  * and any approvals), and describes each tool call the way a person would ("Edited harvest.ts +3 −1").
  */
-import type { AgentEvent } from "@melon/types";
+import type { AgentEvent, AgentQuestion } from "@melon/types";
 
 export type Item =
   | { kind: "msg"; role: "user" | "assistant" | "system"; text: string; streaming?: boolean }
   | { kind: "tool"; id: string; tool: string; args: unknown; result?: unknown; isError?: boolean; done: boolean }
   | { kind: "perm"; id: string; question: string; args: unknown; reason?: string }
   | { kind: "plan"; steps: PlanStep[]; explanation?: string }
+  | { kind: "ask"; id: string; questions: AgentQuestion[] }
+  | { kind: "thought"; text: string }
   | { kind: "diff"; diff: string };
 
 export interface PlanStep {
@@ -21,7 +23,9 @@ export type Block =
   | { kind: "system"; text: string }
   | { kind: "work"; steps: Extract<Item, { kind: "tool" }>[] }
   | { kind: "perm"; id: string; question: string; args: unknown; reason?: string }
-  | { kind: "plan"; steps: PlanStep[]; explanation?: string };
+  | { kind: "plan"; steps: PlanStep[]; explanation?: string }
+  | { kind: "ask"; id: string; questions: AgentQuestion[] }
+  | { kind: "thought"; text: string };
 
 export interface FileChange {
   path: string;
@@ -100,6 +104,17 @@ export function buildItems(events: AgentEvent[], resolvedPerms: Set<string>): { 
         }
         break;
       }
+      case "question":
+        flushDelta();
+        if (!resolvedPerms.has(e.id)) items.push({ kind: "ask", id: e.id, questions: e.questions });
+        break;
+      case "thinking": {
+        flushDelta();
+        const last = items[items.length - 1];
+        if (last?.kind === "thought") last.text += e.text;
+        else items.push({ kind: "thought", text: e.text });
+        break;
+      }
       case "permission_request":
         if (!resolvedPerms.has(e.id)) items.push({ kind: "perm", id: e.id, question: e.tool, args: e.args, reason: e.reason });
         break;
@@ -171,6 +186,10 @@ export function buildTurns(items: Item[]): Turn[] {
       t.diff = it.diff;
     } else if (it.kind === "plan") {
       t.blocks.push({ kind: "plan", steps: it.steps, explanation: it.explanation });
+    } else if (it.kind === "ask") {
+      t.blocks.push({ kind: "ask", id: it.id, questions: it.questions });
+    } else if (it.kind === "thought") {
+      t.blocks.push({ kind: "thought", text: it.text });
     } else if (it.kind === "perm") {
       t.blocks.push({ kind: "perm", id: it.id, question: it.question, args: it.args, reason: it.reason });
     } else if (it.role === "system") {

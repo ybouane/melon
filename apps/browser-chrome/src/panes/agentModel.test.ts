@@ -130,3 +130,24 @@ describe("parseUnifiedDiff", () => {
     ]);
   });
 });
+
+describe("questions and thinking", () => {
+  const q = { id: "q1", question: "Which DB?", options: [{ label: "SQLite" }, { label: "Postgres" }] };
+  it("shows an open question and hides it once answered", () => {
+    const evs: AgentEvent[] = [
+      { t: "message", role: "user", text: "build it" },
+      { t: "question", id: "a", questions: [q] },
+    ];
+    expect(buildTurns(buildItems(evs, new Set()).items)[0]!.blocks.some((b) => b.kind === "ask")).toBe(true);
+    expect(buildTurns(buildItems(evs, new Set(["a"])).items)[0]!.blocks.some((b) => b.kind === "ask")).toBe(false);
+  });
+  it("merges consecutive thinking chunks into one thought", () => {
+    const evs: AgentEvent[] = [
+      { t: "message", role: "user", text: "hi" },
+      { t: "thinking", text: "Let me " },
+      { t: "thinking", text: "think." },
+    ];
+    const blocks = buildTurns(buildItems(evs, new Set()).items)[0]!.blocks;
+    expect(blocks).toEqual([{ kind: "thought", text: "Let me think." }]);
+  });
+});

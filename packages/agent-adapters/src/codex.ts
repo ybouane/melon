@@ -6,7 +6,7 @@
  *   - plan + per-turn diff notifications, token usage with the model's context window
  *   - thread resume, turn interrupt, and a follow-up queue (one turn at a time per thread).
  */
-import type { AdapterCaps, AdapterId, AgentAdapter, AgentEvent, AgentRequest, PermissionDecision } from "@melon/types";
+import type { AdapterCaps, AdapterId, AgentAdapter, AgentEvent, AgentQuestion, AgentRequest, PermissionDecision } from "@melon/types";
 import { CodexRpcClient, CodexRpcError } from "./codexRpc.js";
 import { findCodexBinary } from "./detect.js";
 import { AsyncQueue } from "./util.js";
@@ -135,6 +135,7 @@ export class CodexAdapter implements AgentAdapter {
   private queued: string[] = [];
   private currentTurnId: string | null = null;
   private perms = new Map<string, (d: "accept" | "acceptForSession" | "decline" | "cancel") => void>();
+  private questions = new Map<string, (answers: Record<string, string[]> | null) => void>();
   /** File-change items by id, so an approval request can show what the patch touches. */
   private patches = new Map<string, Obj>();
   private reasoningBuf = "";
@@ -337,13 +338,20 @@ export class CodexAdapter implements AgentAdapter {
           : { permissions: {}, scope: "turn" };
       }
       case "item/tool/requestUserInput": {
-        // No inline question UI yet: answer with the first option so the turn proceeds, and say so.
+        const questions: AgentQuestion[] = ((p.questions as Obj[] | undefined) ?? []).map((q) => ({
+          id: str(q.id) ?? "",
+          header: str(q.header),
+          question: str(q.question) ?? "",
+          options: ((q.options as Obj[] | undefined) ?? []).map((o) => ({ label: str(o.label) ?? "", description: str(o.description) })),
+          allowOther: q.isOther !== false,
+          secret: q.isSecret === true,
+        }));
+        const given = await new Promise<Record<string, string[]> | null>((resolve) => {
+          this.questions.set(`${itemId}:ask`, resolve);
+          this.out.push({ t: "question", id: `${itemId}:ask`, questions });
+        });
         const answers: Obj = {};
-        for (const q of (p.questions as Obj[] | undefined) ?? []) {
-          const first = obj(((q.options as Obj[] | undefined) ?? [])[0]);
-          answers[str(q.id) ?? ""] = { answers: first.label ? [String(first.label)] : [] };
-        }
-        this.out.push({ t: "message", role: "system", text: "Codex asked a question; Melon answered with the first option." });
+        for (const q of questions) answers[q.id] = { answers: given?.[q.id] ?? [] };
         return { answers };
       }
       default:
@@ -368,6 +376,12 @@ export class CodexAdapter implements AgentAdapter {
   }
 
   respondToPermission(id: string, d: PermissionDecision): void {
+    const ask = this.questions.get(id);
+    if (ask) {
+      this.questions.delete(id);
+      ask(d.decision === "allow" ? (d.answers ?? {}) : null);
+      return;
+    }
     const resolve = this.perms.get(id);
     if (!resolve) return;
     this.perms.delete(id);
@@ -377,6 +391,8 @@ export class CodexAdapter implements AgentAdapter {
   interrupt(): void {
     this.queued = [];
     if (this.client && this.threadId && this.currentTurnId) {
+      for (const resolve of this.questions.values()) resolve(null);
+      this.questions.clear();
       for (const resolve of this.perms.values()) resolve("cancel");
       this.perms.clear();
       void this.client.request("turn/interrupt", { threadId: this.threadId, turnId: this.currentTurnId }, 10_000).catch(() => {});

@@ -91,3 +91,35 @@ for (const [harness, model] of [
     await router.dispatch("agents.interrupt", { runId: run.id });
   });
 }
+
+test("claude: AskUserQuestion surfaces a question and the answer steers the turn", { skip: !live, timeout: 180_000 }, async () => {
+  const { ctx, router } = await startCore();
+  const repo = await mkdtemp(join(tmpdir(), "melon-live-ask-"));
+  const space = await router.dispatch("spaces.create", { name: "ask", folder: { path: repo } });
+  const seen: AgentEvent[] = [];
+  ctx.bus.subscribe((e, p) => {
+    if (e === "agent.event") seen.push((p as { event: AgentEvent }).event);
+  });
+  const run = (await router.dispatch("agents.start", {
+    spaceId: space.id,
+    model: "haiku",
+    request: {
+      cwd: repo,
+      prompt: "Use the AskUserQuestion tool to ask which color I prefer, with exactly two options: Teal and Orange. After I answer, reply with 'You chose <color>' and nothing else. Do not use any other tool.",
+      extra: { permissionMode: "default", effort: "low" },
+    },
+  })) as AgentRun;
+  await until(() => seen.some((e) => e.t === "question" || e.t === "status" && e.state === "done"), 120_000);
+  assert.ok(seen.some((e) => e.t === "question"), `no question; events: ${JSON.stringify(seen.slice(-8)).slice(0, 1500)}`);
+  const q = seen.find((e) => e.t === "question") as Extract<AgentEvent, { t: "question" }>;
+  assert.ok(q.questions[0]!.options.some((o) => /teal/i.test(o.label)));
+  await router.dispatch("agents.permission", {
+    runId: run.id,
+    requestId: q.id,
+    decision: { decision: "allow", answers: { [q.questions[0]!.id]: ["Teal"] } },
+  });
+  await until(() => seen.some((e) => e.t === "status" && e.state === "done"), 90_000);
+  const reply = seen.filter((e) => e.t === "message" && e.role === "assistant").map((e) => (e as { text: string }).text).join(" ");
+  assert.match(reply, /teal/i);
+  await router.dispatch("agents.interrupt", { runId: run.id });
+});

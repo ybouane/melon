@@ -7,7 +7,7 @@
  * `respondToPermission`.
  */
 import { randomUUID } from "node:crypto";
-import type { AdapterCaps, AdapterId, AgentAdapter, AgentEvent, AgentRequest, PermissionDecision } from "@melon/types";
+import type { AdapterCaps, AdapterId, AgentAdapter, AgentEvent, AgentQuestion, AgentRequest, PermissionDecision } from "@melon/types";
 import { findClaudeBinary } from "./detect.js";
 import { AsyncQueue } from "./util.js";
 
@@ -163,7 +163,7 @@ export class ClaudeAdapter implements AgentAdapter {
   } | null = null;
   // Pending permission resolvers keyed by the request id we surfaced to the UI. The closure already
   // knows how to phrase the answer for whichever backend created it (string vs PermissionResult).
-  private perms = new Map<string, (allow: boolean, remember: boolean) => void>();
+  private perms = new Map<string, (allow: boolean, remember: boolean, answers?: Record<string, string[]>) => void>();
   private started = false;
   private plan = new ClaudePlanTracker();
 
@@ -194,6 +194,8 @@ export class ClaudeAdapter implements AgentAdapter {
           // Behave like the CLI in this folder: the user's/project's CLAUDE.md, skills, hooks and settings apply.
           settingSources: ["user", "project", "local"],
           systemPrompt: { type: "preset", preset: "claude_code" },
+          // Declares that this host can ask the user questions (renders them inline), which enables AskUserQuestion.
+          toolConfig: { askUserQuestion: { previewFormat: "markdown" } },
           ...(binary ? { pathToClaudeCodeExecutable: binary } : {}),
           ...(extraEnv ? { env: { ...process.env, ...extraEnv } } : {}),
           ...(req.resumeSessionId ? { resume: req.resumeSessionId } : {}),
@@ -211,16 +213,38 @@ export class ClaudeAdapter implements AgentAdapter {
           toolInput: Record<string, unknown>,
           info: { signal?: AbortSignal; suggestions?: unknown[]; title?: string; decisionReason?: string; toolUseID?: string },
         ) => {
-          // There's no inline Q&A surface yet: tell the model to decide and state its assumption rather than hang.
           if (toolName === "AskUserQuestion") {
-            return Promise.resolve({
-              behavior: "deny",
-              message: "The user can't answer questions interactively here. Pick the most reasonable option, state your assumption, and continue.",
+            const raw = (toolInput["questions"] as Array<Record<string, unknown>> | undefined) ?? [];
+            const questions: AgentQuestion[] = raw.map((q, i) => ({
+              id: String(q["question"] ?? i),
+              header: typeof q["header"] === "string" ? q["header"] : undefined,
+              question: String(q["question"] ?? ""),
+              options: ((q["options"] as Array<Record<string, unknown>> | undefined) ?? []).map((o) => ({
+                label: String(o["label"] ?? ""),
+                description: typeof o["description"] === "string" ? o["description"] : undefined,
+              })),
+              multiSelect: Boolean(q["multiSelect"]),
+              allowOther: true,
+            }));
+            return new Promise((resolve) => {
+              const id = info.toolUseID ?? randomUUID();
+              const settle = (_allow: boolean, _remember: boolean, answers?: Record<string, string[]>): void => {
+                this.perms.delete(id);
+                // The SDK wants question text → the chosen label(s), comma-joined for multi-select.
+                resolve(
+                  answers
+                    ? { behavior: "allow", updatedInput: { ...toolInput, answers: Object.fromEntries(Object.entries(answers).map(([k, v]) => [k, v.join(", ")])) } }
+                    : { behavior: "deny", message: "The user dismissed the question. Pick the most reasonable option, state your assumption, and continue." },
+                );
+              };
+              this.perms.set(id, settle);
+              info.signal?.addEventListener("abort", () => settle(false, false), { once: true });
+              this.out.push({ t: "question", id, questions });
             });
           }
           return new Promise((resolve) => {
             const id = info.toolUseID ?? randomUUID();
-            const settle = (allow: boolean, remember: boolean): void => {
+            const settle = (allow: boolean, remember: boolean, _answers?: Record<string, string[]>): void => {
               this.perms.delete(id);
               resolve(
                 allow
@@ -282,7 +306,7 @@ export class ClaudeAdapter implements AgentAdapter {
     const resolve = this.perms.get(id);
     if (!resolve) return;
     this.perms.delete(id);
-    resolve(decision.decision === "allow", decision.decision === "allow" && Boolean(decision.remember));
+    resolve(decision.decision === "allow", decision.decision === "allow" && Boolean(decision.remember), decision.decision === "allow" ? decision.answers : undefined);
   }
 
   interrupt(): void {

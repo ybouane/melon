@@ -126,7 +126,7 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
             // shows ready). endedAt is stamped only when the stream truly closes (finally) or errors.
             if (event.state === "error") run.endedAt = Date.now();
             update(run);
-          } else if (event.t === "permission_request") {
+          } else if (event.t === "permission_request" || event.t === "question") {
             run.state = "waiting";
             update(run);
           } else if (event.t === "usage") {
