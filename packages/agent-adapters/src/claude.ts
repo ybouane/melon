@@ -163,7 +163,7 @@ export class ClaudeAdapter implements AgentAdapter {
   } | null = null;
   // Pending permission resolvers keyed by the request id we surfaced to the UI. The closure already
   // knows how to phrase the answer for whichever backend created it (string vs PermissionResult).
-  private perms = new Map<string, (allow: boolean, remember: boolean, answers?: Record<string, string[]>) => void>();
+  private perms = new Map<string, (allow: boolean, remember: boolean, answers?: Record<string, string[]>, reason?: string) => void>();
   private started = false;
   private plan = new ClaudePlanTracker();
 
@@ -244,7 +244,7 @@ export class ClaudeAdapter implements AgentAdapter {
           }
           return new Promise((resolve) => {
             const id = info.toolUseID ?? randomUUID();
-            const settle = (allow: boolean, remember: boolean, _answers?: Record<string, string[]>): void => {
+            const settle = (allow: boolean, remember: boolean, _answers?: Record<string, string[]>, why?: string): void => {
               this.perms.delete(id);
               resolve(
                 allow
@@ -252,9 +252,20 @@ export class ClaudeAdapter implements AgentAdapter {
                       behavior: "allow",
                       updatedInput: toolInput,
                       // "Always allow": apply the SDK's own suggestion (e.g. a Bash prefix rule or acceptEdits for the session).
-                      ...(remember && info.suggestions?.length ? { updatedPermissions: info.suggestions } : {}),
+                      // Approving a plan with "auto-accept edits" leaves plan mode for acceptEdits; plain approval keeps asking.
+                      ...(toolName === "ExitPlanMode"
+                        ? { updatedPermissions: [{ type: "setMode", mode: remember ? "acceptEdits" : "default", destination: "session" }] }
+                        : remember && info.suggestions?.length
+                          ? { updatedPermissions: info.suggestions }
+                          : {}),
                     }
-                  : { behavior: "deny", message: "Denied by user" },
+                  : {
+                      behavior: "deny",
+                      message:
+                        toolName === "ExitPlanMode"
+                          ? `The user wants the plan changed before you start.${why ? ` Their feedback: ${why}` : ""} Revise the plan and present it again.`
+                          : why ? `Denied by user: ${why}` : "Denied by user",
+                    },
               );
             };
             this.perms.set(id, settle);
@@ -306,7 +317,7 @@ export class ClaudeAdapter implements AgentAdapter {
     const resolve = this.perms.get(id);
     if (!resolve) return;
     this.perms.delete(id);
-    resolve(decision.decision === "allow", decision.decision === "allow" && Boolean(decision.remember), decision.decision === "allow" ? decision.answers : undefined);
+    resolve(decision.decision === "allow", decision.decision === "allow" && Boolean(decision.remember), decision.decision === "allow" ? decision.answers : undefined, decision.decision === "deny" ? decision.reason : undefined);
   }
 
   interrupt(): void {

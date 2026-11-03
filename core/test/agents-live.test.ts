@@ -130,3 +130,38 @@ test("claude: AskUserQuestion surfaces a question and the answer steers the turn
   assert.match(reply, /teal/i);
   await router.dispatch("agents.interrupt", { runId: run.id });
 });
+
+test("claude: plan mode ends in a plan review, and approving it lets the build run", { skip: !live, timeout: 240_000 }, async () => {
+  const { ctx, router } = await startCore();
+  const repo = await mkdtemp(join(tmpdir(), "melon-live-plan-"));
+  const space = await router.dispatch("spaces.create", { name: "plan", folder: { path: repo } });
+  const seen: AgentEvent[] = [];
+  ctx.bus.subscribe((e, p) => {
+    if (e === "agent.event") seen.push((p as { event: AgentEvent }).event);
+  });
+  const run = (await router.dispatch("agents.start", {
+    spaceId: space.id,
+    model: "haiku",
+    request: {
+      cwd: repo,
+      prompt: "Plan, then (once approved) create plan.txt containing exactly the word APPROVED. Keep the plan to two lines.",
+      extra: { permissionMode: "plan", effort: "low" },
+    },
+  })) as AgentRun;
+  const answered = new Set<string>();
+  const t0 = Date.now();
+  while (!seen.some((e) => e.t === "status" && e.state === "done" && answered.size > 0)) {
+    if (Date.now() - t0 > 200_000) throw new Error(`timeout; ${JSON.stringify(seen.slice(-5)).slice(0, 1200)}`);
+    for (const e of seen) {
+      if (e.t === "permission_request" && !answered.has(e.id)) {
+        answered.add(e.id);
+        if (e.tool === "ExitPlanMode") assert.ok(String((e.args as { plan?: string }).plan).length > 5, "the plan text is attached");
+        await router.dispatch("agents.permission", { runId: run.id, requestId: e.id, decision: { decision: "allow", remember: e.tool === "ExitPlanMode" } });
+      }
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.ok(seen.some((e) => e.t === "permission_request" && e.tool === "ExitPlanMode"), "plan review was requested");
+  assert.match(await readFile(join(repo, "plan.txt"), "utf8"), /APPROVED/);
+  await router.dispatch("agents.interrupt", { runId: run.id });
+});
