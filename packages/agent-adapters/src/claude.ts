@@ -8,11 +8,13 @@
  */
 import { randomUUID } from "node:crypto";
 import type { AdapterCaps, AdapterId, AgentAdapter, AgentEvent, AgentRequest, PermissionDecision } from "@melon/types";
+import { findClaudeBinary } from "./detect.js";
 import { AsyncQueue } from "./util.js";
 
 interface AnthropicBlock {
   type: string;
   text?: string;
+  thinking?: string;
   id?: string;
   name?: string;
   input?: unknown;
@@ -27,8 +29,11 @@ interface SdkMessage {
   session_id?: string;
   result?: string;
   total_cost_usd?: number | null;
-  usage?: { input_tokens?: number; output_tokens?: number };
-  message?: { role?: string; content?: AnthropicBlock[] | string };
+  usage?: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
+  modelUsage?: Record<string, { contextWindow?: number }>;
+  is_error?: boolean;
+  errors?: string[];
+  message?: { role?: string; content?: AnthropicBlock[] | string; usage?: SdkMessage["usage"] };
   event?: { type?: string; delta?: { type?: string; text?: string } };
   model?: string;
 }
@@ -66,8 +71,17 @@ export function mapClaudeMessage(raw: unknown): AgentEvent[] {
       } else {
         for (const b of content ?? []) {
           if (b.type === "text" && b.text) out.push({ t: "message", role: "assistant", text: b.text });
-          else if (b.type === "tool_use")
+          else if (b.type === "thinking" && b.thinking) out.push({ t: "thinking", text: b.thinking });
+          else if (b.type === "tool_use") {
             out.push({ t: "tool_call", tool: b.name ?? "tool", args: b.input, id: b.id ?? "" });
+            if (b.name === "TodoWrite") {
+              const todos = ((b.input as { todos?: Array<{ content?: string; status?: string }> } | undefined)?.todos ?? []).map((t) => ({
+                text: t.content ?? "",
+                status: t.status === "completed" ? ("completed" as const) : t.status === "in_progress" ? ("in_progress" as const) : ("pending" as const),
+              }));
+              out.push({ t: "plan", steps: todos });
+            }
+          }
         }
       }
       break;
@@ -82,22 +96,58 @@ export function mapClaudeMessage(raw: unknown): AgentEvent[] {
       }
       break;
     }
-    case "result":
+    case "result": {
+      const failed = Boolean(msg.subtype && msg.subtype !== "success") || msg.is_error === true;
+      // An error result carries its reason; show it instead of ending the turn silently.
+      if (failed) {
+        const why = msg.errors?.join("\n") || (msg.subtype === "error_max_turns" ? "The agent hit its turn limit." : msg.result) || "The turn failed.";
+        out.push({ t: "message", role: "system", text: why });
+      }
       out.push({
         t: "usage",
         inputTokens: msg.usage?.input_tokens ?? 0,
         outputTokens: msg.usage?.output_tokens ?? 0,
         costUsd: msg.total_cost_usd ?? undefined,
+        contextWindow: Object.values(msg.modelUsage ?? {})[0]?.contextWindow,
       });
       // `result` is the authoritative END-OF-TURN for the OFFICIAL SDK (the default backend), which does
       // NOT send `session_state_changed/idle`. Without this the run was stuck on "thinking"
       // forever after responding. (a duplicate "done" is harmless.)
-      out.push({ t: "status", state: msg.subtype && msg.subtype !== "success" ? "error" : "done" });
+      out.push({ t: "status", state: failed ? "error" : "done" });
       break;
+    }
     default:
       break;
   }
   return out;
+}
+
+type PlanStep = { text: string; status: "pending" | "in_progress" | "completed" };
+
+/**
+ * Newer Claude Code builds track work with TaskCreate/TaskUpdate instead of TodoWrite. Fold those calls into the same
+ * `plan` event (ids are sequential, matching Claude Code's own numbering).
+ */
+export class ClaudePlanTracker {
+  private tasks = new Map<string, PlanStep>();
+  private next = 1;
+  /** Returns the updated plan when `ev` is a task-tool call, else null. */
+  observe(ev: AgentEvent): Extract<AgentEvent, { t: "plan" }> | null {
+    if (ev.t !== "tool_call") return null;
+    const args = (ev.args ?? {}) as Record<string, unknown>;
+    if (ev.tool === "TaskCreate" && typeof args.subject === "string") {
+      this.tasks.set(String(this.next++), { text: args.subject, status: "pending" });
+    } else if (ev.tool === "TaskUpdate" && typeof args.taskId === "string") {
+      const t = this.tasks.get(args.taskId);
+      if (!t) return null;
+      if (args.status === "deleted") this.tasks.delete(args.taskId);
+      else {
+        if (typeof args.subject === "string") t.text = args.subject;
+        if (args.status === "pending" || args.status === "in_progress" || args.status === "completed") t.status = args.status;
+      }
+    } else return null;
+    return { t: "plan", steps: [...this.tasks.values()].map((x) => ({ ...x })) };
+  }
 }
 
 export class ClaudeAdapter implements AgentAdapter {
@@ -113,11 +163,12 @@ export class ClaudeAdapter implements AgentAdapter {
   } | null = null;
   // Pending permission resolvers keyed by the request id we surfaced to the UI. The closure already
   // knows how to phrase the answer for whichever backend created it (string vs PermissionResult).
-  private perms = new Map<string, (allow: boolean) => void>();
+  private perms = new Map<string, (allow: boolean, remember: boolean) => void>();
   private started = false;
+  private plan = new ClaudePlanTracker();
 
   capabilities(): AdapterCaps {
-    return { mcp: true, subagents: true, streaming: true, permissions: true, resume: false };
+    return { mcp: true, subagents: true, streaming: true, permissions: true, resume: true };
   }
 
   start(req: AgentRequest): AsyncIterable<AgentEvent> {
@@ -131,6 +182,8 @@ export class ClaudeAdapter implements AgentAdapter {
         this.out.push({ t: "status", state: "thinking" });
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const mod: any = await import("@anthropic-ai/claude-agent-sdk");
+        const binary = await findClaudeBinary(); // a GUI-launched Core has no shell PATH: use what detection found
+        const extraEnv = req.extra?.["env"] as Record<string, string> | undefined;
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const options: any = {
           model: req.model,
@@ -138,33 +191,67 @@ export class ClaudeAdapter implements AgentAdapter {
           includePartialMessages: true,
           abortController: this.abort,
           permissionMode,
+          // Behave like the CLI in this folder: the user's/project's CLAUDE.md, skills, hooks and settings apply.
+          settingSources: ["user", "project", "local"],
+          systemPrompt: { type: "preset", preset: "claude_code" },
+          ...(binary ? { pathToClaudeCodeExecutable: binary } : {}),
+          ...(extraEnv ? { env: { ...process.env, ...extraEnv } } : {}),
+          ...(req.resumeSessionId ? { resume: req.resumeSessionId } : {}),
         };
+        if (permissionMode === "bypassPermissions") options.allowDangerouslySkipPermissions = true;
         // Extended-thinking budget from the UI's Thinking toggle + Effort level (best-effort; the SDK
         // ignores it if unsupported). Off → no thinking; effort scales the budget.
         const thinkingOn = req.extra?.["thinking"] !== false;
         const effort = typeof req.extra?.["effort"] === "string" ? (req.extra["effort"] as string) : "high";
         options.maxThinkingTokens = thinkingOn
-          ? (({ low: 4000, medium: 10000, high: 24000, max: 48000 } as Record<string, number>)[effort] ?? 24000)
+          ? (({ low: 4000, medium: 10000, high: 24000, xhigh: 36000, max: 48000 } as Record<string, number>)[effort] ?? 24000)
           : 0;
-        // Official SDK: canUseTool returns a PermissionResult. (It spawns the logged-in `claude`
-        // binary, so it uses the same OAuth login as the CLI — no API key needed.)
-        options.canUseTool = (toolName: string, toolInput: Record<string, unknown>) =>
-          new Promise((resolve) => {
-            const id = randomUUID();
-            this.perms.set(id, (allow) =>
+        options.canUseTool = (
+          toolName: string,
+          toolInput: Record<string, unknown>,
+          info: { signal?: AbortSignal; suggestions?: unknown[]; title?: string; decisionReason?: string; toolUseID?: string },
+        ) => {
+          // There's no inline Q&A surface yet: tell the model to decide and state its assumption rather than hang.
+          if (toolName === "AskUserQuestion") {
+            return Promise.resolve({
+              behavior: "deny",
+              message: "The user can't answer questions interactively here. Pick the most reasonable option, state your assumption, and continue.",
+            });
+          }
+          return new Promise((resolve) => {
+            const id = info.toolUseID ?? randomUUID();
+            const settle = (allow: boolean, remember: boolean): void => {
+              this.perms.delete(id);
               resolve(
                 allow
-                  ? { behavior: "allow", updatedInput: toolInput }
+                  ? {
+                      behavior: "allow",
+                      updatedInput: toolInput,
+                      // "Always allow": apply the SDK's own suggestion (e.g. a Bash prefix rule or acceptEdits for the session).
+                      ...(remember && info.suggestions?.length ? { updatedPermissions: info.suggestions } : {}),
+                    }
                   : { behavior: "deny", message: "Denied by user" },
-              ),
-            );
-            this.out.push({ t: "permission_request", id, tool: toolName, args: toolInput });
+              );
+            };
+            this.perms.set(id, settle);
+            // The turn was interrupted while a prompt was open: resolve it so nothing is left dangling.
+            info.signal?.addEventListener("abort", () => settle(false, false), { once: true });
+            this.out.push({ t: "permission_request", id, tool: toolName, args: toolInput, reason: info.title ?? info.decisionReason });
           });
+        };
         const q = mod.query({ prompt: this.input, options });
         this.query = q;
+        let ctx = 0; // the latest API call's prompt size = what the context window currently holds
         for await (const msg of q) {
           if (this.abort.signal.aborted) break;
-          for (const ev of mapClaudeMessage(msg)) this.out.push(ev);
+          const m = msg as SdkMessage;
+          const u = m.type === "assistant" ? m.message?.usage : undefined;
+          if (u) ctx = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+          for (const ev of mapClaudeMessage(msg)) {
+            this.out.push(ev.t === "usage" && ctx ? { ...ev, contextTokens: ctx } : ev);
+            const plan = this.plan.observe(ev);
+            if (plan) this.out.push(plan);
+          }
         }
       } catch (err) {
         this.out.push({ t: "message", role: "system", text: `Claude (Agent SDK) failed: ${String(err)}` });
@@ -195,7 +282,7 @@ export class ClaudeAdapter implements AgentAdapter {
     const resolve = this.perms.get(id);
     if (!resolve) return;
     this.perms.delete(id);
-    resolve(decision.decision === "allow");
+    resolve(decision.decision === "allow", decision.decision === "allow" && Boolean(decision.remember));
   }
 
   interrupt(): void {
