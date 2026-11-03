@@ -6,9 +6,9 @@
  * pattern entries (containing `*` or `?`) are skipped.
  */
 import { spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import type { SshHost } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
@@ -46,38 +46,72 @@ function checkHost(host: string): Promise<{ ok: boolean; error?: string }> {
   });
 }
 
-async function parseSshConfig(): Promise<SshHost[]> {
+const MAX_INCLUDE_DEPTH = 8;
+
+function expandHome(p: string): string {
+  return p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : p;
+}
+
+/** Files an `Include` line names: relative to ~/.ssh, `~` expanded, `*`/`?` matched in the last path segment only. */
+async function resolveInclude(pattern: string): Promise<string[]> {
+  const full = isAbsolute(expandHome(pattern)) ? expandHome(pattern) : join(homedir(), ".ssh", pattern);
+  const dir = dirname(full);
+  const base = basename(full);
+  if (!/[*?]/.test(base)) return [full];
+  const re = new RegExp(`^${base.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`);
+  try {
+    return (await readdir(dir)).filter((n) => re.test(n)).sort().map((n) => join(dir, n));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Hosts from an ssh config, following `Include` (a very common way to split ~/.ssh/config) and listing every
+ * concrete alias on a `Host` line (no wildcards or `!negations`) — the way T3 Code reads it.
+ */
+export async function parseSshConfig(file = join(homedir(), ".ssh", "config"), depth = 0, seen = new Set<string>()): Promise<SshHost[]> {
+  if (depth > MAX_INCLUDE_DEPTH || seen.has(file)) return [];
+  seen.add(file);
   let text: string;
   try {
-    text = await readFile(join(homedir(), ".ssh", "config"), "utf8");
+    if ((await stat(file)).isDirectory()) return []; // an Include glob can match a directory
+    text = await readFile(file, "utf8");
   } catch (e) {
-    logUnlessMissing("ssh", "cannot read ~/.ssh/config", e);
+    if (depth === 0) logUnlessMissing("ssh", "cannot read ~/.ssh/config", e);
     return [];
   }
   const hosts: SshHost[] = [];
-  let current: SshHost | null = null;
+  let current: SshHost[] = [];
   for (const rawLine of text.split("\n")) {
     const line = rawLine.trim();
     if (!line || line.startsWith("#")) continue;
-    const m = /^(\S+)[\s=]+(.+)$/.exec(line);
+    const m = /^(\S+?)(?:\s*=\s*|\s+)(.+)$/.exec(line);
     if (!m || !m[1] || !m[2]) continue;
     const key = m[1].toLowerCase();
     const value = m[2].trim();
-    if (key === "host") {
-      // A Host line may list several aliases; record the first CONCRETE one (no wildcards).
-      current = null;
-      for (const alias of value.split(/\s+/)) {
-        if (alias.includes("*") || alias.includes("?")) continue;
-        current = { host: alias };
-        hosts.push(current);
-        break;
+    if (key === "include") {
+      for (const pattern of value.split(/\s+/)) {
+        for (const f of await resolveInclude(pattern.replace(/^"|"$/g, ""))) hosts.push(...(await parseSshConfig(f, depth + 1, seen)));
       }
-    } else if (current) {
-      if (key === "hostname") current.hostName = value;
-      else if (key === "user") current.user = value;
+    } else if (key === "host") {
+      current = [];
+      for (const alias of value.split(/\s+/)) {
+        if (/[*?]/.test(alias) || alias.startsWith("!")) continue;
+        const entry: SshHost = { host: alias };
+        current.push(entry);
+        hosts.push(entry);
+      }
+    } else if (key === "match") {
+      current = [];
+    } else if (current.length) {
+      for (const h of current) {
+        if (key === "hostname") h.hostName = value;
+        else if (key === "user") h.user = value;
+      }
     }
   }
-  return hosts;
+  return hosts.filter((h, i) => hosts.findIndex((x) => x.host === h.host) === i);
 }
 
 export const sshModule: ModuleFactory = (_ctx: CoreContext): CoreModule => ({
