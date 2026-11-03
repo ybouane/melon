@@ -43,7 +43,11 @@ export abstract class BaseCliAdapter implements AgentAdapter {
     // Merge injected secrets (req.extra.env, from the Core's secret store) on top of the adapter's own
     // env — inheriting the Core's process.env when the adapter didn't set a full env (PLAN.md §7.4).
     const extraEnv = req.extra?.env as Record<string, string> | undefined;
-    const env = extraEnv ? { ...(spec.env ?? process.env), ...extraEnv } : spec.env;
+    const base = { ...(spec.env ?? process.env), ...(extraEnv ?? {}) };
+    // A GUI-launched Core has a minimal PATH: add where these CLIs usually install (detection already looks there).
+    const home = base["HOME"] ?? "";
+    const extra = [`${home}/.local/bin`, `${home}/.cursor/bin`, `${home}/.opencode/bin`, "/opt/homebrew/bin", "/usr/local/bin"];
+    const env = { ...base, PATH: [base["PATH"], ...extra].filter(Boolean).join(":") };
     this.proc = spawnLines(
       spec.bin,
       spec.args,

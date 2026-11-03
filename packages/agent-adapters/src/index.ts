@@ -14,5 +14,5 @@ export { MockAdapter } from "./mock.js";
 export { createAdapter } from "./registry.js";
 export { MODELS, resolveModel, availableModels, harnessBinary, availablePlatforms, detectModels, type ModelSpec } from "./models.js";
 export { AsyncQueue, which, lineSplitter, spawnLines, type SpawnedProc } from "./util.js";
-export { probeProvider, probeClaude, probeCodex, findClaudeBinary, findCodexBinary, parseVersion } from "./detect.js";
+export { probeProvider, probeClaude, probeCodex, probeCursor, probeOpenCode, findClaudeBinary, findCodexBinary, findCursorBinary, findOpenCodeBinary, parseVersion } from "./detect.js";
 export { CodexRpcClient, CodexRpcError } from "./codexRpc.js";

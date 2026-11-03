@@ -287,6 +287,88 @@ export async function probeCodex(env: NodeJS.ProcessEnv = process.env): Promise<
   }
 }
 
+// ---- Cursor + OpenCode ----------------------------------------------------------------------------------
+// Simpler CLIs: find the binary, ask its version, and read its own sign-in report. Unknown output never blocks use
+// (both can also run from API keys in the environment), so only an explicit "not logged in" warns.
+
+const CURSOR_FALLBACKS = [join(HOME, ".local/bin/cursor-agent"), join(HOME, ".cursor/bin/cursor-agent"), "/opt/homebrew/bin/cursor-agent", "/usr/local/bin/cursor-agent"];
+const OPENCODE_FALLBACKS = [join(HOME, ".opencode/bin/opencode"), join(HOME, ".local/bin/opencode"), "/opt/homebrew/bin/opencode", "/usr/local/bin/opencode"];
+
+async function findBinary(name: string, fallbacks: string[], env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+  const hit = await which(name, env.PATH ?? "");
+  if (hit) return hit;
+  for (const p of fallbacks) if (await executable(p)) return p;
+  return null;
+}
+
+export const findCursorBinary = (env?: NodeJS.ProcessEnv): Promise<string | null> => findBinary("cursor-agent", CURSOR_FALLBACKS, env);
+export const findOpenCodeBinary = (env?: NodeJS.ProcessEnv): Promise<string | null> => findBinary("opencode", OPENCODE_FALLBACKS, env);
+
+async function probeSimpleCli(opts: {
+  label: string;
+  binary: string | null;
+  env: NodeJS.ProcessEnv;
+  authArgs: string[];
+  /** Read the CLI's own report: true = signed in, false = explicitly not, undefined = can't tell. */
+  readAuth: (out: string, env: NodeJS.ProcessEnv) => boolean | undefined;
+  notSignedInMessage: string;
+}): Promise<ProbeResult> {
+  const checkedAt = now();
+  const { binary, env } = opts;
+  if (!binary) {
+    return { models: [], health: { status: "missing", installed: false, auth: "unknown", message: `${opts.label} was not found.`, checkedAt } };
+  }
+  const v = await run(binary, ["--version"], 8000, env);
+  const version = parseVersion(v.out);
+  if (v.code !== 0 && !version) {
+    return { models: [], health: { status: "error", installed: true, binaryPath: binary, auth: "unknown", message: `${opts.label} is installed but failed to run.`, checkedAt } };
+  }
+  const a = await run(binary, opts.authArgs, 10_000, env);
+  const signedIn = opts.readAuth(a.out, env);
+  return {
+    models: [],
+    health: {
+      status: signedIn === false ? "warning" : "ready",
+      installed: true,
+      version,
+      binaryPath: binary,
+      auth: signedIn === true ? "authenticated" : signedIn === false ? "unauthenticated" : "unknown",
+      message: signedIn === false ? opts.notSignedInMessage : undefined,
+      checkedAt,
+    },
+  };
+}
+
+export async function probeCursor(env: NodeJS.ProcessEnv = process.env): Promise<ProbeResult> {
+  return probeSimpleCli({
+    label: "Cursor (`cursor-agent`)",
+    binary: await findCursorBinary(env),
+    env,
+    authArgs: ["status"],
+    readAuth: (out, e) => {
+      if (e.CURSOR_API_KEY) return true;
+      if (/not (logged|signed) in|unauthenticated|login required/i.test(out)) return false;
+      return /logged in|signed in/i.test(out) ? true : undefined;
+    },
+    notSignedInMessage: "Cursor isn't signed in. Run `cursor-agent login`.",
+  });
+}
+
+export async function probeOpenCode(env: NodeJS.ProcessEnv = process.env): Promise<ProbeResult> {
+  return probeSimpleCli({
+    label: "OpenCode (`opencode`)",
+    binary: await findOpenCodeBinary(env),
+    env,
+    authArgs: ["auth", "list"],
+    readAuth: (out) => {
+      const n = /(\d+)\s+credentials?/i.exec(out)?.[1];
+      // Provider keys can also come from the environment, so "0 credentials" is a hint, not a verdict.
+      return n === undefined ? undefined : Number(n) > 0 ? true : undefined;
+    },
+    notSignedInMessage: "",
+  });
+}
+
 // ---- Cache ----------------------------------------------------------------------------------------------
 
 const TTL_MS = 60_000;
@@ -297,7 +379,7 @@ export function probeProvider(platform: string, opts: { force?: boolean; env?: N
   const key = platform;
   const hit = cache.get(key);
   if (!opts.force && hit && now() - hit.at < TTL_MS) return hit.value;
-  const fn = platform === "claude" ? probeClaude : platform === "codex" ? probeCodex : null;
+  const fn = { claude: probeClaude, codex: probeCodex, cursor: probeCursor, opencode: probeOpenCode }[platform];
   if (!fn) return Promise.resolve(null);
   const value = fn(opts.env ?? process.env);
   cache.set(key, { at: now(), value });

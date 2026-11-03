@@ -8,7 +8,7 @@
  */
 import type { AdapterId, ModelInfo, PlatformInfo } from "@melon/types";
 import { which } from "./util.js";
-import { findClaudeBinary, findCodexBinary, probeProvider } from "./detect.js";
+import { findClaudeBinary, findCodexBinary, findCursorBinary, findOpenCodeBinary, probeProvider } from "./detect.js";
 
 export interface ModelSpec {
   id: string;
@@ -240,6 +240,8 @@ export async function availableModels(): Promise<ModelInfo[]> {
 export async function harnessBinary(harness: string): Promise<string | null> {
   if (harness === "claude") return findClaudeBinary();
   if (harness === "codex") return findCodexBinary();
+  if (harness === "cursor") return findCursorBinary();
+  if (harness === "opencode") return findOpenCodeBinary();
   const bin = HARNESS_BIN[harness];
   return bin ? which(bin) : null;
 }

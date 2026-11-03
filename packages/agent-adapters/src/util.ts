@@ -40,8 +40,8 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
 }
 
 /** Resolve a binary name on PATH; returns the absolute path or null. */
-export async function which(bin: string): Promise<string | null> {
-  const path = process.env.PATH ?? "";
+export async function which(bin: string, searchPath: string = process.env.PATH ?? ""): Promise<string | null> {
+  const path = searchPath;
   for (const dir of path.split(delimiter)) {
     if (!dir) continue;
     const full = join(dir, bin);
