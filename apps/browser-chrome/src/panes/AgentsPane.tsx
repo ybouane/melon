@@ -21,13 +21,14 @@ import type {
   AgentRun,
   AgentRunId,
   AgentState,
+  ModelInfo,
   GitFileDiff,
   GitFileStatus,
   PlatformInfo,
 } from "@melon/types";
 import { paneParams } from "./util.js";
 import { toolURL } from "../toolUrl.js";
-import { EffortSlider, type Effort } from "../components/EffortSlider.js";
+import { EffortSlider, isEffort, type Effort } from "../components/EffortSlider.js";
 import { fileIconName, LineIcon } from "./gitIcons.js";
 import { FileDiffPanel, type DiffData, type DiffView } from "./gitDiffView.js";
 import { GIT_CSS } from "./gitStyles.js";
@@ -150,7 +151,10 @@ const PERM_LABEL: Record<string, string> = Object.fromEntries(PERM_MODES.map((m)
  *  • Codex / OpenAI o-series — inherent reasoning effort (low/medium/high; no "max", no toggle).
  *  • Others (Cursor/OpenCode) — a basic low/medium/high effort, no extended-thinking toggle.
  */
-function modelCaps(harness?: string): { efforts: Effort[]; thinking: boolean } {
+function modelCaps(harness?: string, model?: ModelInfo): { efforts: Effort[]; thinking: boolean } {
+  // The harness reports each model's own levels (Opus 4.6 stops at max, GPT-6 adds ultra): prefer those.
+  const own = (model?.efforts ?? []).filter(isEffort);
+  if (own.length > 1) return { efforts: own, thinking: harness === "claude" };
   if (harness === "claude") return { efforts: ["low", "medium", "high", "max"], thinking: true };
   return { efforts: ["low", "medium", "high"], thinking: false };
 }
@@ -525,18 +529,21 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     [spaceId],
   );
 
-  const respond = (id: string, allow: boolean, remember = false, answers?: Record<string, string[]>) => {
+  const respond = (id: string, allow: boolean, remember = false, answers?: Record<string, string[]>, reason?: string) => {
     if (!activeRun) return;
     void client
       .call("agents.permission", {
         runId: activeRun,
         requestId: id,
-        decision: allow ? { decision: "allow", ...(remember ? { remember: true } : {}), ...(answers ? { answers } : {}) } : { decision: "deny" },
+        decision: allow ? { decision: "allow", ...(remember ? { remember: true } : {}), ...(answers ? { answers } : {}) } : { decision: "deny", ...(reason ? { reason } : {}) },
       })
       .catch(() => {});
+    // Approving a plan leaves plan mode: mirror the mode the adapter switched to.
+    if (allow && answers?.["mode"]?.[0]) setPermMode(answers["mode"][0]);
     setResolved((s) => new Set(s).add(id));
   };
 
+  const [moreModels, setMoreModels] = useState(false);
   const [revertedFrom, setRevertedFrom] = useState<number | null>(null);
   useEffect(() => setRevertedFrom(null), [activeRun]);
   const revertTurn = (index: number, checkpoint?: string) => {
@@ -669,7 +676,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   useEffect(() => {
     const ap = platforms.find((p) => p.id === (current?.adapter ?? draftPlatform));
     const mid = creating ? draftModel : (current?.model ?? draftModel);
-    const caps = modelCaps(ap?.models.find((m) => m.id === mid)?.harness ?? ap?.id);
+    const mi = ap?.models.find((m) => m.id === mid);
+    const caps = modelCaps(mi?.harness ?? ap?.id, mi);
     if (!caps.efforts.includes(effort)) setEffort(caps.efforts[caps.efforts.length - 1]!);
     if (!caps.thinking && thinking) setThinking(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -695,7 +703,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const models = activePlatform?.models ?? [];
   const curModelId = creating ? draftModel : (current?.model ?? draftModel);
   const modelShort = (models.find((m) => m.id === curModelId)?.label ?? "Model").replace(/^Claude\s+/, "");
-  const caps = modelCaps(models.find((m) => m.id === curModelId)?.harness ?? activePlatform?.id);
+  const curModel = models.find((m) => m.id === curModelId);
+  const caps = modelCaps(curModel?.harness ?? activePlatform?.id, curModel);
   const shownEffort = caps.efforts.includes(effort) ? effort : caps.efforts[caps.efforts.length - 1]!;
   const needsSetup = creating && activePlatform && (!activePlatform.available || activePlatform.health?.auth === "unauthenticated");
   const changedCount = git?.files.length ?? 0;
@@ -905,7 +914,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                 </div>
               )}
               <div className="mln-pop__label">Model</div>
-              {models.map((m) => (
+              {(moreModels ? models : models.filter((m) => !m.hidden || m.id === curModelId)).map((m) => (
                 <button
                   key={m.id}
                   role="menuitemradio"
@@ -922,6 +931,11 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                   )}
                 </button>
               ))}
+              {models.some((m) => m.hidden && m.id !== curModelId) && (
+                <button className="mln-pop__item ag-pop__row" onClick={() => setMoreModels((x) => !x)}>
+                  <span className="ag-pop__desc">{moreModels ? "Fewer models" : "More models…"}</span>
+                </button>
+              )}
               <div className="mln-pop__label">Reasoning effort</div>
               <div className="ag-effort">
                 <EffortSlider value={shownEffort} levels={caps.efforts} onChange={setEffort} />
@@ -1201,7 +1215,7 @@ function TurnView(props: {
   turn: Turn;
   live: boolean;
   cwd?: string;
-  onRespond: (id: string, allow: boolean, remember?: boolean, answers?: Record<string, string[]>) => void;
+  onRespond: (id: string, allow: boolean, remember?: boolean, answers?: Record<string, string[]>, reason?: string) => void;
   onOpen: (p: string, line?: number) => void;
   onReview: (path: string | null) => void;
   canRevert: boolean;
@@ -1344,12 +1358,14 @@ function BlockView(props: {
   block: Block;
   live: boolean;
   cwd?: string;
-  onRespond: (id: string, allow: boolean, remember?: boolean, answers?: Record<string, string[]>) => void;
+  onRespond: (id: string, allow: boolean, remember?: boolean, answers?: Record<string, string[]>, reason?: string) => void;
   onOpen: (p: string, line?: number) => void;
 }): ReactNode {
   const b = props.block;
   if (b.kind === "text") return <AssistantText text={b.text} streaming={b.streaming} onOpen={props.onOpen} />;
   if (b.kind === "system") return <div className="ag-notice">{b.text}</div>;
+  if (b.kind === "perm" && b.question === "ExitPlanMode")
+    return <PlanReview id={b.id} plan={String((b.args as { plan?: unknown } | null)?.plan ?? "")} onRespond={props.onRespond} onOpen={props.onOpen} />;
   if (b.kind === "perm") return <Approval id={b.id} tool={b.question} args={b.args} reason={b.reason} onRespond={props.onRespond} />;
   if (b.kind === "ask") return <QuestionCard id={b.id} questions={b.questions} onRespond={props.onRespond} />;
   if (b.kind === "thought") return <Thought text={b.text} live={props.live} />;
@@ -1526,7 +1542,7 @@ function Approval(props: {
   tool: string;
   args: unknown;
   reason?: string;
-  onRespond: (id: string, allow: boolean, remember?: boolean, answers?: Record<string, string[]>) => void;
+  onRespond: (id: string, allow: boolean, remember?: boolean, answers?: Record<string, string[]>, reason?: string) => void;
 }): ReactNode {
   const d = describeTool(props.tool, props.args);
   const [detail, setDetail] = useState(false);
@@ -1565,11 +1581,54 @@ function Approval(props: {
   );
 }
 
+/** Plan mode's hand-off: read the plan, then start building, build with edits auto-accepted, or ask for changes. */
+function PlanReview(props: {
+  id: string;
+  plan: string;
+  onRespond: (id: string, allow: boolean, remember?: boolean, answers?: Record<string, string[]>, reason?: string) => void;
+  onOpen: (p: string, line?: number) => void;
+}): ReactNode {
+  const [revising, setRevising] = useState(false);
+  const [note, setNote] = useState("");
+  return (
+    <div className="ag-approve ag-planreview" role="group" aria-label="Review the plan">
+      <div className="ag-ask__h">Plan</div>
+      <div className="ag-planreview__body">
+        <AssistantText text={props.plan} onOpen={props.onOpen} />
+      </div>
+      {revising && (
+        <input
+          className="ag-ask__other"
+          autoFocus
+          placeholder="What should change?"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && props.onRespond(props.id, false, false, undefined, note.trim() || undefined)}
+        />
+      )}
+      <div className="ag-approve__actions">
+        <button
+          className="mln-btn mln-btn--ghost"
+          onClick={() => (revising ? props.onRespond(props.id, false, false, undefined, note.trim() || undefined) : setRevising(true))}
+        >
+          {revising ? "Send feedback" : "Keep planning"}
+        </button>
+        <button className="mln-btn mln-btn--ghost" title="Start building; keep asking before edits" onClick={() => props.onRespond(props.id, true, false, { mode: ["default"] })}>
+          Build, ask first
+        </button>
+        <button className="mln-btn mln-btn--primary" title="Start building and accept file edits automatically" onClick={() => props.onRespond(props.id, true, true, { mode: ["acceptEdits"] })}>
+          Build
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** The agent's question(s): pick an option (or type one), then the turn carries on with the answer. */
 function QuestionCard(props: {
   id: string;
   questions: AgentQuestion[];
-  onRespond: (id: string, allow: boolean, remember?: boolean, answers?: Record<string, string[]>) => void;
+  onRespond: (id: string, allow: boolean, remember?: boolean, answers?: Record<string, string[]>, reason?: string) => void;
 }): ReactNode {
   const [picked, setPicked] = useState<Record<string, string[]>>({});
   const [other, setOther] = useState<Record<string, string>>({});
@@ -2053,6 +2112,7 @@ const CSS = `
 .ag-approve__target{font:12px var(--font-mono);color:var(--text-muted);overflow-wrap:anywhere}
 .ag-approve__more{align-self:flex-start;margin-left:22px}
 .ag-link--danger{color:var(--danger,#d33)}
+.ag-planreview__body{max-height:46vh;overflow:auto}
 .ag-ask{display:flex;flex-direction:column;gap:12px;padding:12px 14px;border-radius:12px;background:color-mix(in srgb,var(--accent) 7%,var(--bg-raised));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 30%,transparent);animation:ag-in .18s var(--ease)}
 .ag-ask__q{display:flex;flex-direction:column;gap:6px}
 .ag-ask__h{font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--fg-muted)}

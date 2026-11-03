@@ -4,9 +4,10 @@
  */
 import { useRef, type ReactNode } from "react";
 
-export type Effort = "low" | "medium" | "high" | "max";
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
 export const EFFORTS: Effort[] = ["low", "medium", "high", "max"];
-const LABEL: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", max: "Max" };
+const LABEL: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "X-High", max: "Max", ultra: "Ultra" };
+export const isEffort = (v: string): v is Effort => v in LABEL;
 
 export function EffortSlider({
   value,

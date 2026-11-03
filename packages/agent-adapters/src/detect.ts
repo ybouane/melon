@@ -152,6 +152,8 @@ export async function probeClaude(env: NodeJS.ProcessEnv = process.env): Promise
       harness: "claude",
       available: true,
       description: m.description,
+      // The SDK lists the short aliases first, then every pinned id: keep the aliases up front, the rest under "More".
+      hidden: m.value.startsWith("claude-"),
       ...(m.supportedEffortLevels?.length ? { efforts: m.supportedEffortLevels } : {}),
     }));
     return {

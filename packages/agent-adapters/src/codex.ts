@@ -220,7 +220,7 @@ export class CodexAdapter implements AgentAdapter {
       sandboxPolicy: pol.sandboxPolicy,
     };
     if (this.model) params.model = this.model;
-    if (this.effort) params.effort = this.effort === "max" ? "high" : this.effort;
+    if (this.effort) params.effort = this.effort;
     try {
       const res = await this.client.request<Obj>("turn/start", params, 60_000);
       this.currentTurnId = str(obj(res.turn).id) ?? null;
