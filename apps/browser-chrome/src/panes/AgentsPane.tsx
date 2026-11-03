@@ -235,7 +235,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const [mention, setMention] = useState<{ start: number; query: string; hits: string[]; sel: number } | null>(null);
   const [changesOpen, setChangesOpen] = useState(false);
   const [changesFocus, setChangesFocus] = useState<string | null>(null);
-  const [git, setGit] = useState<{ branch: string; files: GitFileStatus[] } | null>(null);
+  const [git, setGit] = useState<{ branch: string; ahead?: number; files: GitFileStatus[] } | null>(null);
   const [now, setNow] = useState(Date.now());
   const imgInput = useRef<HTMLInputElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
@@ -280,7 +280,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     if (!spaceId) return;
     client
       .call("git.status", { spaceId })
-      .then((s) => setGit({ branch: s.branch, files: s.files }))
+      .then((s) => setGit({ branch: s.branch, ahead: s.ahead, files: s.files }))
       .catch(() => setGit(null));
   }, [client, spaceId]);
 
@@ -1202,6 +1202,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           onClose={() => setChangesOpen(false)}
           onOpen={openFile}
           onRefresh={refreshGit}
+          status={git ?? undefined}
         />
       )}
       <style>{GIT_CSS}</style>
@@ -1716,6 +1717,7 @@ function ChangesPanel(props: {
   onClose: () => void;
   onOpen: (p: string, line?: number) => void;
   onRefresh: () => void;
+  status?: { branch: string; ahead?: number };
 }): ReactNode {
   const client = useClient();
   const [data, setData] = useState<DiffData>({ kind: "idle" });
@@ -1804,9 +1806,132 @@ function ChangesPanel(props: {
               })
             )}
           </div>
+          <CommitBar
+            spaceId={props.spaceId}
+            files={props.files}
+            sessionPaths={sessionPaths}
+            status={props.status}
+            onDone={props.onRefresh}
+          />
         </>
       )}
     </aside>
+  );
+}
+
+/** Commit what the agent changed (or everything), then push and open a pull request: the T3 Code git flow. */
+function CommitBar(props: {
+  spaceId: string;
+  files: GitFileStatus[];
+  sessionPaths: Set<string>;
+  status?: { branch: string; ahead?: number };
+  onDone: () => void;
+}): ReactNode {
+  const client = useClient() as unknown as { call(m: string, p: unknown): Promise<unknown> };
+  const [message, setMessage] = useState("");
+  const [scopeAll, setScopeAll] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [note, setNote] = useState<{ text: string; url?: string; error?: boolean } | null>(null);
+  const mine = props.files.filter((f) => props.sessionPaths.has(f.path));
+  const scope = scopeAll || mine.length === 0 ? props.files : mine;
+  const names = scope.slice(0, 2).map((f) => baseName(f.path));
+  const suggestion = scope.length ? `Update ${names.join(", ")}${scope.length > 2 ? ` and ${scope.length - 2} more` : ""}` : "";
+  const ahead = props.status?.ahead ?? 0;
+  const branch = props.status?.branch;
+  const act = async (name: string, fn: () => Promise<void>) => {
+    setBusy(name);
+    setNote(null);
+    try {
+      await fn();
+    } catch (e) {
+      setNote({ text: String((e as Error).message ?? e).split("\n")[0]!.slice(0, 160), error: true });
+    } finally {
+      setBusy(null);
+      props.onDone();
+    }
+  };
+  if (!scope.length && !ahead && !note) return null;
+  return (
+    <div className="ag-commit">
+      {scope.length > 0 && (
+        <>
+          <input
+            className="ag-ask__other"
+            placeholder={suggestion}
+            value={message}
+            onChange={(e) => setMessage(e.target.value)}
+            aria-label="Commit message"
+          />
+          <div className="ag-commit__row">
+            {mine.length > 0 && mine.length < props.files.length && (
+              <button className="ag-link" onClick={() => setScopeAll((x) => !x)}>
+                {scopeAll ? "Only this session" : `Include all ${props.files.length}`}
+              </button>
+            )}
+            <span className="ag-spacer" />
+            <button
+              className="mln-btn mln-btn--primary"
+              disabled={busy != null}
+              onClick={() =>
+                void act("commit", async () => {
+                  await client.call("git.commit", { spaceId: props.spaceId, message: message.trim() || suggestion, paths: scope.map((f) => f.path) });
+                  setMessage("");
+                  setNote({ text: "Committed." });
+                })
+              }
+            >
+              {busy === "commit" ? "Committing…" : `Commit ${scope.length} file${scope.length === 1 ? "" : "s"}`}
+            </button>
+          </div>
+        </>
+      )}
+      {ahead > 0 && (
+        <div className="ag-commit__row">
+          <span className="ag-quiet">
+            {ahead} commit{ahead === 1 ? "" : "s"} ahead{branch ? ` on ${branch}` : ""}
+          </span>
+          <span className="ag-spacer" />
+          <button
+            className="mln-btn mln-btn--ghost"
+            disabled={busy != null}
+            onClick={() => void act("push", async () => {
+              await client.call("git.push", { spaceId: props.spaceId });
+              setNote({ text: "Pushed." });
+            })}
+          >
+            {busy === "push" ? "Pushing…" : "Push"}
+          </button>
+          <button
+            className="mln-btn mln-btn--ghost"
+            disabled={busy != null}
+            title="Push, then open a pull request with GitHub's gh"
+            onClick={() =>
+              void act("pr", async () => {
+                await client.call("git.push", { spaceId: props.spaceId });
+                const log = (await client.call("git.log", { spaceId: props.spaceId, limit: 1 })) as Array<{ subject: string }>;
+                const pr = (await client.call("git.prCreate", { spaceId: props.spaceId, title: log[0]?.subject ?? branch ?? "Changes" })) as { url: string; number: number };
+                setNote({ text: `Opened PR #${pr.number}`, url: pr.url });
+              })
+            }
+          >
+            {busy === "pr" ? "Opening…" : "Open PR"}
+          </button>
+        </div>
+      )}
+      {note && (
+        <div className={`ag-commit__note${note.error ? " is-error" : ""}`}>
+          {note.text}
+          {note.url && (
+            <>
+              {" "}
+              <a href={note.url} target="_blank" rel="noreferrer">
+                View
+              </a>
+            </>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -2112,6 +2237,10 @@ const CSS = `
 .ag-approve__target{font:12px var(--font-mono);color:var(--text-muted);overflow-wrap:anywhere}
 .ag-approve__more{align-self:flex-start;margin-left:22px}
 .ag-link--danger{color:var(--danger,#d33)}
+.ag-commit{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-top:1px solid var(--border)}
+.ag-commit__row{display:flex;align-items:center;gap:8px}
+.ag-commit__note{font-size:12px;color:var(--text-muted)}
+.ag-commit__note.is-error{color:var(--danger,#d33)}
 .ag-planreview__body{max-height:46vh;overflow:auto}
 .ag-ask{display:flex;flex-direction:column;gap:12px;padding:12px 14px;border-radius:12px;background:color-mix(in srgb,var(--accent) 7%,var(--bg-raised));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 30%,transparent);animation:ag-in .18s var(--ease)}
 .ag-ask__q{display:flex;flex-direction:column;gap:6px}

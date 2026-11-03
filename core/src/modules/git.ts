@@ -360,9 +360,12 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         );
         await emitStatus(space);
       },
-      "git.commit": async ({ spaceId, message }) => {
+      "git.commit": async ({ spaceId, message, paths }) => {
         const space = await ctx.requireSpace(spaceId);
-        await gitRaw(space, ["commit", "-m", message]);
+        if (paths?.length) {
+          await gitRaw(space, ["add", "-A", "--", ...paths]);
+          await gitRaw(space, ["commit", "-m", message, "--", ...paths]);
+        } else await gitRaw(space, ["commit", "-m", message]);
         const hash = (await gitRaw(space, ["rev-parse", "HEAD"])).trim();
         await emitStatus(space);
         return {
