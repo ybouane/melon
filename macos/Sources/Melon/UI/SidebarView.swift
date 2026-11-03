@@ -1198,8 +1198,9 @@ private struct SplitPaneChip: View {
         // clip the sidebar: full (icon + title + ✕) → icon + ✕ → icon only.
         GeometryReader { geo in
             let w = geo.size.width
-            // ✕ appears on hover only, so a third of a sidebar still fits a readable title.
-            let showTitle = w >= 54
+            // A title needs room for a real word: below ~6 characters a centered icon (with a tooltip) reads better
+            // than "Ter…". ✕ appears on hover only.
+            let showTitle = w >= 82
             let showClose = w >= 46 && hover
             HStack(spacing: showTitle ? 6 : 0) {
                 Favicon(tab: tab, size: 15)
@@ -1315,22 +1316,7 @@ private struct Favicon: View {
         BrowserModel.toolKind(for: url) ?? ""
     }
     /// SF Symbol per internal tool so a terminal tab shows a terminal icon, screenshot a camera, etc.
-    static func toolIcon(_ tool: String) -> String {
-        switch tool {
-        case "terminal": return "terminal"
-        case "agents": return "sparkles"
-        case "editor": return "doc.text"
-        case "files": return "folder"
-        case "git": return "arrow.triangle.branch"
-        case "notes": return "note.text"
-        case "tasks": return "checklist"
-        case "search": return "magnifyingglass"
-        case "activity": return "waveform.path.ecg"
-        case "screenshot": return "camera"
-        case "videostudio": return "video"
-        default: return "wrench.and.screwdriver"
-        }
-    }
+    static func toolIcon(_ tool: String) -> String { ToolHeader.icon(tool) }
 }
 
 /// The floating placeholder shown while dragging a tab — its sidebar "tab entry" (favicon + title in a

@@ -411,6 +411,7 @@ struct ToolHeader: View {
         case "notes": return "note.text"
         case "tasks": return "checklist"
         case "search": return "magnifyingglass"
+        case "activity": return "waveform.path.ecg"
         case "screenshot": return "camera"
         case "videostudio": return "video"
         default: return "wrench.and.screwdriver"

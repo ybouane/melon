@@ -294,6 +294,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 if shape.contains("v") { self.browser.setSplitAxis(.vertical) }
             }
         }
+        // Dev: --melon-test-tools agents,git,files opens those workspace tools side by side in one split, so the
+        // design audit can see each tool at a real narrow pane width (the window itself can't go below 960pt).
+        if let spec = Self.argValue("--melon-test-tools") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                guard let self else { return }
+                let kinds = spec.split(separator: ",").map { String($0) }.filter { !$0.isEmpty }
+                guard let first = kinds.first else { return }
+                _ = self.browser.newToolTab(first, params: [:])
+                for k in kinds.dropFirst() { self.browser.splitWithTab(self.browser.newToolTab(k, params: [:], activate: false)) }
+            }
+        }
         // Dev: --melon-test-tabcycle stress-tests the Browser-backed tab lifecycle from cold start —
         // open several tabs (a normal page, a chrome:// page that is Browser-hosted, and more), then
         // close them all, then open one more. Verifies insert (AppendWebContents) + close
