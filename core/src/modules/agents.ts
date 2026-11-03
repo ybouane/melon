@@ -23,7 +23,7 @@ import type { CoreModule, ModuleFactory } from "./module.js";
 import { allSecrets } from "../secrets-store.js";
 import { AgentStore } from "../remote/agentStore.js";
 import { logDebug, logWarn } from "../log.js";
-import { diffSince, snapshotTree } from "./checkpoint.js";
+import { diffSince, isPinned, pinTree, restoreTree, snapshotTree } from "./checkpoint.js";
 
 export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   const runs = ctx.runtime.agentRuns; // shared with the activity module
@@ -107,7 +107,10 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       const tree = await base;
       if (!tree) return;
       const diff = await diffSince(run.cwd, tree);
-      if (diff) publish(runId, { t: "diff", diff });
+      if (diff) {
+        await pinTree(run.cwd, runId, tree);
+        publish(runId, { t: "diff", diff, checkpoint: tree });
+      }
     };
     void (async () => {
       try {
@@ -252,6 +255,16 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           run.state = "running";
           update(run);
         }
+      },
+
+      "agents.revert": async ({ runId, checkpoint }) => {
+        const run = runs.get(runId);
+        if (!run) throw new Error("Unknown run");
+        if (instances.has(runId) && run.state !== "done") throw new Error("Wait for the agent to finish before reverting.");
+        if (!(await isPinned(run.cwd, runId, checkpoint))) throw new Error("That checkpoint isn't available any more.");
+        const paths = await restoreTree(run.cwd, checkpoint);
+        publish(runId, { t: "message", role: "system", text: paths.length ? `Restored ${paths.length} file${paths.length === 1 ? "" : "s"} to how they were before that turn.` : "Files already match that checkpoint." });
+        return { paths };
       },
 
       "agents.interrupt": ({ runId }) => {

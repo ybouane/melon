@@ -88,6 +88,13 @@ for (const [harness, model] of [
     await until(() => seen.slice(before).some((e) => e.t === "status" && e.state === "done"), 90_000);
     const reply = seen.slice(before).filter((e) => e.t === "message" && e.role === "assistant").map((e) => (e as { text: string }).text).join(" ");
     assert.match(reply, /pineapple/i);
+    // revert the first turn: the file the agent created goes away
+    const ck = seen.find((e) => e.t === "diff") as Extract<AgentEvent, { t: "diff" }> | undefined;
+    assert.ok(ck?.checkpoint, "the turn's diff carries a checkpoint");
+    const res = (await router.dispatch("agents.revert", { runId: run.id, checkpoint: ck.checkpoint! })) as { paths: string[] };
+    assert.ok(res.paths.includes("out.txt"));
+    await assert.rejects(readFile(join(repo, "out.txt"), "utf8"));
+    await assert.rejects(router.dispatch("agents.revert", { runId: run.id, checkpoint: "0".repeat(40) }), /isn't available/);
     await router.dispatch("agents.interrupt", { runId: run.id });
   });
 }

@@ -537,6 +537,16 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     setResolved((s) => new Set(s).add(id));
   };
 
+  const [revertedFrom, setRevertedFrom] = useState<number | null>(null);
+  useEffect(() => setRevertedFrom(null), [activeRun]);
+  const revertTurn = (index: number, checkpoint?: string) => {
+    if (!activeRun || !checkpoint) return;
+    void client
+      .call("agents.revert", { runId: activeRun, checkpoint })
+      .then(() => setRevertedFrom((cur) => (cur == null ? index : Math.min(cur, index))))
+      .catch(() => {});
+  };
+
   const changeModel = (model: string) => {
     setDraftModel(model);
     if (activeRun && !creating) void client.call("agents.setModel", { runId: activeRun, model }).catch(() => {});
@@ -1138,6 +1148,9 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                     cwd={current?.cwd}
                     onRespond={respond}
                     onOpen={openFile}
+                    canRevert={!busy && (revertedFrom == null || i < revertedFrom)}
+                    reverted={revertedFrom != null && i >= revertedFrom}
+                    onRevert={() => revertTurn(i, t.checkpoint)}
                     onReview={(p) => {
                       setChangesFocus(p);
                       setChangesOpen(true);
@@ -1191,9 +1204,13 @@ function TurnView(props: {
   onRespond: (id: string, allow: boolean, remember?: boolean, answers?: Record<string, string[]>) => void;
   onOpen: (p: string, line?: number) => void;
   onReview: (path: string | null) => void;
+  canRevert: boolean;
+  reverted: boolean;
+  onRevert: () => void;
 }): ReactNode {
   const { turn } = props;
   const [showDiff, setShowDiff] = useState(false);
+  const [confirmRevert, setConfirmRevert] = useState(false);
   const lastWork = turn.blocks.reduce((n, b, i) => (b.kind === "work" ? i : n), -1);
   return (
     <div className="ag-turn">
@@ -1224,6 +1241,34 @@ function TurnView(props: {
             <button className="ag-link" onClick={() => props.onReview(null)}>
               Review changes
             </button>
+            {turn.checkpoint &&
+              (props.reverted ? (
+                <span className="ag-quiet">Reverted</span>
+              ) : confirmRevert ? (
+                <>
+                  <button
+                    className="ag-link ag-link--danger"
+                    onClick={() => {
+                      setConfirmRevert(false);
+                      props.onRevert();
+                    }}
+                  >
+                    Undo this and later turns?
+                  </button>
+                  <button className="ag-link" onClick={() => setConfirmRevert(false)}>
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <button
+                  className="ag-link"
+                  disabled={!props.canRevert}
+                  title="Put the files back the way they were before this turn"
+                  onClick={() => setConfirmRevert(true)}
+                >
+                  Revert
+                </button>
+              ))}
           </div>
           {showDiff && turn.diff && <DiffText diff={turn.diff} />}
           {turn.files.map((f) => (
@@ -2007,6 +2052,7 @@ const CSS = `
 .ag-approve__q{line-height:1.45}
 .ag-approve__target{font:12px var(--font-mono);color:var(--text-muted);overflow-wrap:anywhere}
 .ag-approve__more{align-self:flex-start;margin-left:22px}
+.ag-link--danger{color:var(--danger,#d33)}
 .ag-ask{display:flex;flex-direction:column;gap:12px;padding:12px 14px;border-radius:12px;background:color-mix(in srgb,var(--accent) 7%,var(--bg-raised));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 30%,transparent);animation:ag-in .18s var(--ease)}
 .ag-ask__q{display:flex;flex-direction:column;gap:6px}
 .ag-ask__h{font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--fg-muted)}

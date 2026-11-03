@@ -11,7 +11,7 @@ export type Item =
   | { kind: "plan"; steps: PlanStep[]; explanation?: string }
   | { kind: "ask"; id: string; questions: AgentQuestion[] }
   | { kind: "thought"; text: string }
-  | { kind: "diff"; diff: string };
+  | { kind: "diff"; diff: string; checkpoint?: string };
 
 export interface PlanStep {
   text: string;
@@ -41,6 +41,8 @@ export interface Turn {
   files: FileChange[];
   /** What this turn changed on disk, as a unified diff (checkpoint taken by the Core). */
   diff?: string;
+  /** Tree id of the files before this turn; agents.revert puts them back. */
+  checkpoint?: string;
 }
 
 /** Files, +/− counts and creations read straight from a unified diff: the ground truth, shell edits included. */
@@ -145,8 +147,8 @@ export function buildItems(events: AgentEvent[], resolvedPerms: Set<string>): { 
             break;
           }
         }
-        if (at >= 0) items[at] = { kind: "diff", diff: e.diff };
-        else items.push({ kind: "diff", diff: e.diff });
+        if (at >= 0) items[at] = { kind: "diff", diff: e.diff, checkpoint: e.checkpoint };
+        else items.push({ kind: "diff", diff: e.diff, checkpoint: e.checkpoint });
         break;
       }
       case "usage":
@@ -184,6 +186,7 @@ export function buildTurns(items: Item[]): Turn[] {
       else t.blocks.push({ kind: "work", steps: [it] });
     } else if (it.kind === "diff") {
       t.diff = it.diff;
+      t.checkpoint = it.checkpoint;
     } else if (it.kind === "plan") {
       t.blocks.push({ kind: "plan", steps: it.steps, explanation: it.explanation });
     } else if (it.kind === "ask") {

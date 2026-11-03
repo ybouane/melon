@@ -172,6 +172,7 @@ export interface RpcMethods {
     params: { runId: AgentRunId; requestId: string; decision: PermissionDecision };
     result: void;
   };
+  "agents.revert": { params: { runId: AgentRunId; checkpoint: string }; result: { paths: string[] } };
   "agents.interrupt": { params: { runId: AgentRunId }; result: void };
   "agents.sendMessage": { params: { runId: AgentRunId; text: string }; result: void };
   "agents.setModel": { params: { runId: AgentRunId; model: string }; result: void };

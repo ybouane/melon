@@ -121,7 +121,7 @@ export type AgentEvent =
   /** The agent's own checklist (Codex plan updates, Claude TodoWrite). Replaces the previous plan. */
   | { t: "plan"; steps: Array<{ text: string; status: "pending" | "in_progress" | "completed" }>; explanation?: string }
   /** Unified diff of everything the current turn changed so far. */
-  | { t: "diff"; diff: string }
+  | { t: "diff"; diff: string; /** Tree id of the files before the turn: pass to agents.revert to undo it. */ checkpoint?: string }
   | { t: "file_changed"; path: string; kind: "create" | "modify" | "delete" }
   | { t: "status"; state: AgentState }
   | { t: "session"; sessionId: string };
