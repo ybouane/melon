@@ -613,7 +613,7 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
           title="No notes yet"
           hint={<>Notes are Markdown files, saved in <code>{location.split("/").slice(-2).join("/")}</code> in this project.</>}
           action={
-            <button className="mln-btn mln-btn--primary" onClick={() => void newNote()}>
+            <button className="mln-btn" onClick={() => void newNote()}>
               <LineIcon name="plus" size={14} />
               New note
             </button>

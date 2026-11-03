@@ -389,6 +389,7 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
           hint="Keep track of what this Space still needs."
           action={
             <button className="mln-btn" onClick={() => addInput.current?.focus()}>
+              <LineIcon name="plus" size={14} />
               Add a task
             </button>
           }
