@@ -286,7 +286,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
 
   useEffect(() => {
     client
-      .call("agents.platforms", {})
+      .call("agents.platforms", spaceId ? { spaceId } : {})
       .then((p) => {
         setPlatforms(p);
         const firstAvail = p.find((x) => x.available) ?? p[0];
@@ -299,7 +299,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       .catch(() => {});
     refreshRuns();
     refreshGit();
-  }, [client, refreshRuns, refreshGit]);
+  }, [client, refreshRuns, refreshGit, spaceId]);
 
   // Dynamic model detection (PLAN.md §7): once a platform is authenticated, ask the Core for the models the user
   // actually has. The ref guards against re-running on platform-state churn; `force` re-detects after a key change.
@@ -326,13 +326,13 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   }, [draftPlatform, detectFor]);
   const recheck = useCallback(() => {
     client
-      .call("agents.platforms", { force: true })
+      .call("agents.platforms", { force: true, ...(spaceId ? { spaceId } : {}) })
       .then((p) => {
         setPlatforms(p);
         detectFor(draftPlatform, true);
       })
       .catch(() => {});
-  }, [client, draftPlatform, detectFor]);
+  }, [client, draftPlatform, detectFor, spaceId]);
 
   useCoreEvent("agent.updated", () => refreshRuns());
   useCoreEvent("agent.event", (p) => {
@@ -425,8 +425,9 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     const run = await client.call("agents.start", {
       spaceId,
       model: draftModel,
-      request: { cwd: ".", prompt, extra: { permissionMode: permMode, effort, thinking } },
+      request: { cwd: ".", prompt, extra: { permissionMode: permMode, effort, thinking, ...(forkFrom ? { forkFromRunId: forkFrom } : {}) } },
     });
+    setForkFrom(null);
     historyRef.current = [firstPrompt];
     histIdxRef.current = -1;
     stickToBottom.current = true;
@@ -562,7 +563,9 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     setPermMode(mode);
     if (activeRun && !creating) void client.call("agents.setPermission", { runId: activeRun, mode }).catch(() => {});
   };
+  const [forkFrom, setForkFrom] = useState<string | null>(null);
   const newSession = () => {
+    setForkFrom(null);
     setCreating(true);
     setActiveRun(null);
     setChangesOpen(false);
@@ -1058,6 +1061,20 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                   <button
                     className="mln-pop__item"
                     disabled={busy}
+                    title="Continue from this conversation in a new session; the original stays as it is"
+                    onClick={() => {
+                      setMenuOpen(null);
+                      if (!activeRun) return;
+                      const from = activeRun;
+                      newSession();
+                      setForkFrom(from);
+                    }}
+                  >
+                    Fork this session
+                  </button>
+                  <button
+                    className="mln-pop__item"
+                    disabled={busy}
                     onClick={() => {
                       setMenuOpen(null);
                       if (activeRun)
@@ -1094,7 +1111,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         {creating ? (
           <div className="ag-welcome">
             <div className="ag-welcome__inner">
-              <h1 className="ag-welcome__title">What should we work on?</h1>
+              <h1 className="ag-welcome__title">{forkFrom ? "Continue in a fork" : "What should we work on?"}</h1>
               {needsSetup && activePlatform && (
                 <SetupCard
                   platform={activePlatform}
@@ -1874,7 +1891,7 @@ function CommitBar(props: {
               disabled={busy != null}
               onClick={() =>
                 void act("commit", async () => {
-                  await client.call("git.commit", { spaceId: props.spaceId, message: message.trim() || suggestion, paths: scope.map((f) => f.path) });
+                  await client.call("git.commit", { spaceId: props.spaceId, message: message.trim() || suggestion, paths: scope.map((f) => f.path), ...(branch ? { expectBranch: branch } : {}) });
                   setMessage("");
                   setNote({ text: "Committed." });
                 })

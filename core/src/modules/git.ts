@@ -360,8 +360,12 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         );
         await emitStatus(space);
       },
-      "git.commit": async ({ spaceId, message, paths }) => {
+      "git.commit": async ({ spaceId, message, paths, expectBranch }) => {
         const space = await ctx.requireSpace(spaceId);
+        if (expectBranch) {
+          const now = (await gitRaw(space, ["rev-parse", "--abbrev-ref", "HEAD"])).trim();
+          if (now !== expectBranch) throw new Error(`The branch changed from ${expectBranch} to ${now}; nothing was committed.`);
+        }
         if (paths?.length) {
           await gitRaw(space, ["add", "-A", "--", ...paths]);
           await gitRaw(space, ["commit", "-m", message, "--", ...paths]);

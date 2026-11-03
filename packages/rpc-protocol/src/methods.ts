@@ -103,7 +103,7 @@ export interface RpcMethods {
   /** Discard working-tree changes for the given paths (revert tracked to HEAD, remove untracked). */
   "git.discard": { params: { spaceId: SpaceId; paths: string[] }; result: void };
   /** `paths` commits exactly those files (staging them first) and leaves anything else staged alone. */
-  "git.commit": { params: { spaceId: SpaceId; message: string; paths?: string[] }; result: GitCommitInfo };
+  "git.commit": { params: { spaceId: SpaceId; message: string; paths?: string[]; /** Refuse if HEAD moved to another branch since the UI looked (T3 fixed commits landing on a switched branch). */ expectBranch?: string }; result: GitCommitInfo };
   "git.branches": { params: { spaceId: SpaceId }; result: GitBranch[] };
   "git.checkout": { params: { spaceId: SpaceId; branch: string; create?: boolean }; result: void };
   "git.log": { params: { spaceId: SpaceId; limit?: number }; result: GitCommitInfo[] };
@@ -153,7 +153,8 @@ export interface RpcMethods {
   // ── agents (integration + normalized status — PLAN.md §7) ────────────────────
   // The UI picks a MODEL; the Core routes it to the right harness (Claude Code / Codex / Cursor).
   "agents.models": { params: Record<string, never>; result: ModelInfo[] };
-  "agents.platforms": { params: { force?: boolean }; result: PlatformInfo[] };
+  "agents.platforms": { /** `spaceId` routes to the environment that owns the Space: providers belong to the machine they run on. */
+    params: { force?: boolean; spaceId?: SpaceId }; result: PlatformInfo[] };
   // Dynamic per-platform detection: the models the user actually has access to, AFTER auth (queries the
   // provider's REST model list when an API key is set, else the curated default list).
   "agents.detectModels": { params: { platform: string }; result: ModelInfo[] };

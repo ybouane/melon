@@ -165,3 +165,37 @@ test("claude: plan mode ends in a plan review, and approving it lets the build r
   assert.match(await readFile(join(repo, "plan.txt"), "utf8"), /APPROVED/);
   await router.dispatch("agents.interrupt", { runId: run.id });
 });
+
+for (const [harness, model] of [
+  ["claude", "haiku"],
+  ["codex", "gpt-6.1-sol"],
+] as const) {
+  test(`${harness}: a fork carries the conversation into a new session`, { skip: !live, timeout: 240_000 }, async () => {
+    const { ctx, router } = await startCore();
+    const repo = await mkdtemp(join(tmpdir(), `melon-live-fork-${harness}-`));
+    const space = await router.dispatch("spaces.create", { name: "fork", folder: { path: repo } });
+    const seen: AgentEvent[] = [];
+    ctx.bus.subscribe((e, p) => {
+      if (e === "agent.event") seen.push((p as { runId?: string; event: AgentEvent }).event);
+    });
+    const extra = { permissionMode: "bypassPermissions", effort: "low" };
+    const first = (await router.dispatch("agents.start", {
+      spaceId: space.id,
+      model,
+      request: { cwd: repo, prompt: "Remember the secret word KIWI. Reply only with OK. No tools.", extra },
+    })) as AgentRun;
+    await until(() => seen.some((e) => e.t === "status" && e.state === "done"), 120_000);
+    const mark = seen.length;
+    const second = (await router.dispatch("agents.start", {
+      spaceId: space.id,
+      model,
+      request: { cwd: repo, prompt: "What was the secret word? Reply with the word only. No tools.", extra: { ...extra, forkFromRunId: first.id } },
+    })) as AgentRun;
+    assert.notEqual(second.id, first.id);
+    await until(() => seen.slice(mark).some((e) => e.t === "status" && e.state === "done"), 120_000);
+    const reply = seen.slice(mark).filter((e) => e.t === "message" && e.role === "assistant").map((e) => (e as { text: string }).text).join(" ");
+    assert.match(reply, /kiwi/i);
+    await router.dispatch("agents.interrupt", { runId: first.id });
+    await router.dispatch("agents.interrupt", { runId: second.id });
+  });
+}

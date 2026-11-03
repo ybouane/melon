@@ -13,6 +13,7 @@ import {
   availablePlatforms,
   createAdapter,
   detectModels,
+  redactSecrets,
   RemoteClaudeAdapter,
   resolveModel,
 } from "@melon/agent-adapters";
@@ -59,7 +60,19 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     deltaBuf.delete(runId);
     emit(runId, { t: "delta", text: b.text });
   };
+  // Stored secret values, so a provider error that echoes one never reaches the transcript or the UI.
+  let secretCache: { at: number; values: string[] } | null = null;
+  const secretValues = (): string[] => {
+    if (!secretCache || Date.now() - secretCache.at > 30_000) {
+      secretCache = { at: Date.now(), values: Object.values(allSecrets(ctx.config.home)) };
+    }
+    return secretCache.values;
+  };
+  // Usage limits the providers reported, so the platform list can say "limited until …" (T3 steers new threads away).
+  const limits = new Map<string, { window?: string; resetsAt?: number }>();
+
   const publish = (runId: string, event: AgentEvent): void => {
+    if (event.t === "message" && event.role === "system") event = { ...event, text: redactSecrets(event.text, secretValues()) };
     if (event.t === "delta") {
       const b = deltaBuf.get(runId);
       if (b) b.text += event.text;
@@ -118,6 +131,10 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           if (event.t === "status" && local) {
             if (event.state === "thinking" && !before) before = snapshotTree(run.cwd);
             else if (event.state === "done" || event.state === "error") await endTurn();
+          }
+          if (event.t === "rate_limit") {
+            if (event.status === "rejected") limits.set(run.adapter, { window: event.window, resetsAt: event.resetsAt });
+            else limits.delete(run.adapter);
           }
           publish(runId, event);
           if (event.t === "session") {
@@ -182,7 +199,13 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     handlers: {
       "agents.models": () => availableModels(),
       // `force` = the Re-check button: bypass the 60s detection cache.
-      "agents.platforms": ({ force }) => availablePlatforms({ force: Boolean(force) }),
+      "agents.platforms": async ({ force }) =>
+        (await availablePlatforms({ force: Boolean(force) })).map((p) => {
+          const lim = limits.get(p.id);
+          if (!lim || !p.health || (lim.resetsAt && lim.resetsAt < Date.now())) return p;
+          const when = lim.resetsAt ? ` until ${new Date(lim.resetsAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}` : "";
+          return { ...p, health: { ...p.health, status: "warning" as const, message: `Usage limit reached${lim.window ? ` (${lim.window.replace(/_/g, " ")})` : ""}${when}.` } };
+        }),
       // Dynamic detection runs AFTER auth: merge stored secrets (API keys set via SecretField) over the
       // process env so a freshly-saved key is picked up, then query that platform's real model list.
       "agents.detectModels": ({ platform }) =>
@@ -190,6 +213,13 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
 
       "agents.start": async ({ spaceId, model, request }) => {
         const space = await ctx.requireSpace(spaceId);
+        // Fork: continue from a finished run's provider session in a new run (native fork on both providers).
+        const forkFrom = request.extra?.["forkFromRunId"];
+        if (typeof forkFrom === "string") {
+          const prov = providerSessions.get(forkFrom) ?? store?.providerSession(forkFrom) ?? undefined;
+          if (!prov) throw new Error("That session has no saved provider session to fork from.");
+          request = { ...request, resumeSessionId: prov, extra: { ...request.extra, fork: true } };
+        }
         // Route the selected model to its harness (Claude Code / Codex / Cursor / …).
         const spec = resolveModel(model);
         const runId = randomUUID();
@@ -218,6 +248,13 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           },
         };
         instances.set(runId, instance);
+        if (remote) {
+          publish(runId, {
+            t: "message",
+            role: "system",
+            text: "This Space reaches its host over plain SSH, so the agent runs non-interactively (no approvals, questions or resume). Add the host as an environment in Settings → Connections for the full agent experience.",
+          });
+        }
 
         const permissionMode =
           typeof request.extra?.["permissionMode"] === "string"
