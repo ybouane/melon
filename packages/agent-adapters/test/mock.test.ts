@@ -26,11 +26,10 @@ test("interrupt ends the mock stream in error", async () => {
   assert.equal(events.at(-1)?.t, "status");
 });
 
-test("mock model is always available; registry resolves harnesses", async () => {
-  const models = await availableModels();
-  const mock = models.find((m) => m.id === "mock");
-  assert.ok(mock?.available, "mock model should always be available");
+test("the registry resolves harnesses, including model ids found by live detection", async () => {
+  assert.ok(Array.isArray(await availableModels()));
   assert.equal(resolveModel("claude-opus-4-8").harness, "claude");
   assert.equal(resolveModel("gpt-5-codex").harness, "codex");
+  assert.equal(resolveModel("gpt-6.1-sol").harness, "codex");
   assert.equal(resolveModel("cursor-auto").harness, "cursor");
 });

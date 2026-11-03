@@ -5,12 +5,14 @@
  * Plus a deterministic mock for dev/CI/golden tests.
  */
 export { BaseCliAdapter, type CommandSpec } from "./base.js";
-export { ClaudeAdapter, mapClaudeMessage } from "./claude.js";
+export { ClaudeAdapter, ClaudePlanTracker, mapClaudeMessage } from "./claude.js";
 export { RemoteClaudeAdapter } from "./remote-claude.js";
-export { CodexAdapter, mapCodexEvent } from "./codex.js";
+export { CodexAdapter, mapCodexItem, codexPolicyFor } from "./codex.js";
 export { CursorAdapter } from "./cursor.js";
 export { OpenCodeAdapter } from "./opencode.js";
 export { MockAdapter } from "./mock.js";
 export { createAdapter } from "./registry.js";
-export { MODELS, resolveModel, availableModels, availablePlatforms, detectModels, type ModelSpec } from "./models.js";
+export { MODELS, resolveModel, availableModels, harnessBinary, availablePlatforms, detectModels, type ModelSpec } from "./models.js";
 export { AsyncQueue, which, lineSplitter, spawnLines, type SpawnedProc } from "./util.js";
+export { probeProvider, probeClaude, probeCodex, findClaudeBinary, findCodexBinary, parseVersion } from "./detect.js";
+export { CodexRpcClient, CodexRpcError } from "./codexRpc.js";

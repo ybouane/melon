@@ -8,6 +8,7 @@
  */
 import type { AdapterId, ModelInfo, PlatformInfo } from "@melon/types";
 import { which } from "./util.js";
+import { findClaudeBinary, findCodexBinary, probeProvider } from "./detect.js";
 
 export interface ModelSpec {
   id: string;
@@ -153,6 +154,10 @@ export async function detectModels(
   env: Record<string, string | undefined> = process.env,
 ): Promise<ModelInfo[]> {
   try {
+    // The harness knows best which models this account can use (Claude init / Codex model/list).
+    const probe = await probeProvider(platform);
+    const live = probe?.models.filter((m) => !m.hidden) ?? [];
+    if (live.length) return live;
     if (platform === "claude") {
       const key = env.ANTHROPIC_API_KEY;
       if (!key) return staticModelsFor("claude");
@@ -192,49 +197,49 @@ export async function detectModels(
   }
 }
 
-/** The registry with an `available` flag per model (its harness CLI is installed). */
-export async function availableModels(): Promise<ModelInfo[]> {
-  const cache = new Map<string, boolean>();
-  const check = async (h: string): Promise<boolean> => {
-    if (cache.has(h)) return cache.get(h)!;
-    const bin = HARNESS_BIN[h];
-    const ok = bin == null ? true : (await which(bin)) !== null;
-    cache.set(h, ok);
-    return ok;
+/** Probed platforms have live health + the models the account really has; the rest fall back to `which`. */
+async function platformEntry(id: string, force: boolean): Promise<PlatformInfo> {
+  const ob = PLATFORM_ONBOARD[id];
+  const curated = staticModelsFor(id);
+  const base = {
+    id: id as AdapterId,
+    label: PLATFORM_LABELS[id] ?? id,
+    installHint: ob?.installHint,
+    auth: ob?.auth,
+    authHint: ob?.authHint,
+    apiKeyEnv: ob?.apiKeyEnv,
+    docsUrl: ob?.docsUrl,
+    contextWindow: ob?.contextWindow,
   };
-  const out: ModelInfo[] = [];
-  for (const m of MODELS) {
-    out.push({ id: m.id, label: m.label, harness: m.harness, available: await check(m.harness) });
+  const probe = await probeProvider(id, { force });
+  if (probe) {
+    const live = probe.models.filter((m) => !m.hidden);
+    const usable = probe.health.status === "ready" || probe.health.status === "warning";
+    const models = (live.length ? live : curated).map((m) => ({ ...m, available: usable }));
+    return { ...base, models, available: usable && probe.health.installed, health: probe.health };
   }
-  return out;
+  const bin = HARNESS_BIN[id];
+  const ok = bin == null ? true : (await which(bin)) !== null;
+  return { ...base, models: curated.map((m) => ({ ...m, available: ok })), available: ok };
 }
 
-/** Platforms (harnesses) with their models — what the new-session picker shows. */
-export async function availablePlatforms(): Promise<PlatformInfo[]> {
-  const models = await availableModels();
-  const byHarness = new Map<string, ModelInfo[]>();
-  for (const m of models) {
-    const list = byHarness.get(m.harness) ?? [];
-    list.push(m);
-    byHarness.set(m.harness, list);
-  }
-  const ids = [...byHarness.keys()].sort(
+/** Platforms (harnesses) with their models and live health — what the new-session picker shows. */
+export async function availablePlatforms(opts: { force?: boolean } = {}): Promise<PlatformInfo[]> {
+  const ids = [...new Set(MODELS.map((m) => m.harness))].sort(
     (a, b) => (PLATFORM_ORDER.indexOf(a) + 1 || 99) - (PLATFORM_ORDER.indexOf(b) + 1 || 99),
   );
-  return ids.map((id) => {
-    const list = byHarness.get(id) ?? [];
-    const ob = PLATFORM_ONBOARD[id];
-    return {
-      id: id as AdapterId,
-      label: PLATFORM_LABELS[id] ?? id,
-      models: list,
-      available: list.some((m) => m.available),
-      installHint: ob?.installHint,
-      auth: ob?.auth,
-      authHint: ob?.authHint,
-      apiKeyEnv: ob?.apiKeyEnv,
-      docsUrl: ob?.docsUrl,
-      contextWindow: ob?.contextWindow,
-    };
-  });
+  return Promise.all(ids.map((id) => platformEntry(id, opts.force ?? false)));
+}
+
+/** Every selectable model with its `available` flag. */
+export async function availableModels(): Promise<ModelInfo[]> {
+  return (await availablePlatforms()).flatMap((p) => p.models);
+}
+
+/** The binary a harness will run (PATH hit, app bundle, …) so adapters launch what detection found. */
+export async function harnessBinary(harness: string): Promise<string | null> {
+  if (harness === "claude") return findClaudeBinary();
+  if (harness === "codex") return findCodexBinary();
+  const bin = HARNESS_BIN[harness];
+  return bin ? which(bin) : null;
 }

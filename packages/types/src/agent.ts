@@ -21,6 +21,30 @@ export interface ModelInfo {
   harness: AdapterId;
   /** True when the harness's CLI/SDK is installed and runnable. */
   available: boolean;
+  /** Reasoning-effort levels this model accepts (absent = the model has no effort knob). */
+  efforts?: string[];
+  defaultEffort?: string;
+  /** Hidden by the provider (e.g. superseded) — kept out of pickers unless selected. */
+  hidden?: boolean;
+  description?: string;
+}
+
+/** Result of probing one harness on this machine: installed? which version? signed in as whom? */
+export type ProviderStatus = "ready" | "warning" | "error" | "missing";
+export interface ProviderHealth {
+  status: ProviderStatus;
+  installed: boolean;
+  version?: string;
+  /** Absolute path of the binary that will run (PATH hit, app bundle, or vendored SDK copy). */
+  binaryPath?: string;
+  auth: "authenticated" | "unauthenticated" | "unknown";
+  /** How the user is signed in: subscription login vs API key. */
+  authMethod?: "subscription" | "apikey" | "external";
+  account?: { email?: string; plan?: string; organization?: string };
+  /** One human sentence for the UI when status isn't "ready". */
+  message?: string;
+  slashCommands?: Array<{ name: string; description?: string }>;
+  checkedAt: number;
 }
 
 /**
@@ -44,6 +68,8 @@ export interface PlatformInfo {
   docsUrl?: string;
   /** Approx context-window size (tokens) of the platform's default model, for the context meter. */
   contextWindow?: number;
+  /** Live detection result (installed / version / signed-in account). */
+  health?: ProviderHealth;
 }
 
 /** Normalized lifecycle state, drives the ambient badges (PLAN.md §13.3). */
@@ -73,8 +99,14 @@ export type AgentEvent =
   | { t: "delta"; text: string }
   | { t: "tool_call"; tool: string; args: unknown; id: string }
   | { t: "tool_result"; id: string; result: unknown; isError?: boolean }
-  | { t: "permission_request"; id: string; tool: string; args: unknown; scope?: string }
-  | { t: "usage"; inputTokens: number; outputTokens: number; costUsd?: number }
+  | { t: "permission_request"; id: string; tool: string; args: unknown; scope?: string; reason?: string }
+  | { t: "usage"; inputTokens: number; outputTokens: number; costUsd?: number; contextTokens?: number; contextWindow?: number }
+  /** The agent's reasoning summary (streamed). Shown collapsed in the work log. */
+  | { t: "thinking"; text: string }
+  /** The agent's own checklist (Codex plan updates, Claude TodoWrite). Replaces the previous plan. */
+  | { t: "plan"; steps: Array<{ text: string; status: "pending" | "in_progress" | "completed" }>; explanation?: string }
+  /** Unified diff of everything the current turn changed so far. */
+  | { t: "diff"; diff: string }
   | { t: "file_changed"; path: string; kind: "create" | "modify" | "delete" }
   | { t: "status"; state: AgentState }
   | { t: "session"; sessionId: string };
