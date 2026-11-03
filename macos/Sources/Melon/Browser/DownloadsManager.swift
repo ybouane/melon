@@ -8,9 +8,11 @@ struct DownloadItem: Identifiable {
     var progress: Double
     var state: State
     var localURL: URL?
+    /// The engine's id for this download (Chromium-engine downloads only) — what pause/cancel address.
+    var guid: String?
     /// Human-readable failure reason when `state == .failed`.
     var error: String?
-    enum State { case active, done, failed }
+    enum State { case active, paused, done, failed }
 }
 
 /// Handles WKWebView downloads (PLAN.md full-browser): routes to ~/Downloads, tracks progress, and
@@ -48,7 +50,7 @@ final class DownloadsManager: NSObject, ObservableObject, WKDownloadDelegate {
 
     private func engineUpdate(_ guid: String, _ name: String, _ path: String, _ progress: Double,
                               _ state: String, _ error: String) {
-        let st: DownloadItem.State = state == "done" ? .done : (state == "failed" ? .failed : .active)
+        let st: DownloadItem.State = state == "done" ? .done : (state == "failed" ? .failed : (state == "paused" ? .paused : .active))
         let url = path.isEmpty ? nil : URL(fileURLWithPath: path)
         if let id = engineItems[guid], let i = items.firstIndex(where: { $0.id == id }) {
             items[i].filename = name.isEmpty ? items[i].filename : name
@@ -58,7 +60,7 @@ final class DownloadsManager: NSObject, ObservableObject, WKDownloadDelegate {
             items[i].error = st == .failed ? (error.isEmpty ? "Download failed" : error) : nil
         } else {
             var item = DownloadItem(filename: name.isEmpty ? "Download" : name, progress: max(0, progress),
-                                    state: st, localURL: url)
+                                    state: st, localURL: url, guid: guid)
             item.error = st == .failed ? (error.isEmpty ? "Download failed" : error) : nil
             items.insert(item, at: 0)
             engineItems[guid] = item.id
@@ -73,7 +75,13 @@ final class DownloadsManager: NSObject, ObservableObject, WKDownloadDelegate {
         guard let url = item.localURL, item.state == .done else { return }
         NSWorkspace.shared.open(url)
     }
-    func clearFinished() { items.removeAll { $0.state != .active } }
+    func clearFinished() { items.removeAll { $0.state == .done || $0.state == .failed } }
+
+    /// Pause / resume / cancel an engine download, or drop a finished one from the list.
+    func control(_ item: DownloadItem, _ action: String) {
+        if let g = item.guid { _ = EngineBridge.shared.engine?.downloadAction?(action, forGuid: g) }
+        if action == "remove" { items.removeAll { $0.id == item.id } }
+    }
 
     // MARK: - WKDownloadDelegate
 
@@ -128,5 +136,5 @@ final class DownloadsManager: NSObject, ObservableObject, WKDownloadDelegate {
         return u
     }
 
-    var hasActive: Bool { items.contains { $0.state == .active } }
+    var hasActive: Bool { items.contains { $0.state == .active || $0.state == .paused } }
 }
