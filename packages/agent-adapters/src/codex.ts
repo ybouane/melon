@@ -182,7 +182,7 @@ export class CodexAdapter implements AgentAdapter {
       const params: Obj = { cwd: req.cwd, approvalPolicy: pol.approvalPolicy, sandbox: pol.sandbox };
       if (this.model) params.model = this.model;
       const res = req.resumeSessionId
-        ? await client.request<Obj>("thread/resume", { ...params, threadId: req.resumeSessionId }, 30_000)
+        ? await client.request<Obj>(req.extra?.["fork"] ? "thread/fork" : "thread/resume", { ...params, threadId: req.resumeSessionId }, 30_000)
         : await client.request<Obj>("thread/start", params, 30_000);
       this.threadId = str(obj(res.thread).id) ?? req.resumeSessionId ?? null;
       if (!this.threadId) throw new Error("Codex did not return a thread id");

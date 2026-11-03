@@ -9,6 +9,7 @@
 import { randomUUID } from "node:crypto";
 import type { AdapterCaps, AdapterId, AgentAdapter, AgentEvent, AgentQuestion, AgentRequest, PermissionDecision } from "@melon/types";
 import { findClaudeBinary } from "./detect.js";
+import { redactSecrets } from "./redact.js";
 import { AsyncQueue } from "./util.js";
 
 interface AnthropicBlock {
@@ -26,6 +27,7 @@ interface SdkMessage {
   type: string;
   subtype?: string;
   state?: "idle" | "running" | "requires_action";
+  rate_limit_info?: { status: "allowed" | "allowed_warning" | "rejected"; rateLimitType?: string; resetsAt?: number; utilization?: number };
   session_id?: string;
   result?: string;
   total_cost_usd?: number | null;
@@ -49,6 +51,11 @@ export function mapClaudeMessage(raw: unknown): AgentEvent[] {
   const out: AgentEvent[] = [];
 
   switch (msg.type) {
+    case "rate_limit_event": {
+      const i = msg.rate_limit_info;
+      if (i) out.push({ t: "rate_limit", status: i.status, window: i.rateLimitType, resetsAt: i.resetsAt ? i.resetsAt * 1000 : undefined, utilization: i.utilization });
+      break;
+    }
     case "system":
       if (msg.subtype === "init" && msg.session_id) out.push({ t: "session", sessionId: msg.session_id });
       // The authoritative turn-state signal → favicon + composer enable/disable.
@@ -177,6 +184,7 @@ export class ClaudeAdapter implements AgentAdapter {
     this.input.push(userTurn(req.prompt)); // first turn
     const permissionMode =
       typeof req.extra?.["permissionMode"] === "string" ? (req.extra["permissionMode"] as string) : "default";
+    let stderrTail = "";
     void (async () => {
       try {
         this.out.push({ t: "status", state: "thinking" });
@@ -198,16 +206,18 @@ export class ClaudeAdapter implements AgentAdapter {
           toolConfig: { askUserQuestion: { previewFormat: "markdown" } },
           ...(binary ? { pathToClaudeCodeExecutable: binary } : {}),
           ...(extraEnv ? { env: { ...process.env, ...extraEnv } } : {}),
-          ...(req.resumeSessionId ? { resume: req.resumeSessionId } : {}),
+          ...(req.resumeSessionId ? { resume: req.resumeSessionId, ...(req.extra?.["fork"] ? { forkSession: true } : {}) } : {}),
         };
         if (permissionMode === "bypassPermissions") options.allowDangerouslySkipPermissions = true;
-        // Extended-thinking budget from the UI's Thinking toggle + Effort level (best-effort; the SDK
-        // ignores it if unsupported). Off → no thinking; effort scales the budget.
+        // The UI's Thinking toggle and Effort level map onto the SDK's own options (T3 Code passes them the same way).
         const thinkingOn = req.extra?.["thinking"] !== false;
         const effort = typeof req.extra?.["effort"] === "string" ? (req.extra["effort"] as string) : "high";
-        options.maxThinkingTokens = thinkingOn
-          ? (({ low: 4000, medium: 10000, high: 24000, xhigh: 36000, max: 48000 } as Record<string, number>)[effort] ?? 24000)
-          : 0;
+        options.effort = ["low", "medium", "high", "xhigh", "max"].includes(effort) ? effort : "high";
+        options.thinking = thinkingOn ? { type: "adaptive" } : { type: "disabled" };
+        // The CLI's last stderr words explain most start-up failures (bad flags, root refusal); keep a tail for them.
+        options.stderr = (d: string) => {
+          stderrTail = (stderrTail + d).slice(-2000);
+        };
         options.canUseTool = (
           toolName: string,
           toolInput: Record<string, unknown>,
@@ -289,7 +299,8 @@ export class ClaudeAdapter implements AgentAdapter {
           }
         }
       } catch (err) {
-        this.out.push({ t: "message", role: "system", text: `Claude (Agent SDK) failed: ${String(err)}` });
+        const why = [String(err), stderrTail.trim().split("\n").pop() ?? ""].filter((x, i, a) => x && a.indexOf(x) === i).join(" — ");
+        this.out.push({ t: "message", role: "system", text: redactSecrets(`Claude (Agent SDK) failed: ${why}`, Object.values((req.extra?.["env"] as Record<string, string> | undefined) ?? {})) });
         this.out.push({ t: "status", state: "error" });
       } finally {
         this.out.close();

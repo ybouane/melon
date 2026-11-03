@@ -113,6 +113,7 @@ export type AgentEvent =
   | { t: "delta"; text: string }
   | { t: "tool_call"; tool: string; args: unknown; id: string }
   | { t: "tool_result"; id: string; result: unknown; isError?: boolean }
+  | { t: "rate_limit"; status: "allowed" | "allowed_warning" | "rejected"; window?: string; /** epoch ms */ resetsAt?: number; /** 0–1 */ utilization?: number }
   | { t: "question"; id: string; questions: AgentQuestion[] }
   | { t: "permission_request"; id: string; tool: string; args: unknown; scope?: string; reason?: string }
   | { t: "usage"; inputTokens: number; outputTokens: number; costUsd?: number; contextTokens?: number; contextWindow?: number }

@@ -16,3 +16,4 @@ export { MODELS, resolveModel, availableModels, harnessBinary, availablePlatform
 export { AsyncQueue, which, lineSplitter, spawnLines, type SpawnedProc } from "./util.js";
 export { probeProvider, probeClaude, probeCodex, probeCursor, probeOpenCode, findClaudeBinary, findCodexBinary, findCursorBinary, findOpenCodeBinary, parseVersion } from "./detect.js";
 export { CodexRpcClient, CodexRpcError } from "./codexRpc.js";
+export { redactSecrets } from "./redact.js";
