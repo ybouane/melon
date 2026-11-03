@@ -1,114 +1,387 @@
 /**
- * Codex adapter — GPT models via @openai/codex-sdk (PLAN.md §7.1). The SDK wraps the `codex`
- * CLI, exchanging JSONL events; runStreamed() yields structured items + turn usage. Used for
- * GPT-5 / o-series models.
+ * Codex adapter — GPT models through `codex app-server` (JSON-RPC over stdio), the same protocol the Codex
+ * desktop app and T3 Code use. Unlike `codex exec` (what @openai/codex-sdk wraps) it gives us:
+ *   - live approvals (`item/commandExecution/requestApproval`, `item/fileChange/requestApproval`)
+ *   - streamed items (agent text, reasoning summaries, command output, patches, MCP calls, web search)
+ *   - plan + per-turn diff notifications, token usage with the model's context window
+ *   - thread resume, turn interrupt, and a follow-up queue (one turn at a time per thread).
  */
 import type { AdapterCaps, AdapterId, AgentAdapter, AgentEvent, AgentRequest, PermissionDecision } from "@melon/types";
+import { CodexRpcClient, CodexRpcError } from "./codexRpc.js";
+import { findCodexBinary } from "./detect.js";
 import { AsyncQueue } from "./util.js";
 
-interface CodexItem {
-  type?: string;
-  text?: string;
-  command?: string;
-  aggregated_output?: string;
-  output?: unknown;
-  path?: string;
-  changes?: unknown;
-  message?: string;
-  [k: string]: unknown;
-}
-interface CodexEvent {
-  type?: string;
-  item?: CodexItem;
-  usage?: { input_tokens?: number; output_tokens?: number };
+type Obj = Record<string, unknown>;
+const obj = (v: unknown): Obj => (v && typeof v === "object" ? (v as Obj) : {});
+const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
+
+/** UI permission modes → Codex approval policy + sandbox. "bypassPermissions" is the only unsandboxed one. */
+export function codexPolicyFor(mode: string | undefined): {
+  approvalPolicy: "untrusted" | "on-request" | "never";
+  sandbox: "read-only" | "workspace-write" | "danger-full-access";
+  sandboxPolicy: Obj;
+} {
+  switch (mode) {
+    case "bypassPermissions":
+      return { approvalPolicy: "never", sandbox: "danger-full-access", sandboxPolicy: { type: "dangerFullAccess" } };
+    case "plan":
+      return { approvalPolicy: "on-request", sandbox: "read-only", sandboxPolicy: { type: "readOnly" } };
+    case "acceptEdits":
+      return { approvalPolicy: "on-request", sandbox: "workspace-write", sandboxPolicy: { type: "workspaceWrite" } };
+    default:
+      // Supervised: anything Codex doesn't consider trusted asks first.
+      return { approvalPolicy: "untrusted", sandbox: "workspace-write", sandboxPolicy: { type: "workspaceWrite" } };
+  }
 }
 
-/** Map one codex-sdk streamed event to normalized AgentEvents. */
-export function mapCodexEvent(event: CodexEvent): AgentEvent[] {
+/** Added / removed line counts in a unified diff (headers excluded). */
+function diffLines(diff: string): { added: string[]; removed: string[] } {
+  const added: string[] = [];
+  const removed: string[] = [];
+  for (const l of diff.split("\n")) {
+    if (l.startsWith("+++") || l.startsWith("---")) continue;
+    if (l.startsWith("+")) added.push(l.slice(1));
+    else if (l.startsWith("-")) removed.push(l.slice(1));
+  }
+  return { added, removed };
+}
+
+/** Codex reports shell commands as `/bin/zsh -lc "<script>"`; show the script itself. */
+export function unwrapShell(command: string | undefined): string | undefined {
+  if (!command) return command;
+  const m = /^(?:\/\S*\/)?(?:ba|z|da)?sh\s+-l?c\s+(['"])([\s\S]*)\1$/.exec(command.trim());
+  if (!m) return command;
+  return m[1] === '"' ? m[2]!.replace(/\\(["\\$`])/g, "$1") : m[2];
+}
+
+/** Item started/completed → tool events in the vocabulary the UI already describes ("Ran", "Edited", …). */
+export function mapCodexItem(item: Obj, phase: "started" | "completed"): AgentEvent[] {
   const out: AgentEvent[] = [];
-  if (event.type === "item.completed" && event.item) {
-    const it = event.item;
-    switch (it.type) {
-      case "agent_message":
-      case "assistant_message":
-        if (it.text) out.push({ t: "message", role: "assistant", text: it.text });
-        break;
-      case "reasoning":
-        if (it.text) out.push({ t: "message", role: "system", text: it.text });
-        break;
-      case "command_execution":
-        out.push({ t: "tool_call", tool: "shell", args: { command: it.command }, id: "" });
-        if (it.aggregated_output !== undefined) out.push({ t: "tool_result", id: "", result: it.aggregated_output });
-        break;
-      case "mcp_tool_call":
-        out.push({ t: "tool_call", tool: String(it["server"] ?? "mcp"), args: it["arguments"], id: "" });
-        if (it.output !== undefined) out.push({ t: "tool_result", id: "", result: it.output });
-        break;
-      case "file_change":
-        out.push({ t: "file_changed", path: it.path ?? "(unknown)", kind: "modify" });
-        break;
-      case "error":
-        out.push({ t: "message", role: "system", text: it.message ?? "error" });
-        break;
-      default:
-        break;
+  const id = str(item.id) ?? "";
+  switch (item.type) {
+    case "agentMessage":
+      if (phase === "completed" && str(item.text)) out.push({ t: "message", role: "assistant", text: item.text as string });
+      break;
+    case "plan":
+      if (phase === "completed" && str(item.text)) out.push({ t: "message", role: "assistant", text: item.text as string });
+      break;
+    case "reasoning": {
+      if (phase !== "completed") break;
+      const parts = [...((item.summary as string[] | undefined) ?? [])].filter(Boolean);
+      if (parts.length) out.push({ t: "thinking", text: parts.join("\n\n") });
+      break;
     }
-  } else if (event.type === "turn.completed") {
-    out.push({
-      t: "usage",
-      inputTokens: event.usage?.input_tokens ?? 0,
-      outputTokens: event.usage?.output_tokens ?? 0,
-    });
-  } else if (event.type === "turn.failed") {
-    out.push({ t: "status", state: "error" });
+    case "commandExecution":
+      if (phase === "started") out.push({ t: "tool_call", tool: "Bash", args: { command: unwrapShell(str(item.command)), cwd: str(item.cwd) }, id });
+      else {
+        const code = typeof item.exitCode === "number" ? item.exitCode : undefined;
+        const failed = item.status === "failed" || item.status === "declined" || (code !== undefined && code !== 0);
+        out.push({ t: "tool_result", id, result: str(item.aggregatedOutput) ?? "", isError: failed });
+      }
+      break;
+    case "fileChange": {
+      const changes = (item.changes as Obj[] | undefined) ?? [];
+      changes.forEach((c, i) => {
+        const cid = changes.length === 1 ? id : `${id}#${i}`;
+        const kind = str(obj(c.kind).type);
+        const path = str(c.path) ?? "(unknown)";
+        const { added, removed } = diffLines(str(c.diff) ?? "");
+        if (phase === "started") {
+          if (kind === "add") out.push({ t: "tool_call", tool: "Write", args: { file_path: path, content: str(c.diff) ?? added.join("\n") }, id: cid });
+          else if (kind === "delete") out.push({ t: "tool_call", tool: "Delete", args: { file_path: path }, id: cid });
+          else out.push({ t: "tool_call", tool: "Edit", args: { file_path: path, old_string: removed.join("\n"), new_string: added.join("\n") }, id: cid });
+        } else {
+          const bad = item.status === "failed" || item.status === "declined";
+          out.push({ t: "tool_result", id: cid, result: bad ? `Patch ${String(item.status)}` : "", isError: bad });
+          if (!bad) out.push({ t: "file_changed", path, kind: kind === "add" ? "create" : kind === "delete" ? "delete" : "modify" });
+        }
+      });
+      break;
+    }
+    case "mcpToolCall": {
+      const tool = `mcp__${str(item.server) ?? "mcp"}__${str(item.tool) ?? "tool"}`;
+      if (phase === "started") out.push({ t: "tool_call", tool, args: item.arguments, id });
+      else out.push({ t: "tool_result", id, result: item.error ? obj(item.error).message ?? item.error : item.result, isError: Boolean(item.error) });
+      break;
+    }
+    case "dynamicToolCall":
+      if (phase === "started") out.push({ t: "tool_call", tool: str(item.tool) ?? "tool", args: item.arguments, id });
+      else out.push({ t: "tool_result", id, result: item.contentItems, isError: item.success === false });
+      break;
+    case "webSearch":
+      if (phase === "started") out.push({ t: "tool_call", tool: "WebSearch", args: { query: str(item.query) ?? "" }, id });
+      else out.push({ t: "tool_result", id, result: item.results ?? "" });
+      break;
+    case "collabAgentToolCall":
+      if (phase === "started") out.push({ t: "tool_call", tool: "Task", args: { description: str(item.prompt) ?? "subagent", prompt: str(item.prompt) }, id });
+      else out.push({ t: "tool_result", id, result: "", isError: item.status === "failed" });
+      break;
+    default:
+      break;
   }
   return out;
 }
 
 export class CodexAdapter implements AgentAdapter {
   readonly id: AdapterId = "codex";
-  private aborted = false;
+  private out = new AsyncQueue<AgentEvent>();
+  private client: CodexRpcClient | null = null;
+  private threadId: string | null = null;
+  private model: string | undefined;
+  private effort: string | undefined;
+  private permissionMode = "default";
+  private cwd = ".";
+  private turnActive = false;
+  private queued: string[] = [];
+  private currentTurnId: string | null = null;
+  private perms = new Map<string, (d: "accept" | "acceptForSession" | "decline" | "cancel") => void>();
+  /** File-change items by id, so an approval request can show what the patch touches. */
+  private patches = new Map<string, Obj>();
+  private reasoningBuf = "";
+  private started = false;
+  private closed = false;
 
   capabilities(): AdapterCaps {
-    return { mcp: true, subagents: false, streaming: true, permissions: false, resume: true };
+    return { mcp: true, subagents: true, streaming: true, permissions: true, resume: true };
   }
 
   start(req: AgentRequest): AsyncIterable<AgentEvent> {
-    const q = new AsyncQueue<AgentEvent>();
-    void (async () => {
-      try {
-        const { Codex } = await import("@openai/codex-sdk");
-        // Reasoning effort is a real Codex/GPT-5 knob — pass it through from the UI. Codex tops out at
-        // "high", so the UI's "max" maps to "high".
-        const rawEffort = typeof req.extra?.["effort"] === "string" ? (req.extra["effort"] as string) : undefined;
-        const effort = rawEffort === "max" ? "high" : rawEffort;
-        const config: Record<string, string> = {};
-        if (req.model) config["model"] = req.model;
-        if (effort) config["model_reasoning_effort"] = effort;
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const codex = new Codex(Object.keys(config).length ? ({ config } as any) : {});
-        const thread = codex.startThread({ workingDirectory: req.cwd, skipGitRepoCheck: true });
-        q.push({ t: "status", state: "thinking" });
-        q.push({ t: "status", state: "running" });
-        const { events } = await thread.runStreamed(req.prompt);
-        for await (const event of events) {
-          if (this.aborted) break;
-          for (const ev of mapCodexEvent(event as CodexEvent)) q.push(ev);
-        }
-        q.push({ t: "status", state: "done" });
-      } catch (err) {
-        q.push({ t: "message", role: "system", text: `codex failed: ${String(err)}` });
-        q.push({ t: "status", state: "error" });
-      } finally {
-        q.close();
-      }
-    })();
-    return q;
+    if (this.started) return this.out;
+    this.started = true;
+    this.cwd = req.cwd;
+    this.model = req.model || undefined;
+    const rawEffort = typeof req.extra?.["effort"] === "string" ? (req.extra["effort"] as string) : undefined;
+    this.effort = rawEffort;
+    this.permissionMode = typeof req.extra?.["permissionMode"] === "string" ? (req.extra["permissionMode"] as string) : "default";
+    void this.boot(req);
+    return this.out;
   }
 
-  respondToPermission(_id: string, _d: PermissionDecision): void {}
+  private async boot(req: AgentRequest): Promise<void> {
+    try {
+      this.out.push({ t: "status", state: "thinking" });
+      const bin = await findCodexBinary();
+      if (!bin) throw new Error("Codex isn't installed. Install it with `npm install -g @openai/codex`, or install the ChatGPT app.");
+      const env = req.extra?.env as NodeJS.ProcessEnv | undefined;
+      const client = new CodexRpcClient(bin, { cwd: req.cwd, env });
+      this.client = client;
+      client.onNotification = (m, p) => this.onNotification(m, p);
+      client.onServerRequest = (m, p) => this.onServerRequest(m, p);
+      client.onClose = (code) => {
+        if (this.closed) return;
+        this.closed = true;
+        if (code !== 0 && code !== null) {
+          this.out.push({ t: "message", role: "system", text: `Codex exited unexpectedly (${code}).${client.stderrTail ? ` ${client.stderrTail.trim().slice(-300)}` : ""}` });
+          this.out.push({ t: "status", state: "error" });
+        }
+        this.out.close();
+      };
+      await client.initialize();
+      const pol = codexPolicyFor(this.permissionMode);
+      const params: Obj = { cwd: req.cwd, approvalPolicy: pol.approvalPolicy, sandbox: pol.sandbox };
+      if (this.model) params.model = this.model;
+      const res = req.resumeSessionId
+        ? await client.request<Obj>("thread/resume", { ...params, threadId: req.resumeSessionId }, 30_000)
+        : await client.request<Obj>("thread/start", params, 30_000);
+      this.threadId = str(obj(res.thread).id) ?? req.resumeSessionId ?? null;
+      if (!this.threadId) throw new Error("Codex did not return a thread id");
+      this.out.push({ t: "session", sessionId: this.threadId });
+      await this.runTurn(req.prompt);
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
+  private fail(e: unknown): void {
+    const msg = e instanceof CodexRpcError ? e.message : String((e as Error)?.message ?? e);
+    this.out.push({ t: "message", role: "system", text: `Codex failed: ${msg}` });
+    this.out.push({ t: "status", state: "error" });
+    this.finish();
+  }
+
+  private finish(): void {
+    if (this.closed && !this.client) return;
+    this.closed = true;
+    this.client?.kill();
+    this.client = null;
+    this.out.close();
+  }
+
+  private async runTurn(text: string): Promise<void> {
+    if (!this.client || !this.threadId) return;
+    this.turnActive = true;
+    this.out.push({ t: "status", state: "thinking" });
+    const pol = codexPolicyFor(this.permissionMode);
+    const params: Obj = {
+      threadId: this.threadId,
+      input: [{ type: "text", text, text_elements: [] }],
+      approvalPolicy: pol.approvalPolicy,
+      sandboxPolicy: pol.sandboxPolicy,
+    };
+    if (this.model) params.model = this.model;
+    if (this.effort) params.effort = this.effort === "max" ? "high" : this.effort;
+    try {
+      const res = await this.client.request<Obj>("turn/start", params, 60_000);
+      this.currentTurnId = str(obj(res.turn).id) ?? null;
+    } catch (e) {
+      this.turnActive = false;
+      this.fail(e);
+    }
+  }
+
+  private async turnEnded(status: string | undefined, error?: string): Promise<void> {
+    this.turnActive = false;
+    this.currentTurnId = null;
+    for (const resolve of this.perms.values()) resolve("cancel"); // nothing may stay "waiting" after the turn
+    this.perms.clear();
+    if (status === "failed") {
+      if (error) this.out.push({ t: "message", role: "system", text: error });
+      this.out.push({ t: "status", state: "error" });
+    } else {
+      this.out.push({ t: "status", state: "done" });
+    }
+    const next = this.queued.shift();
+    if (next !== undefined) await this.runTurn(next);
+  }
+
+  private onNotification(method: string, p: Obj): void {
+    switch (method) {
+      case "turn/started":
+        this.out.push({ t: "status", state: "running" });
+        break;
+      case "item/started": {
+        const item = obj(p.item);
+        if (item.type === "fileChange") this.patches.set(str(item.id) ?? "", item);
+        for (const ev of mapCodexItem(item, "started")) this.out.push(ev);
+        break;
+      }
+      case "item/agentMessage/delta":
+        if (str(p.delta)) this.out.push({ t: "delta", text: p.delta as string });
+        break;
+      case "item/reasoning/summaryTextDelta":
+        if (str(p.delta)) this.reasoningBuf += p.delta as string;
+        break;
+      case "item/completed": {
+        const item = obj(p.item);
+        for (const ev of mapCodexItem(item, "completed")) this.out.push(ev);
+        break;
+      }
+      case "turn/plan/updated": {
+        const steps = ((p.plan as Obj[] | undefined) ?? []).map((s) => ({
+          text: str(s.step) ?? "",
+          status: s.status === "completed" ? ("completed" as const) : s.status === "inProgress" ? ("in_progress" as const) : ("pending" as const),
+        }));
+        this.out.push({ t: "plan", steps, explanation: str(p.explanation) });
+        break;
+      }
+      case "turn/diff/updated":
+        if (str(p.diff) !== undefined) this.out.push({ t: "diff", diff: p.diff as string });
+        break;
+      case "thread/tokenUsage/updated": {
+        const tu = obj(p.tokenUsage);
+        const last = obj(tu.last);
+        const total = obj(tu.total);
+        this.out.push({
+          t: "usage",
+          inputTokens: Number(total.inputTokens ?? 0),
+          outputTokens: Number(total.outputTokens ?? 0),
+          contextTokens: Number(last.totalTokens ?? last.inputTokens ?? 0),
+          contextWindow: typeof tu.modelContextWindow === "number" ? tu.modelContextWindow : undefined,
+        });
+        break;
+      }
+      case "turn/completed": {
+        const turn = obj(p.turn);
+        const err = obj(turn.error);
+        void this.turnEnded(str(turn.status), str(err.message));
+        break;
+      }
+      case "error": {
+        const e = obj(p.error);
+        if (!p.willRetry) this.out.push({ t: "message", role: "system", text: str(e.message) ?? "Codex reported an error." });
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  private ask(id: string, tool: string, args: unknown, reason?: string): Promise<"accept" | "acceptForSession" | "decline" | "cancel"> {
+    return new Promise((resolve) => {
+      this.perms.set(id, resolve);
+      this.out.push({ t: "permission_request", id, tool, args, reason });
+    });
+  }
+
+  private async onServerRequest(method: string, p: Obj): Promise<unknown> {
+    const itemId = str(p.itemId) ?? `${Date.now()}`;
+    switch (method) {
+      case "item/commandExecution/requestApproval": {
+        const decision = await this.ask(`${itemId}:${str(p.approvalId) ?? ""}`, "Bash", { command: unwrapShell(str(p.command)), cwd: str(p.cwd) }, str(p.reason));
+        return { decision };
+      }
+      case "item/fileChange/requestApproval": {
+        const patch = this.patches.get(itemId);
+        const first = ((patch?.changes as Obj[] | undefined) ?? [])[0];
+        const args = first
+          ? { file_path: str(first.path), old_string: diffLines(str(first.diff) ?? "").removed.join("\n"), new_string: diffLines(str(first.diff) ?? "").added.join("\n") }
+          : { file_path: str(p.grantRoot) ?? "(files)" };
+        const decision = await this.ask(`${itemId}:patch`, "Edit", args, str(p.reason));
+        return { decision };
+      }
+      case "item/permissions/requestApproval": {
+        const decision = await this.ask(`${itemId}:perm`, "Permissions", p.permissions, str(p.reason));
+        // Grant exactly what was asked, only for the turn (or the session when remembered).
+        return decision === "accept" || decision === "acceptForSession"
+          ? { permissions: p.permissions ?? {}, scope: decision === "acceptForSession" ? "session" : "turn" }
+          : { permissions: {}, scope: "turn" };
+      }
+      case "item/tool/requestUserInput": {
+        // No inline question UI yet: answer with the first option so the turn proceeds, and say so.
+        const answers: Obj = {};
+        for (const q of (p.questions as Obj[] | undefined) ?? []) {
+          const first = obj(((q.options as Obj[] | undefined) ?? [])[0]);
+          answers[str(q.id) ?? ""] = { answers: first.label ? [String(first.label)] : [] };
+        }
+        this.out.push({ t: "message", role: "system", text: "Codex asked a question; Melon answered with the first option." });
+        return { answers };
+      }
+      default:
+        throw new CodexRpcError(`unsupported request ${method}`, -32601);
+    }
+  }
+
+  send(text: string): void {
+    if (this.turnActive) {
+      this.queued.push(text);
+      return;
+    }
+    void this.runTurn(text);
+  }
+
+  setModel(model: string): void {
+    this.model = model || undefined;
+  }
+
+  setPermissionMode(mode: string): void {
+    this.permissionMode = mode;
+  }
+
+  respondToPermission(id: string, d: PermissionDecision): void {
+    const resolve = this.perms.get(id);
+    if (!resolve) return;
+    this.perms.delete(id);
+    resolve(d.decision === "allow" ? (d.remember ? "acceptForSession" : "accept") : "decline");
+  }
 
   interrupt(): void {
-    this.aborted = true;
+    this.queued = [];
+    if (this.client && this.threadId && this.currentTurnId) {
+      for (const resolve of this.perms.values()) resolve("cancel");
+      this.perms.clear();
+      void this.client.request("turn/interrupt", { threadId: this.threadId, turnId: this.currentTurnId }, 10_000).catch(() => {});
+    } else if (!this.turnActive) {
+      this.finish();
+    }
   }
 }
