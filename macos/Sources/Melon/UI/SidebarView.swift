@@ -421,6 +421,7 @@ struct SidebarView: View {
                move: { dragged in browser.setPinned(dragged, false); browser.pullPaneOut(dragged, before: tab.id) },
                split: { dragged in browser.splitTabs(dragged, with: tab.id) },
                mute: { browser.toggleMute(tab.id) },
+               archive: { browser.archiveTab(tab.id) },
                toggleHeader: { browser.toggleHeader(tab.id) },
                addToNewFolder: { browser.newFolder(containing: tab.id) },
                moveToFolder: { browser.setFolder(tab.id, $0) },
@@ -490,6 +491,7 @@ struct SidebarView: View {
                 model: model, accentHex: spaceAccent,
                 select: { id in model.activeSpaceId = id; browser.currentSpaceId = id },
                 onNew: onNewSpace,
+                browser: browser,
                 edit: { editSpace($0) }, rename: { promptRenameSpace($0) }, delete: { confirmDeleteSpace($0) })
             .padding(.horizontal, 8).padding(.vertical, 9)
         }
@@ -506,13 +508,15 @@ private struct SpaceSwitcher: View {
     var accentHex: String?
     var select: (String) -> Void
     var onNew: () -> Void
+    @ObservedObject var browser: BrowserModel
+    @State private var archiveAnchor = PanelAnchor()
     var edit: (Space) -> Void
     var rename: (Space) -> Void
     var delete: (Space) -> Void
 
     private let full: CGFloat = 32
     private let gap: CGFloat = 6
-    private let plusW: CGFloat = 28
+    private let plusW: CGFloat = 56   // trailing controls: Archive + New Space
 
     private func spaceA11yLabel(_ space: Space) -> String {
         var l = space.name
@@ -578,6 +582,17 @@ private struct SpaceSwitcher: View {
                     .onDrop(of: [.melonSpace], delegate: SpaceDropDelegate(targetId: space.id, model: model))
                 }
                 Spacer(minLength: 0)
+                // Archive (Arc's clock): tabs put away automatically or by hand.
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.frameTextMuted(accentHex))
+                    .frame(width: 28, height: 30)
+                    .contentShape(Rectangle())
+                    .modifier(ChromeHover(accentHex: accentHex, radius: 8))
+                    .background(PanelAnchorReader(anchor: archiveAnchor))
+                    .onTapGesture { showArchive() }
+                    .help("Archive")
+                    .a11yButton("Archive", activate: showArchive)
+                    .a11yKeyboard(cornerRadius: 8, activate: showArchive)
                 // New space ("+") — a plain tappable tile, not a Button (consistency with the items).
                 Image(systemName: "plus")
                     .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.frameTextMuted(accentHex))
@@ -591,6 +606,10 @@ private struct SpaceSwitcher: View {
             }
         }
         .frame(height: 34)
+    }
+
+    private func showArchive() {
+        ArchivePopover.toggle(from: archiveAnchor, store: ArchiveStore.shared, spaceId: browser.currentSpaceId) { browser.restoreArchived($0) }
     }
 }
 
@@ -814,6 +833,7 @@ private struct TabRow: View {
     var move: (UUID) -> Void
     var split: (UUID) -> Void = { _ in }
     var mute: () -> Void = {}
+    var archive: () -> Void = {}
     var toggleHeader: () -> Void = {}
     var addToNewFolder: () -> Void = {}
     var moveToFolder: (UUID?) -> Void = { _ in }
@@ -995,6 +1015,7 @@ private struct TabRow: View {
                 }
             }
             Divider()
+            Button("Archive Tab", action: archive)
             Button("Close Tab", action: close)
             Button("Close Other Tabs", action: closeOthers)
         }

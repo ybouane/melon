@@ -106,6 +106,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         } else if !browser.restoreSession() {
             browser.newTab()
         }
+        browser.startAutoArchive()
         // Dev: --melon-install <id|url> installs a Web Store extension on launch (test).
         if let inst = Self.argValue("--melon-install"), #available(macOS 15.4, *) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { WebExtensionsManager.shared.installFromWebStore(inst) }

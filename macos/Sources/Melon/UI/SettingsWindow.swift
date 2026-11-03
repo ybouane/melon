@@ -41,6 +41,8 @@ final class Prefs: ObservableObject {
 
     @Published var searchEngine: String { didSet { d.set(searchEngine, forKey: "searchEngine") } }
     @Published var homepage: String { didSet { d.set(homepage, forKey: "homepage") } }
+    /// Hours before an untouched tab is archived (0 = never). Pinned and folder tabs are exempt.
+    @Published var autoArchiveHours: Int { didSet { d.set(autoArchiveHours, forKey: "autoArchiveHours") } }
 
     /// Browser-wide chrome appearance + the per-mode intensity (0…1). `noiseAmount` drives the grain
     /// strength; `glassFrost` drives how much the space color tints (frosts) the glass.
@@ -58,6 +60,7 @@ final class Prefs: ObservableObject {
     private init() {
         searchEngine = d.string(forKey: "searchEngine") ?? "Google"
         homepage = d.string(forKey: "homepage") ?? "melon://start"
+        autoArchiveHours = d.object(forKey: "autoArchiveHours") as? Int ?? 12
         // MELON_UI_<key> overrides the stored value for one run, so tests never write to the user's real defaults domain.
         let d = self.d
         func stored(_ key: String) -> String? { ProcessInfo.processInfo.environment["MELON_UI_" + key] ?? d.string(forKey: key) }
@@ -145,6 +148,14 @@ private struct SettingsView: View {
             }
             Section("General") {
                 TextField("Homepage", text: $prefs.homepage)
+            }
+            Section("Tabs") {
+                Picker("Archive tabs after", selection: $prefs.autoArchiveHours) {
+                    Text("12 hours").tag(12); Text("24 hours").tag(24); Text("7 days").tag(168)
+                    Text("30 days").tag(720); Text("Never").tag(0)
+                }
+                Text("Pinned tabs and tabs in folders are never archived. Find archived tabs with the clock at the bottom of the sidebar.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("Background") {
                 // Pick the browser-wide chrome texture with a live preview of each (like the macOS

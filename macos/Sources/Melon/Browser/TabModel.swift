@@ -48,6 +48,8 @@ struct TabInfo: Identifiable, Equatable {
     /// Hide this tab's header (address bar / tool title) so the web card fills the whole pane — for a more
     /// compact, chrome-less view. Toggled from the sidebar context menu; works for web AND native-tool tabs.
     var hideHeader: Bool = false
+    /// When the tab was last in front — drives auto-archive (Arc archives tabs you leave alone).
+    var lastActiveAt: Date = Date()
 
     /// The title to show in chrome: a user rename wins, else the page/tool title.
     var displayTitle: String {
@@ -576,8 +578,10 @@ final class BrowserModel: ObservableObject {
             }
             activeTabId = id
         }
+        if let i = tabs.firstIndex(where: { $0.id == id }) { tabs[i].lastActiveAt = Date() }
         refreshContent()
         if prev != id {
+            persistSession()                      // keep lastActiveAt current so a relaunch doesn't make a busy tab look stale
             extActivated(id, prev)
             if prev != nil, let t = info(id) { A11y.announce("Switched to \(t.displayTitle.isEmpty ? "new tab" : t.displayTitle)") }
         }
@@ -1188,7 +1192,7 @@ final class BrowserModel: ObservableObject {
             guard isWeb || isTool else { return nil }
             return SavedTab(url: t.url, pinned: t.pinned, folderId: t.folderId?.uuidString, spaceId: t.spaceId,
                             toolKind: isTool ? tool : nil, splitId: t.splitId?.uuidString,
-                            hideHeader: t.hideHeader ? true : nil)
+                            hideHeader: t.hideHeader ? true : nil, lastActive: t.lastActiveAt.timeIntervalSince1970)
         }
         session?.save(saved)
         session?.saveFolders(folders.map {
@@ -1203,6 +1207,7 @@ final class BrowserModel: ObservableObject {
     /// Restore the previous session's tabs + folders. Returns true if any tabs were reopened.
     @discardableResult
     func restoreSession() -> Bool {
+        startAutoArchive()
         restoring = true                      // suppress per-tab persistence until every splitId is restored
         // Set the active Space UP FRONT (from the cached last space) so the sidebar partitions tabs from the
         // very first render. Otherwise currentSpaceId is nil while tabs are recreated, and visibleTabs
@@ -1244,6 +1249,7 @@ final class BrowserModel: ObservableObject {
                 tabs[i].spaceId = s.spaceId
                 if s.pinned { tabs[i].pinned = true }
                 if s.hideHeader == true { tabs[i].hideHeader = true }
+                if let la = s.lastActive { tabs[i].lastActiveAt = Date(timeIntervalSince1970: la) }
                 if let fid = s.folderId, let fuid = UUID(uuidString: fid),
                    folders.contains(where: { $0.id == fuid }) {
                     tabs[i].folderId = fuid
@@ -1268,6 +1274,51 @@ final class BrowserModel: ObservableObject {
 
     /// Reload every live tab — used after an extension loads so content scripts inject.
     func reloadAllTabs() { for (_, host) in hosts { host.reload() } }
+
+    // MARK: - Archive (Arc: tabs you leave alone are put away, and can be reopened)
+
+    /// Archive a web tab by hand: remember it in the Archive list, then close it.
+    func archiveTab(_ id: UUID) {
+        guard let t = info(id), !t.incognito, t.kind == .web, t.url.hasPrefix("http") else { return }
+        ArchiveStore.shared.add(ArchivedTab(
+            title: t.displayTitle, url: t.url, spaceId: t.spaceId, archivedAt: Date(),
+            folderName: t.folderId.flatMap { fid in folders.first { $0.id == fid }?.name }))
+        closeTab(id, force: true)
+    }
+
+    /// Reopen an archived tab in the current Space and drop it from the list.
+    func restoreArchived(_ a: ArchivedTab) {
+        guard let u = URL(string: a.url) else { return }
+        newTab(url: u)
+        ArchiveStore.shared.remove(a.id)
+    }
+
+    /// Hours of inactivity after which an unpinned tab is archived; 0 = never. Arc's default is 12.
+    nonisolated static var autoArchiveHours: Int { UserDefaults.standard.object(forKey: "autoArchiveHours") as? Int ?? 12 }
+
+    /// Archive every tab that has been left alone long enough. Pinned tabs, folder tabs, the visible panes, tabs
+    /// playing audio or capturing, private tabs and tools are never touched. Returns how many were archived.
+    @discardableResult
+    func archiveStaleTabs(now: Date = Date(), hours: Int = BrowserModel.autoArchiveHours) -> Int {
+        let visible = Set(paneOrder).union(activeTabId.map { [$0] } ?? [])
+        let stale = tabs.filter { t in
+            !t.pinned && t.folderId == nil && !t.incognito && t.kind == .web && t.url.hasPrefix("http")
+                && !t.audible && !t.isCapturing && !visible.contains(t.id)
+                && ArchiveStore.isStale(lastActive: t.lastActiveAt, now: now, hours: hours)
+        }
+        for t in stale { archiveTab(t.id) }
+        return stale.count
+    }
+
+    private var archiveTimer: Timer?
+    /// Check every few minutes (and once shortly after launch). Idempotent.
+    func startAutoArchive() {
+        guard archiveTimer == nil else { return }
+        archiveTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.archiveStaleTabs() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in self?.archiveStaleTabs() }
+    }
 
     func reopenClosedTab() {
         guard let u = closed.popLast() else { return }
