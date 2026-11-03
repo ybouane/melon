@@ -137,6 +137,12 @@ protocol WebTabHosting: AnyObject {
     func clearFind()
     /// Run JS in the page and return the stringified result (for automation/testing).
     func evaluateJS(_ js: String, _ completion: @escaping (String?) -> Void)
+    /// As `evaluateJS`, but the page sees a fresh user gesture (needed for Picture-in-Picture and similar).
+    func evaluateJSWithGesture(_ js: String, _ completion: @escaping (String?) -> Void)
+}
+
+extension WebTabHosting {
+    func evaluateJSWithGesture(_ js: String, _ completion: @escaping (String?) -> Void) { evaluateJS(js, completion) }
 }
 
 /// Builds the right tab backend for the current build (engine when available, else WKWebView).
@@ -1274,6 +1280,22 @@ final class BrowserModel: ObservableObject {
 
     /// Reload every live tab — used after an extension loads so content scripts inject.
     func reloadAllTabs() { for (_, host) in hosts { host.reload() } }
+
+    /// Move a tab to another Space (Arc's "Move to Space"). It leaves any folder or split it was in; if it was in
+    /// front, focus moves to another tab of this Space.
+    func moveTab(_ id: UUID, toSpace spaceId: String) {
+        guard let i = tabs.firstIndex(where: { $0.id == id }), tabs[i].spaceId != spaceId else { return }
+        let wasShown = paneOrder.contains(id) || activeTabId == id
+        tabs[i].spaceId = spaceId
+        tabs[i].folderId = nil
+        tabs[i].splitId = nil
+        if wasShown {
+            paneOrder.removeAll { $0 == id }
+            if let next = visibleTabs.first(where: { $0.id != id }) { select(next.id) }
+            else { activeTabId = nil; paneOrder = []; refreshContent(); newTab() }
+        }
+        persistSession()
+    }
 
     // MARK: - Archive (Arc: tabs you leave alone are put away, and can be reopened)
 

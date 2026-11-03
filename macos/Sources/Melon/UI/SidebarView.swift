@@ -119,6 +119,7 @@ struct SidebarView: View {
                     .clipped()
                     .animation(Motion.anim(.spring(response: 0.34, dampingFraction: 0.92)), value: browser.currentSpaceId)
                     CoreStatusBanner(model: model)
+                    NowPlayingCard(media: MediaController.shared, accentHex: spaceAccent)
                     spaceBar
                 }
             }
@@ -422,6 +423,8 @@ struct SidebarView: View {
                split: { dragged in browser.splitTabs(dragged, with: tab.id) },
                mute: { browser.toggleMute(tab.id) },
                archive: { browser.archiveTab(tab.id) },
+               otherSpaces: model.spaces.filter { $0.id != tab.spaceId }.map { (id: $0.id, name: $0.name) },
+               moveToSpace: { browser.moveTab(tab.id, toSpace: $0) },
                toggleHeader: { browser.toggleHeader(tab.id) },
                addToNewFolder: { browser.newFolder(containing: tab.id) },
                moveToFolder: { browser.setFolder(tab.id, $0) },
@@ -834,6 +837,9 @@ private struct TabRow: View {
     var split: (UUID) -> Void = { _ in }
     var mute: () -> Void = {}
     var archive: () -> Void = {}
+    /// Other Spaces this tab can move to, and the move itself.
+    var otherSpaces: [(id: String, name: String)] = []
+    var moveToSpace: (String) -> Void = { _ in }
     var toggleHeader: () -> Void = {}
     var addToNewFolder: () -> Void = {}
     var moveToFolder: (UUID?) -> Void = { _ in }
@@ -1012,6 +1018,11 @@ private struct TabRow: View {
                 if tab.folderId != nil {
                     Divider()
                     Button("Remove from Folder") { moveToFolder(nil) }
+                }
+            }
+            if !otherSpaces.isEmpty {
+                Menu("Move to Space") {
+                    ForEach(otherSpaces, id: \.id) { sp in Button(sp.name) { moveToSpace(sp.id) } }
                 }
             }
             Divider()

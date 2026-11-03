@@ -22,15 +22,18 @@ final class InWindowPanel {
         let a = anchor.convert(anchor.bounds, to: root)
         let opensBeside = a.maxX - width < margin
         let x = opensBeside ? a.maxX + margin : min(a.maxX - width, root.bounds.width - width - margin)
-        let top = opensBeside ? a.maxY : a.minY - 6
-        let maxHeight = max(160, top - margin)
+        // An anchor in the lower half (the sidebar's bottom bar) grows the panel UPWARD, so it never runs off the window.
+        let growsUp = a.midY < root.bounds.midY
+        let anchorEdge: CGFloat = opensBeside ? (growsUp ? a.minY : a.maxY) : (growsUp ? a.maxY + 6 : a.minY - 6)
+        let originY: (CGFloat) -> CGFloat = { h in growsUp ? anchorEdge : anchorEdge - h }
+        let maxHeight = max(160, growsUp ? root.bounds.height - anchorEdge - margin : anchorEdge - margin)
 
         let catcher = ClickCatcher(frame: root.bounds)
         catcher.autoresizingMask = [.width, .height]
         catcher.onClick = { dismiss() }
         root.addSubview(catcher)
 
-        let box = PanelContainer(frame: NSRect(x: x, y: top - 120, width: width, height: 120))
+        let box = PanelContainer(frame: NSRect(x: x, y: originY(120), width: width, height: 120))
         box.wantsLayer = true
         box.layer?.shadowColor = NSColor.black.cgColor
         box.layer?.shadowOpacity = 0.32
@@ -38,7 +41,7 @@ final class InWindowPanel {
         box.layer?.shadowOffset = NSSize(width: 0, height: -8)
         let host = NSHostingView(rootView: PanelChrome(width: width, maxHeight: maxHeight, content: content()) { [weak box] h in
             guard let box else { return }
-            box.frame = NSRect(x: x, y: top - h, width: width, height: h)
+            box.frame = NSRect(x: x, y: originY(h), width: width, height: h)
             box.layer?.shadowPath = CGPath(roundedRect: box.bounds, cornerWidth: 14, cornerHeight: 14, transform: nil)
         })
         host.frame = box.bounds
