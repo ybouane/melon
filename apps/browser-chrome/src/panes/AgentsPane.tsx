@@ -705,7 +705,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const activePlatform = platforms.find((p) => p.id === (current?.adapter ?? draftPlatform));
   const models = activePlatform?.models ?? [];
   const curModelId = creating ? draftModel : (current?.model ?? draftModel);
-  const modelShort = (models.find((m) => m.id === curModelId)?.label ?? "Model").replace(/^Claude\s+/, "");
+  const modelShort = (models.find((m) => m.id === curModelId)?.label ?? "Model").replace(/^Claude\s+/, "").replace(/\s*\(recommended\)$/i, "");
   const curModel = models.find((m) => m.id === curModelId);
   const caps = modelCaps(curModel?.harness ?? activePlatform?.id, curModel);
   const shownEffort = caps.efforts.includes(effort) ? effort : caps.efforts[caps.efforts.length - 1]!;
@@ -852,7 +852,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             }}
           >
             <span className="ag-chip__ic" dangerouslySetInnerHTML={{ __html: SHIELD_SVG }} />
-            {PERM_LABEL[permMode] ?? "Ask"}
+            <span className="ag-chip__label">{PERM_LABEL[permMode] ?? "Ask"}</span>
             <LineIcon name="down" size={11} />
           </button>
           {menuOpen === "perm" && (
@@ -2299,14 +2299,15 @@ const CSS = `
 .ag-composer.is-drop{box-shadow:inset 0 0 0 1.5px var(--accent),0 0 0 4px var(--accent-soft)}
 .ag-composer textarea{display:block;width:100%;resize:none;border:0;outline:none;background:transparent;color:var(--text);font:14px/1.55 var(--font-ui);padding:0 2px;min-height:24px;max-height:220px;overflow-y:auto}
 .ag-composer textarea::placeholder{color:var(--text-faint)}
-.ag-controls{display:flex;align-items:center;gap:4px;margin-left:-4px}
+.ag-controls{display:flex;align-items:center;gap:4px;margin-left:-4px;min-width:0}
 .ag-icon{display:inline-grid;place-items:center;width:30px;height:30px;border:0;border-radius:9px;background:transparent;color:var(--text-muted);cursor:default;transition:background var(--dur) var(--ease),color var(--dur) var(--ease)}
 .ag-icon:hover{background:var(--bg-hover);color:var(--text)}
-.ag-menuwrap{position:relative}
+.ag-menuwrap{position:relative;min-width:0}
 .ag-chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 9px;border:0;border-radius:9px;background:transparent;color:var(--text-muted);font:500 12.5px/1 var(--font-ui);cursor:default;white-space:nowrap;transition:background var(--dur) var(--ease),color var(--dur) var(--ease)}
 .ag-chip:hover{background:var(--bg-hover);color:var(--text)}
 .ag-chip__ic{display:inline-flex}
-.ag-chip__strong{color:var(--text)}
+.ag-chip__strong{color:var(--text);min-width:0;overflow:hidden;text-overflow:ellipsis}
+.ag-chip{max-width:100%}
 .ag-chip__dim{color:var(--text-faint)}
 .ag-chip.is-warn{color:var(--warning)}
 .ag-chip.is-plan{color:var(--accent-text)}
@@ -2409,5 +2410,8 @@ const CSS = `
 .agent-logo-fallback{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:4px;background:var(--bg-active);font-size:10px;font-weight:700}
 .agent-spinner{display:inline-block;flex:none;border-radius:50%;background:conic-gradient(from 0deg,transparent 0 25%,currentColor 80% 100%);-webkit-mask:radial-gradient(closest-side,transparent 60%,#000 63%);mask:radial-gradient(closest-side,transparent 60%,#000 63%);animation:agsp .85s cubic-bezier(.5,.1,.5,.9) infinite}
 @keyframes agsp{to{transform:rotate(360deg)}}
+/* Narrow panes (splits): the composer keeps one row — labels shrink to icons before anything overflows. */
+@media (max-width:480px){.ag-chip__dim{display:none}.ag-context__hint{display:none}.ag-welcome{padding:0 14px}.ag-welcome__title{font-size:19px}}
+@media (max-width:380px){.ag-chip__label{display:none}.ag-chip{padding:0 7px}}
 @media (max-width:720px){.ag-changes{position:absolute;inset:0;min-width:0;z-index:40}.ag-context__hint{display:none}.ag-copy{right:-6px;top:-26px}}
 `;

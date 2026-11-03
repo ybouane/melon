@@ -87,10 +87,15 @@ export const FILES_CSS = `
 .fx-bar .mln-segmented button:focus-visible{outline:none;box-shadow:inset 0 0 0 1.5px var(--accent-line)}
 .fx-bar .mln-segmented button:active{background:var(--bg-active)}
 @container fxroot (max-width:600px){
-  .mln-bar.fx-bar{height:auto;flex:0 0 auto;flex-wrap:wrap;row-gap:0;padding-block:6px}
+  .mln-bar.fx-bar{height:auto;flex:0 0 auto;flex-wrap:wrap;row-gap:0;padding-block:6px;column-gap:2px}
   .fx-bar .fx-path{order:10;flex:1 0 100%;margin-top:4px}
-  .fx-search{flex:1 1 96px}
+  .fx-search{flex:1 1 60px;min-width:56px}
+  .fx-bar .mln-icon-btn{width:28px}
+  .fx-bar .mln-segmented button{width:26px}
 }
+/* A split pane: the tools row stays one line — the view toggle goes first, then the history arrows. */
+@container fxroot (max-width:380px){.fx-bar .mln-segmented{display:none}}
+@container fxroot (max-width:320px){.fx-nav .mln-icon-btn:nth-child(2){display:none}}
 
 .fx-split{flex:1;min-height:0;display:flex}
 .fx-main{position:relative;flex:1;min-width:0;display:flex;flex-direction:column;container:fxmain/inline-size}
@@ -98,8 +103,8 @@ export const FILES_CSS = `
 .fx-list{--c-git:36px;--c-mod:136px;--c-size:72px;--c-act:92px;min-height:100%;padding:0 6px 10px;display:flex;flex-direction:column}
 .fx-list.no-git{--c-git:0px}
 .fx-list.no-meta{--c-mod:0px;--c-size:0px}
-@container fxmain (max-width:640px){.fx-list{--c-size:0px}}
-@container fxmain (max-width:500px){.fx-list{--c-mod:0px;--c-act:32px}.fx-act-wide{display:none}}
+@container fxmain (max-width:640px){.fx-list{--c-size:0px}.fx-c-size{visibility:hidden;padding:0}}
+@container fxmain (max-width:500px){.fx-list{--c-mod:0px;--c-act:32px}.fx-act-wide{display:none}.fx-c-mod{visibility:hidden;padding:0}}
 
 .fx-head,.fx-row{display:grid;grid-template-columns:minmax(0,1fr) var(--c-git) var(--c-mod) var(--c-size) var(--c-act);align-items:center;gap:0}
 .fx-head{position:sticky;top:0;z-index:2;height:30px;flex:none;margin:0 -6px;padding:0 14px;background:var(--bg);border-bottom:1px solid var(--border-subtle)}
