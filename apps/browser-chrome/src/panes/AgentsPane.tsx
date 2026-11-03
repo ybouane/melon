@@ -42,6 +42,7 @@ import {
   type Block,
   type FileChange,
   type Item,
+  type PlanStep,
   type StepIcon,
   type Turn,
 } from "./agentModel.js";
@@ -320,7 +321,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   }, [draftPlatform, detectFor]);
   const recheck = useCallback(() => {
     client
-      .call("agents.platforms", {})
+      .call("agents.platforms", { force: true })
       .then((p) => {
         setPlatforms(p);
         detectFor(draftPlatform, true);
@@ -523,13 +524,13 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     [spaceId],
   );
 
-  const respond = (id: string, allow: boolean) => {
+  const respond = (id: string, allow: boolean, remember = false) => {
     if (!activeRun) return;
     void client
       .call("agents.permission", {
         runId: activeRun,
         requestId: id,
-        decision: allow ? { decision: "allow" } : { decision: "deny" },
+        decision: allow ? { decision: "allow", ...(remember ? { remember: true } : {}) } : { decision: "deny" },
       })
       .catch(() => {});
     setResolved((s) => new Set(s).add(id));
@@ -685,7 +686,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const modelShort = (models.find((m) => m.id === curModelId)?.label ?? "Model").replace(/^Claude\s+/, "");
   const caps = modelCaps(models.find((m) => m.id === curModelId)?.harness ?? activePlatform?.id);
   const shownEffort = caps.efforts.includes(effort) ? effort : caps.efforts[caps.efforts.length - 1]!;
-  const needsSetup = creating && activePlatform && !activePlatform.available;
+  const needsSetup = creating && activePlatform && (!activePlatform.available || activePlatform.health?.auth === "unauthenticated");
   const changedCount = git?.files.length ?? 0;
   const runningFor = current && busy ? duration(now - current.startedAt) : null;
 
@@ -986,7 +987,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
               {runningFor && <span className="ag-state__time">{runningFor}</span>}
             </span>
             <span className="mln-bar__spacer" />
-            <ContextMeter usage={usage} window={activePlatform?.contextWindow ?? 200_000} />
+            <ContextMeter usage={usage} window={usage?.win ?? activePlatform?.contextWindow ?? 200_000} />
             <button
               className={`ag-headbtn ${changesOpen ? "is-on" : ""}`}
               title="Changes in the project"
@@ -1186,11 +1187,12 @@ function TurnView(props: {
   turn: Turn;
   live: boolean;
   cwd?: string;
-  onRespond: (id: string, allow: boolean) => void;
+  onRespond: (id: string, allow: boolean, remember?: boolean) => void;
   onOpen: (p: string, line?: number) => void;
   onReview: (path: string | null) => void;
 }): ReactNode {
   const { turn } = props;
+  const [showDiff, setShowDiff] = useState(false);
   const lastWork = turn.blocks.reduce((n, b, i) => (b.kind === "work" ? i : n), -1);
   return (
     <div className="ag-turn">
@@ -1213,10 +1215,16 @@ function TurnView(props: {
             </span>
             <Counts add={turn.files.reduce((n, f) => n + f.add, 0)} del={turn.files.reduce((n, f) => n + f.del, 0)} />
             <span className="ag-spacer" />
+            {turn.diff && (
+              <button className="ag-link" onClick={() => setShowDiff((x) => !x)}>
+                {showDiff ? "Hide diff" : "Show diff"}
+              </button>
+            )}
             <button className="ag-link" onClick={() => props.onReview(null)}>
               Review changes
             </button>
           </div>
+          {showDiff && turn.diff && <DiffText diff={turn.diff} />}
           {turn.files.map((f) => (
             <button
               key={f.path}
@@ -1238,6 +1246,34 @@ function TurnView(props: {
 }
 
 const dirOf = (p: string): string => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
+
+function DiffText({ diff }: { diff: string }): ReactNode {
+  const lines = diff.split("\n");
+  const shown = lines.slice(0, 800);
+  return (
+    <pre className="ag-diff" aria-label="Changes made in this turn">
+      {shown.map((l, i) => (
+        <div
+          key={i}
+          className={
+            l.startsWith("+++") || l.startsWith("---") || l.startsWith("diff ")
+              ? "is-meta"
+              : l.startsWith("@@")
+                ? "is-hunk"
+                : l.startsWith("+")
+                  ? "is-add"
+                  : l.startsWith("-")
+                    ? "is-del"
+                    : ""
+          }
+        >
+          {l || " "}
+        </div>
+      ))}
+      {lines.length > shown.length && <div className="is-meta">… {lines.length - shown.length} more lines. Use Review changes.</div>}
+    </pre>
+  );
+}
 
 function Counts({ add, del }: { add: number; del: number }): ReactNode {
   if (!add && !del) return null;
@@ -1262,13 +1298,14 @@ function BlockView(props: {
   block: Block;
   live: boolean;
   cwd?: string;
-  onRespond: (id: string, allow: boolean) => void;
+  onRespond: (id: string, allow: boolean, remember?: boolean) => void;
   onOpen: (p: string, line?: number) => void;
 }): ReactNode {
   const b = props.block;
   if (b.kind === "text") return <AssistantText text={b.text} streaming={b.streaming} onOpen={props.onOpen} />;
   if (b.kind === "system") return <div className="ag-notice">{b.text}</div>;
-  if (b.kind === "perm") return <Approval id={b.id} tool={b.question} args={b.args} onRespond={props.onRespond} />;
+  if (b.kind === "perm") return <Approval id={b.id} tool={b.question} args={b.args} reason={b.reason} onRespond={props.onRespond} />;
+  if (b.kind === "plan") return <PlanList steps={b.steps} explanation={b.explanation} />;
   return <WorkLog steps={b.steps} live={props.live} cwd={props.cwd} onOpen={props.onOpen} />;
 }
 
@@ -1416,11 +1453,32 @@ function Step(props: {
 }
 
 /** An inline approval: what the agent wants to do, in words, with the detail one click away. */
+function PlanList(props: { steps: PlanStep[]; explanation?: string }): ReactNode {
+  const done = props.steps.filter((s) => s.status === "completed").length;
+  return (
+    <div className="ag-plan" aria-label="Plan">
+      <div className="ag-plan__head">
+        Plan <span className="ag-plan__count">{done}/{props.steps.length}</span>
+      </div>
+      {props.explanation && <div className="ag-plan__why">{props.explanation}</div>}
+      <ol className="ag-plan__list">
+        {props.steps.map((s, i) => (
+          <li key={i} className={`ag-plan__step is-${s.status}`}>
+            <span className="ag-plan__dot" aria-hidden />
+            {s.text}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
 function Approval(props: {
   id: string;
   tool: string;
   args: unknown;
-  onRespond: (id: string, allow: boolean) => void;
+  reason?: string;
+  onRespond: (id: string, allow: boolean, remember?: boolean) => void;
 }): ReactNode {
   const d = describeTool(props.tool, props.args);
   const [detail, setDetail] = useState(false);
@@ -1437,6 +1495,7 @@ function Approval(props: {
           {d.target && <span className="ag-approve__target"> {d.target}</span>}?
         </span>
       </div>
+      {props.reason && <div className="ag-approve__reason">{props.reason}</div>}
       {argsText && (
         <button className="ag-link ag-approve__more" onClick={() => setDetail((x) => !x)}>
           {detail ? "Hide details" : "Show details"}
@@ -1446,6 +1505,9 @@ function Approval(props: {
       <div className="ag-approve__actions">
         <button className="mln-btn mln-btn--ghost" onClick={() => props.onRespond(props.id, false)}>
           Deny
+        </button>
+        <button className="mln-btn mln-btn--ghost" title="Don't ask again for this kind of action this session" onClick={() => props.onRespond(props.id, true, true)}>
+          Always allow
         </button>
         <button ref={allowRef} className="mln-btn mln-btn--primary" onClick={() => props.onRespond(props.id, true)}>
           Allow
@@ -1616,15 +1678,16 @@ function SetupCard(props: {
 }
 
 /** Latest-turn input tokens ≈ current context size, as a small ring that turns amber past 80%. */
-function ContextMeter({ usage, window: win }: { usage?: { i: number; o: number }; window: number }): ReactNode {
-  if (!usage || !usage.i) return null;
-  const pct = Math.min(100, Math.round((usage.i / win) * 100));
+function ContextMeter({ usage, window: win }: { usage?: { i: number; o: number; ctx?: number }; window: number }): ReactNode {
+  const used = usage?.ctx ?? usage?.i ?? 0;
+  if (!usage || !used) return null;
+  const pct = Math.min(100, Math.round((used / win) * 100));
   const r = 6.5;
   const c = 2 * Math.PI * r;
   return (
     <span
       className={`ag-ctx ${pct >= 80 ? "is-warn" : ""}`}
-      title={`About ${kfmt(usage.i)} of ${kfmt(win)} context tokens used. Compact from the menu to free space.`}
+      title={`About ${kfmt(used)} of ${kfmt(win)} context tokens used. Compact from the menu to free space.`}
     >
       <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden>
         <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeOpacity=".2" strokeWidth="2" />
@@ -1950,6 +2013,23 @@ const CSS = `
 .ag-setup__title{font-weight:600}
 .ag-setup__hint{color:var(--text-muted);font-size:12.5px}
 .ag-setup__cmd{align-self:flex-start;font:11.5px var(--font-mono);background:var(--bg-sunken);border-radius:6px;padding:4px 8px}
+.ag-diff{margin:4px 4px 6px;padding:8px 0;max-height:360px;overflow:auto;border-radius:8px;background:var(--surface-sunken,rgba(0,0,0,.18));font:11.5px/1.5 var(--font-mono)}
+.ag-diff div{padding:0 10px;white-space:pre;min-width:max-content}
+.ag-diff .is-add{background:rgba(70,180,100,.16);color:var(--text)}
+.ag-diff .is-del{background:rgba(230,80,80,.16);color:var(--text)}
+.ag-diff .is-hunk{color:var(--accent-text);opacity:.9}
+.ag-diff .is-meta{color:var(--text-muted)}
+.ag-plan{margin:8px 0;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2,transparent)}
+.ag-plan__head{font:600 12px var(--font-ui);color:var(--text-muted);display:flex;gap:8px;margin-bottom:6px}
+.ag-plan__count{font-weight:500;opacity:.8}
+.ag-plan__why{font-size:12.5px;color:var(--text-muted);margin-bottom:6px}
+.ag-plan__list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px}
+.ag-plan__step{display:flex;align-items:flex-start;gap:8px;font-size:13px;color:var(--text)}
+.ag-plan__dot{flex:none;width:11px;height:11px;margin-top:3px;border-radius:50%;border:1.5px solid var(--text-muted)}
+.ag-plan__step.is-in_progress .ag-plan__dot{border-color:var(--accent);background:radial-gradient(circle,var(--accent) 35%,transparent 40%)}
+.ag-plan__step.is-completed{color:var(--text-muted);text-decoration:line-through}
+.ag-plan__step.is-completed .ag-plan__dot{border-color:var(--accent);background:var(--accent)}
+.ag-approve__reason{font-size:12.5px;color:var(--text-muted);margin:2px 0 4px}
 .agent-onboard-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .agent-onboard-note{font-size:12px;color:var(--text-muted)}
 .agent-onboard-note a{color:var(--accent-text);text-decoration:none}

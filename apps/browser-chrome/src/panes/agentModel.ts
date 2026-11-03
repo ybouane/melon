@@ -7,13 +7,21 @@ import type { AgentEvent } from "@melon/types";
 export type Item =
   | { kind: "msg"; role: "user" | "assistant" | "system"; text: string; streaming?: boolean }
   | { kind: "tool"; id: string; tool: string; args: unknown; result?: unknown; isError?: boolean; done: boolean }
-  | { kind: "perm"; id: string; question: string; args: unknown };
+  | { kind: "perm"; id: string; question: string; args: unknown; reason?: string }
+  | { kind: "plan"; steps: PlanStep[]; explanation?: string }
+  | { kind: "diff"; diff: string };
+
+export interface PlanStep {
+  text: string;
+  status: "pending" | "in_progress" | "completed";
+}
 
 export type Block =
   | { kind: "text"; text: string; streaming?: boolean }
   | { kind: "system"; text: string }
   | { kind: "work"; steps: Extract<Item, { kind: "tool" }>[] }
-  | { kind: "perm"; id: string; question: string; args: unknown };
+  | { kind: "perm"; id: string; question: string; args: unknown; reason?: string }
+  | { kind: "plan"; steps: PlanStep[]; explanation?: string };
 
 export interface FileChange {
   path: string;
@@ -27,12 +35,34 @@ export interface Turn {
   prompt?: string;
   blocks: Block[];
   files: FileChange[];
+  /** What this turn changed on disk, as a unified diff (checkpoint taken by the Core). */
+  diff?: string;
+}
+
+/** Files, +/− counts and creations read straight from a unified diff: the ground truth, shell edits included. */
+export function parseUnifiedDiff(diff: string): FileChange[] {
+  const files: FileChange[] = [];
+  let cur: FileChange | null = null;
+  for (const line of diff.split("\n")) {
+    const head = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
+    if (head) {
+      cur = { path: head[2]!, add: 0, del: 0, created: false };
+      files.push(cur);
+    } else if (!cur) continue;
+    else if (line.startsWith("new file mode")) cur.created = true;
+    else if (line.startsWith("+") && !line.startsWith("+++")) cur.add++;
+    else if (line.startsWith("-") && !line.startsWith("---")) cur.del++;
+  }
+  return files;
 }
 
 export interface Usage {
   i: number;
   o: number;
   cost?: number;
+  /** Tokens the context window holds right now (the latest call's prompt), and its size when the provider says. */
+  ctx?: number;
+  win?: number;
 }
 
 export function buildItems(events: AgentEvent[], resolvedPerms: Set<string>): { items: Item[]; usage?: Usage } {
@@ -71,10 +101,41 @@ export function buildItems(events: AgentEvent[], resolvedPerms: Set<string>): { 
         break;
       }
       case "permission_request":
-        if (!resolvedPerms.has(e.id)) items.push({ kind: "perm", id: e.id, question: e.tool, args: e.args });
+        if (!resolvedPerms.has(e.id)) items.push({ kind: "perm", id: e.id, question: e.tool, args: e.args, reason: e.reason });
         break;
+      case "plan": {
+        flushDelta();
+        // The plan is one living checklist per turn: update it in place instead of stacking copies.
+        let at = -1;
+        for (let k = items.length - 1; k >= 0; k--) {
+          const it = items[k]!;
+          if (it.kind === "msg" && it.role === "user") break;
+          if (it.kind === "plan") {
+            at = k;
+            break;
+          }
+        }
+        const plan: Item = { kind: "plan", steps: e.steps, explanation: e.explanation };
+        if (at >= 0) items[at] = plan;
+        else items.push(plan);
+        break;
+      }
+      case "diff": {
+        let at = -1;
+        for (let k = items.length - 1; k >= 0; k--) {
+          const it = items[k]!;
+          if (it.kind === "msg" && it.role === "user") break;
+          if (it.kind === "diff") {
+            at = k;
+            break;
+          }
+        }
+        if (at >= 0) items[at] = { kind: "diff", diff: e.diff };
+        else items.push({ kind: "diff", diff: e.diff });
+        break;
+      }
       case "usage":
-        usage = { i: e.inputTokens, o: e.outputTokens, cost: e.costUsd };
+        usage = { i: e.inputTokens, o: e.outputTokens, cost: e.costUsd, ctx: e.contextTokens ?? usage?.ctx, win: e.contextWindow ?? usage?.win };
         break;
       default:
         break;
@@ -106,15 +167,19 @@ export function buildTurns(items: Item[]): Turn[] {
     if (it.kind === "tool") {
       if (last?.kind === "work") last.steps.push(it);
       else t.blocks.push({ kind: "work", steps: [it] });
+    } else if (it.kind === "diff") {
+      t.diff = it.diff;
+    } else if (it.kind === "plan") {
+      t.blocks.push({ kind: "plan", steps: it.steps, explanation: it.explanation });
     } else if (it.kind === "perm") {
-      t.blocks.push({ kind: "perm", id: it.id, question: it.question, args: it.args });
+      t.blocks.push({ kind: "perm", id: it.id, question: it.question, args: it.args, reason: it.reason });
     } else if (it.role === "system") {
       t.blocks.push({ kind: "system", text: it.text });
     } else {
       t.blocks.push({ kind: "text", text: it.text, streaming: it.streaming });
     }
   }
-  for (const t of turns) t.files = filesChanged(t.blocks);
+  for (const t of turns) t.files = t.diff ? parseUnifiedDiff(t.diff) : filesChanged(t.blocks);
   return turns;
 }
 

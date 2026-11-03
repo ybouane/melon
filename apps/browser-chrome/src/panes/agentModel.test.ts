@@ -103,3 +103,30 @@ describe("helpers", () => {
     expect(mentionAt("mail me@x", 9)).toBeNull();
   });
 });
+
+import { parseUnifiedDiff } from "./agentModel.js";
+
+describe("parseUnifiedDiff", () => {
+  it("reads files, counts and creations from a git diff", () => {
+    const diff = [
+      "diff --git a/a.ts b/a.ts",
+      "index 1..2 100644",
+      "--- a/a.ts",
+      "+++ b/a.ts",
+      "@@ -1 +1,2 @@",
+      "-old",
+      "+new",
+      "+more",
+      "diff --git a/b.ts b/b.ts",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/b.ts",
+      "@@ -0,0 +1 @@",
+      "+x",
+    ].join("\n");
+    expect(parseUnifiedDiff(diff)).toEqual([
+      { path: "a.ts", add: 2, del: 1, created: false },
+      { path: "b.ts", add: 1, del: 0, created: true },
+    ]);
+  });
+});
