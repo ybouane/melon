@@ -23,6 +23,7 @@ import type { CoreModule, ModuleFactory } from "./module.js";
 import { allSecrets } from "../secrets-store.js";
 import { AgentStore } from "../remote/agentStore.js";
 import { logDebug, logWarn } from "../log.js";
+import { diffSince, snapshotTree } from "./checkpoint.js";
 
 export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   const runs = ctx.runtime.agentRuns; // shared with the activity module
@@ -44,9 +45,29 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     }
     return seq;
   }
-  const publish = (runId: string, event: AgentEvent): void => {
+  const emit = (runId: string, event: AgentEvent): void => {
     const seq = persist(runId, event);
     ctx.bus.emit("agent.event", { runId, event, ...(seq ? { seq } : {}) });
+  };
+  // Streamed text arrives token by token; persisting and broadcasting each one floods the SQLite log and every
+  // connected client. Coalesce deltas for ~40ms (and always flush before any other event so order is preserved).
+  const deltaBuf = new Map<string, { text: string; timer: ReturnType<typeof setTimeout> }>();
+  const flushDelta = (runId: string): void => {
+    const b = deltaBuf.get(runId);
+    if (!b) return;
+    clearTimeout(b.timer);
+    deltaBuf.delete(runId);
+    emit(runId, { t: "delta", text: b.text });
+  };
+  const publish = (runId: string, event: AgentEvent): void => {
+    if (event.t === "delta") {
+      const b = deltaBuf.get(runId);
+      if (b) b.text += event.text;
+      else deltaBuf.set(runId, { text: event.text, timer: setTimeout(() => flushDelta(runId), 40) });
+      return;
+    }
+    flushDelta(runId);
+    emit(runId, event);
   };
 
   const AUTH_RE =
@@ -76,9 +97,25 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     spaceId: string,
   ): void {
     const runId = run.id as string;
+    // Turn checkpoint: snapshot when a turn starts, publish the diff when it ends (local folders only).
+    let before: Promise<string | null> | null = null;
+    const local = !req.extra?.["ssh"]; // a remote cwd isn't on this machine
+    const endTurn = async (): Promise<void> => {
+      const base = before;
+      before = null;
+      if (!base) return;
+      const tree = await base;
+      if (!tree) return;
+      const diff = await diffSince(run.cwd, tree);
+      if (diff) publish(runId, { t: "diff", diff });
+    };
     void (async () => {
       try {
         for await (const event of instance.start(req)) {
+          if (event.t === "status" && local) {
+            if (event.state === "thinking" && !before) before = snapshotTree(run.cwd);
+            else if (event.state === "done" || event.state === "error") await endTurn();
+          }
           publish(runId, event);
           if (event.t === "session") {
             providerSessions.set(runId, event.sessionId);
@@ -119,6 +156,7 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         }
         publish(runId, { t: "status", state: "error" });
       } finally {
+        flushDelta(runId);
         instances.delete(runId);
         transcripts.get(runId)?.end();
         transcripts.delete(runId);
@@ -140,7 +178,8 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     },
     handlers: {
       "agents.models": () => availableModels(),
-      "agents.platforms": () => availablePlatforms(),
+      // `force` = the Re-check button: bypass the 60s detection cache.
+      "agents.platforms": ({ force }) => availablePlatforms({ force: Boolean(force) }),
       // Dynamic detection runs AFTER auth: merge stored secrets (API keys set via SecretField) over the
       // process env so a freshly-saved key is picked up, then query that platform's real model list.
       "agents.detectModels": ({ platform }) =>

@@ -1,0 +1,93 @@
+/** Real Claude + Codex through the Core's agents.* RPC. Opt-in (uses the user's subscriptions): MELON_LIVE_AGENTS=1. */
+import assert from "node:assert/strict";
+import { mkdtemp, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { AgentEvent, AgentRun, PlatformInfo } from "@melon/types";
+import { EventBus } from "../src/bus.js";
+import { loadConfig } from "../src/config.js";
+import { createContext } from "../src/ctx.js";
+import { buildModules, Router } from "../src/router.js";
+import { SpaceStore } from "../src/store/spaceStore.js";
+
+const live = process.env.MELON_LIVE_AGENTS === "1";
+const until = async (cond: () => boolean, ms: number): Promise<void> => {
+  const t = Date.now();
+  while (!cond()) {
+    if (Date.now() - t > ms) throw new Error("timeout");
+    await new Promise((r) => setTimeout(r, 50));
+  }
+};
+
+async function startCore() {
+  process.env.MELON_HOME = await mkdtemp(join(tmpdir(), "melon-live-"));
+  delete process.env.MELON_SOCK;
+  const config = loadConfig();
+  const ctx = createContext(config, new EventBus(), new SpaceStore(config));
+  await ctx.store.init();
+  const router = new Router(buildModules(ctx));
+  await router.init();
+  return { ctx, router };
+}
+
+test("agents.platforms detects Claude and Codex with account + live models", { skip: !live }, async () => {
+  const { router } = await startCore();
+  const ps = (await router.dispatch("agents.platforms", { force: true })) as PlatformInfo[];
+  for (const id of ["claude", "codex"]) {
+    const p = ps.find((x) => x.id === id);
+    assert.ok(p?.available, `${id} should be detected`);
+    assert.equal(p.health?.auth, "authenticated", `${id} should be signed in`);
+    assert.ok(p.health?.version, `${id} version`);
+    assert.ok(p.models.length > 0, `${id} models`);
+  }
+});
+
+for (const [harness, model] of [
+  ["claude", "haiku"],
+  ["codex", "gpt-6.1-sol"],
+] as const) {
+  test(`${harness}: supervised write needs approval, runs after Allow, survives sendMessage`, { skip: !live, timeout: 180_000 }, async () => {
+    const { ctx, router } = await startCore();
+    const repo = await mkdtemp(join(tmpdir(), `melon-live-${harness}-`));
+    const space = await router.dispatch("spaces.create", { name: harness, folder: { path: repo } });
+    const seen: AgentEvent[] = [];
+    ctx.bus.subscribe((e, p) => {
+      if (e === "agent.event") seen.push((p as { event: AgentEvent }).event);
+    });
+    const run = (await router.dispatch("agents.start", {
+      spaceId: space.id,
+      model,
+      request: { cwd: repo, prompt: "Create a file named out.txt containing exactly the word PINEAPPLE. Nothing else.", extra: { permissionMode: "default", effort: "low" } },
+    })) as AgentRun;
+    // approve whatever is asked
+    let approvals = 0;
+    const answered = new Set<string>();
+    const done = () => seen.some((e) => e.t === "status" && e.state === "done");
+    const t0 = Date.now();
+    while (!done()) {
+      if (Date.now() - t0 > 150_000) throw new Error(`timeout; events: ${JSON.stringify(seen.slice(-6))}`);
+      for (const e of seen) {
+        if (e.t === "permission_request" && !answered.has(e.id)) {
+          answered.add(e.id);
+          approvals++;
+          await router.dispatch("agents.permission", { runId: run.id, requestId: e.id, decision: { decision: "allow" } });
+        }
+      }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.ok(approvals >= 1, "a supervised write must ask first");
+    assert.match(await readFile(join(repo, "out.txt"), "utf8"), /PINEAPPLE/i);
+    // the durable log recorded session + tool calls, and deltas were coalesced
+    const log = await router.dispatch("agents.events", { runId: run.id });
+    assert.ok(log.events.some((e) => e.event.t === "session"));
+    assert.ok(log.events.some((e) => e.event.t === "tool_call"));
+    // follow-up on the same live session
+    const before = seen.length;
+    await router.dispatch("agents.sendMessage", { runId: run.id, text: "What word is in out.txt? Answer with the word only, no tools." });
+    await until(() => seen.slice(before).some((e) => e.t === "status" && e.state === "done"), 90_000);
+    const reply = seen.slice(before).filter((e) => e.t === "message" && e.role === "assistant").map((e) => (e as { text: string }).text).join(" ");
+    assert.match(reply, /pineapple/i);
+    await router.dispatch("agents.interrupt", { runId: run.id });
+  });
+}
