@@ -180,6 +180,7 @@
 #include "content/public/common/referrer.h"
 #include "third_party/blink/public/common/mediastream/media_stream_request.h"
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
+#include "third_party/blink/public/mojom/frame/user_activation_notification_type.mojom.h"
 #include "extensions/browser/disable_reason.h"
 #include "extensions/browser/crx_installer.h"
 #include "extensions/browser/extensions_browser_client.h"
@@ -2485,12 +2486,33 @@ class MelonDownloadReporter : public content::DownloadManager::Observer,
     for (auto* item : items_) item->RemoveObserver(this);
   }
 
+  static std::map<content::DownloadManager*, std::unique_ptr<MelonDownloadReporter>>& All() {
+    static base::NoDestructor<std::map<content::DownloadManager*, std::unique_ptr<MelonDownloadReporter>>> all;
+    return *all;
+  }
+
   // Create (once) the reporter for `ctx`'s DownloadManager.
   static void EnsureFor(content::BrowserContext* ctx) {
-    static base::NoDestructor<std::map<content::DownloadManager*, std::unique_ptr<MelonDownloadReporter>>> all;
     content::DownloadManager* dm = ctx ? ctx->GetDownloadManager() : nullptr;
-    if (!dm || all->count(dm)) return;
-    (*all)[dm] = std::make_unique<MelonDownloadReporter>(dm);
+    if (!dm || All().count(dm)) return;
+    All()[dm] = std::make_unique<MelonDownloadReporter>(dm);
+  }
+
+  // Pause / resume / cancel / remove the download with `guid`, in whichever profile owns it.
+  // Returns false when no live download has that guid.
+  static bool Act(const std::string& guid, const std::string& action) {
+    for (auto& entry : All()) {
+      for (download::DownloadItem* item : entry.second->items_) {
+        if (item->GetGuid() != guid) continue;
+        if (action == "pause") item->Pause();
+        else if (action == "resume") item->Resume(/*user_resume=*/true);
+        else if (action == "cancel") item->Cancel(/*user_cancel=*/true);
+        else if (action == "remove") item->Remove();
+        else return false;
+        return true;
+      }
+    }
+    return false;
   }
 
   void OnDownloadCreated(content::DownloadManager*, download::DownloadItem* item) override {
@@ -5400,6 +5422,13 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   melon::g_downloadObserver = [handler copy];
 }
 
+// Pause / resume / cancel / remove (from the list) a Chromium-engine download by guid. NO if it's gone.
+- (BOOL)downloadAction:(NSString*)action forGuid:(NSString*)guid {
+  return melon::MelonDownloadReporter::Act(base::SysNSStringToUTF8(guid), base::SysNSStringToUTF8(action))
+             ? YES
+             : NO;
+}
+
 - (void)setPermissionCanceledObserver:(void (^)(NSString* requestId))handler {
   melon::g_permissionCanceledObserver = [handler copy];
 }
@@ -6206,6 +6235,20 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 }
 
 #pragma mark - JavaScript evaluation (test automation)
+
+// Run `js` as if the user had just interacted with the page: the main frame gets transient user
+// activation first. Needed by APIs that insist on a gesture (video Picture-in-Picture, fullscreen,
+// popups) when the click happened in the shell's own UI rather than in the page.
+- (void)runJavaScriptWithUserGesture:(NSString*)js
+                              inView:(NSView*)view
+                   completionHandler:(void (^)(NSString*))handler {
+  content::WebContents* wc = [self contentsForView:view];
+  content::RenderFrameHost* frame = wc ? wc->GetPrimaryMainFrame() : nullptr;
+  if (frame && frame->IsRenderFrameLive()) {
+    frame->NotifyUserActivation(blink::mojom::UserActivationNotificationType::kInteraction);
+  }
+  [self runJavaScript:js inView:view completionHandler:handler];
+}
 
 - (void)runJavaScript:(NSString*)js
                inView:(NSView*)view

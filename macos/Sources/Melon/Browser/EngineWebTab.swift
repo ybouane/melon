@@ -148,6 +148,12 @@ final class EngineWebTab: NSObject, WebTabHosting {
         }
     }
 
+    func evaluateJSWithGesture(_ js: String, _ completion: @escaping (String?) -> Void) {
+        if engine.runJavaScriptWithUserGesture?(js, in: contentsView, completionHandler: completion) == nil {
+            evaluateJS(js, completion)   // older framework build: best effort without the gesture
+        }
+    }
+
     private func applyEngineState(_ s: [String: Any]) {
         if let t = s["title"] as? String { info.title = t }
         if let u = s["url"] as? String { info.url = u }

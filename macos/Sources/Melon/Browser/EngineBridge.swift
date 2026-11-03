@@ -121,6 +121,12 @@ final class EngineBridge {
     /// Run JS in the view's WebContents; stringified result on the main thread (automation/testing).
     /// ObjC selector `runJavaScript:inView:completionHandler:`.
     @objc(runJavaScript:inView:completionHandler:) optional func runJavaScript(_ js: String, in view: NSView, completionHandler: @escaping (String?) -> Void)
+    /// Same, after granting the page transient user activation — for APIs that insist on a gesture (video
+    /// Picture-in-Picture) when the click happened in the shell's UI. ObjC selector `runJavaScriptWithUserGesture:inView:completionHandler:`.
+    @objc(runJavaScriptWithUserGesture:inView:completionHandler:) optional func runJavaScriptWithUserGesture(_ js: String, in view: NSView, completionHandler: @escaping (String?) -> Void)
+    /// Pause / resume / cancel / remove a Chromium-engine download by guid ("pause"|"resume"|"cancel"|"remove").
+    /// ObjC selector `downloadAction:forGuid:`.
+    @objc(downloadAction:forGuid:) optional func downloadAction(_ action: String, forGuid guid: String) -> Bool
     /// Render the view's WebContents to a PDF (headless print path) — Print (⌘P). PDF bytes (or nil)
     /// on the main thread. ObjC selector `printToPDF:completionHandler:`.
     @objc optional func printToPDF(_ view: NSView, completionHandler: @escaping (Data?) -> Void)
