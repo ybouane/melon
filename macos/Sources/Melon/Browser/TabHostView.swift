@@ -452,28 +452,43 @@ final class TabHostView: NSView {
 private struct EmptyContentView: View {
     @ObservedObject var browser: BrowserModel
     var body: some View {
+        let light = Theme.look.mode == .paper
+        let p = StartPage.nativePalette(Theme.look.accentHex, light: light)
+        let ink: Color = light ? Color(white: 0.09) : .white
         ZStack {
-            Color.clear
-            VStack(spacing: 13) {
-                Image(nsImage: Branding.logoImage).resizable().scaledToFit()
-                    .frame(width: 64, height: 64).shadow(color: .black.opacity(0.25), radius: 14, y: 6)
-                Text("Melon").font(.system(size: 24, weight: .semibold))
-                Text("Your project-centric, AI-first browser.").font(.system(size: 13)).foregroundStyle(Color.white.opacity(0.62))
-                HStack(spacing: 7) {
-                    Text("Press").foregroundStyle(Color.white.opacity(0.62))
-                    kbd("⌘ T"); Text("to go somewhere").foregroundStyle(Color.white.opacity(0.62))
-                    kbd("⌘ L"); Text("for a URL").foregroundStyle(Color.white.opacity(0.62))
-                }.font(.system(size: 12)).padding(.top, 12)
+            Color(nsColor: p.base)
+            GeometryReader { g in
+                let r = max(g.size.width, g.size.height)
+                RadialGradient(colors: [Color(nsColor: p.glow1), .clear], center: UnitPoint(x: 0.18, y: 0.08),
+                               startRadius: 0, endRadius: r * 0.6)
+                RadialGradient(colors: [Color(nsColor: p.glow2), .clear], center: UnitPoint(x: 0.88, y: 0.92),
+                               startRadius: 0, endRadius: r * 0.6)
+            }
+            VStack(spacing: 6) {
+                Text(StartPage.dateLine()).font(.system(size: 13)).foregroundStyle(ink.opacity(0.62))
+                Text(StartPage.greeting()).font(.system(size: 34, weight: .semibold)).tracking(-1)
+                    .foregroundStyle(ink.opacity(0.94))
+                Text("This Space has no tabs yet.").font(.system(size: 13)).foregroundStyle(ink.opacity(0.62)).padding(.top, 4)
+                HStack(spacing: 18) {
+                    hint("⌘ T", "Command bar", ink); hint("⌘ L", "Open a URL", ink)
+                }
+                .padding(.top, 18)
             }
             .offset(y: -14)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // A card on the Space color, like a web page would be.
+        .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .padding(Theme.cardInset)
     }
-    private func kbd(_ s: String) -> some View {
-        Text(s).font(.system(size: 12, weight: .medium))
-            .padding(.horizontal, 7).padding(.vertical, 2)
-            .background(Theme.sidebarBottom, in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.separator, lineWidth: 1))
+    private func hint(_ key: String, _ label: String, _ ink: Color) -> some View {
+        HStack(spacing: 7) {
+            Text(key).font(.system(size: 11, weight: .medium)).foregroundStyle(ink.opacity(0.62))
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .background(ink.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(ink.opacity(0.16), lineWidth: 0.5))
+            Text(label).font(.system(size: 12)).foregroundStyle(ink.opacity(0.56))
+        }
     }
 }
 
