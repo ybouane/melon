@@ -8,6 +8,7 @@
  *   melon-core pair [--json] [--ttl SEC] [--bind DEVICE_PUBKEY] [--scopes a,b] [--url-base URL]
  *   melon-core auth devices|revoke <id>|rotate|bootstrap
  *   melon-core connect login|register|run|status|logout      (optional Melon Connect)
+ *   melon-core connect relay login|register|run|pair|status|logout|unregister   (Melon Cloud relay)
  *   melon-core update [--from DIR] [--check] [--rollback]
  *   melon-core doctor [--json]      melon-core status [--json]      melon-core stop --only-ephemeral --launched-by ID
  */

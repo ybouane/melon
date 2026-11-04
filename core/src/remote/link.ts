@@ -15,6 +15,7 @@ import {
 import type { DeviceIdentity } from "./device.js";
 import { EnvironmentClient, checkIdentity, fetchIdentity, type LinkTarget } from "./connection.js";
 import { NetworkWatcher, sortRoutes } from "./routes.js";
+import { RelayDialer, isRelayDialUrl } from "./relay.js";
 import {
   Tunnel,
   detectPlatform,
@@ -74,6 +75,8 @@ export interface LinkContext {
   sshOptions: () => SshOptions;
   timings: LinkTimings;
   net: NetworkWatcher | null;
+  /** Melon Cloud access token for a relay dial URL (the account that owns the environment). */
+  relayToken?: (dialUrl: string) => Promise<string>;
 }
 
 export class EnvironmentLink extends EventEmitter<LinkEvents> {
@@ -84,6 +87,8 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   lastError?: string;
   diag: { at: number; level: string; message: string }[] = [];
   private tunnel: Tunnel | null = null;
+  /** Relay routes: one loopback listener per route, piped over the cloud relay to the environment's TLS port. */
+  private dialers = new Map<string, RelayDialer>();
   private plat: RemotePlatform | null = null;
   private running = false;
   private wake: (() => void) | null = null;
@@ -131,6 +136,8 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     this.client = null;
     this.tunnel?.stop();
     this.tunnel = null;
+    for (const d of this.dialers.values()) d.stop();
+    this.dialers.clear();
     this.active = null;
     this.setState("disconnected");
     // Never terminate an installed service or a foreground process. Only a TEMPORARY Core that THIS device
@@ -266,10 +273,12 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
       return target;
     } catch (e) {
       const code = (e as RpcError).code;
+      // Through the relay a refusal (offline, wrong account) surfaces as a dropped TLS socket; say why.
+      const relay = this.dialers.get(route.id)?.lastClose;
       this.routeStatus.set(route.id, {
         ...route,
         state: code === "environment_mismatch" || code === "permission_denied" ? "denied" : "unhealthy",
-        error: (e as Error).message,
+        error: relay ? `${(e as Error).message} (relay: ${relay.reason || relay.code})` : (e as Error).message,
         checkedAt: Date.now(),
       });
       // An ssh -L process outlives a dead remote Core (it just forwards to a closed port). If the SSH route stopped
@@ -288,6 +297,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
       return this.openSshTarget();
     }
     if (!route.url) throw new RpcError("invalid_params", "route has no url");
+    if (route.kind === "relay" && isRelayDialUrl(route.url)) return this.openRelayTarget(route);
     return {
       baseUrl: route.url,
       tlsFingerprint: route.tlsFingerprint,
@@ -363,6 +373,22 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
         /* try the next preferred route */
       }
     }
+  }
+
+  // ── relay route: loopback listener → Melon Cloud relay → the environment's own TLS port ─────────────
+  private async openRelayTarget(route: RouteConfig): Promise<LinkTarget> {
+    const tokenFor = this.lc.relayToken;
+    if (!tokenFor) throw new RpcError("unavailable", "Melon Cloud relay routes are not available in this Core");
+    let d = this.dialers.get(route.id);
+    if (!d || d.dialUrl !== route.url) {
+      d?.stop();
+      const url = route.url!;
+      d = new RelayDialer({ dialUrl: url, token: () => tokenFor(url) });
+      this.dialers.set(route.id, d);
+    }
+    const port = await d.start();
+    // The relay is untrusted: the environment's self-signed certificate MUST be pinned (no pin = refused).
+    return { baseUrl: `https://127.0.0.1:${port}`, tlsFingerprint: route.tlsFingerprint };
   }
 
   // ── SSH route: bootstrap + tunnel ────────────────────────────────────────────────────────────────

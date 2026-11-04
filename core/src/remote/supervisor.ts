@@ -28,6 +28,7 @@ import { DEFAULT_TIMINGS, EnvironmentLink, type EnvRecord, type LinkContext, typ
 import { NetworkWatcher, classifyUrl, defaultPriority } from "./routes.js";
 import { localService } from "./service.js";
 import type { ConnectService } from "./connect.js";
+import { CloudAccount, RelayDialer, isRelayDialUrl } from "./relay.js";
 import type { SshOptions } from "./ssh.js";
 import { randomUUID } from "node:crypto";
 import { logDebug } from "../log.js";
@@ -68,6 +69,15 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     this.connect = c;
   }
   private unreachable = new Set<string>(); // envs whose bootstrap failed permanently -> legacy ssh fallback
+  /** Melon Cloud sign-ins used to dial relay routes, one per cloud origin. */
+  private clouds = new Map<string, CloudAccount>();
+  cloudAccount(url: string): CloudAccount {
+    const a = new CloudAccount(this.ctx.config.home, url);
+    const cached = this.clouds.get(a.base);
+    if (cached) return cached;
+    this.clouds.set(a.base, a);
+    return a;
+  }
 
   constructor(
     private ctx: CoreContext,
@@ -86,6 +96,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       sshOptions: (): SshOptions => ({ acceptNewHostKey: this.opts.acceptNewHostKey }),
       timings: { ...DEFAULT_TIMINGS, ...opts.timings },
       net: this.net,
+      relayToken: (dialUrl) => this.cloudAccount(dialUrl).accessToken(),
     };
     this.load();
   }
@@ -298,10 +309,12 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     }
   }
 
-  /** Add an environment from a `melon-pair://host:port?e=&t=&fp=&tls=&s=&n=` URL (LAN / VPN / relay). */
+  /** Add an environment from a `melon-pair://host:port?e=&t=&fp=&tls=&s=&n=` URL (LAN / VPN / relay). A Melon Cloud
+   *  relay pairing URL carries `r=<wss dial URL>` (from `melon-core connect relay pair`) instead of a reachable host. */
   async pairUrl(url: string, name?: string): Promise<EnvironmentSummary> {
     const u = new URL(url);
     if (u.protocol !== "melon-pair:") throw new RpcError("invalid_params", "not a Melon pairing URL");
+    if (u.searchParams.get("r")) return this.pairCloudRelay(u, name);
     const scheme = u.searchParams.get("s") === "http" ? "http" : "https";
     const base = `${scheme}://${u.host}`;
     const envId = u.searchParams.get("e") ?? "";
@@ -398,6 +411,73 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     this.link(rec.environmentId).start();
     await this.link(rec.environmentId).ready(20_000);
     return this.summarize(rec.environmentId);
+  }
+
+  /** Pair through the Melon Cloud relay: dial the environment over a temporary loopback listener, pin its TLS
+   *  certificate (from the pairing URL) and key, then keep a relay route `{kind:"relay", url: <dial URL>}`. */
+  private async pairCloudRelay(u: URL, name?: string): Promise<EnvironmentSummary> {
+    const dialUrl = u.searchParams.get("r") ?? "";
+    const envId = u.searchParams.get("e") ?? "";
+    const fp = u.searchParams.get("fp") ?? "";
+    const token = u.searchParams.get("t") ?? "";
+    const tls = u.searchParams.get("tls") ?? "";
+    if (!isRelayDialUrl(dialUrl) || !envId || !fp || !token || !/^[0-9a-f]{64}$/.test(tls))
+      throw new RpcError(
+        "invalid_params",
+        "relay pairing URL is missing its dial URL, environment, fingerprint, token or TLS pin",
+      );
+    const dialer = new RelayDialer({ dialUrl, token: () => this.cloudAccount(dialUrl).accessToken() });
+    let paired: Awaited<ReturnType<typeof pairDevice>>;
+    try {
+      const port = await dialer.start();
+      paired = await pairDevice(
+        { baseUrl: `https://127.0.0.1:${port}`, tlsFingerprint: tls },
+        { environmentId: envId, fingerprint: fp },
+        token,
+        this.device,
+      );
+    } catch (e) {
+      const why = dialer.lastClose;
+      throw why ? new RpcError("unavailable", `${(e as Error).message} (relay: ${why.reason || why.code})`) : e;
+    } finally {
+      dialer.stop();
+    }
+    const route: RouteConfig = {
+      id: "relay-cloud",
+      kind: "relay",
+      priority: defaultPriority.relay,
+      enabled: true,
+      url: dialUrl,
+      tlsFingerprint: tls,
+    };
+    const prev = this.recs.get(envId);
+    const rec: EnvRecord = prev
+      ? {
+          ...prev,
+          deviceId: paired.deviceId,
+          fingerprint: paired.identity.fingerprint,
+          routes: [...prev.routes.filter((r) => r.id !== route.id), route],
+        }
+      : {
+          environmentId: envId,
+          name: name ?? u.searchParams.get("n") ?? envId,
+          fingerprint: paired.identity.fingerprint,
+          deviceId: paired.deviceId,
+          routes: [route],
+          createdAt: Date.now(),
+          coreVersion: paired.identity.coreVersion,
+          managedBy: paired.identity.managedBy,
+        };
+    this.recs.set(envId, rec);
+    const l = this.links.get(envId);
+    if (l) {
+      l.rec.routes = rec.routes;
+      l.rec.deviceId = rec.deviceId;
+    }
+    this.save();
+    this.link(envId).start();
+    await this.link(envId).ready(20_000);
+    return this.summarize(envId);
   }
 
   private needConnect(): ConnectService {
