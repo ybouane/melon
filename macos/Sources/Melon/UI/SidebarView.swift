@@ -1126,27 +1126,40 @@ private struct PinnedTile: View {
     @State private var hover = false
     @Environment(\.spaceAccentHex) private var accentHex
 
+    private var lightFrame: Bool { Theme.frameIsLight(accentHex) }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 12, style: .continuous) }
+
+    /// Frosted card on the Space color: translucent white that brightens on hover and turns solid when active
+    /// (Arc's favorites), instead of a grey overlay that muddies a tinted frame.
+    private var fill: Color {
+        if lightFrame || (active && Theme.look.pill == .solid) {
+            return Color.white.opacity(active ? 0.96 : hover ? 0.72 : 0.5)
+        }
+        return Color.white.opacity(active ? 0.2 : hover ? 0.12 : 0.07)
+    }
+    private var rim: LinearGradient {
+        let top: Color = lightFrame ? .white.opacity(active ? 1 : 0.7) : .white.opacity(active ? 0.32 : 0.14)
+        let bottom: Color = lightFrame ? .black.opacity(active ? 0.07 : 0.04) : .white.opacity(active ? 0.1 : 0.03)
+        return LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom)
+    }
+
     var body: some View {
-        Favicon(tab: tab, size: 24)
+        Favicon(tab: tab, size: 22, onLight: lightFrame || (active && Theme.look.pill == .solid))
+            .saturation(live ? 1 : 0.35)         // hibernated (closed-but-kept): quieter, still recognisable
+            .opacity(live ? 1 : 0.62)
             .frame(maxWidth: .infinity)
             .frame(height: 46)
-            .opacity(live ? 1 : 0.45)            // dim when hibernated (closed-but-kept)
-            .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(active && Theme.look.pill == .solid ? Color.white.opacity(0.94)
-                          : Theme.framePill(accentHex, active: active || hover))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(Color.white.opacity(active ? 0.28 : 0.05), lineWidth: 0.5)
-            )
+            .background(shape.fill(fill))
+            .overlay(shape.strokeBorder(rim, lineWidth: 0.75))
+            .shadow(color: .black.opacity(active ? (lightFrame ? 0.1 : 0.28) : (lightFrame ? 0.04 : 0)),
+                    radius: active ? 6 : 2, y: active ? 2 : 1)
             .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
             .contentShape(Rectangle())
             .onTapGesture(perform: select)
             .a11yButton("Pinned tab: " + (tab.title.isEmpty ? "New Tab" : tab.title),
                         value: live ? nil : "not loaded", hint: "Switch to this pinned tab", selected: active,
                         activate: select, actions: [A11yAction("Unpin Tab", unpin), A11yAction("Remove Pinned Tab", remove)])
-            .a11yKeyboard(cornerRadius: 11, activate: select)
+            .a11yKeyboard(cornerRadius: 12, activate: select)
             .onHover { hover = $0 }
             .onDrag { TabDragState.dragged = tab.id; return TabRow.dragProvider(for: tab.id) } preview: {
                 TabEntryDragView(tab: tab, accentHex: accentHex)
@@ -1280,13 +1293,25 @@ private struct Favicon: View {
     let tab: TabInfo
     var size: CGFloat
     var ink: Color? = nil
+    /// The icon sits on a light surface (a light frame, or an active pinned tile's white card) — decides which
+    /// single-colour glyphs need recolouring to stay visible.
+    var onLight: Bool? = nil
     @Environment(\.spaceAccentHex) private var accentHex
+    @ObservedObject private var store = FaviconStore.shared
 
     var body: some View {
         Group {
             // Tool tabs ALWAYS use their per-tool SF Symbol (never a derived web favicon).
             if tab.kind == .tool {
                 placeholder
+            } else if let n = store.native(pageURL: tab.url) {
+                let light = onLight ?? Theme.frameIsLight(accentHex)
+                let img = Image(nsImage: n.image).resizable().interpolation(.high).scaledToFit()
+                switch n.tone {
+                case .white where light: img.colorMultiply(Color(white: 0.12))
+                case .black where !light: img.colorInvert()
+                default: img
+                }
             } else if let s = tab.faviconURL, let url = URL(string: s) {
                 AsyncImage(url: url) { phase in
                     if let img = phase.image { img.resizable().scaledToFit() } else { placeholder }
