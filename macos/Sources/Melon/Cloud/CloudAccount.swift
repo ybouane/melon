@@ -1,6 +1,6 @@
 import Foundation
 
-/// The Melon account, managed entirely inside the browser: sign in with an emailed code, see and sign out your Macs.
+/// The Melon account, managed entirely inside the browser: sign in with an emailed code, see and sign out your devices.
 /// Tokens never leave the Keychain except as the bearer header to Melon Cloud.
 @MainActor
 final class CloudAccount: ObservableObject {
@@ -96,7 +96,7 @@ final class CloudAccount: ObservableObject {
                   let list = r["devices"] as? [[String: Any]] else { return }
             devices = list.compactMap { d in
                 guard let id = d["id"] as? String else { return nil }
-                return Device(id: id, name: d["name"] as? String ?? "Mac", platform: d["platform"] as? String ?? "mac",
+                return Device(id: id, name: d["name"] as? String ?? "Device", platform: d["platform"] as? String ?? "mac",
                               lastSeenAt: Date(timeIntervalSince1970: (d["lastSeenAt"] as? Double ?? 0) / 1000),
                               current: d["current"] as? Bool ?? false)
             }
@@ -137,7 +137,7 @@ final class CloudAccount: ObservableObject {
                 try adopt(r)
                 return session!.accessToken
             } catch let e as CloudError where e.status == 401 || e.status == 403 {
-                clearSession()          // revoked elsewhere, or a reused refresh token: this Mac is signed out
+                clearSession()          // revoked elsewhere, or a reused refresh token: this device is signed out
                 throw e
             }
         }

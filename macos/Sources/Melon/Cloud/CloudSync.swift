@@ -2,12 +2,12 @@ import AppKit
 import Combine
 import Network
 
-/// Arc-style sync of Spaces, folders and tabs across the user's Macs.
+/// Arc-style sync of Spaces, folders and tabs across the user's devices.
 ///
 /// Every Space, folder and web tab is one record (`spaces/<id>`, `folders/<id>`, `tabs/<id>`). Local changes are found by
 /// diffing the live browser against the last state both sides agreed on (`base`), stamped with a hybrid logical clock and
 /// queued in an outbox that is kept on disk, so edits made offline (or before a crash) are pushed when the network is
-/// back. The server keeps whichever write has the later clock; other Macs hear about it over a WebSocket and pull it.
+/// back. The server keeps whichever write has the later clock; other devices hear about it over a WebSocket and pull it.
 /// Closing a tab writes a tombstone, so it closes everywhere. Tabs from other devices arrive hibernated and only load
 /// when opened. The session file the browser already keeps means everything reopens offline.
 @MainActor
@@ -312,7 +312,7 @@ final class CloudSync: ObservableObject {
                     }
                     if !patch.isEmpty { model.updateSpace(c.id, patch) }
                 } else {
-                    // A project folder only binds when that path exists on this Mac.
+                    // A project folder only binds when that path exists on this device.
                     let path = (d["folderPath"] as? String).flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
                     model.createSpace(id: c.id, name: d["name"] as? String ?? "Space", folder: path, icon: d["icon"] as? String,
                                       accent: d["accent"] as? String, accent2: d["accent2"] as? String,

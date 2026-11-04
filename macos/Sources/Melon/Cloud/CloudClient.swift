@@ -24,7 +24,7 @@ enum CloudConfig {
 
     static var appVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0" }
     static var channel: String { Bundle.main.object(forInfoDictionaryKey: "MelonChannel") as? String ?? "stable" }
-    static var deviceName: String { Host.current().localizedName ?? "Mac" }
+    static var deviceName: String { Host.current().localizedName ?? "Melon" }
 }
 
 struct CloudError: LocalizedError {
@@ -67,7 +67,7 @@ final class CloudClient {
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        req.setValue("Melon/\(CloudConfig.appVersion) (Mac)", forHTTPHeaderField: "User-Agent")
+        req.setValue("Melon/\(CloudConfig.appVersion) (macOS)", forHTTPHeaderField: "User-Agent")
         if let body {
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")

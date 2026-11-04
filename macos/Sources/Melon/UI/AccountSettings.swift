@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Settings ▸ Account & Sync: sign in with an emailed code, keep Spaces and tabs in sync across Macs, see and sign out
-/// the other Macs. Everything happens in the browser; there is no website account page.
+/// Settings ▸ Account & Sync: sign in with an emailed code, keep Spaces and tabs in sync across devices, see and sign out
+/// the other devices. Everything happens in the browser; there is no website account page.
 struct AccountSection: View {
     @ObservedObject var account = CloudAccount.shared
     @ObservedObject var sync = CloudSync.shared
@@ -37,7 +37,7 @@ struct AccountSection: View {
                 Image(systemName: "arrow.triangle.2.circlepath.icloud.fill")
                     .font(.system(size: 22)).foregroundStyle(.tint)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Sync your Spaces across Macs").font(.system(size: 13, weight: .semibold))
+                    Text("Sync your Spaces across devices").font(.system(size: 13, weight: .semibold))
                     Text("Spaces, folders, pinned and open tabs follow you. Close a tab here and it closes everywhere. Works offline and catches up when you're back.")
                         .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
@@ -91,7 +91,7 @@ struct AccountSection: View {
                     HStack {
                         Image(systemName: "laptopcomputer").foregroundStyle(.secondary).frame(width: 18)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(d.name + (d.current ? " (this Mac)" : "")).font(.system(size: 12))
+                            Text(d.name + (d.current ? " (this device)" : "")).font(.system(size: 12))
                             Text("Last seen " + d.lastSeenAt.formatted(.relative(presentation: .named)))
                                 .font(.system(size: 10.5)).foregroundStyle(.secondary)
                         }
@@ -108,7 +108,7 @@ struct AccountSection: View {
             .confirmationDialog("Delete your Melon account?", isPresented: $confirmDelete) {
                 Button("Delete Account and Synced Data", role: .destructive) { account.deleteAccount() }
             } message: {
-                Text("Synced Spaces and tabs are removed from Melon Cloud and every Mac is signed out. What's open on this Mac stays.")
+                Text("Synced Spaces and tabs are removed from Melon Cloud and every device is signed out. What's open on this device stays.")
             }
         }
     }
