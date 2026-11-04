@@ -15,7 +15,7 @@ enum StartPage {
         let recent = priv ? [] : recentSites(limit: 6)
         let tiles = recent.map { s in
             """
-            <a class="tile" href="\(esc(s.url))" title="\(esc(s.title))"><span class="ic" style="--h:\(s.hue)">\(esc(s.letter))</span><span class="nm">\(esc(s.name))</span></a>
+            <a class="tile" href="\(esc(s.url))" title="\(esc(s.title))">\(iconHTML(s))<span class="nm">\(esc(s.name))</span></a>
             """
         }.joined()
         let heading = priv ? "Private window" : greeting()
@@ -81,6 +81,11 @@ enum StartPage {
       .ic { width:44px; height:44px; border-radius:12px; display:grid; place-items:center; font-weight:650; font-size:17px;
             color:#fff; background: linear-gradient(145deg, hsl(var(--h) 46% 52%), hsl(calc(var(--h) + 18) 44% 38%));
             box-shadow: inset 0 0 0 1px rgba(255,255,255,.16), 0 6px 16px -6px rgba(0,0,0,.45); }
+      .ic.img { background:none; box-shadow: 0 6px 16px -6px rgba(0,0,0,\(light ? ".28" : ".55")), inset 0 0 0 1px rgba(var(--ink),.08); overflow:hidden; }
+      .ic.img img { width:100%; height:100%; display:block; }
+      .ic.plate { background:\(light ? "#fff" : "rgba(255,255,255,.94)");
+                  box-shadow: 0 6px 16px -6px rgba(0,0,0,\(light ? ".22" : ".55")), inset 0 0 0 1px rgba(0,0,0,.06); }
+      .ic.plate img { width:24px; height:24px; display:block; }
       .nm { font-size:12px; color:rgba(var(--ink),.74); max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 
       .hints { position:fixed; bottom:18px; left:0; right:0; display:flex; justify-content:center; flex-wrap:wrap; gap:6px 18px;
@@ -124,6 +129,16 @@ enum StartPage {
 
     /// The page's colors from the Space's hue: a deep base, the hue itself and a cooler neighbour as glows. (The chrome's
     /// mesh shifts its warm stop toward yellow, which turns greens olive — fine for a 40pt sidebar, muddy full-page.)
+    /// The same base and glows as native colors, for the empty-Space view that stands in for this page.
+    static func nativePalette(_ hex: String?, light: Bool) -> (base: NSColor, glow1: NSColor, glow2: NSColor) {
+        func color(_ css: String) -> NSColor {
+            let v = css.dropFirst(5).dropLast().split(separator: ",").map { Double($0.trimmingCharacters(in: .whitespaces)) ?? 0 }
+            return NSColor(srgbRed: v[0] / 255, green: v[1] / 255, blue: v[2] / 255, alpha: v[3])
+        }
+        let p = palette(hex, light: light)
+        return (color(p.base), color(p.glow1), color(p.glow2))
+    }
+
     static func palette(_ hex: String?, light: Bool) -> Palette {
         let c = Theme.nsAccent(hex).usingColorSpace(.sRGB) ?? .gray
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
@@ -148,7 +163,16 @@ enum StartPage {
                        vignette: "rgba(0,0,0,.42)", ring: hsla(0, sat * 0.75, 0.82, 0.85), ringSoft: hsla(0, sat, 0.7, 0.18))
     }
 
-    struct Site { var url, title, name, letter: String; var hue: Int }
+    struct Site { var url, title, name, letter: String; var hue: Int; var icon: FaviconStore.Icon? = nil }
+
+    /// The site's own icon when one is stored (full-bleed touch icon, or a favicon on a white plate); else a lettered tile.
+    static func iconHTML(_ s: Site) -> String {
+        switch s.icon?.kind {
+        case .touch?: return "<span class=\"ic img\"><img alt=\"\" src=\"\(s.icon!.dataURI)\"></span>"
+        case .favicon?: return "<span class=\"ic plate\"><img alt=\"\" src=\"\(s.icon!.dataURI)\"></span>"
+        case nil: return "<span class=\"ic\" style=\"--h:\(s.hue)\">\(esc(s.letter))</span>"
+        }
+    }
 
     /// The most recently visited sites, one per host (web pages only).
     static func recentSites(limit: Int) -> [Site] {
@@ -162,13 +186,29 @@ enum StartPage {
             let parts = host.split(separator: ".").map(String.init)
             let twoPartSuffix = parts.count >= 3 && parts[parts.count - 2].count <= 3 && parts.last!.count == 2
             let label = parts.count >= 2 ? parts[parts.count - (twoPartSuffix ? 3 : 2)] : host
-            let name = label.prefix(1).uppercased() + label.dropFirst()
+            // Local addresses (localhost, 127.0.0.1, a LAN IP) have no site name: show the address and the page's initial.
+            let isLocal = host == "localhost" || host.allSatisfy { $0.isNumber || $0 == "." || $0 == ":" }
+            let name = isLocal ? host + (u.port.map { ":\($0)" } ?? "") : siteName(title: e.title, label: label)
+            let initial = String((isLocal ? (e.title.first(where: { $0.isLetter }).map(String.init) ?? "•") : label).prefix(1)).uppercased()
             let hue = Int(host.unicodeScalars.reduce(UInt32(7)) { ($0 &* 31) &+ $1.value } % 360)
-            out.append(Site(url: "\(u.scheme!)://\(u.host!)/", title: e.title.isEmpty ? host : e.title, name: name,
-                            letter: String(label.prefix(1)).uppercased(), hue: hue))
+            let icon = FaviconStore.shared.icon(host: host)
+            if icon == nil { FaviconStore.shared.warm(pageURL: e.url) }   // ready next time a tab opens
+            out.append(Site(url: "\(u.scheme!)://\(u.host!)\(u.port.map { ":\($0)" } ?? "")/", title: e.title.isEmpty ? host : e.title, name: name,
+                            letter: initial, hue: hue, icon: icon))
             if out.count == limit { break }
         }
         return out
+    }
+
+    /// How the site names itself: the title segment that spells the domain label ("GitHub" for github.com), else a short
+    /// last segment ("Hacker News" for news.ycombinator.com), else the capitalised label.
+    static func siteName(title: String, label: String) -> String {
+        let segs = title.components(separatedBy: CharacterSet(charactersIn: "|·—–:")).flatMap { $0.components(separatedBy: " - ") }
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let flat = { (x: String) in x.lowercased().filter { $0.isLetter || $0.isNumber } }
+        if let m = segs.first(where: { flat($0) == flat(label) }) { return m }
+        if segs.count >= 1, let last = segs.last, last.count <= 18, segs.count > 1 || last.split(separator: " ").count <= 2 { return last }
+        return label.prefix(1).uppercased() + label.dropFirst()
     }
 
     static func greeting(_ now: Date = Date()) -> String {
