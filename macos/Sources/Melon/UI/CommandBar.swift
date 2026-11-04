@@ -223,12 +223,8 @@ private struct CommandBarView: View {
                 keyHints
             }
         }
-        // Opaque background so the bar stays legible over LIGHT web pages (a translucent material let
-        // white content bleed through and washed out the gray text/icons).
-        .background(Theme.raised)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.raisedBorder, lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.42), radius: 32, y: 14)
+        // Glass with a veil of the raised color, so the bar stays legible over light web pages.
+        .glassSurface(cornerRadius: 18, veil: 0.5)
     }
 
     private var keyHints: some View {

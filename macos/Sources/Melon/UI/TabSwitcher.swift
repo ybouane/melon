@@ -136,11 +136,7 @@ private struct SwitcherRoot: View {
             if items.indices.contains(i) { A11y.announce("\(items[i].displayTitle), \(i + 1) of \(items.count)") }
         }
         .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 18)
-                .fill(Color(white: 0.13).opacity(0.96))
-                .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
-        )
+        .glassSurface(cornerRadius: 24, tint: Color(white: 0.1), veil: 0.42)
         .fixedSize()
     }
 }

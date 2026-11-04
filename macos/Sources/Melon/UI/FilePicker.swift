@@ -103,10 +103,7 @@ private struct FilePickerView: View {
             list
             footer
         }
-        .background(Theme.raised)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.raisedBorder, lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.42), radius: 32, y: 14)
+        .glassSurface(cornerRadius: 16, veil: 0.7)
     }
 
     // MARK: Header (search first, as it's what you came for; the location sits under it)

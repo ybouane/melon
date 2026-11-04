@@ -9,6 +9,7 @@ import CoreImage.CIFilterBuiltins
 enum Theme {
     // Surfaces — neutral near-black, barely-there gradient (Arc's "Entertainment" space look).
     private static var light: Bool { look.mode == .paper }
+    static var isLight: Bool { light }
     static var sidebarTop: Color { light ? Color(hex: 0xF6F5F2) : Color(hex: 0x1C1C20) }
     static var sidebarBottom: Color { light ? Color(hex: 0xEFEEEA) : Color(hex: 0x171719) }
     static let cardBackground = Color(hex: 0x121214)   // dark backing behind the inset web card
@@ -145,6 +146,44 @@ extension Color {
                   green: Double((hex >> 8) & 0xFF) / 255,
                   blue: Double(hex & 0xFF) / 255,
                   opacity: alpha)
+    }
+}
+
+extension View {
+    /// Floating chrome (command bar, tab switcher, find bar, panels) on Liquid Glass where the system has it: the glass
+    /// shows what's behind, and a veil of the surface color on top keeps text legible over bright pages. Earlier systems
+    /// get the opaque raised surface.
+    @ViewBuilder
+    func glassSurface(cornerRadius r: CGFloat, tint: Color? = nil, veil: Double = 0.55, shadow: Bool = true) -> some View {
+        let shape = RoundedRectangle(cornerRadius: r, style: .continuous)
+        let base = tint ?? Theme.raised
+        if #available(macOS 26, *) {
+            self.background(shape.fill(base.opacity(veil)))
+                .clipShape(shape)
+                .glassEffect(.regular, in: shape)
+                .environment(\.colorScheme, Theme.isLight && tint == nil ? .light : .dark)
+                .shadow(color: .black.opacity(shadow ? 0.3 : 0), radius: 26, y: 12)
+        } else {
+            self.background(base).clipShape(shape)
+                .overlay(shape.strokeBorder(Theme.raisedBorder, lineWidth: 0.5))
+                .shadow(color: .black.opacity(shadow ? 0.42 : 0), radius: 32, y: 14)
+        }
+    }
+
+    /// A round control on Liquid Glass (the peek's action rail), or the raised circle before macOS 26.
+    @ViewBuilder
+    func glassCircle(hover: Bool) -> some View {
+        if #available(macOS 26, *) {
+            self.background(Circle().fill(Theme.raised.opacity(hover ? 0.6 : 0.4)))
+                .glassEffect(.regular.interactive(), in: Circle())
+                .environment(\.colorScheme, Theme.isLight ? .light : .dark)
+        } else {
+            self.background(hover ? Theme.elevatedHover : Color.clear)
+                .background(Theme.raised)
+                .clipShape(Circle())
+                .overlay(Circle().strokeBorder(Theme.raisedBorder, lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.3), radius: 6, y: 2)
+        }
     }
 }
 

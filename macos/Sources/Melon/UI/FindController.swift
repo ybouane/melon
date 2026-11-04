@@ -82,11 +82,7 @@ private struct FindBarView: View {
             btn("xmark", onClose)
         }
         .padding(.horizontal, 12).padding(.vertical, 9)
-        // Opaque so it stays legible over light pages.
-        .background(Theme.raised)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.raisedBorder, lineWidth: 1))
-        .shadow(color: .black.opacity(0.4), radius: 18, y: 6)
+        .glassSurface(cornerRadius: 12, veil: 0.84)
         .onAppear { text = initial; DispatchQueue.main.async { focused = true } }
         .onExitCommand(perform: onClose)
     }

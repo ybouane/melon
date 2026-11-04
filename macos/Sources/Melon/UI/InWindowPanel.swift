@@ -113,9 +113,7 @@ private struct PanelChrome<Content: View>: View {
         }
         .scrollDisabled(natural <= maxHeight)
         .frame(width: width, height: natural > 0 ? min(natural, maxHeight) : nil)
-        .background(Theme.raised)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.raisedBorder, lineWidth: 0.5))
+        .glassSurface(cornerRadius: 14, veil: 0.72, shadow: false)
         .onPreferenceChange(PanelHeightKey.self) { h in
             guard h > 0, h != natural else { return }
             natural = h
