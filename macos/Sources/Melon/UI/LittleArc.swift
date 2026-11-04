@@ -23,6 +23,8 @@ final class LittleArcController: NSObject, NSWindowDelegate {
     /// persist until explicitly closed (✕ / ⎋ / Open as Tab) or the extension removes the tab, not vanish
     /// the moment the user clicks the main window.
     private var autoCloseOnBlur = true
+    private var parentObservers: [NSObjectProtocol] = []
+    private let railW: CGFloat = 54
 
     func present(url: URL, over parent: NSWindow, spaceId: String?, incognito: Bool = false,
                  onSplit: @escaping (URL) -> Void, onPromote: @escaping (URL) -> Void) {
@@ -63,15 +65,10 @@ final class LittleArcController: NSObject, NSWindowDelegate {
             self?.titleLabel.stringValue = info.title.isEmpty ? info.url : info.title
         }
 
-        let pf = parent.frame
-
         // Dimming backdrop behind the peek, inside the window so its corners stay round. Click it to dismiss.
         dim = WindowScrim.show(over: parent, alpha: 0.34) { [weak self] in self?.closeTapped() }
 
         // Big enough to read the page rather than preview it, with the actions in a rail beside the card (Zen's Glance).
-        let railW: CGFloat = 54
-        let w = min((pf.width * 0.8).rounded(), pf.width - railW * 2 - 32)
-        let h = (pf.height - 44).rounded()
         let rail = NSHostingView(rootView: PeekRail(
             canSplit: autoCloseOnBlur,
             close: { [weak self] in self?.closeTapped() },
@@ -83,7 +80,7 @@ final class LittleArcController: NSObject, NSWindowDelegate {
                 NSPasteboard.general.setString(self.url.absoluteString, forType: .string)
             }))
         let container = PeekContainer(toolbar: makeToolbar(), content: host.view, rail: rail, railWidth: railW)
-        container.frame = NSRect(x: 0, y: 0, width: w + railW, height: h)
+        container.frame = NSRect(origin: .zero, size: frame(over: parent).size)
         container.onOutsideClick = { [weak self] in self?.closeTapped() }
 
         let panel = KeyPeekPanel(contentRect: container.frame,
@@ -92,11 +89,19 @@ final class LittleArcController: NSObject, NSWindowDelegate {
         panel.backgroundColor = .clear; panel.isOpaque = false; panel.hasShadow = false
         panel.contentView = container; panel.delegate = self
         panel.onCancel = { [weak self] in self?.dismiss() }
-        // The card, not card-plus-rail, is what's centered.
-        panel.setFrameOrigin(NSPoint(x: pf.minX + (pf.width - w) / 2, y: pf.minY + (pf.height - h) / 2 - 4))
+        panel.setFrame(frame(over: parent), display: false)
         parent.addChildWindow(panel, ordered: .above)
         panel.makeKeyAndOrderFront(nil)
         self.panel = panel
+        // Stay centered on the window as it's resized, zoomed or moved between displays.
+        for name in [NSWindow.didResizeNotification, NSWindow.didMoveNotification, NSWindow.didChangeScreenNotification] {
+            parentObservers.append(NotificationCenter.default.addObserver(forName: name, object: parent, queue: .main) { [weak self, weak parent] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let parent, let panel = self.panel else { return }
+                    panel.setFrame(self.frame(over: parent), display: true)
+                }
+            })
+        }
 
         if !A11y.reduceMotion {
             panel.alphaValue = 0
@@ -122,6 +127,17 @@ final class LittleArcController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// The panel's frame for `parent`: the card centered on the window with an even margin all round (clear of the
+    /// traffic lights), and the action rail in the margin to its right, so nothing reaches past the window's edges.
+    private func frame(over parent: NSWindow) -> NSRect {
+        let area = parent.frame
+        let margin: CGFloat = max(40, (area.height * 0.05).rounded())
+        let w = max(320, min((area.width * 0.8).rounded(), area.width - (railW + 14) * 2))
+        let h = max(240, (area.height - margin * 2).rounded())
+        let x = (area.midX - w / 2).rounded(), y = (area.midY - h / 2).rounded()
+        return NSRect(x: x, y: y, width: w + railW, height: h)
+    }
+
     @objc private func saveTapped() { host?.evaluateJS("window.__melonSave&&window.__melonSave();true") { _ in } }
 
     private func makeToolbar() -> NSView {
@@ -144,6 +160,7 @@ final class LittleArcController: NSObject, NSWindowDelegate {
 
     func dismiss() {
         dirtyTimer?.invalidate(); dirtyTimer = nil
+        parentObservers.forEach(NotificationCenter.default.removeObserver); parentObservers = []
         dim?.remove(); dim = nil
         let leaving = [panel].compactMap { $0 }
         panel = nil
@@ -195,11 +212,7 @@ private struct PeekRailButton: View {
             Image(systemName: icon).font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Theme.text)
                 .frame(width: 36, height: 36)
-                .background(hover ? Theme.elevatedHover : Color.clear)
-                .background(Theme.raised)
-                .clipShape(Circle())
-                .overlay(Circle().strokeBorder(Theme.raisedBorder, lineWidth: 0.5))
-                .shadow(color: .black.opacity(0.3), radius: 6, y: 2)
+                .glassCircle(hover: hover)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -260,16 +273,26 @@ private final class PeekContainer: NSView {
         surface.layer?.shadowOpacity = 0.4
         surface.layer?.shadowRadius = 26
         surface.layer?.shadowOffset = NSSize(width: 0, height: -10)
-        surface.layer?.backgroundColor = NSColor(Theme.raised).cgColor
-        surface.layer?.cornerRadius = 14
+        surface.layer?.cornerRadius = 16
         surface.layer?.cornerCurve = .continuous
-        surface.layer?.borderWidth = 0.5
-        surface.layer?.borderColor = NSColor(Theme.raisedBorder).cgColor
+        if #available(macOS 26, *) {
+            // The frame around the page is Liquid Glass, veiled toward the raised color so the title stays legible.
+            let glass = NSGlassEffectView()
+            glass.cornerRadius = 16
+            glass.tintColor = NSColor(Theme.raised).withAlphaComponent(0.55)
+            glass.appearance = NSAppearance(named: Theme.isLight ? .aqua : .darkAqua)
+            glass.frame = surface.bounds; glass.autoresizingMask = [.width, .height]
+            surface.addSubview(glass)
+        } else {
+            surface.layer?.backgroundColor = NSColor(Theme.raised).cgColor
+            surface.layer?.borderWidth = 0.5
+            surface.layer?.borderColor = NSColor(Theme.raisedBorder).cgColor
+        }
         addSubview(surface); addSubview(rail)
         surface.addSubview(toolbar); surface.addSubview(card)
         card.wantsLayer = true
         card.layer?.masksToBounds = true
-        card.layer?.cornerRadius = 11
+        card.layer?.cornerRadius = 12
         card.layer?.cornerCurve = .continuous
         content.frame = card.bounds; content.autoresizingMask = [.width, .height]
         card.addSubview(content)
@@ -281,10 +304,10 @@ private final class PeekContainer: NSView {
         let w = bounds.width - railWidth, h = bounds.height
         surface.frame = NSRect(x: 0, y: 0, width: w, height: h)
         toolbar.frame = NSRect(x: 0, y: h - toolbarH, width: w, height: toolbarH)
-        card.frame = NSRect(x: 3, y: 3, width: max(0, w - 6), height: max(0, h - toolbarH - 3))
+        card.frame = NSRect(x: 4, y: 4, width: max(0, w - 8), height: max(0, h - toolbarH - 4))
         content.frame = card.bounds
         rail.frame = NSRect(x: w, y: 0, width: railWidth, height: h)
-        surface.layer?.shadowPath = CGPath(roundedRect: surface.bounds, cornerWidth: 14, cornerHeight: 14, transform: nil)
+        surface.layer?.shadowPath = CGPath(roundedRect: surface.bounds, cornerWidth: 16, cornerHeight: 16, transform: nil)
     }
 
     override func mouseDown(with event: NSEvent) {
