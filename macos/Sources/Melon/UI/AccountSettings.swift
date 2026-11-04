@@ -43,7 +43,8 @@ struct AccountSection: View {
                 }
             }
             HStack {
-                TextField("you@example.com", text: $email)
+                TextField("Email", text: $email, prompt: Text("you@example.com"))
+                    .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { account.sendCode(to: email) }
                 Button(account.phase == .sendingCode ? "Sending…" : "Email Me a Code") { account.sendCode(to: email) }
@@ -58,7 +59,8 @@ struct AccountSection: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Enter the 6-digit code sent to \(email).").font(.system(size: 12))
             HStack {
-                TextField("123456", text: $code)
+                TextField("Code", text: $code, prompt: Text("123456"))
+                    .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 15, weight: .medium, design: .monospaced))
                     .frame(width: 120)
