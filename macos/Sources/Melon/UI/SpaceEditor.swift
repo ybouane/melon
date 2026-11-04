@@ -58,7 +58,10 @@ enum SpaceEditor {
         model.loadSshHosts()
         let view = SpaceEditorView(
             space: space, model: model,
-            onLivePreview: { hex, hex2, background in if let space { model.previewAccent(space.id, hex, hex2: hex2, background: background) } },
+            // A new Space previews on the window as it is now, so its color and background are seen before it exists.
+            onLivePreview: { hex, hex2, background in
+                if let id = space?.id ?? model.activeSpaceId { model.previewAccent(id, hex, hex2: hex2, background: background) }
+            },
             onSave: { name, icon, accent, hex2, background, folder, ssh, profileId, importExtensions in
                 if let space {
                     var patch: [String: Any] = ["name": name, "accent": accent, "icon": icon,
@@ -300,7 +303,10 @@ private struct SpaceEditorView: View {
         .onChange(of: accentHex) { hex in onLivePreview(hex, hex2, background) }
         .onChange(of: hex2) { v in onLivePreview(accentHex, v, background) }
         .onChange(of: background) { v in onLivePreview(accentHex, hex2, v) }
-        .onAppear { model.loadSshHosts(); model.loadProfiles() }
+        .onAppear {
+            model.loadSshHosts(); model.loadProfiles()
+            if space == nil { onLivePreview(accentHex, hex2, background) }   // show the new Space's starting look
+        }
     }
 
     // MARK: Profile (shared cookies/cache/extensions across spaces)

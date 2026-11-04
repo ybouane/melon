@@ -69,7 +69,12 @@ struct SidebarView: View {
     private var activeSpace: Space? { model.spaces.first { $0.id == model.activeSpaceId } }
     private var accent: Color { Theme.accent(spaceAccent) }
     /// A private window has no Space; its chrome wears a fixed color instead.
-    private var spaceAccent: String? { browser.isPrivateWindow ? Theme.privateAccent : activeSpace?.accent }
+    private var spaceAccent: String? {
+        if browser.isPrivateWindow { return Theme.privateAccent }
+        // While the Space editor previews a color, text and pills adapt to it along with the frame.
+        if let p = model.livePreviewAccent, p.id == model.activeSpaceId { return p.hex }
+        return activeSpace?.accent
+    }
 
     var body: some View {
         // The sidebar is three vertical zones (PLAN.md §5): PINNED tabs (always-loaded app grid, capped
