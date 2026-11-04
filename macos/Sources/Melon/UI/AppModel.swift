@@ -203,9 +203,10 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func createSpace(name: String, folder: String?, icon: String? = nil, accent: String? = nil, accent2: String? = nil, background: String? = nil, ssh: String? = nil,
+    func createSpace(id: String? = nil, name: String, folder: String?, icon: String? = nil, accent: String? = nil, accent2: String? = nil, background: String? = nil, ssh: String? = nil,
                      profileId: String? = nil, importExtensionsFromDefault: Bool = false) {
         var params: [String: Any] = ["name": name]
+        if let id { params["id"] = id }
         if let folder, !folder.isEmpty {
             var fb: [String: Any] = ["path": folder]
             if let ssh, !ssh.isEmpty { fb["ssh"] = ssh }

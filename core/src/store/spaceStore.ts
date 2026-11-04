@@ -107,6 +107,7 @@ export class SpaceStore {
   }
 
   async createSpace(input: {
+    id?: string;
     name: string;
     folder?: { path?: string; remote?: string; ssh?: string; environmentId?: string; remoteSpaceId?: string };
     profileId?: string;
@@ -115,7 +116,8 @@ export class SpaceStore {
     accent2?: string;
     background?: string;
   }): Promise<Space> {
-    const id = randomUUID();
+    const wanted = input.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.id) ? input.id : undefined;
+    const id = wanted && !(await this.getSpace(asSpaceId(wanted))) ? wanted : randomUUID();
     // Never persist an empty folder binding (`{}`) — a folder must have a path; otherwise drop it so it
     // reads back as "no folder" (a malformed `folder: {}` is what was blanking the native space bar).
     const folder = input.folder?.path ? (input.folder as FolderBinding) : undefined;

@@ -41,6 +41,8 @@ export interface RpcMethods {
   "spaces.get": { params: { id: SpaceId }; result: Space | null };
   "spaces.create": {
     params: {
+      /** A specific id (a Space synced from another device keeps its id); ignored if invalid or taken. */
+      id?: string;
       name: string;
       folder?: { path?: string; remote?: string; ssh?: string; environmentId?: string; remoteSpaceId?: string };
       profileId?: string;
