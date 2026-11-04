@@ -427,7 +427,7 @@ final class BrowserModel: ObservableObject {
     /// (PLAN.md §1.3: everything-is-a-tab, split-aware) — it loads the Core-served single-pane web app,
     /// which connects back to the Core. `params` are passed through to the pane (path, command, …).
     @discardableResult
-    func newToolTab(_ kind: String, params: [String: String] = [:], activate: Bool = true) -> UUID {
+    func newToolTab(_ kind: String, params: [String: String] = [:], activate: Bool = true, id: UUID? = nil) -> UUID {
         if isPrivateWindow { return newTab(activate: activate) }
         var p = params
         p["theme"] = Prefs.shared.resolvedToolTheme
@@ -435,7 +435,7 @@ final class BrowserModel: ObservableObject {
         // Terminals get a STABLE session id baked into the URL so their scrollback can be revived on
         // reopen (the URL is what session-restore persists). A restored terminal already carries its sid.
         if kind == "terminal", p["sid"] == nil { p["sid"] = UUID().uuidString }
-        let id = newTab(url: Self.toolURL(kind, params: p), kind: .tool, activate: activate)
+        let id = newTab(url: Self.toolURL(kind, params: p), kind: .tool, activate: activate, id: id)
         if let idx = tabs.firstIndex(where: { $0.id == id }) { tabs[idx].toolKind = kind }
         return id
     }
@@ -457,7 +457,7 @@ final class BrowserModel: ObservableObject {
     }
 
     @discardableResult
-    func newTab(url: URL? = nil, kind: TabKind = .web, activate: Bool = true, incognito: Bool = false) -> UUID {
+    func newTab(url: URL? = nil, kind: TabKind = .web, activate: Bool = true, incognito: Bool = false, id preferredId: UUID? = nil) -> UUID {
         // A per-tool origin URL (`melon://terminal/…`) — or a legacy `melon://app/?tool=X` — is ALWAYS a
         // native web-view tool tab, no matter which path opened it (window.open, context menu, session
         // restore, a plain newTab call) — never a regular web tab.
@@ -466,9 +466,10 @@ final class BrowserModel: ObservableObject {
            let comps = URLComponents(url: u, resolvingAgainstBaseURL: false) {
             var params: [String: String] = [:]
             for it in comps.queryItems ?? [] where it.name != "tool" { if let v = it.value { params[it.name] = v } }
-            return newToolTab(tool, params: params, activate: activate)
+            return newToolTab(tool, params: params, activate: activate, id: preferredId)
         }
-        let id = UUID()
+        // A restored tab keeps its id, so sync and anything else keyed by it survives a relaunch.
+        let id = preferredId.flatMap { p in tabs.contains(where: { $0.id == p }) ? nil : p } ?? UUID()
         let host = makeHost(id: id, spaceId: currentSpaceId, kind: kind, incognito: incognito || isPrivateWindow)
         hosts[id] = host
         // Insert just after the active tab (Arc/Chrome behavior), else append.
@@ -1197,7 +1198,7 @@ final class BrowserModel: ObservableObject {
             let tool = t.toolKind ?? Self.toolKind(for: t.url)
             let isTool = tool != nil && !Self.nonRestorableTools.contains(tool!)
             guard isWeb || isTool else { return nil }
-            return SavedTab(url: t.url, pinned: t.pinned, folderId: t.folderId?.uuidString, spaceId: t.spaceId,
+            return SavedTab(id: t.id.uuidString, url: t.url, pinned: t.pinned, folderId: t.folderId?.uuidString, spaceId: t.spaceId,
                             toolKind: isTool ? tool : nil, splitId: t.splitId?.uuidString,
                             hideHeader: t.hideHeader ? true : nil, lastActive: t.lastActiveAt.timeIntervalSince1970)
         }
@@ -1245,9 +1246,9 @@ final class BrowserModel: ObservableObject {
             if let tk = s.toolKind, let comps = URLComponents(url: u, resolvingAgainstBaseURL: false) {
                 var params: [String: String] = [:]
                 for it in comps.queryItems ?? [] where it.name != "tool" { if let v = it.value { params[it.name] = v } }
-                id = newToolTab(tk, params: params, activate: false)
+                id = newToolTab(tk, params: params, activate: false, id: s.id.flatMap(UUID.init(uuidString:)))
             } else {
-                id = newTab(url: u, activate: false)
+                id = newTab(url: u, activate: false, id: s.id.flatMap(UUID.init(uuidString:)))
             }
             if firstId == nil { firstId = id }
             if let i = tabs.firstIndex(where: { $0.id == id }) {
@@ -1441,5 +1442,67 @@ final class BrowserModel: ObservableObject {
             return u
         }
         return Prefs.shared.searchURL(q)
+    }
+}
+
+// MARK: - Sync (records from other devices)
+
+extension BrowserModel {
+    /// A tab that arrived from another device: added hibernated (no page loads until it's opened), like a
+    /// restored pinned tab.
+    func insertSyncedTab(id: UUID, url: String, title: String, spaceId: String?, pinned: Bool, folderId: UUID?) {
+        guard !isPrivateWindow, !tabs.contains(where: { $0.id == id }) else { return }
+        var t = TabInfo(id: id)
+        t.url = url; t.title = title; t.spaceId = spaceId; t.pinned = pinned
+        t.folderId = folderId.flatMap { f in folders.contains(where: { $0.id == f }) ? f : nil }
+        t.faviconURL = URL(string: url)?.host.map { "https://www.google.com/s2/favicons?sz=64&domain=\($0)" }
+        tabs.append(t)
+        if pinned && spaceId == currentSpaceId { ensurePinnedLoaded() }
+        persistSession()
+    }
+
+    /// Apply another device's edit to a tab. The page itself is only navigated when it isn't on screen here.
+    func updateSyncedTab(id: UUID, url: String, title: String, spaceId: String?, pinned: Bool, folderId: UUID?) {
+        guard let i = tabs.firstIndex(where: { $0.id == id }) else { return }
+        if tabs[i].spaceId != spaceId, let sid = spaceId { moveTab(id, toSpace: sid) }
+        guard let j = tabs.firstIndex(where: { $0.id == id }) else { return }
+        tabs[j].pinned = pinned
+        tabs[j].folderId = folderId.flatMap { f in folders.contains(where: { $0.id == f }) ? f : nil }
+        if tabs[j].url != url, let u = URL(string: url) {
+            if let h = hosts[id] {
+                if !paneOrder.contains(id) { navigate(h, to: u) }
+            } else {
+                tabs[j].url = url; tabs[j].title = title
+            }
+        }
+        persistSession()
+    }
+
+    /// Create or update a folder with a given id (from another device).
+    func upsertSyncedFolder(id: UUID, name: String, spaceId: String?, collapsed: Bool) {
+        if let i = folders.firstIndex(where: { $0.id == id }) {
+            folders[i].name = name; folders[i].spaceId = spaceId; folders[i].collapsed = collapsed
+        } else {
+            folders.append(TabFolder(id: id, name: name, spaceId: spaceId, collapsed: collapsed))
+        }
+        persistSession()
+    }
+
+    /// Reorder tabs and folders by the synced `order` values; anything without one keeps its relative place.
+    func applySyncedOrder(tabOrder: [UUID: Double], folderOrder: [UUID: Double]) {
+        func sorted<T>(_ items: [T], _ id: (T) -> UUID, _ order: [UUID: Double]) -> [T] {
+            // Stable merge: ordered items take the ordered slots, in order; unordered ones stay put.
+            let slots = items.indices.filter { order[id(items[$0])] != nil }
+            let ranked = slots.map { items[$0] }.enumerated()
+                .sorted { (order[id($0.element)]!, $0.offset) < (order[id($1.element)]!, $1.offset) }.map(\.element)
+            var out = items
+            for (slot, item) in zip(slots, ranked) { out[slot] = item }
+            return out
+        }
+        let newTabs = sorted(tabs, { $0.id }, tabOrder)
+        if newTabs.map(\.id) != tabs.map(\.id) { tabs = newTabs }
+        let newFolders = sorted(folders, { $0.id }, folderOrder)
+        if newFolders.map(\.id) != folders.map(\.id) { folders = newFolders }
+        persistSession()
     }
 }
