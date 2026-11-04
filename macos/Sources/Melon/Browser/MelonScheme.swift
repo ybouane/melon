@@ -37,6 +37,10 @@ enum MelonScheme {
     @MainActor static func applyAction(_ url: URL) -> URL {
         guard let host = url.host, let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
         let q = comps.queryItems ?? []
+        if host == "start", let id = q.first(where: { $0.name == "dismiss" })?.value {
+            CloudMessages.shared.dismiss(id)
+            return URL(string: "melon://start")!
+        }
         guard host == "history" || host == "bookmarks" else { return url }
         let clean = URL(string: "melon://\(host)")!
         if q.contains(where: { $0.name == "clear" }) {

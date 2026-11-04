@@ -120,6 +120,7 @@ struct SidebarView: View {
                     .animation(Motion.anim(.spring(response: 0.34, dampingFraction: 0.92)), value: browser.currentSpaceId)
                     CoreStatusBanner(model: model)
                     NowPlayingCard(media: MediaController.shared, accentHex: spaceAccent)
+                    CloudNoticeCard(messages: CloudMessages.shared, browser: browser, accentHex: spaceAccent)
                     spaceBar
                 }
             }

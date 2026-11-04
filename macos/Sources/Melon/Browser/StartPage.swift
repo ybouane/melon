@@ -18,6 +18,7 @@ enum StartPage {
             <a class="tile" href="\(esc(s.url))" title="\(esc(s.title))">\(iconHTML(s))<span class="nm">\(esc(s.name))</span></a>
             """
         }.joined()
+        let notes = priv ? "" : CloudMessages.shared.startMessages.prefix(2).map { messageHTML($0) }.joined()
         let heading = priv ? "Private window" : greeting()
         let sub = priv
             ? "History, cookies and site data are deleted when you close all private windows. Downloads and bookmarks are kept."
@@ -88,6 +89,25 @@ enum StartPage {
       .ic.plate img { width:24px; height:24px; display:block; }
       .nm { font-size:12px; color:rgba(var(--ink),.74); max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 
+      .msgs { width:100%; margin-top:22px; display:flex; flex-direction:column; gap:10px; }
+      .msg { position:relative; display:flex; gap:12px; align-items:flex-start; padding:14px 40px 14px 14px; border-radius:16px;
+             background: rgba(var(--ink), \(light ? ".05" : ".07")); box-shadow: inset 0 0 0 1px rgba(var(--ink),\(light ? ".09" : ".1"));
+             -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
+      .msg .mi { flex:none; width:30px; height:30px; border-radius:50%; display:grid; place-items:center; background:\(p.ring); }
+      .msg .mi svg { width:15px; height:15px; fill:#fff; }
+      .msg h2 { font-size:13.5px; font-weight:600; letter-spacing:-.01em; }
+      .msg p { font-size:12.5px; color:rgba(var(--ink),.68); margin-top:2px; text-wrap:pretty; }
+      .msg .cta { display:inline-flex; align-items:center; gap:5px; margin-top:9px; height:26px; padding:0 12px; border-radius:13px;
+                  font-size:12px; font-weight:600; text-decoration:none; color:\(light ? "#fff" : "#111");
+                  background:\(light ? "rgba(22,22,28,.86)" : "rgba(255,255,255,.92)"); }
+      .msg .cta:hover { filter:brightness(1.08); }
+      .msg img.art { width:100%; border-radius:10px; margin-top:10px; display:block; }
+      .msg .x { position:absolute; top:10px; right:10px; width:22px; height:22px; border-radius:50%; display:grid; place-items:center;
+                color:rgba(var(--ink),.5); text-decoration:none; font-size:15px; line-height:1; }
+      .msg .x:hover { background:rgba(var(--ink),.1); color:rgba(var(--ink),.85); }
+      .msg.embed { padding:0; overflow:hidden; display:block; }
+      .msg.embed iframe { width:100%; border:0; display:block; background:transparent; }
+      .msg.embed .x { background:rgba(var(--ink),.12); }
       .hints { position:fixed; bottom:18px; left:0; right:0; display:flex; justify-content:center; flex-wrap:wrap; gap:6px 18px;
                color:rgba(var(--ink),.56); font-size:12px; padding:0 16px; }
       .hints span { display:inline-flex; gap:7px; align-items:center; white-space:nowrap; }
@@ -106,6 +126,7 @@ enum StartPage {
         <kbd>⌘ L</kbd>
       </form>
       \(tiles.isEmpty ? "" : "<nav class=\"tiles\" aria-label=\"Recently visited\">\(tiles)</nav>")
+      \(notes.isEmpty ? "" : "<div class=\"msgs\">\(notes)</div>")
     </main>
     <div class="hints"><span><kbd>⌘ T</kbd> Command bar</span><span><kbd>⌘ ⇧ N</kbd> Private window</span></div>
     <script>
@@ -124,6 +145,36 @@ enum StartPage {
     }
 
     // MARK: - Pieces
+
+    /// A Melon Cloud announcement as a card: text and a link, or a survey/feature page in a sandboxed frame that can't
+    /// reach this page or the browser. Dismissing rides the URL (`melon://start?dismiss=<id>`), like the history page.
+    static func messageHTML(_ m: CloudMessage) -> String {
+        CloudMessages.shared.markShown(m.id)
+        let close = (m.dismissible ?? true)
+            ? "<a class=\"x\" href=\"melon://start?dismiss=\(esc(m.id))\" title=\"Dismiss\" aria-label=\"Dismiss\">&times;</a>" : ""
+        if m.kind == "embed", let e = m.embed, let u = URL(string: e.url), allowedEmbed(u) {
+            let h = min(480, max(120, e.height))
+            return "<section class=\"msg embed\"><iframe src=\"\(esc(u.absoluteString))\" height=\"\(h)\" sandbox=\"allow-scripts allow-forms allow-popups\" referrerpolicy=\"no-referrer\" loading=\"lazy\" title=\"\(esc(m.title ?? "Melon"))\"></iframe>\(close)</section>"
+        }
+        guard m.kind == "notice" else { return "" }
+        let sparkle = "<svg viewBox=\"0 0 24 24\"><path d=\"M12 2l2.2 6.3L20.5 10.5l-6.3 2.2L12 19l-2.2-6.3L3.5 10.5l6.3-2.2z\"/></svg>"
+        var out = "<section class=\"msg\"><span class=\"mi\">\(sparkle)</span><div>"
+        if let t = m.title { out += "<h2>\(esc(t))</h2>" }
+        if let b = m.body { out += "<p>\(esc(b))</p>" }
+        if let img = m.image, let u = URL(string: img), u.scheme == "https" { out += "<img class=\"art\" alt=\"\" src=\"\(esc(u.absoluteString))\">" }
+        if let c = m.cta, let u = URL(string: c.url), ["https", "melon"].contains(u.scheme ?? "") {
+            out += "<a class=\"cta\" href=\"\(esc(u.absoluteString))\">\(esc(c.label)) &rarr;</a>"
+        }
+        return out + "</div>\(close)</section>"
+    }
+
+    /// Frames load over https (the server allows only its own origin and an allow-list, and the list is signed); plain
+    /// http only from Melon Cloud's own origin, for local development.
+    private static func allowedEmbed(_ u: URL) -> Bool {
+        guard let base = CloudConfig.baseURL else { return false }
+        if u.scheme == "https" { return true }
+        return u.scheme == base.scheme && u.host == base.host && u.port == base.port
+    }
 
     struct Palette { var base, glow1, glow2, glow3, vignette, ring, ringSoft: String }
 
