@@ -140,6 +140,7 @@ private struct SettingsView: View {
 
     var body: some View {
         Form {
+            AccountSection()
             Section("Search") {
                 Picker("Search engine", selection: $prefs.searchEngine) {
                     Text("Google").tag("Google"); Text("Bing").tag("Bing")

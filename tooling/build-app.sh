@@ -65,6 +65,11 @@ if [ -f "$LOGO" ]; then
   rm -rf "$(dirname "$ICONSET")"
 fi
 
+# Melon Cloud (accounts, sync, announcements): the server and its pinned signing key are baked in at build time.
+# Unset = every cloud feature stays off. MELON_CLOUD_PUBKEY comes from `npm run pubkey` in melon-cloud.
+CLOUD_PLIST=""
+[ -n "${MELON_CLOUD_URL:-}" ] && CLOUD_PLIST+="  <key>MelonCloudURL</key><string>${MELON_CLOUD_URL}</string>"$'\n'
+[ -n "${MELON_CLOUD_PUBKEY:-}" ] && CLOUD_PLIST+="  <key>MelonCloudPublicKey</key><string>${MELON_CLOUD_PUBKEY}</string>"$'\n'
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -82,7 +87,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSSupportsAutomaticTermination</key><true/>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
-  <!-- Declare Melon as a WEB BROWSER (handles http/https) so macOS lets it be the default browser AND so
+${CLOUD_PLIST}  <!-- Declare Melon as a WEB BROWSER (handles http/https) so macOS lets it be the default browser AND so
        system services that gate on "is a real browser" recognize it — notably iCloud Passwords' native-
        messaging helper (com.apple.passwordmanager), which only talks to apps it accepts as browsers. A
        RELEASE build must ALSO be Developer-ID-signed + notarized + carry the web-browser entitlement

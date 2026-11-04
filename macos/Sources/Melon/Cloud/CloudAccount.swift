@@ -1,0 +1,169 @@
+import Foundation
+
+/// The Melon account, managed entirely inside the browser: sign in with an emailed code, see and sign out your Macs.
+/// Tokens never leave the Keychain except as the bearer header to Melon Cloud.
+@MainActor
+final class CloudAccount: ObservableObject {
+    static let shared = CloudAccount()
+
+    enum Phase: Equatable { case signedOut, sendingCode, awaitingCode(email: String), verifying(email: String), signedIn }
+    struct Device: Identifiable, Equatable { var id, name, platform: String; var lastSeenAt: Date; var current: Bool }
+
+    @Published private(set) var phase: Phase = .signedOut
+    @Published private(set) var session: CloudSession?
+    @Published private(set) var devices: [Device] = []
+    @Published var error: String?
+    var available: Bool { CloudConfig.baseURL != nil }
+    var email: String? { session?.email }
+
+    private var challengeId: String?
+    private var refreshing: Task<String, Error>?
+
+    private init() {
+        session = CloudSessionStore.load()
+        phase = session == nil ? .signedOut : .signedIn
+        CloudClient.shared.tokenProvider = { [weak self] force in
+            guard let self else { throw CloudError(status: 401, code: "signed_out", message: "Signed out.") }
+            return try await self.accessToken(forceRefresh: force)
+        }
+    }
+
+    // MARK: Sign in
+
+    func sendCode(to email: String) {
+        let email = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard email.contains("@"), email.contains(".") else { error = "Enter a valid email address."; return }
+        error = nil
+        phase = .sendingCode
+        Task {
+            do {
+                let r = try await CloudClient.shared.json("POST", "/v1/auth/start", body: ["email": email])
+                challengeId = r["challengeId"] as? String
+                phase = .awaitingCode(email: email)
+            } catch {
+                self.error = error.localizedDescription
+                phase = .signedOut
+            }
+        }
+    }
+
+    func verify(code: String) {
+        guard case .awaitingCode(let email) = phase, let challengeId else { return }
+        let digits = code.filter(\.isNumber)
+        guard digits.count == 6 else { error = "The code has 6 digits."; return }
+        error = nil
+        phase = .verifying(email: email)
+        Task {
+            do {
+                let r = try await CloudClient.shared.json("POST", "/v1/auth/verify", body: [
+                    "challengeId": challengeId, "code": digits,
+                    "device": ["name": CloudConfig.deviceName, "platform": "mac"],
+                ])
+                try adopt(r)
+                self.challengeId = nil
+                phase = .signedIn
+                loadDevices()
+                CloudSync.shared.accountChanged()
+            } catch {
+                self.error = error.localizedDescription
+                phase = .awaitingCode(email: email)
+            }
+        }
+    }
+
+    func cancelSignIn() { challengeId = nil; error = nil; phase = .signedOut }
+
+    func signOut() {
+        let had = session != nil
+        Task {
+            if had { _ = try? await CloudClient.shared.call("POST", "/v1/auth/logout", auth: true) }
+            clearSession()
+        }
+    }
+
+    /// Approve a headless host (Melon Connect's device flow) with the code it shows.
+    func approveDevice(userCode: String) async throws {
+        _ = try await CloudClient.shared.call("POST", "/v1/auth/device/approve",
+                                              body: ["userCode": userCode.uppercased()], auth: true)
+    }
+
+    // MARK: Devices
+
+    func loadDevices() {
+        guard session != nil else { return }
+        Task {
+            guard let r = try? await CloudClient.shared.json("GET", "/v1/account", auth: true),
+                  let list = r["devices"] as? [[String: Any]] else { return }
+            devices = list.compactMap { d in
+                guard let id = d["id"] as? String else { return nil }
+                return Device(id: id, name: d["name"] as? String ?? "Mac", platform: d["platform"] as? String ?? "mac",
+                              lastSeenAt: Date(timeIntervalSince1970: (d["lastSeenAt"] as? Double ?? 0) / 1000),
+                              current: d["current"] as? Bool ?? false)
+            }
+        }
+    }
+
+    func signOutDevice(_ id: String) {
+        Task {
+            do {
+                _ = try await CloudClient.shared.call("DELETE", "/v1/account/devices/\(id)", auth: true)
+                devices.removeAll { $0.id == id }
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    func deleteAccount() {
+        guard let email = session?.email else { return }
+        Task {
+            do {
+                _ = try await CloudClient.shared.call("DELETE", "/v1/account", body: ["confirm": email], auth: true)
+                clearSession()
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    // MARK: Tokens
+
+    /// A valid access token, refreshing it (once, shared by concurrent callers) when it's about to expire or the server
+    /// rejected it.
+    func accessToken(forceRefresh: Bool) async throws -> String {
+        guard let s = session else { throw CloudError(status: 401, code: "signed_out", message: "Signed out.") }
+        if !forceRefresh, s.expiresAt.timeIntervalSinceNow > 60 { return s.accessToken }
+        if let t = refreshing { return try await t.value }
+        let t = Task<String, Error> {
+            defer { refreshing = nil }
+            do {
+                let r = try await CloudClient.shared.json("POST", "/v1/auth/refresh", body: ["refreshToken": s.refreshToken])
+                try adopt(r)
+                return session!.accessToken
+            } catch let e as CloudError where e.status == 401 || e.status == 403 {
+                clearSession()          // revoked elsewhere, or a reused refresh token: this Mac is signed out
+                throw e
+            }
+        }
+        refreshing = t
+        return try await t.value
+    }
+
+    private func adopt(_ r: [String: Any]) throws {
+        guard let access = r["accessToken"] as? String, let refresh = r["refreshToken"] as? String,
+              let account = r["account"] as? [String: Any], let accountId = account["id"] as? String,
+              let deviceId = r["deviceId"] as? String else {
+            throw CloudError(status: 0, code: "bad_response", message: "Melon Cloud sent an unexpected answer.")
+        }
+        let s = CloudSession(accessToken: access, refreshToken: refresh,
+                             expiresAt: Date().addingTimeInterval(r["expiresIn"] as? Double ?? 3600),
+                             accountId: accountId, email: account["email"] as? String ?? session?.email ?? "",
+                             deviceId: deviceId)
+        session = s
+        CloudSessionStore.save(s)
+    }
+
+    private func clearSession() {
+        session = nil
+        devices = []
+        CloudSessionStore.save(nil)
+        phase = .signedOut
+        CloudSync.shared.accountChanged()
+    }
+}
