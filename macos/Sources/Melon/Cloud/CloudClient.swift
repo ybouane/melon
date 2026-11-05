@@ -2,11 +2,16 @@ import CryptoKit
 import Foundation
 import Security
 
-/// Where Melon Cloud lives and the key its announcements are signed with (see melon-cloud/docs/PROTOCOL.md). Both come
-/// from the app's Info.plist (`MelonCloudURL`, `MelonCloudPublicKey`); `MELON_CLOUD_URL` / `MELON_CLOUD_PUBKEY` override
-/// them for development. With no URL configured every cloud feature stays off.
+/// Where Melon Cloud lives, the key its announcements are signed with and this version's build key (see
+/// melon-cloud/docs/PROTOCOL.md). An official build (`MELON_OFFICIAL=1 tooling/build-app.sh`) puts them in Info.plist
+/// (`MelonCloudURL`, `MelonCloudPublicKey`, `MelonCloudBuildKey`); `MELON_CLOUD_URL` / `MELON_CLOUD_PUBKEY` /
+/// `MELON_CLOUD_BUILD_KEY` override them for development. A self-build has none of them, and without a URL and a build
+/// key every cloud feature stays off: `baseURL` is nil, which every caller checks before touching the network.
 enum CloudConfig {
+    static var enabled: Bool { baseURL != nil }
+
     static var baseURL: URL? {
+        guard buildKey != nil else { return nil }
         let env = ProcessInfo.processInfo.environment["MELON_CLOUD_URL"]
         let plist = Bundle.main.object(forInfoDictionaryKey: "MelonCloudURL") as? String
         guard let s = (env ?? plist)?.trimmingCharacters(in: .whitespaces), !s.isEmpty, let u = URL(string: s),
@@ -22,6 +27,15 @@ enum CloudConfig {
         return try? Curve25519.Signing.PublicKey(rawRepresentation: raw)
     }
 
+    /// Proves requests come from an official build of `appVersion` (HMAC key, never sent). Minted per version in the
+    /// melon-cloud repository; it isn't secret from someone who unpacks the app, only absent from this repository.
+    static var buildKey: String? {
+        let s = ProcessInfo.processInfo.environment["MELON_CLOUD_BUILD_KEY"]
+            ?? Bundle.main.object(forInfoDictionaryKey: "MelonCloudBuildKey") as? String
+        guard let s = s?.trimmingCharacters(in: .whitespacesAndNewlines), s.count >= 32 else { return nil }
+        return s
+    }
+
     static var appVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0" }
     static var channel: String { Bundle.main.object(forInfoDictionaryKey: "MelonChannel") as? String ?? "stable" }
     static var deviceName: String { Host.current().localizedName ?? "Melon" }
@@ -34,6 +48,10 @@ struct CloudError: LocalizedError {
     var errorDescription: String? { message }
     static let offline = CloudError(status: 0, code: "offline", message: "Melon Cloud can't be reached. Check your connection.")
     static let notConfigured = CloudError(status: 0, code: "not_configured", message: "Melon Cloud isn't set up in this build.")
+
+    /// The cloud refused this build (unknown version, bad signature, clock off), not the account: never a reason to
+    /// sign out or refresh the token.
+    var isBuildRefusal: Bool { status == 426 || ["client_unverified", "clock_skew", "invalid_build_signature"].contains(code) }
 }
 
 /// JSON over HTTPS to Melon Cloud. Signed-in calls carry the account's access token and refresh it once on a 401.
@@ -49,11 +67,15 @@ final class CloudClient {
     }()
     /// Supplies (and refreshes) the bearer token; set by `CloudAccount`.
     var tokenProvider: ((_ forceRefresh: Bool) async throws -> String)?
+    /// Server clock minus ours, learnt from a `clock_skew` refusal, so a Mac whose clock is off still signs acceptably.
+    private var clockOffset: TimeInterval = 0
 
     func call(_ method: String, _ path: String, body: [String: Any]? = nil, auth: Bool = false) async throws -> Data {
         do { return try await send(method, path, body: body, auth: auth, refreshed: false) }
         catch let e as CloudError where e.status == 401 && auth {
             return try await send(method, path, body: body, auth: auth, refreshed: true)
+        } catch let e as CloudError where e.code == "clock_skew" {
+            return try await send(method, path, body: body, auth: auth, refreshed: false)   // clockOffset is now set
         }
     }
 
@@ -68,6 +90,7 @@ final class CloudClient {
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("Melon/\(CloudConfig.appVersion) (macOS)", forHTTPHeaderField: "User-Agent")
+        sign(&req, method: method)
         if let body {
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -81,6 +104,10 @@ final class CloudClient {
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             let err = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? [String: Any]
+            if err?["code"] as? String == "clock_skew", let d = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Date"),
+               let server = Self.httpDate.date(from: d) {
+                clockOffset = server.timeIntervalSinceNow
+            }
             throw CloudError(status: status, code: err?["code"] as? String ?? "http_\(status)",
                              message: err?["message"] as? String ?? HTTPURLResponse.localizedString(forStatusCode: status).capitalized)
         }
@@ -97,8 +124,31 @@ final class CloudClient {
         guard let url = comps.url, let provider = tokenProvider else { throw CloudError.notConfigured }
         var req = URLRequest(url: url)
         req.setValue("Bearer \(try await provider(false))", forHTTPHeaderField: "Authorization")
+        sign(&req, method: "GET")
         return session.webSocketTask(with: req)
     }
+
+    /// The build proof on every request and WebSocket upgrade (melon-cloud PROTOCOL.md §0):
+    /// hex HMAC-SHA256(buildKey, "<version>\n<unix seconds>\n<METHOD>\n<path without query>").
+    private func sign(_ req: inout URLRequest, method: String) {
+        guard let key = CloudConfig.buildKey, let url = req.url else { return }
+        let version = CloudConfig.appVersion
+        let ts = String(Int((Date().timeIntervalSince1970 + clockOffset).rounded(.down)))
+        let path = URLComponents(url: url, resolvingAgainstBaseURL: true)?.percentEncodedPath ?? url.path
+        let mac = HMAC<SHA256>.authenticationCode(for: Data("\(version)\n\(ts)\n\(method.uppercased())\n\(path)".utf8),
+                                                  using: SymmetricKey(data: Data(key.utf8)))
+        req.setValue(version, forHTTPHeaderField: "X-Melon-Version")
+        req.setValue(ts, forHTTPHeaderField: "X-Melon-Timestamp")
+        req.setValue(mac.map { String(format: "%02x", $0) }.joined(), forHTTPHeaderField: "X-Melon-Signature")
+    }
+
+    private static let httpDate: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "GMT")
+        f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        return f
+    }()
 }
 
 /// The signed-in session, kept in the Keychain (a 0600 file under `MELON_MOCK_KEYCHAIN`, for isolated test runs).

@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Settings ▸ Account & Sync: sign in with an emailed code, keep Spaces and tabs in sync across devices, see and sign out
-/// the other devices. Everything happens in the browser; there is no website account page.
+/// the other devices. Everything happens in the browser; there is no website account page. A build without Melon Cloud
+/// (a self-build) shows no section at all.
 struct AccountSection: View {
     @ObservedObject var account = CloudAccount.shared
     @ObservedObject var sync = CloudSync.shared
@@ -10,10 +11,8 @@ struct AccountSection: View {
     @State private var confirmDelete = false
 
     var body: some View {
-        Section("Account & Sync") {
-            if !account.available {
-                note("icloud.slash", "Sync isn't available in this build of Melon.")
-            } else {
+        if account.available {
+            Section("Account & Sync") {
                 switch account.phase {
                 case .signedOut, .sendingCode:
                     signedOut
@@ -27,8 +26,8 @@ struct AccountSection: View {
                         .font(.system(size: 11)).foregroundStyle(.orange)
                 }
             }
+            .onAppear { account.loadDevices() }
         }
-        .onAppear { account.loadDevices() }
     }
 
     private var signedOut: some View {
@@ -120,13 +119,6 @@ struct AccountSection: View {
         case .synced(let d): return "Synced " + d.formatted(.relative(presentation: .named))
         case .offline: return "Offline — changes are saved and will sync when you're back"
         case .failed(let m): return "Couldn't sync: " + m
-        }
-    }
-
-    private func note(_ icon: String, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: icon).foregroundStyle(.secondary).frame(width: 16)
-            Text(text).font(.system(size: 11)).foregroundStyle(.secondary)
         }
     }
 }

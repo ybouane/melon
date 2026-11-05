@@ -5,7 +5,7 @@
  * EnvironmentSupervisor). The stub records every spliced byte so the test can show the relay only ever sees TLS.
  */
 import assert from "node:assert/strict";
-import { createPublicKey, randomBytes, verify } from "node:crypto";
+import { createHmac, createPublicKey, randomBytes, verify } from "node:crypto";
 import { mkdtemp } from "node:fs/promises";
 import { createServer, type IncomingMessage } from "node:http";
 import { createConnection, createServer as createTcpServer, type AddressInfo } from "node:net";
@@ -19,11 +19,24 @@ import { createContext } from "../src/ctx.js";
 import { pairDevice } from "../src/remote/connection.js";
 import { sha256hex } from "../src/remote/crypto.js";
 import { loadOrCreateDevice } from "../src/remote/device.js";
-import { CloudAccount, RelayDialer, RelayHost, registerMessage, relayDialUrl } from "../src/remote/relay.js";
+import { CloudAccount, RelayDialer, RelayHost, cloudBuildHeaders, registerMessage, relayDialUrl } from "../src/remote/relay.js";
 import { RemoteRuntime } from "../src/remote/runtime.js";
 import { EnvironmentSupervisor } from "../src/remote/supervisor.js";
 import { buildModules, Router } from "../src/router.js";
 import { SpaceStore } from "../src/store/spaceStore.js";
+
+// An official build's proof (melon-cloud PROTOCOL.md §0); the stub refuses requests without it.
+const BUILD = { version: "0.1.0", key: "relay-test-build-key-0123456789abcdef" };
+process.env.MELON_CLOUD_VERSION = BUILD.version;
+process.env.MELON_CLOUD_BUILD_KEY = BUILD.key;
+let unsigned = 0;
+function signedByBuild(req: IncomingMessage, path: string): boolean {
+  const [v, ts, sig] = ["x-melon-version", "x-melon-timestamp", "x-melon-signature"].map((h) => String(req.headers[h] ?? ""));
+  const want = createHmac("sha256", BUILD.key).update(`${v}\n${ts}\n${req.method}\n${path}`).digest("hex");
+  const ok = v === BUILD.version && Math.abs(Date.now() / 1000 - Number(ts)) < 300 && sig === want;
+  if (!ok) unsigned++;
+  return ok;
+}
 
 // ── stub relay ───────────────────────────────────────────────────────────────────────────────────────
 
@@ -77,6 +90,7 @@ async function stubRelay(): Promise<Stub> {
     const err = (s: number, code: string) => send(s, { error: { code, message: code } });
     const who = access.get(bearer(req));
     const path = new URL(req.url ?? "/", "http://x").pathname;
+    if (!signedByBuild(req, path)) return err(403, "client_unverified");
     const route = `${req.method} ${path}`;
     if (route === "POST /v1/auth/device") {
       const deviceCode = tok();
@@ -161,6 +175,7 @@ async function stubRelay(): Promise<Stub> {
     const path = new URL(req.url ?? "/", "http://x").pathname;
     const t = bearer(req);
     const deny = () => socket.end("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n");
+    if (!signedByBuild(req, path)) return socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
     if (path === "/v1/connect/listen") {
       const envId = envOf(t);
       if (!envId) return deny();
@@ -456,5 +471,23 @@ test("cloud session: single-flight refresh rotation (no refresh-token reuse)", a
     await assert.rejects(a.accessToken(), /not signed in/);
   } finally {
     stub.expiresIn = 3600;
+  }
+});
+
+test("build proof: every cloud request and upgrade was signed; without a build key nothing is sent", async () => {
+  assert.equal(unsigned, 0, "the stub saw no request without a valid build signature");
+  const h = cloudBuildHeaders("GET", `${stub.url.replace(/^http/, "ws")}/v1/connect/dial/x?y=1`);
+  const want = createHmac("sha256", BUILD.key).update(`0.1.0\n${h["x-melon-timestamp"]}\nGET\n/v1/connect/dial/x`).digest("hex");
+  assert.equal(h["x-melon-signature"], want);
+  const key = process.env.MELON_CLOUD_BUILD_KEY;
+  delete process.env.MELON_CLOUD_BUILD_KEY;
+  try {
+    const before = stub.refreshes;
+    const a = new CloudAccount(await mkdtemp(join(tmpdir(), "melon-relay-nb-")), stub.url);
+    await assert.rejects(a.signInDevice(), /isn't available in this build/);
+    assert.equal(unsigned, 0, "nothing reached the cloud");
+    assert.equal(stub.refreshes, before);
+  } finally {
+    process.env.MELON_CLOUD_BUILD_KEY = key;
   }
 });

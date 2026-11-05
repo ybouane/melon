@@ -56,7 +56,7 @@ final class CloudMessages: ObservableObject {
     private static let maxAge: Double = 7 * 86_400_000
 
     func start() {
-        guard timer == nil, CloudConfig.baseURL != nil else { return }
+        guard timer == nil, CloudConfig.enabled, CloudConfig.signingKey != nil else { return }   // unverifiable without the pinned key
         if let data = try? Data(contentsOf: cacheFile), let env = try? JSONDecoder().decode(Envelope.self, from: data),
            let p = verify(env) {
             issuedAt = p.issuedAt; messages = p.messages

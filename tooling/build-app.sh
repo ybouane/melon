@@ -11,6 +11,13 @@
 #   ./tooling/build-app.sh             # release build → dist/Melon.app (embeds engine if present)
 #   ./tooling/build-app.sh --debug     # faster debug build
 #   MELON_NO_ENGINE=1 ./tooling/...    # force the WKWebView fallback even if the framework exists
+#
+# Self-build (the default) vs OFFICIAL build: Melon Cloud (account, sync, announcements, the Connect relay) is only in
+# an official build, which needs the cloud URL, the pinned announcement key and this version's build key:
+#   MELON_OFFICIAL=1 MELON_CLOUD_URL=https://… MELON_CLOUD_PUBKEY=<npm run pubkey> [MELON_VERSION=0.2.0] ./tooling/build-app.sh
+# The build key is read from the melon-cloud repository (MELON_CLOUD_REPO, default ../melon-cloud:
+# secrets/build-keys.json, minted with `npm run build-key -- <version>` there), or given as MELON_CLOUD_BUILD_KEY.
+# It only ever lands in the built app's Info.plist (dist/, untracked) — never in this repository.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -30,6 +37,44 @@ ENGINE_FW="$ROOT/engine/build/out/Melon.framework"
 # value MelonMainDelegate pins via SetBaseBundleIDOverride(NSBundle.mainBundle.bundleIdentifier),
 # or the browser↔child Mach-port rendezvous fails (bootstrap_look_up Permission denied).
 BUNDLE_ID="com.melon.browser"
+# The app version (CFBundleShortVersionString). Melon Cloud keys its build keys on it: an official build of version X
+# carries X's key, and the cloud refuses versions it has no key for.
+APP_VERSION="${MELON_VERSION:-0.1.0}"
+[[ "$APP_VERSION" =~ ^[0-9A-Za-z.+-]{1,32}$ ]] || { echo "invalid MELON_VERSION: $APP_VERSION"; exit 1; }
+
+# ── Melon Cloud: official build or self-build (decided before compiling, so a misconfigured official build fails fast) ──
+xml() { local s="${1//&/&amp;}"; s="${s//</&lt;}"; printf '%s' "${s//>/&gt;}"; }
+CLOUD_PLIST=""
+if [ "${MELON_OFFICIAL:-0}" = "1" ]; then
+  die() { echo "error: official build: $*" >&2; exit 1; }
+  [ -n "${MELON_CLOUD_URL:-}" ] || die "set MELON_CLOUD_URL (https://…)"
+  [[ "$MELON_CLOUD_URL" =~ ^https://[^/]+/?$ ]] || die "MELON_CLOUD_URL must be an https origin (got $MELON_CLOUD_URL)"
+  [ -n "${MELON_CLOUD_PUBKEY:-}" ] || die "set MELON_CLOUD_PUBKEY (\`npm run pubkey\` in melon-cloud)"
+  [ "$(printf '%s' "$MELON_CLOUD_PUBKEY" | base64 -D 2>/dev/null | wc -c | tr -d ' ')" = "32" ] \
+    || die "MELON_CLOUD_PUBKEY must be the base64 raw 32-byte Ed25519 key from \`npm run pubkey\`"
+  if [ -n "${MELON_CLOUD_BUILD_KEY:-}" ]; then
+    BUILD_KEY="$MELON_CLOUD_BUILD_KEY"
+  else
+    CLOUD_REPO="${MELON_CLOUD_REPO:-$ROOT/../melon-cloud}"
+    KEYS_FILE="${MELON_CLOUD_BUILD_KEYS:-$CLOUD_REPO/secrets/build-keys.json}"
+    [ -f "$KEYS_FILE" ] || die "no build keys at $KEYS_FILE — run \`npm run build-key -- $APP_VERSION\` in melon-cloud (or set MELON_CLOUD_REPO)"
+    command -v node >/dev/null || die "node is needed to read $KEYS_FILE"
+    BUILD_KEY="$(node -e 'const [f, v] = process.argv.slice(1); const k = JSON.parse(require("fs").readFileSync(f, "utf8"))[v];
+      if (typeof k !== "string") process.exit(3); process.stdout.write(k)' "$KEYS_FILE" "$APP_VERSION")" \
+      || die "no build key for version $APP_VERSION in $KEYS_FILE — run \`npm run build-key -- $APP_VERSION\` in melon-cloud"
+  fi
+  [ "${#BUILD_KEY}" -ge 32 ] || die "the build key for $APP_VERSION is too short"
+  CLOUD_PLIST+="  <key>MelonCloudURL</key><string>$(xml "${MELON_CLOUD_URL%/}")</string>"$'\n'
+  CLOUD_PLIST+="  <key>MelonCloudPublicKey</key><string>$(xml "$MELON_CLOUD_PUBKEY")</string>"$'\n'
+  CLOUD_PLIST+="  <key>MelonCloudBuildKey</key><string>$(xml "$BUILD_KEY")</string>"$'\n'
+  echo "==> OFFICIAL build $APP_VERSION: Melon Cloud at ${MELON_CLOUD_URL%/} (build key for $APP_VERSION embedded)"
+  [ -n "${MELON_RELEASE_IDENTITY:-}" ] || echo "    note: no MELON_RELEASE_IDENTITY — dev-signed (fine for testing, not for distribution)"
+else
+  if [ -n "${MELON_CLOUD_URL:-}${MELON_CLOUD_PUBKEY:-}${MELON_CLOUD_BUILD_KEY:-}" ]; then
+    echo "==> self-build: ignoring MELON_CLOUD_* (set MELON_OFFICIAL=1 for an official build)"
+  fi
+  echo "==> self-build $APP_VERSION: Melon Cloud features (account, sync, announcements, relay) are off"
+fi
 
 echo "==> swift build ($CONFIG)"
 ( cd macos && swift build -c "$CONFIG" )
@@ -49,8 +94,13 @@ install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/Mac
 
 # App icon: generate AppIcon.icns from the brand logo (the soft-3D transparent mark) so the Dock/Finder
 # show the watermelon. Uses sips + iconutil (always present on macOS); best-effort — a missing logo skips.
-LOGO="$ROOT/assets/melon-logo-soft3d-transparent.png"
-[ -f "$LOGO" ] || LOGO="$ROOT/assets/melon-logo.png"
+# Official builds wear the watermelon; a self-build wears the titanium melon, so the two are easy to tell apart.
+if [ "${MELON_OFFICIAL:-0}" = "1" ]; then
+  LOGO="$ROOT/assets/melon-logo-soft3d-transparent.png"
+  [ -f "$LOGO" ] || LOGO="$ROOT/assets/melon-logo.png"
+else
+  LOGO="$ROOT/assets/melon-logo-titanium.png"
+fi
 if [ -f "$LOGO" ]; then
   ICONSET="$(mktemp -d)/AppIcon.iconset"; mkdir -p "$ICONSET"
   for s in 16 32 128 256 512; do
@@ -65,11 +115,7 @@ if [ -f "$LOGO" ]; then
   rm -rf "$(dirname "$ICONSET")"
 fi
 
-# Melon Cloud (accounts, sync, announcements): the server and its pinned signing key are baked in at build time.
-# Unset = every cloud feature stays off. MELON_CLOUD_PUBKEY comes from `npm run pubkey` in melon-cloud.
-CLOUD_PLIST=""
-[ -n "${MELON_CLOUD_URL:-}" ] && CLOUD_PLIST+="  <key>MelonCloudURL</key><string>${MELON_CLOUD_URL}</string>"$'\n'
-[ -n "${MELON_CLOUD_PUBKEY:-}" ] && CLOUD_PLIST+="  <key>MelonCloudPublicKey</key><string>${MELON_CLOUD_PUBKEY}</string>"$'\n'
+# Melon Cloud keys (official builds only) were resolved above into CLOUD_PLIST; a self-build embeds none.
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -80,7 +126,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>Melon</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleShortVersionString</key><string>${APP_VERSION}</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>

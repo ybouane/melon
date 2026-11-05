@@ -57,7 +57,7 @@ final class CloudSync: ObservableObject {
 
     /// Watch the primary window's Spaces, folders and tabs.
     func attach(model: AppModel, browser: BrowserModel) {
-        guard self.browser == nil, !browser.isPrivateWindow else { return }
+        guard self.browser == nil, !browser.isPrivateWindow, CloudConfig.enabled else { return }   // a self-build never syncs
         self.model = model
         self.browser = browser
         load()

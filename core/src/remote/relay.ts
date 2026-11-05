@@ -11,7 +11,12 @@
  *
  * A relay route is a RouteConfig `{ kind: "relay", url: "wss://<cloud>/v1/connect/dial/<environmentId>",
  * tlsFingerprint }` — the ws(s) scheme distinguishes it from a public-CA tunnel hostname (https://).
+ *
+ * Melon Cloud only serves official builds: every request and upgrade carries the browser version's build proof
+ * (melon-cloud PROTOCOL.md §0). The shell of an official build passes MELON_CLOUD_VERSION + MELON_CLOUD_BUILD_KEY to
+ * its Core; a headless host needs them exported. Without them (a self-build) nothing here touches the network.
  */
+import { createHmac } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
@@ -37,6 +42,26 @@ export const relayDialUrl = (cloud: string, environmentId: string): string =>
 
 export const registerMessage = (accountId: string, environmentId: string, nonce: string): string =>
   `melon-connect-register\n${accountId}\n${environmentId}\n${nonce}`;
+
+/** This Core's build proof for Melon Cloud, or null when it has none (a self-build). Read live from the environment. */
+export function cloudBuild(env: NodeJS.ProcessEnv = process.env): { version: string; key: string } | null {
+  const version = env.MELON_CLOUD_VERSION?.trim();
+  const key = env.MELON_CLOUD_BUILD_KEY?.trim();
+  return version && key && key.length >= 32 ? { version, key } : null;
+}
+
+const NO_BUILD =
+  "Melon Cloud isn't available in this build of Melon (no build key: set MELON_CLOUD_VERSION and MELON_CLOUD_BUILD_KEY)";
+
+/** X-Melon-* headers for `method url`: hex HMAC-SHA256(key, "<version>\n<unix s>\n<METHOD>\n<path>"). Throws without a build. */
+export function cloudBuildHeaders(method: string, url: string): Record<string, string> {
+  const b = cloudBuild();
+  if (!b) throw new RpcError("unavailable", NO_BUILD);
+  const ts = String(Math.floor(Date.now() / 1000));
+  const path = new URL(url.replace(/^ws/, "http")).pathname;
+  const sig = createHmac("sha256", b.key).update(`${b.version}\n${ts}\n${method.toUpperCase()}\n${path}`).digest("hex");
+  return { "x-melon-version": b.version, "x-melon-timestamp": ts, "x-melon-signature": sig };
+}
 
 const cloudOrigin = (url: string): string => new URL(url.replace(/^ws/, "http")).origin;
 
@@ -197,7 +222,7 @@ export class CloudAccount {
     path: string,
     o: { body?: unknown; token?: string } = {},
   ): Promise<{ status: number; json: T }> {
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = cloudBuildHeaders(method, `${this.base}${path}`);
     if (o.body !== undefined) headers["content-type"] = "application/json";
     if (o.token) headers.authorization = `Bearer ${o.token}`;
     let r: Response;
@@ -478,19 +503,26 @@ export class RelayHost extends EventEmitter<{ state: [RelayHostState] }> {
     if (this.stopped) return;
     const token = getSecret(this.d.home, ENV_TOKEN);
     if (!token) return this.setState("error", "not registered with Melon Cloud");
+    if (!cloudBuild()) return this.setState("error", NO_BUILD);
     this.setState("connecting", this.lastError);
-    const ws = new WebSocket(this.wsUrl("/v1/connect/listen"), {
-      headers: { authorization: `Bearer ${token}` },
+    const url = this.wsUrl("/v1/connect/listen");
+    const ws = new WebSocket(url, {
+      headers: { ...cloudBuildHeaders("GET", url), authorization: `Bearer ${token}` },
       handshakeTimeout: 15_000,
     });
     this.listener = ws;
     let fatal = false;
     ws.on("unexpected-response", (_req, res) => {
       // 401: the env token was rotated by another registration or the environment was removed — retrying won't help.
-      fatal = res.statusCode === 401;
+      // 426: Melon Cloud no longer supports this version — neither will it.
+      fatal = res.statusCode === 401 || res.statusCode === 426;
       this.setState(
         "error",
-        fatal ? "Melon Cloud refused this environment's token; register again" : `relay HTTP ${res.statusCode}`,
+        res.statusCode === 401
+          ? "Melon Cloud refused this environment's token; register again"
+          : res.statusCode === 426
+            ? "this version of Melon is no longer supported by Melon Cloud; update Melon"
+            : `relay HTTP ${res.statusCode}`,
       );
       ws.terminate();
     });
@@ -534,8 +566,16 @@ export class RelayHost extends EventEmitter<{ state: [RelayHostState] }> {
       this.lastError = `local Core not reachable: ${(e as Error).message}`;
       return;
     }
-    const ws = new WebSocket(this.wsUrl(`/v1/connect/accept/${streamId}`), {
-      headers: { authorization: `Bearer ${token}` },
+    const url = this.wsUrl(`/v1/connect/accept/${streamId}`);
+    let build: Record<string, string>;
+    try {
+      build = cloudBuildHeaders("GET", url);
+    } catch (e) {
+      this.lastError = (e as Error).message;
+      return;
+    }
+    const ws = new WebSocket(url, {
+      headers: { ...build, authorization: `Bearer ${token}` },
       handshakeTimeout: 10_000,
     });
     this.streams.add(ws);
@@ -589,7 +629,9 @@ export class RelayDialer {
     sock.on("close", () => this.sockets.delete(sock));
     sock.pause();
     let token: string;
+    let build: Record<string, string>;
     try {
+      build = cloudBuildHeaders("GET", this.o.dialUrl);
       token = await this.o.token();
     } catch (e) {
       this.lastClose = { code: 4401, reason: (e as Error).message };
@@ -598,7 +640,7 @@ export class RelayDialer {
     }
     if (sock.destroyed) return;
     const ws = new WebSocket(this.o.dialUrl, {
-      headers: { authorization: `Bearer ${token}` },
+      headers: { ...build, authorization: `Bearer ${token}` },
       handshakeTimeout: 15_000,
     });
     ws.on("close", (code, reason) => {

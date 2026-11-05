@@ -13,14 +13,15 @@ final class CloudAccount: ObservableObject {
     @Published private(set) var session: CloudSession?
     @Published private(set) var devices: [Device] = []
     @Published var error: String?
-    var available: Bool { CloudConfig.baseURL != nil }
+    /// False in a self-build (no cloud configured): the account UI is hidden and nothing is read or sent.
+    var available: Bool { CloudConfig.enabled }
     var email: String? { session?.email }
 
     private var challengeId: String?
     private var refreshing: Task<String, Error>?
 
     private init() {
-        session = CloudSessionStore.load()
+        session = CloudConfig.enabled ? CloudSessionStore.load() : nil
         phase = session == nil ? .signedOut : .signedIn
         CloudClient.shared.tokenProvider = { [weak self] force in
             guard let self else { throw CloudError(status: 401, code: "signed_out", message: "Signed out.") }
@@ -136,7 +137,7 @@ final class CloudAccount: ObservableObject {
                 let r = try await CloudClient.shared.json("POST", "/v1/auth/refresh", body: ["refreshToken": s.refreshToken])
                 try adopt(r)
                 return session!.accessToken
-            } catch let e as CloudError where e.status == 401 || e.status == 403 {
+            } catch let e as CloudError where (e.status == 401 || e.status == 403) && !e.isBuildRefusal {
                 clearSession()          // revoked elsewhere, or a reused refresh token: this device is signed out
                 throw e
             }
