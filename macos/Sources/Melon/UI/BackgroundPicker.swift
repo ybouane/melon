@@ -186,7 +186,7 @@ struct BackgroundControls: View {
                 ForEach(BackgroundStyle.allCases) { style in
                     BackgroundStyleCard(title: style.title, background: with(style), hex: hex, selected: background.style == style)
                         .onTapGesture { Motion.with(.easeOut(duration: 0.15)) { background.style = style } }
-                        .a11yButton("\(style.title) background", value: background.style == style ? "Selected" : nil,
+                        .a11yButton("\(style.title) style", value: background.style == style ? "Selected" : nil,
                                     hint: style == .glass && A11y.reduceTransparency
                                         ? "Reduce Transparency is on, so this is shown as opaque" : nil,
                                     selected: background.style == style,

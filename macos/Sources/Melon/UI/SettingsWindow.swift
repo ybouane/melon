@@ -135,7 +135,7 @@ private struct SettingsView: View {
                 Text("Pinned tabs and tabs in folders are never archived. Find archived tabs with the clock at the bottom of the sidebar.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Background") {
+            Section("Style") {
                 BackgroundControls(background: $prefs.background, hex: "3E9B8F")
                 note("paintpalette", "This is the background for Spaces that don't have their own. To give a Space its own background or color, right-click it in the sidebar and choose Edit Space.")
             }

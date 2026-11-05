@@ -258,7 +258,7 @@ private struct SpaceEditorView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    section("Background") { backgroundSection }
+                    section("Style") { backgroundSection }
                     section("Color") { colorSection }
                     if bg.style == .flat {
                         section("Second color") { secondColorSection }
@@ -525,7 +525,7 @@ private struct SpaceEditorView: View {
                                             ringColor: .white.opacity(0.9), height: 88)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(style.title) background")
+                    .accessibilityLabel("\(style.title) style")
                     .accessibilityAddTraits(bg.style == style ? .isSelected : [])
                 }
             }
