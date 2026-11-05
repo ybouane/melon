@@ -262,10 +262,10 @@ private struct SpaceEditorView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    section("Icon") { iconPicker }
-                    section("Color") { colorSection }
-                    section("Second color") { secondColorSection }
                     section("Background") { backgroundSection }
+                    section("Color") { colorSection }
+                    if takesSecondColor { section("Second color") { secondColorSection } }
+                    section("Icon") { iconPicker }
                     section("Profile") { profilePicker }
                     folderDisclosure
                 }
@@ -479,6 +479,19 @@ private struct SpaceEditorView: View {
         }
     }
 
+    /// The background this Space will actually wear: its own, or the browser-wide one when it follows Settings.
+    private var effectiveBackground: AppearanceMode {
+        background.flatMap(AppearanceMode.init(rawValue:)) ?? Prefs.shared.appearanceMode
+    }
+
+    /// Only the mesh backgrounds blend two colors; Flat and Glass are a single tone, so the field is hidden for them.
+    private var takesSecondColor: Bool {
+        switch effectiveBackground {
+        case .gradient, .aurora, .midnight, .paper: return true
+        case .noise, .glass: return false
+        }
+    }
+
     /// A second color for the far side of the gradient. Off by default, since one color already makes a good family.
     private var secondColorSection: some View {
         HStack(spacing: 6) {
@@ -506,7 +519,7 @@ private struct SpaceEditorView: View {
         let options: [(String?, String)] = [(nil, "Default")] + AppearanceMode.allCases.map { ($0.rawValue, $0.title) }
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
             ForEach(options, id: \.1) { value, title in
-                Button { background = value } label: {
+                Button { Motion.with(.easeInOut(duration: 0.18)) { background = value } } label: {
                     Text(title).font(.system(size: 12, weight: .medium))
                         .foregroundStyle(background == value ? EditorTheme.text : EditorTheme.label)
                         .frame(maxWidth: .infinity).frame(height: 28)
