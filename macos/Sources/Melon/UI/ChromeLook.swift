@@ -38,9 +38,67 @@ enum ToolTheme: String, CaseIterable, Identifiable {
     var title: String { self == .match ? "Match" : rawValue.capitalized }
 }
 
+/// What fills the window frame. Flat is an opaque tone (or a two-color gradient when a second color is set) under film
+/// grain; Glass shows the desktop blurred through the window, tinted by one color.
+enum BackgroundStyle: String, CaseIterable, Identifiable {
+    case flat, glass
+    var id: String { rawValue }
+    var title: String { self == .flat ? "Flat" : "Glass" }
+}
+
+/// Dark keeps light text on a deep version of the color; Light is a pale version with dark text. Applies to both styles.
+enum BackgroundTone: String, CaseIterable, Identifiable {
+    case dark, light
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+}
+
+/// A window background: style, tone, and the style's own amount (grain for Flat, see-through for Glass).
+struct SpaceBackground: Equatable {
+    var style: BackgroundStyle = .flat
+    var tone: BackgroundTone = .dark
+    /// Flat: film-grain strength, 0…1.
+    var noise: Double = 0.5
+    /// Glass: how much of the desktop shows through, 0…1 (the rest is the color's tint).
+    var seeThrough: Double = 0.5
+
+    /// Whether the window is see-through (needs a blur, a non-opaque window, and falls back under Reduce Transparency).
+    var isTranslucent: Bool { style == .glass }
+    var isLight: Bool { tone == .light }
+
+    init(style: BackgroundStyle = .flat, tone: BackgroundTone = .dark, noise: Double = 0.5, seeThrough: Double = 0.5) {
+        self.style = style; self.tone = tone; self.noise = noise; self.seeThrough = seeThrough
+    }
+
+    /// A Space stores its background as one string (`"glass light see=0.62"`), so it persists and syncs like any other
+    /// field. The single words older versions stored map onto the nearest style and tone.
+    init?(raw: String?) {
+        guard let raw = raw?.trimmingCharacters(in: .whitespaces), !raw.isEmpty else { return nil }
+        let words = raw.split(separator: " ").map(String.init)
+        switch words[0] {
+        case "flat", "noise", "gradient", "midnight": style = .flat
+        case "paper": style = .flat; tone = .light
+        case "glass", "aurora": style = .glass
+        default: return nil
+        }
+        for w in words.dropFirst() {
+            let kv = w.split(separator: "=", maxSplits: 1).map(String.init)
+            if kv.count == 1, let t = BackgroundTone(rawValue: kv[0]) { tone = t }
+            else if kv.count == 2, let v = Double(kv[1]) {
+                if kv[0] == "noise" { noise = min(1, max(0, v)) }
+                if kv[0] == "see" { seeThrough = min(1, max(0, v)) }
+            }
+        }
+    }
+
+    var raw: String {
+        "\(style.rawValue) \(tone.rawValue) noise=\(String(format: "%.2f", noise)) see=\(String(format: "%.2f", seeThrough))"
+    }
+}
+
 /// A snapshot of the chrome choices, readable from non-isolated Theme helpers. Prefs keeps it current.
 struct ChromeLook {
-    var mode: AppearanceMode = .noise
+    var background = SpaceBackground()
     var address: AddressPlacement = .top
     var pill: TabPillStyle = .soft
     var switcher: SpaceSwitcherStyle = .tiles
@@ -68,7 +126,7 @@ extension Theme {
     /// A private window's fixed color. It never comes from a Space, so it can't be mistaken for one.
     static let privateAccent = "#4B3F72"
 
-    static func meshPalette(_ hex: String?, hex2: String? = nil, mode: AppearanceMode = Theme.look.mode) -> MeshPalette {
+    static func meshPalette(_ hex: String?, hex2: String? = nil, light: Bool = Theme.isLight) -> MeshPalette {
         let c = nsAccent(hex).usingColorSpace(.sRGB) ?? .gray
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         c.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
@@ -89,34 +147,28 @@ extension Theme {
             let scale = second.s < 0.14 ? second.s / max(sat, 0.01) : 1
             return NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1).hsbColor(second.h, sat * scale, bri)
         }
-        switch mode {
-        case .midnight:
-            let sat = neutral ? s : 0.55
-            return MeshPalette(base: hsb(0, min(sat, 0.22), 0.075), primary: hsb(0, sat, 0.26),
-                               warm: far(sat, 0.15) ?? hsb(0.06, sat, 0.13), cool: far(sat, 0.24) ?? hsb(-0.07, sat, 0.17))
-        case .paper:
+        if light {
             let sat = neutral ? s * 0.5 : 0.22
             return MeshPalette(base: hsb(0, sat * 0.35, 0.965), primary: hsb(0, sat, 0.93),
                                warm: far(sat * 0.8, 0.96) ?? hsb(0.08, sat * 0.8, 0.96), cool: far(sat, 0.92) ?? hsb(-0.09, sat * 0.8, 0.93))
-        default:
-            let sat = neutral ? s : min(0.86, max(0.52, s * 1.3))
-            return MeshPalette(base: hsb(0, sat * 0.9, 0.34).cappedLuminance(0.05),
-                               primary: hsb(0, sat, 0.72).cappedLuminance(0.2),
-                               warm: far(sat * 0.9, 0.5)?.cappedLuminance(0.12) ?? hsb(0.07, sat * 0.95, 0.58).cappedLuminance(0.15),
-                               cool: far(sat, 0.7)?.cappedLuminance(0.2) ?? hsb(-0.09, sat * 0.95, 0.46).cappedLuminance(0.1))
         }
+        let sat = neutral ? s : min(0.86, max(0.52, s * 1.3))
+        return MeshPalette(base: hsb(0, sat * 0.9, 0.34).cappedLuminance(0.05),
+                           primary: hsb(0, sat, 0.72).cappedLuminance(0.2),
+                           warm: far(sat * 0.9, 0.5)?.cappedLuminance(0.12) ?? hsb(0.07, sat * 0.95, 0.58).cappedLuminance(0.15),
+                           cool: far(sat, 0.7)?.cappedLuminance(0.2) ?? hsb(-0.09, sat * 0.95, 0.46).cappedLuminance(0.1))
     }
 
     /// A small soft-blob bitmap, scaled up by the layer. Radial blobs over a base so it reads as a lit surface and not a
     /// two-stop linear gradient. Low-res is deliberate: the blobs have no detail, and the grain layer hides any banding.
-    static func meshImage(_ hex: String?, hex2: String? = nil, mode: AppearanceMode) -> CGImage? {
-        let key = "\(hex ?? "-")/\(hex2 ?? "-")/\(mode.rawValue)"
+    static func meshImage(_ hex: String?, hex2: String? = nil, light: Bool = false) -> CGImage? {
+        let key = "\(hex ?? "-")/\(hex2 ?? "-")/\(light)"
         if let hit = meshCache[key] { return hit }
         let w = 240, h = 150
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        let p = meshPalette(hex, hex2: hex2, mode: mode)
+        let p = meshPalette(hex, hex2: hex2, light: light)
         ctx.setFillColor(p.base.cgColor); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
         func blob(_ color: NSColor, _ x: CGFloat, _ y: CGFloat, _ r: CGFloat) {
             let center = CGPoint(x: x * CGFloat(w), y: y * CGFloat(h))
@@ -147,7 +199,7 @@ extension Theme {
 
     /// The selected-row color in dark floating surfaces (command bar): a readable version of the Space's hue.
     static func selectionFill(_ hex: String?) -> Color {
-        Color(nsColor: meshPalette(hex, mode: .gradient).primary)
+        Color(nsColor: meshPalette(hex, light: false).primary)
     }
 
     /// The address field's fill. Quieter than a tab pill: it sits on every page and shouldn't compete with it.
@@ -276,26 +328,26 @@ final class ChromeBackgroundView: NSView {
         grain.backgroundColor = NSColor(patternImage: Theme.grain).cgColor
     }
 
-    func apply(hex: String?, hex2: String? = nil, mode: AppearanceMode, frost: CGFloat, noise: CGFloat, animated: Bool) {
-        glass.isHidden = !mode.isTranslucent
+    func apply(hex: String?, hex2: String? = nil, background bg: SpaceBackground, animated: Bool) {
+        glass.isHidden = !bg.isTranslucent
+        glass.appearance = NSAppearance(named: bg.isLight ? .aqua : .darkAqua)
         var image: CGImage?
         var opacity: Float = 1
-        switch mode {
-        case .noise:
-            image = Self.flatImage(Theme.nsFrame(hex))
+        // How strongly the color covers the glass: the inverse of see-through, never fully clear or fully opaque.
+        let tint = 0.82 - 0.66 * bg.seeThrough
+        switch bg.style {
+        case .flat:
+            // One color is a flat tone; a second color turns it into the lit two-color gradient.
+            let second = hex2.flatMap { $0.isEmpty ? nil : $0 }
+            image = second == nil ? Self.flatImage(Theme.nsFrame(hex)) : Theme.meshImage(hex, hex2: second, light: bg.isLight)
         case .glass:
             if #available(macOS 26, *) {
                 // The glass tints itself; a layer on top would only flatten it.
                 image = nil
             } else {
                 image = Self.flatImage(Theme.nsFrame(hex))
-                opacity = Float(min(0.8, frost * 0.55))
+                opacity = Float(tint)
             }
-        case .aurora:
-            image = Theme.meshImage(hex, hex2: hex2, mode: .gradient)
-            opacity = Float(0.3 + frost * 0.45)
-        case .gradient, .midnight, .paper:
-            image = Theme.meshImage(hex, hex2: hex2, mode: mode)
         }
         CATransaction.begin()
         if animated {
@@ -311,10 +363,12 @@ final class ChromeBackgroundView: NSView {
         if #available(macOS 26, *), let g = glass as? NSGlassEffectView {
             // Tint strength follows the Tint slider: from a whisper of the Space color to a clearly colored pane. The
             // tint leans dark so the sidebar's light text holds up over a bright desktop.
-            let ink = Theme.nsFrame(hex).blended(withFraction: 0.45, of: .black) ?? Theme.nsFrame(hex)
-            g.tintColor = mode == .glass ? ink.withAlphaComponent(0.3 + frost * 0.45) : nil
+            // Dark glass leans toward black so light text holds up over a bright desktop; light glass leans pale.
+            let frame = Theme.nsFrame(hex)
+            let ink = frame.blended(withFraction: bg.isLight ? 0.25 : 0.45, of: bg.isLight ? .white : .black) ?? frame
+            g.tintColor = bg.isTranslucent ? ink.withAlphaComponent(tint) : nil
         }
-        grain.opacity = Float(noise * (mode == .paper ? 0.05 : 0.11)) * (mode == .glass ? 0.4 : 1)
+        grain.opacity = bg.style == .flat ? Float(bg.noise * (bg.isLight ? 0.05 : 0.11)) : 0.02
         CATransaction.commit()
     }
 

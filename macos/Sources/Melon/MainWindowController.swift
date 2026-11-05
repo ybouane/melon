@@ -768,22 +768,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let p = Prefs.shared
         let space = isPrivate ? nil : model.spaces.first { $0.id == model.activeSpaceId }
         // A live preview from the Space editor passes its own values; otherwise they come from the Space.
-        let mode: AppearanceMode = isPrivate ? .midnight : p.effectiveMode(spaceBackground: background ?? space?.background)
-        let second = isPrivate ? nil : (hex2 ?? space?.accent2)
-        let modeChanged = Theme.look.mode != mode
-        Theme.look.mode = mode
+        let bg = isPrivate ? SpaceBackground(style: .flat, tone: .dark) : p.effectiveBackground(space: background ?? space?.background)
+        let second = isPrivate || bg.style == .glass ? nil : (hex2 ?? space?.accent2)
+        let toneChanged = Theme.look.background.isLight != bg.isLight
+        Theme.look.background = bg
         Theme.look.accentHex = accentHex
         Theme.look.accent2Hex = second
         Theme.look.isPrivate = isPrivate
-        window?.isOpaque = !mode.isTranslucent
-        window?.backgroundColor = mode.isTranslucent ? .clear : Theme.nsFrame(accentHex)
+        window?.isOpaque = !bg.isTranslucent
+        window?.backgroundColor = bg.isTranslucent ? .clear : Theme.nsFrame(accentHex)
         // Native menus and sheets opened from this window match its chrome rather than the system setting.
-        window?.appearance = NSAppearance(named: mode == .paper ? .aqua : .darkAqua)
+        window?.appearance = NSAppearance(named: bg.isLight ? .aqua : .darkAqua)
         showSidebarBtn?.rootView.accentHex = accentHex
-        chromeBackground?.apply(hex: accentHex, hex2: second, mode: mode, frost: CGFloat(p.glassFrost), noise: CGFloat(p.noiseAmount),
-                                animated: animated && !A11y.reduceMotion)
-        if modeChanged {
-            A11yState.shared.refresh()   // Paper flips ink and floating surfaces, and SwiftUI won't see that on its own
+        chromeBackground?.apply(hex: accentHex, hex2: second, background: bg, animated: animated && !A11y.reduceMotion)
+        if toneChanged {
+            A11yState.shared.refresh()   // the light tone flips ink and floating surfaces, and SwiftUI won't see that on its own
             browser.pushToolTheme()
         }
         placeTrafficLights()

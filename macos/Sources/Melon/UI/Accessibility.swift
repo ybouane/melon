@@ -130,19 +130,16 @@ private struct KeyboardActivate: ViewModifier {
 @MainActor enum TabKeyNav { static var pending: UUID? }
 
 extension Prefs {
-    /// The appearance actually rendered: translucent modes fall back to their opaque twin under Reduce Transparency.
-    var effectiveAppearanceMode: AppearanceMode { effective(appearanceMode) }
-    /// A Space's own background when it has one, else the browser-wide choice.
-    func effectiveMode(spaceBackground raw: String?) -> AppearanceMode {
-        effective(raw.flatMap(AppearanceMode.init(rawValue:)) ?? appearanceMode)
+    /// A Space's own background when it has one, else the default — as actually rendered.
+    func effectiveBackground(space raw: String?) -> SpaceBackground {
+        effective(SpaceBackground(raw: raw) ?? background)
     }
-    private func effective(_ mode: AppearanceMode) -> AppearanceMode {
-        guard A11y.reduceTransparency else { return mode }
-        switch mode {
-        case .glass: return .noise
-        case .aurora: return .gradient
-        default: return mode
-        }
+    /// What actually renders: Glass falls back to Flat in the same tone under Reduce Transparency.
+    func effective(_ bg: SpaceBackground) -> SpaceBackground {
+        guard A11y.reduceTransparency, bg.style == .glass else { return bg }
+        var flat = bg
+        flat.style = .flat
+        return flat
     }
 }
 

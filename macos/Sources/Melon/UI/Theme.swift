@@ -8,7 +8,7 @@ import CoreImage.CIFilterBuiltins
 /// floating rounded content card.
 enum Theme {
     // Surfaces — neutral near-black, barely-there gradient (Arc's "Entertainment" space look).
-    private static var light: Bool { look.mode == .paper }
+    private static var light: Bool { look.background.isLight }
     static var isLight: Bool { light }
     static var sidebarTop: Color { light ? Color(hex: 0xF6F5F2) : Color(hex: 0x1C1C20) }
     static var sidebarBottom: Color { light ? Color(hex: 0xEFEEEA) : Color(hex: 0x171719) }
@@ -72,15 +72,15 @@ enum Theme {
     /// The Arc "whole window is the space color" frame tone: the accent laid over a dark base, so the
     /// sidebar AND the margin around the web card share ONE continuous color and the page reads as a
     /// card floating inside the space's color. Dark-base blend keeps light text/icons legible.
-    static func nsFrame(_ accent: NSColor) -> NSColor {
+    static func nsFrame(_ accent: NSColor) -> NSColor { nsFrame(accent, light: look.background.isLight) }
+    /// The frame tone for an explicit tone, for previews of a background other than the window's own.
+    static func nsFrame(_ accent: NSColor, light: Bool) -> NSColor {
         let base = NSColor(srgbRed: 0x12/255, green: 0x12/255, blue: 0x14/255, alpha: 1)
-        switch look.mode {
-        case .midnight: return base.blended(withFraction: 0.12, of: accent) ?? accent
-        case .paper:
+        if light {
             let paper = NSColor(srgbRed: 0xF5/255, green: 0xF3/255, blue: 0xEF/255, alpha: 1)
             return paper.blended(withFraction: 0.20, of: accent) ?? accent
-        default: return base.blended(withFraction: 0.66, of: accent) ?? accent
         }
+        return base.blended(withFraction: 0.66, of: accent) ?? accent
     }
     static func nsFrame(_ hex: String?) -> NSColor { nsFrame(nsAccent(hex)) }
     static func frame(_ hex: String?) -> Color { Color(nsColor: nsFrame(hex)) }

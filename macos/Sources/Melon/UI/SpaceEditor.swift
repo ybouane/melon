@@ -197,13 +197,13 @@ private struct SpaceEditorView: View {
     @State private var showPicker = false
     /// The gradient's second color; nil derives a family from the main color.
     @State private var hex2: String?
-    /// This Space's own background (an AppearanceMode raw value); nil follows Settings.
-    @State private var background: String?
+    /// This Space's background. A Space without one starts from the default in Settings.
+    @State private var bg: SpaceBackground
 
     init(space: Space?, model: AppModel, onLivePreview: @escaping (String, String?, String?) -> Void,
          onSave: @escaping (String, String, String, String?, String?, String?, String?, String?, Bool) -> Void, onCancel: @escaping () -> Void) {
         _hex2 = State(initialValue: space?.accent2?.replacingOccurrences(of: "#", with: ""))
-        _background = State(initialValue: space?.background)
+        _bg = State(initialValue: SpaceBackground(raw: space?.background) ?? Prefs.shared.background)
         self.space = space; self.model = model; self.onLivePreview = onLivePreview
         self.onSave = onSave; self.onCancel = onCancel
         // New spaces default to the shared "Default" profile (""); an existing space shows its actual
@@ -243,7 +243,7 @@ private struct SpaceEditorView: View {
                 ZStack {
                     // The real gradient this Space will wear, so the hero previews the result rather than the raw swatch.
                     Group {
-                        if let img = Theme.meshImage(accentHex, hex2: hex2, mode: .gradient) {
+                        if let img = Theme.meshImage(accentHex, hex2: bg.style == .flat ? hex2 : nil) {
                             Image(decorative: img, scale: 1).resizable()
                         } else { accent }
                     }
@@ -264,7 +264,12 @@ private struct SpaceEditorView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     section("Background") { backgroundSection }
                     section("Color") { colorSection }
-                    if takesSecondColor { section("Second color") { secondColorSection } }
+                    if bg.style == .flat {
+                        section("Second color") { secondColorSection }
+                        section("Grain") { amountSlider($bg.noise, "Grain") }
+                    } else {
+                        section("See-through") { amountSlider($bg.seeThrough, "See-through") }
+                    }
                     section("Icon") { iconPicker }
                     section("Profile") { profilePicker }
                     folderDisclosure
@@ -287,7 +292,7 @@ private struct SpaceEditorView: View {
                     if profileId == "__own__" { pid = space?.id ?? "__own__" }
                     else if profileId.isEmpty { pid = defaultProfileId }
                     else { pid = profileId }
-                    onSave(nm, icon, accentHex, hex2, background, f.folder, f.ssh, pid, importExt && profileIsScoped)
+                    onSave(nm, icon, accentHex, hex2, bg.raw, f.folder, f.ssh, pid, importExt && profileIsScoped)
                 } label: { Text(space == nil ? "Create Space" : "Save").frame(minWidth: 96) }
                     .buttonStyle(SoftButton(prominent: true)).keyboardShortcut(.defaultAction)
             }
@@ -300,12 +305,12 @@ private struct SpaceEditorView: View {
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
         // Reflect the colour LIVE on the window behind the floating card as the wheel/brightness changes.
-        .onChange(of: accentHex) { hex in onLivePreview(hex, hex2, background) }
-        .onChange(of: hex2) { v in onLivePreview(accentHex, v, background) }
-        .onChange(of: background) { v in onLivePreview(accentHex, hex2, v) }
+        .onChange(of: accentHex) { _ in livePreview() }
+        .onChange(of: hex2) { _ in livePreview() }
+        .onChange(of: bg) { _ in livePreview() }
         .onAppear {
             model.loadSshHosts(); model.loadProfiles()
-            if space == nil { onLivePreview(accentHex, hex2, background) }   // show the new Space's starting look
+            if space == nil { livePreview() }   // show the new Space's starting look
         }
     }
 
@@ -446,7 +451,7 @@ private struct SpaceEditorView: View {
                             hue = Double(c.hueComponent); sat = Double(c.saturationComponent); bri = Double(c.brightnessComponent)
                         } label: {
                             Group {
-                                if let img = Theme.meshImage(hex, mode: .gradient) { Image(decorative: img, scale: 1).resizable() }
+                                if let img = Theme.meshImage(hex) { Image(decorative: img, scale: 1).resizable() }
                             }
                             .frame(width: 20, height: 20).clipShape(Circle())
                                 .overlay(Circle().stroke(.white.opacity(accentHex.caseInsensitiveCompare(hex) == .orderedSame ? 0.95 : 0.1),
@@ -479,20 +484,19 @@ private struct SpaceEditorView: View {
         }
     }
 
-    /// The background this Space will actually wear: its own, or the browser-wide one when it follows Settings.
-    private var effectiveBackground: AppearanceMode {
-        background.flatMap(AppearanceMode.init(rawValue:)) ?? Prefs.shared.appearanceMode
+    /// The window behind the editor wears the choices as they're made. Glass uses only the first color; the second is
+    /// kept so switching back to Flat restores the gradient.
+    private func livePreview() {
+        onLivePreview(accentHex, hex2, bg.raw)
     }
 
-    /// Only the mesh backgrounds blend two colors; Flat and Glass are a single tone, so the field is hidden for them.
-    private var takesSecondColor: Bool {
-        switch effectiveBackground {
-        case .gradient, .aurora, .midnight, .paper: return true
-        case .noise, .glass: return false
-        }
+    private func preview(_ style: BackgroundStyle) -> SpaceBackground {
+        var b = bg
+        b.style = style
+        return b
     }
 
-    /// A second color for the far side of the gradient. Off by default, since one color already makes a good family.
+    /// An optional second color: with one, Flat becomes a two-color gradient. Off by default.
     private var secondColorSection: some View {
         HStack(spacing: 6) {
             Button { hex2 = nil } label: {
@@ -515,18 +519,44 @@ private struct SpaceEditorView: View {
         }
     }
 
+    /// The style as two previews of this Space's window, then its tone.
     private var backgroundSection: some View {
-        let options: [(String?, String)] = [(nil, "Default")] + AppearanceMode.allCases.map { ($0.rawValue, $0.title) }
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
-            ForEach(options, id: \.1) { value, title in
-                Button { Motion.with(.easeInOut(duration: 0.18)) { background = value } } label: {
-                    Text(title).font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(background == value ? EditorTheme.text : EditorTheme.label)
-                        .frame(maxWidth: .infinity).frame(height: 28)
-                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(background == value ? Color.white.opacity(0.13) : EditorTheme.card))
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain)
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                ForEach(BackgroundStyle.allCases) { style in
+                    Button { Motion.with(.easeInOut(duration: 0.18)) { bg.style = style } } label: {
+                        BackgroundStyleCard(title: style.title, background: preview(style), hex: accentHex,
+                                            hex2: style == .flat ? hex2 : nil, selected: bg.style == style,
+                                            labelColor: bg.style == style ? EditorTheme.text : EditorTheme.label,
+                                            ringColor: .white.opacity(0.9), height: 74)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(style.title) background")
+                    .accessibilityAddTraits(bg.style == style ? .isSelected : [])
+                }
             }
+            HStack(spacing: 6) {
+                ForEach(BackgroundTone.allCases) { tone in
+                    Button { Motion.with(.easeInOut(duration: 0.18)) { bg.tone = tone } } label: {
+                        Label(tone.title, systemImage: tone == .dark ? "moon.fill" : "sun.max.fill")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(bg.tone == tone ? EditorTheme.text : EditorTheme.label)
+                            .frame(maxWidth: .infinity).frame(height: 28)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(bg.tone == tone ? Color.white.opacity(0.13) : EditorTheme.card))
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func amountSlider(_ value: Binding<Double>, _ title: String) -> some View {
+        HStack(spacing: 10) {
+            Slider(value: value, in: 0...1).tint(accent).accessibilityLabel(title)
+                .accessibilityValue("\(Int((value.wrappedValue * 100).rounded())) percent")
+            Text("\(Int((value.wrappedValue * 100).rounded()))%")
+                .font(.system(size: 11, design: .monospaced)).foregroundStyle(EditorTheme.label).frame(width: 36, alignment: .trailing)
         }
     }
 

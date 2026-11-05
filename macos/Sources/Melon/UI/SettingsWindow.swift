@@ -1,32 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// How the browser chrome (the frame behind the sidebar + around the cards) is rendered. A BROWSER-WIDE
-/// choice (not per-Space) — each Space's color tints whichever mode is active.
-enum AppearanceMode: String, CaseIterable, Identifiable {
-    case noise      // an opaque flat space-color frame with film grain
-    case gradient   // an opaque lit gradient derived from the space color, with grain (Arc)
-    case aurora     // the same gradient, translucent over a desktop blur
-    case glass      // a clear blurred window, lightly tinted by the color (Zen)
-    case midnight   // near-black, with only a faint glow of the space color
-    case paper      // a light, pastel frame with dark text
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .noise: return "Flat"
-        case .gradient: return "Gradient"
-        case .aurora: return "Aurora"
-        case .glass: return "Glass"
-        case .midnight: return "Midnight"
-        case .paper: return "Paper"
-        }
-    }
-    /// Whether the window is see-through (needs a blur, a non-opaque window, and falls back under Reduce Transparency).
-    var isTranslucent: Bool { self == .aurora || self == .glass }
-}
-
 extension Notification.Name {
-    /// Posted when an appearance pref (mode / noise amount / frost) changes, so the window re-applies it.
+    /// Posted when an appearance pref (the default background or a layout choice) changes, so the window re-applies it.
     static let melonAppearanceChanged = Notification.Name("melonAppearanceChanged")
     /// Posted when something that affects pane geometry changes (card size, address placement, sidebar shown/hidden).
     static let melonChromeLayoutChanged = Notification.Name("melonChromeLayoutChanged")
@@ -44,11 +20,8 @@ final class Prefs: ObservableObject {
     /// Hours before an untouched tab is archived (0 = never). Pinned and folder tabs are exempt.
     @Published var autoArchiveHours: Int { didSet { d.set(autoArchiveHours, forKey: "autoArchiveHours") } }
 
-    /// Browser-wide chrome appearance + the per-mode intensity (0…1). `noiseAmount` drives the grain
-    /// strength; `glassFrost` drives how much the space color tints (frosts) the glass.
-    @Published var appearanceMode: AppearanceMode { didSet { d.set(appearanceMode.rawValue, forKey: "appearanceMode"); notifyAppearance() } }
-    @Published var noiseAmount: Double { didSet { d.set(noiseAmount, forKey: "noiseAmount"); notifyAppearance() } }
-    @Published var glassFrost: Double { didSet { d.set(glassFrost, forKey: "glassFrost"); notifyAppearance() } }
+    /// The background a Space wears until it is given its own, and the starting point for new Spaces.
+    @Published var background: SpaceBackground { didSet { d.set(background.raw, forKey: "background"); notifyAppearance() } }
     @Published var addressPlacement: AddressPlacement { didSet { d.set(addressPlacement.rawValue, forKey: "addressPlacement"); notifyAppearance() } }
     @Published var tabPillStyle: TabPillStyle { didSet { d.set(tabPillStyle.rawValue, forKey: "tabPillStyle"); notifyAppearance() } }
     @Published var spaceSwitcherStyle: SpaceSwitcherStyle { didSet { d.set(spaceSwitcherStyle.rawValue, forKey: "spaceSwitcherStyle"); notifyAppearance() } }
@@ -67,9 +40,13 @@ final class Prefs: ObservableObject {
         func amount(_ key: String) -> Double? {
             ProcessInfo.processInfo.environment["MELON_UI_" + key].flatMap(Double.init) ?? (d.object(forKey: key) as? Double)
         }
-        appearanceMode = AppearanceMode(rawValue: stored("appearanceMode") ?? "") ?? .noise
-        noiseAmount = amount("noiseAmount") ?? 0.5
-        glassFrost = amount("glassFrost") ?? 0.5
+        // Older versions stored a mode and two browser-wide amounts; they carry over into the default background.
+        var bg = SpaceBackground(raw: stored("background")) ?? SpaceBackground(raw: stored("appearanceMode")) ?? SpaceBackground()
+        if stored("background") == nil {
+            bg.noise = amount("noiseAmount") ?? bg.noise
+            bg.seeThrough = amount("glassFrost").map { 1 - $0 } ?? bg.seeThrough
+        }
+        background = bg
         addressPlacement = AddressPlacement(rawValue: stored("addressPlacement") ?? "") ?? .top
         tabPillStyle = TabPillStyle(rawValue: stored("tabPillStyle") ?? "") ?? .soft
         spaceSwitcherStyle = SpaceSwitcherStyle(rawValue: stored("spaceSwitcherStyle") ?? "") ?? .tiles
@@ -81,7 +58,7 @@ final class Prefs: ObservableObject {
     }
 
     private func syncLook() {
-        Theme.look.mode = effectiveAppearanceMode
+        Theme.look.background = effective(background)
         Theme.look.address = addressPlacement
         Theme.look.pill = tabPillStyle
         Theme.look.switcher = spaceSwitcherStyle
@@ -95,13 +72,13 @@ final class Prefs: ObservableObject {
         switch toolTheme {
         case .dark: return "dark"
         case .light: return "light"
-        case .match: return Theme.look.mode == .paper ? "light" : "dark"
+        case .match: return Theme.look.background.isLight ? "light" : "dark"
         }
     }
 
     /// Puts every appearance choice back to how Melon ships. Search and homepage aren't appearance, so they stay.
     func resetAppearance() {
-        appearanceMode = .noise; noiseAmount = 0.5; glassFrost = 0.5
+        background = SpaceBackground()
         addressPlacement = .top; tabPillStyle = .soft; spaceSwitcherStyle = .tiles
         cardInset = 8; cardRadius = 11; tabDensity = .regular; toolTheme = .match
     }
@@ -159,26 +136,8 @@ private struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Background") {
-                // Pick the browser-wide chrome texture with a live preview of each (like the macOS
-                // appearance picker) — not a plain menu.
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 12) {
-                    ForEach(AppearanceMode.allCases) { m in
-                        AppearancePreviewCard(mode: m, selected: prefs.appearanceMode == m)
-                            .onTapGesture { Motion.with(.easeOut(duration: 0.15)) { prefs.appearanceMode = m } }
-                            .a11yButton("\(m.title) appearance", value: prefs.appearanceMode == m ? "Selected" : nil,
-                                        hint: m.isTranslucent && A11y.reduceTransparency
-                                            ? "Reduce Transparency is on, so this is shown as opaque" : nil,
-                                        selected: prefs.appearanceMode == m,
-                                        activate: { prefs.appearanceMode = m })
-                            .a11yKeyboard(cornerRadius: 10, activate: { prefs.appearanceMode = m })
-                    }
-                }
-                .padding(.vertical, 4)
-                intensityRow("Grain", "circle.grid.cross", value: $prefs.noiseAmount)
-                if prefs.appearanceMode.isTranslucent {
-                    intensityRow("Tint", "drop.halffull", value: $prefs.glassFrost)
-                }
-                note("paintpalette", "This is the default for every Space. To give a Space its own background or a second gradient color, right-click it in the sidebar and choose Edit Space.")
+                BackgroundControls(background: $prefs.background, hex: "3E9B8F")
+                note("paintpalette", "This is the background for Spaces that don't have their own. To give a Space its own background or color, right-click it in the sidebar and choose Edit Space.")
             }
             Section("Layout") {
                 segmented("Address bar", $prefs.addressPlacement) { $0.title }
@@ -252,17 +211,6 @@ private struct SettingsView: View {
         }
     }
 
-    private func intensityRow(_ title: String, _ icon: String, value: Binding<Double>) -> some View {
-        HStack(spacing: 10) {
-            Label(title, systemImage: icon).frame(width: 90, alignment: .leading)
-            Image(systemName: "minus").font(.system(size: 9)).foregroundStyle(.tertiary)
-            Slider(value: value, in: 0...1).accessibilityLabel(title).accessibilityValue("\(Int((value.wrappedValue * 100).rounded())) percent")
-            Image(systemName: "plus").font(.system(size: 9)).foregroundStyle(.tertiary)
-            Text("\(Int((value.wrappedValue * 100).rounded()))%")
-                .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).frame(width: 38, alignment: .trailing)
-        }
-    }
-
     private func pageButton(_ title: String, _ icon: String, _ url: String) -> some View {
         Button { openPage(url) } label: {
             HStack {
@@ -280,74 +228,5 @@ private struct SettingsView: View {
         else { return }
         mwc.window?.makeKeyAndOrderFront(nil)
         mwc.browser.newTab(url: url)
-    }
-}
-
-/// A live preview tile of an appearance mode — a tiny browser window (colored frame + sidebar rows + a page
-/// card) rendered with that mode's actual texture, so the choice reads at a glance (macOS-settings style).
-private struct AppearancePreviewCard: View {
-    let mode: AppearanceMode
-    let selected: Bool
-    /// A representative Space color for the preview (real windows use the active Space's own color).
-    private let sample = Color(hex: 0x3E9B8F)
-    private var rowInk: Color { mode == .paper ? .black.opacity(0.45) : .white.opacity(0.55) }
-
-    var body: some View {
-        VStack(spacing: 7) {
-            ZStack {
-                texture
-                miniWindow
-            }
-            .frame(height: 82)
-            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.14),
-                              lineWidth: selected ? 2.5 : 1))
-            .shadow(color: .black.opacity(selected ? 0.18 : 0), radius: 6, y: 2)
-            HStack(spacing: 5) {
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 12)).foregroundStyle(selected ? Color.accentColor : .secondary)
-                Text(mode.title).font(.system(size: 12.5, weight: selected ? .semibold : .regular))
-            }
-        }
-        .contentShape(Rectangle())
-    }
-
-    /// The frame texture itself, drawn by the same code as the real window.
-    @ViewBuilder private var texture: some View {
-        let hex = "3E9B8F"
-        switch mode {
-        case .noise:
-            Color(nsColor: Theme.nsFrame(hex))
-        case .gradient, .midnight, .paper:
-            if let img = Theme.meshImage(hex, mode: mode) { Image(decorative: img, scale: 1).resizable() }
-        case .aurora, .glass:
-            ZStack {
-                // Something colorful behind so the material has a "desktop" to blur.
-                LinearGradient(colors: [.orange, .pink, .purple, .blue], startPoint: .topLeading, endPoint: .bottomTrailing)
-                Rectangle().fill(.ultraThinMaterial)
-                if mode == .aurora, let img = Theme.meshImage(hex, mode: .gradient) {
-                    Image(decorative: img, scale: 1).resizable().opacity(0.6)
-                } else { sample.opacity(0.22) }
-            }
-        }
-    }
-
-    /// A tiny window mock over the texture: sidebar rows on the left + a solid page card — so the tile reads
-    /// as "the browser chrome", not an abstract swatch.
-    private var miniWindow: some View {
-        HStack(spacing: 5) {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(0..<3, id: \.self) { _ in
-                    Capsule().fill(rowInk).frame(width: 24, height: 4)
-                }
-                Spacer()
-            }
-            .padding(.vertical, 9)
-            .frame(width: 36)
-            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color(white: 0.97))
-                .padding(.vertical, 8).padding(.trailing, 8)
-        }
-        .padding(.leading, 8)
     }
 }

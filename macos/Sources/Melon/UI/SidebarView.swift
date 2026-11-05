@@ -681,7 +681,7 @@ private struct SpaceTile: View {
     private var orb: some View {
         let d: CGFloat = active ? 20 : 16
         return Group {
-            if let img = Theme.meshImage(space.accent, hex2: space.accent2, mode: .gradient) {
+            if let img = Theme.meshImage(space.accent, hex2: space.accent2) {
                 Image(decorative: img, scale: 1).resizable().scaledToFill()
             }
         }

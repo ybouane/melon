@@ -7,7 +7,7 @@ import AppKit
 enum StartPage {
     /// Built per load so the page wears the active Space's own color, and its recent sites are current.
     static var html: String {
-        let light = Theme.look.mode == .paper
+        let light = Theme.isLight
         let priv = Theme.look.isPrivate
         let p = palette(priv ? Theme.privateAccent : Theme.look.accentHex, light: light)
         let ink = light ? "22,22,28" : "255,255,255"

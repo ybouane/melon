@@ -452,7 +452,7 @@ final class TabHostView: NSView {
 private struct EmptyContentView: View {
     @ObservedObject var browser: BrowserModel
     var body: some View {
-        let light = Theme.look.mode == .paper
+        let light = Theme.isLight
         let p = StartPage.nativePalette(Theme.look.accentHex, light: light)
         let ink: Color = light ? Color(white: 0.09) : .white
         ZStack {

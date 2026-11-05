@@ -45,7 +45,7 @@ struct Space: Codable, Identifiable, Hashable {
     var accent: String?
     /// The gradient's second color. nil derives a family from `accent`.
     var accent2: String?
-    /// This Space's own background (an AppearanceMode raw value). nil uses the browser-wide choice.
+    /// This Space's own background (`SpaceBackground.raw`, e.g. "flat dark noise=0.50 see=0.50"). nil uses the default in Settings.
     var background: String?
     var folder: FolderBinding?
     var profileId: String
