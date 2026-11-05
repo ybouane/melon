@@ -4,6 +4,10 @@ An AI-first, project-centric, Chromium-based browser — Arc + VS Code + Obsidia
 
 This repository implements the architecture defined in [PLAN.md](PLAN.md). **Read the plan first** — it is the source of truth for product, UX, and technical decisions.
 
+**Contributing or customizing (people and coding agents):** start with [AGENTS.md](AGENTS.md), then the
+contributor guide in [docs/guide/](docs/guide/README.md) (building, architecture, web tools, extension recipes,
+testing, updating Chromium).
+
 ## Architecture (four cooperating layers — see [PLAN.md §2](PLAN.md))
 
 ```
