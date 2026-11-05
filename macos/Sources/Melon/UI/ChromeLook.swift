@@ -65,6 +65,9 @@ struct SpaceBackground: Equatable {
     /// Whether the window is see-through (needs a blur, a non-opaque window, and falls back under Reduce Transparency).
     var isTranslucent: Bool { style == .glass }
     var isLight: Bool { tone == .light }
+    /// The grain layer's opacity (overlay blend). Glass is the desktop itself, so it carries no grain.
+    /// Overlay barely moves a pale surface, so Light takes the full range to look as grainy as Dark.
+    var grainOpacity: Double { style == .flat ? noise * (isLight ? 1 : 0.75) : 0 }
 
     init(style: BackgroundStyle = .flat, tone: BackgroundTone = .dark, noise: Double = 0.5, seeThrough: Double = 0.5) {
         self.style = style; self.tone = tone; self.noise = noise; self.seeThrough = seeThrough
@@ -187,6 +190,29 @@ extension Theme {
         return img
     }
     nonisolated(unsafe) private static var meshCache: [String: CGImage] = [:]
+
+    /// A Flat background's surface: the frame tone, or the two-color gradient when a second color is set.
+    static func surfaceImage(_ hex: String?, hex2: String?, light: Bool) -> CGImage? {
+        if let hex2, !hex2.isEmpty { return meshImage(hex, hex2: hex2, light: light) }
+        return solidImage(nsFrame(nsAccent(hex), light: light))
+    }
+
+    static func solidImage(_ c: NSColor) -> CGImage? {
+        guard let ctx = CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.setFillColor((c.usingColorSpace(.sRGB) ?? c).cgColor); ctx.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
+        return ctx.makeImage()
+    }
+
+    /// Glass's tint color: the frame tone leaning dark (so light text holds over a bright desktop) or pale.
+    static func glassInk(_ accent: NSColor, light: Bool) -> NSColor {
+        let frame = nsFrame(accent, light: light)
+        return frame.blended(withFraction: light ? 0.25 : 0.45, of: light ? .white : .black) ?? frame
+    }
+
+    /// How strongly the tint covers the glass: the inverse of see-through, never fully clear or fully opaque.
+    static func glassTint(_ seeThrough: Double) -> Double { 0.82 - 0.66 * seeThrough }
 
     /// A 135° CSS gradient of the same palette, for HTML surfaces (start page).
     static func cssMesh(_ hex: String?, hex2: String? = nil) -> String {
@@ -326,6 +352,9 @@ final class ChromeBackgroundView: NSView {
         surface.contentsGravity = .resize
         surface.magnificationFilter = .linear
         grain.backgroundColor = NSColor(patternImage: Theme.grain).cgColor
+        // Overlay keeps the surface's own tone (mid-grey grain is neutral) and only adds contrast, so strong grain reads
+        // as texture instead of washing a dark frame toward grey.
+        grain.compositingFilter = "overlayBlendMode"
     }
 
     func apply(hex: String?, hex2: String? = nil, background bg: SpaceBackground, animated: Bool) {
@@ -333,19 +362,18 @@ final class ChromeBackgroundView: NSView {
         glass.appearance = NSAppearance(named: bg.isLight ? .aqua : .darkAqua)
         var image: CGImage?
         var opacity: Float = 1
-        // How strongly the color covers the glass: the inverse of see-through, never fully clear or fully opaque.
-        let tint = 0.82 - 0.66 * bg.seeThrough
+        let tint = Theme.glassTint(bg.seeThrough)
+        let ink = Theme.glassInk(Theme.nsAccent(hex), light: bg.isLight)
         switch bg.style {
         case .flat:
             // One color is a flat tone; a second color turns it into the lit two-color gradient.
-            let second = hex2.flatMap { $0.isEmpty ? nil : $0 }
-            image = second == nil ? Self.flatImage(Theme.nsFrame(hex)) : Theme.meshImage(hex, hex2: second, light: bg.isLight)
+            image = Theme.surfaceImage(hex, hex2: hex2, light: bg.isLight)
         case .glass:
             if #available(macOS 26, *) {
                 // The glass tints itself; a layer on top would only flatten it.
                 image = nil
             } else {
-                image = Self.flatImage(Theme.nsFrame(hex))
+                image = Theme.solidImage(ink)
                 opacity = Float(tint)
             }
         }
@@ -361,22 +389,10 @@ final class ChromeBackgroundView: NSView {
         surface.contents = image
         surface.opacity = opacity
         if #available(macOS 26, *), let g = glass as? NSGlassEffectView {
-            // Tint strength follows the Tint slider: from a whisper of the Space color to a clearly colored pane. The
-            // tint leans dark so the sidebar's light text holds up over a bright desktop.
-            // Dark glass leans toward black so light text holds up over a bright desktop; light glass leans pale.
-            let frame = Theme.nsFrame(hex)
-            let ink = frame.blended(withFraction: bg.isLight ? 0.25 : 0.45, of: bg.isLight ? .white : .black) ?? frame
+            // Tint strength follows the See-through slider: from a clearly colored pane to a whisper of the Space color.
             g.tintColor = bg.isTranslucent ? ink.withAlphaComponent(tint) : nil
         }
-        grain.opacity = bg.style == .flat ? Float(bg.noise * (bg.isLight ? 0.05 : 0.11)) : 0.02
+        grain.opacity = Float(bg.grainOpacity)
         CATransaction.commit()
-    }
-
-    private static func flatImage(_ c: NSColor) -> CGImage? {
-        guard let ctx = CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        ctx.setFillColor((c.usingColorSpace(.sRGB) ?? c).cgColor); ctx.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
-        return ctx.makeImage()
     }
 }
