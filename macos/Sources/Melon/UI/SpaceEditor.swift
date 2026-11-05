@@ -241,12 +241,8 @@ private struct SpaceEditorView: View {
             // Hero
             VStack(spacing: 14) {
                 ZStack {
-                    // The real gradient this Space will wear, so the hero previews the result rather than the raw swatch.
-                    Group {
-                        if let img = Theme.meshImage(accentHex, hex2: bg.style == .flat ? hex2 : nil) {
-                            Image(decorative: img, scale: 1).resizable()
-                        } else { accent }
-                    }
+                    // The surface this Space will wear, so the hero previews the result rather than the raw swatch.
+                    BackgroundSurface(background: bg, hex: accentHex, hex2: bg.style == .flat ? hex2 : nil)
                     .frame(width: 68, height: 68)
                     .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(.white.opacity(0.14), lineWidth: 0.5))
@@ -450,10 +446,8 @@ private struct SpaceEditorView: View {
                         Button {
                             hue = Double(c.hueComponent); sat = Double(c.saturationComponent); bri = Double(c.brightnessComponent)
                         } label: {
-                            Group {
-                                if let img = Theme.meshImage(hex) { Image(decorative: img, scale: 1).resizable() }
-                            }
-                            .frame(width: 20, height: 20).clipShape(Circle())
+                            Circle().fill(Theme.accent(hex))
+                            .frame(width: 20, height: 20)
                                 .overlay(Circle().stroke(.white.opacity(accentHex.caseInsensitiveCompare(hex) == .orderedSame ? 0.95 : 0.1),
                                                          lineWidth: accentHex.caseInsensitiveCompare(hex) == .orderedSame ? 2.5 : 1))
                         }.buttonStyle(.plain)
@@ -528,7 +522,7 @@ private struct SpaceEditorView: View {
                         BackgroundStyleCard(title: style.title, background: preview(style), hex: accentHex,
                                             hex2: style == .flat ? hex2 : nil, selected: bg.style == style,
                                             labelColor: bg.style == style ? EditorTheme.text : EditorTheme.label,
-                                            ringColor: .white.opacity(0.9), height: 74)
+                                            ringColor: .white.opacity(0.9), height: 88)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(style.title) background")
