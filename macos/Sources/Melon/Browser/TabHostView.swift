@@ -456,10 +456,21 @@ private struct EmptyContentView: View {
         let ink: Color = light ? Color(white: 0.09) : .white
         let card = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
         ZStack {
-            // The start page's shade over the window's own background, sunk in by an inner shadow.
-            card.fill((light ? Color.white.opacity(0.46) : Color.black.opacity(0.24))
-                .shadow(.inner(color: .black.opacity(light ? 0.07 : 0.4), radius: 1, y: 1))
-                .shadow(.inner(color: .black.opacity(light ? 0.07 : 0.32), radius: 12, y: 2)))
+            // The start page's shade over the window's own background, with the same few pixels of shadow from the top
+            // edge and a hair from the sides; the card's clip gives the one corner shape.
+            card.fill(light ? Color.white.opacity(0.46) : Color.black.opacity(0.24))
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.black.opacity(light ? 0.07 : 0.26), .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: light ? 5 : 6)
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 0) {
+                LinearGradient(colors: [.black.opacity(light ? 0.035 : 0.12), .clear], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: 3)
+                Spacer(minLength: 0)
+                LinearGradient(colors: [.clear, .black.opacity(light ? 0.035 : 0.12)], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: 3)
+            }
             card.strokeBorder(Color.black.opacity(0.14), lineWidth: 0.5)
             VStack(spacing: 6) {
                 Text(StartPage.dateLine()).font(.system(size: 13)).foregroundStyle(ink.opacity(0.62))

@@ -37,12 +37,14 @@ enum StartPage {
         background: transparent; overflow:hidden; display:flex; align-items:center; justify-content:center;
       }
       /* The page is see-through (the engine clears its base for melon://start): a light or dark shade over the window's
-         own background, sunk in by an inner shadow, rounded like the card that clips it. */
-      .bg { position:fixed; inset:0; pointer-events:none; border-radius:\(Int(Theme.cardRadius))px;
-            background: \(light ? "rgba(255,255,255,.46)" : "rgba(0,0,0,.24)");
-            box-shadow: \(light
-                ? "inset 0 1px 2px rgba(0,0,0,.07), inset 0 2px 24px rgba(0,0,0,.07)"
-                : "inset 0 1px 2px rgba(0,0,0,.4), inset 0 2px 32px rgba(0,0,0,.32)"); }
+         own background, sunk in by a few pixels of shadow falling from the top edge and a hair from the sides. The edges
+         are straight on purpose: the card's own continuous corner clips them, so there is one corner shape, not two. */
+      .bg { position:fixed; inset:0; pointer-events:none;
+            background:
+              linear-gradient(rgba(0,0,0,\(light ? ".07" : ".26")), rgba(0,0,0,0) \(light ? "5px" : "6px")),
+              linear-gradient(90deg, rgba(0,0,0,\(light ? ".035" : ".12")), rgba(0,0,0,0) 3px,
+                              rgba(0,0,0,0) calc(100% - 3px), rgba(0,0,0,\(light ? ".035" : ".12"))),
+              \(light ? "rgba(255,255,255,.46)" : "rgba(0,0,0,.24)"); }
 
       main { position:relative; width:min(600px, calc(100vw - 40px)); display:flex; flex-direction:column; align-items:center;
              transform: translateY(-4vh); }
