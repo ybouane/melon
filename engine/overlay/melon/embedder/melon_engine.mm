@@ -2753,6 +2753,19 @@ function inject(){var page=findAbout(document.documentElement);if(!page||!page.s
     f->ExecuteJavaScriptForTests(kBrandJS, base::NullCallback(),
                                 content::ISOLATED_WORLD_ID_GLOBAL);
   }
+  // The start page (melon://start, loaded as a data: URL with that base) is see-through, so its translucent shade sits
+  // over the window's own background; every other page keeps Chrome's opaque base. Set before commit on the frame that
+  // will commit (a data: load may swap to a new process and view), and again after, so neither view flashes white.
+  void ReadyToCommitNavigation(content::NavigationHandle* handle) override {
+    if (handle->IsInPrimaryMainFrame()) {
+      ApplyPageBackground(handle, handle->GetRenderFrameHost());
+    }
+  }
+  void DidFinishNavigation(content::NavigationHandle* handle) override {
+    if (handle->IsInPrimaryMainFrame() && handle->HasCommitted() && web_contents()) {
+      ApplyPageBackground(handle, web_contents()->GetPrimaryMainFrame());
+    }
+  }
   void LoadProgressChanged(double progress) override { Emit(progress); }
   void NavigationEntryCommitted(
       const content::LoadCommittedDetails& details) override {
@@ -2777,6 +2790,19 @@ function inject(){var page=findAbout(document.documentElement);if(!page||!page.s
   }
 
  private:
+  void ApplyPageBackground(content::NavigationHandle* handle, content::RenderFrameHost* frame) {
+    const GURL& base = handle->GetBaseURLForDataURL();
+    const bool clear = handle->GetURL().SchemeIs("data") && base.SchemeIs("melon") && base.host() == "start";
+    if (!clear && !transparent_) {
+      return;
+    }
+    transparent_ = clear;
+    web_contents()->SetPageBaseBackgroundColor(clear ? std::optional<SkColor>(SK_ColorTRANSPARENT) : std::nullopt);
+    if (content::RenderWidgetHostView* view = frame ? frame->GetView() : nullptr) {
+      view->SetBackgroundColor(clear ? SK_ColorTRANSPARENT : SK_ColorWHITE);
+    }
+  }
+
   // Encode a decoded favicon gfx::Image as a `data:image/png;base64,...` URL (the Swift shell's
   // AsyncImage renders a data: URL directly). Returns nil if the image is empty/unencodable.
   static NSString* EncodeFaviconDataURL(const gfx::Image& image) {
@@ -2829,6 +2855,7 @@ function inject(){var page=findAbout(document.documentElement);if(!page||!page.s
   raw_ptr<favicon::FaviconDriver> favicon_driver_ = nullptr;  // not owned; removed in dtor.
   scoped_refptr<MediaStreamCaptureIndicator> capture_indicator_;  // observer removed in dtor.
   NSString* __strong favicon_data_url_ = nil;  // cached data: URL of the latest favicon.
+  bool transparent_ = false;                   // the page base is see-through (the start page).
 };
 
 // ── Chrome Web Store "Add to Chrome" → real install (Mode B, TASK 3) ─────────────────────────────
