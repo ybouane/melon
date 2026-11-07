@@ -316,26 +316,20 @@ struct SidebarView: View {
         }
     }
 
-    /// A persistent split group, surfaced in the sidebar as ONE combined pill with its tabs side by side
-    /// (Arc): each is a compact chip — favicon + truncated title + a ✕ that removes just that pane.
-    /// Tapping a chip selects it (restoring the split + focusing that pane). Shown whether or not the
-    /// split is the active view, so switching tabs never flattens the group. The focused pane's chip is
-    /// highlighted; the whole pill is tinted when this split is the active content.
+    /// A persistent split group, surfaced in the sidebar as ONE combined pill. How it draws inside is the Split tabs
+    /// setting (SplitTabStyle): a mini-map of chips, a group of rows, or a grid card, with Hybrid choosing per layout.
+    /// Tapping a pane selects it (restoring the split + focusing that pane). Shown whether or not the split is the active
+    /// view, so switching tabs never flattens the group. The focused pane is highlighted; the whole pill is tinted when
+    /// this split is the active content.
     @ViewBuilder private func splitGroupPill(_ members: [TabInfo], gid: UUID) -> some View {
         let isActiveSplit = browser.isSplit && members.contains { $0.id == browser.activeTabId }
-        // Render the group as a MINI-MAP of the actual grid: nested rows/columns of chips mirroring the
-        // pane tree, so a 2-D layout (e.g. A B / C B) reads at a glance in the sidebar.
         let tree = browser.paneTreeForGroup(gid, members: members.map { $0.id })
+            ?? PaneNode.flat(members.map(\.id), axis: .horizontal)
+        // The pane the group reopens on: the active one, else the member used most recently.
+        let ids = Set(members.map(\.id))
+        let focused = browser.mru.first(where: ids.contains) ?? tree?.readingOrder.first ?? members[0].id
         Group {
-            if let tree { SplitTreeView(node: tree, browser: browser) }
-            else {                                    // fallback: a simple row of chips
-                HStack(spacing: 3) {
-                    ForEach(members, id: \.id) { t in
-                        SplitPaneChip(tab: t, active: t.id == browser.activeTabId,
-                                      focus: { browser.select(t.id) }, closePane: { browser.closePane(t.id) })
-                    }
-                }
-            }
+            if let tree { SplitGroupBody(tree: tree, focused: focused, browser: browser) }
         }
         .padding(3)
         .background(RoundedRectangle(cornerRadius: 11).fill(Theme.framePill(spaceAccent, active: isActiveSplit)))
@@ -343,9 +337,7 @@ struct SidebarView: View {
         // Clicking the pill WRAPPER (anywhere not on a chip) switches to this split — restoring it + focusing
         // a member. Chips keep their own tap (the inner gesture wins), so a chip still focuses just that pane.
         .onTapGesture {
-            if !members.contains(where: { $0.id == browser.activeTabId }), let first = members.first {
-                browser.select(first.id)
-            }
+            if !members.contains(where: { $0.id == browser.activeTabId }) { browser.select(focused) }
         }
         .padding(.vertical, 3)
         .accessibilityElement(children: .contain)
@@ -1178,54 +1170,79 @@ private struct PinnedTile: View {
     }
 }
 
-/// One pane chip inside the sidebar's combined split pill (Arc): favicon + truncated title + a ✕ that
-/// removes just this pane. Equal-width so the chips split the pill; tap focuses the pane.
-/// Recursively renders a pane-layout tree as nested rows (horizontal splits) / columns (vertical splits)
-/// of chips — a sidebar mini-map that mirrors the on-screen grid (so `A B / C B` reads as a column of
-/// [A over C] beside B).
-private struct SplitTreeView: View {
-    let node: PaneNode
+/// The inside of a split group's sidebar pill, drawn in the Split tabs style. Hybrid keeps chips for two columns or two
+/// rows, where titles still fit, and uses the grid card for three panes or a mixed layout.
+private struct SplitGroupBody: View {
+    let tree: PaneNode
+    /// The pane the group reopens on (the active one when the split is showing).
+    let focused: UUID
     @ObservedObject var browser: BrowserModel
+
     var body: some View {
-        if let id = node.tabId {
-            if let tab = browser.info(id) {
-                SplitPaneChip(tab: tab, active: id == browser.activeTabId,
-                              focus: { browser.select(id) }, closePane: { browser.closePane(id) })
-            }
-        } else if node.axis == .horizontal {
-            HStack(spacing: 2) {
-                ForEach(node.children.indices, id: \.self) { i in SplitTreeView(node: node.children[i], browser: browser) }
-            }
-        } else {
-            VStack(spacing: 2) {
-                ForEach(node.children.indices, id: \.self) { i in SplitTreeView(node: node.children[i], browser: browser) }
-            }
+        switch drawing {
+        case .map, .hybrid: SplitMapView(tree: tree, browser: browser)
+        case .rows: SplitRowsView(tree: tree, browser: browser)
+        case .card: SplitCardView(tree: tree, focused: focused, browser: browser)
         }
+    }
+
+    private var drawing: SplitTabStyle {
+        let style = Theme.look.splitTabs
+        return style == .hybrid ? (tree.isSimplePair ? .map : .card) : style
     }
 }
 
+private func paneTitle(_ tab: TabInfo) -> String { tab.title.isEmpty ? "New Tab" : tab.title }
+
+/// The grid's real shape: each pane a chip in its cell, sized by the split's fractions, so a pane spanning two rows is
+/// drawn two rows tall. Rows get a slightly shorter chip once there is more than one.
+private struct SplitMapView: View {
+    let tree: PaneNode
+    @ObservedObject var browser: BrowserModel
+
+    var body: some View {
+        let rows = tree.rowCount, compact = rows > 1
+        let rowHeight: CGFloat = compact ? 26 : 30
+        GeometryReader { geo in
+            ZStack(alignment: .topLeading) {
+                ForEach(tree.leafRects(in: CGRect(origin: .zero, size: geo.size), gap: 2), id: \.id) { cell in
+                    if let tab = browser.info(cell.id) {
+                        SplitPaneChip(tab: tab, active: cell.id == browser.activeTabId, height: cell.rect.height, compact: compact,
+                                      focus: { browser.select(cell.id) }, closePane: { browser.closePane(cell.id) })
+                            .frame(width: cell.rect.width, height: cell.rect.height)
+                            .offset(x: cell.rect.minX, y: cell.rect.minY)
+                    }
+                }
+            }
+        }
+        .frame(height: CGFloat(rows) * rowHeight + CGFloat(rows - 1) * 2)
+    }
+}
+
+/// One pane chip in the mini-map: favicon + truncated title + a ✕ on hover that removes just this pane. Collapses
+/// with its width so a dense grid never overflows: full → icon + ✕ → icon only.
 private struct SplitPaneChip: View {
     let tab: TabInfo
     let active: Bool
+    var height: CGFloat = 30
+    var compact = false
     var focus: () -> Void
     var closePane: () -> Void
     @State private var hover = false
     @Environment(\.spaceAccentHex) private var accentHex
 
     var body: some View {
-        // Collapse progressively with the allotted width so chips in a dense/nested grid never overflow and
-        // clip the sidebar: full (icon + title + ✕) → icon + ✕ → icon only.
         GeometryReader { geo in
             let w = geo.size.width
             // A title needs room for a real word: below ~6 characters a centered icon (with a tooltip) reads better
-            // than "Ter…". ✕ appears on hover only.
-            let showTitle = w >= 82
+            // than "Ter…".
+            let showTitle = w >= (compact ? 74 : 82)
             let showClose = w >= 46 && hover
             HStack(spacing: showTitle ? 6 : 0) {
-                Favicon(tab: tab, size: 15)
+                Favicon(tab: tab, size: compact ? 13 : 15)
                 if showTitle {
-                    Text(tab.title.isEmpty ? "New Tab" : tab.title)
-                        .font(.system(size: 12))
+                    Text(paneTitle(tab))
+                        .font(.system(size: compact ? 11.5 : 12))
                         .foregroundStyle(active ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex))
                         .lineLimit(1).truncationMode(.tail)
                 }
@@ -1239,19 +1256,145 @@ private struct SplitPaneChip: View {
                     .accessibilityLabel("Remove \(tab.title.isEmpty ? "tab" : tab.title) from split")
                 }
             }
-            .padding(.leading, showTitle ? 8 : 0).padding(.trailing, showClose ? 3 : 0).padding(.vertical, 6)
-            .frame(width: w, height: 30, alignment: showTitle || showClose ? .leading : .center)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.framePill(accentHex, active: active)))
+            .padding(.leading, showTitle ? (compact ? 7 : 8) : 0).padding(.trailing, showClose ? 3 : 0)
+            .frame(width: w, height: height, alignment: showTitle || showClose ? .leading : .center)
+            .background(RoundedRectangle(cornerRadius: compact ? 7 : 8).fill(Theme.framePill(accentHex, active: active || hover)))
             .contentShape(Rectangle())
             .onTapGesture(perform: focus)
             .onHover { hover = $0 }
-            .help(tab.title.isEmpty ? "New Tab" : tab.title)
+            .help(paneTitle(tab))
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("Split pane: " + (tab.title.isEmpty ? "New Tab" : tab.title))
+            .accessibilityLabel("Split pane: " + paneTitle(tab))
             .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction(.default, focus)
         }
-        .frame(height: 30)
+        .frame(height: height)
+    }
+}
+
+/// The split as a small group, like a folder: a header with the layout, then each pane as a full tab row whose glyph
+/// marks where it sits.
+private struct SplitRowsView: View {
+    let tree: PaneNode
+    @ObservedObject var browser: BrowserModel
+    @Environment(\.spaceAccentHex) private var accentHex
+
+    var body: some View {
+        let order = tree.readingOrder
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 7) {
+                SplitGlyph(tree: tree, ink: Theme.frameTextMuted(accentHex)).frame(width: 16, height: 12)
+                Text("Split · \(order.count) panes").font(.system(size: 11.5)).foregroundStyle(Theme.frameTextFaint(accentHex))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8).frame(height: 24)
+            ForEach(order, id: \.self) { id in
+                if let tab = browser.info(id) {
+                    SplitPaneRow(tab: tab, tree: tree, active: id == browser.activeTabId,
+                                 focus: { browser.select(id) }, closePane: { browser.closePane(id) })
+                }
+            }
+        }
+    }
+}
+
+private struct SplitPaneRow: View {
+    let tab: TabInfo
+    let tree: PaneNode
+    let active: Bool
+    var focus: () -> Void
+    var closePane: () -> Void
+    @State private var hover = false
+    @Environment(\.spaceAccentHex) private var accentHex
+
+    var body: some View {
+        HStack(spacing: 8) {
+            SplitGlyph(tree: tree, lit: tab.id, ink: Theme.frameText(accentHex)).frame(width: 13, height: 10)
+            Favicon(tab: tab, size: 15)
+            Text(paneTitle(tab)).font(.system(size: 12.5))
+                .foregroundStyle(active ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex))
+                .lineLimit(1).truncationMode(.tail)
+            Spacer(minLength: 0)
+            if hover {
+                Button(action: closePane) {
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).help("Remove from split")
+                .accessibilityLabel("Remove \(paneTitle(tab)) from split")
+            }
+        }
+        .padding(.leading, 9).padding(.trailing, 4).frame(height: 28)
+        .background(RoundedRectangle(cornerRadius: 8)
+            .fill(active || hover ? Theme.framePill(accentHex, active: active) : .clear))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: focus)
+        .onHover { hover = $0 }
+        .help(paneTitle(tab))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Split pane: " + paneTitle(tab))
+        .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction(.default, focus)
+    }
+}
+
+/// One two-line row for any layout: a tiny grid of the panes' icons in their real positions (each one clickable), the
+/// focused pane's title, and the names of the rest.
+private struct SplitCardView: View {
+    let tree: PaneNode
+    let focused: UUID
+    @ObservedObject var browser: BrowserModel
+    @Environment(\.spaceAccentHex) private var accentHex
+
+    var body: some View {
+        let others = tree.readingOrder.filter { $0 != focused }.compactMap { browser.info($0) }.map(paneTitle)
+        HStack(spacing: 10) {
+            ZStack(alignment: .topLeading) {
+                ForEach(tree.leafRects(in: CGRect(x: 0, y: 0, width: 46, height: 34), gap: 2), id: \.id) { cell in
+                    if let tab = browser.info(cell.id) {
+                        SplitCardCell(tab: tab, size: cell.rect.size, on: cell.id == focused, focus: { browser.select(cell.id) })
+                            .offset(x: cell.rect.minX, y: cell.rect.minY)
+                    }
+                }
+            }
+            .frame(width: 46, height: 34, alignment: .topLeading)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(browser.info(focused).map(paneTitle) ?? "Split").font(.system(size: 12.5))
+                    .foregroundStyle(Theme.frameText(accentHex)).lineLimit(1).truncationMode(.tail)
+                Text("with " + others.joined(separator: ", ")).font(.system(size: 11))
+                    .foregroundStyle(Theme.frameTextFaint(accentHex)).lineLimit(1).truncationMode(.tail)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, 4).padding(.trailing, 8).frame(height: 44)
+        .contentShape(Rectangle())
+        .onTapGesture { browser.select(focused) }
+    }
+}
+
+private struct SplitCardCell: View {
+    let tab: TabInfo
+    let size: CGSize
+    let on: Bool
+    var focus: () -> Void
+    @State private var hover = false
+    @Environment(\.spaceAccentHex) private var accentHex
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 4, style: .continuous)
+            .fill(Theme.framePill(accentHex, active: on || hover))
+            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .strokeBorder(Theme.frameTextFaint(accentHex), lineWidth: 1).opacity(on ? 1 : 0))
+            .overlay(Favicon(tab: tab, size: max(6, min(12, size.height - 4, size.width - 4))))
+            .frame(width: size.width, height: size.height)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: focus)
+            .onHover { hover = $0 }
+            .help(paneTitle(tab))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Split pane: " + paneTitle(tab))
+            .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction(.default, focus)
     }
 }
 

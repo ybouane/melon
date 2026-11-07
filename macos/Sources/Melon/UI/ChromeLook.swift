@@ -31,6 +31,29 @@ enum TabDensity: String, CaseIterable, Identifiable {
     var rowHeight: CGFloat { self == .compact ? 28 : self == .regular ? 32 : 36 }
 }
 
+/// How a split shows in the sidebar. Hybrid keeps side-by-side chips for two columns or two rows and switches to the grid
+/// card for three panes or a mixed layout; the others use one drawing for every layout.
+enum SplitTabStyle: String, CaseIterable, Identifiable {
+    case hybrid, map, rows, card
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .hybrid: return "Hybrid"
+        case .map: return "Mini-map"
+        case .rows: return "Rows"
+        case .card: return "Grid card"
+        }
+    }
+    var summary: String {
+        switch self {
+        case .hybrid: return "Chips with titles for two columns or two rows, and the grid card once there are three panes or a mix."
+        case .map: return "The split's real shape: every pane is a chip in its place, and a pane that spans two rows is drawn two rows tall."
+        case .rows: return "Like a folder: each pane is a full tab row with its title, marked with where it sits in the split."
+        case .card: return "One two-line row for any layout: the panes' icons in their positions, the focused pane's title, and the others' names."
+        }
+    }
+}
+
 /// Which theme the mini apps (agent, terminal, editor, files, git…) use. Match follows the Space's background.
 enum ToolTheme: String, CaseIterable, Identifiable {
     case match, dark, light
@@ -108,6 +131,7 @@ struct ChromeLook {
     var cardInset: CGFloat = 8
     var cardRadius: CGFloat = 11
     var density: TabDensity = .regular
+    var splitTabs: SplitTabStyle = .hybrid
     /// The active Space's colors, for surfaces that have no direct access to the Space (command bar, start page).
     var accentHex: String?
     var accent2Hex: String?

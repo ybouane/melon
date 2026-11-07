@@ -29,6 +29,7 @@ final class Prefs: ObservableObject {
     @Published var cardRadius: Double { didSet { d.set(cardRadius, forKey: "cardRadius"); notifyAppearance() } }
     @Published var tabDensity: TabDensity { didSet { d.set(tabDensity.rawValue, forKey: "tabDensity"); notifyAppearance() } }
     @Published var toolTheme: ToolTheme { didSet { d.set(toolTheme.rawValue, forKey: "toolTheme"); notifyAppearance() } }
+    @Published var splitTabStyle: SplitTabStyle { didSet { d.set(splitTabStyle.rawValue, forKey: "splitTabStyle"); notifyAppearance() } }
 
     private init() {
         searchEngine = d.string(forKey: "searchEngine") ?? "Google"
@@ -54,6 +55,7 @@ final class Prefs: ObservableObject {
         cardRadius = amount("cardRadius") ?? 11
         tabDensity = TabDensity(rawValue: stored("tabDensity") ?? "") ?? .regular
         toolTheme = ToolTheme(rawValue: stored("toolTheme") ?? "") ?? .match
+        splitTabStyle = SplitTabStyle(rawValue: stored("splitTabStyle") ?? "") ?? .hybrid
         syncLook()
     }
 
@@ -65,6 +67,7 @@ final class Prefs: ObservableObject {
         Theme.look.cardInset = CGFloat(cardInset)
         Theme.look.cardRadius = CGFloat(cardRadius)
         Theme.look.density = tabDensity
+        Theme.look.splitTabs = splitTabStyle
     }
 
     /// What the mini apps should render as right now.
@@ -81,6 +84,7 @@ final class Prefs: ObservableObject {
         background = SpaceBackground()
         addressPlacement = .top; tabPillStyle = .soft; spaceSwitcherStyle = .tiles
         cardInset = 8; cardRadius = 11; tabDensity = .regular; toolTheme = .match
+        splitTabStyle = .hybrid
     }
 
     private func notifyAppearance() { syncLook(); NotificationCenter.default.post(name: .melonAppearanceChanged, object: nil) }
@@ -146,6 +150,7 @@ private struct SettingsView: View {
                 }
                 segmented("Active tab", $prefs.tabPillStyle) { $0.title }
                 segmented("Tab rows", $prefs.tabDensity) { $0.title }
+                SplitTabStylePicker(style: $prefs.splitTabStyle, hex: "3E9B8F", background: prefs.background)
                 segmented("Space switcher", $prefs.spaceSwitcherStyle) { $0.title }
                 pointsRow("Page margin", "rectangle.inset.filled", value: $prefs.cardInset, range: 3...18)
                 pointsRow("Page corners", "app", value: $prefs.cardRadius, range: 0...22)
