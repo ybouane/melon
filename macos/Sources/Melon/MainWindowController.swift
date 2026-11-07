@@ -244,6 +244,29 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 NSLog("[Melon] vsplit-test: built")
             }
         }
+        // Dev: --melon-test-splits builds one split of each kind (two columns, two rows, a column beside a stack, a 2×2
+        // grid) from the local lab pages, so the sidebar's split tabs can be screenshot in every Split tabs style.
+        if CommandLine.arguments.contains("--melon-test-splits") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6.5) { [weak self] in
+                guard let self else { return }
+                let site = { (s: String) in URL(string: "http://\(s).localhost:18790/lab/\(s).html")! }
+                @MainActor func pair(_ a: String, _ b: String, _ edge: PaneEdge) -> (UUID, UUID) {
+                    let x = self.browser.newTab(url: site(a))
+                    let y = self.browser.newTab(url: site(b), activate: false)
+                    self.browser.splitWithTab(y, onEdgeOf: x, edge: edge)
+                    return (x, y)
+                }
+                _ = pair("docs", "code", .right)
+                _ = pair("mail", "dash", .bottom)
+                let (e, f) = pair("notes", "shop", .right)
+                self.browser.splitWithTab(self.browser.newTab(url: site("code"), activate: false), onEdgeOf: f, edge: .bottom)
+                let (g, h) = pair("dash", "mail", .right)
+                self.browser.splitWithTab(self.browser.newTab(url: site("docs"), activate: false), onEdgeOf: g, edge: .bottom)
+                self.browser.splitWithTab(self.browser.newTab(url: site("notes"), activate: false), onEdgeOf: h, edge: .bottom)
+                self.browser.select(e)
+                NSLog("[Melon] splits-test: built")
+            }
+        }
         // Dev: --melon-test-littlearc opens a Little Arc peek window (to screenshot it).
         if let peek = Self.argValue("--melon-test-littlearc") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5.5) { [weak self] in
