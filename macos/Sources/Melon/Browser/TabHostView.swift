@@ -453,17 +453,14 @@ private struct EmptyContentView: View {
     @ObservedObject var browser: BrowserModel
     var body: some View {
         let light = Theme.isLight
-        let p = StartPage.nativePalette(Theme.look.accentHex, light: light)
         let ink: Color = light ? Color(white: 0.09) : .white
+        let card = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
         ZStack {
-            Color(nsColor: p.base)
-            GeometryReader { g in
-                let r = max(g.size.width, g.size.height)
-                RadialGradient(colors: [Color(nsColor: p.glow1), .clear], center: UnitPoint(x: 0.18, y: 0.08),
-                               startRadius: 0, endRadius: r * 0.6)
-                RadialGradient(colors: [Color(nsColor: p.glow2), .clear], center: UnitPoint(x: 0.88, y: 0.92),
-                               startRadius: 0, endRadius: r * 0.6)
-            }
+            // The start page's shade over the window's own background, sunk in by an inner shadow.
+            card.fill((light ? Color.white.opacity(0.46) : Color.black.opacity(0.24))
+                .shadow(.inner(color: .black.opacity(light ? 0.07 : 0.4), radius: 1, y: 1))
+                .shadow(.inner(color: .black.opacity(light ? 0.07 : 0.32), radius: 12, y: 2)))
+            card.strokeBorder(Color.black.opacity(0.14), lineWidth: 0.5)
             VStack(spacing: 6) {
                 Text(StartPage.dateLine()).font(.system(size: 13)).foregroundStyle(ink.opacity(0.62))
                 Text(StartPage.greeting()).font(.system(size: 34, weight: .semibold)).tracking(-1)
@@ -478,7 +475,7 @@ private struct EmptyContentView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // A card on the Space color, like a web page would be.
-        .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .clipShape(card)
         .padding(Theme.cardInset)
     }
     private func hint(_ key: String, _ label: String, _ ink: Color) -> some View {
@@ -568,6 +565,10 @@ final class PaneView: NSView {
     private let headerHost: DragHostingView<PaneHeader>
     private let toolHeaderHost: DragHostingView<ToolHeader>
     private let card = NSView()
+    /// The card's drop shadow, masked to outside the card: a shadow from a path also fills the path, which would darken
+    /// a see-through page (the start page) from underneath.
+    private let shadowLayer = CALayer()
+    private let shadowMask = CAShapeLayer()
     private var content: NSView?
     private var devToolsView: NSView?
     private var ringShown = false
@@ -613,13 +614,16 @@ final class PaneView: NSView {
         self.toolHeaderHost = DragHostingView(rootView: ToolHeader(browser: browser, tabId: tabId))
         super.init(frame: .zero)
         wantsLayer = true
-        // Soft drop shadow so the card floats (Arc). The shadow lives on the pane layer; the rounded
-        // card sits on top. Its path is set in layout().
-        layer?.shadowColor = NSColor.black.cgColor
+        // Soft drop shadow so the card floats (Arc). The shadow lives on a layer under the rounded card; its path and
+        // mask are set in layout().
+        shadowLayer.shadowColor = NSColor.black.cgColor
         // Kept inside the card's margin: the split clips this pane, so a wider blur was cut into a hard line beside the sidebar.
-        layer?.shadowOpacity = 0.20
-        layer?.shadowRadius = 4
-        layer?.shadowOffset = NSSize(width: 0, height: -1)
+        shadowLayer.shadowOpacity = 0.20
+        shadowLayer.shadowRadius = 4
+        shadowLayer.shadowOffset = NSSize(width: 0, height: -1)
+        shadowMask.fillRule = .evenOdd
+        shadowLayer.mask = shadowMask
+        layer?.insertSublayer(shadowLayer, at: 0)
         card.wantsLayer = true
         card.layer?.cornerCurve = .continuous
         card.layer?.cornerRadius = Theme.cardRadius
@@ -748,7 +752,7 @@ final class PaneView: NSView {
             toolHeaderHost.isHidden = true
             card.frame = bounds
             content?.frame = card.bounds
-            layer?.shadowPath = nil
+            shadowLayer.shadowPath = nil
             return
         }
         // Restore the correct header on exit (fullscreen hid both; setToolMode set which one shows). When
@@ -798,8 +802,16 @@ final class PaneView: NSView {
         } else {
             content?.frame = card.bounds
         }
-        layer?.shadowPath = CGPath(roundedRect: card.frame, cornerWidth: Theme.cardRadius,
-                                   cornerHeight: Theme.cardRadius, transform: nil)
+        let cardPath = CGPath(roundedRect: card.frame, cornerWidth: Theme.cardRadius, cornerHeight: Theme.cardRadius, transform: nil)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if layer?.sublayers?.first !== shadowLayer { layer?.insertSublayer(shadowLayer, at: 0) }   // stays under the card
+        shadowLayer.frame = bounds
+        shadowLayer.shadowPath = cardPath
+        let outside = CGMutablePath()
+        outside.addRect(bounds.insetBy(dx: -20, dy: -20))
+        outside.addPath(cardPath)
+        shadowMask.path = outside
+        CATransaction.commit()
     }
 
     // The pane never auto-moves the window from its background — only the explicit top strip below does, so

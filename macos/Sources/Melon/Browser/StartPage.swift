@@ -34,20 +34,15 @@ enum StartPage {
       body {
         font: 14px/1.4 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
         color: rgba(var(--ink),.94); -webkit-font-smoothing: antialiased;
-        background: \(p.base); overflow:hidden; display:flex; align-items:center; justify-content:center;
+        background: transparent; overflow:hidden; display:flex; align-items:center; justify-content:center;
       }
-      /* Two soft glows in the Space's color and a cooler neighbour, drifting very slowly; then grain and a vignette. */
-      .bg, .bg::before, .bg::after { position:fixed; inset:0; pointer-events:none; }
-      .bg { background:
-              radial-gradient(60% 55% at 18% 8%, \(p.glow1) 0%, transparent 70%),
-              radial-gradient(55% 60% at 88% 92%, \(p.glow2) 0%, transparent 72%),
-              radial-gradient(40% 40% at 70% 20%, \(p.glow3) 0%, transparent 70%);
-            animation: drift 38s ease-in-out infinite alternate; }
-      .bg::before { content:""; opacity:\(light ? ".05" : ".09"); mix-blend-mode:\(light ? "multiply" : "overlay");
-        background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .5  0 0 0 0 .5  0 0 0 0 .5  0 0 0 1 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
-      .bg::after { content:""; background: radial-gradient(120% 90% at 50% 40%, transparent 55%, \(p.vignette) 100%); }
-      @keyframes drift { from { transform: scale(1) translate3d(0,0,0); } to { transform: scale(1.08) translate3d(-2%,1.5%,0); } }
-      @media (prefers-reduced-motion: reduce) { .bg { animation:none; } }
+      /* The page is see-through (the engine clears its base for melon://start): a light or dark shade over the window's
+         own background, sunk in by an inner shadow, rounded like the card that clips it. */
+      .bg { position:fixed; inset:0; pointer-events:none; border-radius:\(Int(Theme.cardRadius))px;
+            background: \(light ? "rgba(255,255,255,.46)" : "rgba(0,0,0,.24)");
+            box-shadow: \(light
+                ? "inset 0 1px 2px rgba(0,0,0,.07), inset 0 2px 24px rgba(0,0,0,.07)"
+                : "inset 0 1px 2px rgba(0,0,0,.4), inset 0 2px 32px rgba(0,0,0,.32)"); }
 
       main { position:relative; width:min(600px, calc(100vw - 40px)); display:flex; flex-direction:column; align-items:center;
              transform: translateY(-4vh); }
@@ -176,42 +171,22 @@ enum StartPage {
         return u.scheme == base.scheme && u.host == base.host && u.port == base.port
     }
 
-    struct Palette { var base, glow1, glow2, glow3, vignette, ring, ringSoft: String }
+    struct Palette { var ring, ringSoft: String }
 
-    /// The page's colors from the Space's hue: a deep base, the hue itself and a cooler neighbour as glows. (The chrome's
-    /// mesh shifts its warm stop toward yellow, which turns greens olive — fine for a 40pt sidebar, muddy full-page.)
-    /// The same base and glows as native colors, for the empty-Space view that stands in for this page.
-    static func nativePalette(_ hex: String?, light: Bool) -> (base: NSColor, glow1: NSColor, glow2: NSColor) {
-        func color(_ css: String) -> NSColor {
-            let v = css.dropFirst(5).dropLast().split(separator: ",").map { Double($0.trimmingCharacters(in: .whitespaces)) ?? 0 }
-            return NSColor(srgbRed: v[0] / 255, green: v[1] / 255, blue: v[2] / 255, alpha: v[3])
-        }
-        let p = palette(hex, light: light)
-        return (color(p.base), color(p.glow1), color(p.glow2))
-    }
-
+    /// The focus ring's colors from the Space's hue; the page itself has no color of its own, it shades the window's.
     static func palette(_ hex: String?, light: Bool) -> Palette {
         let c = Theme.nsAccent(hex).usingColorSpace(.sRGB) ?? .gray
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         c.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
         let neutral = s < 0.14
         let sat = neutral ? s : min(0.78, max(0.5, s))
-        // The second glow leans toward blue whichever side of it the hue is on, so it reads cooler and never muddy.
-        let cool: CGFloat = h >= 0.6 || h < 0.08 ? -0.08 : 0.08
-        func hsla(_ dh: CGFloat, _ sat: CGFloat, _ bri: CGFloat, _ alpha: CGFloat) -> String {
-            var nh = (h + dh).truncatingRemainder(dividingBy: 1); if nh < 0 { nh += 1 }
-            let col = NSColor(calibratedHue: nh, saturation: sat, brightness: bri, alpha: 1).usingColorSpace(.sRGB) ?? .gray
+        func hsla(_ sat: CGFloat, _ bri: CGFloat, _ alpha: CGFloat) -> String {
+            let col = NSColor(calibratedHue: h, saturation: sat, brightness: bri, alpha: 1).usingColorSpace(.sRGB) ?? .gray
             return String(format: "rgba(%d,%d,%d,%.2f)", Int(col.redComponent * 255), Int(col.greenComponent * 255),
                           Int(col.blueComponent * 255), alpha)
         }
-        if light {
-            return Palette(base: hsla(0, sat * 0.12, 0.975, 1), glow1: hsla(0, sat * 0.55, 0.95, 0.9),
-                           glow2: hsla(cool, sat * 0.45, 0.95, 0.8), glow3: hsla(0.04, sat * 0.3, 1, 0.7),
-                           vignette: hsla(0, sat * 0.25, 0.88, 0.5), ring: hsla(0, sat, 0.55, 0.9), ringSoft: hsla(0, sat, 0.6, 0.18))
-        }
-        return Palette(base: hsla(0, sat * 0.55, 0.075, 1), glow1: hsla(0, sat, 0.42, 0.75),
-                       glow2: hsla(cool, sat * 0.95, 0.34, 0.6), glow3: hsla(0.03, sat * 0.7, 0.5, 0.22),
-                       vignette: "rgba(0,0,0,.42)", ring: hsla(0, sat * 0.75, 0.82, 0.85), ringSoft: hsla(0, sat, 0.7, 0.18))
+        return light ? Palette(ring: hsla(sat, 0.55, 0.9), ringSoft: hsla(sat, 0.6, 0.18))
+                     : Palette(ring: hsla(sat * 0.75, 0.82, 0.85), ringSoft: hsla(sat, 0.7, 0.18))
     }
 
     struct Site { var url, title, name, letter: String; var hue: Int; var icon: FaviconStore.Icon? = nil }
