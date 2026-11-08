@@ -16,8 +16,8 @@ macos/    Native macOS shell — Swift, AppKit-cored + SwiftUI islands.
           embeds the engine's Chromium views as NSViews, launches the Core.
 
 engine/   Chromium fork — based on ungoogled-chromium (de-Googled Chromium),
-          + a small set of Melon patches: chrome://melon overlay and keyless
-          Web-Store extension enablement (derived from ungoogled-chromium, GPL-3.0).
+          + a small set of Melon patches and the engine overlay (Mode-B embedder,
+          chrome://melon, keyless Web-Store extension installs).
           Patches + overlay + build automation; macOS packaging/notarization.
 
 core/     The Core — Node + TypeScript. One independent module per app
@@ -93,13 +93,12 @@ for what currently builds, runs, and is verified vs. what is scaffolded.
 
 ## License
 
-The engine layer is **GPL-3.0** — Melon is based on **ungoogled-chromium** (BSD-3 + Chromium's
-licenses) and includes a few patches **derived from ungoogled-chromium** (GPL-3.0), so the engine layer is
-GPL-3.0 as a whole. The Workspace (Core, apps, packages) and the native shell run in **separate
-processes** so they may carry their own license; the IPC boundary is the separation line
-([PLAN.md §15, §18.3](PLAN.md)). Pending legal review.
+Melon is licensed under the [Apache License 2.0](LICENSE) — the shell, the engine overlay and patches,
+the Core, the web tools and the packages. It builds on Chromium and ungoogled-chromium, which keep their
+own BSD-style licenses and third-party notices (see [NOTICE](NOTICE)).
 
-**Credits:** [ungoogled-chromium](https://github.com/ungoogled-software/ungoogled-chromium) (base),
+The Melon name and logo are not covered by the license; forks must use their own.
+
+**Credits:** [ungoogled-chromium](https://github.com/ungoogled-software/ungoogled-chromium) (base) and
 [ungoogled-chromium-macos](https://github.com/ungoogled-software/ungoogled-chromium-macos) (macOS
-packaging), and [ungoogled-chromium](https://github.com/ungoogled-software/ungoogled-chromium) (the keyless Web-Store enablement
-patches we adapt).
+packaging).

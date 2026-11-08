@@ -1,4 +1,4 @@
-// Copyright 2026 The Melon Authors. GPL-3.0 (engine layer — PLAN.md §15, §16).
+// Copyright 2026 The Melon Authors. Licensed under the Apache License, Version 2.0.
 //
 // See melon_main_delegate.h for the contract.
 

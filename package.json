@@ -2,8 +2,8 @@
   "name": "melon",
   "version": "0.0.1",
   "private": true,
-  "description": "Melon \u2014 an AI-first, project-centric, Chromium-based browser (native macOS shell + ungoogled-chromium engine fork + Node/TS Core). See PLAN.md.",
-  "license": "GPL-3.0-or-later",
+  "description": "Melon \u2014 an AI-first, project-centric, Chromium-based browser (native macOS shell + ungoogled-chromium engine + Node/TS Core). See PLAN.md.",
+  "license": "Apache-2.0",
   "packageManager": "pnpm@9.15.9",
   "engines": {
     "node": ">=20.10.0"

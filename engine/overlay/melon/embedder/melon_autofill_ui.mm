@@ -1,4 +1,4 @@
-// Copyright 2026 The Melon Authors. GPL-3.0 (engine layer). See melon_autofill_ui.h.
+// Copyright 2026 The Melon Authors. Licensed under the Apache License, Version 2.0.
 
 #include "melon/embedder/melon_autofill_ui.h"
 

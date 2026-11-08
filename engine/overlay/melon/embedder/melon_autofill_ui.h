@@ -1,4 +1,4 @@
-// Copyright 2026 The Melon Authors. GPL-3.0 (engine layer).
+// Copyright 2026 The Melon Authors. Licensed under the Apache License, Version 2.0.
 //
 // Native presentation of Chrome's autofill "save" prompts (new address, update address, save card). Chrome's
 // own bubbles are Views anchored to a Browser toolbar, which Mode B doesn't have; everything behind them —

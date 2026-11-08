@@ -1,0 +1,17 @@
+Melon
+Copyright 2026 The Melon Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Melon embeds Chromium (https://www.chromium.org/), built from ungoogled-chromium
+(https://github.com/ungoogled-software/ungoogled-chromium) and ungoogled-chromium-macos
+(https://github.com/ungoogled-software/ungoogled-chromium-macos). These are distributed under
+BSD-style licenses and bundle third-party components under their own licenses; the full list of
+notices ships with the engine (chrome://credits).
+
+The Melon Core and web tools bundle open-source npm packages, each under its own license (see the
+LICENSE files in the bundled node_modules). The Claude Agent SDK is provided under Anthropic's
+terms (see its LICENSE.md).
+
+"Melon" and the Melon logo are trademarks of The Melon Authors and are not licensed under the
+Apache License.

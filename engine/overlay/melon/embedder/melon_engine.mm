@@ -1,4 +1,4 @@
-// Copyright 2026 The Melon Authors. GPL-3.0 (engine layer — PLAN.md §15, §16).
+// Copyright 2026 The Melon Authors. Licensed under the Apache License, Version 2.0.
 //
 // MelonEngine implementation. See melon_engine.h for the contract. This is the bridge between
 // the native Swift/AppKit shell and Chromium's browser layer. It:

@@ -1,4 +1,4 @@
-// Copyright 2026 The Melon Authors. GPL-3.0 (engine layer — PLAN.md §15, §16).
+// Copyright 2026 The Melon Authors. Licensed under the Apache License, Version 2.0.
 //
 // MelonMainDelegate — a content::ContentMainDelegate that subclasses ChromeMainDelegate so the
 // chrome ContentBrowserClient + the //extensions MV3 stack are registered, while fixing up the

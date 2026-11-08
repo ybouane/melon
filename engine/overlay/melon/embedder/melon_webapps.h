@@ -1,4 +1,4 @@
-// Copyright 2026 The Melon Authors. GPL-3.0 (engine layer).
+// Copyright 2026 The Melon Authors. Licensed under the Apache License, Version 2.0.
 //
 // "Install as app" (PWAs) on top of Chrome's own web-app system: manifest fetch + installability, the
 // WebApp registry/DB, icon storage, scope matching and uninstall are all Chrome's (WebAppProvider). Mode B has

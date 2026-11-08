@@ -1,4 +1,4 @@
-// Copyright 2026 The Melon Authors. GPL-3.0 (engine layer — PLAN.md §15, §16).
+// Copyright 2026 The Melon Authors. Licensed under the Apache License, Version 2.0.
 //
 // See melon_url_loader_factory.h for the contract. The per-request MelonURLLoader is an internal
 // detail kept in this translation unit. It speaks the Core framing protocol over a unix socket:

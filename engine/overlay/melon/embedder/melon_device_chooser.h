@@ -1,4 +1,4 @@
-// Copyright 2026 The Melon Authors. GPL-3.0 (engine layer).
+// Copyright 2026 The Melon Authors. Licensed under the Apache License, Version 2.0.
 //
 // Native (AppKit) device chooser for WebUSB / WebHID / Web Serial / Web Bluetooth. Chrome's own chooser
 // (chrome::ShowDeviceChooserDialog) is a Views bubble anchored to a Browser, which Mode B doesn't have, so

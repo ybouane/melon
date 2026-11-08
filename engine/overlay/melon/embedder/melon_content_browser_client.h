@@ -1,4 +1,4 @@
-// Copyright 2026 The Melon Authors. GPL-3.0 (engine layer — PLAN.md §15, §16).
+// Copyright 2026 The Melon Authors. Licensed under the Apache License, Version 2.0.
 //
 // MelonContentBrowserClient — subclasses ChromeContentBrowserClient to register the in-process
 // `melon://` URLLoaderFactory for both navigations and subresources, so `melon://app/…` pages (and

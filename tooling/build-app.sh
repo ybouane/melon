@@ -107,6 +107,7 @@ echo "==> assembling $APP"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$BIN" "$APP/Contents/MacOS/Melon"
+cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$APP/Contents/Resources/"
 
 # Add an LC_RPATH to the embedded Frameworks dir so @rpath-linked dylibs (the engine framework's
 # install_name is @rpath/Melon.framework/Versions/C/Melon) resolve from the app bundle. The shell

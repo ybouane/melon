@@ -1,4 +1,4 @@
-// Copyright 2026 The Melon Authors. GPL-3.0 (engine layer).
+// Copyright 2026 The Melon Authors. Licensed under the Apache License, Version 2.0.
 //
 // Local "Safe Browsing" replacement. Google's Safe Browsing (SafeBrowsingNavigationThrottle + the v4 database)
 // is stripped from this build, so Melon blocks known-bad hosts with a NavigationThrottle driven by a plain

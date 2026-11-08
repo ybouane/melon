@@ -5,6 +5,7 @@
  *       bin/melon-core            launcher (sh) / bin/melon-core.cmd (Windows)
  *       node/                     the Node.js runtime (official binary, checksum-verified)
  *       app/                      core dist + production node_modules (incl. native addons for THIS platform)
+ *       LICENSE, NOTICE           Melon's license and notices
  *       manifest.json             sha256 of every file, checked by `melon-core verify`
  * plus an entry in <out>/index.json (sha256 + optional Ed25519 release signature).
  *
@@ -134,6 +135,7 @@ const prune = (dir) => {
   }
 };
 prune(stage);
+for (const f of ["LICENSE", "NOTICE"]) copyFileSync(join(root, f), join(stage, f));
 
 console.log(`==> manifest`);
 const { buildManifest } = await import(pathToUrl(join(root, "core", "dist", "remote", "manifest.js")));

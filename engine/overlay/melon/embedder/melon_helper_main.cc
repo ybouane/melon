@@ -1,4 +1,4 @@
-// Copyright 2026 The Melon Authors. GPL-3.0 (engine layer — PLAN.md §15, §16).
+// Copyright 2026 The Melon Authors. Licensed under the Apache License, Version 2.0.
 //
 // Entry point for Melon's child processes (renderer / GPU / utility). Modeled on
 // chrome/app/chrome_exe_main_mac.cc (the HELPER_EXECUTABLE path): a tiny bootstrap that locates

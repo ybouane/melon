@@ -1,4 +1,4 @@
-// Copyright 2026 The Melon Authors. GPL-3.0 (engine layer — PLAN.md §15, §16).
+// Copyright 2026 The Melon Authors. Licensed under the Apache License, Version 2.0.
 //
 // melon_render_test — a standalone AppKit executable that PROVES Melon.framework renders a real
 // web page. It links Melon.framework directly (the principal class MelonEngine), brings up the

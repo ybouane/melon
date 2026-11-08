@@ -1,4 +1,4 @@
-// Copyright 2026 The Melon Authors. GPL-3.0 (engine layer — PLAN.md §15).
+// Copyright 2026 The Melon Authors. Licensed under the Apache License, Version 2.0.
 //
 // Privileged WebUI host for Melon's browser-chrome app (PLAN.md §2.1, §10). Registers the
 // trusted page that loads the web Workspace and injects the capability-scoped bridge to the

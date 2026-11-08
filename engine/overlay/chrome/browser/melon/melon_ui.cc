@@ -1,4 +1,4 @@
-// Copyright 2026 The Melon Authors. GPL-3.0 (engine layer — PLAN.md §15).
+// Copyright 2026 The Melon Authors. Licensed under the Apache License, Version 2.0.
 //
 // See melon_ui.h. chrome://melon serves the bundled browser-chrome web app as a privileged page
 // (PLAN.md §2.1, §10). It uses the standard Chromium WebUI bundling pattern: a grit-packed
