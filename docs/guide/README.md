@@ -28,4 +28,4 @@ Other docs these pages link to rather than repeat:
 - [docs/audit/README.md](../audit/README.md): the screenshot-based UI audit.
 
 Some older READMEs (`macos/README.md`, `engine/patches/README.md`, parts of the root `README.md`) describe an
-earlier layout (for example a `Web/` folder or `ungoogled-chromium-macos`). Where they disagree with these pages, check the code.
+earlier layout (for example a `Web/` folder). Where they disagree with these pages, check the code.
