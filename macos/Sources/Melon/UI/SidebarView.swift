@@ -248,7 +248,12 @@ struct SidebarView: View {
             SpaceIconView(icon: activeSpace?.icon, size: 12)
             Text(activeSpace?.name ?? "Melon")
                 .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.frameTextMuted(spaceAccent))
-            Spacer()
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            if let sp = activeSpace, sp.folder?.ssh != nil || sp.folder?.environmentId != nil {
+                RemoteStatusPill(conn: model.remoteConn[sp.id], accentHex: spaceAccent,
+                                 connect: { model.connectSpace(sp.id) }, disconnect: { model.disconnectSpace(sp.id) })
+            }
         }
         .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 5)
         .accessibilityElement(children: .combine)
@@ -521,7 +526,7 @@ private struct SpaceSwitcher: View {
 
     private func spaceA11yLabel(_ space: Space) -> String {
         var l = space.name
-        if space.folder?.ssh != nil { l += model.sshConnected[space.id] == true ? ", remote, connected" : ", remote" }
+        if space.folder?.ssh != nil { l += ", remote, " + RemoteStatusPill.label(model.remoteConn[space.id]) }
         switch model.spaceStatus[space.id] ?? .idle {
         case .running: l += ", agent running"
         case .needsYou: l += ", needs your attention"
@@ -551,12 +556,12 @@ private struct SpaceSwitcher: View {
                             SpaceTile(space: space, active: isActive, size: full,
                                       status: model.spaceStatus[space.id] ?? .idle,
                                       remote: space.folder?.ssh != nil,
-                                      connected: model.sshConnected[space.id] ?? false,
+                                      conn: model.remoteConn[space.id]?.state,
                                       accentHex: accentHex)
                         } else {
                             SpaceDot(space: space, size: dotSize, accentHex: accentHex,
                                      remote: space.folder?.ssh != nil,
-                                     connected: model.sshConnected[space.id] ?? false)
+                                     conn: model.remoteConn[space.id]?.state)
                         }
                     }
                     .contentShape(Rectangle())
@@ -643,7 +648,7 @@ private struct SpaceTile: View {
     let size: CGFloat
     let status: AmbientStatus
     let remote: Bool
-    let connected: Bool
+    let conn: RemoteConn.State?
     let accentHex: String?
 
     var body: some View {
@@ -688,11 +693,12 @@ private struct SpaceTile: View {
     }
 
     @ViewBuilder private var badges: some View {
-        // Remote (ssh) marker: a small network glyph that turns GREEN when the host is reachable.
+        // Remote (ssh) marker: a small network glyph in the connection's color (green connected, amber while
+        // connecting/reconnecting, red offline, faint when disconnected).
         if remote {
             Image(systemName: "network")
                 .font(.system(size: 7, weight: .bold))
-                .foregroundStyle(connected ? Color.green : Theme.frameTextFaint(accentHex))
+                .foregroundStyle(RemoteStatusPill.color(conn) ?? Theme.frameTextFaint(accentHex))
                 .padding(1.5)
                 .background(Circle().fill(Theme.frame(accentHex)))
                 .offset(x: 3, y: -3)
@@ -719,14 +725,14 @@ private struct SpaceDot: View {
     let size: CGFloat
     let accentHex: String?
     let remote: Bool
-    let connected: Bool
+    let conn: RemoteConn.State?
 
     var body: some View {
+        let ring = remote ? RemoteStatusPill.color(conn) : nil
         Circle()
             .fill(Theme.accent(space.accent))
             .frame(width: size, height: size)
-            .overlay(Circle().stroke(remote && connected ? Color.green : Color.white.opacity(0.18),
-                                     lineWidth: remote && connected ? 1.5 : 0.5))
+            .overlay(Circle().stroke(ring ?? Color.white.opacity(0.18), lineWidth: ring != nil ? 1.5 : 0.5))
             // Narrow width (just the dot) so many spaces pack in; tall hit area for easy clicking.
             .frame(width: size, height: 30)
             .contentShape(Rectangle())
@@ -1766,4 +1772,98 @@ struct CoreStatusBanner: View {
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.18)))
         .padding(.horizontal, 10).padding(.bottom, 4)
     }
+}
+
+/// The active remote Space's connection, beside its name in the sidebar header: a colored dot and a word
+/// ("sideprojects", "Reconnecting…", "Offline"), with Reconnect now / Disconnect in its menu. Melon heals dropped
+/// connections by itself; the pill only reports it.
+struct RemoteStatusPill: View {
+    let conn: RemoteConn?
+    let accentHex: String?
+    var connect: () -> Void
+    var disconnect: () -> Void
+    @State private var now = Date()
+    private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    private func showMenu() {
+        let menu = NSMenu()
+        menu.addItem(ClosureMenuItem(conn?.state == .connected ? "Reconnect Now" : "Connect", connect))
+        if conn?.state != .disconnected { menu.addItem(ClosureMenuItem("Disconnect", disconnect)) }
+        if let d = conn?.detail, conn?.state != .connected, !d.isEmpty {
+            menu.addItem(.separator())
+            let info = NSMenuItem(title: d, action: nil, keyEquivalent: ""); info.isEnabled = false
+            menu.addItem(info)
+        }
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+
+    static func color(_ s: RemoteConn.State?) -> Color? {
+        switch s {
+        case .connected: return Color(red: 0.30, green: 0.80, blue: 0.45)
+        case .connecting, .reconnecting: return Color(red: 0.96, green: 0.70, blue: 0.25)
+        case .offline: return Color(red: 0.95, green: 0.38, blue: 0.35)
+        case .disconnected, .none: return nil
+        }
+    }
+
+    static func label(_ c: RemoteConn?, now: Date = Date()) -> String {
+        guard let c else { return "Checking…" }
+        switch c.state {
+        case .connected: return c.host ?? "Connected"
+        case .connecting: return "Connecting…"
+        case .reconnecting: return "Reconnecting…"
+        case .disconnected: return "Disconnected"
+        case .offline:
+            if let at = c.retryAt {
+                let s = Int((at / 1000 - now.timeIntervalSince1970).rounded(.up))
+                if s > 0 { return "Offline · retry in \(s)s" }
+            }
+            return "Offline"
+        }
+    }
+
+    private var tooltip: String {
+        guard let c = conn else { return "Checking the connection…" }
+        var t = c.via == "environment" ? "Melon runs on \(c.host ?? "the host") and this window connects to it." : "Reached over SSH (\(c.host ?? "host"))."
+        if c.state != .connected, let d = c.detail, !d.isEmpty { t += "\n\(d)" }
+        if c.state == .reconnecting || c.state == .offline { t += "\nMelon keeps retrying by itself." }
+        return t
+    }
+
+    var body: some View {
+        let busy = conn?.state == .connecting || conn?.state == .reconnecting
+        // A plain button that pops a native menu: SwiftUI's borderless Menu drops a custom label's dot and capsule.
+        Button(action: showMenu) {
+            HStack(spacing: 5) {
+                if busy {
+                    ProgressView().controlSize(.mini).scaleEffect(0.7).frame(width: 8, height: 8)
+                } else {
+                    Circle().fill(Self.color(conn?.state) ?? Theme.frameTextFaint(accentHex)).frame(width: 6, height: 6)
+                }
+                Text(Self.label(conn, now: now))
+                    .font(.system(size: 11)).foregroundStyle(Theme.frameTextMuted(accentHex))
+                    .lineLimit(1).truncationMode(.middle)
+            }
+            .padding(.horizontal, 7).frame(height: 20)
+            .background(Capsule().fill(Theme.frameTextFaint(accentHex).opacity(0.12)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help(tooltip)
+        .onReceive(tick) { if conn?.state == .offline { now = $0 } }
+        .accessibilityLabel("Connection: \(Self.label(conn, now: now))")
+    }
+}
+
+/// An NSMenuItem that runs a closure.
+final class ClosureMenuItem: NSMenuItem {
+    private let run: () -> Void
+    init(_ title: String, _ run: @escaping () -> Void) {
+        self.run = run
+        super.init(title: title, action: #selector(fire), keyEquivalent: "")
+        target = self
+    }
+    required init(coder: NSCoder) { fatalError() }
+    @objc private func fire() { run() }
 }

@@ -56,13 +56,21 @@ final class AppModel: ObservableObject {
                 spaceSlideForward = to >= from
             }
         }
-        didSet { if let id = activeSpaceId { UserDefaults.standard.set(id, forKey: "melon.lastActiveSpaceId") } }
+        didSet {
+            guard let id = activeSpaceId else { return }
+            UserDefaults.standard.set(id, forKey: "melon.lastActiveSpaceId")
+            // Switching to a remote space brings it online right away (unless you disconnected it).
+            if id != oldValue, let s = spaces.first(where: { $0.id == id }), s.folder?.ssh != nil || s.folder?.environmentId != nil,
+               remoteConn[id]?.state != .disconnected { connectSpace(id) }
+        }
     }
     @Published var spaceStatus: [String: AmbientStatus] = [:]
     /// SSH hosts from ~/.ssh/config, for the remote-space picker (loaded lazily by the Space editor).
     @Published var sshHosts: [SshHost] = []
-    /// Live reachability of each REMOTE space's host (spaceId → connected), for the sidebar's green dot.
-    @Published var sshConnected: [String: Bool] = [:]
+    /// Live connection state of each REMOTE space (from the Core's supervisor: environment link or SSH probe).
+    @Published var remoteConn: [String: RemoteConn] = [:]
+    /// Whether a remote space's host is reachable right now (the sidebar's green marker).
+    var sshConnected: [String: Bool] { remoteConn.mapValues { $0.state == .connected } }
     /// Named, shareable web profiles (loaded for the Space editor's profile picker).
     @Published var profiles: [ProfileInfo] = []
     /// Live agent runs + terminal count from the Core's activity snapshot (drives the Activity panel, §13).
@@ -114,34 +122,35 @@ final class AppModel: ObservableObject {
         checkRemoteConnections()
     }
 
-    /// Spaces the user explicitly DISCONNECTED — don't auto-probe/reconnect them until they reconnect.
-    private var manuallyDisconnected: Set<String> = []
-
-    /// Preflight each REMOTE space's host so the sidebar can show a green "connected" dot. Runs in the
-    /// background (BatchMode ssh, fast); refreshed whenever the spaces list refreshes.
+    /// Load every remote space's connection state; the Core keeps it fresh afterwards with `remote.status` events
+    /// (it reconnects dropped links by itself, with backoff).
     func checkRemoteConnections() {
-        for s in spaces {
-            guard let host = s.folder?.ssh, !host.isEmpty, !manuallyDisconnected.contains(s.id) else { continue }
-            let id = s.id
-            Task { let r = await checkSsh(host); await MainActor.run { sshConnected[id] = r.ok } }
+        Task {
+            if let list = await client.tryCall("remote.spaceStatus", params: [:], as: [RemoteConn].self) { applyRemote(list) }
         }
     }
 
-    /// Whether a space has been manually disconnected (drives the Connect/Disconnect menu item).
-    func isDisconnected(_ id: String) -> Bool { manuallyDisconnected.contains(id) }
-
-    /// Disconnect a remote space WITHOUT closing it: drop its live ssh terminals + stop probing. The space
-    /// stays in the sidebar; reconnect re-establishes on demand.
-    func disconnectSpace(_ id: String) {
-        manuallyDisconnected.insert(id)
-        sshConnected[id] = false
-        Task { _ = await client.tryCall("ssh.disconnect", params: ["spaceId": id], as: [String: Int]?.self) }
+    private func applyRemote(_ list: [RemoteConn]) {
+        remoteConn = Dictionary(list.map { ($0.spaceId, $0) }, uniquingKeysWith: { a, _ in a })
     }
 
-    /// Re-enable a previously disconnected remote space and re-probe its host.
+    /// Whether a space has been manually disconnected (drives the Connect/Disconnect menu item).
+    func isDisconnected(_ id: String) -> Bool { remoteConn[id]?.state == .disconnected }
+
+    /// Disconnect a remote space WITHOUT closing it: drop its live ssh terminals and its environment link (agents keep
+    /// running on the host). The space stays in the sidebar until you connect it again.
+    func disconnectSpace(_ id: String) {
+        Task {
+            _ = await client.tryCall("ssh.disconnect", params: ["spaceId": id], as: [String: Int]?.self)
+            if let list = await client.tryCall("remote.disconnectSpace", params: ["spaceId": id], as: [RemoteConn].self) { applyRemote(list) }
+        }
+    }
+
+    /// Connect (or reconnect right now) a remote space: starts its environment, bootstrapping one on first use.
     func connectSpace(_ id: String) {
-        manuallyDisconnected.remove(id)
-        checkRemoteConnections()
+        Task {
+            if let list = await client.tryCall("remote.connectSpace", params: ["spaceId": id], as: [RemoteConn].self) { applyRemote(list) }
+        }
     }
 
     /// Parse an activity snapshot dict (spaceStatus + agent runs + terminals) into the published state.
@@ -192,6 +201,12 @@ final class AppModel: ObservableObject {
                let runId = obj["runId"] as? String,
                let event = obj["event"] as? [String: Any] {
                 appendAgentEvent(runId: runId, event)
+            }
+        case "remote.status":
+            if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+               let arr = obj["spaces"], let data = try? JSONSerialization.data(withJSONObject: arr),
+               let list = try? JSONDecoder().decode([RemoteConn].self, from: data) {
+                applyRemote(list)
             }
         case "notify":
             if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
@@ -304,4 +319,17 @@ final class AppModel: ObservableObject {
         ("Green", "7AC74F"), ("Blue", "4F8FF7"), ("Purple", "9B6DF3"), ("Pink", "F36DAE"),
         ("Orange", "F2994A"), ("Red", "EB5757"), ("Teal", "2FC4B2"), ("Gray", "8A8A92"),
     ]
+}
+
+/// One remote space's connection, as the Core's supervisor reports it (`remote.spaceStatus` / `remote.status`).
+struct RemoteConn: Decodable, Equatable {
+    enum State: String, Decodable { case connected, connecting, reconnecting, offline, disconnected }
+    let spaceId: String
+    let host: String?
+    let via: String
+    let state: State
+    let detail: String?
+    /// ms since epoch.
+    let since: Double
+    let retryAt: Double?
 }

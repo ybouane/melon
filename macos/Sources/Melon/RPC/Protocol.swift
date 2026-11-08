@@ -11,6 +11,8 @@ struct FolderBinding: Codable, Hashable {
     var remote: String?
     /// When set, a REMOTE space backed by this SSH host (a ~/.ssh/config alias or user@host).
     var ssh: String?
+    /// The Melon environment (a Core on the host) serving this space, once one is bound.
+    var environmentId: String?
 }
 
 /// A named web profile (cookies/cache/website-data/extensions) that spaces can SHARE (PLAN.md §1.2).
