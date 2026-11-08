@@ -4,7 +4,7 @@
  * and never touched. Layout is kept in its own layout.json next to space.json.
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   asProfileId,
@@ -184,7 +184,11 @@ export class SpaceStore {
   private async writeSpace(space: Space): Promise<void> {
     const { layout, ...rest } = space;
     void layout;
-    await writeFile(join(this.spaceDir(space.id), "space.json"), JSON.stringify(rest, null, 2));
+    // Write-then-rename: a concurrent reader never sees a half-written space.json.
+    const file = join(this.spaceDir(space.id), "space.json");
+    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+    await writeFile(tmp, JSON.stringify(rest, null, 2));
+    await rename(tmp, file);
   }
 
   // ── profiles ────────────────────────────────────────────────────────────────

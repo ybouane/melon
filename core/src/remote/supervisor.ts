@@ -10,12 +10,14 @@
 import { createServer, type Server } from "node:net";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { WebSocket } from "ws";
 import {
   RpcError,
   type EnvironmentSummary,
   type RouteConfig,
   type ServiceStatus,
+  type SpaceConnection,
   type StreamFrame,
 } from "@melon/rpc-protocol";
 import { asAgentRunId, type AgentRun, type Space } from "@melon/types";
@@ -31,6 +33,7 @@ import type { ConnectService } from "./connect.js";
 import { CloudAccount, RelayDialer, isRelayDialUrl } from "./relay.js";
 import type { SshOptions } from "./ssh.js";
 import { randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
 import { logDebug } from "../log.js";
 
 export interface SupervisorOptions {
@@ -41,8 +44,9 @@ export interface SupervisorOptions {
   acceptNewHostKey?: boolean;
 }
 
-const LOCAL_ONLY =
-  /^(spaces\.|profiles\.|ssh\.|secrets\.|activity\.|remote\.)|^agents\.(models|platforms|detectModels)$/;
+const LOCAL_ONLY = /^(spaces\.|profiles\.|ssh\.|secrets\.|activity\.|remote\.)|^agents\.models$/;
+/** Provider detection belongs to the machine the agent runs on: local unless a Space on an environment is named. */
+const PROVIDER_PROBE = /^agents\.(platforms|detectModels)$/;
 const REMOTE_KEYED = /^(fs|git|pty|agents|search|notes|tasks|mcp|lsp)\./;
 
 const deadlineFor = (m: string): number =>
@@ -69,6 +73,12 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     this.connect = c;
   }
   private unreachable = new Set<string>(); // envs whose bootstrap failed permanently -> legacy ssh fallback
+  /** Remote Spaces the user disconnected: no probing, no auto-connect until they connect again. */
+  private manual = new Set<string>();
+  /** Reachability of hosts served by plain SSH (no environment), probed in the background with backoff. */
+  private probes = new Map<string, { state: SpaceConnection["state"]; detail?: string; since: number; fails: number; next: number }>();
+  private probeTimer: NodeJS.Timeout | null = null;
+  private since = new Map<string, { state: string; at: number }>();
   /** Melon Cloud sign-ins used to dial relay routes, one per cloud origin. */
   private clouds = new Map<string, CloudAccount>();
   cloudAccount(url: string): CloudAccount {
@@ -92,6 +102,8 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         ...(opts.artifactDirs ?? []),
         process.env.MELON_RUNTIME_DIR ?? "",
         join(ctx.config.home, "runtimes"),
+        // A dev checkout's own `tooling/package-core.mjs` output (core/dist/remote → <repo>/dist/runtimes).
+        fileURLToPath(new URL("../../../dist/runtimes", import.meta.url)),
       ].filter(Boolean),
       sshOptions: (): SshOptions => ({ acceptNewHostKey: this.opts.acceptNewHostKey }),
       timings: { ...DEFAULT_TIMINGS, ...opts.timings },
@@ -138,13 +150,118 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     for (const id of this.recs.keys()) this.link(id).start();
   }
 
-  private emitStatus(envId: string): void {
-    const l = this.links.get(envId);
-    if (!l) return;
-    this.ctx.bus.emit("notify", {
-      level: l.state === "connected" ? "info" : l.state === "error" ? "error" : "info",
-      title: `${this.recs.get(envId)?.name ?? "Environment"}: ${l.state}${l.active ? ` (${l.active.kind})` : ""}`,
+  /** A link changed state: push every remote Space's status (the sidebar shows it; no toast per transition). */
+  private emitStatus(_envId: string): void {
+    void this.publishStatus();
+  }
+
+  private statusSeq = 0;
+  private async publishStatus(): Promise<void> {
+    const seq = ++this.statusSeq;
+    const spaces = await this.spaceStatus();
+    if (seq === this.statusSeq) this.ctx.bus.emit("remote.status", { spaces });
+  }
+
+  /** The connection state of every remote Space: its environment link's state, or the SSH probe's for hosts served
+   *  by plain SSH. */
+  async spaceStatus(): Promise<SpaceConnection[]> {
+    const out: SpaceConnection[] = [];
+    for (const sp of await this.ctx.store.listSpaces()) {
+      const f = sp.folder;
+      if (!f?.ssh && !f?.environmentId) continue;
+      const envId =
+        f.environmentId && this.recs.has(f.environmentId)
+          ? f.environmentId
+          : [...this.recs.values()].find((r) => f.ssh && r.sshHost === f.ssh)?.environmentId;
+      let st: SpaceConnection;
+      if (this.manual.has(sp.id)) st = { spaceId: sp.id, host: f.ssh, environmentId: envId, via: envId ? "environment" : "ssh", state: "disconnected", since: 0 };
+      else if (envId) {
+        const l = this.links.get(envId);
+        const raw = l?.state ?? "disconnected";
+        const state: SpaceConnection["state"] =
+          raw === "connected" ? "connected" : raw === "reconnecting" ? "reconnecting" : raw === "connecting" ? "connecting" : raw === "error" ? "offline" : "connecting";
+        st = { spaceId: sp.id, host: f.ssh ?? this.recs.get(envId)?.sshHost, environmentId: envId, via: "environment", state, since: 0, ...(l?.lastError && state !== "connected" ? { detail: l.lastError } : {}) };
+      } else {
+        const p = f.ssh ? this.probes.get(f.ssh) : undefined;
+        st = { spaceId: sp.id, host: f.ssh, via: "ssh", state: p?.state ?? "connecting", since: p?.since ?? 0, ...(p?.detail ? { detail: p.detail } : {}), ...(p?.state === "offline" ? { retryAt: p.next } : {}) };
+        if (f.ssh && !p) this.ensureProbing();
+      }
+      // Stamp when each Space entered its current state.
+      const prev = this.since.get(sp.id);
+      if (!prev || prev.state !== st.state) this.since.set(sp.id, { state: st.state, at: Date.now() });
+      st.since = this.since.get(sp.id)!.at;
+      out.push(st);
+    }
+    return out;
+  }
+
+  /** Probe plain-SSH hosts: every 20s while reachable, backing off to 2 minutes while not. Never for disconnected
+   *  Spaces. Hosts that get an environment stop being probed (the link supervises them instead). */
+  private ensureProbing(): void {
+    if (this.probeTimer) return;
+    const tick = async (): Promise<void> => {
+      const hosts = new Set<string>();
+      for (const sp of await this.ctx.store.listSpaces()) {
+        const h = sp.folder?.ssh;
+        if (!h || this.manual.has(sp.id)) continue;
+        if ([...this.recs.values()].some((r) => r.sshHost === h)) continue;
+        hosts.add(h);
+      }
+      let changed = false;
+      await Promise.all(
+        [...hosts].map(async (h) => {
+          const p = this.probes.get(h);
+          if (p && Date.now() < p.next) return;
+          const r = await sshReachable(h);
+          const fails = r.ok ? 0 : (p?.fails ?? 0) + 1;
+          const state: SpaceConnection["state"] = r.ok ? "connected" : "offline";
+          const next = Date.now() + (r.ok ? 20_000 : Math.min(120_000, 5_000 * 2 ** Math.min(fails, 5)));
+          if (!p || p.state !== state || p.detail !== r.error) changed = true;
+          this.probes.set(h, { state, detail: r.error, since: p && p.state === state ? p.since : Date.now(), fails, next });
+        }),
+      );
+      for (const h of [...this.probes.keys()]) if (!hosts.has(h)) this.probes.delete(h);
+      if (changed) void this.publishStatus();
+    };
+    this.probeTimer = setInterval(() => void tick().catch(() => {}), 5_000);
+    this.probeTimer.unref?.();
+    void tick().catch(() => {});
+    // Network changes (Wi-Fi switch, wake from sleep) retry offline hosts right away.
+    this.net?.on("change", () => {
+      for (const p of this.probes.values()) p.next = 0;
     });
+  }
+
+  /** Connect a remote Space now: start (or bootstrap) its environment; plain-SSH hosts are re-probed at once. */
+  async connectSpace(spaceId: string): Promise<SpaceConnection[]> {
+    this.manual.delete(spaceId);
+    const sp = await this.ctx.store.getSpace(spaceId as never);
+    if (sp?.folder?.ssh) {
+      const p = this.probes.get(sp.folder.ssh);
+      if (p) p.next = 0;
+    }
+    if (sp)
+      void this.envForSpace(sp)
+        .then((id) => id && this.link(id).start())
+        .catch(() => {})
+        .finally(() => void this.publishStatus());
+    this.ensureProbing();
+    void this.publishStatus();
+    return this.spaceStatus();
+  }
+
+  /** Take a Space offline: its environment link stops (the remote Core keeps running agents on the host). */
+  async disconnectSpace(spaceId: string): Promise<SpaceConnection[]> {
+    this.manual.add(spaceId);
+    const sp = await this.ctx.store.getSpace(spaceId as never);
+    const envId = sp?.folder?.environmentId;
+    // Only stop the link when no other connected Space still uses that environment.
+    if (envId) {
+      const others = (await this.ctx.store.listSpaces()).filter((s) => s.id !== spaceId && s.folder?.environmentId === envId && !this.manual.has(s.id));
+      if (!others.length) await this.links.get(envId)?.stop();
+    }
+    void this.publishStatus();
+    return this.spaceStatus();
   }
 
   private async onConnected(envId: string, client: EnvironmentClient, gap: boolean): Promise<void> {
@@ -575,6 +692,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     local: () => Promise<unknown>,
   ): Promise<{ handled: false } | { handled: true; result: unknown }> {
     if (LOCAL_ONLY.test(method) || !REMOTE_KEYED.test(method)) return { handled: false };
+    if (PROVIDER_PROBE.test(method) && !params?.spaceId) return { handled: false };
     if (method === "fs.reveal") {
       const sp = params?.spaceId ? await this.ctx.store.getSpace(params.spaceId) : null;
       if (sp && (sp.folder?.environmentId || sp.folder?.ssh))
@@ -605,6 +723,8 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     let space: Space | null = null;
     if (params?.spaceId) {
       space = await this.ctx.store.getSpace(params.spaceId);
+      if (space && this.manual.has(space.id) && (space.folder?.ssh || space.folder?.environmentId))
+        throw new RpcError("unavailable", `${space.name} is disconnected. Connect it from the sidebar to use it.`);
       if (space) envId = await this.envForSpace(space);
     } else if (params?.runId && this.runOwner.has(params.runId)) envId = this.runOwner.get(params.runId)!;
     else if (params?.id && this.ptyOwner.has(params.id)) envId = this.ptyOwner.get(params.id)!;
@@ -705,6 +825,9 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   get handlers(): Handlers {
     return {
       "remote.environments": () => this.list(),
+      "remote.spaceStatus": () => this.spaceStatus(),
+      "remote.connectSpace": ({ spaceId }) => this.connectSpace(spaceId),
+      "remote.disconnectSpace": ({ spaceId }) => this.disconnectSpace(spaceId),
       "remote.addSsh": ({ host, install, service }) => this.addSsh(host, { install, service }),
       "remote.pair": ({ url, name }) => this.pairUrl(url, name),
       "remote.connect": async ({ environmentId }) => {
@@ -764,6 +887,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   }
 
   async dispose(): Promise<void> {
+    if (this.probeTimer) clearInterval(this.probeTimer);
     await this.connect?.stop();
     this.net?.stop();
     for (const k of [...this.forwards.keys()]) {
@@ -774,4 +898,20 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     // agents survive a Melon restart (their idle-exit timer reaps them).
     await Promise.all([...this.links.values()].map((l) => l.stop()));
   }
+}
+
+/** `ssh -o BatchMode=yes host true` with a short timeout: can we reach the host right now? */
+function sshReachable(host: string): Promise<{ ok: boolean; error?: string }> {
+  return new Promise((resolve) => {
+    execFile(
+      "ssh",
+      ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=1", host, "true"],
+      { timeout: 15_000 },
+      (err, _out, stderr) => {
+        if (!err) return resolve({ ok: true });
+        const line = String(stderr ?? "").trim().split("\n").filter(Boolean).pop() ?? (err as Error).message;
+        resolve({ ok: false, error: line.replace(/^ssh: /, "").slice(0, 160) });
+      },
+    );
+  });
 }

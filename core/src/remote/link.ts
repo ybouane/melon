@@ -93,6 +93,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   private running = false;
   private wake: (() => void) | null = null;
   private failures = 0;
+  private wasConnected = false;
   private failbackTimer: NodeJS.Timeout | null = null;
   private onNet = (): void => {
     this.log("info", "network changed; re-probing routes");
@@ -129,6 +130,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
 
   async stop(opts: { stopEphemeral?: boolean } = {}): Promise<void> {
     this.running = false;
+    this.wasConnected = false;
     this.lc.net?.off("change", this.onNet);
     if (this.failbackTimer) clearTimeout(this.failbackTimer);
     this.wake?.();
@@ -181,7 +183,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   private async loop(): Promise<void> {
     while (this.running) {
       try {
-        this.setState(this.client ? "reconnecting" : this.failures ? "reconnecting" : "connecting");
+        this.setState(this.client || this.failures || this.wasConnected ? "reconnecting" : "connecting");
         const picked = await this.pickRoute();
         const client = await this.connectVia(picked.route, picked.target);
         this.failures = 0;
@@ -190,7 +192,8 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
       } catch (e) {
         this.lastError = (e as Error).message;
         this.log("warn", this.lastError);
-        this.setState(this.failures === 0 && !this.client ? "error" : "reconnecting");
+        // A link that worked before is "reconnecting" (it heals by itself); one that never connected is an error.
+        this.setState(this.failures === 0 && !this.client && !this.wasConnected ? "error" : "reconnecting");
         const delay =
           Math.min(this.lc.timings.backoffMaxMs, this.lc.timings.backoffBaseMs * 2 ** Math.min(this.failures++, 6)) *
           (0.75 + Math.random() * 0.5);
@@ -210,6 +213,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   private async runClient(client: EnvironmentClient, route: RouteConfig): Promise<void> {
     this.client = client;
     this.active = route;
+    this.wasConnected = true;
     this.setState("connected");
     this.log("info", `connected via ${route.kind}`);
     this.armFailback();
