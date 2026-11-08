@@ -1,0 +1,35 @@
+/**
+ * Remote Codex adapter — the same `codex app-server` JSON-RPC session as the local CodexAdapter, with the app-server
+ * started ON the host over SSH. Approvals, questions, steering and thread resume behave exactly as they do locally.
+ */
+import { execFile } from "node:child_process";
+import type { AgentRequest } from "@melon/types";
+import { CodexAdapter } from "./codex.js";
+import { CodexRpcClient } from "./codexRpc.js";
+import { SSH_OPTS, remoteCd, sshLaunch } from "./remote-ssh.js";
+
+export class RemoteCodexAdapter extends CodexAdapter {
+  constructor(
+    private readonly host: string,
+    private readonly remotePath: string,
+  ) {
+    super();
+  }
+
+  /** The app-server takes an absolute cwd: ask the host what the (possibly `~`-relative) path resolves to. */
+  protected override resolveCwd(_req: AgentRequest): Promise<string> {
+    return new Promise((resolve, reject) => {
+      execFile("ssh", [...SSH_OPTS, this.host, `${remoteCd(this.remotePath)} && pwd -P`], { timeout: 20_000 }, (err, out) => {
+        const dir = String(out ?? "").trim().split("\n").pop() ?? "";
+        if (err || !dir.startsWith("/")) reject(new Error(`The folder ${this.remotePath} isn't reachable on ${this.host}.`));
+        else resolve(dir);
+      });
+    });
+  }
+
+  protected override async spawnClient(req: AgentRequest): Promise<CodexRpcClient> {
+    const env = (req.extra?.env as Record<string, string> | undefined) ?? {};
+    const { sshArgs, preamble } = sshLaunch(this.host, req.cwd, "codex", ["app-server"], env);
+    return new CodexRpcClient("ssh", { args: sshArgs, preamble, cwd: process.env.HOME ?? "." });
+  }
+}

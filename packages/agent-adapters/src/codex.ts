@@ -158,13 +158,25 @@ export class CodexAdapter implements AgentAdapter {
     return this.out;
   }
 
+  /** Start `codex app-server`. RemoteCodexAdapter overrides this to run it on an SSH host. */
+  protected async spawnClient(req: AgentRequest): Promise<CodexRpcClient> {
+    const bin = await findCodexBinary();
+    if (!bin) throw new Error("Codex isn't installed. Install it with `npm install -g @openai/codex`, or install the ChatGPT app.");
+    const env = req.extra?.env as NodeJS.ProcessEnv | undefined;
+    return new CodexRpcClient(bin, { cwd: req.cwd, env });
+  }
+
+  /** The working directory as the app-server sees it (remote: the host's absolute path). */
+  protected async resolveCwd(req: AgentRequest): Promise<string> {
+    return req.cwd;
+  }
+
   private async boot(req: AgentRequest): Promise<void> {
     try {
       this.out.push({ t: "status", state: "thinking" });
-      const bin = await findCodexBinary();
-      if (!bin) throw new Error("Codex isn't installed. Install it with `npm install -g @openai/codex`, or install the ChatGPT app.");
-      const env = req.extra?.env as NodeJS.ProcessEnv | undefined;
-      const client = new CodexRpcClient(bin, { cwd: req.cwd, env });
+      req = { ...req, cwd: await this.resolveCwd(req) };
+      this.cwd = req.cwd;
+      const client = await this.spawnClient(req);
       this.client = client;
       client.onNotification = (m, p) => this.onNotification(m, p);
       client.onServerRequest = (m, p) => this.onServerRequest(m, p);
@@ -365,6 +377,15 @@ export class CodexAdapter implements AgentAdapter {
       return;
     }
     void this.runTurn(text);
+  }
+
+  /** Into the running turn (`turn/steer`); with no turn running it simply starts one. */
+  steer(text: string): void {
+    if (!this.turnActive || !this.client || !this.threadId || !this.currentTurnId) return this.send(text);
+    const turnId = this.currentTurnId;
+    void this.client
+      .request("turn/steer", { threadId: this.threadId, expectedTurnId: turnId, input: [{ type: "text", text, text_elements: [] }] }, 30_000)
+      .catch(() => this.send(text)); // the turn ended meanwhile (or can't be steered): run it next instead
   }
 
   setModel(model: string): void {

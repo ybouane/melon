@@ -33,7 +33,8 @@ export class CodexRpcClient {
   };
   onClose: (code: number | null) => void = () => {};
 
-  constructor(bin: string, opts: { cwd?: string; env?: NodeJS.ProcessEnv; args?: string[] } = {}) {
+  /** `preamble` is written to stdin before any JSON-RPC (the remote launcher reads its env from it). */
+  constructor(bin: string, opts: { cwd?: string; env?: NodeJS.ProcessEnv; args?: string[]; preamble?: string } = {}) {
     this.proc = spawn(bin, opts.args ?? ["app-server"], {
       cwd: opts.cwd,
       env: { ...process.env, ...opts.env },
@@ -52,6 +53,7 @@ export class CodexRpcClient {
     });
     // A closed stdin (e.g. the child died mid-write) must not crash the Core.
     this.proc.stdin.on("error", () => {});
+    if (opts.preamble != null) this.proc.stdin.write(opts.preamble);
   }
 
   get pid(): number | undefined {

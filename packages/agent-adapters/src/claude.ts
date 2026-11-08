@@ -41,8 +41,8 @@ interface SdkMessage {
 }
 
 /** A SDKUserMessage envelope the Agent SDK accepts as a turn. */
-function userTurn(text: string): unknown {
-  return { type: "user", message: { role: "user", content: text }, parent_tool_use_id: null };
+function userTurn(text: string, priority?: "now"): unknown {
+  return { type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, ...(priority ? { priority } : {}) };
 }
 
 /** Map one Claude Agent SDK message to normalized AgentEvents. */
@@ -129,6 +129,16 @@ export function mapClaudeMessage(raw: unknown): AgentEvent[] {
   return out;
 }
 
+/** How a remote session spawns Claude Code on its host (see remote-claude.ts). */
+export interface RemoteSpawn {
+  host: string;
+  path: string;
+  spawn(o: { args: string[]; env: Record<string, string | undefined>; signal?: AbortSignal }, onStderr: (d: string) => void): unknown;
+  /** A plain-language reason for the last ssh exit code, or null when it isn't one the launcher defines. */
+  explain(code: number | null): string | null;
+  exitCode(): number | null;
+}
+
 type PlanStep = { text: string; status: "pending" | "in_progress" | "completed" };
 
 /**
@@ -178,6 +188,11 @@ export class ClaudeAdapter implements AgentAdapter {
     return { mcp: true, subagents: true, streaming: true, permissions: true, resume: true };
   }
 
+  /** Overridden by RemoteClaudeAdapter: run the Claude Code process on an SSH host instead of locally. */
+  protected remote(): RemoteSpawn | null {
+    return null;
+  }
+
   start(req: AgentRequest): AsyncIterable<AgentEvent> {
     if (this.started) return this.out;
     this.started = true;
@@ -190,12 +205,15 @@ export class ClaudeAdapter implements AgentAdapter {
         this.out.push({ t: "status", state: "thinking" });
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const mod: any = await import("@anthropic-ai/claude-agent-sdk");
-        const binary = await findClaudeBinary(); // a GUI-launched Core has no shell PATH: use what detection found
+        const remote = this.remote();
+        // A GUI-launched Core has no shell PATH: use what detection found. Remote: the host's own `claude`.
+        const binary = remote ? "claude" : await findClaudeBinary();
         const extraEnv = req.extra?.["env"] as Record<string, string> | undefined;
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const options: any = {
           model: req.model,
-          cwd: req.cwd,
+          // Remote: the SDK's cwd is local bookkeeping only; the ssh launcher `cd`s on the host.
+          cwd: remote ? (process.env.HOME ?? process.cwd()) : req.cwd,
           includePartialMessages: true,
           abortController: this.abort,
           permissionMode,
@@ -218,6 +236,7 @@ export class ClaudeAdapter implements AgentAdapter {
         options.stderr = (d: string) => {
           stderrTail = (stderrTail + d).slice(-2000);
         };
+        if (remote) options.spawnClaudeCodeProcess = (o: Parameters<RemoteSpawn["spawn"]>[0]) => remote.spawn(o, options.stderr);
         options.canUseTool = (
           toolName: string,
           toolInput: Record<string, unknown>,
@@ -299,8 +318,10 @@ export class ClaudeAdapter implements AgentAdapter {
           }
         }
       } catch (err) {
+        const remote = this.remote();
+        const explained = remote?.explain(remote.exitCode());
         const why = [String(err), stderrTail.trim().split("\n").pop() ?? ""].filter((x, i, a) => x && a.indexOf(x) === i).join(" — ");
-        this.out.push({ t: "message", role: "system", text: redactSecrets(`Claude (Agent SDK) failed: ${why}`, Object.values((req.extra?.["env"] as Record<string, string> | undefined) ?? {})) });
+        this.out.push({ t: "message", role: "system", text: redactSecrets(explained ?? `Claude (Agent SDK) failed: ${why}`, Object.values((req.extra?.["env"] as Record<string, string> | undefined) ?? {})) });
         this.out.push({ t: "status", state: "error" });
       } finally {
         this.out.close();
@@ -314,6 +335,11 @@ export class ClaudeAdapter implements AgentAdapter {
     // so without this the UI stayed on "done" while the next turn was actually running).
     this.out.push({ t: "status", state: "thinking" });
     this.input.push(userTurn(text));
+  }
+
+  /** Into the running turn: Claude Code picks a `priority: "now"` message up at its next step. */
+  steer(text: string): void {
+    this.input.push(userTurn(text, "now"));
   }
 
   setModel(model: string): void {
