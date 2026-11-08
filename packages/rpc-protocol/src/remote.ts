@@ -196,6 +196,22 @@ export interface RouteStatus extends RouteConfig {
 
 export type EnvironmentConnectionState = "disconnected" | "connecting" | "connected" | "reconnecting" | "error";
 
+/** How a remote Space is reaching its host right now (sidebar status). `via` says whether a Melon environment (a
+ *  Core running on the host, T3-style) or plain per-command SSH serves it. */
+export interface SpaceConnection {
+  spaceId: string;
+  host?: string;
+  environmentId?: string;
+  via: "environment" | "ssh";
+  /** `offline` = unreachable and retrying; `disconnected` = the user disconnected it. */
+  state: "connected" | "connecting" | "reconnecting" | "offline" | "disconnected";
+  detail?: string;
+  /** When the current state began (ms). */
+  since: number;
+  /** When the next automatic retry happens (ms), while offline. */
+  retryAt?: number;
+}
+
 export interface EnvironmentSummary {
   environmentId: string;
   name: string;

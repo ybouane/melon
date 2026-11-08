@@ -33,7 +33,7 @@ import type {
   TaskStatus,
   TerminalSession,
 } from "@melon/types";
-import type { ConnectStatus, DeviceInfo, EnvironmentSummary, RouteConfig, ServiceStatus } from "./remote.js";
+import type { ConnectStatus, DeviceInfo, EnvironmentSummary, RouteConfig, ServiceStatus, SpaceConnection } from "./remote.js";
 
 export interface RpcMethods {
   // ── spaces ────────────────────────────────────────────────────────────────
@@ -159,7 +159,7 @@ export interface RpcMethods {
     params: { force?: boolean; spaceId?: SpaceId }; result: PlatformInfo[] };
   // Dynamic per-platform detection: the models the user actually has access to, AFTER auth (queries the
   // provider's REST model list when an API key is set, else the curated default list).
-  "agents.detectModels": { params: { platform: string }; result: ModelInfo[] };
+  "agents.detectModels": { params: { platform: string; spaceId?: SpaceId }; result: ModelInfo[] };
   "agents.start": {
     params: { spaceId: SpaceId; model: string; request: AgentRequest };
     result: AgentRun;
@@ -178,7 +178,11 @@ export interface RpcMethods {
   };
   "agents.revert": { params: { runId: AgentRunId; checkpoint: string }; result: { paths: string[] } };
   "agents.interrupt": { params: { runId: AgentRunId }; result: void };
-  "agents.sendMessage": { params: { runId: AgentRunId; text: string }; result: void };
+  /** A follow-up turn. While a turn is running, `queue` (default) holds it until the turn ends (listed on
+   *  `AgentRun.queued`); `steer` delivers it into the running turn now (Claude `priority: "now"`, Codex `turn/steer`). */
+  "agents.sendMessage": { params: { runId: AgentRunId; text: string; mode?: "queue" | "steer" }; result: void };
+  /** Drop a queued follow-up, or send it into the running turn right away. */
+  "agents.queued": { params: { runId: AgentRunId; id: string; action: "remove" | "steer" }; result: void };
   "agents.setModel": { params: { runId: AgentRunId; model: string }; result: void };
   "agents.setPermission": { params: { runId: AgentRunId; mode: string }; result: void };
 
@@ -253,6 +257,12 @@ export interface RpcMethods {
   /** Add an environment from a pairing URL (`melon-pair://…` or https) — LAN / VPN / relay. */
   "remote.pair": { params: { url: string; name?: string }; result: EnvironmentSummary };
   "remote.connect": { params: { environmentId: string }; result: EnvironmentSummary };
+  /** Connection state of every remote Space (also pushed as the `remote.status` event). */
+  "remote.spaceStatus": { params: Record<string, never>; result: SpaceConnection[] };
+  /** Bring a remote Space online now (switching to it): connect its environment, bootstrapping one on first use. */
+  "remote.connectSpace": { params: { spaceId: string }; result: SpaceConnection[] };
+  /** Take a remote Space offline until connected again (its environment keeps running on the host). */
+  "remote.disconnectSpace": { params: { spaceId: string }; result: SpaceConnection[] };
   "remote.disconnect": { params: { environmentId: string }; result: EnvironmentSummary };
   "remote.remove": { params: { environmentId: string }; result: void };
   "remote.setRoutes": { params: { environmentId: string; routes: RouteConfig[] }; result: EnvironmentSummary };

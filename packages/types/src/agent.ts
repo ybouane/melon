@@ -148,6 +148,8 @@ export interface AgentAdapter {
   start(req: AgentRequest): AsyncIterable<AgentEvent>;
   /** Push a follow-up user turn into a live session (multi-turn adapters only). */
   send?(text: string): void;
+  /** Deliver a message INTO the running turn (steering) instead of after it. Absent = not supported. */
+  steer?(text: string): void;
   /** Switch the model mid-session (best-effort). */
   setModel?(model: string): void;
   /** Switch the permission mode mid-session (default|acceptEdits|plan|bypassPermissions|…). */
@@ -172,7 +174,11 @@ export interface AgentRun {
   state: AgentState;
   title: string;
   startedAt: number;
+  /** When the current (or last) turn began — the "Working for 12s" clock. */
+  turnStartedAt?: number;
   endedAt?: number;
+  /** Follow-ups waiting for the running turn to end, oldest first. */
+  queued?: { id: string; text: string; at: number }[];
   /** Rolling totals surfaced where the tool exposes them. */
   usage?: { inputTokens: number; outputTokens: number; costUsd?: number };
   /** Path to the persisted transcript (agents/<run>/transcript.jsonl). */

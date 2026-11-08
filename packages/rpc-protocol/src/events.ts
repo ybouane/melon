@@ -2,6 +2,7 @@
  * Core → view push events (state patches/events — PLAN.md §2.3). The Core never re-pushes
  * whole-app state; it emits incremental events the view applies to its local store.
  */
+import type { SpaceConnection } from "./remote.js";
 import type {
   ActivitySnapshot,
   AgentEvent,
@@ -64,6 +65,8 @@ export interface CoreEvents {
   "task.updated": { spaceId: string; task: Task };
   "notes.changed": { spaceId: string };
   "activity.updated": { snapshot: ActivitySnapshot };
+  /** Every remote Space's connection state, re-sent whenever one changes. */
+  "remote.status": { spaces: SpaceConnection[] };
   /** Generic toast/notification surfaced by the shell (PLAN.md §13.3). */
   notify: { level: "info" | "warn" | "error"; title: string; body?: string; spaceId?: string };
 }
