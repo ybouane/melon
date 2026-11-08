@@ -37,12 +37,24 @@ final class CoreProcess {
     var onReady: (() -> Void)?
     private var readyFired = false   // per launch
 
+    /// The self-contained melon-core runtime (official Node + the Core) bundled into a distributed app, if any.
+    static var bundledRuntime: URL? {
+        guard let r = Bundle.main.resourceURL?.appendingPathComponent("melon-core"),
+              FileManager.default.fileExists(atPath: r.appendingPathComponent("manifest.json").path) else { return nil }
+        return r
+    }
+
     /// Locate `core/dist/index.js` by walking up from the executable / CWD looking for the
     /// monorepo marker, or honoring MELON_CORE_ENTRY.
     static func resolveCoreEntry() -> String? {
         if let override = ProcessInfo.processInfo.environment["MELON_CORE_ENTRY"],
            FileManager.default.fileExists(atPath: override) {
             return override
+        }
+        // A distributed app carries its own runtime (tooling/build-app.sh: Resources/melon-core).
+        if let b = bundledRuntime {
+            let entry = b.appendingPathComponent("app/dist/index.js").path
+            if FileManager.default.fileExists(atPath: entry) { return entry }
         }
         var dir = URL(fileURLWithPath: CommandLine.arguments.first ?? ".").deletingLastPathComponent()
         // Also consider the current working directory.
@@ -68,6 +80,10 @@ final class CoreProcess {
     /// Core build) records that interpreter, so prefer it, then fall back to the usual locations.
     private static func resolveNode(entry: String? = nil) -> String {
         if let o = ProcessInfo.processInfo.environment["MELON_NODE"], FileManager.default.isExecutableFile(atPath: o) { return o }
+        if let b = bundledRuntime, let entry, entry.hasPrefix(b.path + "/") {
+            let node = b.appendingPathComponent("node/bin/node").path
+            if FileManager.default.isExecutableFile(atPath: node) { return node }
+        }
         if let entry,
            let rec = try? String(contentsOfFile: (entry as NSString).deletingLastPathComponent + "/.node", encoding: .utf8)
                .trimmingCharacters(in: .whitespacesAndNewlines),
@@ -106,6 +122,16 @@ final class CoreProcess {
         proc.arguments = [entry]
         var env = ProcessInfo.processInfo.environment
         env["MELON_PORT"] = env["MELON_PORT"] ?? "8787"
+        // The Core is released with the app and carries its version; remote hosts are pinned to it (core/src/remote).
+        env["MELON_CORE_VERSION"] = env["MELON_CORE_VERSION"] ?? CloudConfig.appVersion
+        // The key released runtimes must be signed with (a fork's own key; the Core pins Melon's by default).
+        if env["MELON_RELEASE_PUBKEY"] == nil, let k = Bundle.main.object(forInfoDictionaryKey: "MelonReleasePublicKey") as? String {
+            env["MELON_RELEASE_PUBKEY"] = k
+        }
+        if let web = Bundle.main.resourceURL?.appendingPathComponent("webapp"),
+           FileManager.default.fileExists(atPath: web.appendingPathComponent("index.html").path) {
+            env["MELON_WEBAPP_DIR"] = env["MELON_WEBAPP_DIR"] ?? web.path
+        }
         env["MELON_EXIT_WITH_PARENT"] = "1"   // Core exits if this app dies without cleaning up (no orphan holding the socket)
         // Forward the portless socket path (set at runtime in main.swift via setenv, so it isn't in the
         // cached ProcessInfo snapshot — read it live). The Core listens on this socket and, because it's

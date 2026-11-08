@@ -37,10 +37,23 @@ ENGINE_FW="$ROOT/engine/build/out/Melon.framework"
 # value MelonMainDelegate pins via SetBaseBundleIDOverride(NSBundle.mainBundle.bundleIdentifier),
 # or the browser↔child Mach-port rendezvous fails (bootstrap_look_up Permission denied).
 BUNDLE_ID="com.melon.browser"
-# The app version (CFBundleShortVersionString). Melon Cloud keys its build keys on it: an official build of version X
-# carries X's key, and the cloud refuses versions it has no key for.
-APP_VERSION="${MELON_VERSION:-0.1.0}"
-[[ "$APP_VERSION" =~ ^[0-9A-Za-z.+-]{1,32}$ ]] || { echo "invalid MELON_VERSION: $APP_VERSION"; exit 1; }
+# The app version (CFBundleShortVersionString) is the Chromium version the engine is built from, plus an optional
+# MELON_VERSION_SUFFIX letter for re-releases on the same Chromium (156.0.8078.47, 156.0.8078.47-a, …): see
+# tooling/melon-version.sh. Melon Cloud keys its build keys on it (an official build of version X carries X's key and the
+# cloud refuses versions it has no key for), the updater compares it, and remote hosts are pinned to it.
+APP_VERSION="${MELON_VERSION:-$("$ROOT/tooling/melon-version.sh")}"
+VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(-[a-z]{1,3})?$'
+if [ "${MELON_OFFICIAL:-0}" = "1" ]; then
+  [[ "$APP_VERSION" =~ $VERSION_RE ]] || { echo "error: official builds need a <chromium>[-suffix] version (got $APP_VERSION)"; exit 1; }
+else
+  [[ "$APP_VERSION" =~ ^[0-9A-Za-z.+-]{1,32}$ ]] || { echo "invalid MELON_VERSION: $APP_VERSION"; exit 1; }
+fi
+if [[ "$APP_VERSION" =~ $VERSION_RE ]]; then
+  BUNDLE_VERSION="$(MELON_VERSION_SUFFIX="$(printf '%s' "$APP_VERSION" | sed -n 's/^[0-9.]*-//p')" "$ROOT/tooling/melon-version.sh" --bundle-version 2>/dev/null)"
+  BUNDLE_VERSION="${APP_VERSION%%-*}.${BUNDLE_VERSION##*.}"
+else
+  BUNDLE_VERSION="1"
+fi
 
 # ── Melon Cloud: official build or self-build (decided before compiling, so a misconfigured official build fails fast) ──
 xml() { local s="${1//&/&amp;}"; s="${s//</&lt;}"; printf '%s' "${s//>/&gt;}"; }
@@ -67,6 +80,15 @@ if [ "${MELON_OFFICIAL:-0}" = "1" ]; then
   CLOUD_PLIST+="  <key>MelonCloudURL</key><string>$(xml "${MELON_CLOUD_URL%/}")</string>"$'\n'
   CLOUD_PLIST+="  <key>MelonCloudPublicKey</key><string>$(xml "$MELON_CLOUD_PUBKEY")</string>"$'\n'
   CLOUD_PLIST+="  <key>MelonCloudBuildKey</key><string>$(xml "$BUILD_KEY")</string>"$'\n'
+  # Updates: the app checks Melon Cloud for newer releases and only installs ones signed by this release key.
+  if [ -n "${MELON_RELEASE_PUBKEY:-}" ]; then
+    [ "$(printf '%s' "$MELON_RELEASE_PUBKEY" | tr '_-' '/+' | base64 -D 2>/dev/null | wc -c | tr -d ' ')" = "32" ] \
+      || die "MELON_RELEASE_PUBKEY must be the base64url raw 32-byte Ed25519 release key (tooling/release.mjs --print-pubkey)"
+    CLOUD_PLIST+="  <key>MelonReleasePublicKey</key><string>$(xml "$MELON_RELEASE_PUBKEY")</string>"$'\n'
+    CLOUD_PLIST+="  <key>MelonChannel</key><string>$(xml "${MELON_CHANNEL:-stable}")</string>"$'\n'
+  else
+    echo "    note: no MELON_RELEASE_PUBKEY — this build won't update itself"
+  fi
   echo "==> OFFICIAL build $APP_VERSION: Melon Cloud at ${MELON_CLOUD_URL%/} (build key for $APP_VERSION embedded)"
   [ -n "${MELON_RELEASE_IDENTITY:-}" ] || echo "    note: no MELON_RELEASE_IDENTITY — dev-signed (fine for testing, not for distribution)"
 else
@@ -127,7 +149,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${APP_VERSION}</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleVersion</key><string>${BUNDLE_VERSION}</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -193,6 +215,30 @@ else
   echo "==> engine framework not embedded (missing $ENGINE_FW or MELON_NO_ENGINE=1) — WKWebView fallback."
 fi
 
+# ── Bundle the Core + web tools (official builds, or MELON_BUNDLE_CORE=1) ───────────────────────────────────────
+# A dev build runs the repo's core/dist with the system Node. A distributed app can't: it carries a self-contained
+# melon-core runtime (official Node + the Core + its native addons, from tooling/package-core.mjs) in
+# Resources/melon-core and the built web tools in Resources/webapp. Pass MELON_CORE_ARTIFACT=<melon-core-…-darwin-*.tar.gz>
+# to embed an artifact that is already built (the release script does), otherwise one is built for this Mac.
+BUNDLED_CORE=0
+if [ "${MELON_BUNDLE_CORE:-${MELON_OFFICIAL:-0}}" = "1" ]; then
+  ART="${MELON_CORE_ARTIFACT:-}"
+  if [ -z "$ART" ]; then
+    echo "==> packaging melon-core $APP_VERSION for this Mac"
+    PACK_OUT="$(mktemp -d)"
+    MELON_CORE_VERSION="$APP_VERSION" node "$ROOT/tooling/package-core.mjs" --out "$PACK_OUT" >/dev/null
+    ART="$(ls "$PACK_OUT"/melon-core-*-darwin-*.tar.gz | head -1)"
+  fi
+  [ -f "$ART" ] || { echo "error: no melon-core artifact at $ART"; exit 1; }
+  [ -f "$ROOT/apps/browser-chrome/dist/index.html" ] || { echo "error: build the web tools first (cd apps/browser-chrome && npm run build)"; exit 1; }
+  echo "==> bundling $(basename "$ART") + web tools"
+  mkdir -p "$APP/Contents/Resources/melon-core"
+  tar -xzf "$ART" -C "$APP/Contents/Resources/melon-core" --strip-components=1
+  cp -R "$ROOT/apps/browser-chrome/dist" "$APP/Contents/Resources/webapp"
+  find "$APP/Contents/Resources" -name '._*' -delete
+  BUNDLED_CORE=1
+fi
+
 # ── Code-sign ─────────────────────────────────────────────────────────────────────────────────
 # DEV (default): a STABLE self-signed identity ("Melon Dev", from tooling/setup-signing.sh) so the app's
 # designated requirement is constant across rebuilds → macOS/TCC keeps granted permissions (accept disk
@@ -241,6 +287,18 @@ if [ "$EMBEDDED_ENGINE" = "1" ]; then
   for lib in "$V/Libraries/"*.dylib; do [ -f "$lib" ] && codesign --force "${RT[@]}" --sign "$SIGN_ID" "$lib" 2>/dev/null || true; done
   codesign --force "${RT[@]}" --sign "$SIGN_ID" "$FW" 2>/dev/null || true
 fi
+if [ "$BUNDLED_CORE" = "1" ]; then
+  # Every Mach-O in the bundled runtime (node, the .node addons, ripgrep, spawn-helper) is signed with the app's identity.
+  # Node needs JIT under the hardened runtime and loads addons, so it gets the runtime entitlements.
+  echo "==> signing the bundled Core runtime"
+  ENT_NODE="$ROOT/tooling/melon.node.entitlements"
+  while IFS= read -r -d '' f; do
+    if file -b "$f" | grep -q 'Mach-O'; then
+      if [ "$RELEASE" = "1" ]; then codesign --force "${RT[@]}" --entitlements "$ENT_NODE" --sign "$SIGN_ID" "$f"
+      else codesign --force --sign "$SIGN_ID" --timestamp=none "$f" 2>/dev/null || true; fi
+    fi
+  done < <(find "$APP/Contents/Resources/melon-core" -type f \( -perm -u+x -o -name '*.node' -o -name '*.dylib' \) -print0)
+fi
 if [ "$RELEASE" = "1" ]; then
   # Sign inside-out (no --deep, which Apple discourages + would push the main entitlements onto helpers).
   codesign --force "${RT[@]}" --entitlements "$ENT_MAIN" --sign "$SIGN_ID" "$APP/Contents/MacOS/Melon"
@@ -251,6 +309,6 @@ else
   codesign --force --deep --sign "$SIGN_ID" "$APP" >/dev/null 2>&1 || echo "   (codesign skipped)"
 fi
 
-echo "==> built $APP  (engine embedded: $EMBEDDED_ENGINE)"
+echo "==> built $APP  version $APP_VERSION  (engine embedded: $EMBEDDED_ENGINE, Core bundled: $BUNDLED_CORE)"
 echo "    Launch:  open \"$APP\"   (or ./tooling/run-melon.sh to also start the Core)"
 echo "    Engine:  set MELON_FORCE_ENGINE=1 to REQUIRE the Chromium engine (fail loudly if absent)."
