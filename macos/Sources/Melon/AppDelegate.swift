@@ -43,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wc.applyInitialLayout()
         NSApp.activate(ignoringOtherApps: true)
         installCaptureSignal()
+        Updater.shared.start()
         AXDump.install(for: wc)   // --melon-dump-ax / SIGUSR2 → accessibility tree on stderr
         // Dev: --melon-shot <path> captures the window a few seconds after launch (deterministic).
         let shotArg = MainWindowController.argValue("--melon-shot")
@@ -55,7 +56,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    func applicationWillTerminate(_ notification: Notification) { core.stop() }
+    func applicationWillTerminate(_ notification: Notification) {
+        core.stop()
+        Updater.shared.installOnQuit()   // a staged update is swapped in once this process has exited
+    }
+
+    @objc func checkForUpdatesCommand(_ sender: Any?) {
+        Updater.shared.check(userInitiated: true)
+        active?.showSettingsCommand(nil)
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     /// Returns the controller for the key window (for multi-window correctness).
@@ -69,6 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // App
         let appMenu = sub(main, "Melon")
         add(appMenu, "About Melon", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+        add(appMenu, "Check for Updates…", #selector(AppDelegate.checkForUpdatesCommand(_:)), target: self)
         appMenu.addItem(.separator())
         add(appMenu, "Settings…", #selector(MainWindowController.showSettingsCommand(_:)), ",", target: wc)
         add(appMenu, "Passwords…", #selector(MainWindowController.showPasswordsCommand(_:)), target: wc)

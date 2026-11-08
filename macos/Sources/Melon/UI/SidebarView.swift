@@ -493,6 +493,7 @@ struct SidebarView: View {
 
     private var spaceBar: some View {
         VStack(spacing: 0) {
+            UpdateReadyRow(accentHex: spaceAccent).padding(.horizontal, 8).padding(.top, 6)
             SpaceSwitcher(
                 model: model, accentHex: spaceAccent,
                 select: { id in model.activeSpaceId = id; browser.currentSpaceId = id },
@@ -500,6 +501,36 @@ struct SidebarView: View {
                 browser: browser,
                 edit: { editSpace($0) }, rename: { promptRenameSpace($0) }, delete: { confirmDeleteSpace($0) })
             .padding(.horizontal, 8).padding(.vertical, 9)
+        }
+    }
+}
+
+/// Shown above the Space switcher once an update is downloaded and verified (Arc puts "Update" in the same spot).
+private struct UpdateReadyRow: View {
+    @ObservedObject var updater = Updater.shared
+    var accentHex: String?
+
+    var body: some View {
+        if updater.phase == .ready, let v = updater.release?.version {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.down.circle.fill").font(.system(size: 13))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Update ready").font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                    Text(v).font(.system(size: 10).monospacedDigit()).foregroundStyle(Theme.frameTextMuted(accentHex))
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                Spacer(minLength: 4)
+                Text("Restart").font(.system(size: 11, weight: .semibold))
+                    .padding(.horizontal, 9).padding(.vertical, 4)
+                    .background(Capsule().fill(Theme.frameText(accentHex).opacity(0.14)))
+            }
+            .foregroundStyle(Theme.frameText(accentHex))
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .contentShape(Rectangle())
+            .modifier(ChromeHover(accentHex: accentHex, radius: 9))
+            .onTapGesture { updater.restartToUpdate() }
+            .help("Restart Melon to install \(v)")
+            .a11yButton("Restart to update to Melon \(v)", activate: { updater.restartToUpdate() })
         }
     }
 }
