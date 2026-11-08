@@ -173,6 +173,10 @@ final class TabHostView: NSView {
         for (id, pv) in panes where !ids.contains(id) {
             if live.contains(id) {
                 pv.isHidden = true
+                // Hide the web content itself too: the engine's view composites through its own layer tree, which an
+                // ancestor's hidden flag doesn't always reach, so a see-through page (start page, empty Space) showed
+                // the hidden tab underneath. Its size is untouched, so running TUIs don't relayout.
+                pv.contentForFocus?.isHidden = true
                 // Tell the engine the page is hidden (fires visibilitychange) so it pauses/blurs.
                 if let c = pv.contentForFocus { EngineBridge.shared.engine?.setVisible?(false, forView: c) }
             } else { pv.removeFromSuperview(); panes[id] = nil }
@@ -184,6 +188,7 @@ final class TabHostView: NSView {
                 panes[id] = p; addSubview(p); return p
             }()
             pv.isHidden = false
+            pv.contentForFocus?.isHidden = false
             // Tool views have NO address bar. Force tool-mode for any per-tool origin (or legacy `?tool=`)
             // workspace URL too, so a `melon://<tool>/` page can never render as a regular web tab (even
             // if its kind drifted).
