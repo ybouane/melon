@@ -8,6 +8,7 @@ import { createWriteStream, type WriteStream } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
 import {
   availableModels,
   availablePlatforms,
@@ -15,13 +16,14 @@ import {
   detectModels,
   redactSecrets,
   RemoteClaudeAdapter,
+  RemoteCodexAdapter,
   resolveModel,
 } from "@melon/agent-adapters";
 import { asAgentRunId, type AgentAdapter, type AgentEvent, type AgentRun } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import { computeSnapshot } from "./activity.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
-import { allSecrets } from "../secrets-store.js";
+import { agentEnvSecrets, allSecrets } from "../secrets-store.js";
 import { AgentStore } from "../remote/agentStore.js";
 import { logDebug, logWarn } from "../log.js";
 import { diffSince, isPinned, pinTree, restoreTree, snapshotTree } from "./checkpoint.js";
@@ -83,6 +85,44 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     emit(runId, event);
   };
 
+  /** The adapter for a run: on a plain-SSH Space the provider CLI runs ON the host (same protocol as local). */
+  const adapterFor = (harness: string, remote: { host: string; path: string } | null): AgentAdapter => {
+    if (!remote) return createAdapter(harness as never);
+    if (harness === "claude") return new RemoteClaudeAdapter(remote.host, remote.path);
+    if (harness === "codex") return new RemoteCodexAdapter(remote.host, remote.path);
+    throw new Error(`${harness} can't run on a remote host yet. Pick a Claude or GPT model for this Space.`);
+  };
+
+  /** Which provider CLIs a plain-SSH host has (cached a minute per host): the agent runs there, not here. */
+  const hostProbe = new Map<string, { at: number; p: Promise<Record<string, string | null>> }>();
+  const probeHost = (host: string, force: boolean): Promise<Record<string, string | null>> => {
+    const hit = hostProbe.get(host);
+    if (hit && !force && Date.now() - hit.at < 60_000) return hit.p;
+    const p = new Promise<Record<string, string | null>>((resolve) => {
+      const script = "for b in claude codex; do printf '%s=' $b; command -v $b >/dev/null 2>&1 && $b --version 2>/dev/null | head -1 || echo; done";
+      execFile("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, `bash -lc ${JSON.stringify(script)}`], { timeout: 25_000 }, (err, out) => {
+        const res: Record<string, string | null> = {};
+        for (const line of String(out ?? "").split("\n")) {
+          const m = /^(claude|codex)=(.*)$/.exec(line.trim());
+          if (m) res[m[1]!] = m[2]!.trim() || null;
+        }
+        if (err && !Object.keys(res).length) res.error = (err as Error).message;
+        resolve(res);
+      });
+    });
+    hostProbe.set(host, { at: Date.now(), p });
+    return p;
+  };
+
+  /** "Usage limit reached until …" on a platform the provider reported as rate-limited. */
+  const withLimits = (list: Awaited<ReturnType<typeof availablePlatforms>>) =>
+    list.map((p) => {
+      const lim = limits.get(p.id);
+      if (!lim || !p.health || (lim.resetsAt && lim.resetsAt < Date.now())) return p;
+      const when = lim.resetsAt ? ` until ${new Date(lim.resetsAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}` : "";
+      return { ...p, health: { ...p.health, status: "warning" as const, message: `Usage limit reached${lim.window ? ` (${lim.window.replace(/_/g, " ")})` : ""}${when}.` } };
+    });
+
   const AUTH_RE =
     /(unauthori[sz]ed|not logged in|please (run )?.*login|\/login|authentication|invalid (api )?key|credential|token (has )?expired|401|403)/i;
 
@@ -99,6 +139,31 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
 
   function snapshot() {
     return computeSnapshot(ctx);
+  }
+
+  const BUSY = new Set(["thinking", "running", "waiting"]);
+
+  /** Hand a follow-up to the live session now, recording it in the conversation at the moment it is delivered. */
+  function deliver(run: AgentRun, instance: AgentAdapter, text: string, steer = false): void {
+    const runId = run.id as string;
+    publish(runId, { t: "message", role: "user", text });
+    if (steer && instance.steer) instance.steer(text);
+    else {
+      instance.send!(text);
+      run.turnStartedAt = Date.now();
+    }
+    run.state = "running";
+    update(run);
+  }
+
+  /** A turn ended: send the oldest queued follow-up, if any. */
+  function drainQueue(run: AgentRun): void {
+    const instance = instances.get(run.id as string);
+    const next = run.queued?.[0];
+    if (!instance?.send || !next) return;
+    run.queued = run.queued!.slice(1);
+    if (!run.queued.length) delete run.queued;
+    deliver(run, instance, next.text);
   }
 
   /** Run the normalized event stream in the background (shared by start + resume). The Core owns this loop:
@@ -146,6 +211,7 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
             // shows ready). endedAt is stamped only when the stream truly closes (finally) or errors.
             if (event.state === "error") run.endedAt = Date.now();
             update(run);
+            if (event.state === "done") drainQueue(run);
           } else if (event.t === "permission_request" || event.t === "question") {
             run.state = "waiting";
             update(run);
@@ -199,17 +265,32 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     handlers: {
       "agents.models": () => availableModels(),
       // `force` = the Re-check button: bypass the 60s detection cache.
-      "agents.platforms": async ({ force }) =>
-        (await availablePlatforms({ force: Boolean(force) })).map((p) => {
-          const lim = limits.get(p.id);
-          if (!lim || !p.health || (lim.resetsAt && lim.resetsAt < Date.now())) return p;
-          const when = lim.resetsAt ? ` until ${new Date(lim.resetsAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}` : "";
-          return { ...p, health: { ...p.health, status: "warning" as const, message: `Usage limit reached${lim.window ? ` (${lim.window.replace(/_/g, " ")})` : ""}${when}.` } };
-        }),
+      "agents.platforms": async ({ force, spaceId }) => {
+        const all = await availablePlatforms({ force: Boolean(force) });
+        const space = spaceId ? await ctx.store.getSpace(spaceId) : null;
+        const host = space?.folder?.ssh;
+        if (!host) return withLimits(all);
+        // Plain-SSH Space: list what the HOST has (Claude Code / Codex run there over SSH).
+        const found = await probeHost(host, Boolean(force));
+        return all
+          .filter((p) => p.id === "claude" || p.id === "codex")
+          .map((p) => {
+            const v = found[p.id];
+            const health = {
+              status: v ? ("ready" as const) : ("missing" as const),
+              installed: Boolean(v),
+              version: v ?? undefined,
+              auth: "unknown" as const,
+              message: v ? `Runs on ${host}.` : found.error ? `Couldn't reach ${host}.` : `\`${p.id}\` isn't installed on ${host}.`,
+              checkedAt: Date.now(),
+            };
+            return { ...p, available: Boolean(v), health };
+          });
+      },
       // Dynamic detection runs AFTER auth: merge stored secrets (API keys set via SecretField) over the
       // process env so a freshly-saved key is picked up, then query that platform's real model list.
       "agents.detectModels": ({ platform }) =>
-        detectModels(platform, { ...process.env, ...allSecrets(ctx.config.home) }),
+        detectModels(platform, { ...process.env, ...agentEnvSecrets(ctx.config.home) }),
 
       "agents.start": async ({ spaceId, model, request }) => {
         const space = await ctx.requireSpace(spaceId);
@@ -232,29 +313,21 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         // remote project path for remote, the local Space folder otherwise.
         const remote = space.folder?.ssh;
         const cwd = remote ? (space.folder?.path ?? "~") : ctx.spaceRoot(space);
-        const instance = remote
-          ? new RemoteClaudeAdapter()
-          : createAdapter(process.env.MELON_ENABLE_MOCK_AGENT && model === "mock" ? "mock" : spec.harness);
-        // Inject stored secrets (e.g. API keys) as env for the agent process — local OR remote, for the
-        // process lifetime only (never written to the remote disk). Anything the user typed in `extra.env`
-        // wins over a stored secret of the same name (PLAN.md §7.4).
-        const secretEnv = allSecrets(ctx.config.home);
+        const harness = process.env.MELON_ENABLE_MOCK_AGENT && model === "mock" ? "mock" : spec.harness;
+        const instance = adapterFor(harness, remote ? { host: remote, path: cwd } : null);
+        // Inject the user's stored API keys as env for the agent process — local OR remote, for the process lifetime
+        // only (remote: over stdin, never argv or disk). Melon's own keys/tokens are never included. Anything the user
+        // typed in `extra.env` wins over a stored secret of the same name (PLAN.md §7.4).
+        const secretEnv = agentEnvSecrets(ctx.config.home);
         request = {
           ...request,
           extra: {
             ...request.extra,
-            ...(remote ? { ssh: remote, remotePath: space.folder?.path } : {}),
+            ...(remote ? { ssh: remote, remotePath: cwd } : {}),
             env: { ...secretEnv, ...((request.extra?.env as Record<string, string> | undefined) ?? {}) },
           },
         };
         instances.set(runId, instance);
-        if (remote) {
-          publish(runId, {
-            t: "message",
-            role: "system",
-            text: "This Space reaches its host over plain SSH, so the agent runs non-interactively (no approvals, questions or resume). Add the host as an environment in Settings → Connections for the full agent experience.",
-          });
-        }
 
         const permissionMode =
           typeof request.extra?.["permissionMode"] === "string"
@@ -263,16 +336,19 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const run: AgentRun = {
           id: asAgentRunId(runId),
           spaceId: space.id,
-          adapter: process.env.MELON_ENABLE_MOCK_AGENT && model === "mock" ? "mock" : spec.harness,
+          adapter: harness as AgentRun["adapter"],
           model,
           permissionMode,
           cwd,
           state: "thinking",
           title: request.prompt.slice(0, 60),
           startedAt: Date.now(),
+          turnStartedAt: Date.now(),
           transcriptPath,
         };
         update(run);
+        // The opening prompt is part of the conversation like every follow-up (each view renders it from the log).
+        publish(runId, { t: "message", role: "user", text: request.prompt });
 
         drive(run, instance, { ...request, cwd, model: spec.modelArg }, space.id);
 
@@ -308,7 +384,18 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         instances.get(runId)?.interrupt();
       },
 
-      "agents.sendMessage": async ({ runId, text }) => {
+      "agents.queued": ({ runId, id, action }) => {
+        const run = runs.get(runId);
+        const item = run?.queued?.find((q) => q.id === id);
+        if (!run || !item) return;
+        run.queued = run.queued!.filter((q) => q.id !== id);
+        if (!run.queued.length) delete run.queued;
+        const instance = instances.get(runId);
+        if (action === "steer" && instance?.send) deliver(run, instance, item.text, BUSY.has(run.state));
+        else update(run);
+      },
+
+      "agents.sendMessage": async ({ runId, text, mode }) => {
         const run = runs.get(runId);
         const instance = instances.get(runId);
         if (run && !instance) {
@@ -326,12 +413,20 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           const space = await ctx.requireSpace(run.spaceId);
           const spec = resolveModel(run.model ?? "");
           const harness = process.env.MELON_ENABLE_MOCK_AGENT && run.adapter === "mock" ? "mock" : spec.harness;
-          const resumed = space.folder?.ssh ? new RemoteClaudeAdapter() : createAdapter(harness);
+          const ssh = space.folder?.ssh;
+          let resumed: AgentAdapter;
+          try {
+            resumed = adapterFor(harness, ssh ? { host: ssh, path: run.cwd } : null);
+          } catch (e) {
+            publish(runId, { t: "message", role: "system", text: (e as Error).message });
+            return;
+          }
           instances.set(runId, resumed);
           if (run.transcriptPath) transcripts.set(runId, createWriteStream(run.transcriptPath, { flags: "a" }));
           publish(runId, { t: "message", role: "user", text });
           run.state = "thinking";
           run.endedAt = undefined;
+          run.turnStartedAt = Date.now();
           update(run);
           drive(
             run,
@@ -341,7 +436,11 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
               prompt: text,
               model: spec.modelArg,
               resumeSessionId: prov,
-              extra: { env: allSecrets(ctx.config.home) },
+              extra: {
+                env: agentEnvSecrets(ctx.config.home),
+                permissionMode: run.permissionMode ?? "default",
+                ...(ssh ? { ssh, remotePath: run.cwd } : {}),
+              },
             },
             space.id,
           );
@@ -356,11 +455,13 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           });
           return;
         }
-        // Echo the user turn into the transcript + live stream so every view shows it immediately.
-        publish(runId, { t: "message", role: "user", text });
-        instance.send(text);
-        run.state = "running";
-        update(run);
+        // While a turn runs, a follow-up waits in a visible queue (T3's default) unless the user steers it in.
+        if (BUSY.has(run.state) && mode !== "steer") {
+          run.queued = [...(run.queued ?? []), { id: randomUUID(), text, at: Date.now() }];
+          update(run);
+          return;
+        }
+        deliver(run, instance, text, BUSY.has(run.state));
       },
 
       "agents.setModel": ({ runId, model }) => {

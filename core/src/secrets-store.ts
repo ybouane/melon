@@ -157,6 +157,16 @@ export function allSecrets(home: string): Record<string, string> {
   return out;
 }
 
+/** The secrets an agent may receive as env: only names the user could have set (valid, non-reserved env names). Melon's
+ *  own keys and tokens (`melon.device.privateKey`, Connect/relay tokens, …) are dotted names and never qualify. */
+export function agentEnvSecrets(home: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [name, v] of Object.entries(allSecrets(home))) {
+    if (SECRET_NAME_RE.test(name) && !RESERVED_ENV.test(name)) out[name] = v;
+  }
+  return out;
+}
+
 // ── Encrypted-at-rest text files (terminal scrollback) ───────────────────────────────────────────────────
 // Same master key + AES-256-GCM envelope as the secret blob. A magic prefix distinguishes encrypted files from
 // legacy plaintext ones so existing scrollback keeps working and is re-encrypted on its next write.
