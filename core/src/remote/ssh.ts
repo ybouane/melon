@@ -14,6 +14,7 @@ import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, connect as netConnect } from "node:net";
 import { join } from "node:path";
 import { REMOTE_MIN_PROTOCOL_VERSION, REMOTE_PROTOCOL_VERSION, RpcError } from "@melon/rpc-protocol";
+import { compareVersions } from "./updater.js";
 import { sha256hex } from "./crypto.js";
 import type { InstanceInfo } from "./instance.js";
 
@@ -159,14 +160,22 @@ export async function detectPlatform(host: string, o: SshOptions = {}): Promise<
 
 // ── runtime artifacts (built by tooling/package-core.mjs on a matching platform) ─────────────────────────
 export interface RuntimeArtifact {
+  /** A local file to upload. Empty when the host downloads `url` itself. */
   path: string;
   sha256: string;
   version: string;
   os: string;
   arch: string;
+  /** A released artifact's download URL (updates.melon.surf): the host fetches it directly. */
+  url?: string;
 }
 
-export function findArtifact(p: Pick<RemotePlatform, "os" | "arch">, dirs: string[]): RuntimeArtifact | null {
+/** The newest local artifact for a platform, or (with `version`) exactly that version. */
+export function findArtifact(
+  p: Pick<RemotePlatform, "os" | "arch">,
+  dirs: string[],
+  version?: string,
+): RuntimeArtifact | null {
   for (const d of dirs) {
     if (!d || !existsSync(d)) continue;
     const idx = join(d, "index.json");
@@ -174,8 +183,8 @@ export function findArtifact(p: Pick<RemotePlatform, "os" | "arch">, dirs: strin
     try {
       const list = JSON.parse(readFileSync(idx, "utf8")) as RuntimeArtifact[];
       const hit = list
-        .filter((a) => a.os === p.os && a.arch === p.arch)
-        .sort((a, b) => b.version.localeCompare(a.version, undefined, { numeric: true }))[0];
+        .filter((a) => a.os === p.os && a.arch === p.arch && (!version || a.version === version))
+        .sort((a, b) => compareVersions(b.version, a.version))[0];
       if (hit && existsSync(join(d, hit.path))) return { ...hit, path: join(d, hit.path) };
     } catch {
       /* ignore a corrupt index */
@@ -190,6 +199,8 @@ export interface RemoteStatus {
   running: boolean;
   instance?: InstanceInfo & { protocol?: { version: number; min: number } };
   service?: { manager: string; installed: boolean; running: boolean };
+  /** Agent turns in flight in the running Core (an update waits for zero before restarting it). */
+  busy?: number;
 }
 
 /** Where things live on the remote (unix). Data is OUTSIDE versioned installs so upgrades never touch it. */
@@ -245,9 +256,11 @@ export async function installRuntime(
   const p = remotePaths(plat.home);
   const dir = `${p.versions}/${art.version}-${art.sha256.slice(0, 12)}`;
   const log = o.onProgress ?? (() => {});
-  const got = sha256hex(readFileSync(art.path));
-  if (got !== art.sha256)
-    throw new RpcError("internal", "local runtime artifact failed its integrity check; rebuild it");
+  if (!art.url) {
+    const got = sha256hex(readFileSync(art.path));
+    if (got !== art.sha256)
+      throw new RpcError("internal", "local runtime artifact failed its integrity check; rebuild it");
+  }
   log("acquiring install lock");
   // `mkdir` is atomic: exactly one installer wins. A lock older than 15 minutes belongs to a dead installer.
   const lock = await sshExec(
@@ -259,13 +272,31 @@ export async function installRuntime(
     throw new RpcError("conflict", "another Melon install is in progress on that host; retry shortly");
   try {
     const tmp = `${p.root}/.upload-${Date.now()}.tgz`;
-    log(`uploading ${(statSync(art.path).size / 1e6).toFixed(1)} MB`);
-    const up = await sshExec(host, `cat > ${q(tmp)}`, {
-      ...o,
-      stdin: createReadStream(art.path),
-      timeoutMs: 10 * 60_000,
-    });
-    if (up.code !== 0) throw classifySshError(up.stderr, host);
+    if (art.url) {
+      // The host downloads the release itself (as T3 Code's runner does): no upload through this machine's uplink.
+      log(`host downloading ${art.url}`);
+      const dl = await sshExec(
+        host,
+        `if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 30 --max-time 900 -o ${q(tmp)} ${q(art.url)}; elif command -v wget >/dev/null 2>&1; then wget -q --timeout=30 --tries=2 -O ${q(tmp)} ${q(art.url)}; else echo NO-FETCHER >&2; exit 3; fi`,
+        { ...o, timeoutMs: 16 * 60_000 },
+      );
+      if (dl.code !== 0) {
+        await sshExec(host, `rm -f ${q(tmp)}`, o).catch(() => {});
+        throw new RpcError(
+          "unavailable",
+          /NO-FETCHER/.test(dl.stderr) ? "the host has neither curl nor wget" : `the host couldn't download the runtime: ${dl.stderr.trim().slice(-200)}`,
+          { kind: "host-download-failed" },
+        );
+      }
+    } else {
+      log(`uploading ${(statSync(art.path).size / 1e6).toFixed(1)} MB`);
+      const up = await sshExec(host, `cat > ${q(tmp)}`, {
+        ...o,
+        stdin: createReadStream(art.path),
+        timeoutMs: 10 * 60_000,
+      });
+      if (up.code !== 0) throw classifySshError(up.stderr, host);
+    }
     log("verifying checksum on host");
     const ver = await sshExec(host, `(sha256sum ${q(tmp)} 2>/dev/null || shasum -a 256 ${q(tmp)}) | cut -d' ' -f1`, {
       ...o,
@@ -273,7 +304,9 @@ export async function installRuntime(
     });
     if (ver.stdout.trim() !== art.sha256) {
       await sshExec(host, `rm -f ${q(tmp)}`, o);
-      throw new RpcError("internal", "uploaded runtime failed its checksum on the host; aborted before install");
+      throw new RpcError("internal", "the runtime failed its checksum on the host; aborted before install", {
+        kind: art.url ? "host-download-failed" : "upload-failed",
+      });
     }
     log("extracting");
     const ex = await sshExec(

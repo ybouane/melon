@@ -1,0 +1,91 @@
+/**
+ * Released melon-core runtimes, as Melon Cloud lists them (served from updates.melon.surf).
+ *
+ * melon-core is released together with the Melon app and carries the app's version (the Chromium version plus an
+ * optional letter suffix: 156.0.8078.47, 156.0.8078.47-a, …). As in T3 Code, a client pins every remote host to the
+ * runtime of its own version: on connect, a host running an older one is moved to the client's. The cloud only says
+ * where an artifact is; nothing is installed unless its Ed25519 release signature verifies against the pinned key.
+ */
+import { createHash } from "node:crypto";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { isReleaseVersion, RELEASE_PUBKEY, verifyRelease, type IndexEntry } from "./updater.js";
+
+export { compareVersions, isReleaseVersion } from "./updater.js";
+
+/** A released artifact: an index entry plus where to download it. */
+export interface ReleasedRuntime extends IndexEntry {
+  url: string;
+  size: number;
+}
+
+/** Where releases are looked up: MELON_UPDATE_URL, else the Melon Cloud this build talks to. */
+export const releaseFeed = (): string | null => {
+  const u = process.env.MELON_UPDATE_URL || process.env.MELON_CLOUD_URL || "";
+  return /^https:\/\/|^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?/.test(u) ? u.replace(/\/+$/, "") : null;
+};
+
+async function lookup(path: string, os: string, arch: string, extra: Record<string, string> = {}): Promise<ReleasedRuntime | null> {
+  const feed = releaseFeed();
+  if (!feed || !RELEASE_PUBKEY) return null; // without a pinned key no downloaded runtime is trusted
+  const q = new URLSearchParams({ os, arch, ...extra });
+  const res = await fetch(`${feed}/v1/updates/melon-core/${path}?${q}`, {
+    headers: { accept: "application/json" },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`release lookup failed (HTTP ${res.status})`);
+  const r = (await res.json()) as Partial<ReleasedRuntime>;
+  if (!r.version || !r.url || !r.sha256 || !r.sig || !/^https:\/\//.test(r.url) || !/^[0-9a-f]{64}$/.test(r.sha256))
+    throw new Error("the release feed returned an incomplete entry");
+  const entry: ReleasedRuntime = {
+    version: r.version,
+    os,
+    arch,
+    path: r.url.split("/").pop() ?? `melon-core-${r.version}-${os}-${arch}.tar.gz`,
+    sha256: r.sha256,
+    sig: r.sig,
+    url: r.url,
+    size: Number(r.size) || 0,
+  };
+  verifyRelease(entry); // throws on a missing/invalid signature
+  return entry;
+}
+
+/** The runtime released with exactly `version` (what a client pins its hosts to). */
+export const releasedRuntime = (version: string, os: string, arch: string): Promise<ReleasedRuntime | null> =>
+  isReleaseVersion(version) ? lookup(encodeURIComponent(version), os, arch) : Promise.resolve(null);
+
+/** The newest released runtime on a channel (`melon-core update --latest` on a headless host). */
+export const latestRuntime = (os: string, arch: string, channel = "stable"): Promise<ReleasedRuntime | null> =>
+  lookup("latest", os, arch, { channel });
+
+const fileSha256 = (p: string): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const h = createHash("sha256");
+    createReadStream(p)
+      .on("data", (c) => h.update(c))
+      .on("error", reject)
+      .on("end", () => resolve(h.digest("hex")));
+  });
+
+/** Download a released artifact into `cacheDir` (reused while its checksum holds) and return its local path. */
+export async function downloadRuntime(r: ReleasedRuntime, cacheDir: string): Promise<string> {
+  mkdirSync(cacheDir, { recursive: true });
+  const dest = join(cacheDir, `melon-core-${r.version}-${r.os}-${r.arch}.tar.gz`);
+  if (existsSync(dest) && (await fileSha256(dest)) === r.sha256) return dest;
+  const part = `${dest}.part-${process.pid}`;
+  try {
+    const res = await fetch(r.url, { signal: AbortSignal.timeout(15 * 60_000) });
+    if (!res.ok || !res.body) throw new Error(`download failed (HTTP ${res.status})`);
+    await pipeline(Readable.fromWeb(res.body as never), createWriteStream(part));
+    if (r.size && statSync(part).size !== r.size) throw new Error("download was incomplete");
+    if ((await fileSha256(part)) !== r.sha256) throw new Error("download failed its checksum");
+    renameSync(part, dest);
+    return dest;
+  } finally {
+    rmSync(part, { force: true });
+  }
+}

@@ -33,14 +33,35 @@ export interface IndexEntry {
   sig?: string;
 }
 
-/** The release-signing public key (Ed25519, raw base64url). Empty until a release key is provisioned. */
-export const RELEASE_PUBKEY = process.env.MELON_RELEASE_PUBKEY ?? "";
+/** The release-signing public key (Ed25519, raw base64url). Its private half stays offline on the release machine
+ *  (tooling/release.mjs). MELON_RELEASE_PUBKEY overrides it (a private fork's own key, or "" to test unsigned builds). */
+export const DEFAULT_RELEASE_PUBKEY = "X4pBbNhlyvgYtzdjDWs0MtItXlrACrDGPdeGZ_C7ndM";
+export const RELEASE_PUBKEY = process.env.MELON_RELEASE_PUBKEY ?? DEFAULT_RELEASE_PUBKEY;
+
+const VERSION_RE = /^(\d+)\.(\d+)\.(\d+)\.(\d+)(?:-([a-z]{1,3}))?$/;
+
+export const isReleaseVersion = (v: string | undefined): v is string => !!v && VERSION_RE.test(v);
+
+/** Order Melon versions: the four numbers, then no suffix < a < … < z < aa. Non-release versions sort first. */
+export function compareVersions(a: string, b: string): number {
+  const ma = VERSION_RE.exec(a);
+  const mb = VERSION_RE.exec(b);
+  if (!ma || !mb) return ma ? 1 : mb ? -1 : a.localeCompare(b, undefined, { numeric: true });
+  for (let i = 1; i <= 4; i++) {
+    const d = Number(ma[i]) - Number(mb[i]);
+    if (d) return d;
+  }
+  const sa = ma[5] ?? "";
+  const sb = mb[5] ?? "";
+  return sa.length - sb.length || (sa < sb ? -1 : sa > sb ? 1 : 0);
+}
+
 
 export const releaseMessage = (e: Pick<IndexEntry, "version" | "os" | "arch" | "sha256">): string =>
   `melon-core|${e.version}|${e.os}|${e.arch}|${e.sha256}`;
 
 export function verifyRelease(e: IndexEntry, pubkey = RELEASE_PUBKEY): void {
-  if (!pubkey) return; // unsigned dev builds are allowed only when no release key is configured
+  if (!pubkey) return; // unsigned builds are allowed only when the release key is explicitly turned off
   if (!e.sig || !verifyMessage(pubkey, releaseMessage(e), e.sig))
     throw new Error("release signature is missing or invalid; refusing to install");
 }
@@ -49,8 +70,9 @@ export async function installArtifact(
   root: string,
   artifactPath: string,
   entry: IndexEntry,
+  opts: { allowUnsigned?: boolean } = {},
 ): Promise<{ dir: string; changed: boolean }> {
-  verifyRelease(entry);
+  if (!opts.allowUnsigned || entry.sig) verifyRelease(entry);
   const got = createHash("sha256").update(readFileSync(artifactPath)).digest("hex");
   if (got !== entry.sha256) throw new Error("artifact checksum mismatch; refusing to install");
   const dir = join(root, "versions", `${entry.version}-${entry.sha256.slice(0, 12)}`);
@@ -115,7 +137,7 @@ export function newestFor(index: IndexEntry[], os: string, arch: string): IndexE
   return (
     index
       .filter((e) => e.os === os && e.arch === arch)
-      .sort((a, b) => b.version.localeCompare(a.version, undefined, { numeric: true }))[0] ?? null
+      .sort((a, b) => compareVersions(b.version, a.version))[0] ?? null
   );
 }
 

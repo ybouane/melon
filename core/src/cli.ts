@@ -9,11 +9,11 @@
  *   melon-core auth devices|revoke <id>|rotate|bootstrap
  *   melon-core connect login|register|run|status|logout      (optional Melon Connect)
  *   melon-core connect relay login|register|run|pair|status|logout|unregister   (Melon Cloud relay)
- *   melon-core update [--from DIR] [--check] [--rollback]
+ *   melon-core update [--version V] [--channel C] [--check] | --from DIR [--allow-unsigned] | --rollback
  *   melon-core doctor [--json]      melon-core status [--json]      melon-core stop --only-ephemeral --launched-by ID
  */
 import { execFileSync } from "node:child_process";
-import { accessSync, constants, existsSync, mkdirSync, statfsSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, statfsSync } from "node:fs";
 import { homedir, arch, platform } from "node:os";
 import { dirname, join } from "node:path";
 import { RpcError, REMOTE_MIN_PROTOCOL_VERSION, REMOTE_PROTOCOL_VERSION, type Scope } from "@melon/rpc-protocol";
@@ -69,10 +69,19 @@ async function main(): Promise<number> {
         installed: false,
         running: false,
       }));
+      // Agent turns in flight in the running Core (written by it; ignored when it names another process).
+      let busy = 0;
+      try {
+        const b = JSON.parse(readFileSync(join(home, "environment", "busy.json"), "utf8")) as { turns?: number; pid?: number };
+        if (inst && b.pid === inst.pid) busy = Number(b.turns) || 0;
+      } catch {
+        /* none recorded */
+      }
       const st = {
         installed: true,
         version: CORE_VERSION,
         running: !!inst,
+        busy,
         instance: inst
           ? { ...inst, protocol: { version: REMOTE_PROTOCOL_VERSION, min: REMOTE_MIN_PROTOCOL_VERSION } }
           : undefined,
@@ -347,10 +356,7 @@ async function update(args: Args, home: string, json: boolean): Promise<number> 
     return p ? 0 : 1;
   }
   const from = str(args, "from") ?? process.env.MELON_RUNTIME_DIR;
-  if (!from) {
-    console.error("usage: melon-core update --from <dir containing index.json> [--check]");
-    return 2;
-  }
+  if (!from) return updateFromRelease(args, root, json);
   const entry = newestFor(readIndex(from), platform(), arch());
   if (!entry) {
     console.error(`no runtime for ${platform()}/${arch()} in ${from}`);
@@ -364,11 +370,41 @@ async function update(args: Args, home: string, json: boolean): Promise<number> 
     out(json, `update available: ${CORE_VERSION} -> ${entry.version}`, { updated: false, available: entry.version });
     return 0;
   }
-  const r = await installArtifact(root, join(from, entry.path), entry);
+  const r = await installArtifact(root, join(from, entry.path), entry, { allowUnsigned: !!args.flags["allow-unsigned"] });
   out(json, `installed ${entry.version} at ${r.dir}; restart the service to run it (data untouched)`, {
     updated: r.changed,
     version: entry.version,
     dir: r.dir,
+  });
+  return 0;
+}
+
+/** `melon-core update [--version <v>] [--channel beta] [--check]`: install a signed release from updates.melon.surf. */
+async function updateFromRelease(args: Args, root: string, json: boolean): Promise<number> {
+  const { compareVersions, downloadRuntime, latestRuntime, releasedRuntime } = await import("./remote/releases.js");
+  const { installArtifact } = await import("./remote/updater.js");
+  process.env.MELON_UPDATE_URL ||= str(args, "feed") ?? process.env.MELON_CLOUD_URL ?? "https://melon.surf";
+  const os = platform() === "win32" ? "windows" : platform();
+  const want = str(args, "version");
+  const r = want ? await releasedRuntime(want, os, arch()) : await latestRuntime(os, arch(), str(args, "channel") ?? "stable");
+  if (!r) {
+    console.error(want ? `melon-core ${want} isn't released for ${os}/${arch()}` : `no release for ${os}/${arch()}`);
+    return 1;
+  }
+  if (!args.flags["force"] && !want && compareVersions(r.version, CORE_VERSION) <= 0) {
+    out(json, `already up to date (${CORE_VERSION})`, { updated: false, version: CORE_VERSION });
+    return 0;
+  }
+  if (args.flags["check"]) {
+    out(json, `update available: ${CORE_VERSION} -> ${r.version}`, { updated: false, available: r.version });
+    return 0;
+  }
+  const file = await downloadRuntime(r, join(root, "cache"));
+  const done = await installArtifact(root, file, r);
+  out(json, `installed ${r.version} at ${done.dir}; restart the service to run it (data untouched)`, {
+    updated: done.changed,
+    version: r.version,
+    dir: done.dir,
   });
   return 0;
 }

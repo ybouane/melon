@@ -109,7 +109,7 @@ test("versioned installs are atomic, integrity-verified, keep the previous versi
   const v1 = makeRelease(dir, "1.0.0", { "bin/melon-core": "#!/bin/sh\necho v1\n", "app/x.js": "1" });
   const v2 = makeRelease(dir, "1.1.0", { "bin/melon-core": "#!/bin/sh\necho v2\n", "app/x.js": "2" });
 
-  const i1 = await installArtifact(root, v1.tgz, v1.entry);
+  const i1 = await installArtifact(root, v1.tgz, v1.entry, { allowUnsigned: true });
   assert.equal(i1.changed, true);
   assert.equal(readlinkSync(join(root, "current")), i1.dir);
 
@@ -118,10 +118,10 @@ test("versioned installs are atomic, integrity-verified, keep the previous versi
   const idBefore = identity.file.environmentId;
   writeFileSync(join(data, "project.txt"), "keep me");
 
-  const again = await installArtifact(root, v1.tgz, v1.entry);
+  const again = await installArtifact(root, v1.tgz, v1.entry, { allowUnsigned: true });
   assert.equal(again.changed, false, "re-installing the current version is a no-op");
 
-  const i2 = await installArtifact(root, v2.tgz, v2.entry);
+  const i2 = await installArtifact(root, v2.tgz, v2.entry, { allowUnsigned: true });
   assert.equal(readlinkSync(join(root, "current")), i2.dir);
   assert.equal(readlinkSync(join(root, "previous")), i1.dir, "previous version kept for rollback");
   assert.equal(loadOrCreateIdentity(data).file.environmentId, idBefore, "environment identity survives the upgrade");
@@ -145,7 +145,7 @@ test("a corrupted or mismatched download is refused before anything is installed
   const dir = await mkdtemp(join(tmpdir(), "melon-upd2-"));
   const root = join(dir, ".melon-core");
   const v = makeRelease(dir, "2.0.0", { "bin/melon-core": "x" });
-  await assert.rejects(() => installArtifact(root, v.tgz, { ...v.entry, sha256: "0".repeat(64) }), /checksum mismatch/);
+  await assert.rejects(() => installArtifact(root, v.tgz, { ...v.entry, sha256: "0".repeat(64) }, { allowUnsigned: true }), /checksum mismatch/);
   assert.ok(!existsSync(join(root, "current")), "nothing was activated");
 });
 

@@ -4,7 +4,7 @@
  * the working dir pre-set to the Space's folder, persists the transcript as JSONL, and turns
  * the normalized AgentEvent stream into bus events that drive badges + Activity (§13).
  */
-import { createWriteStream, type WriteStream } from "node:fs";
+import { createWriteStream, mkdirSync, writeFileSync, type WriteStream } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -135,6 +135,22 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     }
     ctx.bus.emit("agent.updated", { run });
     ctx.bus.emit("activity.updated", { snapshot: snapshot() });
+    recordBusy();
+  }
+
+  /** How many turns are in flight, on disk for `melon-core status`: a client updating this host waits for zero
+   *  before restarting the Core, so an update never cuts an agent off mid-turn. */
+  let busyRecorded = -1;
+  function recordBusy(): void {
+    const n = [...runs.values()].filter((r) => BUSY.has(r.state)).length;
+    if (n === busyRecorded) return;
+    busyRecorded = n;
+    try {
+      mkdirSync(join(ctx.config.home, "environment"), { recursive: true });
+      writeFileSync(join(ctx.config.home, "environment", "busy.json"), JSON.stringify({ turns: n, at: Date.now(), pid: process.pid }));
+    } catch {
+      /* best effort */
+    }
   }
 
   function snapshot() {

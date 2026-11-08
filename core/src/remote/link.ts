@@ -27,8 +27,11 @@ import {
   startEphemeral,
   stopEphemeral,
   type RemotePlatform,
+  type RemoteStatus,
+  type RuntimeArtifact,
   type SshOptions,
 } from "./ssh.js";
+import { compareVersions, isReleaseVersion, type ReleasedRuntime } from "./releases.js";
 
 export interface EnvRecord {
   environmentId: string;
@@ -77,6 +80,12 @@ export interface LinkContext {
   net: NetworkWatcher | null;
   /** Melon Cloud access token for a relay dial URL (the account that owns the environment). */
   relayToken?: (dialUrl: string) => Promise<string>;
+  /** The runtime version hosts are pinned to: this Core's own (= the app's) version. */
+  coreVersion: string;
+  /** The released runtime of exactly `version` for a platform (Melon Cloud), or null when none is published. */
+  releasedRuntime?: (version: string, os: string, arch: string) => Promise<ReleasedRuntime | null>;
+  /** Download a released runtime to a local cache (for hosts that can't fetch it themselves). */
+  downloadRuntime?: (r: ReleasedRuntime) => Promise<string>;
 }
 
 export class EnvironmentLink extends EventEmitter<LinkEvents> {
@@ -423,18 +432,23 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     allowInstall: boolean,
   ): Promise<number> {
     let st = await remoteStatus(host, plat, o);
-    if (!isCompatible(st)) {
+    const want = this.lc.coreVersion;
+    // T3 Code's model: a host runs the runtime released with this client. Older is upgraded on connect; a NEWER one
+    // (put there by a newer Melon) is kept while its protocol still speaks ours, so two clients never flip-flop a host.
+    const behind = isReleaseVersion(want) && (!isReleaseVersion(st.version) || compareVersions(st.version, want) < 0);
+    if (!isCompatible(st) || (allowInstall && st.installed && behind)) {
       if (!allowInstall) throw new RpcError("unavailable", "remote Core missing or incompatible");
-      const art = findArtifact(plat, this.lc.artifactDirs);
-      if (!art)
-        throw new RpcError(
-          "unavailable",
-          `no melon-core runtime for ${plat.os}/${plat.arch} is available locally; build it with tooling/package-core.mjs on that platform or set MELON_RUNTIME_DIR`,
-          { kind: "no-artifact" },
-        );
-      this.log("info", `installing melon-core ${art.version} on ${host}`);
-      await installRuntime(host, plat, art, { ...o, onProgress: (m) => this.log("info", `install: ${m}`) });
-      st = await remoteStatus(host, plat, o);
+      const installed = await this.installPinned(host, plat, o, want, isCompatible(st));
+      if (installed) st = await remoteStatus(host, plat, o);
+    }
+    // A Core still running an older version than the one now installed is restarted onto it, but only between agent
+    // turns: with work in flight the old one keeps serving and the switch happens on a later connect.
+    if (st.running && st.instance && st.version && st.instance.version !== st.version && compareVersions(st.instance.version, st.version) < 0) {
+      if (st.busy) {
+        this.log("info", `melon-core ${st.version} is installed; restart deferred while ${st.busy} agent turn(s) run on ${host}`);
+      } else if (await this.restartRemote(host, plat, o, st)) {
+        st = await remoteStatus(host, plat, o);
+      }
     }
     if (!st.running || !st.instance) {
       // Prefer starting an INSTALLED service if there is one; otherwise launch a temporary process we own.
@@ -457,6 +471,76 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
       this.rec.launchedByUs = false; // an installed service / pre-existing process: reuse, never own
     }
     return st.instance!.port;
+  }
+
+  /**
+   * Put the pinned runtime on the host: a local artifact of exactly that version (a dev build), else the released one,
+   * which the host downloads itself (falling back to downloading it here and uploading). Without either, a dev client
+   * uses its newest local artifact. Returns false when nothing newer could be installed but the host's runtime still
+   * works (`usable`); throws when the host has nothing usable at all.
+   */
+  private async installPinned(
+    host: string,
+    plat: RemotePlatform,
+    o: SshOptions,
+    want: string,
+    usable: boolean,
+  ): Promise<boolean> {
+    const progress = { ...o, onProgress: (m: string) => this.log("info", `install: ${m}`) };
+    let art: RuntimeArtifact | null = findArtifact(plat, this.lc.artifactDirs, want);
+    let released: ReleasedRuntime | null = null;
+    if (!art && this.lc.releasedRuntime && isReleaseVersion(want)) {
+      try {
+        released = await this.lc.releasedRuntime(want, plat.os, plat.arch);
+      } catch (e) {
+        this.log("warn", `release lookup for melon-core ${want} failed: ${(e as Error).message}`);
+      }
+      if (released) art = { ...released, path: "" };
+    }
+    if (!art && !usable) art = findArtifact(plat, this.lc.artifactDirs);
+    if (!art) {
+      if (usable) {
+        this.log("warn", `no melon-core ${want} for ${plat.os}/${plat.arch}; keeping the host's current runtime`);
+        return false;
+      }
+      throw new RpcError(
+        "unavailable",
+        `no melon-core runtime for ${plat.os}/${plat.arch} is available; build it with tooling/package-core.mjs or set MELON_RUNTIME_DIR`,
+        { kind: "no-artifact" },
+      );
+    }
+    this.log("info", `installing melon-core ${art.version} on ${host}${art.url ? " (host downloads the release)" : ""}`);
+    try {
+      await installRuntime(host, plat, art, progress);
+    } catch (e) {
+      if (!released || !this.lc.downloadRuntime || (e as RpcError).details?.kind !== "host-download-failed") throw e;
+      this.log("warn", `${(e as Error).message}; downloading it here and uploading`);
+      const path = await this.lc.downloadRuntime(released);
+      await installRuntime(host, plat, { ...released, url: undefined, path }, progress);
+    }
+    return true;
+  }
+
+  /** Restart the host's Core onto the installed version: our own temporary Core, or Melon's installed service. */
+  private async restartRemote(host: string, plat: RemotePlatform, o: SshOptions, st: RemoteStatus): Promise<boolean> {
+    const inst = st.instance!;
+    const me = this.lc.device.publicKey.slice(0, 16);
+    if (inst.managedBy === "service") {
+      this.log("info", `restarting the melon-core service on ${host} onto ${st.version}`);
+      const r = await remoteCli(host, plat, ["service", "restart"], o);
+      if (r.code !== 0) return false;
+    } else if (inst.managedBy === "ephemeral" && inst.launchedBy === me) {
+      this.log("info", `restarting the temporary melon-core on ${host} onto ${st.version}`);
+      await stopEphemeral(host, plat, me, o);
+    } else {
+      return false; // someone else's process: never stopped on our say-so
+    }
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 300));
+      const now = await remoteStatus(host, plat, o);
+      if (!now.running || now.instance?.pid !== inst.pid) return true;
+    }
+    return true;
   }
 
   /** Used by the supervisor right after first install: run `melon-core <args>` on the host. */

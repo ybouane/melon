@@ -7,6 +7,8 @@
  *   - port forwarding so Chromium can preview remote dev servers without exposing them
  * Per-operation `ssh host cmd` calls are gone: SSH is only ever the TRANSPORT for the tunnel + the one-time bootstrap.
  */
+import { CORE_VERSION } from "../version.js";
+import { downloadRuntime, releasedRuntime } from "./releases.js";
 import { createServer, type Server } from "node:net";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
@@ -38,6 +40,8 @@ import { logDebug } from "../log.js";
 
 export interface SupervisorOptions {
   artifactDirs?: string[];
+  /** Pin hosts to this runtime version instead of this Core's own (tests). */
+  coreVersion?: string;
   timings?: Partial<LinkTimings>;
   watchNetwork?: boolean;
   /** Test hook / policy: trust new SSH host keys without asking. */
@@ -109,6 +113,9 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       timings: { ...DEFAULT_TIMINGS, ...opts.timings },
       net: this.net,
       relayToken: (dialUrl) => this.cloudAccount(dialUrl).accessToken(),
+      coreVersion: opts.coreVersion ?? CORE_VERSION,
+      releasedRuntime,
+      downloadRuntime: (r) => downloadRuntime(r, join(ctx.config.home, "runtimes", "cache")),
     };
     this.load();
   }
