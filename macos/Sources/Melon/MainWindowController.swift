@@ -16,6 +16,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var keyMonitor: Any?
     private let commandBar = CommandBarController()
     private let littleArc = LittleArcController()
+    private let quickAsk = QuickAskController()
     private let findBar = FindController()
     private var container: ContentContainerView!
     private var sidebarItem: NSSplitViewItem!
@@ -939,6 +940,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             .sink { [weak self] spaces in
                 guard let self, !self.isPrivate else { return }
                 self.syncActiveSpaceAccent(); self.browser.hostView?.refreshPaneAccents()
+                // A blank tab opened at launch under a cached Space id that no longer exists would belong to no
+                // Space (invisible, yet alive): give it to the active one.
+                if !spaces.isEmpty { self.browser.adoptBlankOrphans(knownSpaces: Set(spaces.map(\.id))) }
                 // One-time import of the legacy Keychain password store into each Space's Chrome login DB.
                 PasswordMigration.runIfNeeded(spaces: spaces)
             }
@@ -1074,7 +1078,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Mirrors the URL routing in `showCommandBar`'s `onRun` so ⌥⏎/⌘⏎ behave the same for tool tabs.
     private func openTool(_ kind: String, params: [String: String] = [:]) {
         let mods = NSEvent.modifierFlags
-        if mods.contains(.option) {
+        if mods.contains(.shift), !isPrivate {
+            // ⇧: a quick look in Little Melon (Open as Tab there keeps it).
+            var p = params
+            p["theme"] = Prefs.shared.resolvedToolTheme
+            if p["spaceId"] == nil, let sid = browser.currentSpaceId { p["spaceId"] = sid }
+            if kind == "terminal", p["sid"] == nil { p["sid"] = UUID().uuidString }
+            openLittleArc(BrowserModel.toolURL(kind, params: p))
+        } else if mods.contains(.option) {
             browser.splitWithTab(browser.newToolTab(kind, params: params, activate: false))
         } else if mods.contains(.command) {
             _ = browser.newToolTab(kind, params: params, activate: false)
@@ -1187,7 +1198,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             // tab; ⌘⏎ opens it in a separate background tab and stays on the current one. Read live so the
             // same routing also works for a modifier-held mouse click on a result row.
             let mods = NSEvent.modifierFlags
-            if mods.contains(.option) {
+            if mods.contains(.shift) {
+                self.openLittleArc(url)
+            } else if mods.contains(.option) {
                 self.browser.openInSplitWithCurrent(url)
             } else if mods.contains(.command) {
                 self.browser.newTab(url: url, activate: false)
@@ -1199,7 +1212,31 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     else { self.browser.newTab(url: url) }
                 }
             }
-        }, onPeek: { [weak self] url in self?.openLittleArc(url) }, search: omni)
+        }, onPeek: { [weak self] url in self?.openLittleArc(url) },
+           onAsk: { [weak self] q in self?.ask(q) }, search: omni)
+    }
+
+    /// Ask the AI chat a question from the omnibar. Plain Return opens the small Quick Ask window; the modifiers route
+    /// it like any other result: ⌥ split, ⌘ new tab, ⇧ Little Melon.
+    private func ask(_ q: String) {
+        guard let window, let url = Prefs.shared.askURL(q) else { return }
+        let mods = NSEvent.modifierFlags
+        if mods.contains(.shift) { openLittleArc(url); return }
+        if mods.contains(.option) { browser.openInSplitWithCurrent(url); return }
+        if mods.contains(.command) { browser.newTab(url: url); return }
+        quickAsk.present(question: q, url: url, provider: Prefs.shared.askProvider, over: window,
+                         spaceId: browser.currentSpaceId, incognito: isPrivate) { [weak self] kind, host, id, pageURL in
+            guard let self, let window = self.window else { return }
+            switch kind {
+            case .tab: self.browser.adoptHost(host, id: id)
+            case .split: self.browser.splitWithTab(self.browser.adoptHost(host, id: id, activate: false))
+            case .peek:
+                self.littleArc.present(adopting: host, url: pageURL, over: window,
+                                       onSplit: { [weak self] u in self?.browser.openInSplitWithCurrent(u) }) { [weak self] u in
+                    self?.browser.newTab(url: u)
+                }
+            }
+        }
     }
 
     /// Ask what to capture (visible / full page / region / element) and open the editor modal — used by
@@ -1212,10 +1249,26 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Open a URL in a Little Arc peek window (promote → a real tab).
     func openLittleArc(_ url: URL) {
         guard let window else { return }
-        littleArc.present(url: url, over: window, spaceId: browser.currentSpaceId, incognito: isPrivate,
-                          onSplit: { [weak self] u in self?.browser.openInSplitWithCurrent(u) }) { [weak self] u in
-            self?.browser.newTab(url: u)
+        // A tool (melon://<tool>) peeks as a tool view, and Open as Tab / Split make it a tool tab, never a web page.
+        let isTool = BrowserModel.toolKind(for: url.absoluteString).map { !$0.isEmpty } ?? false
+        littleArc.present(url: url, over: window, spaceId: browser.currentSpaceId, kind: isTool ? .tool : .web, incognito: isPrivate,
+                          onSplit: { [weak self] u in
+                              guard let self else { return }
+                              if isTool, let kind = BrowserModel.toolKind(for: u.absoluteString) {
+                                  self.browser.splitWithTab(self.browser.newToolTab(kind, params: Self.queryParams(u), activate: false))
+                              } else { self.browser.openInSplitWithCurrent(u) }
+                          }) { [weak self] u in
+            guard let self else { return }
+            if !self.openToolURL(u) { self.browser.newTab(url: u) }
         }
+    }
+
+    private static func queryParams(_ url: URL) -> [String: String] {
+        var p: [String: String] = [:]
+        for it in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [] where it.name != "tool" {
+            if let v = it.value { p[it.name] = v }
+        }
+        return p
     }
 
     // MARK: - Menu actions (wired in AppDelegate)

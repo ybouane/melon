@@ -26,10 +26,11 @@ final class LittleArcController: NSObject, NSWindowDelegate {
     private var parentObservers: [NSObjectProtocol] = []
     private let railW: CGFloat = 54
 
-    func present(url: URL, over parent: NSWindow, spaceId: String?, incognito: Bool = false,
+    func present(url: URL, over parent: NSWindow, spaceId: String?, kind: TabKind = .web, incognito: Bool = false,
                  onSplit: @escaping (URL) -> Void, onPromote: @escaping (URL) -> Void) {
-        // Its own WebContents (same backend as a tab) — not added to the BrowserModel tab strip.
-        let host = TabFactory.make(spaceId: spaceId, incognito: incognito)
+        // Its own WebContents (same backend as a tab) — not added to the BrowserModel tab strip. A tool (melon://<tool>)
+        // peeks as a tool web view, never as a regular page.
+        let host = TabFactory.make(spaceId: spaceId, kind: kind, incognito: incognito)
         host.load(url)
         presentHost(host, url: url, over: parent, autoCloseOnBlur: true, onSplit: onSplit, onPromote: onPromote)
     }

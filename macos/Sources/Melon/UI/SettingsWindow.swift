@@ -17,6 +17,8 @@ final class Prefs: ObservableObject {
 
     @Published var searchEngine: String { didSet { d.set(searchEngine, forKey: "searchEngine") } }
     @Published var homepage: String { didSet { d.set(homepage, forKey: "homepage") } }
+    /// The AI chat the omnibar asks longer questions (4+ words, or ending in "?"). "Off" keeps every query a search.
+    @Published var askProvider: String { didSet { d.set(askProvider, forKey: "askProvider") } }
     /// Hours before an untouched tab is archived (0 = never). Pinned and folder tabs are exempt.
     @Published var autoArchiveHours: Int { didSet { d.set(autoArchiveHours, forKey: "autoArchiveHours") } }
 
@@ -34,6 +36,7 @@ final class Prefs: ObservableObject {
     private init() {
         searchEngine = d.string(forKey: "searchEngine") ?? "Google"
         homepage = d.string(forKey: "homepage") ?? "melon://start"
+        askProvider = ProcessInfo.processInfo.environment["MELON_UI_askProvider"] ?? d.string(forKey: "askProvider") ?? "ChatGPT"
         autoArchiveHours = d.object(forKey: "autoArchiveHours") as? Int ?? 12
         // MELON_UI_<key> overrides the stored value for one run, so tests never write to the user's real defaults domain.
         let d = self.d
@@ -89,6 +92,27 @@ final class Prefs: ObservableObject {
 
     private func notifyAppearance() { syncLook(); NotificationCenter.default.post(name: .melonAppearanceChanged, object: nil) }
 
+    /// The chat page that asks `q` right away, for the chosen provider (nil when asking is off).
+    func askURL(_ q: String) -> URL? {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&+=?#")
+        let enc = q.addingPercentEncoding(withAllowedCharacters: allowed) ?? q
+        switch askProvider {
+        case "Claude": return URL(string: "https://claude.ai/new?q=\(enc)")
+        case "Perplexity": return URL(string: "https://www.perplexity.ai/search?q=\(enc)")
+        case "ChatGPT": return URL(string: "https://chatgpt.com/?q=\(enc)")
+        default: return nil
+        }
+    }
+
+    /// Whether an omnibar query reads as a question for the AI rather than a search: four or more words, or a
+    /// question mark at the end. One to three words stay a web search.
+    static func isQuestion(_ q: String) -> Bool {
+        let t = q.trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = t.split(whereSeparator: { $0.isWhitespace }).count
+        return words >= 4 || (t.hasSuffix("?") && t.count > 1)
+    }
+
     /// Build a search URL for the chosen engine.
     func searchURL(_ q: String) -> URL {
         let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q
@@ -127,6 +151,13 @@ private struct SettingsView: View {
                     Text("Google").tag("Google"); Text("Bing").tag("Bing")
                     Text("DuckDuckGo").tag("DuckDuckGo"); Text("Brave").tag("Brave")
                 }
+                Picker("Ask questions with", selection: $prefs.askProvider) {
+                    Text("ChatGPT").tag("ChatGPT"); Text("Claude").tag("Claude"); Text("Perplexity").tag("Perplexity")
+                    Divider()
+                    Text("Off (always search)").tag("Off")
+                }
+                Text("Type four or more words, or end with a question mark, and Return asks it in a small Quick Ask window. Shorter queries search the web.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("General") {
                 TextField("Homepage", text: $prefs.homepage)

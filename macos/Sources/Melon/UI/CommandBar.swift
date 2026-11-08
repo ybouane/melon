@@ -65,12 +65,13 @@ final class CommandBarController: NSObject, NSWindowDelegate {
 
     func present(mode: CommandBarMode, initialText: String, candidates: [CommandCandidate],
                  over parent: NSWindow, onRun: @escaping (URL) -> Void,
-                 onPeek: ((URL) -> Void)? = nil, search: OmniSearch? = nil) {
+                 onPeek: ((URL) -> Void)? = nil, onAsk: ((String) -> Void)? = nil, search: OmniSearch? = nil) {
         dismiss()
         let root = CommandBarView(
             mode: mode, initialText: initialText, candidates: candidates, search: search,
             onRun: { [weak self] url in self?.dismiss(); onRun(url) },
             onPeek: { [weak self] url in self?.dismiss(); onPeek?(url) },
+            onAsk: onAsk.map { ask in { [weak self] q in self?.dismiss(); ask(q) } },
             onPick: { [weak self] run in self?.dismiss(); run() },
             onCancel: { [weak self] in self?.dismiss() }
         )
@@ -130,6 +131,7 @@ private struct CommandBarView: View {
     var search: OmniSearch?
     var onRun: (URL) -> Void
     var onPeek: (URL) -> Void
+    var onAsk: ((String) -> Void)?
     var onPick: (@escaping () -> Void) -> Void
     var onCancel: () -> Void
 
@@ -140,10 +142,10 @@ private struct CommandBarView: View {
     @ObservedObject private var searchObserver: OmniSearch
 
     init(mode: CommandBarMode, initialText: String, candidates: [CommandCandidate], search: OmniSearch?,
-         onRun: @escaping (URL) -> Void, onPeek: @escaping (URL) -> Void,
+         onRun: @escaping (URL) -> Void, onPeek: @escaping (URL) -> Void, onAsk: ((String) -> Void)?,
          onPick: @escaping (@escaping () -> Void) -> Void, onCancel: @escaping () -> Void) {
         self.mode = mode; self.initialText = initialText; self.candidates = candidates; self.search = search
-        self.onRun = onRun; self.onPeek = onPeek; self.onPick = onPick; self.onCancel = onCancel
+        self.onRun = onRun; self.onPeek = onPeek; self.onAsk = onAsk; self.onPick = onPick; self.onCancel = onCancel
         self.searchObserver = search ?? OmniSearch()
     }
 
@@ -164,12 +166,12 @@ private struct CommandBarView: View {
             DispatchQueue.main.async { focused = true }
             let t = $text, s = $sel
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
-                // ⌥⏎ / ⌘⏎ are caught HERE rather than via onKeyPress/onSubmit: the focused text field (and,
+                // ⌥⏎ / ⌘⏎ / ⇧⏎ are caught HERE rather than via onKeyPress/onSubmit: the focused text field (and,
                 // for ⌘, the menu key-equivalent path) swallow a modified Return before SwiftUI sees it —
                 // which is why ⌘⏎ never fired and ⌥⏎ was flaky. Run the HIGHLIGHTED row (a URL, a file, OR a
                 // "New Terminal"/native-app action) — its own `run` reads the live modifier flags to open in
-                // a split (⌥) or a background tab (⌘), so it works for tool tabs too, not just web pages.
-                guard e.keyCode == 36, !e.modifierFlags.intersection([.option, .command]).isEmpty else { return e }
+                // a split (⌥), a background tab (⌘) or Little Melon (⇧), for tool tabs too, not just web pages.
+                guard e.keyCode == 36, !e.modifierFlags.intersection([.option, .command, .shift]).isEmpty else { return e }
                 let live = self.rows(for: t.wrappedValue)
                 guard !live.isEmpty else { return e }
                 self.onPick(live[min(max(s.wrappedValue, 0), live.count - 1)].run)
@@ -229,7 +231,8 @@ private struct CommandBarView: View {
 
     private var keyHints: some View {
         HStack(spacing: 14) {
-            hint("return", "Open"); hint("option", "Split"); hint("command", "Background")
+            hint("return", allRows.first?.subtitle == "Quick Ask" && sel == 0 ? "Ask" : "Open")
+            hint("option", "Split"); hint("command", "New Tab"); hint("shift", "Little Melon")
             Spacer()
             Text("esc").font(.system(size: 10, weight: .medium)).padding(.horizontal, 4).padding(.vertical, 1)
                 .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 4))
@@ -265,8 +268,18 @@ private struct CommandBarView: View {
         let matches = candidates.filter { $0.title.lowercased().contains(lc) || $0.subtitle.lowercased().contains(lc) }
         rows.append(contentsOf: matches.prefix(6))
         rows.append(contentsOf: searchObserver.fileResults.prefix(6))   // live project files
-        rows.append(CommandCandidate(icon: "magnifyingglass", title: "Search the web for “\(q)”", subtitle: "",
-                                     run: { onRun(Prefs.shared.searchURL(q)) }))
+        let searchRow = CommandCandidate(icon: "magnifyingglass", title: "Search the web for “\(q)”", subtitle: "",
+                                         run: { onRun(Prefs.shared.searchURL(q)) })
+        // A question (4+ words, or ending in "?") goes to the AI chat first; a short query stays a search, with
+        // asking one row below it.
+        if let onAsk, !looksLikeURL(q), Prefs.shared.askURL(q) != nil {
+            let ask = CommandCandidate(icon: "sparkles", title: "Ask \(Prefs.shared.askProvider) “\(q)”",
+                                       subtitle: "Quick Ask", run: { onAsk(q) })
+            if Prefs.isQuestion(q) { rows.insert(ask, at: 0); rows.append(searchRow) }
+            else { rows.append(searchRow); rows.append(ask) }
+            return rows
+        }
+        rows.append(searchRow)
         return rows
     }
 
@@ -298,6 +311,7 @@ private struct Row: View {
 
     private var isTabSwitch: Bool { candidate.subtitle.hasPrefix("Switch to tab") }
     private var isCommand: Bool { candidate.subtitle == "Command" }
+    private var isAsk: Bool { candidate.subtitle == "Quick Ask" }
     private var titleColor: Color { highlighted ? .white : Theme.text }
     private var subColor: Color { highlighted ? Color.white.opacity(0.8) : Theme.textFaint }
 
@@ -310,7 +324,7 @@ private struct Row: View {
                 } else { icon.frame(width: 18) }
                 Text(candidate.title).font(.system(size: 13)).foregroundStyle(titleColor).lineLimit(1)
                 // Inline subtitle only for "— url" style rows (history / go-to), not action hints.
-                if !candidate.subtitle.isEmpty && !isTabSwitch && !isCommand {
+                if !candidate.subtitle.isEmpty && !isTabSwitch && !isCommand && !isAsk {
                     Text("— \(candidate.subtitle)").font(.system(size: 12)).foregroundStyle(subColor).lineLimit(1)
                 }
                 Spacer(minLength: 8)
@@ -330,6 +344,12 @@ private struct Row: View {
                         HStack(spacing: 4) { Text("Switch to Tab"); Image(systemName: "arrow.right") }
                             .font(.system(size: 11))
                     }.foregroundStyle(subColor)
+                } else if isAsk {
+                    HStack(spacing: 4) {
+                        Text("Quick Ask")
+                        if highlighted { Image(systemName: "return").font(.system(size: 10, weight: .semibold)) }
+                    }
+                    .font(.system(size: 11)).foregroundStyle(subColor)
                 } else if isCommand && highlighted {
                     // Only on the row Return will run; on every row it read as a column of noise.
                     Image(systemName: "return").font(.system(size: 10, weight: .semibold)).foregroundStyle(subColor)

@@ -523,6 +523,45 @@ final class BrowserModel: ObservableObject {
         focusPane(id)
     }
 
+    /// Blank tabs (start page) whose Space doesn't exist join the current Space. Only blank ones: a real page with an
+    /// unknown Space may be a synced tab whose Space hasn't arrived yet.
+    func adoptBlankOrphans(knownSpaces: Set<String>) {
+        guard let sid = currentSpaceId, knownSpaces.contains(sid) else { return }
+        var changed = false
+        for i in tabs.indices {
+            guard let s = tabs[i].spaceId, !knownSpaces.contains(s) else { continue }
+            let u = tabs[i].url
+            guard u.isEmpty || u.hasPrefix(Self.startPage.absoluteString) || u.hasPrefix("data:") else { continue }
+            tabs[i].spaceId = sid
+            changed = true
+        }
+        guard changed else { return }
+        if activeTabId == nil || !visibleTabs.contains(where: { $0.id == activeTabId }) { activeTabId = visibleTabs.last?.id }
+        if let a = activeTabId, paneOrder.isEmpty { paneOrder = [a] }
+        refreshContent()
+        persistSession()
+    }
+
+    /// Take a live page built outside the tab strip (a Quick Ask answer) into it as a regular tab — same WebContents,
+    /// no reload. `host` must have been made with `id` (TabFactory.make(id:)) and be detached from its old superview.
+    @discardableResult
+    func adoptHost(_ host: WebTabHosting, id: UUID, activate: Bool = true) -> UUID {
+        host.onChange = { [weak self] info in self?.apply(info) }
+        host.onHover = { [weak self] href in self?.hoveredLink = href }
+        host.onViewChange = { [weak self] in self?.refreshContent() }
+        hosts[id] = host
+        var info = host.info
+        info.spaceId = info.spaceId ?? currentSpaceId
+        if let aid = activeTabId, let ai = tabs.firstIndex(where: { $0.id == aid }) {
+            tabs.insert(info, at: ai + 1)
+        } else {
+            tabs.append(info)
+        }
+        if activate { select(id) }
+        persistSession()
+        return id
+    }
+
     /// Adopt an EXTENSION-created tab (chrome.tabs.create on an http(s) URL) as a REGULAR sidebar tab —
     /// wrapping the engine view the engine already built (so the tab id stays valid), inserted after the
     /// active tab and focused. (chrome-extension:// URLs take the Little-Melon peek path instead.)
