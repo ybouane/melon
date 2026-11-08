@@ -58,5 +58,5 @@ engine is a swap, not a rewrite. **No Electron** — the dev surface is just a p
 
 A `swift build` executable is for fast iteration / CI compile-checks. The shipped app is a
 Developer ID-signed, **notarized** `.app` with Info.plist (ATS localhost exception for dev,
-none needed for the engine), entitlements Chromium requires, and Sparkle auto-update — produced
+none needed for the engine), entitlements Chromium requires, and Melon's own updater (docs/UPDATES.md) — produced
 by `tooling/` against the built engine (§16). The ungoogled-chromium-macos pipeline is inherited for this.
