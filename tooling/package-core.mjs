@@ -8,15 +8,22 @@
  *       manifest.json             sha256 of every file, checked by `melon-core verify`
  * plus an entry in <out>/index.json (sha256 + optional Ed25519 release signature).
  *
- * Native addons (better-sqlite3, node-pty) are compiled/prebuilt PER PLATFORM, so each target is built on a matching
- * machine (see .github/workflows/melon-core.yml for the os/arch matrix). The Node binary for a *different* target is
- * downloaded from nodejs.org and verified against SHASUMS256.txt, but cross-building the addons is not supported.
+ * Native addons (better-sqlite3, node-pty) are compiled/prebuilt PER PLATFORM, so each target is normally built on a
+ * matching machine (see .github/workflows/melon-core.yml for the os/arch matrix). The Node binary for a *different*
+ * target is downloaded from nodejs.org and verified against SHASUMS256.txt.
+ *
+ * Cross-building (e.g. a linux artifact on macOS): pass `--native-host <ssh host>` — a machine of the TARGET platform
+ * with a C++ toolchain (gcc/g++, make, python3). The addons are compiled there with the target Node's own node-gyp and
+ * headers (nothing is installed on that host; its temp dir is removed), and the foreign platform's prebuilt packages are
+ * swapped for the target's. Provider SDK binaries (Claude Code, Codex) are left out: the host's own CLIs are used.
  *
  *   node tooling/package-core.mjs [--out dist/runtimes] [--sign-key key.pem] [--node-version 20.19.3]
+ *   node tooling/package-core.mjs --os linux --arch x64 --native-host my-linux-box
  */
 import { execFileSync } from "node:child_process";
 import { createHash, createPrivateKey, sign as edSign } from "node:crypto";
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { arch as hostArch, platform as hostPlatform } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,6 +35,8 @@ const outDir = resolve(opt("out", join(root, "dist", "runtimes")));
 const nodeVersion = opt("node-version", process.versions.node);
 const os = ({ darwin: "darwin", linux: "linux", win32: "windows" })[opt("os", hostPlatform())] ?? hostPlatform();
 const arch = ({ x64: "x64", arm64: "arm64" })[opt("arch", hostArch())] ?? hostArch();
+// macOS tar would add AppleDouble `._*` entries (xattrs), which then fail the manifest check on the host.
+process.env.COPYFILE_DISABLE = "1";
 const run = (cmd, args, o = {}) => execFileSync(cmd, args, { stdio: "inherit", ...o });
 const sha256 = (p) => createHash("sha256").update(readFileSync(p)).digest("hex");
 
@@ -71,6 +80,9 @@ if (sameAsHost) {
 }
 if (os !== "windows") chmodSync(join(nodeDir, "bin", "node"), 0o755);
 
+const hostOs = ({ darwin: "darwin", linux: "linux", win32: "windows" })[hostPlatform()];
+if (os !== hostOs || arch !== hostArch()) await crossTarget();
+
 console.log(`==> launcher`);
 mkdirSync(join(stage, "bin"), { recursive: true });
 if (os === "windows") {
@@ -87,6 +99,9 @@ export MELON_CORE_BIN="\${MELON_CORE_BIN:-$DIR/bin/melon-core}"
 exec "$DIR/node/bin/node" "$DIR/app/dist/cli.js" "$@"
 `, { mode: 0o755 });
 }
+
+// A non-HFS volume (e.g. an external SSD) keeps xattrs as real `._*` files: they're not part of the runtime.
+run("find", [stage, "-name", "._*", "-delete"]);
 
 console.log(`==> manifest`);
 const { buildManifest } = await import(pathToUrl(join(root, "core", "dist", "remote", "manifest.js")));
@@ -106,5 +121,102 @@ idx.push(entry);
 writeFileSync(idxPath, JSON.stringify(idx, null, 2));
 rmSync(work, { recursive: true, force: true });
 console.log(`\nbuilt ${join(outDir, fileName)} (${(statSync(join(outDir, fileName)).size / 1e6).toFixed(1)} MB)\nsha256 ${digest}${entry.sig ? "\nsigned" : "\nUNSIGNED (pass --sign-key to sign)"}`);
+
+/** Swap the host platform's native pieces in `app/` for the target's (see the header). */
+async function crossTarget() {
+  const nativeHost = opt("native-host");
+  if (os === "windows") throw new Error("cross-building a windows runtime isn't supported; build it on windows");
+  if (!nativeHost) throw new Error(`building for ${os}/${arch} on ${hostOs}/${hostArch()} needs --native-host <ssh host of that platform>`);
+  const app = join(stage, "app");
+  const store = join(app, "node_modules", ".pnpm");
+  const hostTag = `${hostPlatform()}-${hostArch()}`;
+  console.log(`==> cross-target ${os}/${arch}: removing ${hostTag} binaries`);
+  // Platform packages of the host (provider SDK binaries, ripgrep): drop them and their links.
+  for (const d of readdirSync(store)) if (d.includes(`-${hostPlatform()}-`) || d.includes(`-${hostTag}@`)) rmSync(join(store, d), { recursive: true, force: true });
+  for (const scope of ["@anthropic-ai", "@openai", "@vscode"]) {
+    const dir = join(app, "node_modules", scope);
+    if (!existsSync(dir)) continue;
+    for (const d of readdirSync(dir)) if (d.includes(`-${hostPlatform()}-`)) rmSync(join(dir, d), { recursive: true, force: true });
+  }
+  // ripgrep for the target (search): its platform package from the npm registry.
+  const rgVer = JSON.parse(readFileSync(realpath(join(app, "node_modules", "@vscode", "ripgrep", "package.json")), "utf8")).version;
+  const rgPkg = `@vscode/ripgrep-${os}-${arch}`;
+  const tgz = execFileSync("npm", ["pack", `${rgPkg}@${rgVer}`, "--silent"], { cwd: work, encoding: "utf8" }).trim().split("\n").pop();
+  const rgDir = join(app, "node_modules", "@vscode", `ripgrep-${os}-${arch}`);
+  mkdirSync(rgDir, { recursive: true });
+  run("tar", ["-xzf", join(work, tgz), "-C", rgDir, "--strip-components", "1"]);
+
+  // Native addons: compile on the native host with the target Node (its tarball carries node-gyp + headers).
+  const plat = os;
+  const nodeTar = `node-v${nodeVersion}-${plat}-${arch}.tar.gz`;
+  const nodeTarPath = join(work, nodeTar);
+  if (!existsSync(nodeTarPath)) {
+    const base = `https://nodejs.org/dist/v${nodeVersion}`;
+    const sums = execFileSync("curl", ["-fsSL", `${base}/SHASUMS256.txt`], { encoding: "utf8" });
+    const want = sums.split("\n").find((l) => l.endsWith(nodeTar))?.split(/\s+/)[0];
+    run("curl", ["-fsSL", "-o", nodeTarPath, `${base}/${nodeTar}`]);
+    if (!want || sha256(nodeTarPath) !== want) throw new Error("Node archive failed its checksum");
+  }
+  const addons = ["better-sqlite3", "node-pty"]
+    .map((n) => ({ name: n, dir: join(app, "node_modules", n) }))
+    .filter((a) => existsSync(a.dir))
+    .map((a) => ({ ...a, real: realpath(a.dir) }));
+  // Never touch the repo's own install: only the deployed copy inside the staging dir is rewritten.
+  for (const a of addons) if (!a.real.startsWith(realpath(stage) + "/")) throw new Error(`${a.name} resolves outside the staging dir (${a.real})`);
+  const src = join(work, "native-src");
+  mkdirSync(src);
+  for (const a of addons) {
+    cpSync(a.real, join(src, a.name), { recursive: true, dereference: true, filter: (p) => !/\/(build|prebuilds|node_modules)$/.test(p) });
+    // Header-only build deps (node-addon-api) aren't deployed with --prod: take them from the repo's install.
+    const req = createRequire(join(root, "core", "package.json"));
+    let own;
+    try {
+      own = dirname(req.resolve(`${a.name}/package.json`));
+    } catch {
+      continue;
+    }
+    const pj = JSON.parse(readFileSync(join(own, "package.json"), "utf8"));
+    for (const dep of Object.keys({ ...pj.dependencies, ...pj.devDependencies })) {
+      if (!/^node-addon-api$|^nan$/.test(dep)) continue;
+      const d = dirname(createRequire(join(own, "package.json")).resolve(`${dep}/package.json`));
+      cpSync(d, join(src, a.name, "node_modules", dep), { recursive: true, dereference: true });
+    }
+  }
+  run("tar", ["-czf", join(work, "native-src.tgz"), "-C", src, "."]);
+  const remoteDir = execFileSync("ssh", ["-o", "BatchMode=yes", nativeHost, "mktemp -d /tmp/melon-native-XXXXXX"], { encoding: "utf8" }).trim();
+  if (!remoteDir.startsWith("/tmp/melon-native-")) throw new Error(`unexpected temp dir on ${nativeHost}: ${remoteDir}`);
+  try {
+    console.log(`==> compiling ${addons.map((a) => a.name).join(", ")} on ${nativeHost} (${remoteDir})`);
+    run("scp", ["-q", "-o", "BatchMode=yes", nodeTarPath, join(work, "native-src.tgz"), `${nativeHost}:${remoteDir}/`]);
+    const nd = `${remoteDir}/node-v${nodeVersion}-${plat}-${arch}`;
+    const gyp = `${nd}/lib/node_modules/npm/node_modules/node-gyp/bin/node-gyp.js`;
+    const script = [
+      "set -e",
+      `cd ${remoteDir}`,
+      `tar -xzf ${nodeTar}`,
+      "mkdir src && tar -xzf native-src.tgz -C src",
+      `export PATH=${nd}/bin:$PATH`,
+      ...addons.map((a) => `(cd src/${a.name} && node ${gyp} rebuild --release --nodedir=${nd} -j max >/dev/null)`),
+      `cd src && tar -czf ../out.tgz ${addons.map((a) => `${a.name}/build/Release/*.node`).join(" ")}`,
+    ].join(" && ");
+    run("ssh", ["-o", "BatchMode=yes", nativeHost, `bash -c '${script}'`]);
+    run("scp", ["-q", "-o", "BatchMode=yes", `${nativeHost}:${remoteDir}/out.tgz`, join(work, "native-out.tgz")]);
+  } finally {
+    execFileSync("ssh", ["-o", "BatchMode=yes", nativeHost, `rm -rf ${remoteDir}`]);
+  }
+  const out = join(work, "native-out");
+  mkdirSync(out);
+  run("tar", ["-xzf", join(work, "native-out.tgz"), "-C", out]);
+  for (const a of addons) {
+    // The deployed package directory is the real one (not a link): replace the host's binaries with the target's.
+    rmSync(join(a.real, "build"), { recursive: true, force: true });
+    rmSync(join(a.real, "prebuilds"), { recursive: true, force: true });
+    cpSync(join(out, a.name, "build"), join(a.real, "build"), { recursive: true });
+  }
+}
+
+function realpath(p) {
+  return realpathSync(p);
+}
 
 function pathToUrl(p) { return new URL(`file://${p}`).href; }
