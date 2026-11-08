@@ -10,11 +10,11 @@
  * Claude is driven by the Claude Agent SDK as one long-lived multi-turn session; the model and permission mode can
  * change mid-session, the provider can't. The tab title and favicon follow the session's state.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { useClient, useCoreEvent } from "@melon/client";
+import { useClient, useConnected, useCoreEvent } from "@melon/client";
 import type {
   AgentEvent,
   AgentQuestion,
@@ -66,6 +66,41 @@ const lsSet = (k: string, v: string): void => {
 const kfmt = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n));
 
 marked.setOptions({ gfm: true, breaks: true });
+
+// Syntax highlighting loads on first use (it's large); prose re-renders once it's ready.
+type Hljs = typeof import("highlight.js").default;
+let hljs: Hljs | null = null;
+let hljsLoad: Promise<Hljs> | null = null;
+const loadHljs = (): Promise<Hljs> =>
+  (hljsLoad ??= import("highlight.js/lib/common").then((m) => (hljs = m.default as unknown as Hljs)));
+function useHljs(): boolean {
+  const [ready, setReady] = useState(hljs != null);
+  useEffect(() => {
+    if (!ready) void loadHljs().then(() => setReady(true));
+  }, [ready]);
+  return ready;
+}
+const escapeHtml = (t: string): string => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+marked.use({
+  renderer: {
+    code({ text, lang }) {
+      const l = (lang ?? "").trim().split(/\s+/)[0]!.toLowerCase();
+      // Diagrams are drawn after render (see AssistantText); the source stays as the fallback text.
+      if (l === "mermaid") return `<div class="ag-mermaid"><pre><code>${escapeHtml(text)}</code></pre></div>`;
+      const known = l && hljs?.getLanguage(l);
+      const body = hljs ? (known ? hljs.highlight(text, { language: l, ignoreIllegals: true }).value : escapeHtml(text)) : escapeHtml(text);
+      return `<pre><code class="hljs${l ? ` language-${escapeHtml(l)}` : ""}">${body}</code></pre>`;
+    },
+  },
+  hooks: {
+    // Wide tables scroll inside their own box instead of widening the conversation.
+    postprocess: (html) => html.replace(/<table>/g, '<div class="ag-table"><table>').replace(/<\/table>/g, "</table></div>"),
+  },
+});
+
+/** Where prose resolves relative images and file links: the run's Space + working directory. */
+const ProseCtx = createContext<{ spaceId?: string; cwd?: string; readImage?: (path: string) => Promise<string | null> }>({});
 
 // ── Platform brand logos (official SVG marks, simple-icons) ──────────────────────────────────────
 const PLATFORM_LOGOS: Record<string, { d: string; color: string }> = {
@@ -167,7 +202,76 @@ function faviconFor(state: AgentState): string {
 }
 
 function renderMarkdown(text: string): string {
-  return DOMPurify.sanitize(marked.parse(text, { async: false }) as string);
+  return DOMPurify.sanitize(marked.parse(text, { async: false }) as string, { ADD_ATTR: ["target"] });
+}
+
+/** A link target in agent prose that names a local file (relative, absolute or file://), with an optional line. */
+function fileTarget(href: string): { path: string; line?: number } | null {
+  if (!href || /^(https?|mailto|tel|melon|data|blob|javascript):/i.test(href) || href.startsWith("#")) return null;
+  let p = href.replace(/^file:\/\//i, "");
+  try {
+    p = decodeURIComponent(p);
+  } catch {
+    /* keep as typed */
+  }
+  const m = /^(.*?)(?:#L(\d+)(?:-L?\d+)?|:(\d+)(?::\d+)?)$/.exec(p);
+  const path = m ? m[1]! : p;
+  const line = m ? Number(m[2] ?? m[3]) : undefined;
+  return path ? { path, ...(line ? { line } : {}) } : null;
+}
+
+// Mermaid's own prebuilt browser bundle (loaded on first diagram): its ESM build split by our bundler loses the diagram
+// detectors ("No diagram type detected").
+import mermaidBundleUrl from "mermaid/dist/mermaid.min.js?url";
+type Mermaid = typeof import("mermaid").default;
+let mermaidLoad: Promise<Mermaid> | null = null;
+const loadMermaidScript = (): Promise<Mermaid> =>
+  new Promise((resolve, reject) => {
+    const w = window as unknown as { mermaid?: Mermaid };
+    if (w.mermaid) return resolve(w.mermaid);
+    const el = document.createElement("script");
+    el.src = mermaidBundleUrl as string;
+    el.onload = () => (w.mermaid ? resolve(w.mermaid) : reject(new Error("mermaid didn't load")));
+    el.onerror = () => reject(new Error("mermaid didn't load"));
+    document.head.appendChild(el);
+  });
+let mermaidSeq = 0;
+async function drawMermaid(root: HTMLElement): Promise<void> {
+  const blocks = Array.from(root.querySelectorAll<HTMLElement>(".ag-mermaid:not([data-drawn])"));
+  if (!blocks.length) return;
+  for (const el of blocks) el.dataset.drawn = "1";
+  // A diagram that can't be drawn keeps its source, with the reason underneath.
+  const broken = (el: HTMLElement, e: unknown): void => {
+    el.classList.add("is-broken");
+    const note = document.createElement("div");
+    note.className = "ag-mermaid__err";
+    note.textContent = `Diagram not drawn: ${String((e as Error)?.message ?? e).split("\n")[0]}`;
+    el.appendChild(note);
+  };
+  let mermaid: Mermaid;
+  try {
+    mermaid = await (mermaidLoad ??= loadMermaidScript().then((m) => {
+      const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+      // Plain SVG text labels (not HTML in foreignObject), so the sanitized SVG keeps them.
+      m.initialize({ startOnLoad: false, securityLevel: "strict", theme: dark ? "dark" : "neutral", fontFamily: "inherit", htmlLabels: false, flowchart: { htmlLabels: false } });
+      return m;
+    }));
+  } catch (e) {
+    mermaidLoad = null;
+    for (const el of blocks) broken(el, e);
+    return;
+  }
+  for (const el of blocks) {
+    try {
+      // The source is the block's own code text (the fallback that stays visible if drawing fails).
+      const src = el.querySelector("code")?.textContent ?? "";
+      const { svg } = await mermaid.render(`ag-mmd-${++mermaidSeq}`, src);
+      el.innerHTML = DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true, html: true }, ADD_TAGS: ["foreignObject", "style"] });
+      el.classList.add("is-drawn");
+    } catch (e) {
+      broken(el, e);
+    }
+  }
 }
 
 /** Line icons the work log needs on top of the Git tool's set (16px grid, 1.6 stroke). */
@@ -216,11 +320,12 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
 
   const [platforms, setPlatforms] = useState<PlatformInfo[]>([]);
   const [runs, setRuns] = useState<AgentRun[]>([]);
-  const [activeRun, setActiveRun] = useState<AgentRunId | null>(null);
+  // The open session lives in the URL too, so a reload (or a restored tab) reopens it.
+  const [activeRun, setActiveRun] = useState<AgentRunId | null>(() => (new URLSearchParams(location.search).get("run") as AgentRunId | null) ?? null);
   const [eventsByRun, setEventsByRun] = useState<Record<string, AgentEvent[]>>({});
   const [resolved, setResolved] = useState<Set<string>>(new Set());
   const [composer, setComposer] = useState("");
-  const [creating, setCreating] = useState(true); // start in the new-session flow
+  const [creating, setCreating] = useState(() => !new URLSearchParams(location.search).get("run")); // new-session flow unless reopening one
   // Defaults persist across sessions — the last platform/model/effort becomes the new default.
   const [draftPlatform, setDraftPlatform] = useState<string | null>(() => lsGet("melon.agent.platform"));
   const [draftModel, setDraftModel] = useState<string>(() => lsGet("melon.agent.model") ?? "");
@@ -335,8 +440,20 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   }, [client, draftPlatform, detectFor, spaceId]);
 
   useCoreEvent("agent.updated", () => refreshRuns());
+  // Every view resyncs from the Core's sequenced log (T3's afterSequence model): a run's history is fetched once, and
+  // live events are applied only past the newest sequence number already held — none lost, none shown twice, even
+  // when a tab opens a session mid-reply. Events for a run whose history hasn't loaded wait in `pending`.
+  const headRef = useRef<Record<string, number>>({});
+  const pendingRef = useRef<Record<string, { seq?: number; event: AgentEvent }[]>>({});
+  const applyLive = (runId: string, batch: { seq?: number; event: AgentEvent }[]) => {
+    const fresh = batch.filter((x) => !x.seq || x.seq > (headRef.current[runId] ?? 0));
+    if (!fresh.length) return;
+    for (const x of fresh) if (x.seq) headRef.current[runId] = Math.max(headRef.current[runId] ?? 0, x.seq);
+    setEventsByRun((m) => ({ ...m, [runId]: [...(m[runId] ?? []), ...fresh.map((x) => x.event)] }));
+  };
   useCoreEvent("agent.event", (p) => {
-    setEventsByRun((m) => ({ ...m, [p.runId]: [...(m[p.runId] ?? []), p.event] }));
+    if (headRef.current[p.runId] === undefined) (pendingRef.current[p.runId] ??= []).push({ seq: p.seq, event: p.event });
+    else applyLive(p.runId, [{ seq: p.seq, event: p.event }]);
     if (
       p.event.t === "tool_result" ||
       p.event.t === "file_changed" ||
@@ -345,14 +462,50 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       refreshGit();
   });
 
-  // Load transcript history when switching to a session we haven't streamed yet.
+  const loadHistory = useCallback(
+    async (runId: AgentRunId, afterSeq = 0) => {
+      try {
+        const { events: evs, headSeq } = await client.call("agents.events", { runId, afterSeq });
+        if (headSeq === 0 && afterSeq === 0) {
+          // No durable log on this Core: fall back to the transcript file.
+          const plain = await client.call("agents.history", { runId });
+          headRef.current[runId] = 0;
+          setEventsByRun((m) => ({ ...m, [runId]: plain }));
+        } else if (afterSeq === 0) {
+          headRef.current[runId] = headSeq;
+          setEventsByRun((m) => ({ ...m, [runId]: evs.map((x) => x.event) }));
+        } else {
+          headRef.current[runId] ??= afterSeq;
+          applyLive(runId, evs);
+        }
+        const waiting = pendingRef.current[runId];
+        delete pendingRef.current[runId];
+        if (waiting?.length) applyLive(runId, waiting);
+      } catch {
+        /* the next switch retries */
+      }
+    },
+    [client], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   useEffect(() => {
-    if (!activeRun || eventsByRun[activeRun]) return;
-    client
-      .call("agents.history", { runId: activeRun })
-      .then((evs) => setEventsByRun((m) => (m[activeRun] ? m : { ...m, [activeRun]: evs })))
-      .catch(() => {});
-  }, [client, activeRun, eventsByRun]);
+    if (!activeRun || headRef.current[activeRun] !== undefined) return;
+    void loadHistory(activeRun);
+  }, [activeRun, loadHistory]);
+  // The connection to the Core came back: fetch whatever happened while it was down.
+  const connected = useConnected();
+  const wasConnected = useRef(connected);
+  useEffect(() => {
+    if (connected && !wasConnected.current && activeRun && headRef.current[activeRun] !== undefined)
+      void loadHistory(activeRun, headRef.current[activeRun]);
+    wasConnected.current = connected;
+  }, [connected, activeRun, loadHistory]);
+  // Keep the open session in the URL.
+  useEffect(() => {
+    const u = new URL(location.href);
+    if (activeRun && !creating) u.searchParams.set("run", activeRun);
+    else u.searchParams.delete("run");
+    if (u.href !== location.href) history.replaceState(history.state, "", u.href);
+  }, [activeRun, creating]);
 
   const current = activeRun ? (runs.find((r) => r.id === activeRun) ?? null) : null;
   const events = activeRun ? (eventsByRun[activeRun] ?? []) : [];
@@ -435,9 +588,11 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     setCreating(false);
     setComposer("");
     refreshRuns();
+    // The composer moves from the welcome screen into the conversation (a new element): keep typing in it.
+    setTimeout(() => taRef.current?.focus(), 0);
   };
 
-  const send = () => {
+  const send = (mode: "queue" | "steer" = "queue") => {
     const text = composer.trim();
     if (!text && !attachments.length) return;
     if (creating || !activeRun) {
@@ -449,7 +604,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     stickToBottom.current = true;
     setComposer("");
     void withAttachments(text)
-      .then((msg) => client.call("agents.sendMessage", { runId: activeRun, text: msg }))
+      .then((msg) => client.call("agents.sendMessage", { runId: activeRun, text: msg, mode }))
       .catch(() => {});
   };
 
@@ -621,7 +776,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      send();
+      // While the agent works: Enter queues the message for after this turn, ⌘Enter steers the turn with it now.
+      send(busy && (e.metaKey || e.ctrlKey) ? "steer" : "queue");
       return;
     }
     // ↑/↓ flip through previous prompts when the caret is at the start/end (Claude Code behaviour).
@@ -675,6 +831,30 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     };
   }, [menuOpen]);
 
+  // Images named in prose / attachments: read them from the Space (local or remote) as data URLs, once each.
+  const imageCache = useRef(new Map<string, Promise<string | null>>());
+  const prose = useMemo(
+    () => ({
+      spaceId: spaceId ?? undefined,
+      readImage: (path: string): Promise<string | null> => {
+        if (!spaceId) return Promise.resolve(null);
+        const rel = current?.cwd && path.startsWith(current.cwd + "/") ? path.slice(current.cwd.length + 1) : path;
+        let hit = imageCache.current.get(rel);
+        if (!hit) {
+          const ext = (/\.([a-z0-9]+)$/i.exec(rel)?.[1] ?? "png").toLowerCase();
+          const mime = ext === "svg" ? "image/svg+xml" : ext === "jpg" ? "image/jpeg" : `image/${ext}`;
+          hit = client
+            .call("fs.readBase64", { spaceId, path: rel })
+            .then((r) => `data:${mime};base64,${r.dataBase64}`)
+            .catch(() => null);
+          imageCache.current.set(rel, hit);
+        }
+        return hit;
+      },
+    }),
+    [client, spaceId, current?.cwd],
+  );
+
   // Keep the reasoning controls valid for the selected model.
   useEffect(() => {
     const ap = platforms.find((p) => p.id === (current?.adapter ?? draftPlatform));
@@ -711,7 +891,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const shownEffort = caps.efforts.includes(effort) ? effort : caps.efforts[caps.efforts.length - 1]!;
   const needsSetup = creating && activePlatform && (!activePlatform.available || activePlatform.health?.auth === "unauthenticated");
   const changedCount = git?.files.length ?? 0;
-  const runningFor = current && busy ? duration(now - current.startedAt) : null;
+  const runningFor = current && busy ? duration(now - (current.turnStartedAt ?? current.startedAt)) : null;
 
   const composerCard = (
     <div
@@ -787,6 +967,31 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           ))}
         </div>
       )}
+      {!creating && current?.queued?.length ? (
+        <ul className="ag-queue" aria-label="Queued messages">
+          {current.queued.map((q) => (
+            <li key={q.id} className="ag-queue__item">
+              <span className="ag-queue__label">Queued</span>
+              <span className="ag-queue__text">{q.text}</span>
+              <button
+                className="ag-link"
+                title="Send it into the running turn now"
+                onClick={() => activeRun && void client.call("agents.queued", { runId: activeRun, id: q.id, action: "steer" }).catch(() => {})}
+              >
+                Steer now
+              </button>
+              <button
+                className="ag-icon ag-queue__x"
+                title="Remove from the queue"
+                aria-label="Remove queued message"
+                onClick={() => activeRun && void client.call("agents.queued", { runId: activeRun, id: q.id, action: "remove" }).catch(() => {})}
+              >
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <textarea
         ref={taRef}
         value={composer}
@@ -818,7 +1023,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           creating
             ? `Ask ${activePlatform?.label ?? "the agent"} to build, fix or explain something`
             : busy
-              ? "Add to the conversation. It's sent when the agent is ready"
+              ? "Queue a follow-up (⌘↩ to steer this turn instead)"
               : "Reply"
         }
       />
@@ -958,6 +1163,16 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           )}
         </div>
         <span className="ag-spacer" />
+        {busy && (composer.trim() || attachments.length) ? (
+          <button
+            className="ag-send ag-send--queue"
+            title="Queue for after this turn (Return) · Steer now (⌘Return)"
+            aria-label="Queue message"
+            onClick={(e) => send(e.metaKey || e.ctrlKey ? "steer" : "queue")}
+          >
+            <span dangerouslySetInnerHTML={{ __html: SEND_SVG }} />
+          </button>
+        ) : null}
         {busy ? (
           <button className="ag-send is-stop" title="Stop (Esc)" aria-label="Stop" onClick={stop}>
             <span dangerouslySetInnerHTML={{ __html: STOP_SVG }} />
@@ -967,7 +1182,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             className="ag-send"
             title={creating ? "Start (Return)" : "Send (Return)"}
             aria-label={creating ? "Start session" : "Send"}
-            onClick={send}
+            onClick={() => send()}
             disabled={(!composer.trim() && !attachments.length) || !!needsSetup}
           >
             <span dangerouslySetInnerHTML={{ __html: SEND_SVG }} />
@@ -1002,6 +1217,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   );
 
   return (
+    <ProseCtx.Provider value={prose}>
     <div className="ag">
       <main className="ag-main">
         {!creating && current && (
@@ -1145,6 +1361,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                           setActiveRun(r.id);
                           setCreating(false);
                           stickToBottom.current = true;
+                          requestAnimationFrame(() => taRef.current?.focus());
                         }}
                       >
                         <PlatformLogo id={r.adapter} size={14} />
@@ -1225,6 +1442,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       <style>{GIT_CSS}</style>
       <style>{CSS}</style>
     </div>
+    </ProseCtx.Provider>
   );
 }
 
@@ -1363,13 +1581,38 @@ function Counts({ add, del }: { add: number; del: number }): ReactNode {
   );
 }
 
+const ATTACHED_RE = /^\[Attached image: (.+)\]$/;
 function UserMessage({ text }: { text: string }): ReactNode {
+  // Attached images travel as `[Attached image: path]` lines (every harness can Read a path); show them as images.
+  const lines = text.split("\n");
+  const images = lines.map((l) => ATTACHED_RE.exec(l.trim())?.[1]).filter((x): x is string => !!x);
+  const body = lines.filter((l) => !ATTACHED_RE.test(l.trim())).join("\n").trim();
   return (
     <div className="ag-user">
-      <div className="ag-user__bubble">{text}</div>
+      {images.length > 0 && (
+        <div className="ag-user__images">
+          {images.map((p) => (
+            <AttachedImage key={p} path={p} />
+          ))}
+        </div>
+      )}
+      {body && <div className="ag-user__bubble">{body}</div>}
       <CopyButton text={text} className="ag-copy ag-copy--user" />
     </div>
   );
+}
+
+function AttachedImage({ path }: { path: string }): ReactNode {
+  const prose = useContext(ProseCtx);
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void prose.readImage?.(path).then((u) => live && setUrl(u));
+    return () => {
+      live = false;
+    };
+  }, [path, prose]);
+  return url ? <img className="ag-user__img" src={url} alt={baseName(path)} title={path} /> : <span className="ag-user__imgph">{baseName(path)}</span>;
 }
 
 function BlockView(props: {
@@ -1397,8 +1640,38 @@ function AssistantText(props: {
   streaming?: boolean;
   onOpen: (p: string, line?: number) => void;
 }): ReactNode {
-  const html = useMemo(() => renderMarkdown(props.text), [props.text]);
+  const ready = useHljs();
+  const html = useMemo(() => renderMarkdown(props.text), [props.text, ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  const prose = useContext(ProseCtx);
+  const ref = useRef<HTMLDivElement>(null);
+  // After each render: draw diagrams (once the reply has finished streaming) and load local images.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (!props.streaming) void drawMermaid(el);
+    for (const img of Array.from(el.querySelectorAll<HTMLImageElement>("img"))) {
+      const src = img.getAttribute("src") ?? "";
+      const t = fileTarget(src);
+      if (!t || img.dataset.local || !prose.readImage) continue;
+      img.dataset.local = "1";
+      img.removeAttribute("src");
+      void prose.readImage(t.path).then((url) => {
+        if (url) img.src = url;
+        else img.classList.add("is-missing");
+      });
+    }
+  }, [html, props.streaming, prose]);
   const onClick = (e: React.MouseEvent) => {
+    // Links never navigate the agent tab: web links open a new tab, file links open the file in the editor.
+    const a = (e.target as HTMLElement).closest("a");
+    if (a) {
+      e.preventDefault();
+      const href = a.getAttribute("href") ?? "";
+      const t = fileTarget(href);
+      if (t) props.onOpen(t.path, t.line);
+      else if (/^https?:/i.test(href)) window.open(href, "_blank");
+      return;
+    }
     const code = (e.target as HTMLElement).closest("code");
     const t = code?.textContent?.trim();
     if (t && FILE_TOKEN.test(t) && !code?.closest("pre")) {
@@ -1409,7 +1682,7 @@ function AssistantText(props: {
   };
   return (
     <div className="ag-say">
-      <div className="ag-prose" onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />
+      <div ref={ref} className="ag-prose" onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />
       {props.streaming && <span className="ag-caret" aria-hidden />}
       {!props.streaming && <CopyButton text={props.text} className="ag-copy" />}
     </div>
@@ -2190,7 +2463,10 @@ const CSS = `
 .ag-log{flex:1;min-height:0;overflow-y:auto;padding:28px 0 12px;scroll-behavior:auto}
 .ag-turn{display:flex;flex-direction:column;gap:14px;padding-bottom:26px}
 .ag-quiet{color:var(--text-faint);text-align:center;padding:48px 0}
-.ag-user{position:relative;display:flex;justify-content:flex-end;padding-left:48px}
+.ag-user{position:relative;display:flex;flex-direction:column;align-items:flex-end;gap:6px;padding-left:48px}
+.ag-user__images{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.ag-user__img{max-width:220px;max-height:160px;border-radius:10px;object-fit:cover;box-shadow:inset 0 0 0 .5px var(--border),var(--shadow-sm)}
+.ag-user__imgph{font-size:12px;color:var(--text-faint);padding:6px 10px;border-radius:8px;background:var(--bg-raised)}
 .ag-user__bubble{max-width:100%;background:var(--bg-raised);border-radius:16px 16px 5px 16px;padding:9px 14px;white-space:pre-wrap;overflow-wrap:anywhere;box-shadow:inset 0 0 0 .5px var(--border)}
 .ag-say{position:relative}
 .ag-prose{line-height:1.62;overflow-wrap:anywhere}
@@ -2207,7 +2483,20 @@ const CSS = `
 .ag-prose pre{background:var(--bg-sunken);border-radius:10px;padding:11px 13px;overflow:auto;box-shadow:inset 0 0 0 .5px var(--border-subtle)}
 .ag-prose pre code{background:none;padding:0;cursor:text}
 .ag-prose blockquote{margin:.5em 0;padding-left:12px;border-left:2px solid var(--border-strong);color:var(--text-muted)}
-.ag-prose table{border-collapse:collapse;margin:.5em 0}
+.ag-prose table{border-collapse:collapse;margin:0}
+.ag-prose .ag-table{max-width:100%;overflow-x:auto;margin:.5em 0}
+.ag-prose img{max-width:100%;border-radius:8px}
+.ag-prose img.is-missing{display:none}
+.ag-mermaid.is-drawn{display:flex;justify-content:center;padding:10px;border-radius:10px;background:var(--bg-sunken);overflow-x:auto}
+.ag-mermaid.is-drawn svg{max-width:100%;height:auto}
+.ag-mermaid__err{font-size:11.5px;color:var(--text-faint);margin-top:4px}
+.hljs-keyword,.hljs-selector-tag,.hljs-built_in,.hljs-type,.hljs-meta .hljs-keyword{color:var(--accent-text)}
+.hljs-string,.hljs-regexp,.hljs-addition,.hljs-attribute,.hljs-template-tag{color:var(--diff-add-fg)}
+.hljs-number,.hljs-literal,.hljs-symbol,.hljs-bullet,.hljs-variable.constant_{color:var(--warning)}
+.hljs-comment,.hljs-quote,.hljs-meta{color:var(--text-faint);font-style:italic}
+.hljs-title,.hljs-title.function_,.hljs-section,.hljs-name{color:var(--status-running)}
+.hljs-attr,.hljs-property,.hljs-params,.hljs-selector-class,.hljs-selector-id{color:var(--text-muted)}
+.hljs-deletion{color:var(--diff-del-fg)}
 .ag-prose th,.ag-prose td{border:1px solid var(--border);padding:4px 9px}
 .ag-caret{display:inline-block;width:7px;height:15px;margin-left:2px;vertical-align:text-bottom;border-radius:2px;background:var(--accent);animation:ag-blink 1s steps(2) infinite}
 @keyframes ag-blink{50%{opacity:0}}
@@ -2315,6 +2604,12 @@ const CSS = `
 .ag-send:hover:not(:disabled){filter:brightness(1.08)}
 .ag-send:active:not(:disabled){transform:scale(.92)}
 .ag-send:disabled{background:var(--bg-active);color:var(--text-faint)}
+.ag-send--queue{margin-right:6px}
+.ag-queue{list-style:none;margin:0 0 6px;padding:0;display:flex;flex-direction:column;gap:4px}
+.ag-queue__item{display:flex;align-items:center;gap:8px;padding:5px 6px 5px 10px;border-radius:8px;background:var(--bg-hover);font-size:12.5px;min-width:0}
+.ag-queue__label{font-size:10.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--text-faint);flex:none}
+.ag-queue__text{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
+.ag-queue__x{flex:none;width:22px;height:22px;font-size:15px;line-height:1}
 .ag-send.is-stop{background:var(--text);color:var(--bg)}
 .ag-pop{position:absolute;bottom:calc(100% + 8px);left:0;z-index:30;min-width:240px;display:flex;flex-direction:column;gap:1px}
 .ag-pop--wide{min-width:280px;max-height:420px;overflow:auto}
