@@ -17,7 +17,8 @@
  * headers (nothing is installed on that host; its temp dir is removed), and the foreign platform's prebuilt packages are
  * swapped for the target's. Provider SDK binaries (Claude Code, Codex) are left out: the host's own CLIs are used.
  *
- *   node tooling/package-core.mjs [--out dist/runtimes] [--sign-key key.pem] [--node-version 20.19.3]
+ *   node tooling/package-core.mjs [--out dist/runtimes] [--sign-key key.pem] [--node-version 20.19.3] [--host-node]
+ *                                 [--with-provider-bins]   (keep the SDKs' vendored Claude Code / Codex CLIs)
  *   node tooling/package-core.mjs --os linux --arch x64 --native-host my-linux-box
  */
 import { execFileSync } from "node:child_process";
@@ -41,7 +42,9 @@ const run = (cmd, args, o = {}) => execFileSync(cmd, args, { stdio: "inherit", .
 const sha256 = (p) => createHash("sha256").update(readFileSync(p)).digest("hex");
 
 const pkg = JSON.parse(readFileSync(join(root, "core", "package.json"), "utf8"));
-const version = process.env.MELON_CORE_VERSION ?? pkg.version;
+// melon-core ships with the app and carries the app's version (the Chromium version + optional suffix), so a Melon
+// pins its remote hosts to exactly the runtime it was released with.
+const version = process.env.MELON_CORE_VERSION ?? execFileSync(join(root, "tooling", "melon-version.sh"), { encoding: "utf8" }).trim() ?? pkg.version;
 const name = `melon-core-${version}`;
 // Work on the same volume as the repo: `pnpm deploy` mis-relativizes paths across volumes (e.g. an external SSD).
 mkdirSync(join(root, "dist"), { recursive: true });
@@ -55,11 +58,16 @@ run("pnpm", ["--filter", "@melon/core", "build"], { cwd: root });
 
 console.log(`==> deploying production dependencies`);
 run("pnpm", ["--filter", "@melon/core", "deploy", "--prod", join(stage, "app")], { cwd: root });
+// CORE_VERSION is read from the deployed package.json: stamp the release version there.
+const appPkg = join(stage, "app", "package.json");
+writeFileSync(appPkg, JSON.stringify({ ...JSON.parse(readFileSync(appPkg, "utf8")), version }, null, 2));
 
 console.log(`==> Node ${nodeVersion} for ${os}/${arch}`);
 const nodeDir = join(stage, "node");
 mkdirSync(join(nodeDir, "bin"), { recursive: true });
-const sameAsHost = os === (({ darwin: "darwin", linux: "linux", win32: "windows" })[hostPlatform()]) && arch === hostArch() && nodeVersion === process.versions.node;
+// The host's own Node is copied only on request (--host-node): a package-manager Node (Homebrew) links libraries that
+// only exist on this machine, so a runtime that ships anywhere else gets the official binary of the same version.
+const sameAsHost = argv.includes("--host-node") && os === (({ darwin: "darwin", linux: "linux", win32: "windows" })[hostPlatform()]) && arch === hostArch() && nodeVersion === process.versions.node;
 if (sameAsHost) {
   copyFileSync(process.execPath, join(nodeDir, "bin", os === "windows" ? "node.exe" : "node"));
 } else {
@@ -69,8 +77,10 @@ if (sameAsHost) {
   const sums = execFileSync("curl", ["-fsSL", `${base}/SHASUMS256.txt`], { encoding: "utf8" });
   const want = sums.split("\n").find((l) => l.endsWith(file))?.split(/\s+/)[0];
   if (!want) throw new Error(`no checksum for ${file}`);
-  const dl = join(work, file);
-  run("curl", ["-fsSL", "-o", dl, `${base}/${file}`]);
+  const cache = join(root, "dist", ".node-cache");
+  mkdirSync(cache, { recursive: true });
+  const dl = join(cache, file);
+  if (!existsSync(dl) || sha256(dl) !== want) run("curl", ["-fsSL", "-o", dl, `${base}/${file}`]);
   if (sha256(dl) !== want) throw new Error("downloaded Node archive failed its checksum");
   const ex = join(work, "nodex");
   mkdirSync(ex);
@@ -82,6 +92,14 @@ if (os !== "windows") chmodSync(join(nodeDir, "bin", "node"), 0o755);
 
 const hostOs = ({ darwin: "darwin", linux: "linux", win32: "windows" })[hostPlatform()];
 if (os !== hostOs || arch !== hostArch()) await crossTarget();
+else if (!argv.includes("--with-provider-bins")) {
+  // The provider SDKs vendor whole CLIs (Claude Code ≈ 210 MB, Codex ≈ 200 MB). As in T3 Code, the runtime drives the
+  // CLIs installed where it runs (detect.ts finds claude/codex, including Codex inside ChatGPT.app), so they're left out.
+  const store = join(stage, "app", "node_modules", ".pnpm");
+  for (const d of readdirSync(store))
+    if (/^@anthropic-ai\+claude-agent-sdk-[a-z]+-/.test(d) || /^@openai\+codex@[^_]*-(darwin|linux|win32)-/.test(d))
+      rmSync(join(store, d), { recursive: true, force: true });
+}
 
 console.log(`==> launcher`);
 mkdirSync(join(stage, "bin"), { recursive: true });
@@ -102,6 +120,20 @@ exec "$DIR/node/bin/node" "$DIR/app/dist/cli.js" "$@"
 
 // A non-HFS volume (e.g. an external SSD) keeps xattrs as real `._*` files: they're not part of the runtime.
 run("find", [stage, "-name", "._*", "-delete"]);
+// Links into pruned or workspace-only packages dangle once installed (some still resolve here, into the repo): drop
+// every link that doesn't land inside the runtime (a strict code-signature check rejects a bundle with any).
+const stageReal = realpathSync(stage);
+const prune = (dir) => {
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    if (e.isSymbolicLink()) {
+      let real = null;
+      try { real = realpathSync(p); } catch { /* dangling */ }
+      if (!real || !(real === stageReal || real.startsWith(stageReal + "/"))) rmSync(p, { force: true });
+    } else if (e.isDirectory()) prune(p);
+  }
+};
+prune(stage);
 
 console.log(`==> manifest`);
 const { buildManifest } = await import(pathToUrl(join(root, "core", "dist", "remote", "manifest.js")));
