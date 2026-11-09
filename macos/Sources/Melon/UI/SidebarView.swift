@@ -1040,8 +1040,9 @@ private struct TabRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Close tab")
-            .opacity(hover ? 1 : 0)
-            .allowsHitTesting(hover)
+            // Hidden while renaming, so a long name has the whole row instead of running under the ✕.
+            .opacity(hover && !editing ? 1 : 0)
+            .allowsHitTesting(hover && !editing)
             .padding(.trailing, 6)
         }
         .padding(.leading, indented ? 14 : 0)                 // nested under a folder (Arc)

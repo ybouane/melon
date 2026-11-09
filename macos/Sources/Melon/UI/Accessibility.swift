@@ -96,6 +96,7 @@ private struct KeyboardActivate: ViewModifier {
     var grabFocus = false
     @FocusState private var focused: Bool
     @State private var ringVisible = false
+    private static var typing: Bool { NSApp.keyWindow?.firstResponder is NSText }
 
     func body(content: Content) -> some View {
         if #available(macOS 14.0, *) {
@@ -115,9 +116,13 @@ private struct KeyboardActivate: ViewModifier {
                         .strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: A11y.increaseContrast ? 3 : 2)
                         .opacity(focused && ringVisible ? 1 : 0).allowsHitTesting(false)
                 }
-                .onKeyPress(keys: [.return, .space], phases: .down) { _ in activate(); return .handled }
+                // Keys typed into a field inside the row (renaming a tab or folder) belong to the field.
+                .onKeyPress(keys: [.return, .space], phases: .down) { _ in
+                    if Self.typing { return .ignored }
+                    activate(); return .handled
+                }
                 .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
-                    guard let arrow else { return .ignored }
+                    guard let arrow, !Self.typing else { return .ignored }
                     arrow(press.key == .upArrow ? -1 : 1); return .handled
                 }
         } else {
