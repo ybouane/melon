@@ -27,6 +27,8 @@ struct TabInfo: Identifiable, Equatable {
     var progress: Double = 0
     var canGoBack: Bool = false
     var canGoForward: Bool = false
+    /// Why the page's renderer died ("crashed", "oom", "killed", …), until the next load. nil while it's alive.
+    var rendererGone: String?
     var pinned: Bool = false
     /// The Space this tab belongs to (tabs are scoped per Space, §1.1). nil = the default Space.
     var spaceId: String?

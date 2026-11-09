@@ -2625,9 +2625,25 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
     favicon_data_url_ = nil;
     Emit();
   }
-  void DidStartLoading() override { Emit(); }
+  void DidStartLoading() override {
+    gone_reason_ = nil;   // a reload (or any new load) brings the page back
+    Emit();
+  }
   void DidStopLoading() override { Emit(); }
   void OnAudioStateChanged(bool audible) override { Emit(); }   // tab audio indicator
+  // The page's renderer died (crash, out of memory, killed). Without this the tab just went blank; the shell shows
+  // a reload screen and logs the crash.
+  void PrimaryMainFrameRenderProcessGone(base::TerminationStatus status) override {
+    switch (status) {
+      case base::TERMINATION_STATUS_NORMAL_TERMINATION: gone_reason_ = @"exited"; break;
+      case base::TERMINATION_STATUS_PROCESS_WAS_KILLED: gone_reason_ = @"killed"; break;
+      case base::TERMINATION_STATUS_OOM: gone_reason_ = @"oom"; break;
+      case base::TERMINATION_STATUS_LAUNCH_FAILED: gone_reason_ = @"launch-failed"; break;
+      case base::TERMINATION_STATUS_PROCESS_CRASHED: gone_reason_ = @"crashed"; break;
+      default: gone_reason_ = @"abnormal"; break;
+    }
+    Emit();
+  }
   // The user pressed inside the page (a real pointer/tap — NOT programmatic focus()). Tell the shell so
   // it makes this the active/focused pane: clicking page content focuses the pane, not just the address
   // bar. We deliberately use DidGetUserInteraction (user-gesture gated) rather than OnWebContentsFocused:
@@ -2855,6 +2871,9 @@ function inject(){var page=findAbout(document.documentElement);if(!page||!page.s
     if (favicon_data_url_.length) {
       state[kMelonStateFavicon] = favicon_data_url_;
     }
+    if (gone_reason_.length) {
+      state[@"rendererGone"] = gone_reason_;
+    }
 
     callback_(state);
   }
@@ -2863,6 +2882,7 @@ function inject(){var page=findAbout(document.documentElement);if(!page||!page.s
   raw_ptr<favicon::FaviconDriver> favicon_driver_ = nullptr;  // not owned; removed in dtor.
   scoped_refptr<MediaStreamCaptureIndicator> capture_indicator_;  // observer removed in dtor.
   NSString* __strong favicon_data_url_ = nil;  // cached data: URL of the latest favicon.
+  NSString* __strong gone_reason_ = nil;       // why the page's renderer died, until the next load.
   bool transparent_ = false;                   // the page base is see-through (the start page).
 };
 

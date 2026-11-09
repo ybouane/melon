@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import SwiftUI
 
 /// A tab rendered by the Chromium engine framework (PLAN.md §2.1) — full `//extensions` MV3.
 /// Selected by `TabFactory` only when `EngineBridge.shared.isAvailable`. It drives the engine's
@@ -167,6 +168,42 @@ final class EngineWebTab: NSObject, WebTabHosting {
         if let c = s["capturingCamera"] as? Bool { info.capturingCamera = c }
         if let m = s["capturingMic"] as? Bool { info.capturingMic = m }
         if let d = s["capturingScreen"] as? Bool { info.capturingScreen = d }
+        let gone = s["rendererGone"] as? String
+        if gone != info.rendererGone {
+            info.rendererGone = gone
+            showRendererGone(gone)
+            if let gone { Diagnostics.shared.record(.renderer, "Page renderer \(gone)", process: "Melon Helper (Renderer)") }
+        }
         onChange?(info)
+    }
+
+    private var goneView: NSView?
+
+    /// A dead renderer leaves the page blank; say so and offer a reload, over the page, until it loads again.
+    private func showRendererGone(_ reason: String?) {
+        goneView?.removeFromSuperview(); goneView = nil
+        guard let reason else { return }
+        let v = NSHostingView(rootView: RendererGoneView(reason: reason) { [weak self] in self?.reload() })
+        v.frame = view.bounds; v.autoresizingMask = [.width, .height]
+        view.addSubview(v)
+        goneView = v
+    }
+}
+
+/// Shown over a page whose renderer died.
+private struct RendererGoneView: View {
+    let reason: String
+    let reload: () -> Void
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle").font(.system(size: 26, weight: .light)).foregroundStyle(.secondary)
+            Text(reason == "oom" ? "This page ran out of memory" : "This page stopped working")
+                .font(.system(size: 15, weight: .semibold))
+            Text(reason == "oom" ? "It used more memory than it was allowed. Reload to try again." : "Reload to try again.")
+                .font(.system(size: 12)).foregroundStyle(.secondary)
+            Button("Reload", action: reload).controlSize(.large).keyboardShortcut("r", modifiers: .command)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 }
