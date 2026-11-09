@@ -97,7 +97,10 @@ final class CoreProcess {
     func start() {
         guard let entry = Self.resolveCoreEntry() else {
             NSLog("[Melon] Core entry not found — build it with `pnpm build:core`. Shell will keep retrying to connect.")
-            status = .failed("Core not found — build it with `pnpm build:core`")
+            // A packaged app always carries its runtime, so a missing one means a damaged install, not a dev step.
+            let packaged = Bundle.main.bundlePath.hasSuffix(".app") && !Bundle.main.bundlePath.contains("/dist/")
+            status = .failed(packaged ? "Melon's tools are missing — reinstall Melon to restore them"
+                                      : "Core not found — build it with `pnpm build:core`")
             return
         }
         // Resolve the secret-store master key OFF the main thread, THEN launch the Core back on main. The
