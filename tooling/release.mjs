@@ -130,6 +130,7 @@ if (!flag("skip-build")) {
       ...(cfg.releaseIdentity ? { MELON_RELEASE_IDENTITY: cfg.releaseIdentity } : {}),
     },
   });
+  archiveSymbols(appPath);
   const notarized = !!(cfg.releaseIdentity && notaryProfile);
   if (notarized) {
     console.log("==> notarizing the app");
@@ -158,6 +159,27 @@ if (!flag("skip-build")) {
     notarize(appDmg);
   }
   rmSync(appPath, { recursive: true, force: true });
+}
+
+// The engine ships stripped. Keep this release's debug symbols (matched by UUID to the framework in the app) so crash
+// reports from it can be symbolicated later: tooling/symbolicate-crash.mjs looks here.
+function archiveSymbols(app) {
+  const uuidOf = (p) => /UUID: ([0-9A-F-]+) \(arm64\)/.exec(execFileSync("dwarfdump", ["--uuid", p], { encoding: "utf8" }))?.[1];
+  const dsym = join(root, "engine", "ungoogled-chromium-macos", "build", "src", "out", "Default", "Melon.dSYM");
+  const fw = join(app, "Contents", "Frameworks", "Melon.framework", "Versions", "C", "Melon");
+  try {
+    const want = uuidOf(fw);
+    if (!want || !existsSync(dsym) || uuidOf(dsym) !== want) {
+      console.warn(`!! no matching Melon.dSYM for framework ${want ?? "?"}: crashes in this release can't be symbolicated`);
+      return;
+    }
+    const dir = join(homedir(), ".melon-release", "symbols", version);
+    mkdirSync(dir, { recursive: true });
+    console.log(`==> symbols: Melon.dSYM (${want}) -> ${dir}`);
+    run("ditto", ["-c", "-k", "--keepParent", dsym, join(dir, `Melon-${want}.dSYM.zip`)]);
+  } catch (e) {
+    console.warn(`!! symbols not archived: ${e.message}`);
+  }
 }
 
 // ── sign + describe ───────────────────────────────────────────────────────────────────────────────────────────
