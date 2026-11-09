@@ -33,10 +33,10 @@ else
   APP="$ROOT/dist/Melon.app"
 fi
 ENGINE_FW="$ROOT/engine/build/out/Melon.framework"
-# Base bundle id — MUST match the engine's helper bundle ids (com.melon.browser.helper*) and the
+# Base bundle id — MUST match the engine's helper bundle ids (surf.melon.browser.helper*) and the
 # value MelonMainDelegate pins via SetBaseBundleIDOverride(NSBundle.mainBundle.bundleIdentifier),
 # or the browser↔child Mach-port rendezvous fails (bootstrap_look_up Permission denied).
-BUNDLE_ID="com.melon.browser"
+BUNDLE_ID="surf.melon.browser"
 # The app version (CFBundleShortVersionString) is the Chromium version the engine is built from, plus an optional
 # MELON_VERSION_SUFFIX letter for re-releases on the same Chromium (156.0.8078.47, 156.0.8078.47-a, …): see
 # tooling/melon-version.sh. Melon Cloud keys its build keys on it (an official build of version X carries X's key and the
@@ -332,6 +332,15 @@ if [ "$RELEASE" = "1" ]; then
     cp "$ENT_MAIN" "$ENT_PROF"
     /usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string $TEAM.$BUNDLE_ID" "$ENT_PROF"
     /usr/libexec/PlistBuddy -c "Add :com.apple.developer.team-identifier string $TEAM" "$ENT_PROF"
+    # With Keychain Sharing on the App ID the profile allows "<team>.*": claim the groups the engine builds from its
+    # BRANDING bundle + team ids (Touch ID passkeys, device-bound session keys, secure payment confirmation).
+    if /usr/libexec/PlistBuddy -c "Print :Entitlements:keychain-access-groups" "$PROF_PLIST" >/dev/null 2>&1; then
+      /usr/libexec/PlistBuddy -c "Add :keychain-access-groups array" "$ENT_PROF"
+      for g in webauthn unexportable-keys secure-payment-confirmation; do
+        /usr/libexec/PlistBuddy -c "Add :keychain-access-groups: string $TEAM.$BUNDLE_ID.$g" "$ENT_PROF"
+      done
+      echo "    keychain groups: $TEAM.$BUNDLE_ID.{webauthn,unexportable-keys,secure-payment-confirmation}"
+    fi
     ENT_MAIN="$ENT_PROF"
     echo "    provisioning profile: $(/usr/libexec/PlistBuddy -c 'Print :Name' "$PROF_PLIST") — iCloud Passwords enabled"
   else
