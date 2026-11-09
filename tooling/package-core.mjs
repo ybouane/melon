@@ -135,6 +135,14 @@ const prune = (dir) => {
   }
 };
 prune(stage);
+// Native prebuilds ship for every platform: keep only this target's. node-pty's spawn-helper comes out of the package
+// without its exec bit, which breaks terminals (posix_spawn) and leaves it unsigned (notarization rejects the app).
+const prebuildTarget = `${os === "windows" ? "win32" : os}-${arch}`;
+for (const dir of execFileSync("find", [stage, "-type", "d", "-name", "prebuilds"], { encoding: "utf8" }).split("\n").filter(Boolean)) {
+  for (const e of readdirSync(dir)) if (e !== prebuildTarget) rmSync(join(dir, e), { recursive: true, force: true });
+  const helper = join(dir, prebuildTarget, "spawn-helper");
+  if (existsSync(helper)) chmodSync(helper, 0o755);
+}
 for (const f of ["LICENSE", "NOTICE"]) copyFileSync(join(root, f), join(stage, f));
 
 console.log(`==> manifest`);
