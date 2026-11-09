@@ -1,5 +1,5 @@
 /**
- * Melon Connect through the Melon Cloud relay (melon-cloud docs/PROTOCOL.md §5) — reach an environment that has no
+ * Melon Connect through the Melon Cloud relay — reach an environment that has no
  * inbound port and no SSH. The relay only splices bytes: what crosses it is the environment Core's OWN TLS session,
  * and clients pin that Core's certificate + environment key, so the relay never sees plaintext and can't impersonate.
  *
@@ -12,8 +12,8 @@
  * A relay route is a RouteConfig `{ kind: "relay", url: "wss://<cloud>/v1/connect/dial/<environmentId>",
  * tlsFingerprint }` — the ws(s) scheme distinguishes it from a public-CA tunnel hostname (https://).
  *
- * Melon Cloud only serves official builds: every request and upgrade carries the browser version's build proof
- * (melon-cloud PROTOCOL.md §0). The shell of an official build passes MELON_CLOUD_VERSION + MELON_CLOUD_BUILD_KEY to
+ * Melon Cloud only serves official builds: every request and upgrade carries the browser version's build proof.
+ * The shell of an official build passes MELON_CLOUD_VERSION + MELON_CLOUD_BUILD_KEY to
  * its Core; a headless host needs them exported. Without them (a self-build) nothing here touches the network.
  */
 import { createHmac } from "node:crypto";

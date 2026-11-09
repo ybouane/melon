@@ -2,8 +2,7 @@ import CryptoKit
 import Foundation
 import Security
 
-/// Where Melon Cloud lives, the key its announcements are signed with and this version's build key (see
-/// melon-cloud/docs/PROTOCOL.md). An official build (`MELON_OFFICIAL=1 tooling/build-app.sh`) puts them in Info.plist
+/// Where Melon Cloud lives, the key its announcements are signed with and this version's build key. An official build (`MELON_OFFICIAL=1 tooling/build-app.sh`) puts them in Info.plist
 /// (`MelonCloudURL`, `MelonCloudPublicKey`, `MelonCloudBuildKey`); `MELON_CLOUD_URL` / `MELON_CLOUD_PUBKEY` /
 /// `MELON_CLOUD_BUILD_KEY` override them for development. A self-build has none of them, and without a URL and a build
 /// key every cloud feature stays off: `baseURL` is nil, which every caller checks before touching the network.
@@ -27,8 +26,8 @@ enum CloudConfig {
         return try? Curve25519.Signing.PublicKey(rawRepresentation: raw)
     }
 
-    /// Proves requests come from an official build of `appVersion` (HMAC key, never sent). Minted per version in the
-    /// melon-cloud repository; it isn't secret from someone who unpacks the app, only absent from this repository.
+    /// Proves requests come from an official build of `appVersion` (HMAC key, never sent). One per version; it isn't
+    /// secret from someone who unpacks the app, only absent from this repository.
     static var buildKey: String? {
         let s = ProcessInfo.processInfo.environment["MELON_CLOUD_BUILD_KEY"]
             ?? Bundle.main.object(forInfoDictionaryKey: "MelonCloudBuildKey") as? String
@@ -128,7 +127,7 @@ final class CloudClient {
         return session.webSocketTask(with: req)
     }
 
-    /// The build proof on every request and WebSocket upgrade (melon-cloud PROTOCOL.md §0):
+    /// The build proof on every request and WebSocket upgrade:
     /// hex HMAC-SHA256(buildKey, "<version>\n<unix seconds>\n<METHOD>\n<path without query>").
     private func sign(_ req: inout URLRequest, method: String) {
         guard let key = CloudConfig.buildKey, let url = req.url else { return }

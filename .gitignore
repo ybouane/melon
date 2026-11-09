@@ -31,7 +31,7 @@ macos/**/*.xcworkspace/xcuserdata/
 .env
 .env.local
 *.local
-# Melon Cloud build keys live only in the melon-cloud repo (secrets/build-keys.json); never copy one in here.
+# Melon Cloud build keys are never committed.
 build-keys.json
 **/secrets/
 core/.melon-dev/

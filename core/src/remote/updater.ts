@@ -33,8 +33,8 @@ export interface IndexEntry {
   sig?: string;
 }
 
-/** The release-signing public key (Ed25519, raw base64url). Its private half stays offline on the release machine
- *  (tooling/release.mjs). MELON_RELEASE_PUBKEY overrides it (a private fork's own key, or "" to test unsigned builds). */
+/** The release-signing public key (Ed25519, raw base64url). Its private half stays offline with the maintainers.
+ *  MELON_RELEASE_PUBKEY overrides it (a private fork's own key, or "" to test unsigned builds). */
 export const DEFAULT_RELEASE_PUBKEY = "X4pBbNhlyvgYtzdjDWs0MtItXlrACrDGPdeGZ_C7ndM";
 export const RELEASE_PUBKEY = process.env.MELON_RELEASE_PUBKEY ?? DEFAULT_RELEASE_PUBKEY;
 

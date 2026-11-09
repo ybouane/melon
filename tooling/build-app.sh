@@ -13,11 +13,8 @@
 #   MELON_NO_ENGINE=1 ./tooling/...    # force the WKWebView fallback even if the framework exists
 #
 # Self-build (the default) vs OFFICIAL build: Melon Cloud (account, sync, announcements, the Connect relay) is only in
-# an official build, which needs the cloud URL, the pinned announcement key and this version's build key:
-#   MELON_OFFICIAL=1 MELON_CLOUD_URL=https://… MELON_CLOUD_PUBKEY=<npm run pubkey> [MELON_VERSION=0.2.0] ./tooling/build-app.sh
-# The build key is read from the melon-cloud repository (MELON_CLOUD_REPO, default ../melon-cloud:
-# secrets/build-keys.json, minted with `npm run build-key -- <version>` there), or given as MELON_CLOUD_BUILD_KEY.
-# It only ever lands in the built app's Info.plist (dist/, untracked) — never in this repository.
+# an official build, made by the maintainers with MELON_OFFICIAL=1 and the cloud parameters below (MELON_CLOUD_URL,
+# MELON_CLOUD_PUBKEY, MELON_CLOUD_BUILD_KEY). They only ever land in the built app's Info.plist (dist/, untracked).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -39,8 +36,7 @@ ENGINE_FW="$ROOT/engine/build/out/Melon.framework"
 BUNDLE_ID="surf.melon.browser"
 # The app version (CFBundleShortVersionString) is the Chromium version the engine is built from, plus an optional
 # MELON_VERSION_SUFFIX letter for re-releases on the same Chromium (156.0.8078.47, 156.0.8078.47-a, …): see
-# tooling/melon-version.sh. Melon Cloud keys its build keys on it (an official build of version X carries X's key and the
-# cloud refuses versions it has no key for), the updater compares it, and remote hosts are pinned to it.
+# tooling/melon-version.sh. Official builds are keyed on it, the updater compares it, and remote hosts are pinned to it.
 APP_VERSION="${MELON_VERSION:-$("$ROOT/tooling/melon-version.sh")}"
 VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(-[a-z]{1,3})?$'
 if [ "${MELON_OFFICIAL:-0}" = "1" ]; then
@@ -62,20 +58,11 @@ if [ "${MELON_OFFICIAL:-0}" = "1" ]; then
   die() { echo "error: official build: $*" >&2; exit 1; }
   [ -n "${MELON_CLOUD_URL:-}" ] || die "set MELON_CLOUD_URL (https://…)"
   [[ "$MELON_CLOUD_URL" =~ ^https://[^/]+/?$ ]] || die "MELON_CLOUD_URL must be an https origin (got $MELON_CLOUD_URL)"
-  [ -n "${MELON_CLOUD_PUBKEY:-}" ] || die "set MELON_CLOUD_PUBKEY (\`npm run pubkey\` in melon-cloud)"
+  [ -n "${MELON_CLOUD_PUBKEY:-}" ] || die "set MELON_CLOUD_PUBKEY"
   [ "$(printf '%s' "$MELON_CLOUD_PUBKEY" | base64 -D 2>/dev/null | wc -c | tr -d ' ')" = "32" ] \
-    || die "MELON_CLOUD_PUBKEY must be the base64 raw 32-byte Ed25519 key from \`npm run pubkey\`"
-  if [ -n "${MELON_CLOUD_BUILD_KEY:-}" ]; then
-    BUILD_KEY="$MELON_CLOUD_BUILD_KEY"
-  else
-    CLOUD_REPO="${MELON_CLOUD_REPO:-$ROOT/../melon-cloud}"
-    KEYS_FILE="${MELON_CLOUD_BUILD_KEYS:-$CLOUD_REPO/secrets/build-keys.json}"
-    [ -f "$KEYS_FILE" ] || die "no build keys at $KEYS_FILE — run \`npm run build-key -- $APP_VERSION\` in melon-cloud (or set MELON_CLOUD_REPO)"
-    command -v node >/dev/null || die "node is needed to read $KEYS_FILE"
-    BUILD_KEY="$(node -e 'const [f, v] = process.argv.slice(1); const k = JSON.parse(require("fs").readFileSync(f, "utf8"))[v];
-      if (typeof k !== "string") process.exit(3); process.stdout.write(k)' "$KEYS_FILE" "$APP_VERSION")" \
-      || die "no build key for version $APP_VERSION in $KEYS_FILE — run \`npm run build-key -- $APP_VERSION\` in melon-cloud"
-  fi
+    || die "MELON_CLOUD_PUBKEY must be a base64 raw 32-byte Ed25519 key"
+  BUILD_KEY="${MELON_CLOUD_BUILD_KEY:-}"
+  [ -n "$BUILD_KEY" ] || die "set MELON_CLOUD_BUILD_KEY"
   [ "${#BUILD_KEY}" -ge 32 ] || die "the build key for $APP_VERSION is too short"
   CLOUD_PLIST+="  <key>MelonCloudURL</key><string>$(xml "${MELON_CLOUD_URL%/}")</string>"$'\n'
   CLOUD_PLIST+="  <key>MelonCloudPublicKey</key><string>$(xml "$MELON_CLOUD_PUBKEY")</string>"$'\n'
@@ -84,7 +71,7 @@ if [ "${MELON_OFFICIAL:-0}" = "1" ]; then
   if [ -n "${MELON_RELEASE_PUBKEY:-}" ]; then
     # base64url has no padding; base64 -D needs it (a 32-byte key is 43 chars + "=").
     [ "$(printf '%s=' "$MELON_RELEASE_PUBKEY" | tr '_-' '/+' | base64 -D 2>/dev/null | wc -c | tr -d ' ')" = "32" ] \
-      || die "MELON_RELEASE_PUBKEY must be the base64url raw 32-byte Ed25519 release key (tooling/release.mjs --print-pubkey)"
+      || die "MELON_RELEASE_PUBKEY must be the base64url raw 32-byte Ed25519 release key "
     CLOUD_PLIST+="  <key>MelonReleasePublicKey</key><string>$(xml "$MELON_RELEASE_PUBKEY")</string>"$'\n'
     CLOUD_PLIST+="  <key>MelonChannel</key><string>$(xml "${MELON_CHANNEL:-stable}")</string>"$'\n'
   else
