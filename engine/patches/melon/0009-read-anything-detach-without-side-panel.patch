@@ -1,0 +1,19 @@
+diff --git a/chrome/browser/ui/read_anything/read_anything_side_panel_controller.cc b/chrome/browser/ui/read_anything/read_anything_side_panel_controller.cc
+index d22035c5d8..880ec40073 100644
+--- a/chrome/browser/ui/read_anything/read_anything_side_panel_controller.cc
++++ b/chrome/browser/ui/read_anything/read_anything_side_panel_controller.cc
+@@ -241,12 +241,8 @@ void ReadAnythingSidePanelController::TabWillDetach(
+   // not create a SidePanelCoordinator. This block will be unnecessary once that
+   // changes.
+   if (!side_panel_ui) {
+-    // TODO(webium): create a SidePanelCoordinator for WebUIBrowser.
+-    // This is a temporary solution to avoid a crash.
+-    if (!webui_browser::IsWebUIBrowserEnabled()) {
+-      CHECK_IS_TEST();
+-    }
+-    return;  // IN-TEST
++    // Melon (Mode B): the host Browser has a stub window and no side panel, so there is nothing to close.
++    return;
+   }
+ 
+   SidePanelEntry::Key read_anything_key(SidePanelEntry::Id::kReadAnything);
