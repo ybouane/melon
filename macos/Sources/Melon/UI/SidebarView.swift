@@ -94,7 +94,8 @@ struct SidebarView: View {
                     .help("Hide Sidebar").accessibilityLabel("Hide Sidebar")
                     if addressInSidebar {
                         Spacer(minLength: 0)
-                        SidebarNavCluster(browser: browser, accentHex: spaceAccent)
+                        // Back/forward/reload are buttons, not title bar: a press on one, enabled or not, never moves the window.
+                        SidebarNavCluster(browser: browser, accentHex: spaceAccent).background(NoWindowDrag())
                     }
                 }
                 .frame(height: Theme.chromeCenterY * 2 - 16, alignment: .center)
@@ -1622,6 +1623,17 @@ struct TabEntryDragView: View {
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.frame(accentHex)))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.white.opacity(0.14), lineWidth: 1))
         .environment(\.spaceAccentHex, accentHex)
+    }
+}
+
+/// Swallows the presses its area gets (on a disabled button, or between buttons) so they never reach the window drag
+/// strip underneath.
+private struct NoWindowDrag: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Swallow() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+    private final class Swallow: NSView {
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func mouseDown(with event: NSEvent) {}
     }
 }
 

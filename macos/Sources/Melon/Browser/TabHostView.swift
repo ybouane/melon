@@ -879,7 +879,8 @@ final class PaneView: NSView {
             return
         }
         browser?.focusPane(tabId)
-        super.mouseDown(with: event)
+        // Not passed on: a click the header didn't use (a disabled back button, the gap around the address bar, the
+        // mini app's title) would reach the window, which drags itself from anywhere in its 50 pt title-bar band.
     }
 
     /// Dev capture: the Chromium-rendered PNG of this pane's content + the card's frame in `coord`.
