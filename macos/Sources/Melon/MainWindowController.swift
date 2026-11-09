@@ -923,7 +923,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         AgentBadges.shared.visibleProviders[ObjectIdentifier(self)] = { [weak self] in self?.visibleAgentRuns() ?? [] }
         Publishers.Merge3(browser.$activeTabId.map { _ in () }, browser.$paneOrder.map { _ in () }, browser.$tabs.map { _ in () })
             .merge(with: NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification, object: window).map { _ in () })
-            .receive(on: RunLoop.main)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] in
                 guard let self else { return }
                 AgentBadges.shared.markRunsSeen(self.visibleAgentRuns())
@@ -931,7 +931,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             .store(in: &cancellables)
         // Keep the browser's visible-tab scope + content tint in sync with the active Space (§1.1).
         model.$activeSpaceId
-            .receive(on: RunLoop.main)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] id in
                 guard let self, !self.isPrivate else { return }
                 // Apply the new Space's accent FIRST, then switch the content. The focused-pane border in
@@ -953,7 +953,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // ALSO react to the spaces list changing (e.g. a Space's color edited, or spaces arriving from
         // the Core) so the frame tint stays correct without needing a Space switch.
         model.$spaces
-            .receive(on: RunLoop.main)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] spaces in
                 guard let self, !self.isPrivate else { return }
                 self.syncActiveSpaceAccent(); self.browser.hostView?.refreshPaneAccents()
@@ -967,7 +967,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // Live colour preview while editing a Space — repaint the frame INSTANTLY (no animation) so it
         // tracks the wheel as the user drags; nil reverts to the saved colour.
         model.$livePreviewAccent
-            .receive(on: RunLoop.main)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] preview in
                 guard let self, !self.isPrivate else { return }
                 if let preview, preview.id == self.model.activeSpaceId {
@@ -983,7 +983,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // target=_blank / window.open from web content → a new Melon tab (a TOOL url → a native tool tab).
         NotificationCenter.default.publisher(for: .melonOpenInNewTab)
             .compactMap { $0.object as? URL }
-            .receive(on: RunLoop.main)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] url in
                 guard let self, Self.frontmost === self else { return }
                 if !self.openToolURL(url) { self.browser.newTab(url: url) }

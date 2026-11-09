@@ -31,6 +31,16 @@ final class ContentContainerView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    private var layoutObserver: NSObjectProtocol?
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // The page margin changes from Settings: re-lay out at once.
+        guard layoutObserver == nil else { return }
+        layoutObserver = NotificationCenter.default.addObserver(forName: .melonChromeLayoutChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.needsLayout = true }
+        }
+    }
+
     /// The shared space-color frame is now painted by the SeamlessSplitView behind every region, so the
     /// content canvas stays transparent. (Kept for API compatibility; the accent is applied on the split
     /// view + window by MainWindowController.)

@@ -315,6 +315,7 @@ struct ChromeHover: ViewModifier {
 
 /// The active-tab plate. Lives in one view so the sidebar's rows and the sliding transition share it.
 struct ActiveTabPill: View {
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the tab look
     var accentHex: String?
     var radius: CGFloat = 8
     var body: some View {

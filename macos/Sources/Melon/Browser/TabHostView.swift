@@ -55,7 +55,14 @@ final class TabHostView: NSView {
         splitHint.layer?.borderWidth = 2
         splitHint.layer?.cornerRadius = Theme.cardRadius
         registerForDraggedTypes([Self.tabDragType])
+        layoutObserver = NotificationCenter.default.addObserver(forName: .melonChromeLayoutChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.splitHint.layer?.cornerRadius = Theme.cardRadius
+                self?.needsLayout = true
+            }
+        }
     }
+    private var layoutObserver: NSObjectProtocol?
     required init?(coder: NSCoder) { fatalError() }
 
     // MARK: - Drag-to-split (drop a sidebar tab onto the content)
@@ -455,6 +462,7 @@ final class TabHostView: NSView {
 /// melon://start page). The "go somewhere" surface is the command bar (⌘T / ⌘L), so this is just a hint;
 /// it deliberately does NOT add a real tab to the sidebar.
 private struct EmptyContentView: View {
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the page corners
     @ObservedObject var browser: BrowserModel
     var body: some View {
         let light = Theme.isLight
@@ -648,6 +656,14 @@ final class PaneView: NSView {
         addSubview(headerHost)
         addSubview(toolHeaderHost)
         toolHeaderHost.isHidden = true
+        // Page margin, corners and the address bar's place change from Settings: re-lay out at once.
+        layoutObserver = NotificationCenter.default.addObserver(forName: .melonChromeLayoutChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if !self.fullscreen && !self.recordingFlat { self.card.layer?.cornerRadius = Theme.cardRadius }
+                self.needsLayout = true
+            }
+        }
         // Both headers are tab DRAG HANDLES (drag the header → move the tab across panes / to the sidebar),
         // and the floating placeholder is the tab's sidebar entry — same as a sidebar drag.
         let tid = tabId
@@ -695,6 +711,7 @@ final class PaneView: NSView {
         updateBorder()
     }
     private var recordingFlat = false
+    private var layoutObserver: NSObjectProtocol?
 
     private var headerHidden = false
     /// Hide this pane's header (address bar / tool title) so the card fills the pane — a compact, chrome-less

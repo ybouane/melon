@@ -703,6 +703,7 @@ private struct SpaceDropDelegate: DropDelegate {
 
 /// A full space icon tile (active = raised pill; inactive = dimmed glyph), with status + remote badges.
 private struct SpaceTile: View {
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the tab look
     let space: Space
     let active: Bool
     let size: CGFloat
@@ -912,6 +913,7 @@ private struct TabDropDelegate: DropDelegate {
 }
 
 private struct TabRow: View {
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the tab look
     let tab: TabInfo
     let active: Bool
     var indented: Bool = false
@@ -1210,6 +1212,7 @@ private struct FolderRow: View {
 /// button — ⌘W only hibernates them (keeps the favorite), and you remove one via right-click ▸ Remove.
 /// A hibernated (closed-but-kept) tile is dimmed. Active = accent pill + ring. Drag to reorder.
 private struct PinnedTile: View {
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the tab look
     let tab: TabInfo
     let active: Bool
     var live: Bool
@@ -1268,6 +1271,7 @@ private struct PinnedTile: View {
 /// The inside of a split group's sidebar pill, drawn in the Split tabs style. Hybrid keeps chips for two columns or two
 /// rows, where titles still fit, and uses the grid card for three panes or a mixed layout.
 private struct SplitGroupBody: View {
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the tab look
     let tree: PaneNode
     /// The pane the group reopens on (the active one when the split is showing).
     let focused: UUID
