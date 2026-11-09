@@ -511,26 +511,21 @@ private struct UpdateReadyRow: View {
     var accentHex: String?
 
     var body: some View {
-        if updater.phase == .ready, let v = updater.release?.version {
-            HStack(spacing: 8) {
-                Image(systemName: "arrow.down.circle.fill").font(.system(size: 13))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Update ready").font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                    Text(v).font(.system(size: 10).monospacedDigit()).foregroundStyle(Theme.frameTextMuted(accentHex))
-                        .lineLimit(1).truncationMode(.middle)
-                }
-                Spacer(minLength: 4)
-                Text("Restart").font(.system(size: 11, weight: .semibold))
-                    .padding(.horizontal, 9).padding(.vertical, 4)
-                    .background(Capsule().fill(Theme.frameText(accentHex).opacity(0.14)))
+        if updater.phase == .ready, updater.release != nil {
+            HStack(spacing: 7) {
+                Image(systemName: "arrow.down.circle.fill").font(.system(size: 12))
+                Text("New Melon Version Available").font(.system(size: 12, weight: .medium)).lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
             .foregroundStyle(Theme.frameText(accentHex))
-            .padding(.horizontal, 10).padding(.vertical, 7)
+            .frame(maxWidth: .infinity).frame(height: 30)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.frameText(accentHex).opacity(0.10)))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.frameText(accentHex).opacity(0.08), lineWidth: 0.5))
             .contentShape(Rectangle())
             .modifier(ChromeHover(accentHex: accentHex, radius: 9))
             .onTapGesture { updater.restartToUpdate() }
-            .help("Restart Melon to install \(v)")
-            .a11yButton("Restart to update to Melon \(v)", activate: { updater.restartToUpdate() })
+            .help("Restart Melon to install the update")
+            .a11yButton("New Melon version available. Restart to update", activate: { updater.restartToUpdate() })
         }
     }
 }
