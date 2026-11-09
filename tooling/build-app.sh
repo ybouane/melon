@@ -303,9 +303,27 @@ if [ "$BUNDLED_CORE" = "1" ]; then
 fi
 if [ "$RELEASE" = "1" ]; then
   # A managed (com.apple.developer.*) entitlement without a provisioning profile that grants it gets the app killed
-  # at launch. Embed MELON_PROVISIONING_PROFILE when given; otherwise sign without the managed keys.
-  if [ -n "${MELON_PROVISIONING_PROFILE:-}" ]; then
-    cp "$MELON_PROVISIONING_PROFILE" "$APP/Contents/embedded.provisionprofile"
+  # at launch. Embed MELON_PROVISIONING_PROFILE (default ~/.melon-release/Melon.provisionprofile) when there is one;
+  # otherwise sign without the managed keys.
+  PROFILE="${MELON_PROVISIONING_PROFILE:-$HOME/.melon-release/Melon.provisionprofile}"
+  if [ -f "$PROFILE" ]; then
+    # Like Arc and Chrome: a "Developer ID" profile for this App ID that grants the web-browser entitlement, plus the
+    # application and team identifiers it is checked against.
+    PROF_PLIST="$(mktemp -t melon-prof).plist"
+    security cms -D -i "$PROFILE" > "$PROF_PLIST" 2>/dev/null || { echo "ERROR: $PROFILE is not a provisioning profile" >&2; exit 1; }
+    TEAM=$(/usr/libexec/PlistBuddy -c "Print :TeamIdentifier:0" "$PROF_PLIST")
+    PROF_APPID=$(/usr/libexec/PlistBuddy -c "Print :Entitlements:com.apple.application-identifier" "$PROF_PLIST" 2>/dev/null)
+    [ "$PROF_APPID" = "$TEAM.$BUNDLE_ID" ] || { echo "ERROR: $PROFILE is for '$PROF_APPID', not $TEAM.$BUNDLE_ID" >&2; exit 1; }
+    case "$SIGN_ID" in *"($TEAM)"*) ;; *) echo "ERROR: $PROFILE belongs to team $TEAM but signing with '$SIGN_ID'" >&2; exit 1;; esac
+    [ "$(/usr/libexec/PlistBuddy -c "Print :Entitlements:com.apple.developer.web-browser.public-key-credential" "$PROF_PLIST" 2>/dev/null)" = "true" ] \
+      || { echo "ERROR: $PROFILE doesn't grant com.apple.developer.web-browser.public-key-credential (enable it on the App ID, then regenerate the profile)" >&2; exit 1; }
+    cp "$PROFILE" "$APP/Contents/embedded.provisionprofile"
+    ENT_PROF="$(mktemp -t melon-ent).plist"
+    cp "$ENT_MAIN" "$ENT_PROF"
+    /usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string $TEAM.$BUNDLE_ID" "$ENT_PROF"
+    /usr/libexec/PlistBuddy -c "Add :com.apple.developer.team-identifier string $TEAM" "$ENT_PROF"
+    ENT_MAIN="$ENT_PROF"
+    echo "    provisioning profile: $(/usr/libexec/PlistBuddy -c 'Print :Name' "$PROF_PLIST") — iCloud Passwords enabled"
   else
     ENT_STRIPPED="$(mktemp -t melon-ent).plist"
     cp "$ENT_MAIN" "$ENT_STRIPPED"
@@ -313,7 +331,7 @@ if [ "$RELEASE" = "1" ]; then
       /usr/libexec/PlistBuddy -c "Delete :$k" "$ENT_STRIPPED"
     done
     ENT_MAIN="$ENT_STRIPPED"
-    echo "    note: no MELON_PROVISIONING_PROFILE — managed entitlements dropped (iCloud Passwords stays unavailable)"
+    echo "    note: no provisioning profile at $PROFILE — managed entitlements dropped (iCloud Passwords stays unavailable)"
   fi
   # Sign inside-out (no --deep, which Apple discourages + would push the main entitlements onto helpers).
   codesign --force "${RT[@]}" --entitlements "$ENT_MAIN" --sign "$SIGN_ID" "$APP/Contents/MacOS/Melon"
