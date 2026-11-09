@@ -82,7 +82,8 @@ if [ "${MELON_OFFICIAL:-0}" = "1" ]; then
   CLOUD_PLIST+="  <key>MelonCloudBuildKey</key><string>$(xml "$BUILD_KEY")</string>"$'\n'
   # Updates: the app checks Melon Cloud for newer releases and only installs ones signed by this release key.
   if [ -n "${MELON_RELEASE_PUBKEY:-}" ]; then
-    [ "$(printf '%s' "$MELON_RELEASE_PUBKEY" | tr '_-' '/+' | base64 -D 2>/dev/null | wc -c | tr -d ' ')" = "32" ] \
+    # base64url has no padding; base64 -D needs it (a 32-byte key is 43 chars + "=").
+    [ "$(printf '%s=' "$MELON_RELEASE_PUBKEY" | tr '_-' '/+' | base64 -D 2>/dev/null | wc -c | tr -d ' ')" = "32" ] \
       || die "MELON_RELEASE_PUBKEY must be the base64url raw 32-byte Ed25519 release key (tooling/release.mjs --print-pubkey)"
     CLOUD_PLIST+="  <key>MelonReleasePublicKey</key><string>$(xml "$MELON_RELEASE_PUBKEY")</string>"$'\n'
     CLOUD_PLIST+="  <key>MelonChannel</key><string>$(xml "${MELON_CHANNEL:-stable}")</string>"$'\n'
@@ -301,6 +302,19 @@ if [ "$BUNDLED_CORE" = "1" ]; then
   done < <(find "$APP/Contents/Resources/melon-core" -type f \( -perm -u+x -o -name '*.node' -o -name '*.dylib' \) -print0)
 fi
 if [ "$RELEASE" = "1" ]; then
+  # A managed (com.apple.developer.*) entitlement without a provisioning profile that grants it gets the app killed
+  # at launch. Embed MELON_PROVISIONING_PROFILE when given; otherwise sign without the managed keys.
+  if [ -n "${MELON_PROVISIONING_PROFILE:-}" ]; then
+    cp "$MELON_PROVISIONING_PROFILE" "$APP/Contents/embedded.provisionprofile"
+  else
+    ENT_STRIPPED="$(mktemp -t melon-ent).plist"
+    cp "$ENT_MAIN" "$ENT_STRIPPED"
+    for k in $(/usr/libexec/PlistBuddy -c Print "$ENT_MAIN" | sed -n 's/^ *\(com\.apple\.developer\.[^ ]*\) = .*/\1/p'); do
+      /usr/libexec/PlistBuddy -c "Delete :$k" "$ENT_STRIPPED"
+    done
+    ENT_MAIN="$ENT_STRIPPED"
+    echo "    note: no MELON_PROVISIONING_PROFILE — managed entitlements dropped (iCloud Passwords stays unavailable)"
+  fi
   # Sign inside-out (no --deep, which Apple discourages + would push the main entitlements onto helpers).
   codesign --force "${RT[@]}" --entitlements "$ENT_MAIN" --sign "$SIGN_ID" "$APP/Contents/MacOS/Melon"
   codesign --force "${RT[@]}" --entitlements "$ENT_MAIN" --sign "$SIGN_ID" "$APP"
