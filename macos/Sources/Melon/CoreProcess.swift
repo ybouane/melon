@@ -119,6 +119,9 @@ final class CoreProcess {
         }
     }
 
+    /// The Core's last output lines, kept for a crash report.
+    private var recent: [String] = []
+
     private func launch(entry: String, secretKey: String?) {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: Self.resolveNode(entry: entry))
@@ -194,6 +197,8 @@ final class CoreProcess {
         while let nl = lineBuf.firstIndex(of: "\n") {
             let line = String(lineBuf[lineBuf.startIndex..<nl]).trimmingCharacters(in: .whitespaces)
             lineBuf.removeSubrange(lineBuf.startIndex...nl)
+            recent.append(line)
+            if recent.count > 60 { recent.removeFirst(recent.count - 60) }
             if readyFired || !line.hasPrefix("{") { continue }
             guard let d = line.data(using: .utf8),
                   let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
@@ -222,6 +227,11 @@ final class CoreProcess {
         if lived >= Self.stableAfter { rapidCrashes = 0 }
         rapidCrashes += 1
         NSLog("[Melon] Core exited unexpectedly (status \(p.terminationStatus), ran \(Int(lived))s, crash #\(rapidCrashes))")
+        // Its last lines usually hold the uncaught error and its stack.
+        let message = "Core exited unexpectedly (status \(p.terminationStatus), after \(Int(lived))s)"
+        let stack = recent.suffix(40).joined(separator: "\n")
+        MainActor.assumeIsolated { Diagnostics.shared.record(.core, message, process: "melon-core", stack: stack) }
+        recent = []
         guard rapidCrashes <= Self.maxRapidCrashes, let entry = entryPath else {
             status = .failed("Core keeps crashing (\(rapidCrashes - 1) restarts failed)")
             return

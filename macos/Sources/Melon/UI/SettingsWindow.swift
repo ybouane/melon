@@ -208,6 +208,7 @@ private struct SettingsView: View {
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
+            DiagnosticsSection()
             Section("Advanced") {
                 pageButton("Advanced Settings", "gearshape.2", "chrome://settings")
                 pageButton("Experimental Features", "flag", "chrome://flags")
@@ -265,5 +266,22 @@ private struct SettingsView: View {
         else { return }
         mwc.window?.makeKeyAndOrderFront(nil)
         mwc.browser.newTab(url: url)
+    }
+}
+
+/// Settings ▸ Diagnostics: automatic crash reports and the way to file one (official builds), and the logs (every build).
+private struct DiagnosticsSection: View {
+    @ObservedObject var diagnostics = Diagnostics.shared
+
+    var body: some View {
+        Section("Diagnostics") {
+            if diagnostics.canSend {
+                Toggle("Send crash and error reports automatically", isOn: $diagnostics.autoSend)
+                Text("A report says what crashed, in which part of Melon, and your Melon and system versions. It never includes the pages you visit, your tabs, your files or your passwords.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("Report a Problem…") { FeedbackWindowController.present(kind: .bug) }
+            }
+            Button("Show Logs in Finder") { diagnostics.revealLogs() }
+        }
     }
 }

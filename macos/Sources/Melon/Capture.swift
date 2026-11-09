@@ -7,13 +7,22 @@ import WebKit
 /// over the chrome so pages show too.
 enum WindowCapture {
     static func capture(to path: String) {
-        guard let window = NSApp.windows.first(where: { $0.contentView != nil && $0.frame.width > 200 }),
+        png { data in
+            guard let data else { return }
+            do { try data.write(to: URL(fileURLWithPath: path)); NSLog("[Melon] captured \(path) (\(data.count) bytes)") }
+            catch { NSLog("[Melon] capture write failed: \(error.localizedDescription)") }
+        }
+    }
+
+    /// The window (the key browser window when given, else the first large one) as PNG data; nil when there's none.
+    static func png(of target: NSWindow? = nil, _ done: @escaping (Data?) -> Void) {
+        guard let window = target ?? NSApp.windows.first(where: { $0.contentView != nil && $0.frame.width > 200 }),
               let content = window.contentView else {
-            NSLog("[Melon] capture: no window"); return
+            NSLog("[Melon] capture: no window"); done(nil); return
         }
         let bounds = content.bounds
         guard let base = content.bitmapImageRepForCachingDisplay(in: bounds) else {
-            NSLog("[Melon] capture: no base rep"); return
+            NSLog("[Melon] capture: no base rep"); done(nil); return
         }
         content.cacheDisplay(in: bounds, to: base)
 
@@ -46,7 +55,7 @@ enum WindowCapture {
         var wrote = false
         func finish(_ web: NSImage?, _ frame: NSRect) {
             if wrote { return }; wrote = true
-            write(base: base, web: web, webFrame: frame, engineShots: engineShots, overlays: overlays, size: bounds.size, path: path)
+            done(compose(base: base, web: web, webFrame: frame, engineShots: engineShots, overlays: overlays, size: bounds.size))
         }
         // Engine panes render synchronously (no WKWebView) → write immediately.
         if !engineShots.isEmpty { finish(nil, .zero); return }
@@ -67,9 +76,9 @@ enum WindowCapture {
         }
     }
 
-    private static func write(base: NSBitmapImageRep, web: NSImage?, webFrame: NSRect,
-                              engineShots: [(NSImage, NSRect, CGFloat)] = [],
-                              overlays: [(NSImage, NSRect)], size: NSSize, path: String) {
+    private static func compose(base: NSBitmapImageRep, web: NSImage?, webFrame: NSRect,
+                                engineShots: [(NSImage, NSRect, CGFloat)] = [],
+                                overlays: [(NSImage, NSRect)], size: NSSize) -> Data? {
         let out = NSImage(size: size)
         out.lockFocus()
         base.draw(in: NSRect(origin: .zero, size: size))
@@ -83,11 +92,8 @@ enum WindowCapture {
         }
         for (img, rect) in overlays { img.draw(in: rect) }
         out.unlockFocus()
-        guard let tiff = out.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff),
-              let png = rep.representation(using: .png, properties: [:]) else { return }
-        do { try png.write(to: URL(fileURLWithPath: path)); NSLog("[Melon] captured \(path) (\(png.count) bytes)") }
-        catch { NSLog("[Melon] capture write failed: \(error.localizedDescription)") }
+        guard let tiff = out.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
+        return rep.representation(using: .png, properties: [:])
     }
 
     private static func findWebView(_ view: NSView) -> WKWebView? {

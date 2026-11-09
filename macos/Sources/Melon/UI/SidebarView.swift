@@ -493,6 +493,7 @@ struct SidebarView: View {
 
     private var spaceBar: some View {
         VStack(spacing: 0) {
+            CrashNoticeRow(accentHex: spaceAccent).padding(.horizontal, 8).padding(.top, 6)
             UpdateReadyRow(accentHex: spaceAccent).padding(.horizontal, 8).padding(.top, 6)
             SpaceSwitcher(
                 model: model, accentHex: spaceAccent,
@@ -526,6 +527,37 @@ private struct UpdateReadyRow: View {
             .onTapGesture { updater.restartToUpdate() }
             .help("Restart Melon to install the update")
             .a11yButton("New Melon version available. Restart to update", activate: { updater.restartToUpdate() })
+        }
+    }
+}
+
+/// After a crash in an earlier run (official builds, automatic reports off): ask once whether to send the report.
+private struct CrashNoticeRow: View {
+    @ObservedObject var diagnostics = Diagnostics.shared
+    var accentHex: String?
+
+    var body: some View {
+        if diagnostics.pendingCrash != nil {
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.bubble").font(.system(size: 11.5))
+                Text("Melon quit unexpectedly").font(.system(size: 11.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.85)
+                Spacer(minLength: 2)
+                Button(diagnostics.sendingCrash ? "Sending…" : "Send Report") { diagnostics.sendPendingCrash() }
+                    .buttonStyle(.plain).font(.system(size: 11.5, weight: .semibold))
+                    .disabled(diagnostics.sendingCrash)
+                    .help("Send the crash report to Melon, without your pages, tabs or files")
+                Button { diagnostics.dismissPendingCrash() } label: {
+                    Image(systemName: "xmark").font(.system(size: 9.5, weight: .semibold)).frame(width: 16, height: 16)
+                }
+                .buttonStyle(.plain).help("Don't send").accessibilityLabel("Don't send")
+            }
+            .foregroundStyle(Theme.frameText(accentHex))
+            .padding(.leading, 10).padding(.trailing, 7)
+            .frame(maxWidth: .infinity).frame(height: 30)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.frameText(accentHex).opacity(0.10)))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.frameText(accentHex).opacity(0.08), lineWidth: 0.5))
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Melon quit unexpectedly")
         }
     }
 }

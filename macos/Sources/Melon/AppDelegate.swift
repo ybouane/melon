@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let windowActions = ActiveWindowActions()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Diagnostics.shared.start()   // first, so the log file catches everything after it
         // Load the Chromium engine framework (if embedded) BEFORE anything touches EngineBridge.
         // The shell links against NOTHING from the framework — it looks the principal class up via
         // NSClassFromString("MelonEngine") — so the dylib must be loaded into the process first.
@@ -57,9 +58,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        Diagnostics.shared.markCleanExit()
         core.stop()
         Updater.shared.installOnQuit()   // a staged update is swapped in once this process has exited
     }
+
+    @objc func reportProblemCommand(_ sender: Any?) { FeedbackWindowController.present(kind: .bug) }
+    @objc func requestFeatureCommand(_ sender: Any?) { FeedbackWindowController.present(kind: .feature) }
+    @objc func showLogsCommand(_ sender: Any?) { Diagnostics.shared.revealLogs() }
 
     @objc func checkForUpdatesCommand(_ sender: Any?) {
         Updater.shared.check(userInitiated: true)
@@ -195,6 +201,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Help
         let help = sub(main, "Help")
         add(help, "Melon Help", #selector(MainWindowController.helpCommand(_:)), "?", target: wc)
+        help.addItem(.separator())
+        if Diagnostics.shared.canSend {
+            add(help, "Report a Problem…", #selector(AppDelegate.reportProblemCommand(_:)), target: self)
+            add(help, "Request a Feature…", #selector(AppDelegate.requestFeatureCommand(_:)), target: self)
+        }
+        add(help, "Show Logs in Finder", #selector(AppDelegate.showLogsCommand(_:)), target: self)
         NSApp.helpMenu = help
 
         NSApp.mainMenu = main
