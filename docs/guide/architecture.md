@@ -119,7 +119,7 @@ Defaults shown; the variables in [building.md](building.md#environment-variables
 | Owner | Location | Contents |
 |---|---|---|
 | Shell | `~/Library/Application Support/Melon/` (`MELON_APP_SUPPORT`) | `session.json`, `splits.json`, `folders.json`, `bookmarks.json`, `history.json`, `archive.json`, `zoom.json`, `extensions.json`, `Favicons/`, `space-icons/`, `blocklist/hosts.txt`, `passwords*.{dat,json}`, `cloud/`, `sync/state.json` |
-| Shell | `UserDefaults` domain `com.melon.browser` | `Prefs`: search engine, homepage, auto-archive, appearance options |
+| Shell | `UserDefaults` domain `surf.melon.browser` | `Prefs`: search engine, homepage, auto-archive, appearance options |
 | Core | `~/Library/Application Support/Melon/` (`MELON_HOME`) | `spaces/<id>/` (Space record, layout, `tasks.json`, `mcp.json`, agent runs), `profiles/`, `terminals/`, `checkpoints/`, `environment/`, `secrets.json` (encrypted), `state.db` (SQLite) |
 | Engine | `~/Library/Application Support/Melon/` (`MELON_USER_DATA_DIR`) | Chromium user data dir: profiles, cookies, extensions, login DB |
 | Keychain | | Core secret-store master key, cloud session, Chromium's "Melon Safe Storage" key |
