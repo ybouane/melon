@@ -77,13 +77,13 @@ void MelonMainDelegate::ApplyMelonBundleOverrides() {
   //     child processes. The children run stock ChromeMain -> SetUpBundleOverrides, which derives
   //     the base bundle ID from the OUTER app bundle (Melon.app). ALL processes must agree on this
   //     value or children get "Permission denied" looking up the server. We pin the fixed outer-app
-  //     id: in the BROWSER, NSBundle.mainBundle.bundleIdentifier is already com.melon.browser; but
+  //     id: in the BROWSER, NSBundle.mainBundle.bundleIdentifier is already surf.melon.browser; but
   //     CHILD processes now run under MelonMainDelegate too (via the MelonMain helper entry, so they
   //     register the melon:// scheme), and there NSBundle.mainBundle is the HELPER bundle
-  //     (com.melon.browser.helper[.renderer]) — using that would mismatch the browser's rendezvous
+  //     (surf.melon.browser.helper[.renderer]) — using that would mismatch the browser's rendezvous
   //     server name. Pinning the constant keeps every process converged on the outer-app id, exactly
   //     as chrome's SetUpBundleOverrides does by stripping the helper suffix.
-  base::apple::SetBaseBundleIDOverride("com.melon.browser");
+  base::apple::SetBaseBundleIDOverride("surf.melon.browser");
 
   // 2) Point the child-process executable at the Melon helper inside the framework. Chromium
   //    spawns renderer/gpu/utility processes from this path.

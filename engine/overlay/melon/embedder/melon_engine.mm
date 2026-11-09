@@ -7895,8 +7895,8 @@ extern "C" __attribute__((visibility("default"))) int MelonMain(int argc, char**
   // Pin the base bundle ID to the OUTER app id BEFORE content starts: a child process's Mach-port
   // rendezvous client connects very early (before any delegate hook), and its bootstrap name is
   // "<BaseBundleID>.MachPortRendezvousServer.<browser_pid>". It must match the browser's, which uses
-  // com.melon.browser. (NSBundle.mainBundle here is the HELPER bundle, so we must NOT derive from it.)
-  base::apple::SetBaseBundleIDOverride("com.melon.browser");
+  // surf.melon.browser. (NSBundle.mainBundle here is the HELPER bundle, so we must NOT derive from it.)
+  base::apple::SetBaseBundleIDOverride("surf.melon.browser");
   melon::MelonMainDelegate delegate;
   content::ContentMainParams params(&delegate);
   params.argc = argc;

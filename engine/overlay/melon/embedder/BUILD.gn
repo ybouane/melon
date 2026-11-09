@@ -189,7 +189,7 @@ if (is_mac) {
       info_plist = "helper-Info.plist"
 
       extra_substitutions = [
-        "MELON_BUNDLE_ID=com.melon.browser",
+        "MELON_BUNDLE_ID=surf.melon.browser",
         "MELON_HELPER_SUFFIX=${invoker.helper_name_suffix}",
         "MELON_HELPER_BUNDLE_ID_SUFFIX=${invoker.helper_bundle_id_suffix}",
       ]

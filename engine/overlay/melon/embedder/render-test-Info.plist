@@ -9,7 +9,7 @@
 	<key>CFBundleExecutable</key>
 	<string>melon_render_test</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.melon.browser</string>
+	<string>surf.melon.browser</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
