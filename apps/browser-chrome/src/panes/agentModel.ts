@@ -2,16 +2,21 @@
  * The agent tool's view model: folds the normalized event stream into turns (a prompt, then the agent's text, its work
  * and any approvals), and describes each tool call the way a person would ("Edited harvest.ts +3 −1").
  */
-import type { AgentEvent, AgentQuestion } from "@melon/types";
+import type { AgentEvent, AgentImage, AgentQuestion } from "@melon/types";
+
+export type ToolItem = { kind: "tool"; id: string; tool: string; args: unknown; result?: unknown; isError?: boolean; done: boolean; images?: AgentImage[] };
+/** The model's reasoning: `at`…`endAt` is how long it thought; `streaming` while it is still arriving. */
+export type ThoughtItem = { kind: "thought"; text: string; at?: number; endAt?: number; streaming?: boolean };
 
 export type Item =
-  | { kind: "msg"; role: "user" | "assistant" | "system"; text: string; streaming?: boolean }
-  | { kind: "tool"; id: string; tool: string; args: unknown; result?: unknown; isError?: boolean; done: boolean }
+  | { kind: "msg"; role: "user" | "assistant" | "system"; text: string; streaming?: boolean; at?: number }
+  | ToolItem
   | { kind: "perm"; id: string; question: string; args: unknown; reason?: string }
   | { kind: "plan"; steps: PlanStep[]; explanation?: string }
   | { kind: "ask"; id: string; questions: AgentQuestion[] }
-  | { kind: "thought"; text: string }
-  | { kind: "diff"; diff: string; checkpoint?: string };
+  | ThoughtItem
+  | { kind: "diff"; diff: string; checkpoint?: string }
+  | { kind: "end"; at?: number };
 
 export interface PlanStep {
   text: string;
@@ -21,11 +26,11 @@ export interface PlanStep {
 export type Block =
   | { kind: "text"; text: string; streaming?: boolean }
   | { kind: "system"; text: string }
-  | { kind: "work"; steps: Extract<Item, { kind: "tool" }>[] }
+  /** Tool calls and the reasoning between them, in order. */
+  | { kind: "work"; steps: Array<ToolItem | ThoughtItem> }
   | { kind: "perm"; id: string; question: string; args: unknown; reason?: string }
   | { kind: "plan"; steps: PlanStep[]; explanation?: string }
-  | { kind: "ask"; id: string; questions: AgentQuestion[] }
-  | { kind: "thought"; text: string };
+  | { kind: "ask"; id: string; questions: AgentQuestion[] };
 
 export interface FileChange {
   path: string;
@@ -43,6 +48,9 @@ export interface Turn {
   diff?: string;
   /** Tree id of the files before this turn; agents.revert puts them back. */
   checkpoint?: string;
+  /** When the prompt was sent and when the turn ended (epoch ms), for "Worked for 2m 05s". */
+  startedAt?: number;
+  endedAt?: number;
 }
 
 /** Files, +/− counts and creations read straight from a unified diff: the ground truth, shell edits included. */
@@ -81,8 +89,30 @@ export function buildItems(events: AgentEvent[], resolvedPerms: Set<string>): { 
       delta = "";
     }
   };
+  // Reasoning ends when anything else happens: stamp how long the open thought lasted.
+  const closeThought = (at?: number): void => {
+    const last = items[items.length - 1];
+    if (last?.kind === "thought" && last.streaming) {
+      last.streaming = false;
+      last.endAt ??= at;
+    }
+  };
+  // When the model last finished something (or the turn began): reasoning started then.
+  let lastAt: number | undefined;
   for (const e of events) {
+    if (e.t !== "thinking_delta" && e.t !== "thinking" && e.t !== "usage" && e.t !== "rate_limit") closeThought(e.at);
     switch (e.t) {
+      case "thinking_delta": {
+        flushDelta();
+        const last = items[items.length - 1];
+        if (last?.kind === "thought" && last.streaming) last.text += e.text;
+        // Summaries start streaming only once the model has thought for a while: time it from when it began.
+        else items.push({ kind: "thought", text: e.text, at: lastAt ?? e.at, streaming: true });
+        break;
+      }
+      case "status":
+        if (e.state === "done" || e.state === "error") items.push({ kind: "end", at: e.at });
+        break;
       case "delta":
         delta += e.text;
         break;
@@ -90,7 +120,7 @@ export function buildItems(events: AgentEvent[], resolvedPerms: Set<string>): { 
         // A full assistant message supersedes any streamed buffer for the same turn.
         if (e.role === "assistant") delta = "";
         else flushDelta();
-        items.push({ kind: "msg", role: e.role, text: e.text });
+        items.push({ kind: "msg", role: e.role, text: e.text, at: e.at });
         break;
       case "tool_call":
         flushDelta();
@@ -103,6 +133,7 @@ export function buildItems(events: AgentEvent[], resolvedPerms: Set<string>): { 
           t.result = e.result;
           t.isError = e.isError;
           t.done = true;
+          if (e.images?.length) t.images = e.images;
         }
         break;
       }
@@ -111,10 +142,18 @@ export function buildItems(events: AgentEvent[], resolvedPerms: Set<string>): { 
         if (!resolvedPerms.has(e.id)) items.push({ kind: "ask", id: e.id, questions: e.questions });
         break;
       case "thinking": {
+        // The complete reasoning: it replaces what streamed (Claude, Codex), or arrives alone (no streaming).
         flushDelta();
         const last = items[items.length - 1];
-        if (last?.kind === "thought") last.text += e.text;
-        else items.push({ kind: "thought", text: e.text });
+        if (last?.kind === "thought" && last.streaming) {
+          last.text = e.text;
+          last.streaming = false;
+          last.endAt = e.at;
+        } else if (last?.kind === "thought") {
+          // Harnesses that send reasoning in chunks of complete events.
+          last.text += e.text;
+          last.endAt = e.at ?? last.endAt;
+        } else items.push({ kind: "thought", text: e.text, at: lastAt ?? e.at, endAt: e.at });
         break;
       }
       case "permission_request":
@@ -157,6 +196,7 @@ export function buildItems(events: AgentEvent[], resolvedPerms: Set<string>): { 
       default:
         break;
     }
+    if (e.t === "message" || e.t === "tool_result" || e.t === "thinking" || (e.t === "status" && e.state !== "running")) lastAt = e.at ?? lastAt;
   }
   if (delta) items.push({ kind: "msg", role: "assistant", text: delta, streaming: true });
   return { items, usage };
@@ -175,13 +215,16 @@ export function buildTurns(items: Item[]): Turn[] {
   };
   for (const it of items) {
     if (it.kind === "msg" && it.role === "user") {
-      cur = { prompt: it.text, blocks: [], files: [] };
+      cur = { prompt: it.text, blocks: [], files: [], startedAt: it.at };
       turns.push(cur);
       continue;
     }
     const t = open();
     const last = t.blocks[t.blocks.length - 1];
-    if (it.kind === "tool") {
+    if (it.kind === "end") {
+      t.endedAt = it.at ?? t.endedAt;
+    } else if (it.kind === "tool" || it.kind === "thought") {
+      // Reasoning and the tool calls around it are one stretch of work.
       if (last?.kind === "work") last.steps.push(it);
       else t.blocks.push({ kind: "work", steps: [it] });
     } else if (it.kind === "diff") {
@@ -191,8 +234,6 @@ export function buildTurns(items: Item[]): Turn[] {
       t.blocks.push({ kind: "plan", steps: it.steps, explanation: it.explanation });
     } else if (it.kind === "ask") {
       t.blocks.push({ kind: "ask", id: it.id, questions: it.questions });
-    } else if (it.kind === "thought") {
-      t.blocks.push({ kind: "thought", text: it.text });
     } else if (it.kind === "perm") {
       t.blocks.push({ kind: "perm", id: it.id, question: it.question, args: it.args, reason: it.reason });
     } else if (it.role === "system") {
@@ -210,7 +251,7 @@ function filesChanged(blocks: Block[]): FileChange[] {
   for (const b of blocks) {
     if (b.kind !== "work") continue;
     for (const s of b.steps) {
-      if (s.isError || !s.done) continue; // an edit waiting for approval hasn't changed anything yet
+      if (s.kind !== "tool" || s.isError || !s.done) continue; // an edit waiting for approval hasn't changed anything yet
       const d = describeTool(s.tool, s.args);
       if (!d.edit) continue;
       const prev = byPath.get(d.edit.path);
@@ -385,4 +426,30 @@ export function mentionAt(text: string, caret: number): { start: number; query: 
   const m = /(^|\s)@([\w./~-]*)$/.exec(text.slice(0, caret));
   if (!m) return null;
   return { start: caret - m[2]!.length - 1, query: m[2]! };
+}
+
+/** Split markdown into top-level blocks (at blank lines outside code fences), so a streaming reply re-renders only its
+ *  last block instead of the whole message. */
+export function splitMarkdownBlocks(text: string): string[] {
+  const blocks: string[] = [];
+  let cur: string[] = [];
+  let fence: string | null = null;
+  for (const line of text.split("\n")) {
+    const f = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (f && (!fence || (f[0] === fence[0] && f.length >= fence.length))) fence = fence ? null : f;
+    if (!fence && !f && line.trim() === "" && cur.length) {
+      blocks.push(cur.join("\n"));
+      cur = [];
+      continue;
+    }
+    if (cur.length || line.trim() !== "") cur.push(line);
+  }
+  if (cur.length) blocks.push(cur.join("\n"));
+  return blocks;
+}
+
+/** The first line of a model's reasoning, as a preview: Codex summaries open with a `**Title**`. */
+export function thoughtPreview(text: string): string {
+  const first = text.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+  return first.replace(/^#+\s*/, "").replace(/^\*\*(.+?)\*\*:?\s*$/, "$1").replace(/\*\*/g, "").slice(0, 160);
 }

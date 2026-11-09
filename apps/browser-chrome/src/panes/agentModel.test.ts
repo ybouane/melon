@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentEvent } from "@melon/types";
-import { buildItems, buildTurns, describeTool, duration, lineDelta, mentionAt, shortPath } from "./agentModel.js";
+import { buildItems, buildTurns, describeTool, duration, lineDelta, mentionAt, shortPath, splitMarkdownBlocks, thoughtPreview, type ToolItem } from "./agentModel.js";
 
 describe("describeTool", () => {
   it("names reads, runs and searches the way a person would", () => {
@@ -148,6 +148,36 @@ describe("questions and thinking", () => {
       { t: "thinking", text: "think." },
     ];
     const blocks = buildTurns(buildItems(evs, new Set()).items)[0]!.blocks;
-    expect(blocks).toEqual([{ kind: "thought", text: "Let me think." }]);
+    expect(blocks).toEqual([{ kind: "work", steps: [{ kind: "thought", text: "Let me think.", at: undefined, endAt: undefined }] }]);
+  });
+  it("streams reasoning, then lets the complete thought replace it and timestamps it", () => {
+    const evs: AgentEvent[] = [
+      { t: "message", role: "user", text: "hi", at: 1000 },
+      { t: "thinking_delta", text: "Plan", at: 2000 },
+      { t: "thinking_delta", text: "ning", at: 2500 },
+      { t: "thinking", text: "Planning it.", at: 9000 },
+      { t: "tool_call", tool: "Bash", args: { command: "ls" }, id: "1", at: 9100 },
+      { t: "tool_result", id: "1", result: "a", at: 9200 },
+      { t: "status", state: "done", at: 70000 },
+    ];
+    const live = buildTurns(buildItems(evs.slice(0, 3), new Set()).items)[0]!;
+    expect(live.blocks).toEqual([{ kind: "work", steps: [{ kind: "thought", text: "Planning", at: 1000, streaming: true }] }]);
+    const turn = buildTurns(buildItems(evs, new Set()).items)[0]!;
+    const work = turn.blocks[0] as Extract<(typeof turn.blocks)[number], { kind: "work" }>;
+    expect(work.steps.map((s) => s.kind)).toEqual(["thought", "tool"]);
+    expect(work.steps[0]).toMatchObject({ text: "Planning it.", at: 1000, endAt: 9000, streaming: false });
+    expect([turn.startedAt, turn.endedAt]).toEqual([1000, 70000]);
+  });
+  it("keeps tool-result images on the step", () => {
+    const evs: AgentEvent[] = [
+      { t: "tool_call", tool: "Read", args: { file_path: "/tmp/a.png" }, id: "1" },
+      { t: "tool_result", id: "1", result: "", images: [{ mime: "image/png", ref: "1.png" }] },
+    ];
+    const step = buildItems(evs, new Set()).items[0] as ToolItem;
+    expect(step.images).toEqual([{ mime: "image/png", ref: "1.png" }]);
+  });
+  it("splits markdown into blocks without breaking code fences", () => {
+    expect(splitMarkdownBlocks("# A\n\npara one\nline\n\n```js\nx\n\ny\n```\n\nend")).toEqual(["# A", "para one\nline", "```js\nx\n\ny\n```", "end"]);
+    expect(thoughtPreview("**Inspecting the repo**\n\nLooking at files")).toBe("Inspecting the repo");
   });
 });

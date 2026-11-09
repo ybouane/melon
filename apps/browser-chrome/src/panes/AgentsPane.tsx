@@ -10,13 +10,14 @@
  * Claude is driven by the Claude Agent SDK as one long-lived multi-turn session; the model and permission mode can
  * change mid-session, the provider can't. The tab title and favicon follow the session's state.
  */
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { useClient, useConnected, useCoreEvent } from "@melon/client";
 import type {
   AgentEvent,
+  AgentImage,
   AgentQuestion,
   AgentRun,
   AgentRunId,
@@ -41,11 +42,15 @@ import {
   mentionAt,
   relTime,
   shortPath,
+  splitMarkdownBlocks,
+  thoughtPreview,
   type Block,
   type FileChange,
   type Item,
   type PlanStep,
   type StepIcon,
+  type ThoughtItem,
+  type ToolItem,
   type Turn,
 } from "./agentModel.js";
 
@@ -90,7 +95,7 @@ marked.use({
       if (l === "mermaid") return `<div class="ag-mermaid"><pre><code>${escapeHtml(text)}</code></pre></div>`;
       const known = l && hljs?.getLanguage(l);
       const body = hljs ? (known ? hljs.highlight(text, { language: l, ignoreIllegals: true }).value : escapeHtml(text)) : escapeHtml(text);
-      return `<pre><code class="hljs${l ? ` language-${escapeHtml(l)}` : ""}">${body}</code></pre>`;
+      return `<div class="ag-pre"><button type="button" class="ag-codecopy" aria-label="Copy code">Copy</button><pre><code class="hljs${l ? ` language-${escapeHtml(l)}` : ""}">${body}</code></pre></div>`;
     },
   },
   hooks: {
@@ -100,7 +105,55 @@ marked.use({
 });
 
 /** Where prose resolves relative images and file links: the run's Space + working directory. */
-const ProseCtx = createContext<{ spaceId?: string; cwd?: string; readImage?: (path: string) => Promise<string | null> }>({});
+const ProseCtx = createContext<{
+  spaceId?: string;
+  cwd?: string;
+  readImage?: (path: string) => Promise<string | null>;
+  /** An image a tool returned, stored by the Core (`AgentImage.ref`). */
+  readMedia?: (ref: string) => Promise<string | null>;
+  /** Open images full size, as a gallery starting at `index`. */
+  showImages?: (srcs: string[], index: number) => void;
+}>({});
+
+/** Attachments: the formats every provider accepts, downscaled like T3 (2000px longest edge) to keep context small. */
+const ATTACH_TYPES = /^image\/(png|jpeg|gif|webp)$/;
+const ATTACH_MAX_EDGE = 2000;
+const ATTACH_MAX_BYTES = 10 * 1024 * 1024;
+const ATTACH_MAX_COUNT = 20;
+const readAsDataUrl = (b: Blob): Promise<string> =>
+  new Promise((r, j) => {
+    const fr = new FileReader();
+    fr.onload = () => r(String(fr.result));
+    fr.onerror = () => j(fr.error);
+    fr.readAsDataURL(b);
+  });
+const guessImageType = (f: File): string =>
+  f.type || ({ png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" }[(/\.([a-z0-9]+)$/i.exec(f.name)?.[1] ?? "").toLowerCase()] ?? "");
+async function prepareAttachment(f: File): Promise<{ name: string; dataUrl: string } | { error: string }> {
+  const type = guessImageType(f);
+  const name = f.name || "image.png";
+  if (!ATTACH_TYPES.test(type)) return { error: `${name} isn't a PNG, JPEG, GIF or WebP image.` };
+  if (type !== "image/gif") {
+    try {
+      const bmp = await createImageBitmap(f);
+      const scale = Math.min(1, ATTACH_MAX_EDGE / Math.max(bmp.width, bmp.height));
+      if (scale < 1 || f.size > 1.5 * 1024 * 1024) {
+        const c = document.createElement("canvas");
+        c.width = Math.round(bmp.width * scale);
+        c.height = Math.round(bmp.height * scale);
+        c.getContext("2d")!.drawImage(bmp, 0, 0, c.width, c.height);
+        for (const q of [0.92, 0.84, 0.76, 0.68]) {
+          const blob = await new Promise<Blob | null>((r) => c.toBlob(r, "image/webp", q));
+          if (blob && blob.size <= ATTACH_MAX_BYTES) return { name: name.replace(/\.[a-z0-9]+$/i, "") + ".webp", dataUrl: await readAsDataUrl(blob) };
+        }
+      }
+    } catch {
+      /* not decodable here: send the original if it fits */
+    }
+  }
+  if (f.size > ATTACH_MAX_BYTES) return { error: `${name} is over 10 MB.` };
+  return { name, dataUrl: await readAsDataUrl(f) };
+}
 
 // ── Platform brand logos (official SVG marks, simple-icons) ──────────────────────────────────────
 const PLATFORM_LOGOS: Record<string, { d: string; color: string }> = {
@@ -152,7 +205,6 @@ const STATE_META: Record<AgentState, { label: string; color: string }> = {
   error: { label: "Error", color: "#ff5c57" },
 };
 // Compact glyphs used only for the tab/window title prefix.
-const STATE_GLYPH: Record<AgentState, string> = { thinking: "◍", running: "◍", waiting: "●", done: "✓", error: "✕" };
 
 const SLASH_COMMANDS = [
   { cmd: "/compact", desc: "Summarise to free up context" },
@@ -336,6 +388,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const [slashDismissed, setSlashDismissed] = useState(false);
   const [menuOpen, setMenuOpen] = useState<"perm" | "model" | "more" | null>(null);
   const [attachments, setAttachments] = useState<{ name: string; dataUrl: string }[]>([]);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<{ srcs: string[]; index: number } | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [mention, setMention] = useState<{ start: number; query: string; hits: string[]; sel: number } | null>(null);
   const [changesOpen, setChangesOpen] = useState(false);
@@ -473,10 +527,10 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           setEventsByRun((m) => ({ ...m, [runId]: plain }));
         } else if (afterSeq === 0) {
           headRef.current[runId] = headSeq;
-          setEventsByRun((m) => ({ ...m, [runId]: evs.map((x) => x.event) }));
+          setEventsByRun((m) => ({ ...m, [runId]: evs.map((x) => ({ ...x.event, at: x.event.at ?? x.ts })) }));
         } else {
           headRef.current[runId] ??= afterSeq;
-          applyLive(runId, evs);
+          applyLive(runId, evs.map((x) => ({ seq: x.seq, event: { ...x.event, at: x.event.at ?? x.ts } })));
         }
         const waiting = pendingRef.current[runId];
         delete pendingRef.current[runId];
@@ -536,13 +590,13 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     if (el) stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
   };
 
-  // Reflect session state in the tab title + favicon.
+  // The tab title is the session's; Melon draws the working / needs-you / has-updates badge on the tab icon itself.
   useEffect(() => {
     if (creating || !current) {
       document.title = "Agent";
       return;
     }
-    document.title = `${STATE_GLYPH[state]} ${current.title || "Agent"}`;
+    document.title = current.title || "Agent";
     let link = document.querySelector<HTMLLinkElement>("link#agent-favicon");
     if (!link) {
       link = document.createElement("link");
@@ -657,19 +711,24 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
 
   const attachImages = async (files: FileList | File[]) => {
     const add: { name: string; dataUrl: string }[] = [];
+    const errors: string[] = [];
     for (const f of Array.from(files)) {
-      if (!f.type.startsWith("image/")) continue;
-      add.push({
-        name: f.name || "image.png",
-        dataUrl: await new Promise<string>((r) => {
-          const fr = new FileReader();
-          fr.onload = () => r(String(fr.result));
-          fr.readAsDataURL(f);
-        }),
-      });
+      if (attachments.length + add.length >= ATTACH_MAX_COUNT) {
+        errors.push(`Up to ${ATTACH_MAX_COUNT} images per message.`);
+        break;
+      }
+      const r = await prepareAttachment(f);
+      if ("error" in r) errors.push(r.error);
+      else add.push(r);
     }
     if (add.length) setAttachments((a) => [...a, ...add]);
+    setAttachError(errors[0] ?? null);
   };
+  useEffect(() => {
+    if (!attachError) return;
+    const t = setTimeout(() => setAttachError(null), 5000);
+    return () => clearTimeout(t);
+  }, [attachError]);
 
   const stop = () => {
     if (activeRun) void client.call("agents.interrupt", { runId: activeRun }).catch(() => {});
@@ -843,26 +902,50 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         if (!hit) {
           const ext = (/\.([a-z0-9]+)$/i.exec(rel)?.[1] ?? "png").toLowerCase();
           const mime = ext === "svg" ? "image/svg+xml" : ext === "jpg" ? "image/jpeg" : `image/${ext}`;
+          // Inside the Space first; an image elsewhere (a screenshot in /tmp) through the run, image types only.
           hit = client
             .call("fs.readBase64", { spaceId, path: rel })
             .then((r) => `data:${mime};base64,${r.dataBase64}`)
-            .catch(() => null);
+            .catch(() =>
+              activeRun
+                ? client
+                    .call("agents.readImage", { runId: activeRun, path })
+                    .then((r) => r.dataUrl)
+                    .catch(() => null)
+                : null,
+            );
           imageCache.current.set(rel, hit);
         }
         return hit;
       },
+      readMedia: (ref: string): Promise<string | null> => {
+        if (!activeRun) return Promise.resolve(null);
+        const key = `media:${activeRun}/${ref}`;
+        let hit = imageCache.current.get(key);
+        if (!hit) {
+          hit = client
+            .call("agents.media", { runId: activeRun, ref })
+            .then((r) => r.dataUrl)
+            .catch(() => null);
+          imageCache.current.set(key, hit);
+        }
+        return hit;
+      },
+      showImages: (srcs: string[], index: number) => setLightbox({ srcs, index }),
     }),
-    [client, spaceId, current?.cwd],
+    [client, spaceId, current?.cwd, activeRun],
   );
 
-  // Keep the reasoning controls valid for the selected model.
+  // Keep the effort valid for the selected model, once the platforms have loaded (before that every model looks like
+  // one with no reasoning controls, which used to switch thinking off for good). Thinking stays as chosen: harnesses
+  // without the toggle ignore it.
   useEffect(() => {
     const ap = platforms.find((p) => p.id === (current?.adapter ?? draftPlatform));
+    if (!ap) return;
     const mid = creating ? draftModel : (current?.model ?? draftModel);
-    const mi = ap?.models.find((m) => m.id === mid);
-    const caps = modelCaps(mi?.harness ?? ap?.id, mi);
+    const mi = ap.models.find((m) => m.id === mid);
+    const caps = modelCaps(mi?.harness ?? ap.id, mi);
     if (!caps.efforts.includes(effort)) setEffort(caps.efforts[caps.efforts.length - 1]!);
-    if (!caps.thinking && thinking) setThinking(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftModel, draftPlatform, current?.model, current?.adapter, creating, platforms]);
 
@@ -918,7 +1001,11 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         <div className="ag-attachments">
           {attachments.map((a, i) => (
             <div key={i} className="ag-attach" title={a.name}>
-              <img src={a.dataUrl} alt={a.name} />
+              <img
+                src={a.dataUrl}
+                alt={a.name}
+                onClick={() => setLightbox({ srcs: attachments.map((x) => x.dataUrl), index: i })}
+              />
               <button
                 aria-label={`Remove ${a.name}`}
                 onClick={() => setAttachments((arr) => arr.filter((_, j) => j !== i))}
@@ -927,6 +1014,11 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
               </button>
             </div>
           ))}
+        </div>
+      )}
+      {attachError && (
+        <div className="ag-attach-err" role="alert">
+          {attachError}
         </div>
       )}
       {showSlash && (
@@ -1439,6 +1531,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           status={git ?? undefined}
         />
       )}
+      {lightbox && <Lightbox srcs={lightbox.srcs} index={lightbox.index} onClose={() => setLightbox(null)} />}
       <style>{GIT_CSS}</style>
       <style>{CSS}</style>
     </div>
@@ -1462,19 +1555,28 @@ function TurnView(props: {
   const [showDiff, setShowDiff] = useState(false);
   const [confirmRevert, setConfirmRevert] = useState(false);
   const lastWork = turn.blocks.reduce((n, b, i) => (b.kind === "work" ? i : n), -1);
+  // Once the turn is over, all its work (tool calls and reasoning) folds into one row: "Worked for 2m 05s", as in T3.
+  const workAt = turn.blocks.flatMap((b, i) => (b.kind === "work" ? [i] : []));
+  const fold = !props.live && turn.blocks.some((b) => b.kind === "work" && b.steps.some((st) => st.kind === "tool"));
+  const allSteps = fold ? workAt.flatMap((i) => (turn.blocks[i] as Extract<Block, { kind: "work" }>).steps) : [];
+  const took = turn.startedAt && turn.endedAt && turn.endedAt > turn.startedAt ? turn.endedAt - turn.startedAt : undefined;
   return (
     <div className="ag-turn">
       {turn.prompt != null && <UserMessage text={turn.prompt} />}
-      {turn.blocks.map((b, i) => (
-        <BlockView
-          key={i}
-          block={b}
-          live={props.live && i === lastWork}
-          cwd={props.cwd}
-          onRespond={props.onRespond}
-          onOpen={props.onOpen}
-        />
-      ))}
+      {turn.blocks.map((b, i) =>
+        fold && b.kind === "work" ? (
+          i === workAt[0] ? <WorkLog key={i} steps={allSteps} live={false} took={took} cwd={props.cwd} onOpen={props.onOpen} /> : null
+        ) : (
+          <BlockView
+            key={i}
+            block={b}
+            live={props.live && i === lastWork}
+            cwd={props.cwd}
+            onRespond={props.onRespond}
+            onOpen={props.onOpen}
+          />
+        ),
+      )}
       {!props.live && turn.files.length > 0 && (
         <div className="ag-files">
           <div className="ag-files__head">
@@ -1584,35 +1686,118 @@ function Counts({ add, del }: { add: number; del: number }): ReactNode {
 const ATTACHED_RE = /^\[Attached image: (.+)\]$/;
 function UserMessage({ text }: { text: string }): ReactNode {
   // Attached images travel as `[Attached image: path]` lines (every harness can Read a path); show them as images.
+  const prose = useContext(ProseCtx);
   const lines = text.split("\n");
   const images = lines.map((l) => ATTACHED_RE.exec(l.trim())?.[1]).filter((x): x is string => !!x);
   const body = lines.filter((l) => !ATTACHED_RE.test(l.trim())).join("\n").trim();
+  const sources = useMemo(
+    () => images.map((p) => ({ label: baseName(p), title: p, load: () => prose.readImage?.(p) ?? Promise.resolve(null) })),
+    [images.join("\n"), prose], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   return (
     <div className="ag-user">
-      {images.length > 0 && (
-        <div className="ag-user__images">
-          {images.map((p) => (
-            <AttachedImage key={p} path={p} />
-          ))}
-        </div>
-      )}
+      {images.length > 0 && <ImageStrip sources={sources} className="ag-user__images" />}
       {body && <div className="ag-user__bubble">{body}</div>}
       <CopyButton text={text} className="ag-copy ag-copy--user" />
     </div>
   );
 }
 
-function AttachedImage({ path }: { path: string }): ReactNode {
+/** A row of images that open full size (as one gallery) on click; one that can't be read shows its name instead. */
+function ImageStrip(props: { sources: Array<{ label: string; title?: string; load: () => Promise<string | null> }>; className: string }): ReactNode {
   const prose = useContext(ProseCtx);
-  const [url, setUrl] = useState<string | null>(null);
+  const [urls, setUrls] = useState<Array<string | null | undefined>>([]);
   useEffect(() => {
     let live = true;
-    void prose.readImage?.(path).then((u) => live && setUrl(u));
+    setUrls(props.sources.map(() => undefined));
+    props.sources.forEach((src, i) =>
+      void src.load().then((u) => live && setUrls((cur) => Object.assign([...cur], { [i]: u }))),
+    );
     return () => {
       live = false;
     };
-  }, [path, prose]);
-  return url ? <img className="ag-user__img" src={url} alt={baseName(path)} title={path} /> : <span className="ag-user__imgph">{baseName(path)}</span>;
+  }, [props.sources]);
+  const loaded = urls.filter((u): u is string => !!u);
+  return (
+    <div className={`ag-imgs ${props.className}`}>
+      {props.sources.map((src, i) => {
+        const u = urls[i];
+        if (u === undefined) return <span key={i} className="ag-img ag-img--wait" />;
+        if (u === null)
+          return (
+            <span key={i} className="ag-img ag-img--missing" title={src.title}>
+              <StepGlyph icon="file" size={13} />
+              {src.label}
+            </span>
+          );
+        return (
+          <button key={i} className="ag-img" title={src.title} onClick={() => prose.showImages?.(loaded, loaded.indexOf(u))}>
+            <img src={u} alt={src.label} />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** The images a tool step returned or looked at. */
+function StepImages(props: { images?: AgentImage[]; path?: string }): ReactNode {
+  const prose = useContext(ProseCtx);
+  const sources = useMemo(() => {
+    const out: Array<{ label: string; title?: string; load: () => Promise<string | null> }> = [];
+    for (const img of props.images ?? []) {
+      if (img.data) out.push({ label: "image", load: () => Promise.resolve(`data:${img.mime};base64,${img.data}`) });
+      else if (img.ref) out.push({ label: "image", load: () => prose.readMedia?.(img.ref!) ?? Promise.resolve(null) });
+      else if (img.path) out.push({ label: baseName(img.path), title: img.path, load: () => prose.readImage?.(img.path!) ?? Promise.resolve(null) });
+    }
+    if (!out.length && props.path) out.push({ label: baseName(props.path), title: props.path, load: () => prose.readImage?.(props.path!) ?? Promise.resolve(null) });
+    return out;
+  }, [props.images, props.path, prose]);
+  return sources.length ? <ImageStrip sources={sources} className="ag-step__images" /> : null;
+}
+
+/** Full-size images over the pane: ←/→ through a gallery, click to zoom to actual size, Esc or the backdrop closes. */
+function Lightbox(props: { srcs: string[]; index: number; onClose: () => void }): ReactNode {
+  const [i, setI] = useState(props.index);
+  const [zoom, setZoom] = useState(false);
+  const { srcs, onClose } = props;
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+      if (e.key !== "Escape" && !step) return;
+      // Captured before the pane's own keys, so Esc closes the image instead of stopping the agent.
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") onClose();
+      else setI((x) => Math.min(srcs.length - 1, Math.max(0, x + step)));
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [srcs.length, onClose]);
+  useEffect(() => setZoom(false), [i]);
+  return (
+    <div className="ag-lightbox" role="dialog" aria-modal="true" aria-label="Image" onClick={onClose}>
+      <div className={`ag-lightbox__stage ${zoom ? "is-zoom" : ""}`} onClick={(e) => e.stopPropagation()}>
+        <img src={srcs[i]} alt="" onClick={() => setZoom((z) => !z)} title={zoom ? "Fit to window" : "Actual size"} />
+      </div>
+      {srcs.length > 1 && (
+        <>
+          <button className="ag-lightbox__nav is-prev" aria-label="Previous image" disabled={i === 0} onClick={(e) => (e.stopPropagation(), setI(i - 1))}>
+            <LineIcon name="right" size={16} />
+          </button>
+          <button className="ag-lightbox__nav is-next" aria-label="Next image" disabled={i === srcs.length - 1} onClick={(e) => (e.stopPropagation(), setI(i + 1))}>
+            <LineIcon name="right" size={16} />
+          </button>
+          <span className="ag-lightbox__count">
+            {i + 1} / {srcs.length}
+          </span>
+        </>
+      )}
+      <button className="ag-lightbox__close" aria-label="Close" onClick={onClose}>
+        <LineIcon name="close" size={14} />
+      </button>
+    </div>
+  );
 }
 
 function BlockView(props: {
@@ -1629,27 +1814,24 @@ function BlockView(props: {
     return <PlanReview id={b.id} plan={String((b.args as { plan?: unknown } | null)?.plan ?? "")} onRespond={props.onRespond} onOpen={props.onOpen} />;
   if (b.kind === "perm") return <Approval id={b.id} tool={b.question} args={b.args} reason={b.reason} onRespond={props.onRespond} />;
   if (b.kind === "ask") return <QuestionCard id={b.id} questions={b.questions} onRespond={props.onRespond} />;
-  if (b.kind === "thought") return <Thought text={b.text} live={props.live} />;
   if (b.kind === "plan") return <PlanList steps={b.steps} explanation={b.explanation} />;
   return <WorkLog steps={b.steps} live={props.live} cwd={props.cwd} onOpen={props.onOpen} />;
 }
 
-// A token that looks like a project file path (optionally with :line) — clicked inline-code opens it.
-function AssistantText(props: {
-  text: string;
-  streaming?: boolean;
-  onOpen: (p: string, line?: number) => void;
-}): ReactNode {
+/** One top-level markdown block. Memoised, so while a reply streams only its last block re-renders (T3). */
+const ProseBlock = memo(function ProseBlock(props: { text: string; streaming?: boolean }): ReactNode {
   const ready = useHljs();
+  // An unclosed fence is still being written: highlight it once it's complete.
   const html = useMemo(() => renderMarkdown(props.text), [props.text, ready]); // eslint-disable-line react-hooks/exhaustive-deps
   const prose = useContext(ProseCtx);
   const ref = useRef<HTMLDivElement>(null);
-  // After each render: draw diagrams (once the reply has finished streaming) and load local images.
+  // After each render: draw diagrams (once the block is complete) and load local images.
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     if (!props.streaming) void drawMermaid(el);
     for (const img of Array.from(el.querySelectorAll<HTMLImageElement>("img"))) {
+      img.loading = "lazy";
       const src = img.getAttribute("src") ?? "";
       const t = fileTarget(src);
       if (!t || img.dataset.local || !prose.readImage) continue;
@@ -1657,13 +1839,50 @@ function AssistantText(props: {
       img.removeAttribute("src");
       void prose.readImage(t.path).then((url) => {
         if (url) img.src = url;
-        else img.classList.add("is-missing");
+        else {
+          // Missing: say which file instead of leaving a gap.
+          const note = document.createElement("span");
+          note.className = "ag-img ag-img--missing";
+          note.textContent = baseName(t.path);
+          note.title = t.path;
+          img.replaceWith(note);
+        }
       });
     }
   }, [html, props.streaming, prose]);
+  return <div ref={ref} className="ag-prose__block" dangerouslySetInnerHTML={{ __html: html }} />;
+});
+
+// A token that looks like a project file path (optionally with :line) — clicked inline-code opens it.
+function AssistantText(props: {
+  text: string;
+  streaming?: boolean;
+  onOpen: (p: string, line?: number) => void;
+  /** Whole-message copy button (off for reasoning). */
+  copy?: boolean;
+}): ReactNode {
+  const prose = useContext(ProseCtx);
+  const blocks = useMemo(() => splitMarkdownBlocks(props.text), [props.text]);
   const onClick = (e: React.MouseEvent) => {
+    const target = e.target as HTMLElement;
+    const copyBtn = target.closest<HTMLButtonElement>(".ag-codecopy");
+    if (copyBtn) {
+      const code = copyBtn.parentElement?.querySelector("pre")?.textContent ?? "";
+      void navigator.clipboard.writeText(code).then(() => {
+        copyBtn.textContent = "Copied";
+        setTimeout(() => (copyBtn.textContent = "Copy"), 1200);
+      });
+      return;
+    }
+    // Images open full size, with every image in the message as one gallery.
+    const img = target.closest("img");
+    if (img && img.src && !img.closest(".ag-mermaid")) {
+      const all = Array.from(e.currentTarget.querySelectorAll<HTMLImageElement>(".ag-prose__block img")).map((x) => x.src).filter(Boolean);
+      prose.showImages?.(all, Math.max(0, all.indexOf(img.src)));
+      return;
+    }
     // Links never navigate the agent tab: web links open a new tab, file links open the file in the editor.
-    const a = (e.target as HTMLElement).closest("a");
+    const a = target.closest("a");
     if (a) {
       e.preventDefault();
       const href = a.getAttribute("href") ?? "";
@@ -1672,7 +1891,7 @@ function AssistantText(props: {
       else if (/^https?:/i.test(href)) window.open(href, "_blank");
       return;
     }
-    const code = (e.target as HTMLElement).closest("code");
+    const code = target.closest("code");
     const t = code?.textContent?.trim();
     if (t && FILE_TOKEN.test(t) && !code?.closest("pre")) {
       e.preventDefault();
@@ -1682,17 +1901,24 @@ function AssistantText(props: {
   };
   return (
     <div className="ag-say">
-      <div ref={ref} className="ag-prose" onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />
+      <div className="ag-prose" onClick={onClick}>
+        {blocks.map((b, i) => (
+          <ProseBlock key={i} text={b} streaming={props.streaming && i === blocks.length - 1} />
+        ))}
+      </div>
       {props.streaming && <span className="ag-caret" aria-hidden />}
-      {!props.streaming && <CopyButton text={props.text} className="ag-copy" />}
+      {!props.streaming && props.copy !== false && <CopyButton text={props.text} className="ag-copy" />}
     </div>
   );
 }
 
-/** Consecutive tool calls as one compact log. Open while the agent works, folded to a summary once it's done. */
+/** A stretch of work (tool calls and the reasoning between them) as one compact log: open while the agent works,
+ *  folded to a summary once it's done ("Worked for 2m 05s" when the whole turn is folded into it). */
 function WorkLog(props: {
-  steps: Extract<Item, { kind: "tool" }>[];
+  steps: Array<ToolItem | ThoughtItem>;
   live: boolean;
+  /** How long the turn took, when this log holds all of a finished turn's work. */
+  took?: number;
   cwd?: string;
   onOpen: (p: string, line?: number) => void;
 }): ReactNode {
@@ -1701,8 +1927,19 @@ function WorkLog(props: {
   useEffect(() => {
     if (!touched) setOpen(props.live);
   }, [props.live, touched]);
-  const failed = props.steps.filter((s) => s.isError).length;
-  const verbs = Array.from(new Set(props.steps.map((s) => describeTool(s.tool, s.args).verb))).slice(0, 3);
+  const tools = props.steps.filter((s): s is ToolItem => s.kind === "tool");
+  // Reasoning with no tool call around it reads as its own row.
+  if (!tools.length)
+    return (
+      <>
+        {props.steps.map((s, i) => (
+          <ThoughtStep key={i} thought={s as ThoughtItem} onOpen={props.onOpen} />
+        ))}
+      </>
+    );
+  const failed = tools.filter((s) => s.isError).length;
+  const verbs = Array.from(new Set(tools.map((s) => describeTool(s.tool, s.args).verb))).slice(0, 3);
+  const count = `${tools.length} step${tools.length === 1 ? "" : "s"}`;
   return (
     <div className={`ag-work ${open ? "is-open" : ""}`}>
       <button
@@ -1717,16 +1954,52 @@ function WorkLog(props: {
           <LineIcon name="right" size={12} />
         </span>
         <span className="ag-work__summary">
-          {props.live ? "Working" : `${props.steps.length} step${props.steps.length === 1 ? "" : "s"}`}
-          <span className="ag-work__verbs">{verbs.join(", ")}</span>
+          {props.live ? "Working" : props.took != null ? `Worked for ${duration(props.took)}` : count}
+          <span className="ag-work__verbs">{props.took != null && !props.live ? `${count} · ${verbs.join(", ")}` : verbs.join(", ")}</span>
         </span>
         {failed > 0 && <span className="ag-work__failed">{failed} failed</span>}
       </button>
       {open && (
         <div className="ag-work__list">
-          {props.steps.map((s, i) => (
-            <Step key={s.id || i} step={s} cwd={props.cwd} onOpen={props.onOpen} />
-          ))}
+          {props.steps.map((s, i) =>
+            s.kind === "thought" ? (
+              <ThoughtStep key={`t${i}`} thought={s} onOpen={props.onOpen} />
+            ) : (
+              <Step key={s.id || i} step={s} cwd={props.cwd} onOpen={props.onOpen} />
+            ),
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// A lightbulb: the model's reasoning.
+const THOUGHT_PATH = "M8 2.25a4 4 0 0 0-2.4 7.2c.5.4.8.9.8 1.5v.3h3.2v-.3c0-.6.3-1.1.8-1.5A4 4 0 0 0 8 2.25ZM6.6 13.5h2.8";
+
+/** The model's reasoning as a work step: "Thought for 12s" with its opening line as a preview, the full text one
+ *  click away; "Thinking" with the latest line while it streams. */
+function ThoughtStep(props: { thought: ThoughtItem; onOpen: (p: string, line?: number) => void }): ReactNode {
+  const t = props.thought;
+  const [open, setOpen] = useState(false);
+  const live = !!t.streaming;
+  const took = t.at && t.endAt ? t.endAt - t.at : 0;
+  const label = live ? "Thinking" : took >= 1000 ? `Thought for ${duration(took)}` : "Thought";
+  const preview = thoughtPreview(live ? (t.text.split("\n").filter((l) => l.trim()).pop() ?? "") : t.text);
+  return (
+    <div className="ag-step ag-thoughtstep">
+      <button className="ag-step__row" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <span className="ag-step__ic">
+          <svg viewBox="0 0 16 16" width={13} height={13} fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round">
+            <path d={THOUGHT_PATH} />
+          </svg>
+        </span>
+        <span className={`ag-step__verb ${live ? "ag-shimmer" : ""}`}>{label}</span>
+        {preview && !open && <span className="ag-step__target ag-thoughtstep__preview">{preview}</span>}
+      </button>
+      {open && (
+        <div className="ag-step__body ag-thoughtstep__body">
+          <AssistantText text={t.text} streaming={live} onOpen={props.onOpen} copy={false} />
         </div>
       )}
     </div>
@@ -1754,7 +2027,10 @@ function Step(props: {
             }
           })();
   const argsText = s.args == null ? "" : typeof s.args === "string" ? s.args : JSON.stringify(s.args, null, 2);
-  const editArgs = (s.args ?? {}) as { old_string?: string; new_string?: string; content?: string };
+  const editArgs = (s.args ?? {}) as { old_string?: string; new_string?: string; content?: string; file_path?: string };
+  // Looking at an image file (Claude's Read, Codex's image view) shows the picture.
+  const readsImage = s.tool === "Read" && !s.isError && /\.(png|jpe?g|gif|webp)$/i.test(editArgs.file_path ?? "");
+  const showImages = s.done && (!!s.images?.length || readsImage);
   return (
     <div className={`ag-step ${s.isError ? "is-error" : ""}`}>
       <button className="ag-step__row" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
@@ -1764,6 +2040,7 @@ function Step(props: {
         {d.edit && <Counts add={d.edit.add} del={d.edit.del} />}
         {s.isError && <span className="ag-step__err">Failed</span>}
       </button>
+      {showImages && <StepImages images={s.images} path={readsImage ? editArgs.file_path : undefined} />}
       {open && (
         <div className="ag-step__body">
           {d.edit && (editArgs.old_string != null || editArgs.content != null) ? (
@@ -1790,7 +2067,7 @@ function Step(props: {
               </div>
             )
           )}
-          {s.done && resultText && (
+          {s.done && resultText && !readsImage && (
             <div className="ag-codewrap">
               <pre className="ag-code ag-code--result">{resultText.slice(0, 4000)}</pre>
               <CopyButton className="ag-copy ag-copy--code" text={resultText} />
@@ -1983,16 +2260,6 @@ function QuestionCard(props: {
         </button>
       </div>
     </div>
-  );
-}
-
-/** The model's reasoning: collapsed once the turn moves on, open while it's still thinking. */
-function Thought(props: { text: string; live: boolean }): ReactNode {
-  return (
-    <details className="ag-thought" open={props.live || undefined}>
-      <summary>{props.live ? "Thinking…" : "Thought"}</summary>
-      <div className="ag-thought__body">{props.text}</div>
-    </details>
   );
 }
 
@@ -2465,8 +2732,26 @@ const CSS = `
 .ag-quiet{color:var(--text-faint);text-align:center;padding:48px 0}
 .ag-user{position:relative;display:flex;flex-direction:column;align-items:flex-end;gap:6px;padding-left:48px}
 .ag-user__images{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
-.ag-user__img{max-width:220px;max-height:160px;border-radius:10px;object-fit:cover;box-shadow:inset 0 0 0 .5px var(--border),var(--shadow-sm)}
-.ag-user__imgph{font-size:12px;color:var(--text-faint);padding:6px 10px;border-radius:8px;background:var(--bg-raised)}
+.ag-imgs{display:flex;flex-wrap:wrap;gap:6px}
+.ag-img{display:inline-flex;padding:0;border:0;background:none;border-radius:10px;overflow:hidden;cursor:zoom-in;box-shadow:inset 0 0 0 .5px var(--border),var(--shadow-sm)}
+.ag-img img{display:block;max-height:192px;min-width:96px;max-width:min(100%,360px);object-fit:cover}
+.ag-img--wait{width:120px;height:96px;background:var(--bg-raised);cursor:default}
+.ag-img--missing{align-items:center;gap:6px;font-size:12px;color:var(--text-faint);padding:6px 10px;background:var(--bg-raised);cursor:default}
+.ag-step__images{padding:4px 0 6px 26px}
+.ag-step__images .ag-img img{max-height:240px;max-width:min(100%,420px)}
+.ag-attach img{cursor:zoom-in}
+.ag-attach-err{font-size:12px;color:var(--danger,#e5534b);padding:0 2px}
+.ag-lightbox{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;background:rgba(8,9,11,.82);backdrop-filter:blur(6px)}
+.ag-lightbox__stage{max-width:92vw;max-height:88vh;overflow:auto;border-radius:10px}
+.ag-lightbox__stage img{display:block;max-width:92vw;max-height:88vh;object-fit:contain;cursor:zoom-in}
+.ag-lightbox__stage.is-zoom img{max-width:none;max-height:none;cursor:zoom-out}
+.ag-lightbox__nav,.ag-lightbox__close{position:absolute;display:grid;place-items:center;width:34px;height:34px;border:0;border-radius:50%;background:rgba(255,255,255,.12);color:#fff;cursor:default}
+.ag-lightbox__nav:hover:not(:disabled),.ag-lightbox__close:hover{background:rgba(255,255,255,.22)}
+.ag-lightbox__nav:disabled{opacity:.3}
+.ag-lightbox__nav.is-prev{left:18px;top:50%;transform:translateY(-50%) rotate(180deg)}
+.ag-lightbox__nav.is-next{right:18px;top:50%;transform:translateY(-50%)}
+.ag-lightbox__close{top:16px;right:16px}
+.ag-lightbox__count{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);font-size:12px;color:rgba(255,255,255,.75);font-variant-numeric:tabular-nums}
 .ag-user__bubble{max-width:100%;background:var(--bg-raised);border-radius:16px 16px 5px 16px;padding:9px 14px;white-space:pre-wrap;overflow-wrap:anywhere;box-shadow:inset 0 0 0 .5px var(--border)}
 .ag-say{position:relative}
 .ag-prose{line-height:1.62;overflow-wrap:anywhere}
@@ -2485,8 +2770,11 @@ const CSS = `
 .ag-prose blockquote{margin:.5em 0;padding-left:12px;border-left:2px solid var(--border-strong);color:var(--text-muted)}
 .ag-prose table{border-collapse:collapse;margin:0}
 .ag-prose .ag-table{max-width:100%;overflow-x:auto;margin:.5em 0}
-.ag-prose img{max-width:100%;border-radius:8px}
-.ag-prose img.is-missing{display:none}
+.ag-prose img{max-width:min(100%,30rem);max-height:30rem;border-radius:8px;cursor:zoom-in}
+.ag-prose .ag-img--missing{display:inline-flex}
+.ag-pre{position:relative}
+.ag-codecopy{position:absolute;top:6px;right:6px;padding:2px 8px;border:0;border-radius:6px;font:500 11px var(--font-ui,inherit);color:var(--text-muted);background:var(--bg-raised);box-shadow:inset 0 0 0 .5px var(--border);opacity:0;transition:opacity .12s;cursor:default}
+.ag-pre:hover .ag-codecopy,.ag-codecopy:focus-visible{opacity:1}
 .ag-mermaid.is-drawn{display:flex;justify-content:center;padding:10px;border-radius:10px;background:var(--bg-sunken);overflow-x:auto}
 .ag-mermaid.is-drawn svg{max-width:100%;height:auto}
 .ag-mermaid__err{font-size:11.5px;color:var(--text-faint);margin-top:4px}
@@ -2559,9 +2847,9 @@ const CSS = `
 .ag-ask__d{font-size:12px;color:var(--fg-muted)}
 .ag-ask__other{padding:7px 10px;border-radius:9px;border:0;background:var(--bg-sunken);color:var(--fg);box-shadow:inset 0 0 0 1px var(--border);font:inherit}
 .ag-ask__other:focus{outline:none;box-shadow:inset 0 0 0 1.5px var(--accent)}
-.ag-thought{color:var(--fg-muted);font-size:12.5px}
-.ag-thought summary{cursor:pointer;user-select:none}
-.ag-thought__body{margin-top:4px;padding-left:10px;border-left:2px solid var(--border);white-space:pre-wrap}
+.ag-thoughtstep .ag-step__ic{color:var(--text-faint)}
+.ag-thoughtstep__preview{font-style:italic}
+.ag-thoughtstep__body{padding:2px 0 6px 26px;color:var(--text-muted);font-size:12.5px}
 .ag-approve__actions{display:flex;justify-content:flex-end;gap:8px}
 
 /* files changed in a turn */
