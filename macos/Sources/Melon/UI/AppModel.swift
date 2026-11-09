@@ -64,7 +64,6 @@ final class AppModel: ObservableObject {
                remoteConn[id]?.state != .disconnected { connectSpace(id) }
         }
     }
-    @Published var spaceStatus: [String: AmbientStatus] = [:]
     /// SSH hosts from ~/.ssh/config, for the remote-space picker (loaded lazily by the Space editor).
     @Published var sshHosts: [SshHost] = []
     /// Live connection state of each REMOTE space (from the Core's supervisor: environment link or SSH probe).
@@ -153,12 +152,12 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Parse an activity snapshot dict (spaceStatus + agent runs + terminals) into the published state.
+    /// Parse an activity snapshot dict (agent runs + terminals) into the published state.
     private func applySnapshot(_ snap: [String: Any]) {
-        if let status = snap["spaceStatus"] as? [String: String] {
-            spaceStatus = status.compactMapValues { AmbientStatus(rawValue: $0) }
-        }
         if let agents = snap["agents"] as? [[String: Any]] {
+            for a in agents {
+                if let id = a["id"] as? String { AgentBadges.shared.note(id, state: (a["state"] as? String) ?? "running", spaceId: a["spaceId"] as? String) }
+            }
             agentRuns = agents.map { a in
                 AgentRunInfo(id: (a["id"] as? String) ?? UUID().uuidString,
                              title: (a["title"] as? String) ?? (a["adapterId"] as? String) ?? "Agent",
@@ -183,6 +182,10 @@ final class AppModel: ObservableObject {
             }
         case "agent.updated":
             // Native notification on the ambient transitions (§13.3): needs-you / finished.
+            if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+               let run = obj["run"] as? [String: Any], let id = run["id"] as? String, let state = run["state"] as? String {
+                AgentBadges.shared.note(id, state: state, spaceId: run["spaceId"] as? String)
+            }
             if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
                let run = obj["run"] as? [String: Any],
                let id = run["id"] as? String,
@@ -332,4 +335,61 @@ struct RemoteConn: Decodable, Equatable {
     /// ms since epoch.
     let since: Double
     let retryAt: Double?
+}
+
+/// Agent activity for the badges on tab and Space icons, shared by every window: each run's last state and Space,
+/// local (activity snapshots) and remote (relayed `agent.updated`).
+@MainActor
+final class AgentBadges: ObservableObject {
+    static let shared = AgentBadges()
+    @Published private(set) var runStates: [String: (state: String, spaceId: String?)] = [:]
+    /// Runs whose turn ended while they weren't on screen: done → "has updates", error → "needs you". Cleared when
+    /// the run's tab is shown or the run starts another turn.
+    @Published private(set) var unseenRuns: [String: AmbientStatus] = [:]
+    /// Each window's agent runs on screen right now (registered by the window controllers).
+    var visibleProviders: [ObjectIdentifier: () -> Set<String>] = [:]
+    private func visibleRuns() -> Set<String> { visibleProviders.values.reduce(into: Set<String>()) { $0.formUnion($1()) } }
+
+    private static let busyStates: Set<String> = ["thinking", "running", "waiting"]
+
+    /// Record a run's state; a turn that ends off screen leaves the run unseen.
+    func note(_ id: String, state: String, spaceId: String?) {
+        let prev = runStates[id]?.state
+        if prev != state || runStates[id]?.spaceId != spaceId { runStates[id] = (state, spaceId ?? runStates[id]?.spaceId) }
+        guard prev != state else { return }
+        if Self.busyStates.contains(state) {
+            if unseenRuns[id] != nil { unseenRuns[id] = nil }
+        } else if let prev, Self.busyStates.contains(prev), state == "done" || state == "error", !visibleRuns().contains(id) {
+            unseenRuns[id] = state == "error" ? .needsYou : .doneUnseen
+        }
+    }
+
+    /// The runs now on screen have been seen.
+    func markRunsSeen(_ ids: Set<String>) {
+        for id in ids where unseenRuns[id] != nil { unseenRuns[id] = nil }
+    }
+
+    /// The badge for one run: working, waiting on you (a permission or question), or finished with unseen output.
+    func status(run id: String) -> AmbientStatus {
+        guard let s = runStates[id]?.state else { return .idle }
+        switch s {
+        case "waiting": return .needsYou
+        case "thinking", "running": return .running
+        default: return unseenRuns[id] ?? .idle
+        }
+    }
+
+    /// A Space's badge rolls up its runs: needs you > working > has updates.
+    func status(space id: String) -> AmbientStatus {
+        var best = AmbientStatus.idle
+        for (rid, r) in runStates where r.spaceId == id {
+            switch status(run: rid) {
+            case .needsYou: return .needsYou
+            case .running: best = .running
+            case .doneUnseen where best == .idle: best = .doneUnseen
+            default: break
+            }
+        }
+        return best
+    }
 }

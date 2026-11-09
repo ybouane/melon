@@ -537,6 +537,7 @@ private struct UpdateReadyRow: View {
 /// its full icon — like a pager. Tiles/dots are plain views (not buttons) and drag to reorder.
 private struct SpaceSwitcher: View {
     @ObservedObject var model: AppModel
+    @ObservedObject private var badges = AgentBadges.shared
     var accentHex: String?
     var select: (String) -> Void
     var onNew: () -> Void
@@ -553,10 +554,10 @@ private struct SpaceSwitcher: View {
     private func spaceA11yLabel(_ space: Space) -> String {
         var l = space.name
         if space.folder?.ssh != nil { l += ", remote, " + RemoteStatusPill.label(model.remoteConn[space.id]) }
-        switch model.spaceStatus[space.id] ?? .idle {
-        case .running: l += ", agent running"
+        switch badges.status(space: space.id) {
+        case .running: l += ", agent working"
         case .needsYou: l += ", needs your attention"
-        case .doneUnseen: l += ", agent finished"
+        case .doneUnseen: l += ", agent has updates"
         case .idle: break
         }
         return l
@@ -580,12 +581,13 @@ private struct SpaceSwitcher: View {
                     Group {
                         if allFit || isActive {
                             SpaceTile(space: space, active: isActive, size: full,
-                                      status: model.spaceStatus[space.id] ?? .idle,
+                                      status: badges.status(space: space.id),
                                       remote: space.folder?.ssh != nil,
                                       conn: model.remoteConn[space.id]?.state,
                                       accentHex: accentHex)
                         } else {
                             SpaceDot(space: space, size: dotSize, accentHex: accentHex,
+                                     status: badges.status(space: space.id),
                                      remote: space.folder?.ssh != nil,
                                      conn: model.remoteConn[space.id]?.state)
                         }
@@ -721,26 +723,49 @@ private struct SpaceTile: View {
     @ViewBuilder private var badges: some View {
         // Remote (ssh) marker: a small network glyph in the connection's color (green connected, amber while
         // connecting/reconnecting, red offline, faint when disconnected).
+        // The agent badge takes the top-right corner; a remote marker then moves to the bottom-right.
+        if status != .idle {
+            AgentStatusDot(status: status, size: 8, backing: Theme.frame(accentHex)).offset(x: 1, y: -1)
+        }
         if remote {
             Image(systemName: "network")
                 .font(.system(size: 7, weight: .bold))
                 .foregroundStyle(RemoteStatusPill.color(conn) ?? Theme.frameTextFaint(accentHex))
                 .padding(1.5)
                 .background(Circle().fill(Theme.frame(accentHex)))
-                .offset(x: 3, y: -3)
-        } else if status != .idle {
-            Circle().fill(statusColor).frame(width: 7, height: 7)
-                .overlay(Circle().stroke(Theme.frame(accentHex), lineWidth: 1.5)).offset(x: -1, y: 1)
+                .offset(x: 3, y: status != .idle ? size - 9 : -3)
         }
     }
+}
 
-    private var statusColor: Color {
-        switch status {
-        case .running: return Theme.running
-        case .needsYou: return Theme.needsYou
-        case .doneUnseen: return Theme.doneUnseen
-        case .idle: return .clear
+/// The agent badge on a tab or Space icon: a spinning ring while an agent works, an orange dot when it waits on you
+/// (a permission, a question, or an error), a green dot when a finished turn hasn't been looked at yet.
+struct AgentStatusDot: View {
+    let status: AmbientStatus
+    var size: CGFloat = 7
+    /// The surface behind the icon, drawn as a rim so the badge reads on top of any favicon.
+    var backing: Color
+    @State private var spin = false
+
+    var body: some View {
+        ZStack {
+            Circle().fill(backing).frame(width: size + 3, height: size + 3)
+            switch status {
+            case .running:
+                Circle().trim(from: 0, to: 0.72)
+                    .stroke(Theme.running, style: StrokeStyle(lineWidth: max(1.4, size * 0.24), lineCap: .round))
+                    .frame(width: size - 1, height: size - 1)
+                    .rotationEffect(.degrees(spin ? 360 : 0))
+                    .animation(Motion.anim(.linear(duration: 0.9).repeatForever(autoreverses: false)), value: spin)
+                    .onAppear { spin = true }
+            case .needsYou: Circle().fill(Theme.needsYou).frame(width: size, height: size)
+            case .doneUnseen: Circle().fill(Theme.doneUnseen).frame(width: size, height: size)
+            case .idle: EmptyView()
+            }
         }
+        .allowsHitTesting(false)
+        .help(status == .running ? "Agent working" : status == .needsYou ? "Agent needs you" : "Agent has updates")
+        .accessibilityHidden(true)
     }
 }
 
@@ -750,6 +775,7 @@ private struct SpaceDot: View {
     let space: Space
     let size: CGFloat
     let accentHex: String?
+    var status: AmbientStatus = .idle
     let remote: Bool
     let conn: RemoteConn.State?
 
@@ -759,6 +785,11 @@ private struct SpaceDot: View {
             .fill(Theme.accent(space.accent))
             .frame(width: size, height: size)
             .overlay(Circle().stroke(ring ?? Color.white.opacity(0.18), lineWidth: ring != nil ? 1.5 : 0.5))
+            .overlay(alignment: .topTrailing) {
+                if status != .idle {
+                    AgentStatusDot(status: status, size: 6, backing: Theme.frame(accentHex)).offset(x: 3, y: -3)
+                }
+            }
             // Narrow width (just the dot) so many spaces pack in; tall hit area for easy clicking.
             .frame(width: size, height: 30)
             .contentShape(Rectangle())
@@ -1479,6 +1510,7 @@ private struct Favicon: View {
     var onLight: Bool? = nil
     @Environment(\.spaceAccentHex) private var accentHex
     @ObservedObject private var store = FaviconStore.shared
+    @ObservedObject private var badges = AgentBadges.shared
 
     var body: some View {
         Group {
@@ -1501,6 +1533,15 @@ private struct Favicon: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: 4))
+        .overlay(alignment: .bottomTrailing) {
+            if let run = BrowserModel.agentRunId(for: tab.url) {
+                let status = badges.status(run: run)
+                if status != .idle {
+                    AgentStatusDot(status: status, size: max(6, size * 0.42), backing: Theme.frame(accentHex))
+                        .offset(x: size * 0.22, y: size * 0.22)
+                }
+            }
+        }
     }
 
     // Adaptive to the space frame (white-with-opacity on dark frames, dark on light) — the flat gray was

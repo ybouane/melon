@@ -410,6 +410,12 @@ final class BrowserModel: ObservableObject {
         return comps.queryItems?.first(where: { $0.name == "tool" })?.value
     }
 
+    /// The agent run an agents tab shows (`melon://agents/?run=<id>`, kept in the URL by the pane), if any.
+    static func agentRunId(for string: String) -> String? {
+        guard toolKind(for: string) == "agents", let comps = URLComponents(string: string) else { return nil }
+        return comps.queryItems?.first(where: { $0.name == "run" })?.value.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     /// Web tool tabs load over the PORTLESS per-tool `melon://<kind>/` scheme: the engine's in-process
     /// MelonURLLoaderFactory serves them by relaying to the Core over a unix socket (no TCP port for the
     /// web workspace). `window.location.origin` inside a tool is then `melon://<kind>`, so the web client's

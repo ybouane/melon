@@ -911,7 +911,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         UserDefaults.standard.set(space?.accent, forKey: "melon.lastAccentHex")  // cache for next launch
     }
 
+    /// Agent runs shown in this window's panes while it is the key window.
+    private func visibleAgentRuns() -> Set<String> {
+        guard let w = window, w.isKeyWindow || w.childWindows?.contains(where: \.isKeyWindow) == true else { return [] }
+        let shown = browser.paneOrder.isEmpty ? [browser.activeTabId].compactMap { $0 } : browser.paneOrder
+        return Set(shown.compactMap { browser.info($0).flatMap { BrowserModel.agentRunId(for: $0.url) } })
+    }
+
     private func bind() {
+        // Agent badges: a run whose tab is on screen in the key window is seen; its turn ending there leaves no dot.
+        AgentBadges.shared.visibleProviders[ObjectIdentifier(self)] = { [weak self] in self?.visibleAgentRuns() ?? [] }
+        Publishers.Merge3(browser.$activeTabId.map { _ in () }, browser.$paneOrder.map { _ in () }, browser.$tabs.map { _ in () })
+            .merge(with: NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification, object: window).map { _ in () })
+            .receive(on: RunLoop.main)
+            .sink { [weak self] in
+                guard let self else { return }
+                AgentBadges.shared.markRunsSeen(self.visibleAgentRuns())
+            }
+            .store(in: &cancellables)
         // Keep the browser's visible-tab scope + content tint in sync with the active Space (§1.1).
         model.$activeSpaceId
             .receive(on: RunLoop.main)
