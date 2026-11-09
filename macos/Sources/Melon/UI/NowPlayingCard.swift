@@ -3,6 +3,7 @@ import SwiftUI
 /// The sidebar's now-playing card (Arc's media player): what's playing and where, with play/pause, mute, Picture in
 /// Picture (for video) and a jump back to the tab. Hidden when nothing is playing.
 struct NowPlayingCard: View {
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
     @ObservedObject var media: MediaController
     var accentHex: String?
     @ObservedObject private var icons = FaviconStore.shared

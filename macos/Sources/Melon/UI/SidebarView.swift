@@ -509,6 +509,7 @@ struct SidebarView: View {
 
 /// Shown above the Space switcher once an update is downloaded and verified (Arc puts "Update" in the same spot).
 private struct UpdateReadyRow: View {
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
     @ObservedObject var updater = Updater.shared
     var accentHex: String?
 
@@ -534,6 +535,7 @@ private struct UpdateReadyRow: View {
 
 /// After a crash in an earlier run (official builds, automatic reports off): ask once whether to send the report.
 private struct CrashNoticeRow: View {
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
     @ObservedObject var diagnostics = Diagnostics.shared
     var accentHex: String?
 
@@ -806,6 +808,7 @@ struct AgentStatusDot: View {
 /// A collapsed space (shown when the bar is crowded): a dot in the space's accent, with a green ring when
 /// a remote host is connected.
 private struct SpaceDot: View {
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
     let space: Space
     let size: CGFloat
     let accentHex: String?
@@ -1323,6 +1326,7 @@ private struct SplitMapView: View {
 /// One pane chip in the mini-map: favicon + truncated title + a ✕ on hover that removes just this pane. Collapses
 /// with its width so a dense grid never overflows: full → icon + ✕ → icon only.
 private struct SplitPaneChip: View {
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
     let tab: TabInfo
     let active: Bool
     var height: CGFloat = 30
@@ -1376,6 +1380,7 @@ private struct SplitPaneChip: View {
 /// The split as a small group, like a folder: a header with the layout, then each pane as a full tab row whose glyph
 /// marks where it sits.
 private struct SplitRowsView: View {
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
     let tree: PaneNode
     @ObservedObject var browser: BrowserModel
     @Environment(\.spaceAccentHex) private var accentHex
@@ -1400,6 +1405,7 @@ private struct SplitRowsView: View {
 }
 
 private struct SplitPaneRow: View {
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
     let tab: TabInfo
     let tree: PaneNode
     let active: Bool
@@ -1442,6 +1448,7 @@ private struct SplitPaneRow: View {
 /// One two-line row for any layout: a tiny grid of the panes' icons in their real positions (each one clickable), the
 /// focused pane's title, and the names of the rest.
 private struct SplitCardView: View {
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
     let tree: PaneNode
     let focused: UUID
     @ObservedObject var browser: BrowserModel
@@ -1474,6 +1481,7 @@ private struct SplitCardView: View {
 }
 
 private struct SplitCardCell: View {
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
     let tab: TabInfo
     let size: CGSize
     let on: Bool
@@ -1501,6 +1509,7 @@ private struct SplitCardCell: View {
 
 /// A bookmark row in the sidebar's Bookmarks list — favicon + title; click opens it, right-click removes.
 private struct BookmarkRow: View {
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
     let entry: LinkEntry
     var open: () -> Void
     var remove: () -> Void
@@ -1540,6 +1549,7 @@ private struct BookmarkRow: View {
 }
 
 private struct Favicon: View {
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
     let tab: TabInfo
     var size: CGFloat
     var ink: Color? = nil
@@ -1662,6 +1672,7 @@ private struct WindowDragArea: NSViewRepresentable {
 /// Back / forward / reload, when the address lives in the sidebar. Acts on the focused pane; a tool has no history and
 /// isn't reloadable, so these stay in place but dimmed.
 private struct SidebarNavCluster: View {
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
     @ObservedObject var browser: BrowserModel
     @ObservedObject private var downloads = DownloadsManager.shared
     var accentHex: String?
@@ -1703,6 +1714,7 @@ private struct SidebarNavCluster: View {
 
 /// A tiny map of the split's layout with the focused pane lit, so the sidebar field says which pane it's speaking for.
 private struct SplitFocusGlyph: View {
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
     let node: PaneNode
     let focused: UUID?
     let ink: Color
@@ -1726,6 +1738,7 @@ private struct SplitFocusGlyph: View {
 /// - A tool (terminal, editor, files…) has no address to edit. The field shows the tool and what it's working on, and
 ///   clicking starts a new search rather than replacing the tool.
 private struct SidebarAddressField: View {
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
     @ObservedObject var browser: BrowserModel
     @ObservedObject private var inset = ChromeInset.shared
     var accentHex: String?
@@ -1894,6 +1907,7 @@ struct CoreStatusBanner: View {
 /// ("sideprojects", "Reconnecting…", "Offline"), with Reconnect now / Disconnect in its menu. Melon heals dropped
 /// connections by itself; the pill only reports it.
 struct RemoteStatusPill: View {
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
     let conn: RemoteConn?
     let accentHex: String?
     var connect: () -> Void

@@ -1559,6 +1559,7 @@ final class FloatHoverView: NSView {
 
 /// The sidebar toggle shown in the title-bar line while the sidebar is hidden. It matches the sidebar's own toggle.
 struct ShowSidebarButton: View {
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
     var accentHex: String?
     var action: () -> Void
     var body: some View {
