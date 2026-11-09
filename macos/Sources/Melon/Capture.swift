@@ -19,8 +19,10 @@ enum WindowCapture {
 
         // Chromium engine panes: cacheDisplay can't grab their GPU surface, so composite the
         // engine's compositor read-back PNG over each pane card.
-        var engineShots: [(NSImage, NSRect)] = []
+        // Hidden panes (other tabs kept mounted) are skipped, or their page would be drawn over the visible one.
+        var engineShots: [(NSImage, NSRect, CGFloat)] = []
         func collectEngine(_ v: NSView) {
+            if v.isHidden { return }
             if let pane = v as? PaneView {
                 // capture() always runs on the main thread; PaneView/EngineBridge are @MainActor.
                 if let shot = MainActor.assumeIsolated({ pane.engineSnapshot(in: content) }) {
@@ -66,13 +68,19 @@ enum WindowCapture {
     }
 
     private static func write(base: NSBitmapImageRep, web: NSImage?, webFrame: NSRect,
-                              engineShots: [(NSImage, NSRect)] = [],
+                              engineShots: [(NSImage, NSRect, CGFloat)] = [],
                               overlays: [(NSImage, NSRect)], size: NSSize, path: String) {
         let out = NSImage(size: size)
         out.lockFocus()
         base.draw(in: NSRect(origin: .zero, size: size))
         web?.draw(in: webFrame)
-        for (img, rect) in engineShots { img.draw(in: rect) }
+        // Clipped to the card's rounded corners, as the card's layer clips the live page.
+        for (img, rect, radius) in engineShots {
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).addClip()
+            img.draw(in: rect)
+            NSGraphicsContext.restoreGraphicsState()
+        }
         for (img, rect) in overlays { img.draw(in: rect) }
         out.unlockFocus()
         guard let tiff = out.tiffRepresentation,

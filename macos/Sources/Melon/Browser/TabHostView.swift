@@ -866,12 +866,12 @@ final class PaneView: NSView {
     }
 
     /// Dev capture: the Chromium-rendered PNG of this pane's content + the card's frame in `coord`.
-    func engineSnapshot(in coord: NSView) -> (NSImage, NSRect)? {
+    func engineSnapshot(in coord: NSView) -> (NSImage, NSRect, CGFloat)? {
         guard let content = card.subviews.first,
               let engine = EngineBridge.shared.engine,
               let data = engine.snapshotPNG?(for: content) ?? nil,
               let img = NSImage(data: data) else { return nil }
-        return (img, card.convert(card.bounds, to: coord))
+        return (img, card.convert(card.bounds, to: coord), card.layer?.cornerRadius ?? 0)
     }
 
     /// A DOWNSCALED content thumbnail (for the ⌃Tab switcher previews). nil if the engine can't capture this
