@@ -13,10 +13,7 @@ struct BackgroundPreview: View {
     private var light: Bool { background.isLight }
     private var accent: NSColor { Theme.nsAccent(hex) }
     /// The frame's ink, picked by the same luma rule the window uses for its text.
-    private var inkIsDark: Bool {
-        let c = Theme.nsFrame(accent, light: light).usingColorSpace(.sRGB) ?? .black
-        return (0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent) > 0.6
-    }
+    private var inkIsDark: Bool { Theme.inkIsDark(accent, on: background) }
     private func ink(_ a: Double) -> Color { (inkIsDark ? Color.black : Color.white).opacity(a) }
 
     var body: some View {

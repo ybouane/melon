@@ -87,9 +87,21 @@ enum Theme {
 
     /// True when the space's frame tone is light enough that text/icons on it should be DARK (auto
     /// contrast — feature §11). Uses sRGB relative luminance of the frame color.
-    static func frameIsLight(_ hex: String?) -> Bool {
-        let c = nsFrame(hex).usingColorSpace(.sRGB) ?? .black
+    static func frameIsLight(_ hex: String?) -> Bool { inkIsDark(nsAccent(hex), on: look.background) }
+    /// Whether text on a frame of this color and background should be dark, by luma of what's really visible.
+    static func inkIsDark(_ accent: NSColor, on background: SpaceBackground) -> Bool {
+        let c = nsVisibleFrame(accent, background).usingColorSpace(.sRGB) ?? .black
         return (0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent) > 0.6
+    }
+    /// What the frame really looks like. Glass is mostly its blurred backdrop, with the Space color only as strong as
+    /// See-through leaves it: a pale color at high see-through over the dark glass is a dark frame, so its text must
+    /// be light, not the dark ink the color alone would ask for.
+    static func nsVisibleFrame(_ accent: NSColor, _ bg: SpaceBackground) -> NSColor {
+        guard bg.style == .glass else { return nsFrame(accent, light: bg.isLight) }
+        let backdrop = bg.isLight ? NSColor(srgbRed: 0.90, green: 0.90, blue: 0.91, alpha: 1)
+                                  : NSColor(srgbRed: 0.16, green: 0.16, blue: 0.17, alpha: 1)
+        let ink = glassInk(accent, light: bg.isLight)
+        return backdrop.blended(withFraction: CGFloat(glassTint(bg.seeThrough)), of: ink) ?? ink
     }
     /// Foreground colors that auto-adapt to the space color (dark on light frames, light on dark).
     /// On dark/colored frames we use WHITE-with-opacity (not the fixed slate greys, which vanish on a

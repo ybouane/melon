@@ -125,10 +125,7 @@ private struct SplitTabStyleCard: View {
     }
 
     /// The frame's ink, by the same luma rule the window uses for its text.
-    private var inkIsDark: Bool {
-        let c = Theme.nsFrame(Theme.nsAccent(hex), light: background.isLight).usingColorSpace(.sRGB) ?? .black
-        return (0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent) > 0.6
-    }
+    private var inkIsDark: Bool { Theme.inkIsDark(Theme.nsAccent(hex), on: background) }
 }
 
 /// A style's drawing at preview size: a plain tab, then a two-column split and a column beside a stack, with colored
