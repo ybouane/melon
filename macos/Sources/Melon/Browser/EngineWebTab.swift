@@ -139,6 +139,7 @@ final class EngineWebTab: NSObject, WebTabHosting {
 
     private(set) var zoom: Double = 1.0
     func setZoom(_ z: Double) { zoom = z; engine.setZoom(z, in: contentsView) }
+    func setIsolatedZoom(_ z: Double) { engine.setIsolatedZoom?(z, in: contentsView) }
     func find(_ text: String, forward: Bool) { engine.find(text, forward: forward, in: contentsView) }
     func clearFind() { engine.clearFind(in: contentsView) }
 

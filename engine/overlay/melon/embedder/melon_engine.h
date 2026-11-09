@@ -265,6 +265,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)reloadIn:(NSView*)view;
 - (void)stopIn:(NSView*)view;
 - (void)setZoom:(double)z in:(NSView*)view;
+// Zoom only this tab, without touching the per-site zoom Chrome remembers (Quick Ask's compact chat). z <= 0
+// returns the tab to the per-site zoom.
+- (void)setIsolatedZoom:(double)z in:(NSView*)view;
 - (void)find:(NSString*)text forward:(BOOL)forward in:(NSView*)view;
 - (void)clearFindIn:(NSView*)view;
 

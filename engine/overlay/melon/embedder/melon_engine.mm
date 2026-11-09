@@ -6231,6 +6231,20 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   }
 }
 
+- (void)setIsolatedZoom:(double)z in:(NSView*)view {
+  content::WebContents* wc = [self contentsForView:view];
+  zoom::ZoomController* controller = wc ? zoom::ZoomController::FromWebContents(wc) : nullptr;
+  if (!controller) {
+    return;
+  }
+  if (z <= 0) {
+    controller->SetZoomMode(zoom::ZoomController::ZOOM_MODE_DEFAULT);
+    return;
+  }
+  controller->SetZoomMode(zoom::ZoomController::ZOOM_MODE_ISOLATED);
+  controller->SetZoomLevel(blink::ZoomFactorToZoomLevel(z));
+}
+
 #pragma mark - Find in page
 
 - (void)find:(NSString*)text forward:(BOOL)forward in:(NSView*)view {

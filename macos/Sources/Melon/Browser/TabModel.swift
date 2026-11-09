@@ -133,6 +133,7 @@ protocol WebTabHosting: AnyObject {
 
     var zoom: Double { get }
     func setZoom(_ z: Double)
+    func setIsolatedZoom(_ z: Double)
     func find(_ text: String, forward: Bool)
     func clearFind()
     /// Run JS in the page and return the stringified result (for automation/testing).
@@ -143,6 +144,8 @@ protocol WebTabHosting: AnyObject {
 
 extension WebTabHosting {
     func evaluateJSWithGesture(_ js: String, _ completion: @escaping (String?) -> Void) { evaluateJS(js, completion) }
+    /// Zoom just this page, not every page on its site; 0 hands it back to the site's zoom. Engine tabs only.
+    func setIsolatedZoom(_ z: Double) {}
 }
 
 /// Builds the right tab backend for the current build (engine when available, else WKWebView).

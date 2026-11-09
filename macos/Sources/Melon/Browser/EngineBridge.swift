@@ -110,6 +110,8 @@ final class EngineBridge {
     func reload(in view: NSView)
     func stop(in view: NSView)
     func setZoom(_ z: Double, in view: NSView)
+    /// Zoom only this tab, leaving the per-site zoom alone; 0 hands it back (selector `setIsolatedZoom:in:`).
+    @objc optional func setIsolatedZoom(_ z: Double, in view: NSView)
     func find(_ text: String, forward: Bool, in view: NSView)
     func clearFind(in view: NSView)
     /// Register a callback for chrome-state changes (title/url/favicon/loading/back-forward).
