@@ -828,6 +828,17 @@ final class BrowserModel: ObservableObject {
         persistSession()
     }
 
+    /// Move a whole split group in the sidebar (drag the pill): its tabs keep their order and land together just before
+    /// `target`, or at the end when nil.
+    func moveSplitGroup(_ gid: UUID, before target: UUID?) {
+        let members = tabs.filter { $0.splitId == gid }
+        guard !members.isEmpty, target.map({ t in !members.contains { $0.id == t } }) ?? true else { return }
+        tabs.removeAll { $0.splitId == gid }
+        let at = target.flatMap { t in tabs.firstIndex { $0.id == t } } ?? tabs.endIndex
+        tabs.insert(contentsOf: members, at: at)
+        persistSession()
+    }
+
     /// Move a tab one slot up/down within its visible group (sidebar context menu — a guaranteed,
     /// click-driven reorder that complements drag-and-drop). `dir` is -1 (up) or +1 (down).
     func moveTab(_ id: UUID, by dir: Int) {

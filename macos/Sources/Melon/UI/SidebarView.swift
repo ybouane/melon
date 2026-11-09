@@ -10,7 +10,13 @@ enum CommandBarMode { case newTab, editURL }
 /// The id of the tab currently being dragged — set synchronously when a drag starts (in the sidebar rows'
 /// `.onDrag`, or in `DragHostingView` when a pane header is dragged) so drop targets resolve it instantly
 /// instead of awaiting the async item-provider load.
-enum TabDragState { nonisolated(unsafe) static var dragged: UUID? }   // touched only on the main thread
+enum TabDragState {   // touched only on the main thread
+    nonisolated(unsafe) static var dragged: UUID?
+    /// The split group being dragged by its pill (`dragged` is nil then): drops move the whole group.
+    nonisolated(unsafe) static var group: UUID?
+    /// The group a drop should move: only while no single tab drag has started since.
+    static var draggedGroup: UUID? { dragged == nil ? group : nil }
+}
 
 /// Catches ONLY the middle mouse button (button 2) — SwiftUI has no middle-click gesture. hitTest
 /// returns self only while a middle-click is being routed, so left/right clicks, drags and hover pass
@@ -303,16 +309,22 @@ struct SidebarView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .frame(minHeight: 40)
                         .contentShape(Rectangle())
+                        .contextMenu { sidebarMenu }
                         .overlay(alignment: .top) {
                             if endDropTargeted {
                                 Capsule().fill(Color.white.opacity(0.85)).frame(height: 2.5)
                                     .padding(.horizontal, 6).shadow(color: Color.black.opacity(0.25), radius: 2)
                             }
                         }
-                        .onDrop(of: [.melonTab], isTargeted: $endDropTargeted) { providers in
+                        .onDrop(of: TabDropDelegate.types, isTargeted: $endDropTargeted) { providers in
+                            if let g = TabDragState.draggedGroup {
+                                TabDragState.group = nil
+                                browser.moveSplitGroup(g, before: nil)
+                                return true
+                            }
                             // Drop into the regular list ⇒ unpin (drag a pinned tab back to regular), detach
                             // from any split, and move to the end.
-                            TabRow.loadDraggedID(providers) { browser.setPinned($0, false); browser.setFolder($0, nil); browser.pullPaneOut($0, before: nil) }
+                            return TabRow.loadDraggedID(providers) { browser.setPinned($0, false); browser.setFolder($0, nil); browser.pullPaneOut($0, before: nil) }
                         }
                 }
                 .frame(minHeight: geo.size.height, alignment: .top)
@@ -345,6 +357,24 @@ struct SidebarView: View {
         .onTapGesture {
             if !members.contains(where: { $0.id == browser.activeTabId }) { browser.select(focused) }
         }
+        // Dropping a tab or another split here puts it just above this split.
+        .overlay(alignment: .top) {
+            if dropIndicator.mode(for: gid) == .reorder {
+                Capsule().fill(Color.white.opacity(0.85)).frame(height: 2.5)
+                    .padding(.horizontal, 6).offset(y: -2).shadow(color: Color.black.opacity(0.25), radius: 2)
+            }
+        }
+        // Dragging the pill moves the whole split up or down the list; dragging a pane's icon (in the pill) takes just that tab.
+        .onDrag {
+            TabDragState.dragged = nil; TabDragState.group = gid
+            return Self.groupDragProvider(gid)
+        } preview: {
+            if let tab = browser.info(focused) { TabEntryDragView(tab: tab, accentHex: spaceAccent, extra: members.count - 1) }
+        }
+        .onDrop(of: TabDropDelegate.types, delegate: TabDropDelegate(
+            rowHeight: 0, targetId: gid,
+            reorder: { dragged in browser.setPinned(dragged, false); browser.pullPaneOut(dragged, before: members[0].id) },
+            split: { _ in }, moveGroup: { browser.moveSplitGroup($0, before: members[0].id) }))
         .padding(.vertical, 3)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Split view with \(members.count) tabs")
@@ -363,6 +393,17 @@ struct SidebarView: View {
             Divider()
             Button("Close Split", role: .destructive) { for m in members { browser.closeTab(m.id) } }
         }
+    }
+
+    @ObservedObject private var dropIndicator = TabDropIndicator.shared
+
+    private static func groupDragProvider(_ gid: UUID) -> NSItemProvider {
+        let s = gid.uuidString
+        let p = NSItemProvider()
+        p.registerDataRepresentation(forTypeIdentifier: UTType.melonSplitGroup.identifier, visibility: .ownProcess) { done in
+            done(Data(s.utf8), nil); return nil
+        }
+        return p
     }
 
     @State private var bookmarksCollapsed = false
@@ -433,6 +474,7 @@ struct SidebarView: View {
                addToNewFolder: { browser.newFolder(containing: tab.id) },
                moveToFolder: { browser.setFolder(tab.id, $0) },
                rename: { browser.renameTab(tab.id, to: $0) },
+               moveGroup: { browser.moveSplitGroup($0, before: tab.id) },
                selectNeighbor: { d in
                    let list = open
                    guard let i = list.firstIndex(where: { $0.id == tab.id }), list.indices.contains(i + d) else { return }
@@ -845,6 +887,9 @@ extension UTType {
     /// Private drag type for reordering Spaces in the bottom switcher (declared in Info.plist alongside
     /// com.melon.tab). Custom (not public.text) so a space drag never leaks into web/text drop targets.
     static let melonSpace = UTType(exportedAs: "com.melon.space")
+    /// A whole split group dragged by its sidebar pill (declared in Info.plist too). Its own type, so pane edges and
+    /// web pages, which take `com.melon.tab`, ignore it.
+    static let melonSplitGroup = UTType(exportedAs: "com.melon.splitgroup")
 }
 
 /// The space being dragged in the switcher — set synchronously in `.onDrag` (the async item-provider load
@@ -886,8 +931,14 @@ private struct TabDropDelegate: DropDelegate {
     let targetId: UUID
     var reorder: (UUID) -> Void
     var split: (UUID) -> Void
+    /// A split group dropped here moves as a whole.
+    var moveGroup: (UUID) -> Void = { _ in }
 
-    func validateDrop(info: DropInfo) -> Bool { TabDragState.dragged != nil || info.hasItemsConforming(to: [.melonTab]) }
+    static let types: [UTType] = [.melonTab, .melonSplitGroup]
+
+    func validateDrop(info: DropInfo) -> Bool {
+        TabDragState.dragged != nil || TabDragState.group != nil || info.hasItemsConforming(to: Self.types)
+    }
     func dropEntered(info: DropInfo) { TabDropIndicator.shared.set(targetId, bandMode(info)) }
     func dropUpdated(info: DropInfo) -> DropProposal? {
         TabDropIndicator.shared.set(targetId, bandMode(info)); return DropProposal(operation: .move)
@@ -899,7 +950,7 @@ private struct TabDropDelegate: DropDelegate {
         // near the top/bottom EDGE → reorder. The split band is kept NARROW (center ~40%) so ordinary
         // reorders aren't hijacked — and the row shows a ring vs an insertion bar so the intent is always
         // visible before you let go. A self-drop is always a reorder (you can't split a tab with itself).
-        guard TabDragState.dragged != targetId else { return .reorder }
+        guard TabDragState.dragged != targetId, TabDragState.draggedGroup == nil else { return .reorder }
         guard rowHeight > 1 else { return .reorder }
         let edge = rowHeight * 0.3
         let y = info.location.y
@@ -908,6 +959,11 @@ private struct TabDropDelegate: DropDelegate {
     func performDrop(info: DropInfo) -> Bool {
         let isSplit = (TabDropIndicator.shared.mode(for: targetId) == .split)
         TabDropIndicator.shared.clear()
+        if let g = TabDragState.draggedGroup {
+            TabDragState.group = nil
+            moveGroup(g)
+            return true
+        }
         let target = targetId
         return TabRow.loadDraggedID(info.itemProviders(for: [.melonTab])) { id in
             guard id != target else { return }
@@ -943,6 +999,7 @@ private struct TabRow: View {
     var addToNewFolder: () -> Void = {}
     var moveToFolder: (UUID?) -> Void = { _ in }
     var rename: (String) -> Void = { _ in }
+    var moveGroup: (UUID) -> Void = { _ in }
     @State private var hover = false
     @State private var rowHeight: CGFloat = 32
     @ObservedObject private var dropIndicator = TabDropIndicator.shared
@@ -1097,8 +1154,8 @@ private struct TabRow: View {
         .onDrag { TabDragState.dragged = tab.id; return Self.dragProvider(for: tab.id) } preview: {
             TabEntryDragView(tab: tab, accentHex: accentHex)
         }
-        .onDrop(of: [.melonTab], delegate: TabDropDelegate(rowHeight: rowHeight, targetId: tab.id,
-                                                       reorder: move, split: split))
+        .onDrop(of: TabDropDelegate.types, delegate: TabDropDelegate(rowHeight: rowHeight, targetId: tab.id,
+                                                                    reorder: move, split: split, moveGroup: moveGroup))
         .contextMenu {
             Button("Rename…") { startRename() }
             Button(tab.pinned ? "Unpin" : "Pin", action: pin)
@@ -1298,9 +1355,26 @@ private struct SplitGroupBody: View {
 
 private func paneTitle(_ tab: TabInfo) -> String { tab.title.isEmpty ? "New Tab" : tab.title }
 
+/// A pane's icon inside a split pill drags just that tab (out of the split, to another row or a pane edge); the rest of
+/// the pill drags the whole split.
+private struct PaneIconDrag: ViewModifier {
+    let tab: TabInfo
+    @Environment(\.spaceAccentHex) private var accentHex
+
+    func body(content: Content) -> some View {
+        content
+            .padding(3).contentShape(Rectangle()).padding(-3)   // a slightly bigger grab target than the 13–15 pt icon
+            .onDrag {
+                TabDragState.group = nil; TabDragState.dragged = tab.id
+                return TabRow.dragProvider(for: tab.id)
+            } preview: { TabEntryDragView(tab: tab, accentHex: accentHex) }
+    }
+}
+
 /// The grid's real shape: each pane a chip in its cell, sized by the split's fractions, so a pane spanning two rows is
 /// drawn two rows tall. Rows get a slightly shorter chip once there is more than one.
 private struct SplitMapView: View {
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
     let tree: PaneNode
     @ObservedObject var browser: BrowserModel
 
@@ -1344,7 +1418,7 @@ private struct SplitPaneChip: View {
             let showTitle = w >= (compact ? 74 : 82)
             let showClose = w >= 46 && hover
             HStack(spacing: showTitle ? 6 : 0) {
-                Favicon(tab: tab, size: compact ? 13 : 15)
+                Favicon(tab: tab, size: compact ? 13 : 15).modifier(PaneIconDrag(tab: tab))
                 if showTitle {
                     Text(paneTitle(tab))
                         .font(.system(size: compact ? 11.5 : 12))
@@ -1417,7 +1491,7 @@ private struct SplitPaneRow: View {
     var body: some View {
         HStack(spacing: 8) {
             SplitGlyph(tree: tree, lit: tab.id, ink: Theme.frameText(accentHex)).frame(width: 13, height: 10)
-            Favicon(tab: tab, size: 15)
+            Favicon(tab: tab, size: 15).modifier(PaneIconDrag(tab: tab))
             Text(paneTitle(tab)).font(.system(size: 12.5))
                 .foregroundStyle(active ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex))
                 .lineLimit(1).truncationMode(.tail)
@@ -1497,6 +1571,7 @@ private struct SplitCardCell: View {
             .overlay(Favicon(tab: tab, size: max(6, min(12, size.height - 4, size.width - 4))))
             .frame(width: size.width, height: size.height)
             .contentShape(Rectangle())
+            .modifier(PaneIconDrag(tab: tab))
             .onTapGesture(perform: focus)
             .onHover { hover = $0 }
             .help(paneTitle(tab))
@@ -1620,6 +1695,8 @@ private struct Favicon: View {
 struct TabEntryDragView: View {
     let tab: TabInfo
     var accentHex: String?
+    /// The other tabs coming along (a split dragged by its pill): shown as "+N".
+    var extra = 0
 
     var body: some View {
         HStack(spacing: 9) {
@@ -1628,6 +1705,10 @@ struct TabEntryDragView: View {
                 .font(.system(size: 13))
                 .foregroundStyle(Theme.frameText(accentHex))
                 .lineLimit(1).truncationMode(.tail)
+            if extra > 0 {
+                Spacer(minLength: 0)
+                Text("+\(extra)").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.frameTextMuted(accentHex))
+            }
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
         .frame(width: 210, alignment: .leading)
