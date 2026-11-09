@@ -7,19 +7,23 @@
  *   node tooling/release.mjs --notes notes.md --channel beta
  *   node tooling/release.mjs --dry-run          # build + sign everything, upload nothing
  *   node tooling/release.mjs --skip-build       # upload what dist/release/<version>/ already holds
+ *   node tooling/release.mjs --promote          # also issue it now (normally done from melon.surf/admin)
  *   node tooling/release.mjs --print-pubkey     # the release key's public half (pinned in the app + melon-core)
  *
  * Melon Cloud runs the release: `prepare` mints this version's build key (an official build needs it, or the cloud
  * refuses that version), `POST /v1/releases` hands out presigned upload URLs for the R2 bucket behind
- * updates.melon.surf, and `publish` makes the release visible to update checks once every file is in place.
- * Every artifact is signed here with the offline Ed25519 release key; clients refuse anything it didn't sign.
+ * updates.melon.surf. The upload only STAGES the release: installed apps see nothing until the update is issued
+ * from the admin panel (melon.surf/admin ▸ Releases), which re-verifies every file before switching, or here with
+ * --promote. Every artifact is signed here with the offline Ed25519 release key; clients refuse anything it didn't sign.
+ * The app ships twice: a zip the updater installs, and a notarized DMG the website offers for download.
  *
  * Configuration lives outside the repository in ~/.melon-release/config.json:
  *   { "cloudUrl": "https://melon.surf", "cloudPubkey": "<announcement key, npm run pubkey in melon-cloud>",
  *     "releaseToken": "<RELEASE_TOKEN from melon-cloud's .env>",
  *     "signingKey": "~/.melon-release/release-ed25519.pem",
  *     "coreTargets": [{ "os": "darwin", "arch": "arm64" }, { "os": "linux", "arch": "x64", "nativeHost": "SideProjects" }],
- *     "releaseIdentity": "Developer ID Application: … (TEAMID)" }   // optional; dev-signed without it
+ *     "releaseIdentity": "Developer ID Application: … (TEAMID)",   // optional; dev-signed without it
+ *     "notaryProfile": "melon-notary" }   // a `xcrun notarytool store-credentials` profile (tooling/release-mac.sh makes one)
  */
 import { execFileSync } from "node:child_process";
 import { createHash, createPrivateKey, createPublicKey, sign as edSign } from "node:crypto";
@@ -59,6 +63,21 @@ const targets = cfg.coreTargets ?? [{ os: "darwin", arch: "arm64" }];
 const out = join(root, "dist", "release", version);
 const appArch = "arm64";
 const appZip = join(out, `Melon-${version}-darwin-${appArch}.zip`);
+const appDmg = join(out, `Melon-${version}-darwin-${appArch}.dmg`);
+const notaryProfile = process.env.MELON_NOTARY_PROFILE || cfg.notaryProfile;
+// Apple's ticket service sometimes times out while stapling (error 68) after notarization succeeded: retry the staple.
+const staple = (p) => {
+  for (let i = 1; ; i++) {
+    try { return run("xcrun", ["stapler", "staple", p]); } catch (e) {
+      if (i === 3) throw e;
+      execFileSync("sleep", ["60"]);
+    }
+  }
+};
+const notarize = (p) => {
+  run("xcrun", ["notarytool", "submit", p, "--keychain-profile", notaryProfile, "--wait"]);
+  staple(p);
+};
 console.log(`==> Melon ${version} (${channel})${dry ? " — dry run" : ""}`);
 
 async function api(method, path, body) {
@@ -111,16 +130,33 @@ if (!flag("skip-build")) {
       ...(cfg.releaseIdentity ? { MELON_RELEASE_IDENTITY: cfg.releaseIdentity } : {}),
     },
   });
-  if (cfg.releaseIdentity && cfg.notaryProfile) {
-    console.log("==> notarizing");
+  const notarized = !!(cfg.releaseIdentity && notaryProfile);
+  if (notarized) {
+    console.log("==> notarizing the app");
     const z = join(out, "notarize.zip");
     run("ditto", ["-c", "-k", "--keepParent", appPath, z]);
-    run("xcrun", ["notarytool", "submit", z, "--keychain-profile", cfg.notaryProfile, "--wait"]);
-    run("xcrun", ["stapler", "staple", appPath]);
+    run("xcrun", ["notarytool", "submit", z, "--keychain-profile", notaryProfile, "--wait"]);
+    staple(appPath);
     rmSync(z, { force: true });
+  } else if (channel === "stable" && !dry && !flag("allow-unsigned")) {
+    throw new Error(`stable releases must be signed and notarized: set releaseIdentity + notaryProfile in ${cfgPath}`);
   }
   // ditto keeps the framework's symlinks, permissions and code signatures intact (zip(1) would not).
   run("ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", appPath, appZip], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
+
+  console.log("==> disk image");
+  const stage = join(out, "dmg");
+  rmSync(stage, { recursive: true, force: true });
+  mkdirSync(stage);
+  run("ditto", [appPath, join(stage, "Melon.app")]);
+  run("ln", ["-s", "/Applications", join(stage, "Applications")]);
+  run("hdiutil", ["create", "-volname", "Melon", "-srcfolder", stage, "-fs", "APFS", "-format", "ULFO", "-ov", appDmg]);
+  rmSync(stage, { recursive: true, force: true });
+  if (notarized) {
+    run("codesign", ["--force", "--timestamp", "--sign", cfg.releaseIdentity, appDmg]);
+    console.log("==> notarizing the disk image");
+    notarize(appDmg);
+  }
   rmSync(appPath, { recursive: true, force: true });
 }
 
@@ -135,11 +171,17 @@ for (const f of readdirSync(out).filter((n) => n.startsWith(`melon-core-${versio
 }
 if (!existsSync(appZip)) throw new Error(`missing ${appZip}`);
 const appDigest = await sha256(appZip);
-const appFiles = [{ path: appZip, os: "darwin", arch: appArch, name: basename(appZip), size: statSync(appZip).size, sha256: appDigest, sig: signFor("melon", "darwin", appArch, appDigest) }];
+const appFiles = [{ path: appZip, kind: "update", os: "darwin", arch: appArch, name: basename(appZip), size: statSync(appZip).size, sha256: appDigest, sig: signFor("melon", "darwin", appArch, appDigest) }];
+if (existsSync(appDmg)) {
+  const d = await sha256(appDmg);
+  appFiles.push({ path: appDmg, kind: "installer", os: "darwin", arch: appArch, name: basename(appDmg), size: statSync(appDmg).size, sha256: d, sig: signFor("melon", "darwin", appArch, d) });
+}
 for (const f of [...coreFiles, ...appFiles]) console.log(`    ${f.name}  ${(f.size / 1e6).toFixed(1)} MB  ${f.sha256.slice(0, 16)}…`);
 if (dry) { console.log(`==> dry run: built + signed in ${out}; nothing uploaded`); process.exit(0); }
 
-// ── upload + publish (melon-core first: an app must never be offered before the runtime it pins hosts to) ─────
+// ── upload + stage; --promote also publishes (melon-core first: an app must never be offered before the runtime
+// it pins hosts to). Without it the release waits for "Issue update" in melon.surf/admin. ─────────────────────────
+const promote = flag("promote");
 async function release(product, files) {
   const strip = ({ path, ...f }) => f;
   const { uploads } = await api("POST", "/v1/releases", { product, version, channel, notes, files: files.map(strip) });
@@ -150,9 +192,13 @@ async function release(product, files) {
     const h = Object.entries(u.headers ?? {}).flatMap(([k, v]) => ["-H", `${k}: ${v}`]);
     run("curl", ["-fS", "--retry", "3", "--progress-bar", "-X", "PUT", ...h, "-T", f.path, u.url, "-o", "/dev/null"]);
   }
-  await api("POST", `/v1/releases/${product}/${encodeURIComponent(version)}/publish`);
-  console.log(`==> published ${product} ${version}`);
+  if (promote) {
+    await api("POST", `/v1/releases/${product}/${encodeURIComponent(version)}/publish`);
+    console.log(`==> published ${product} ${version}`);
+  } else console.log(`==> staged ${product} ${version}`);
 }
 await release("melon-core", coreFiles);
 await release("melon", appFiles);
-console.log(`\nMelon ${version} is live on the ${channel} channel. Running copies pick it up within the hour.`);
+console.log(promote
+  ? `\nMelon ${version} is live on the ${channel} channel. Running copies pick it up within the hour.`
+  : `\nMelon ${version} is staged. Installed apps still see the current version: issue the update from ${cloud}/admin.`);
