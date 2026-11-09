@@ -78,7 +78,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // App
         let appMenu = sub(main, "Melon")
         add(appMenu, "About Melon", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
-        add(appMenu, "Check for Updates…", #selector(AppDelegate.checkForUpdatesCommand(_:)), target: self)
+        if Updater.isAvailable {
+            add(appMenu, "Check for Updates…", #selector(AppDelegate.checkForUpdatesCommand(_:)), target: self)
+        }
         appMenu.addItem(.separator())
         add(appMenu, "Settings…", #selector(MainWindowController.showSettingsCommand(_:)), ",", target: wc)
         add(appMenu, "Passwords…", #selector(MainWindowController.showPasswordsCommand(_:)), target: wc)

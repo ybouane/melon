@@ -106,8 +106,12 @@ final class Updater: ObservableObject {
         return try? Curve25519.Signing.PublicKey(rawRepresentation: raw)
     }
 
+    /// Whether this build can update itself at all. A self-build has no feed or release key, so every update surface
+    /// (the menu item, the Settings section) is left out rather than explained.
+    static var isAvailable: Bool { feedURL != nil && releaseKey != nil }
+
     static var disabledReason: String? {
-        if feedURL == nil || releaseKey == nil { return "This build of Melon doesn't update itself. Official builds do." }
+        if !isAvailable { return "Updates aren't available in this build." }
         if Bundle.main.bundlePath.contains("/AppTranslocation/") {
             return "Move Melon to your Applications folder to get updates."
         }

@@ -146,7 +146,7 @@ private struct SettingsView: View {
     var body: some View {
         Form {
             AccountSection()
-            UpdatesSection()
+            if Updater.isAvailable { UpdatesSection() }
             Section("Search") {
                 Picker("Search engine", selection: $prefs.searchEngine) {
                     Text("Google").tag("Google"); Text("Bing").tag("Bing")
