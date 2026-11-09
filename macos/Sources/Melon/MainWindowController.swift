@@ -166,7 +166,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     guard let self else { return }
                     let open = self.browser.visibleTabs.filter { !$0.pinned }
                     if let last = open.last {
-                        self.browser.newFolder(named: "Work Stuff", containing: last.id)
+                        self.browser.newFolder(named: "Work Stuff", containing: last.id, edit: false)
                         NSLog("[Melon] folder-test: created 'Work Stuff' with \(last.title.prefix(16)); folders=\(self.browser.visibleFolders.count)")
                     }
                 }

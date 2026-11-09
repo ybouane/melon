@@ -868,13 +868,16 @@ final class BrowserModel: ObservableObject {
 
     /// Create a folder in the current Space and optionally move a tab into it. Returns the folder id.
     @discardableResult
-    func newFolder(named name: String = "New Folder", containing tabId: UUID? = nil) -> UUID {
+    func newFolder(named name: String = "New Folder", containing tabId: UUID? = nil, edit: Bool = true) -> UUID {
         let f = TabFolder(id: UUID(), name: name, spaceId: currentSpaceId)
         folders.append(f)
         if let tabId { setFolder(tabId, f.id) }
         persistSession()
+        if edit { renamingFolderId = f.id }   // a new folder opens with its name ready to type, as in Arc
         return f.id
     }
+    /// The folder whose name the sidebar is editing in place.
+    @Published var renamingFolderId: UUID?
     /// Put a tab into a folder (or nil to ungroup it).
     func setFolder(_ tabId: UUID, _ folderId: UUID?) {
         guard let i = tabs.firstIndex(where: { $0.id == tabId }) else { return }

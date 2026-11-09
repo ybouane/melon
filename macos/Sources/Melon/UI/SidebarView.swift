@@ -250,12 +250,41 @@ struct SidebarView: View {
 
     // MARK: - Space header
 
+    @State private var renamingSpace = false
+    @State private var spaceDraft = ""
+    @FocusState private var spaceNameFocused: Bool
+
+    private func startSpaceRename() {
+        guard let sp = activeSpace else { return }
+        spaceDraft = sp.name; renamingSpace = true
+        DispatchQueue.main.async { spaceNameFocused = true }
+    }
+    private func commitSpaceRename() {
+        guard renamingSpace else { return }
+        renamingSpace = false
+        let name = spaceDraft.trimmingCharacters(in: .whitespaces)
+        if let sp = activeSpace, !name.isEmpty, name != sp.name { model.renameSpace(sp.id, to: name) }
+    }
+
     private var spaceHeader: some View {
         HStack(spacing: 7) {
             SpaceIconView(icon: activeSpace?.icon, size: 12)
-            Text(activeSpace?.name ?? "Melon")
-                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.frameTextMuted(spaceAccent))
-                .lineLimit(1)
+            if renamingSpace {
+                TextField("Space name", text: $spaceDraft)
+                    .textFieldStyle(.plain).font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.frameText(spaceAccent))
+                    .focused($spaceNameFocused)
+                    .onSubmit { commitSpaceRename() }
+                    .onExitCommand { renamingSpace = false }
+                    .onChange(of: spaceNameFocused) { f in if !f { commitSpaceRename() } }
+            } else {
+                // Double-click the name to rename the Space in place, like a tab or a folder.
+                Text(activeSpace?.name ?? "Melon")
+                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.frameTextMuted(spaceAccent))
+                    .lineLimit(1)
+                    .onTapGesture(count: 2) { startSpaceRename() }
+                    .help("Double-click to rename")
+            }
             Spacer(minLength: 4)
             if let sp = activeSpace, sp.folder?.ssh != nil || sp.folder?.environmentId != nil {
                 RemoteStatusPill(conn: model.remoteConn[sp.id], accentHex: spaceAccent,
@@ -263,9 +292,29 @@ struct SidebarView: View {
             }
         }
         .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 5)
+        .contentShape(Rectangle())
+        .contextMenu { sidebarMenu }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
         .accessibilityLabel("Space: \(activeSpace?.name ?? "Melon")")
+        .accessibilityAction(named: "Rename Space") { startSpaceRename() }
+    }
+
+    /// Right-click on the sidebar's empty space (Arc): make things in this Space, or change the Space itself.
+    @ViewBuilder private var sidebarMenu: some View {
+        Button("New Tab") { openCommandBar(.newTab) }
+        if !browser.isPrivateWindow {
+            Button("New Folder") { browser.newFolder() }
+            Button("New Split View") { browser.toggleSplit() }
+            Divider()
+            if let sp = activeSpace {
+                Button("Edit Space…") { editSpace(sp) }
+                Button("Rename Space") { startSpaceRename() }
+            }
+            Button("New Space…", action: onNewSpace)
+        }
+        Divider()
+        Button("Hide Sidebar", action: onToggleSidebar)
     }
 
     // MARK: - Tab list
@@ -282,9 +331,8 @@ struct SidebarView: View {
                     // Folders (Arc-style groups) first, each collapsible with its tabs nested.
                     ForEach(browser.visibleFolders) { folder in
                         let folderTabs = open.filter { $0.folderId == folder.id }
-                        FolderRow(folder: folder, count: folderTabs.count,
+                        FolderRow(folder: folder, count: folderTabs.count, browser: browser,
                                   toggle: { browser.toggleFolder(folder.id) },
-                                  rename: { promptRenameFolder(folder) },
                                   delete: { browser.deleteFolder(folder.id) },
                                   newTabInside: { let id = browser.newTab(); browser.setFolder(id, folder.id) },
                                   dropTab: { browser.setPinned($0, false); browser.setFolder($0, folder.id) })
@@ -484,16 +532,6 @@ struct SidebarView: View {
                })
     }
 
-    private func promptRenameFolder(_ folder: TabFolder) {
-        let alert = NSAlert()
-        alert.messageText = "Rename Folder"
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 22))
-        field.stringValue = folder.name
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Rename"); alert.addButton(withTitle: "Cancel")
-        if alert.runModal() == .alertFirstButtonReturn { browser.renameFolder(folder.id, to: field.stringValue) }
-    }
-
     private func textPrompt(_ title: String, _ info: String, _ initial: String) -> String? {
         let alert = NSAlert(); alert.messageText = title; alert.informativeText = info
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 22)); field.stringValue = initial
@@ -543,7 +581,7 @@ struct SidebarView: View {
                 select: { id in model.activeSpaceId = id; browser.currentSpaceId = id },
                 onNew: onNewSpace,
                 browser: browser,
-                edit: { editSpace($0) }, rename: { promptRenameSpace($0) }, delete: { confirmDeleteSpace($0) })
+                edit: { editSpace($0) }, rename: { sp in sp.id == model.activeSpaceId ? startSpaceRename() : promptRenameSpace(sp) }, delete: { confirmDeleteSpace($0) })
             .padding(.horizontal, 8).padding(.vertical, 9)
         }
     }
@@ -1223,46 +1261,75 @@ private struct TabRow: View {
     }
 }
 
-/// A collapsible Arc-style tab folder header. Click to expand/collapse; drop a tab onto it to add it.
+/// A collapsible Arc-style tab folder header. Click to expand/collapse, double-click the name (or Rename…) to rename it in
+/// place; drop a tab onto it to add it.
 private struct FolderRow: View {
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
     let folder: TabFolder
     let count: Int
+    @ObservedObject var browser: BrowserModel
     var toggle: () -> Void
-    var rename: () -> Void
     var delete: () -> Void
     var newTabInside: () -> Void
     var dropTab: (UUID) -> Void
     @State private var hover = false
     @State private var dropTargeted = false
+    @State private var draft = ""
+    @FocusState private var nameFocused: Bool
+    @Environment(\.spaceAccentHex) private var accentHex
+
+    private var editing: Bool { browser.renamingFolderId == folder.id }
+
+    private func startRename() { browser.renamingFolderId = folder.id }
+    private func commitRename() {
+        guard editing else { return }
+        browser.renameFolder(folder.id, to: draft.trimmingCharacters(in: .whitespaces))
+        browser.renamingFolderId = nil
+    }
 
     var body: some View {
         HStack(spacing: 7) {
             Image(systemName: folder.collapsed ? "chevron.right" : "chevron.down")
-                .font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textFaint).frame(width: 10)
-            Image(systemName: "folder").font(.system(size: 11)).foregroundStyle(Theme.textMuted)
-            Text(folder.name).font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Theme.textMuted).lineLimit(1)
-            Spacer(minLength: 0)
-            Text("\(count)").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                .font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.frameTextFaint(accentHex)).frame(width: 10)
+            Image(systemName: folder.collapsed ? "folder" : "folder.fill").font(.system(size: 11))
+                .foregroundStyle(Theme.frameTextMuted(accentHex))
+            if editing {
+                TextField("Folder name", text: $draft)
+                    .textFieldStyle(.plain).font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.frameText(accentHex))
+                    .focused($nameFocused)
+                    .onSubmit { commitRename() }
+                    .onExitCommand { browser.renamingFolderId = nil }   // Esc keeps the old name
+                    .onChange(of: nameFocused) { f in if !f { commitRename() } }
+                    .onAppear { draft = folder.name; DispatchQueue.main.async { nameFocused = true } }
+            } else {
+                Text(folder.name).font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.frameTextMuted(accentHex)).lineLimit(1)
+                Spacer(minLength: 0)
+                Text("\(count)").font(.system(size: 11)).foregroundStyle(Theme.frameTextFaint(accentHex))
+            }
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 8)
-            .fill(dropTargeted ? Theme.elevatedHover : (hover ? Theme.elevated : .clear)))
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(dropTargeted || hover || editing ? Theme.framePill(accentHex, active: dropTargeted) : .clear))
         .contentShape(Rectangle())
-        .onTapGesture(perform: toggle)
+        .onTapGesture(count: 2) { if !editing { startRename() } }
+        .onTapGesture { if !editing { toggle() } }
         .a11yButton("Folder \(folder.name), \(count) \(count == 1 ? "tab" : "tabs")",
                     value: folder.collapsed ? "collapsed" : "expanded", hint: "Expands or collapses the folder",
                     activate: toggle,
-                    actions: [A11yAction("New Tab in Folder", newTabInside), A11yAction("Rename Folder", rename),
-                              A11yAction("Delete Folder", delete)])
+                    actions: [A11yAction("New Tab in Folder", newTabInside), A11yAction("Rename Folder", startRename),
+                              A11yAction("Delete Folder", delete)],
+                    enabled: !editing)
         .a11yKeyboard(cornerRadius: 8, activate: toggle)
         .onHover { hover = $0 }
+        .help(editing ? "" : "Double-click to rename")
         .onDrop(of: [.melonTab], isTargeted: $dropTargeted) { providers in
             TabRow.loadDraggedID(providers, dropTab)
         }
         .contextMenu {
             Button("New Tab in Folder", action: newTabInside)
-            Button("Rename…", action: rename)
+            Button("Rename…", action: startRename)
             Divider()
             Button("Delete Folder", action: delete)
         }
