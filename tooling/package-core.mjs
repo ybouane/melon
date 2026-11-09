@@ -24,7 +24,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash, createPrivateKey, sign as edSign } from "node:crypto";
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { arch as hostArch, platform as hostPlatform } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -130,7 +130,7 @@ const prune = (dir) => {
     if (e.isSymbolicLink()) {
       let real = null;
       try { real = realpathSync(p); } catch { /* dangling */ }
-      if (!real || !(real === stageReal || real.startsWith(stageReal + "/"))) rmSync(p, { force: true });
+      if (!real || !(real === stageReal || real.startsWith(stageReal + "/"))) unlinkSync(p);   // rmSync refuses a link to a directory on Node 25
     } else if (e.isDirectory()) prune(p);
   }
 };
