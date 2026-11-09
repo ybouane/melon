@@ -4,6 +4,8 @@ import AppKit
 // loop and embed SwiftUI islands via NSHostingController. Top-level code runs on the main
 // thread at launch, so we assume main-actor isolation to construct the (main-actor) delegate.
 MainActor.assumeIsolated {
+    BundleIDMigration.run()   // before anything reads a setting
+
     // Portless transport: choose a unix-socket path for the Core BEFORE anything starts, so all three
     // consumers agree — the engine's melon:// URLLoaderFactory (getenv in the browser process), the
     // Core child (inherits it via CoreProcess), and the native CoreSocket client. Setting it here also
