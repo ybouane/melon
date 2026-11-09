@@ -9,6 +9,10 @@ enum Branding {
 
     /// The logo as an NSImage, for native SwiftUI/AppKit surfaces.
     static let logoImage: NSImage = {
+        // The build's own mark (watermelon or titanium), from BrandLogo.png; the embedded watermelon is the fallback.
+        if let url = Bundle.main.url(forResource: "BrandLogo", withExtension: "png"), let img = NSImage(contentsOf: url) {
+            return img
+        }
         if let comma = logoDataURI.firstIndex(of: ","),
            let data = Data(base64Encoded: String(logoDataURI[logoDataURI.index(after: comma)...])),
            let img = NSImage(data: data) {

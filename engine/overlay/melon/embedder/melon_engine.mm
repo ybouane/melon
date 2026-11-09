@@ -2676,8 +2676,16 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
     // (1) Brand the product LOGO across EVERY chrome:// page (About, version, … otherwise show
     // Chromium's logo). Swap any product-logo <img>/<picture> to the embedded Melon logo, walking shadow
     // roots; bounded passes (no MutationObserver) so the WebUI doesn't hang.
-    const std::u16string kLogoDataURL =
-        u"data:image/png;base64," + base::UTF8ToUTF16(std::string(melon::kMelonLogoPngBase64));
+    // The build drops the mark that matches it (watermelon for official builds, titanium for self-builds) into the
+    // app as BrandLogo.png; the embedded copy is the fallback.
+    static const base::NoDestructor<std::u16string> kBrandLogo([] {
+      NSString* path = [[NSBundle mainBundle] pathForResource:@"BrandLogo" ofType:@"png"];
+      NSData* data = path ? [NSData dataWithContentsOfFile:path] : nil;
+      std::string b64 = data.length ? base::SysNSStringToUTF8([data base64EncodedStringWithOptions:0])
+                                    : std::string(melon::kMelonLogoPngBase64);
+      return u"data:image/png;base64," + base::UTF8ToUTF16(b64);
+    }());
+    const std::u16string& kLogoDataURL = *kBrandLogo;
     std::u16string logoJS =
         u"(function(){var L='" + kLogoDataURL +
         uR"MELONLOGO(';function swap(r){if(!r||!r.querySelectorAll)return;var q=r.querySelectorAll('#product-logo,#logo,img.product-logo,picture img,img[src*="chrome://theme"],img[src*="product_logo"]');for(var i=0;i<q.length;i++){if(q[i].tagName==='IMG'){q[i].src=L;q[i].removeAttribute('srcset');}}var s=r.querySelectorAll('picture source');for(var k=0;k<s.length;k++)s[k].srcset=L;var e=r.querySelectorAll('*');for(var j=0;j<e.length;j++)if(e[j].shadowRoot)swap(e[j].shadowRoot);}[0,250,700,1500].forEach(function(d){setTimeout(function(){try{swap(document.documentElement);}catch(x){}},d);});})();)MELONLOGO";

@@ -137,6 +137,10 @@ if [ -f "$LOGO" ]; then
     echo "==> app icon: iconutil failed (skipping)"
   fi
   rm -rf "$(dirname "$ICONSET")"
+  # The same mark for everything drawn inside the app (chrome:// page logos, About, Melon's own pages), so a build
+  # never shows the other build's logo.
+  sips -z 192 192 "$LOGO" --out "$APP/Contents/Resources/BrandLogo.png" >/dev/null 2>&1 \
+    && echo "==> brand logo: BrandLogo.png from ${LOGO#$ROOT/}"
 fi
 
 # Melon Cloud keys (official builds only) were resolved above into CLOUD_PLIST; a self-build embeds none.
