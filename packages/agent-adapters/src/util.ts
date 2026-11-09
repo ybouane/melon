@@ -1,7 +1,8 @@
 /** Small async/stream utilities shared by the adapters. */
 import { spawn } from "node:child_process";
+import { readFileSync, statSync } from "node:fs";
 import { access, constants } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
 
 /**
  * A push-driven async queue: producers call push()/close(); consumers `for await`.
@@ -112,4 +113,55 @@ export function spawnLines(
     write: (data: string) => child.stdin?.write(data),
     kill: (signal?: NodeJS.Signals) => child.kill(signal ?? "SIGTERM"),
   };
+}
+
+// ── Images ────────────────────────────────────────────────────────────────────────────────────────
+
+const IMAGE_MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+/** The image type a path names, for the formats every provider accepts (png, jpeg, gif, webp). */
+export function imageMime(path: string): string | undefined {
+  return IMAGE_MIME[(/\.([a-z0-9]+)$/i.exec(path)?.[1] ?? "").toLowerCase()];
+}
+
+const ATTACHED_RE = /^\[Attached image: (.+)\]$/gm;
+/** Images the composer attached to a message (`[Attached image: <path>]` lines), resolved against the run's folder.
+ *  The lines stay in the text too, so a harness that can't take image input still finds the files. */
+export function attachedImagePaths(text: string, cwd: string): string[] {
+  return [...text.matchAll(ATTACHED_RE)].map((m) => m[1]!.trim()).filter((p) => imageMime(p)).map((p) => (isAbsolute(p) ? p : resolve(cwd, p)));
+}
+
+/** Read attached images as base64 for a provider that takes them inline; missing or oversized files are skipped. */
+export function readImages(paths: string[], maxBytes = 10 * 1024 * 1024): Array<{ mime: string; data: string }> {
+  const out: Array<{ mime: string; data: string }> = [];
+  for (const p of paths) {
+    try {
+      if (statSync(p).size > maxBytes) continue;
+      out.push({ mime: imageMime(p)!, data: readFileSync(p).toString("base64") });
+    } catch {
+      /* not on this machine (a remote run) or unreadable: the path in the text still points at it */
+    }
+  }
+  return out;
+}
+
+/** Split a tool result into its text and the images inside it (Anthropic `image` blocks, MCP `image` content,
+ *  Codex `inputImage` data URLs), so the transcript keeps readable text and the UI can draw the pictures. */
+export function splitResultImages(result: unknown): { result: unknown; images: Array<{ mime: string; data: string }> } {
+  if (!Array.isArray(result)) return { result, images: [] };
+  const images: Array<{ mime: string; data: string }> = [];
+  const rest: unknown[] = [];
+  for (const b of result as Array<Record<string, unknown>>) {
+    const src = b?.source as { type?: string; media_type?: string; data?: string } | undefined;
+    const url = typeof b?.imageUrl === "string" ? b.imageUrl : typeof b?.image_url === "string" ? b.image_url : undefined;
+    const dataUrl = url && /^data:([^;,]+);base64,(.*)$/s.exec(url);
+    if (b?.type === "image" && src?.type === "base64" && src.data) images.push({ mime: src.media_type ?? "image/png", data: src.data });
+    else if (b?.type === "image" && typeof b.data === "string") images.push({ mime: String(b.mimeType ?? "image/png"), data: b.data });
+    else if (dataUrl) images.push({ mime: dataUrl[1]!, data: dataUrl[2]! });
+    else rest.push(b);
+  }
+  if (!images.length) return { result, images };
+  const text = rest.every((b) => ["text", "inputText"].includes(String((b as { type?: string })?.type)))
+    ? rest.map((b) => String((b as { text?: unknown }).text ?? "")).join("\n")
+    : rest;
+  return { result: text, images };
 }

@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import type { AdapterCaps, AdapterId, AgentAdapter, AgentEvent, AgentQuestion, AgentRequest, PermissionDecision } from "@melon/types";
 import { findClaudeBinary } from "./detect.js";
 import { redactSecrets } from "./redact.js";
-import { AsyncQueue } from "./util.js";
+import { AsyncQueue, attachedImagePaths, readImages, splitResultImages } from "./util.js";
 
 interface AnthropicBlock {
   type: string;
@@ -36,13 +36,16 @@ interface SdkMessage {
   is_error?: boolean;
   errors?: string[];
   message?: { role?: string; content?: AnthropicBlock[] | string; usage?: SdkMessage["usage"] };
-  event?: { type?: string; delta?: { type?: string; text?: string } };
+  event?: { type?: string; delta?: { type?: string; text?: string; thinking?: string } };
   model?: string;
 }
 
-/** A SDKUserMessage envelope the Agent SDK accepts as a turn. */
-function userTurn(text: string, priority?: "now"): unknown {
-  return { type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, ...(priority ? { priority } : {}) };
+/** A SDKUserMessage envelope the Agent SDK accepts as a turn. Attached images go in as image blocks ahead of the text. */
+function userTurn(text: string, priority?: "now", images: Array<{ mime: string; data: string }> = []): unknown {
+  const content = images.length
+    ? [...images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.mime, data: i.data } })), { type: "text", text }]
+    : text;
+  return { type: "user", message: { role: "user", content }, parent_tool_use_id: null, ...(priority ? { priority } : {}) };
 }
 
 /** Map one Claude Agent SDK message to normalized AgentEvents. */
@@ -66,9 +69,11 @@ export function mapClaudeMessage(raw: unknown): AgentEvent[] {
       }
       break;
     case "stream_event":
-      // Token streaming (premium). Only text deltas are surfaced.
+      // Token streaming: answer text and reasoning.
       if (msg.event?.type === "content_block_delta" && msg.event.delta?.type === "text_delta" && msg.event.delta.text) {
         out.push({ t: "delta", text: msg.event.delta.text });
+      } else if (msg.event?.type === "content_block_delta" && msg.event.delta?.type === "thinking_delta" && msg.event.delta.thinking) {
+        out.push({ t: "thinking_delta", text: msg.event.delta.thinking });
       }
       break;
     case "assistant": {
@@ -97,8 +102,10 @@ export function mapClaudeMessage(raw: unknown): AgentEvent[] {
       const content = msg.message?.content;
       if (Array.isArray(content)) {
         for (const b of content) {
-          if (b.type === "tool_result")
-            out.push({ t: "tool_result", id: b.tool_use_id ?? "", result: b.content, isError: b.is_error });
+          if (b.type === "tool_result") {
+            const { result, images } = splitResultImages(b.content);
+            out.push({ t: "tool_result", id: b.tool_use_id ?? "", result, isError: b.is_error, ...(images.length ? { images } : {}) });
+          }
         }
       }
       break;
@@ -183,6 +190,12 @@ export class ClaudeAdapter implements AgentAdapter {
   private perms = new Map<string, (allow: boolean, remember: boolean, answers?: Record<string, string[]>, reason?: string) => void>();
   private started = false;
   private plan = new ClaudePlanTracker();
+  private cwd = ".";
+
+  /** A user turn with its attached images inline (local runs; a remote host reads them by path instead). */
+  private turn(text: string, priority?: "now"): unknown {
+    return userTurn(text, priority, this.remote() ? [] : readImages(attachedImagePaths(text, this.cwd)));
+  }
 
   capabilities(): AdapterCaps {
     return { mcp: true, subagents: true, streaming: true, permissions: true, resume: true };
@@ -196,7 +209,8 @@ export class ClaudeAdapter implements AgentAdapter {
   start(req: AgentRequest): AsyncIterable<AgentEvent> {
     if (this.started) return this.out;
     this.started = true;
-    this.input.push(userTurn(req.prompt)); // first turn
+    this.cwd = req.cwd;
+    this.input.push(this.turn(req.prompt)); // first turn
     const permissionMode =
       typeof req.extra?.["permissionMode"] === "string" ? (req.extra["permissionMode"] as string) : "default";
     let stderrTail = "";
@@ -231,7 +245,8 @@ export class ClaudeAdapter implements AgentAdapter {
         const thinkingOn = req.extra?.["thinking"] !== false;
         const effort = typeof req.extra?.["effort"] === "string" ? (req.extra["effort"] as string) : "high";
         options.effort = ["low", "medium", "high", "xhigh", "max"].includes(effort) ? effort : "high";
-        options.thinking = thinkingOn ? { type: "adaptive" } : { type: "disabled" };
+        // Summarized, so the reasoning comes back as text the work log can show (newer models omit it by default).
+        options.thinking = thinkingOn ? { type: "adaptive", display: "summarized" } : { type: "disabled" };
         // The CLI's last stderr words explain most start-up failures (bad flags, root refusal); keep a tail for them.
         options.stderr = (d: string) => {
           stderrTail = (stderrTail + d).slice(-2000);
@@ -334,12 +349,12 @@ export class ClaudeAdapter implements AgentAdapter {
     // A follow-up turn → reflect processing immediately (the official SDK has no per-turn "start" signal,
     // so without this the UI stayed on "done" while the next turn was actually running).
     this.out.push({ t: "status", state: "thinking" });
-    this.input.push(userTurn(text));
+    this.input.push(this.turn(text));
   }
 
   /** Into the running turn: Claude Code picks a `priority: "now"` message up at its next step. */
   steer(text: string): void {
-    this.input.push(userTurn(text, "now"));
+    this.input.push(this.turn(text, "now"));
   }
 
   setModel(model: string): void {

@@ -172,6 +172,10 @@ export interface RpcMethods {
     params: { runId: AgentRunId; afterSeq?: number };
     result: { events: { seq: number; ts: number; event: AgentEvent }[]; headSeq: number };
   };
+  /** An image a tool returned (`AgentImage.ref`), as a data URL. */
+  "agents.media": { params: { runId: AgentRunId; ref: string }; result: { dataUrl: string } };
+  /** An image file the run's agent referred to (anywhere on this machine, image types only), as a data URL. */
+  "agents.readImage": { params: { runId: AgentRunId; path: string }; result: { dataUrl: string } };
   "agents.permission": {
     params: { runId: AgentRunId; requestId: string; decision: PermissionDecision };
     result: void;

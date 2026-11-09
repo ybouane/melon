@@ -13,6 +13,7 @@ export { CodexAdapter, mapCodexItem, codexPolicyFor } from "./codex.js";
 export { CursorAdapter } from "./cursor.js";
 export { OpenCodeAdapter } from "./opencode.js";
 export { MockAdapter } from "./mock.js";
+export { imageMime } from "./util.js";
 export { createAdapter } from "./registry.js";
 export { MODELS, resolveModel, availableModels, harnessBinary, availablePlatforms, detectModels, type ModelSpec } from "./models.js";
 export { AsyncQueue, which, lineSplitter, spawnLines, type SpawnedProc } from "./util.js";

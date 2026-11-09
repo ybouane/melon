@@ -106,26 +106,39 @@ export interface AgentQuestion {
   secret?: boolean;
 }
 
-/** Normalized event stream every adapter emits (PLAN.md §7.1). */
-export type AgentEvent =
+/** An image a tool returned: inline base64 from the adapter; the Core moves it to a file and keeps only `ref`. */
+export interface AgentImage {
+  mime: string;
+  data?: string;
+  /** Name of the stored copy, read back with `agents.media`. */
+  ref?: string;
+  /** Where it lives on disk, when the image is a file the agent looked at. */
+  path?: string;
+}
+
+/** Normalized event stream every adapter emits (PLAN.md §7.1). `at` is when the Core received it (epoch ms). */
+export type AgentEvent = (
   | { t: "message"; role: "user" | "assistant" | "system"; text: string }
   /** A streaming assistant-text delta for the in-progress turn (premium token streaming). */
   | { t: "delta"; text: string }
   | { t: "tool_call"; tool: string; args: unknown; id: string }
-  | { t: "tool_result"; id: string; result: unknown; isError?: boolean }
+  | { t: "tool_result"; id: string; result: unknown; isError?: boolean; images?: AgentImage[] }
   | { t: "rate_limit"; status: "allowed" | "allowed_warning" | "rejected"; window?: string; /** epoch ms */ resetsAt?: number; /** 0–1 */ utilization?: number }
   | { t: "question"; id: string; questions: AgentQuestion[] }
   | { t: "permission_request"; id: string; tool: string; args: unknown; scope?: string; reason?: string }
   | { t: "usage"; inputTokens: number; outputTokens: number; costUsd?: number; contextTokens?: number; contextWindow?: number }
   /** The agent's reasoning summary (streamed). Shown collapsed in the work log. */
   | { t: "thinking"; text: string }
+  /** Reasoning as it streams; the matching `thinking` event replaces what streamed. */
+  | { t: "thinking_delta"; text: string }
   /** The agent's own checklist (Codex plan updates, Claude TodoWrite). Replaces the previous plan. */
   | { t: "plan"; steps: Array<{ text: string; status: "pending" | "in_progress" | "completed" }>; explanation?: string }
   /** Unified diff of everything the current turn changed so far. */
   | { t: "diff"; diff: string; /** Tree id of the files before the turn: pass to agents.revert to undo it. */ checkpoint?: string }
   | { t: "file_changed"; path: string; kind: "create" | "modify" | "delete" }
   | { t: "status"; state: AgentState }
-  | { t: "session"; sessionId: string };
+  | { t: "session"; sessionId: string }
+) & { at?: number };
 
 export interface AdapterCaps {
   mcp: boolean;

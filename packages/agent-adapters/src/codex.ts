@@ -9,7 +9,7 @@
 import type { AdapterCaps, AdapterId, AgentAdapter, AgentEvent, AgentQuestion, AgentRequest, PermissionDecision } from "@melon/types";
 import { CodexRpcClient, CodexRpcError } from "./codexRpc.js";
 import { findCodexBinary } from "./detect.js";
-import { AsyncQueue } from "./util.js";
+import { AsyncQueue, attachedImagePaths, imageMime, splitResultImages } from "./util.js";
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === "object" ? (v as Obj) : {});
@@ -101,13 +101,35 @@ export function mapCodexItem(item: Obj, phase: "started" | "completed"): AgentEv
     case "mcpToolCall": {
       const tool = `mcp__${str(item.server) ?? "mcp"}__${str(item.tool) ?? "tool"}`;
       if (phase === "started") out.push({ t: "tool_call", tool, args: item.arguments, id });
-      else out.push({ t: "tool_result", id, result: item.error ? obj(item.error).message ?? item.error : item.result, isError: Boolean(item.error) });
+      else if (item.error) out.push({ t: "tool_result", id, result: obj(item.error).message ?? item.error, isError: true });
+      else {
+        const { result, images } = splitResultImages(obj(item.result).content ?? item.result);
+        out.push({ t: "tool_result", id, result, ...(images.length ? { images } : {}) });
+      }
       break;
     }
     case "dynamicToolCall":
       if (phase === "started") out.push({ t: "tool_call", tool: str(item.tool) ?? "tool", args: item.arguments, id });
-      else out.push({ t: "tool_result", id, result: item.contentItems, isError: item.success === false });
+      else {
+        const { result, images } = splitResultImages(item.contentItems);
+        out.push({ t: "tool_result", id, result, isError: item.success === false, ...(images.length ? { images } : {}) });
+      }
       break;
+    case "imageView": {
+      // Codex looked at an image file: shown like Claude's Read of one, with the picture.
+      const path = str(item.path) ?? "";
+      if (phase === "started") out.push({ t: "tool_call", tool: "Read", args: { file_path: path }, id });
+      else out.push({ t: "tool_result", id, result: "", images: [{ mime: imageMime(path) ?? "image/png", path }] });
+      break;
+    }
+    case "imageGeneration": {
+      const prompt = str(item.revisedPrompt) ?? "image";
+      const path = str(item.savedPath);
+      if (phase === "started") out.push({ t: "tool_call", tool: "GenerateImage", args: { prompt }, id });
+      else if (item.status === "failed" || !path) out.push({ t: "tool_result", id, result: str(obj(item.failure).message) ?? "The image wasn't generated.", isError: true });
+      else out.push({ t: "tool_result", id, result: path, images: [{ mime: imageMime(path) ?? "image/png", path }] });
+      break;
+    }
     case "webSearch":
       if (phase === "started") out.push({ t: "tool_call", tool: "WebSearch", args: { query: str(item.query) ?? "" }, id });
       else out.push({ t: "tool_result", id, result: item.results ?? "" });
@@ -138,7 +160,6 @@ export class CodexAdapter implements AgentAdapter {
   private questions = new Map<string, (answers: Record<string, string[]> | null) => void>();
   /** File-change items by id, so an approval request can show what the patch touches. */
   private patches = new Map<string, Obj>();
-  private reasoningBuf = "";
   private started = false;
   private closed = false;
 
@@ -220,6 +241,11 @@ export class CodexAdapter implements AgentAdapter {
     this.out.close();
   }
 
+  /** Turn input: attached images as local files Codex reads itself (on whichever machine it runs), then the text. */
+  private input(text: string): Obj[] {
+    return [...attachedImagePaths(text, this.cwd).map((path) => ({ type: "localImage", path })), { type: "text", text, text_elements: [] }];
+  }
+
   private async runTurn(text: string): Promise<void> {
     if (!this.client || !this.threadId) return;
     this.turnActive = true;
@@ -227,7 +253,7 @@ export class CodexAdapter implements AgentAdapter {
     const pol = codexPolicyFor(this.permissionMode);
     const params: Obj = {
       threadId: this.threadId,
-      input: [{ type: "text", text, text_elements: [] }],
+      input: this.input(text),
       approvalPolicy: pol.approvalPolicy,
       sandboxPolicy: pol.sandboxPolicy,
     };
@@ -272,7 +298,7 @@ export class CodexAdapter implements AgentAdapter {
         if (str(p.delta)) this.out.push({ t: "delta", text: p.delta as string });
         break;
       case "item/reasoning/summaryTextDelta":
-        if (str(p.delta)) this.reasoningBuf += p.delta as string;
+        if (str(p.delta)) this.out.push({ t: "thinking_delta", text: p.delta as string });
         break;
       case "item/completed": {
         const item = obj(p.item);
@@ -384,7 +410,7 @@ export class CodexAdapter implements AgentAdapter {
     if (!this.turnActive || !this.client || !this.threadId || !this.currentTurnId) return this.send(text);
     const turnId = this.currentTurnId;
     void this.client
-      .request("turn/steer", { threadId: this.threadId, expectedTurnId: turnId, input: [{ type: "text", text, text_elements: [] }] }, 30_000)
+      .request("turn/steer", { threadId: this.threadId, expectedTurnId: turnId, input: this.input(text) }, 30_000)
       .catch(() => this.send(text)); // the turn ended meanwhile (or can't be steered): run it next instead
   }
 

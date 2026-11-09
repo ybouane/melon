@@ -5,8 +5,8 @@
  * the normalized AgentEvent stream into bus events that drive badges + Activity (§13).
  */
 import { createWriteStream, mkdirSync, writeFileSync, type WriteStream } from "node:fs";
-import { mkdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, stat } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import {
@@ -14,6 +14,7 @@ import {
   availablePlatforms,
   createAdapter,
   detectModels,
+  imageMime,
   redactSecrets,
   RemoteClaudeAdapter,
   RemoteCodexAdapter,
@@ -49,18 +50,38 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     return seq;
   }
   const emit = (runId: string, event: AgentEvent): void => {
+    event = { ...storeImages(runId, event), at: event.at ?? Date.now() };
     const seq = persist(runId, event);
     ctx.bus.emit("agent.event", { runId, event, ...(seq ? { seq } : {}) });
   };
   // Streamed text arrives token by token; persisting and broadcasting each one floods the SQLite log and every
   // connected client. Coalesce deltas for ~40ms (and always flush before any other event so order is preserved).
-  const deltaBuf = new Map<string, { text: string; timer: ReturnType<typeof setTimeout> }>();
+  const deltaBuf = new Map<string, { t: "delta" | "thinking_delta"; text: string; at: number; timer: ReturnType<typeof setTimeout> }>();
   const flushDelta = (runId: string): void => {
     const b = deltaBuf.get(runId);
     if (!b) return;
     clearTimeout(b.timer);
     deltaBuf.delete(runId);
-    emit(runId, { t: "delta", text: b.text });
+    emit(runId, { t: b.t, text: b.text, at: b.at });
+  };
+  // Images a tool returned are files beside the run, not base64 in the log: the event keeps a `ref` (agents.media).
+  const mediaDir = (runId: string): string => join(ctx.config.home, "agent-media", runId.replace(/[^\w-]/g, "_"));
+  let mediaSeq = 0;
+  const storeImages = (runId: string, event: AgentEvent): AgentEvent => {
+    if (event.t !== "tool_result" || !event.images?.some((i) => i.data)) return event;
+    const images = event.images.map((img) => {
+      if (!img.data) return img;
+      const ref = `${Date.now()}-${++mediaSeq}.${(img.mime.split("/")[1] ?? "png").replace(/[^a-z0-9]/gi, "")}`;
+      try {
+        mkdirSync(mediaDir(runId), { recursive: true });
+        writeFileSync(join(mediaDir(runId), ref), Buffer.from(img.data, "base64"));
+        return { mime: img.mime, ref };
+      } catch (e) {
+        logWarn("agents", `could not store an image from run ${runId}`, e);
+        return { mime: img.mime };
+      }
+    });
+    return { ...event, images };
   };
   // Stored secret values, so a provider error that echoes one never reaches the transcript or the UI.
   let secretCache: { at: number; values: string[] } | null = null;
@@ -75,10 +96,13 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
 
   const publish = (runId: string, event: AgentEvent): void => {
     if (event.t === "message" && event.role === "system") event = { ...event, text: redactSecrets(event.text, secretValues()) };
-    if (event.t === "delta") {
+    if (event.t === "delta" || event.t === "thinking_delta") {
       const b = deltaBuf.get(runId);
-      if (b) b.text += event.text;
-      else deltaBuf.set(runId, { text: event.text, timer: setTimeout(() => flushDelta(runId), 40) });
+      if (b && b.t === event.t) b.text += event.text;
+      else {
+        flushDelta(runId);
+        deltaBuf.set(runId, { t: event.t, text: event.text, at: Date.now(), timer: setTimeout(() => flushDelta(runId), 40) });
+      }
       return;
     }
     flushDelta(runId);
@@ -496,6 +520,25 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         instance.setPermissionMode?.(mode);
         run.permissionMode = mode;
         update(run);
+      },
+
+      // An image a tool returned (stored by `storeImages`), as a data URL.
+      "agents.media": async ({ runId, ref }) => {
+        if (!/^[\w.-]+$/.test(ref) || ref.startsWith(".")) throw new Error("bad media ref");
+        const mime = imageMime(ref) ?? "application/octet-stream";
+        const data = await readFile(join(mediaDir(runId), ref));
+        return { dataUrl: `data:${mime};base64,${data.toString("base64")}` };
+      },
+
+      // An image the agent wrote or looked at outside the Space (screenshots in /tmp, ~/Desktop): image types only, capped.
+      "agents.readImage": async ({ runId, path }) => {
+        const run = runs.get(runId);
+        if (!run) throw new Error("unknown run");
+        const mime = imageMime(path);
+        if (!mime) throw new Error("not an image");
+        const abs = isAbsolute(path) ? path : join(run.cwd, path);
+        if ((await stat(abs)).size > 25 * 1024 * 1024) throw new Error("image too large");
+        return { dataUrl: `data:${mime};base64,${(await readFile(abs)).toString("base64")}` };
       },
 
       "agents.events": ({ runId, afterSeq }) => {
