@@ -90,7 +90,10 @@ enum StartPage {
       .msg { position:relative; display:flex; gap:12px; align-items:flex-start; padding:14px 40px 14px 14px; border-radius:16px;
              background: rgba(var(--ink), \(light ? ".05" : ".07")); box-shadow: inset 0 0 0 1px rgba(var(--ink),\(light ? ".09" : ".1"));
              -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
-      .msg .mi { flex:none; width:30px; height:30px; border-radius:50%; display:grid; place-items:center; background:\(p.ring); }
+      .msg .mi { flex:none; width:30px; height:30px; border-radius:50%; display:grid; place-items:center; background:var(--tone, \(p.ring)); }
+      .msg.tone-success { --tone:#2f9e5b; } .msg.tone-warning { --tone:#d98a00; } .msg.tone-critical { --tone:#d93b3b; }
+      .msg.tone-warning, .msg.tone-critical { box-shadow: inset 0 0 0 1px var(--tone); }
+      .msg p + p { margin-top:6px; }
       .msg .mi svg { width:15px; height:15px; fill:#fff; }
       .msg h2 { font-size:13.5px; font-weight:600; letter-spacing:-.01em; }
       .msg p { font-size:12.5px; color:rgba(var(--ink),.68); margin-top:2px; text-wrap:pretty; }
@@ -155,9 +158,10 @@ enum StartPage {
         }
         guard m.kind == "notice" else { return "" }
         let sparkle = "<svg viewBox=\"0 0 24 24\"><path d=\"M12 2l2.2 6.3L20.5 10.5l-6.3 2.2L12 19l-2.2-6.3L3.5 10.5l6.3-2.2z\"/></svg>"
-        var out = "<section class=\"msg\"><span class=\"mi\">\(sparkle)</span><div>"
+        let tone = ["success", "warning", "critical"].contains(m.tone ?? "") ? " tone-\(m.tone!)" : ""
+        var out = "<section class=\"msg\(tone)\"><span class=\"mi\">\(sparkle)</span><div>"
         if let t = m.title { out += "<h2>\(esc(t))</h2>" }
-        if let b = m.body { out += "<p>\(esc(b))</p>" }
+        out += m.paragraphs.map { "<p>\(esc($0))</p>" }.joined()
         if let img = m.image, let u = URL(string: img), u.scheme == "https" { out += "<img class=\"art\" alt=\"\" src=\"\(esc(u.absoluteString))\">" }
         if let c = m.cta, let u = URL(string: c.url), ["https", "melon"].contains(u.scheme ?? "") {
             out += "<a class=\"cta\" href=\"\(esc(u.absoluteString))\">\(esc(c.label)) &rarr;</a>"

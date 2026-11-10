@@ -21,7 +21,8 @@ struct CloudNoticeCard: View {
 
     private func card(_ m: CloudMessage) -> some View {
         let light = Theme.frameIsLight(accentHex)
-        let accent = Color(nsColor: Theme.nsAccent(accentHex))
+        let accent = Color(nsColor: CloudMessages.toneColor(m.tone) ?? Theme.nsAccent(accentHex))
+        let alarming = m.tone == "warning" || m.tone == "critical"
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 9) {
                 Image(systemName: m.symbol)
@@ -36,9 +37,10 @@ struct CloudNoticeCard: View {
                         Text(t).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.frameText(accentHex))
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    if let b = m.body {
-                        Text(b).font(.system(size: 11)).foregroundStyle(Theme.frameTextMuted(accentHex))
-                            .lineLimit(4).fixedSize(horizontal: false, vertical: true)
+                    ForEach(Array(m.paragraphs.prefix(3).enumerated()), id: \.offset) { _, p in
+                        Text(p).font(.system(size: 11)).foregroundStyle(Theme.frameTextMuted(accentHex))
+                            .lineLimit(5).fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 1)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -80,8 +82,9 @@ struct CloudNoticeCard: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(LinearGradient(colors: [.white.opacity(light ? 0.85 : 0.16), .white.opacity(light ? 0.2 : 0.03)],
-                                             startPoint: .top, endPoint: .bottom), lineWidth: 0.75)
+                .strokeBorder(alarming ? AnyShapeStyle(accent.opacity(0.7))
+                              : AnyShapeStyle(LinearGradient(colors: [.white.opacity(light ? 0.85 : 0.16), .white.opacity(light ? 0.2 : 0.03)],
+                                                             startPoint: .top, endPoint: .bottom)), lineWidth: alarming ? 1 : 0.75)
         )
         .padding(.horizontal, 8).padding(.bottom, 4)
         .accessibilityElement(children: .contain)

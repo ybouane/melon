@@ -12,6 +12,22 @@ final class CloudTests: XCTestCase {
         XCTAssertFalse(CloudMessages.glob("https://docs.example.com/*", matches: "http://docs.example.com/a"))
     }
 
+    func testMessageTimeWindowAndParagraphs() throws {
+        let json = #"{"id":"m","rev":1,"placement":"dialog","kind":"notice","tone":"warning","body":"One.\n\n  Two.\n\n\n","startsAt":"2026-11-01T00:00:00.000Z","endsAt":"2026-11-02T00:00:00Z"}"#
+        let m = try JSONDecoder().decode(CloudMessage.self, from: Data(json.utf8))
+        XCTAssertEqual(m.paragraphs, ["One.", "Two."])
+        XCTAssertEqual(m.tone, "warning")
+        let at = { (s: String) in ISO8601DateFormatter().date(from: s)! }
+        XCTAssertFalse(m.isCurrent(at("2026-10-31T23:59:59Z")))
+        XCTAssertTrue(m.isCurrent(at("2026-11-01T12:00:00Z")))
+        XCTAssertFalse(m.isCurrent(at("2026-11-02T00:00:00Z")))
+        // Older feeds have no tone or window.
+        let plain = try JSONDecoder().decode(CloudMessage.self, from: Data(#"{"id":"p","rev":1,"placement":"sidebar","kind":"notice"}"#.utf8))
+        XCTAssertTrue(plain.isCurrent())
+        XCTAssertEqual(plain.paragraphs, [])
+        XCTAssertNil(CloudMessages.toneColor(plain.tone))
+    }
+
     func testBase64url() {
         XCTAssertEqual(CloudMessages.base64url("aGk"), Data("hi".utf8))
         XCTAssertEqual(CloudMessages.base64url("-_8"), Data([0xFB, 0xFF]))

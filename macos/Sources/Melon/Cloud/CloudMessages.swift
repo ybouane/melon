@@ -1,15 +1,16 @@
 import AppKit
 import CryptoKit
 
-/// One announcement from Melon Cloud: a card above the Space icons, or on the new-tab page.
+/// One announcement from Melon Cloud: a card above the Space icons, on the new-tab page, or a dialog shown once.
 struct CloudMessage: Codable, Identifiable, Equatable {
     struct CTA: Codable, Equatable { var label: String; var url: String }
     struct Embed: Codable, Equatable { var url: String; var height: Int }
     struct Match: Codable, Equatable { var urlPatterns: [String]?; var account: String? }
     var id: String
     var rev: Int
-    var placement: String           // "sidebar" | "start"
+    var placement: String           // "sidebar" | "start" | "dialog"
     var kind: String                // "notice" | "embed"
+    var tone: String?               // nil/"info" | "success" | "warning" | "critical"
     var title: String?
     var body: String?
     var icon: String?
@@ -19,6 +20,28 @@ struct CloudMessage: Codable, Identifiable, Equatable {
     var match: Match?
     var dismissible: Bool?
     var priority: Int?
+    var startsAt: String?
+    var endsAt: String?
+
+    /// Inside its time window at `now`. The server filters by time when it answers, but the set is cached for days.
+    func isCurrent(_ now: Date = Date()) -> Bool {
+        if let s = startsAt.flatMap(Self.date), now < s { return false }
+        if let e = endsAt.flatMap(Self.date), now >= e { return false }
+        return true
+    }
+
+    /// The text split into paragraphs (a blank line starts one).
+    var paragraphs: [String] {
+        (body ?? "").components(separatedBy: "\n\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    private static func date(_ s: String) -> Date? {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = f.date(from: s) { return d }
+        f.formatOptions = [.withInternetDateTime]
+        return f.date(from: s)
+    }
 
     /// The SF Symbol for the message's icon name (a fixed set; anything else gets the sparkles).
     var symbol: String {
@@ -50,6 +73,9 @@ final class CloudMessages: ObservableObject {
     private struct Payload: Codable { var issuedAt: Double; var ttl: Double?; var messages: [CloudMessage] }
     private var issuedAt: Double = 0
     private var timer: Timer?
+    /// Re-evaluates start and end times between fetches, so a scheduled message appears (or an expired one leaves) on time.
+    private var clock: Timer?
+    private var dialogShown = false
     private var shown: Set<String> = []
     private var cacheFile: URL { AppPaths.support.appendingPathComponent("cloud/messages.json") }
     private static let interval: TimeInterval = 6 * 3600
@@ -63,6 +89,13 @@ final class CloudMessages: ObservableObject {
         }
         Task { await refresh() }
         timer = Timer.scheduledTimer(withTimeInterval: Self.interval, repeats: true) { _ in Task { @MainActor in await self.refresh() } }
+        clock = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { _ in
+            Task { @MainActor in
+                guard self.messages.contains(where: { $0.startsAt != nil || $0.endsAt != nil }) else { return }
+                self.objectWillChange.send()
+                self.presentDialogIfDue()
+            }
+        }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
             Task { @MainActor in await self.refresh() }
         }
@@ -78,6 +111,7 @@ final class CloudMessages: ObservableObject {
               p.issuedAt >= issuedAt else { return }
         issuedAt = p.issuedAt
         if messages != p.messages { messages = p.messages }
+        presentDialogIfDue()
         try? FileManager.default.createDirectory(at: cacheFile.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: cacheFile, options: .atomic)
     }
@@ -108,8 +142,9 @@ final class CloudMessages: ObservableObject {
 
     private var live: [CloudMessage] {
         let signedIn = CloudAccount.shared.session != nil
+        let now = Date()
         return messages.filter { m in
-            guard (dismissed[m.id] ?? -1) < m.rev else { return false }
+            guard (dismissed[m.id] ?? -1) < m.rev, m.isCurrent(now) else { return false }
             switch m.match?.account {
             case "signedIn"?: return signedIn
             case "signedOut"?: return !signedIn
@@ -119,10 +154,66 @@ final class CloudMessages: ObservableObject {
     }
 
     func dismiss(_ id: String) {
-        guard let m = messages.first(where: { $0.id == id }), m.dismissible ?? true else { return }
-        dismissed[id] = m.rev
-        UserDefaults.standard.set(dismissed, forKey: "melon.cloud.dismissed")
+        guard let m = messages.first(where: { $0.id == id }), m.dismissible ?? true || m.placement == "dialog" else { return }
+        remember(m)
         report(id, "dismissed")
+    }
+
+    private func remember(_ m: CloudMessage) {
+        dismissed[m.id] = m.rev
+        UserDefaults.standard.set(dismissed, forKey: "melon.cloud.dismissed")
+    }
+
+    // MARK: Dialog
+
+    /// A dialog message opens once per device (per revision), over the front window, a few seconds after there is one.
+    /// One per launch at most; the rest wait for the next.
+    func presentDialogIfDue() {
+        guard !dialogShown, let m = live.first(where: { $0.placement == "dialog" && $0.kind == "notice" }) else { return }
+        dialogShown = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            MainActor.assumeIsolated { self?.present(m) }
+        }
+    }
+
+    private func present(_ m: CloudMessage) {
+        guard let window = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }),
+              window.attachedSheet == nil else { dialogShown = false; return }   // try again on the next refresh or tick
+        remember(m)   // shown means seen: it never opens twice, whichever way it closes
+        markShown(m.id)
+        let alert = NSAlert()
+        alert.messageText = m.title ?? ""
+        alert.informativeText = m.paragraphs.joined(separator: "\n\n")
+        alert.alertStyle = m.tone == "critical" ? .critical : .informational
+        alert.icon = NSImage(systemSymbolName: m.symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 40, weight: .regular).applying(.init(paletteColors: [Self.toneColor(m.tone) ?? .controlAccentColor])))
+        let link = m.cta.flatMap { c in URL(string: c.url).flatMap { ["https", "melon"].contains($0.scheme ?? "") ? (c.label, $0) : nil } }
+        if let link {
+            alert.addButton(withTitle: link.0)
+            alert.addButton(withTitle: "Not Now")
+        } else {
+            alert.addButton(withTitle: "OK")
+        }
+        alert.beginSheetModal(for: window) { [weak self] response in
+            MainActor.assumeIsolated {
+                if let link, response == .alertFirstButtonReturn {
+                    self?.markClicked(m.id)
+                    (window.windowController as? MainWindowController)?.browser.newTab(url: link.1)
+                } else {
+                    self?.report(m.id, "dismissed")
+                }
+            }
+        }
+    }
+
+    /// The colour of a message's tone; nil for info, which wears the Space's accent.
+    static func toneColor(_ tone: String?) -> NSColor? {
+        switch tone {
+        case "success": return .systemGreen
+        case "warning": return .systemOrange
+        case "critical": return .systemRed
+        default: return nil
+        }
     }
 
     func markShown(_ id: String) { if shown.insert(id).inserted { report(id, "shown") } }
