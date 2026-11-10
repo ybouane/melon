@@ -20,6 +20,22 @@ elif command -v ccache >/dev/null 2>&1; then
   echo 'cc_wrapper="env CCACHE_COMPILERCHECK=content CCACHE_SLOPPINESS=time_macros ccache"' >> "$OUT/args.gn"
 fi
 if [ "$ARCH" = "arm64" ]; then echo 'target_cpu = "arm64"' >> "$OUT/args.gn"; else echo 'target_cpu = "x64"' >> "$OUT/args.gn"; fi
+# Chromium's bundled lld can't read the .tbd stubs of an SDK newer than the one it targets (Xcode 27's SDK lists
+# arm64e.x1 targets). When the selected Xcode's SDK is a newer major than mac_sdk_official_version, build against the
+# Command Line Tools' SDK of the expected major instead. MELON_MAC_SDK overrides.
+_want_sdk="$(sed -n 's/^ *mac_sdk_official_version = "\([0-9]*\)\..*/\1/p' "$SRC/build/config/mac/mac_sdk.gni")"
+_have_sdk="$(xcrun --sdk macosx --show-sdk-version | cut -d. -f1)"
+_sdk="${MELON_MAC_SDK:-}"
+if [ -z "$_sdk" ] && [ -n "$_want_sdk" ] && [ "$_have_sdk" -gt "$_want_sdk" ]; then
+  _sdk="$(ls -d /Library/Developer/CommandLineTools/SDKs/MacOSX"$_want_sdk".*.sdk 2>/dev/null | sort -V | tail -1)"
+  [ -n "$_sdk" ] || { echo "Xcode's SDK ($_have_sdk) is newer than Chromium expects ($_want_sdk) and no MacOSX$_want_sdk SDK was found; set MELON_MAC_SDK."; exit 1; }
+fi
+# gn wants the SDK inside the build dir: link it next to the ones Chromium links itself (sdk/xcode_links).
+if [ -n "$_sdk" ]; then
+  mkdir -p "$OUT/sdk/xcode_links"
+  ln -sfn "$_sdk" "$OUT/sdk/xcode_links/$(basename "$_sdk")"
+  echo "mac_sdk_path = \"//out/Default/sdk/xcode_links/$(basename "$_sdk")\"" >> "$OUT/args.gn"
+fi
 
 # Platform-specific toolchain (clang / rust / node) — ungoogled fetches these via `-p`.
 mkdir -p "$SRC/third_party/llvm-build/Release+Asserts" "$SRC/third_party/rust-toolchain/bin"
