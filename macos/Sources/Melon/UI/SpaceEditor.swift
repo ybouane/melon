@@ -157,14 +157,6 @@ private let presetEmojis = ["🍉", "🚀", "💼", "🎨", "🧪", "📚", "�
 let pastelAccents: [String] = ["F2A6A6", "F5C39B", "F3E1A0", "BFE3A8", "A8DCD1", "A6CFE8",
                                "AEB8F0", "C9AEE8", "EEA9D2", "C3CAD2", "9DD9C4", "E8B89B"]
 
-private enum EditorTheme {
-    static let bg = Color(hex: 0x171719)
-    static let card = Color(hex: 0x202024)
-    static let cardHi = Color(hex: 0x2A2A2F)
-    static let stroke = Color.white.opacity(0.07)
-    static let label = Color.white.opacity(0.45)
-    static let text = Color.white.opacity(0.92)
-}
 
 // MARK: - Editor
 
@@ -251,7 +243,7 @@ private struct SpaceEditorView: View {
                 }
                 TextField("", text: $name, prompt: Text(space == nil ? "Name your space" : "Space name").foregroundColor(.white.opacity(0.3)))
                     .textFieldStyle(.plain).multilineTextAlignment(.center)
-                    .font(.system(size: 19, weight: .semibold)).foregroundStyle(EditorTheme.text)
+                    .font(.system(size: 19, weight: .semibold)).foregroundStyle(DialogTheme.text)
                     .frame(maxWidth: 320)
             }
             .padding(.top, 30).padding(.bottom, 22)
@@ -293,11 +285,11 @@ private struct SpaceEditorView: View {
                     .buttonStyle(SoftButton(prominent: true)).keyboardShortcut(.defaultAction)
             }
             .padding(.horizontal, 22).padding(.vertical, 16)
-            .background(EditorTheme.bg)
-            .overlay(Rectangle().fill(EditorTheme.stroke).frame(height: 1), alignment: .top)
+            .background(DialogTheme.bg)
+            .overlay(Rectangle().fill(DialogTheme.stroke).frame(height: 1), alignment: .top)
         }
         .frame(width: 500, height: 640)
-        .background(EditorTheme.bg)
+        .background(DialogTheme.bg)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
         // Reflect the colour LIVE on the window behind the floating card as the wheel/brightness changes.
@@ -349,20 +341,20 @@ private struct SpaceEditorView: View {
                 Button("New Profile…") { promptNewProfile() }
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "person.crop.circle").font(.system(size: 13)).foregroundStyle(EditorTheme.text)
-                    Text(currentName).font(.system(size: 13)).foregroundStyle(EditorTheme.text)
-                    Spacer(); Image(systemName: "chevron.up.chevron.down").font(.system(size: 9)).foregroundStyle(EditorTheme.label)
+                    Image(systemName: "person.crop.circle").font(.system(size: 13)).foregroundStyle(DialogTheme.text)
+                    Text(currentName).font(.system(size: 13)).foregroundStyle(DialogTheme.text)
+                    Spacer(); Image(systemName: "chevron.up.chevron.down").font(.system(size: 9)).foregroundStyle(DialogTheme.label)
                 }
                 .padding(.horizontal, 11).padding(.vertical, 9)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(EditorTheme.card))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(EditorTheme.stroke))
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DialogTheme.card))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(DialogTheme.stroke))
             }.menuStyle(.borderlessButton)
             Text("Spaces on the same profile share cookies, logins, history & extensions.")
-                .font(.system(size: 10.5)).foregroundStyle(EditorTheme.label)
+                .font(.system(size: 10.5)).foregroundStyle(DialogTheme.label)
             if profileIsScoped {
                 Toggle(isOn: $importExt) {
                     Text("Import extensions from the Default profile")
-                        .font(.system(size: 11.5)).foregroundStyle(EditorTheme.text)
+                        .font(.system(size: 11.5)).foregroundStyle(DialogTheme.text)
                 }
                 .toggleStyle(.checkbox).padding(.top, 4)
             }
@@ -386,7 +378,7 @@ private struct SpaceEditorView: View {
 
     private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 11) {
-            Text(title.uppercased()).font(.system(size: 10.5, weight: .bold)).tracking(0.7).foregroundStyle(EditorTheme.label)
+            Text(title.uppercased()).font(.system(size: 10.5, weight: .bold)).tracking(0.7).foregroundStyle(DialogTheme.label)
             content()
         }
     }
@@ -400,7 +392,7 @@ private struct SpaceEditorView: View {
                     Button { icon = e } label: {
                         Text(e).font(.system(size: 18)).frame(maxWidth: .infinity, minHeight: 34)
                             .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(icon == e ? accent.opacity(0.22) : EditorTheme.card))
+                                .fill(icon == e ? accent.opacity(0.22) : DialogTheme.card))
                             .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
                                 .stroke(icon == e ? accent.opacity(0.9) : Color.clear, lineWidth: 1.5))
                     }.buttonStyle(.plain)
@@ -412,7 +404,7 @@ private struct SpaceEditorView: View {
                 pillButton("face.smiling", "More Emoji") { emojiTrigger += 1 }
                 pillButton("photo", "Upload Image") { uploadImage() }
                 if SpaceIcons.image(for: icon) != nil {
-                    Text("custom image").font(.system(size: 11)).foregroundStyle(EditorTheme.label)
+                    Text("custom image").font(.system(size: 11)).foregroundStyle(DialogTheme.label)
                 }
             }
         }
@@ -426,10 +418,10 @@ private struct SpaceEditorView: View {
     private func pillButton(_ sf: String, _ title: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) { Image(systemName: sf); Text(title) }
-                .font(.system(size: 12, weight: .medium)).foregroundStyle(EditorTheme.text)
+                .font(.system(size: 12, weight: .medium)).foregroundStyle(DialogTheme.text)
                 .padding(.horizontal, 11).padding(.vertical, 7)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(EditorTheme.card))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(EditorTheme.stroke))
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DialogTheme.card))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(DialogTheme.stroke))
         }.buttonStyle(.plain)
     }
 
@@ -455,7 +447,7 @@ private struct SpaceEditorView: View {
                     Spacer(minLength: 6)
                     Button { Motion.with(.easeInOut(duration: 0.18)) { showPicker = true } } label: {
                         HStack(spacing: 3) { Text("Custom"); Image(systemName: "chevron.right").font(.system(size: 9)) }
-                            .font(.system(size: 11, weight: .medium)).foregroundStyle(EditorTheme.label)
+                            .font(.system(size: 11, weight: .medium)).foregroundStyle(DialogTheme.label)
                             .lineLimit(1).fixedSize()
                     }.buttonStyle(.plain).help("Pick any colour")
                 }
@@ -463,13 +455,13 @@ private struct SpaceEditorView: View {
                 HStack {
                     Button { Motion.with(.easeInOut(duration: 0.18)) { showPicker = false } } label: {
                         HStack(spacing: 4) { Image(systemName: "chevron.left"); Text("Presets") }
-                            .font(.system(size: 11, weight: .medium)).foregroundStyle(EditorTheme.label)
+                            .font(.system(size: 11, weight: .medium)).foregroundStyle(DialogTheme.label)
                     }.buttonStyle(.plain)
                     Spacer()
                     HStack(spacing: 6) {
                         RoundedRectangle(cornerRadius: 6, style: .continuous).fill(accent).frame(width: 24, height: 20)
                             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(.white.opacity(0.15)))
-                        Text("#\(accentHex)").font(.system(size: 12, weight: .medium, design: .monospaced)).foregroundStyle(EditorTheme.text)
+                        Text("#\(accentHex)").font(.system(size: 12, weight: .medium, design: .monospaced)).foregroundStyle(DialogTheme.text)
                     }
                 }
                 ColorWheel(hue: $hue, sat: $sat, brightness: bri).frame(width: 210, height: 210)
@@ -494,7 +486,7 @@ private struct SpaceEditorView: View {
     private var secondColorSection: some View {
         HStack(spacing: 6) {
             Button { hex2 = nil } label: {
-                Image(systemName: "nosign").font(.system(size: 11)).foregroundStyle(EditorTheme.label)
+                Image(systemName: "nosign").font(.system(size: 11)).foregroundStyle(DialogTheme.label)
                     .frame(width: 20, height: 20)
                     .overlay(Circle().stroke(.white.opacity(hex2 == nil ? 0.95 : 0.1), lineWidth: hex2 == nil ? 2.5 : 1))
             }.buttonStyle(.plain).help("One color").accessibilityLabel("No second color")
@@ -521,7 +513,7 @@ private struct SpaceEditorView: View {
                     Button { Motion.with(.easeInOut(duration: 0.18)) { bg.style = style } } label: {
                         BackgroundStyleCard(title: style.title, background: preview(style), hex: accentHex,
                                             hex2: style == .flat ? hex2 : nil, selected: bg.style == style,
-                                            labelColor: bg.style == style ? EditorTheme.text : EditorTheme.label,
+                                            labelColor: bg.style == style ? DialogTheme.text : DialogTheme.label,
                                             ringColor: .white.opacity(0.9), height: 88)
                     }
                     .buttonStyle(.plain)
@@ -534,10 +526,10 @@ private struct SpaceEditorView: View {
                     Button { Motion.with(.easeInOut(duration: 0.18)) { bg.tone = tone } } label: {
                         Label(tone.title, systemImage: tone == .dark ? "moon.fill" : "sun.max.fill")
                             .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(bg.tone == tone ? EditorTheme.text : EditorTheme.label)
+                            .foregroundStyle(bg.tone == tone ? DialogTheme.text : DialogTheme.label)
                             .frame(maxWidth: .infinity).frame(height: 28)
                             .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(bg.tone == tone ? Color.white.opacity(0.13) : EditorTheme.card))
+                                .fill(bg.tone == tone ? Color.white.opacity(0.13) : DialogTheme.card))
                             .contentShape(Rectangle())
                     }.buttonStyle(.plain)
                 }
@@ -550,7 +542,7 @@ private struct SpaceEditorView: View {
             Slider(value: value, in: 0...1).tint(accent).accessibilityLabel(title)
                 .accessibilityValue("\(Int((value.wrappedValue * 100).rounded())) percent")
             Text("\(Int((value.wrappedValue * 100).rounded()))%")
-                .font(.system(size: 11, design: .monospaced)).foregroundStyle(EditorTheme.label).frame(width: 36, alignment: .trailing)
+                .font(.system(size: 11, design: .monospaced)).foregroundStyle(DialogTheme.label).frame(width: 36, alignment: .trailing)
         }
     }
 
@@ -561,18 +553,18 @@ private struct SpaceEditorView: View {
             Button { Motion.with(.easeInOut(duration: 0.18)) { folderOpen.toggle() } } label: {
                 HStack(spacing: 10) {
                     Image(systemName: isRemote && folderOpen ? "network" : "folder")
-                        .font(.system(size: 13)).foregroundStyle(EditorTheme.text).frame(width: 18)
+                        .font(.system(size: 13)).foregroundStyle(DialogTheme.text).frame(width: 18)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Project Directory").font(.system(size: 13, weight: .medium)).foregroundStyle(EditorTheme.text)
-                        Text(folderSummary).font(.system(size: 11)).foregroundStyle(EditorTheme.label)
+                        Text("Project Directory").font(.system(size: 13, weight: .medium)).foregroundStyle(DialogTheme.text)
+                        Text(folderSummary).font(.system(size: 11)).foregroundStyle(DialogTheme.label)
                     }
                     Spacer()
                     Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(EditorTheme.label).rotationEffect(.degrees(folderOpen ? 90 : 0))
+                        .foregroundStyle(DialogTheme.label).rotationEffect(.degrees(folderOpen ? 90 : 0))
                 }
                 .padding(13)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(EditorTheme.card))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(EditorTheme.stroke))
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DialogTheme.card))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(DialogTheme.stroke))
             }.buttonStyle(.plain)
 
             if folderOpen {
@@ -612,9 +604,9 @@ private struct SpaceEditorView: View {
                 } label: {
                     HStack { Image(systemName: "server.rack"); Text(sshHost.isEmpty ? "Choose a host from ~/.ssh/config" : sshHost)
                         Spacer(); Image(systemName: "chevron.up.chevron.down").font(.system(size: 9)) }
-                        .font(.system(size: 12)).foregroundStyle(EditorTheme.text)
+                        .font(.system(size: 12)).foregroundStyle(DialogTheme.text)
                         .padding(.horizontal, 10).padding(.vertical, 7)
-                        .background(RoundedRectangle(cornerRadius: 9).fill(EditorTheme.cardHi))
+                        .background(RoundedRectangle(cornerRadius: 9).fill(DialogTheme.cardHi))
                 }.menuStyle(.borderlessButton)
             }
             labeledField("Host", "alias or user@host", $sshHost)
@@ -646,14 +638,14 @@ private struct SpaceEditorView: View {
                 Spacer()
             }
             Text("Uses your ~/.ssh/config (keys, ProxyJump) — Melon stores no credentials. Terminals + the agent run on the host.")
-                .font(.system(size: 10.5)).foregroundStyle(EditorTheme.label).fixedSize(horizontal: false, vertical: true)
+                .font(.system(size: 10.5)).foregroundStyle(DialogTheme.label).fixedSize(horizontal: false, vertical: true)
             if !sshHost.isEmpty { SpaceConnectionStatus(sshHost: sshHost) }
         }
     }
 
     private func labeledField(_ label: String, _ placeholder: String, _ binding: Binding<String>) -> some View {
         HStack(spacing: 8) {
-            Text(label).font(.system(size: 11)).foregroundStyle(EditorTheme.label).frame(width: 38, alignment: .leading)
+            Text(label).font(.system(size: 11)).foregroundStyle(DialogTheme.label).frame(width: 38, alignment: .leading)
             TextField(placeholder, text: binding).textFieldStyle(.roundedBorder)
         }
     }
@@ -709,26 +701,6 @@ private struct EmojiCaptureField: NSViewRepresentable {
             onEmoji(String(last))   // last grapheme = the just-inserted emoji
             tf.stringValue = ""     // keep the sink empty for the next pick
         }
-    }
-}
-
-// MARK: - Soft button style
-
-private struct SoftButton: ButtonStyle {
-    var prominent: Bool
-    /// Fixed primary fill — DELIBERATELY independent of the space accent, so the Save button never changes
-    /// colour as you pick a colour.
-    var tint: Color = Color.white.opacity(0.92)
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(prominent ? Color.black.opacity(0.85) : EditorTheme.text)
-            .padding(.horizontal, 16).padding(.vertical, 9)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(prominent ? tint : EditorTheme.cardHi))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(prominent ? Color.clear : EditorTheme.stroke))
-            .opacity(configuration.isPressed ? 0.8 : 1)
-            .scaleEffect(configuration.isPressed ? 0.98 : 1)
     }
 }
 
