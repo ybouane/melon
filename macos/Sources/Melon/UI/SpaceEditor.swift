@@ -115,12 +115,28 @@ enum SpaceEditor {
         // Stay centred when the main window resizes.
         resizeObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didResizeNotification, object: parent, queue: .main) { _ in recenter() }
-        // Click OUTSIDE the card does NOT dismiss (unsaved edits) — it nudges the card to say "save or
-        // cancel" instead of silently discarding.
-        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak p] ev in
-            if ev.window !== p { shake() }
-            return ev
+        // The editor is modal to its window: nothing behind it takes clicks, scrolls or shortcuts (no switching
+        // Spaces or tabs mid-edit). A click outside the card does NOT dismiss (unsaved edits) — it nudges the card to
+        // say "save or cancel" instead of silently discarding. Menus, color panels and pickers it opens are other
+        // windows and work as usual.
+        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown,
+                                                                   .leftMouseDragged, .scrollWheel, .magnify, .swipe, .keyDown]) { [weak parent] ev in
+            if ev.type == .keyDown {
+                return Self.allowsKey(ev) ? ev : nil
+            }
+            guard let parent, ev.window === parent else { return ev }
+            if ev.type == .leftMouseDown || ev.type == .rightMouseDown { shake() }
+            return nil
         }
+    }
+
+    /// Keys the open editor lets through: typing and text editing in its own fields; not the browser's shortcuts
+    /// (new tab, switch Space or tab, close…), which would act on the window behind it.
+    private static func allowsKey(_ ev: NSEvent) -> Bool {
+        let mods = ev.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if mods.contains(.control), ev.keyCode == 48 { return false }   // ⌃Tab, the tab switcher
+        guard mods.contains(.command) else { return true }
+        return ["a", "c", "v", "x", "z"].contains(ev.charactersIgnoringModifiers?.lowercased() ?? "")
     }
 
     /// Centre the card in its parent window.
