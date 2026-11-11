@@ -24,7 +24,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // window is built (window setup creates the first tab, which lazily inits EngineBridge and
         // calls initializeBrowserProcess — the Mode B non-blocking Chromium bring-up).
         EngineLoader.loadIfPresent()
-        Notifier.requestAuthorization()
         // When the Core finishes coming up, recover any tool tab that tried to load before its socket
         // existed (cold-start restore race). Set BEFORE start() so the signal is never missed; the closure
         // reads windowController lazily (assigned just below, before the run loop spins).
@@ -39,10 +38,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wc.model.coreStatus = core.status
         wc.model.retryCore = { [weak self] in self?.core.retry() }
         installMenu(target: windowActions)
-        wc.showWindow(nil)
-        wc.window?.makeKeyAndOrderFront(nil)
-        wc.applyInitialLayout()
-        NSApp.activate(ignoringOtherApps: true)
+        Telemetry.shared.trackLaunch()
+        // First run: the guide comes first; the browser window is built (hidden) behind it and fades in after.
+        if Onboarding.needed {
+            Onboarding.present { [weak self] in self?.showBrowser(wc, fadeIn: true) }
+        } else {
+            showBrowser(wc, fadeIn: false)
+        }
         installCaptureSignal()
         Updater.shared.start()
         AXDump.install(for: wc)   // --melon-dump-ax / SIGUSR2 → accessibility tree on stderr
@@ -57,7 +59,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private func showBrowser(_ wc: MainWindowController, fadeIn: Bool) {
+        if fadeIn { wc.window?.alphaValue = 0 }
+        wc.showWindow(nil)
+        wc.window?.makeKeyAndOrderFront(nil)
+        wc.applyInitialLayout()
+        NSApp.activate(ignoringOtherApps: true)
+        if fadeIn, let w = wc.window {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = A11y.reduceMotion ? 0 : 0.4
+                w.animator().alphaValue = 1
+            }
+        }
+        // Asked once the browser is up, so the system prompt never lands on the first-run guide.
+        Notifier.requestAuthorization()
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        Telemetry.shared.flush()
         Diagnostics.shared.markCleanExit()
         core.stop()
         Updater.shared.installOnQuit()   // a staged update is swapped in once this process has exited

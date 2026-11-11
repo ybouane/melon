@@ -169,10 +169,13 @@ final class CloudMessages: ObservableObject {
     /// A dialog message opens once per device (per revision), over the front window, a few seconds after there is one.
     /// One per launch at most; the rest wait for the next.
     func presentDialogIfDue() {
-        guard !dialogShown, let m = live.first(where: { $0.placement == "dialog" && $0.kind == "notice" }) else { return }
+        // Never over the first-run guide: the 5-minute clock asks again once it's done.
+        guard !dialogShown, !Onboarding.isActive, let m = live.first(where: { $0.placement == "dialog" && $0.kind == "notice" }) else { return }
         dialogShown = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
-            MainActor.assumeIsolated { self?.present(m) }
+            MainActor.assumeIsolated {
+                if Onboarding.isActive { self?.dialogShown = false } else { self?.present(m) }
+            }
         }
     }
 
