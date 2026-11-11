@@ -403,8 +403,55 @@ enum ProfileImport {
 
     // MARK: Orchestration (blocking — call off the main thread)
 
-    static func collect(source: ImportSource, profile: ImportProfile, kinds: Set<ImportKind>,
+    /// The browser's Keychain-unlocked password key, asked for once per import however many profiles it reads.
+    final class KeyCache { var key: Data? }
+
+    /// Several profiles of one browser in one pass. Bookmarks keep each profile's folders under the profile's name;
+    /// history, passwords and extensions are merged (the stores dedupe by URL, logins and extensions here). A kind
+    /// only fails when no profile could be read for it.
+    static func collect(source: ImportSource, profiles: [ImportProfile], kinds: Set<ImportKind>,
                         home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                        progress: (String) -> Void = { _ in }) -> ImportPayload {
+        guard profiles.count > 1 else {
+            guard let only = profiles.first else { return ImportPayload(requested: kinds) }
+            return collect(source: source, profile: only, kinds: kinds, home: home, progress: progress)
+        }
+        var out = ImportPayload(requested: kinds)
+        let cache = KeyCache()
+        var seenLogins = Set<String>(), seenExtensions = Set<String>()
+        var read = Set<ImportKind>()
+        var firstError: [ImportKind: ImportError] = [:]
+        for (i, profile) in profiles.enumerated() {
+            // Arc's Spaces belong to the app, not a profile: read them once.
+            let wanted = i == 0 ? kinds : kinds.subtracting([.spaces])
+            let p = collect(source: source, profile: profile, kinds: wanted, home: home, keyCache: cache) { msg in
+                progress("\(profile.name) (\(i + 1) of \(profiles.count)): \(msg)")
+            }
+            out.bookmarks += p.bookmarks.map { var b = $0; b.folder = profile.name + "/" + b.folder; return b }
+            out.history += p.history
+            for l in p.logins where seenLogins.insert("\(l.origin)\u{0}\(l.username)\u{0}\(l.blocked)").inserted { out.logins.append(l) }
+            for e in p.extensions where seenExtensions.insert(e.id).inserted { out.extensions.append(e) }
+            if let arc = p.arc { out.arc = arc }
+            for k in p.requested {
+                if let e = p.errors[k] { if firstError[k] == nil { firstError[k] = e } } else { read.insert(k) }
+            }
+        }
+        for (k, e) in firstError where !read.contains(k) { out.errors[k] = e }
+        dropArcTabBookmarks(&out)
+        return out
+    }
+
+    /// Arc keeps old bookmarks (often of the very sites pinned in its sidebar). When its Spaces come over, a bookmark
+    /// already brought in as a tab is left out, so the sidebar doesn't list it twice.
+    static func dropArcTabBookmarks(_ p: inout ImportPayload) {
+        guard let arc = p.arc else { return }
+        var urls = Set(arc.favorites.map(\.url))
+        for s in arc.spaces { for t in s.pinned + s.open + s.folders.flatMap(\.tabs) { urls.insert(t.url) } }
+        p.bookmarks.removeAll { urls.contains($0.url) }
+    }
+
+    static func collect(source: ImportSource, profile: ImportProfile, kinds: Set<ImportKind>,
+                        home: URL = FileManager.default.homeDirectoryForCurrentUser, keyCache: KeyCache = KeyCache(),
                         progress: (String) -> Void = { _ in }) -> ImportPayload {
         var p = ImportPayload(requested: kinds)
         if source == .safari {
@@ -441,10 +488,14 @@ enum ProfileImport {
             catch { p.errors[.history] = .unreadable(error.localizedDescription) }
         }
         if kinds.contains(.passwords), let ss = source.safeStorage {
-            progress("Waiting for Keychain access to \"\(ss.service)\"…")
             do {
-                let secret = try safeStoragePassword(service: ss.service, account: ss.account)
-                guard let key = chromiumKey(fromSafeStoragePassword: secret) else { throw ImportError.unreadable("Couldn't derive the decryption key.") }
+                let key: Data
+                if let k = keyCache.key { key = k } else {
+                    progress("Waiting for Keychain access to \"\(ss.service)\"…")
+                    let secret = try safeStoragePassword(service: ss.service, account: ss.account)
+                    guard let k = chromiumKey(fromSafeStoragePassword: secret) else { throw ImportError.unreadable("Couldn't derive the decryption key.") }
+                    keyCache.key = k; key = k
+                }
                 progress("Decrypting passwords…")
                 var bad = 0
                 var seen = Set<String>()
@@ -469,6 +520,8 @@ enum ProfileImport {
             catch let e as ImportError { p.errors[.spaces] = e }
             catch { p.errors[.spaces] = .unreadable(error.localizedDescription) }
         }
+        fillUntitled(&p, historyDB: base.appendingPathComponent("History"))
+        dropArcTabBookmarks(&p)
         return p
     }
 

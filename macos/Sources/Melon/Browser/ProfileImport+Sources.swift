@@ -279,6 +279,24 @@ extension ProfileImport {
 
     // MARK: Preview
 
+    /// Counts across several profiles: added up, except Arc's Spaces (one set for the app) and extensions (by name).
+    static func preview(source: ImportSource, profiles: [ImportProfile], home: URL = FileManager.default.homeDirectoryForCurrentUser) -> ImportPreview {
+        if profiles.count == 1 { return preview(source: source, profile: profiles[0], home: home) }
+        var out = ImportPreview()
+        var names: [String] = []
+        for profile in profiles {
+            let p = preview(source: source, profile: profile, home: home)
+            for (k, n) in p.counts where k != .extensions {
+                out.counts[k] = k == .spaces ? n : (out.counts[k] ?? 0) + n
+            }
+            for n in p.extensionNames where !names.contains(n) { names.append(n) }
+            if p.counts[.extensions] != nil, out.counts[.extensions] == nil { out.counts[.extensions] = 0 }
+        }
+        out.extensionNames = names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        if out.counts[.extensions] != nil { out.counts[.extensions] = names.count }
+        return out
+    }
+
     /// Quick counts of what a profile holds. Reads databases in place (immutable), so it doesn't copy large files.
     static func preview(source: ImportSource, profile: ImportProfile, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> ImportPreview {
         var out = ImportPreview()
@@ -306,6 +324,55 @@ extension ProfileImport {
             out.counts[.spaces] = arc.spaces.filter { !$0.isEmpty }.count
         }
         return out
+    }
+
+    /// Page titles the browser's history knows for `urls`, from its History database opened in place.
+    static func historyTitles(_ db: URL, urls: Set<String>) -> [String: String] {
+        guard !urls.isEmpty, FileManager.default.isReadableFile(atPath: db.path) else { return [:] }
+        var comps = URLComponents()
+        comps.scheme = "file"; comps.path = db.path
+        comps.queryItems = [URLQueryItem(name: "immutable", value: "1")]
+        guard let uri = comps.string else { return [:] }
+        var h: OpaquePointer?
+        guard sqlite3_open_v2(uri, &h, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK, let h else { sqlite3_close(h); return [:] }
+        defer { sqlite3_close(h) }
+        var st: OpaquePointer?
+        guard sqlite3_prepare_v2(h, "SELECT title FROM urls WHERE url = ?", -1, &st, nil) == SQLITE_OK, let st else { return [:] }
+        defer { sqlite3_finalize(st) }
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        var out: [String: String] = [:]
+        for u in urls {
+            sqlite3_reset(st)
+            sqlite3_bind_text(st, 1, u, -1, transient)
+            if sqlite3_step(st) == SQLITE_ROW, let c = sqlite3_column_text(st, 0) {
+                let t = String(cString: c).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !t.isEmpty { out[u] = t }
+            }
+        }
+        return out
+    }
+
+    /// Bookmarks and Arc tabs saved without a name get the title the browser's history has for the page.
+    static func fillUntitled(_ p: inout ImportPayload, historyDB: URL) {
+        func untitled(_ title: String, _ url: String) -> Bool { title.trimmingCharacters(in: .whitespaces).isEmpty || title == url }
+        var want = Set(p.bookmarks.filter { untitled($0.title, $0.url) }.map(\.url))
+        if let arc = p.arc {
+            for t in arc.favorites + arc.spaces.flatMap({ $0.pinned + $0.open + $0.folders.flatMap(\.tabs) }) where untitled(t.title, t.url) {
+                want.insert(t.url)
+            }
+        }
+        let titles = historyTitles(historyDB, urls: want)
+        guard !titles.isEmpty else { return }
+        for i in p.bookmarks.indices { if let t = titles[p.bookmarks[i].url], untitled(p.bookmarks[i].title, p.bookmarks[i].url) { p.bookmarks[i].title = t } }
+        func fix(_ tabs: inout [ArcSidebar.Tab]) { for i in tabs.indices { if let t = titles[tabs[i].url], untitled(tabs[i].title, tabs[i].url) { tabs[i].title = t } } }
+        if var arc = p.arc {
+            fix(&arc.favorites)
+            for s in arc.spaces.indices {
+                fix(&arc.spaces[s].pinned); fix(&arc.spaces[s].open)
+                for f in arc.spaces[s].folders.indices { fix(&arc.spaces[s].folders[f].tabs) }
+            }
+            p.arc = arc
+        }
     }
 
     /// One integer from a database opened read-only and immutable (no locks, no journal), or nil when it can't be read.

@@ -279,4 +279,36 @@ final class ProfileImportTests: XCTestCase {
         XCTAssertEqual(ProfileImport.stableUUID("arc", "s1"), ProfileImport.stableUUID("arc", "s1"))
         XCTAssertNotEqual(ProfileImport.stableUUID("arc", "s1"), ProfileImport.stableUUID("arc", "s2"))
     }
+
+    func testAllProfilesInOnePass() throws {
+        let userData = tmp.appendingPathComponent("Library/Application Support/Google/Chrome")
+        func bookmarks(_ url: String) -> Data {
+            Data(#"{"roots":{"bookmark_bar":{"type":"folder","children":[{"type":"url","name":"x","url":"\#(url)"}]}}}"#.utf8)
+        }
+        for (dir, url) in [("Default", "https://a.example/"), ("Profile 1", "https://b.example/")] {
+            let d = userData.appendingPathComponent(dir)
+            try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+            try bookmarks(url).write(to: d.appendingPathComponent("Bookmarks"))
+        }
+        let profiles = ProfileImport.profiles(for: .chrome, home: tmp)
+        XCTAssertEqual(profiles.map(\.id), ["Default", "Profile 1"])
+        let p = ProfileImport.collect(source: .chrome, profiles: profiles, kinds: [.bookmarks, .history], home: tmp)
+        XCTAssertEqual(p.bookmarks.map(\.url), ["https://a.example/", "https://b.example/"])
+        XCTAssertEqual(p.bookmarks.map(\.folder), ["Default/Bookmarks Bar", "Profile 1/Bookmarks Bar"])
+        // Neither profile has a History file, so that kind fails once for the whole import.
+        XCTAssertEqual(p.errors[.history], .notFound("History"))
+        XCTAssertNil(p.errors[.bookmarks])
+        XCTAssertEqual(ProfileImport.preview(source: .chrome, profiles: profiles, home: tmp).counts[.bookmarks], 2)
+    }
+
+    func testArcTabsAreNotAlsoBookmarks() {
+        var p = ImportPayload(requested: [.bookmarks, .spaces])
+        p.bookmarks = ["https://pinned.example/", "https://fav.example/", "https://only-bookmark.example/"]
+            .map { ImportedBookmark(url: $0, title: $0, folder: "Bookmarks Bar", dateAdded: nil) }
+        var space = ArcSidebar.Space(id: "s", title: "Home")
+        space.pinned = [.init(id: "t1", url: "https://pinned.example/", title: "Pinned")]
+        p.arc = ArcSidebar(spaces: [space], favorites: [.init(id: "t2", url: "https://fav.example/", title: "Fav")])
+        ProfileImport.dropArcTabBookmarks(&p)
+        XCTAssertEqual(p.bookmarks.map(\.url), ["https://only-bookmark.example/"])
+    }
 }
