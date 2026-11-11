@@ -385,9 +385,17 @@ final class ChromeBackgroundView: NSView {
         grain.compositingFilter = "overlayBlendMode"
     }
 
-    func apply(hex: String?, hex2: String? = nil, background bg: SpaceBackground, animated: Bool) {
-        glass.isHidden = !bg.isTranslucent
+    /// Shows `bg`. Animated, the switch cross-fades every layer together: going to Glass, the blur comes up under the
+    /// old surface as it fades out; going from Glass to Flat, the blur stays under the new surface until it has faded
+    /// fully in, then hides. `settled` runs once the change is complete (at once when not animated), which is when the
+    /// window may turn opaque again.
+    func apply(hex: String?, hex2: String? = nil, background bg: SpaceBackground, animated: Bool, settled: (() -> Void)? = nil) {
+        let duration: CFTimeInterval = 0.42
+        let wasTranslucent = !glass.isHidden
+        generation += 1
+        let gen = generation
         glass.appearance = NSAppearance(named: bg.isLight ? .aqua : .darkAqua)
+        if bg.isTranslucent { glass.isHidden = false }
         var image: CGImage?
         var opacity: Float = 1
         let tint = Theme.glassTint(bg.seeThrough)
@@ -407,10 +415,18 @@ final class ChromeBackgroundView: NSView {
         }
         CATransaction.begin()
         if animated {
+            let ease = CAMediaTimingFunction(name: .easeInEaseOut)
             let fade = CATransition()
-            fade.type = .fade; fade.duration = 0.32
-            fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            fade.type = .fade; fade.duration = duration; fade.timingFunction = ease
             surface.add(fade, forKey: "contents")
+            // View-backed layers don't animate implicitly: the surface's own opacity and the grain fade explicitly.
+            for (layer, to) in [(surface, opacity), (grain, Float(bg.grainOpacity))] where layer.opacity != to {
+                let a = CABasicAnimation(keyPath: "opacity")
+                a.fromValue = layer.presentation()?.opacity ?? layer.opacity
+                a.toValue = to
+                a.duration = duration; a.timingFunction = ease
+                layer.add(a, forKey: "opacity")
+            }
         } else {
             CATransaction.setDisableActions(true)
         }
@@ -422,5 +438,16 @@ final class ChromeBackgroundView: NSView {
         }
         grain.opacity = Float(bg.grainOpacity)
         CATransaction.commit()
+        let finish = { [weak self] in
+            guard let self, self.generation == gen else { return }
+            if !bg.isTranslucent { self.glass.isHidden = true }
+            settled?()
+        }
+        if animated && wasTranslucent && !bg.isTranslucent {
+            DispatchQueue.main.asyncAfter(deadline: .now() + duration) { finish() }
+        } else {
+            finish()
+        }
     }
+    private var generation = 0
 }

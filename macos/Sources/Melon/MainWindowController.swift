@@ -809,12 +809,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         Theme.look.accentHex = accentHex
         Theme.look.accent2Hex = second
         Theme.look.isPrivate = isPrivate
-        window?.isOpaque = !bg.isTranslucent
-        window?.backgroundColor = bg.isTranslucent ? .clear : Theme.nsFrame(accentHex)
+        // A see-through window must stop being opaque before the blur shows; going back to opaque waits until the
+        // background has finished fading over the blur (an opaque window can't show it mid-fade).
+        if bg.isTranslucent {
+            window?.isOpaque = false
+            window?.backgroundColor = .clear
+        }
         // Native menus and sheets opened from this window match its chrome rather than the system setting.
         window?.appearance = NSAppearance(named: bg.isLight ? .aqua : .darkAqua)
         showSidebarBtn?.rootView.accentHex = accentHex
-        chromeBackground?.apply(hex: accentHex, hex2: second, background: bg, animated: animated && !A11y.reduceMotion)
+        chromeBackground?.apply(hex: accentHex, hex2: second, background: bg, animated: animated && !A11y.reduceMotion) { [weak self] in
+            guard !bg.isTranslucent else { return }
+            self?.window?.isOpaque = true
+            self?.window?.backgroundColor = Theme.nsFrame(accentHex)
+        }
         if toneChanged {
             A11yState.shared.refresh()   // the light tone flips ink and floating surfaces, and SwiftUI won't see that on its own
             browser.pushToolTheme()
