@@ -29,6 +29,8 @@ enum TabDensity: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
     var rowHeight: CGFloat { self == .compact ? 28 : self == .regular ? 32 : 36 }
+    /// The space between tab rows in the sidebar: tight when compact, airier as the rows grow.
+    var rowGap: CGFloat { self == .compact ? 1 : self == .regular ? 3 : 6 }
 }
 
 /// How a split shows in the sidebar. Hybrid keeps side-by-side chips for two columns or two rows and switches to the grid
