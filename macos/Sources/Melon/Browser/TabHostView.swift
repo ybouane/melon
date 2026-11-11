@@ -241,7 +241,8 @@ final class TabHostView: NSView {
             EngineBridge.shared.engine?.setVisible?(true, forView: c)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
                 guard let self, let w = self.window else { return }
-                if !w.isKeyWindow { w.makeKeyAndOrderFront(nil) }
+                // Only a window already on screen: the browser waits hidden behind the first-run guide.
+                if !w.isKeyWindow, w.isVisible { w.makeKeyAndOrderFront(nil) }
                 w.makeFirstResponder(c)
                 EngineBridge.shared.engine?.setVisible?(true, forView: c)
             }
