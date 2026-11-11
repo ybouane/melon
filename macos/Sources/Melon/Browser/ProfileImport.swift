@@ -14,28 +14,55 @@ import CommonCrypto
 // MARK: - Model
 
 enum ImportSource: String, CaseIterable, Identifiable {
-    case chrome, arc, brave, edge, safari
+    case chrome, arc, dia, brave, edge, vivaldi, opera, chromium, firefox, safari
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .chrome: return "Google Chrome"
         case .arc: return "Arc"
+        case .dia: return "Dia"
         case .brave: return "Brave"
         case .edge: return "Microsoft Edge"
+        case .vivaldi: return "Vivaldi"
+        case .opera: return "Opera"
+        case .chromium: return "Chromium"
+        case .firefox: return "Firefox"
         case .safari: return "Safari"
         }
     }
 
-    var isChromium: Bool { self != .safari }
+    /// The app, to find it installed and show its icon.
+    var bundleId: String {
+        switch self {
+        case .chrome: return "com.google.Chrome"
+        case .arc: return "company.thebrowser.Browser"
+        case .dia: return "company.thebrowser.dia"
+        case .brave: return "com.brave.Browser"
+        case .edge: return "com.microsoft.edgemac"
+        case .vivaldi: return "com.vivaldi.Vivaldi"
+        case .opera: return "com.operasoftware.Opera"
+        case .chromium: return "org.chromium.Chromium"
+        case .firefox: return "org.mozilla.firefox"
+        case .safari: return "com.apple.Safari"
+        }
+    }
 
-    /// `User Data` directory (relative to ~/Library/Application Support) for Chromium-format sources.
+    var isChromium: Bool { self != .safari && self != .firefox }
+
+    /// `User Data` directory (relative to ~/Library/Application Support) for Chromium-format sources; Firefox's
+    /// profiles directory for Firefox.
     var dataDirComponent: String? {
         switch self {
         case .chrome: return "Google/Chrome"
         case .arc: return "Arc/User Data"
+        case .dia: return "Dia/User Data"
         case .brave: return "BraveSoftware/Brave-Browser"
         case .edge: return "Microsoft Edge"
+        case .vivaldi: return "Vivaldi"
+        case .opera: return "com.operasoftware.Opera"
+        case .chromium: return "Chromium"
+        case .firefox: return "Firefox"
         case .safari: return nil
         }
     }
@@ -45,13 +72,26 @@ enum ImportSource: String, CaseIterable, Identifiable {
         switch self {
         case .chrome: return ("Chrome Safe Storage", "Chrome")
         case .arc: return ("Arc Safe Storage", "Arc")
+        case .dia: return ("Dia Safe Storage", "Dia")
         case .brave: return ("Brave Safe Storage", "Brave")
         case .edge: return ("Microsoft Edge Safe Storage", "Microsoft Edge")
-        case .safari: return nil
+        case .vivaldi: return ("Vivaldi Safe Storage", "Vivaldi")
+        case .opera: return ("Opera Safe Storage", "Opera")
+        case .chromium: return ("Chromium Safe Storage", "Chromium")
+        case .firefox, .safari: return nil
         }
     }
 
     var supportsPasswords: Bool { isChromium }
+
+    /// What can be brought over from this browser.
+    func supports(_ kind: ImportKind) -> Bool {
+        switch kind {
+        case .bookmarks, .history: return true
+        case .passwords, .extensions: return isChromium
+        case .spaces: return self == .arc
+        }
+    }
 
     func dataDir(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL? {
         dataDirComponent.map { home.appendingPathComponent("Library/Application Support/\($0)", isDirectory: true) }
@@ -59,14 +99,26 @@ enum ImportSource: String, CaseIterable, Identifiable {
 
     func isInstalled(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
         if self == .safari { return true }   // can't probe ~/Library/Safari without Full Disk Access
+        if self == .firefox {
+            return dataDir(home: home).map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("profiles.ini").path) } ?? false
+        }
         return dataDir(home: home).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
     }
 }
 
 enum ImportKind: String, CaseIterable, Identifiable {
-    case bookmarks, history, passwords
+    case bookmarks, history, passwords, extensions, spaces
     var id: String { rawValue }
-    var title: String { rawValue.capitalized }
+    var title: String { self == .spaces ? "Spaces & Tabs" : rawValue.capitalized }
+    var icon: String {
+        switch self {
+        case .bookmarks: return "bookmark.fill"
+        case .history: return "clock.fill"
+        case .passwords: return "key.fill"
+        case .extensions: return "puzzlepiece.extension.fill"
+        case .spaces: return "square.stack.3d.up.fill"
+        }
+    }
 }
 
 struct ImportProfile: Identifiable, Hashable {
@@ -127,6 +179,8 @@ struct ImportPayload {
     var bookmarks: [ImportedBookmark] = []
     var history: [ImportedHistory] = []
     var logins: [ImportedLogin] = []
+    var extensions: [ImportedExtension] = []
+    var arc: ArcSidebar?
     var errors: [ImportKind: ImportError] = [:]
     var requested: Set<ImportKind> = []
 }
@@ -163,7 +217,13 @@ enum ProfileImport {
     static func profiles(for source: ImportSource, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> [ImportProfile] {
         if source == .safari { return [ImportProfile(id: "", name: "Safari")] }
         guard let dir = source.dataDir(home: home) else { return [] }
-        return chromiumProfiles(userData: dir)
+        if source == .firefox { return firefoxProfiles(dir) }
+        let found = chromiumProfiles(userData: dir)
+        // Opera keeps its one profile in the root of its data directory.
+        if found.isEmpty, ["Bookmarks", "History"].contains(where: { FileManager.default.fileExists(atPath: dir.appendingPathComponent($0).path) }) {
+            return [ImportProfile(id: "", name: "Default")]
+        }
+        return found
     }
 
     // MARK: Chromium bookmarks
@@ -366,7 +426,8 @@ enum ProfileImport {
         }
 
         guard let userData = source.dataDir(home: home) else { return p }
-        let base = userData.appendingPathComponent(profile.id, isDirectory: true)
+        if source == .firefox { return collectFirefox(profileDir: userData.appendingPathComponent(profile.id, isDirectory: true), kinds: kinds, progress: progress) }
+        let base = profile.id.isEmpty ? userData : userData.appendingPathComponent(profile.id, isDirectory: true)
         if kinds.contains(.bookmarks) {
             progress("Reading bookmarks…")
             do { p.bookmarks = try parseChromiumBookmarks(readFile(base.appendingPathComponent("Bookmarks"), what: "Bookmarks")) }
@@ -397,6 +458,16 @@ enum ProfileImport {
                 if bad > 0 && p.logins.isEmpty { p.errors[.passwords] = .unreadable("\(bad) saved password(s) couldn't be decrypted.") }
             } catch let e as ImportError { p.errors[.passwords] = e }
             catch { p.errors[.passwords] = .unreadable(error.localizedDescription) }
+        }
+        if kinds.contains(.extensions) {
+            progress("Reading extensions…")
+            p.extensions = chromiumExtensions(profileDir: base)
+        }
+        if kinds.contains(.spaces), source == .arc {
+            progress("Reading Arc Spaces…")
+            do { p.arc = try parseArcSidebar(readFile(userData.deletingLastPathComponent().appendingPathComponent("StorableSidebar.json"), what: "Arc's sidebar")) }
+            catch let e as ImportError { p.errors[.spaces] = e }
+            catch { p.errors[.spaces] = .unreadable(error.localizedDescription) }
         }
         return p
     }

@@ -212,4 +212,71 @@ final class ProfileImportTests: XCTestCase {
         XCTAssertEqual(b.merge([LinkEntry(url: "https://b/", title: "B", faviconURL: nil, date: 1)]).added, 1)
         XCTAssertEqual(b.merge([LinkEntry(url: "https://b/", title: "B", faviconURL: nil, date: 1)]).duplicates, 1)
     }
+
+    // MARK: Firefox, extensions, Arc
+    func testFirefoxProfilesAndPlaces() throws {
+        let ff = tmp.appendingPathComponent("Library/Application Support/Firefox", isDirectory: true)
+        let prof = ff.appendingPathComponent("Profiles/abc.default-release", isDirectory: true)
+        try FileManager.default.createDirectory(at: prof, withIntermediateDirectories: true)
+        try "[Profile0]\nName=default-release\nIsRelative=1\nPath=Profiles/abc.default-release\n\n[Install123]\nDefault=Profiles/abc.default-release\n"
+            .write(to: ff.appendingPathComponent("profiles.ini"), atomically: true, encoding: .utf8)
+        let db = prof.appendingPathComponent("places.sqlite")
+        exec(db, [
+            "CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, hidden INTEGER, last_visit_date INTEGER)",
+            "CREATE TABLE moz_bookmarks (id INTEGER PRIMARY KEY, type INTEGER, fk INTEGER, parent INTEGER, position INTEGER, title TEXT, dateAdded INTEGER, guid TEXT)",
+            "INSERT INTO moz_places VALUES (1, 'https://a.example/', 'A', 3, 0, 1700000000000000), (2, 'https://b.example/', 'B', 0, 0, NULL), (3, 'place:x', NULL, 1, 0, 1)",
+            "INSERT INTO moz_bookmarks VALUES (1, 2, NULL, 0, 0, '', 0, 'root________'), (2, 2, NULL, 1, 0, 'toolbar', 0, 'toolbar_____'),"
+                + " (3, 2, NULL, 2, 0, 'Dev', 0, 'f1'), (4, 1, 1, 3, 0, 'Site A', 1600000000000000, 'b1'), (5, 1, 2, 2, 1, '', 0, 'b2')",
+        ])
+        XCTAssertEqual(ProfileImport.profiles(for: .firefox, home: tmp).map(\.id), ["Profiles/abc.default-release"])
+        let p = ProfileImport.collect(source: .firefox, profile: ImportProfile(id: "Profiles/abc.default-release", name: "x"),
+                                      kinds: [.bookmarks, .history, .passwords], home: tmp)
+        XCTAssertEqual(p.bookmarks.map(\.folder), ["Bookmarks Bar", "Bookmarks Bar/Dev"])
+        XCTAssertEqual(p.bookmarks.first { $0.url == "https://a.example/" }?.title, "Site A")
+        XCTAssertEqual(p.history.map(\.url), ["https://a.example/"])
+        XCTAssertEqual(p.history.first?.lastVisit ?? 0, 1_700_000_000, accuracy: 0.001)
+        XCTAssertNotNil(p.errors[.passwords])
+    }
+
+    func testChromiumExtensionsSkipBuiltInsAndDisabled() throws {
+        let prof = tmp.appendingPathComponent("prof", isDirectory: true)
+        try FileManager.default.createDirectory(at: prof, withIntermediateDirectories: true)
+        let a = String(repeating: "a", count: 32), b = String(repeating: "b", count: 32), c = String(repeating: "c", count: 32)
+        let prefs: [String: Any] = ["extensions": ["settings": [
+            a: ["from_webstore": true, "location": 1, "manifest": ["name": "Alpha"]],
+            b: ["from_webstore": true, "location": 1, "disable_reasons": [1], "manifest": ["name": "Off"]],
+            c: ["from_webstore": false, "location": 4, "manifest": ["name": "Unpacked"]],
+            "ghbmnnjooekpmoecnnnilnnbdlolhkhi": ["from_webstore": true, "location": 6, "manifest": ["name": "Docs Offline"]],
+        ]]]
+        try JSONSerialization.data(withJSONObject: prefs).write(to: prof.appendingPathComponent("Secure Preferences"))
+        XCTAssertEqual(ProfileImport.chromiumExtensions(profileDir: prof), [ImportedExtension(id: a, name: "Alpha")])
+    }
+
+    func testArcSidebar() throws {
+        let json = #"""
+        {"sidebar":{"containers":[{"global":{}},{"topAppsContainerIDs":[{"default":true},"top"],
+          "spaces":["s1",{"id":"s1","title":"Work","customInfo":{"iconType":{"emoji_v2":"💼"},
+            "windowTheme":{"primaryColorPalette":{"midTone":{"red":1,"green":0.5,"blue":0}}}},
+            "containerIDs":["unpinned","u1","pinned","p1"]}],
+          "items":["top",{"id":"top","childrenIds":["f"],"data":{"itemContainer":{}}},
+            "f",{"id":"f","childrenIds":[],"data":{"tab":{"savedURL":"https://fav.example/","savedTitle":"Fav"}}},
+            "p1",{"id":"p1","childrenIds":["t1","l1"],"data":{"itemContainer":{}}},
+            "t1",{"id":"t1","title":"Renamed","childrenIds":[],"data":{"tab":{"savedURL":"https://one.example/","savedTitle":"One"}}},
+            "l1",{"id":"l1","title":"Docs","childrenIds":["t2","x"],"data":{"list":{}}},
+            "t2",{"id":"t2","childrenIds":[],"data":{"tab":{"savedURL":"https://two.example/","savedTitle":"Two"}}},
+            "x",{"id":"x","childrenIds":[],"data":{"tab":{"savedURL":"chrome://settings","savedTitle":"S"}}},
+            "u1",{"id":"u1","childrenIds":["t3"],"data":{"itemContainer":{}}},
+            "t3",{"id":"t3","childrenIds":[],"data":{"tab":{"savedURL":"https://three.example/","savedTitle":"Three"}}}]}]}}
+        """#
+        let arc = try ProfileImport.parseArcSidebar(Data(json.utf8))
+        XCTAssertEqual(arc.spaces.count, 1)
+        let s = arc.spaces[0]
+        XCTAssertEqual(s.title, "Work"); XCTAssertEqual(s.emoji, "💼"); XCTAssertEqual(s.colorHex, "FF8000")
+        XCTAssertEqual(s.pinned.map(\.title), ["Renamed"])
+        XCTAssertEqual(s.folders.map(\.name), ["Docs"]); XCTAssertEqual(s.folders[0].tabs.map(\.url), ["https://two.example/"])
+        XCTAssertEqual(s.open.map(\.url), ["https://three.example/"])
+        XCTAssertEqual(arc.favorites.map(\.url), ["https://fav.example/"])
+        XCTAssertEqual(ProfileImport.stableUUID("arc", "s1"), ProfileImport.stableUUID("arc", "s1"))
+        XCTAssertNotEqual(ProfileImport.stableUUID("arc", "s1"), ProfileImport.stableUUID("arc", "s2"))
+    }
 }
