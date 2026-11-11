@@ -29,6 +29,8 @@ import type {
   Space,
   SpaceId,
   SshHost,
+  SshCheckResult,
+  SshResolved,
   Task,
   TaskStatus,
   TerminalSession,
@@ -145,7 +147,12 @@ export interface RpcMethods {
 
   // ── ssh (remote spaces) ───────────────────────────────────────────────────
   "ssh.hosts": { params: Record<string, never>; result: SshHost[] };
-  "ssh.check": { params: { host: string }; result: { ok: boolean; error?: string } };
+  "ssh.check": { params: { host: string }; result: SshCheckResult };
+  "ssh.resolve": { params: { host: string }; result: SshResolved | null };
+  "ssh.hostKeys": { params: { host: string }; result: { type: string; fingerprint: string }[] };
+  "ssh.trust": { params: { host: string }; result: SshCheckResult };
+  "ssh.setupKey": { params: { host: string; password: string }; result: SshCheckResult & { createdKey?: string } };
+  "ssh.listDir": { params: { host: string; path: string }; result: { path: string; dirs: string[] } };
   /** Facts about the environment this Core runs on (used to expand `~` for remote Spaces). */
   "remote.info": {
     params: Record<string, never>;

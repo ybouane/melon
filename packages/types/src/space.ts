@@ -34,6 +34,29 @@ export interface SshHost {
   hostName?: string;
   /** Resolved User, if specified. */
   user?: string;
+  /** Port, when not 22. */
+  port?: number;
+  /** Where Melon found it: an alias in ~/.ssh/config, or a machine you've connected to before (known_hosts). */
+  source?: "config" | "known-hosts";
+}
+
+/** What `ssh -G` says a host resolves to (OpenSSH's own reading of your config: Match, ProxyJump and all). */
+export interface SshResolved {
+  hostName: string;
+  user: string;
+  port: number;
+  proxyJump?: string;
+  identityFiles: string[];
+}
+
+/** A connection check, with what went wrong in a form the UI can act on. */
+export interface SshCheckResult {
+  ok: boolean;
+  /** `uname -sm` on success ("Linux x86_64"). */
+  platform?: string;
+  error?: string;
+  /** host-key-unknown → offer to trust it; host-key-changed → refuse; ssh-auth → offer key setup; ssh-network → retry. */
+  kind?: "host-key-unknown" | "host-key-changed" | "ssh-auth" | "ssh-network" | "ssh";
 }
 
 export interface Space {

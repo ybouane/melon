@@ -31,7 +31,7 @@ export interface SshOptions {
 }
 
 /** Reject ssh destinations that could be parsed as options (`-oProxyCommand=…`) or smuggle shell/metacharacters. */
-const SSH_HOST_RE = /^[A-Za-z0-9_[][A-Za-z0-9_.@:%+[\]-]{0,254}$/;
+const SSH_HOST_RE = /^(?:ssh:\/\/)?[A-Za-z0-9_[][A-Za-z0-9_.@:%+[\]-]{0,254}$/;   // `ssh://user@host:port` carries a port
 export const isSafeSshHost = (host: unknown): host is string => typeof host === "string" && SSH_HOST_RE.test(host);
 export function assertSshHost(host: unknown): asserts host is string {
   if (!isSafeSshHost(host)) throw new RpcError("invalid_params", "invalid ssh host");

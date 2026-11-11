@@ -1,49 +1,134 @@
 /**
- * SSH module — discovers remote hosts from `~/.ssh/config` so a Space can be backed by a remote host
- * (PLAN.md §1.1, mirroring Codex's remote-connections model). We rely entirely on the user's existing
- * OpenSSH config (Host aliases, HostName, User, IdentityFile, ProxyJump) — Melon never stores
- * credentials; terminals/agents just `ssh <alias>` and OpenSSH handles auth. Concrete aliases only;
- * pattern entries (containing `*` or `?`) are skipped.
+ * SSH module — how a Space finds and reaches a remote host (PLAN.md §1.1, after Codex and T3 Code). Melon relies on
+ * the user's own OpenSSH setup and never stores SSH credentials:
+ *
+ * - hosts: the concrete aliases in ~/.ssh/config (following Include), plus machines from ~/.ssh/known_hosts that no
+ *   alias covers. Only aliases are listed here; what a host really resolves to (Match, ProxyJump, User, Port) is
+ *   asked of OpenSSH itself with `ssh -G` when one is picked.
+ * - check: a BatchMode connection that reports the host's OS and, on failure, what to do next: trust a new host key
+ *   (after showing its fingerprint; a CHANGED key is never overridden), set up key access, or retry.
+ * - key setup: copies this Mac's public key to the host with `ssh-copy-id`, answering the one password prompt from an
+ *   in-app field through SSH_ASKPASS. The password lives only for that call.
+ * - listDir: folders on the host, for choosing a Space's remote project folder.
  */
 import { spawn } from "node:child_process";
-import { readdir, readFile, stat } from "node:fs/promises";
-import { homedir } from "node:os";
+import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import type { SshHost } from "@melon/types";
+import type { SshCheckResult, SshHost, SshResolved } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 import { logUnlessMissing } from "../log.js";
-import { isSafeSshHost } from "../remote/ssh.js";
+import { classifySshError, isSafeSshHost, sshExec, sshResolve } from "../remote/ssh.js";
 
-/// Preflight a host: `ssh -o BatchMode=yes <host> true`. BatchMode means no interactive prompts — it
-/// fails fast (rather than hanging) if keys/agent aren't set up, which is exactly the signal we want.
-function checkHost(host: string): Promise<{ ok: boolean; error?: string }> {
-  return new Promise((resolve) => {
-    if (!isSafeSshHost(host)) return resolve({ ok: false, error: "invalid ssh host" });
-    let done = false;
-    const finish = (r: { ok: boolean; error?: string }) => {
-      if (done) return;
-      done = true;
-      resolve(r);
-    };
-    const p = spawn("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, "true"], {
-      stdio: ["ignore", "ignore", "pipe"],
+/** Connect once without prompting and report the host's OS, or why it failed. */
+async function checkHost(host: string, acceptNewHostKey = false): Promise<SshCheckResult> {
+  if (!isSafeSshHost(host)) return { ok: false, error: "That isn't a valid SSH host.", kind: "ssh" };
+  try {
+    const r = await sshExec(host, "uname -sm", { connectTimeoutSec: 10, timeoutMs: 15_000, acceptNewHostKey });
+    if (r.code === 0) return { ok: true, platform: r.stdout.trim().split("\n").pop() || undefined };
+    const e = classifySshError(r.stderr, host);
+    const kind = (e.details as { kind?: SshCheckResult["kind"] } | undefined)?.kind ?? "ssh";
+    return { ok: false, error: e.message, kind };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e), kind: "ssh-network" };
+  }
+}
+
+async function resolveHost(host: string): Promise<SshResolved | null> {
+  const cfg = await sshResolve(host);
+  if (!cfg.hostname) return null;
+  const jump = cfg.proxyjump && cfg.proxyjump !== "none" ? cfg.proxyjump : undefined;
+  const ids = Object.entries(cfg).filter(([k]) => k === "identityfile").map(([, v]) => v);
+  return { hostName: cfg.hostname, user: cfg.user ?? "", port: Number(cfg.port) || 22, proxyJump: jump, identityFiles: ids };
+}
+
+function run(cmd: string, args: string[], o: { input?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number } = {}) {
+  return new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
+    const p = spawn(cmd, args, { stdio: ["pipe", "pipe", "pipe"], env: o.env ?? process.env });
+    let stdout = "";
+    let stderr = "";
+    p.stdout.on("data", (d) => (stdout += d));
+    p.stderr.on("data", (d) => (stderr += d));
+    const t = setTimeout(() => p.kill("SIGKILL"), o.timeoutMs ?? 20_000);
+    p.on("error", (e) => {
+      clearTimeout(t);
+      resolve({ code: 127, stdout, stderr: String(e) });
     });
-    let err = "";
-    p.stderr?.on("data", (d) => (err += d.toString()));
-    p.on("exit", (code) =>
-      finish(code === 0 ? { ok: true } : { ok: false, error: err.trim().split("\n").pop() || `ssh exit ${code}` }),
-    );
-    p.on("error", (e) => finish({ ok: false, error: String(e) }));
-    setTimeout(() => {
-      try {
-        p.kill();
-      } catch {
-        /* ignore */
-      }
-      finish({ ok: false, error: "Connection timed out" });
-    }, 13_000);
+    p.on("close", (code) => {
+      clearTimeout(t);
+      resolve({ code: code ?? 1, stdout, stderr });
+    });
+    p.stdin.end(o.input ?? "");
   });
+}
+
+/** The host's key fingerprints, as `ssh` would show them on first connection, so the person can compare before trusting. */
+async function hostKeys(host: string): Promise<{ type: string; fingerprint: string }[]> {
+  const r = await resolveHost(host);
+  if (!r || !/^[A-Za-z0-9_.:[\]-]+$/.test(r.hostName)) return [];
+  const scan = await run("ssh-keyscan", ["-T", "6", "-p", String(r.port), "--", r.hostName], { timeoutMs: 10_000 });
+  if (!scan.stdout.trim()) return [];
+  const fp = await run("ssh-keygen", ["-l", "-f", "-"], { input: scan.stdout });
+  // "256 SHA256:abc… host (ED25519)"
+  return fp.stdout
+    .split("\n")
+    .map((l) => /^\d+\s+(\S+)\s+.*\((\w+)\)\s*$/.exec(l.trim()))
+    .filter((m): m is RegExpExecArray => !!m)
+    .map((m) => ({ type: m[2]!, fingerprint: m[1]! }));
+}
+
+/** Copy this Mac's public key to the host (making one first if there's none), answering ssh's password prompt from `password`. */
+async function setupKey(host: string, password: string): Promise<SshCheckResult & { createdKey?: string }> {
+  if (!isSafeSshHost(host)) return { ok: false, error: "That isn't a valid SSH host.", kind: "ssh" };
+  const sshDir = join(homedir(), ".ssh");
+  const existing = ["id_ed25519", "id_ecdsa", "id_rsa"].map((n) => join(sshDir, `${n}.pub`)).find((f) => existsSync(f));
+  let createdKey: string | undefined;
+  let pub = existing;
+  if (!pub) {
+    const key = join(sshDir, "id_ed25519");
+    const g = await run("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", `melon@${basename(homedir())}`, "-f", key]);
+    if (g.code !== 0) return { ok: false, error: `Couldn't create an SSH key: ${g.stderr.trim()}`, kind: "ssh" };
+    pub = `${key}.pub`;
+    createdKey = pub;
+  }
+  // The askpass helper only echoes an environment variable: the password never touches the disk or a command line.
+  const dir = await mkdtemp(join(tmpdir(), "melon-askpass-"));
+  try {
+    await chmod(dir, 0o700);
+    const helper = join(dir, "askpass.sh");
+    await writeFile(helper, '#!/bin/sh\nprintf \'%s\\n\' "$MELON_SSH_SECRET"\n', { mode: 0o700 });
+    const env = { ...process.env, SSH_ASKPASS: helper, SSH_ASKPASS_REQUIRE: "force", DISPLAY: process.env.DISPLAY || "melon", MELON_SSH_SECRET: password };
+    // The host key must already be trusted: the helper would otherwise answer a yes/no host-key question.
+    const r = await run("ssh-copy-id", ["-i", pub, "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10", "-o", "NumberOfPasswordPrompts=1", host], {
+      env,
+      timeoutMs: 45_000,
+    });
+    if (r.code !== 0) {
+      const e = classifySshError(r.stderr, host);
+      const kind = (e.details as { kind?: SshCheckResult["kind"] } | undefined)?.kind ?? "ssh";
+      return { ok: false, error: kind === "ssh-auth" ? "That password wasn't accepted." : e.message, kind, createdKey };
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+  return { ...(await checkHost(host)), createdKey };
+}
+
+/** The folders in `path` on the host (`~` is the home folder), and the folder's absolute path. */
+async function listDir(host: string, path: string): Promise<{ path: string; dirs: string[] }> {
+  const q = (x: string) => `'${x.replace(/'/g, "'\\''")}'`;
+  const p = (path || "~").trim();
+  const target = p === "~" ? "~" : p.startsWith("~/") ? `~/${q(p.slice(2))}` : q(p);
+  const r = await sshExec(host, `cd ${target} 2>/dev/null || cd ~; pwd; ls -1pA 2>/dev/null | grep '/$'`, {
+    connectTimeoutSec: 10,
+    timeoutMs: 20_000,
+  });
+  if (r.code !== 0 && !r.stdout) throw classifySshError(r.stderr, host);
+  const [cwd = "~", ...rest] = r.stdout.split("\n").filter(Boolean);
+  const dirs = rest.map((d) => d.replace(/\/$/, "")).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+  return { path: cwd, dirs };
 }
 
 const MAX_INCLUDE_DEPTH = 8;
@@ -114,10 +199,63 @@ export async function parseSshConfig(file = join(homedir(), ".ssh", "config"), d
   return hosts.filter((h, i) => hosts.findIndex((x) => x.host === h.host) === i);
 }
 
+/**
+ * Machines you've connected to before, from known_hosts: plain names and `[name]:port` entries (hashed `|1|` lines,
+ * patterns and @revoked keys are skipped). A machine an alias already covers isn't listed twice.
+ */
+export async function parseKnownHosts(file = join(homedir(), ".ssh", "known_hosts"), covered: SshHost[] = []): Promise<SshHost[]> {
+  let text: string;
+  try {
+    text = await readFile(file, "utf8");
+  } catch (e) {
+    logUnlessMissing("ssh", "cannot read ~/.ssh/known_hosts", e);
+    return [];
+  }
+  // Git hosts are in known_hosts from cloning, not machines you'd open a shell on.
+  const taken = new Set(["github.com", "gitlab.com", "bitbucket.org", "ssh.dev.azure.com", "vs-ssh.visualstudio.com", "codeberg.org"]);
+  for (const h of covered) for (const x of [h.host, h.hostName]) if (x) taken.add(x.toLowerCase());
+  const out: SshHost[] = [];
+  const seen = new Set<string>();
+  for (const raw of text.split("\n")) {
+    let line = raw.trim();
+    if (!line || line.startsWith("#") || line.startsWith("|")) continue;
+    if (line.startsWith("@")) {
+      if (line.startsWith("@revoked")) continue;
+      line = line.slice(line.indexOf(" ") + 1).trim();
+    }
+    const names = line.split(/\s+/)[0] ?? "";
+    for (const n of names.split(",")) {
+      if (!n || /[*?!|]/.test(n)) continue;
+      const m = /^\[([^\]]+)\]:(\d+)$/.exec(n);
+      const name = m ? m[1]! : n;
+      const port = m ? Number(m[2]) : undefined;
+      // An address-only twin of a named entry (github.com,140.82.x.x) is listed once, by its name.
+      if (names.split(",").length > 1 && /^[\d.:a-f]+$/i.test(name) && names.split(",").some((x) => /[g-z]/i.test(x))) continue;
+      const key = `${name.toLowerCase()}:${port ?? 22}`;
+      if (seen.has(key) || taken.has(name.toLowerCase())) continue;
+      seen.add(key);
+      out.push({ host: port && port !== 22 ? `ssh://${name}:${port}` : name, hostName: name, port: port && port !== 22 ? port : undefined, source: "known-hosts" });
+    }
+  }
+  return out;
+}
+
 export const sshModule: ModuleFactory = (_ctx: CoreContext): CoreModule => ({
   name: "ssh",
   handlers: {
-    "ssh.hosts": () => parseSshConfig(),
+    "ssh.hosts": async () => {
+      const config = (await parseSshConfig()).map((h) => ({ ...h, source: "config" as const }));
+      return [...config, ...(await parseKnownHosts(undefined, config))];
+    },
+    "ssh.resolve": ({ host }) => (isSafeSshHost(host) ? resolveHost(host) : null),
     "ssh.check": ({ host }) => checkHost(host),
+    "ssh.hostKeys": ({ host }) => (isSafeSshHost(host) ? hostKeys(host) : []),
+    /** Trust a host seen for the first time (after the person compared its fingerprint); a changed key still fails. */
+    "ssh.trust": ({ host }) => checkHost(host, true),
+    "ssh.setupKey": ({ host, password }) => setupKey(host, String(password ?? "")),
+    "ssh.listDir": ({ host, path }) => {
+      if (!isSafeSshHost(host)) throw new Error("invalid ssh host");
+      return listDir(host, String(path ?? "~"));
+    },
   },
 });
