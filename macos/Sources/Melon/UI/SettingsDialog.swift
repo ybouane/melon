@@ -194,7 +194,7 @@ private struct GeneralPane: View {
                     }
                 }
             }
-            DialogSection(title: "Tabs", footer: "Pinned tabs and tabs in folders are never archived. Find archived tabs with the clock at the bottom of the sidebar.") {
+            DialogSection(title: "Tabs", footer: "Pinned tabs and tabs in folders are never archived. Find archived tabs in History ▸ Archived Tabs, or by right-clicking the sidebar.") {
                 DialogCard {
                     DialogRow(icon: "archivebox", title: "Archive tabs after", reset: { prefs.autoArchiveHours = 12 }) {
                         DialogMenu(title: archiveTitle(prefs.autoArchiveHours)) {

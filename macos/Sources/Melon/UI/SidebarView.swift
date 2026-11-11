@@ -313,6 +313,8 @@ struct SidebarView: View {
                 Button("Rename Space") { startSpaceRename() }
             }
             Button("New Space…", action: onNewSpace)
+            Divider()
+            Button("Archived Tabs…") { NotificationCenter.default.post(name: .melonShowArchive, object: browser) }
         }
         Divider()
         Button("Hide Sidebar", action: onToggleSidebar)
@@ -646,14 +648,22 @@ private struct CrashNoticeRow: View {
     }
 }
 
-// MARK: - Space switcher (adaptive: full icons → dots when crowded, drag to reorder)
+// MARK: - Space switcher
 
-/// The bottom space switcher. When all spaces fit they show as icon tiles; when the bar gets crowded the
-/// NON-active spaces collapse to dots (shrinking further as room runs out) while the active space keeps
-/// its full icon — like a pager. Tiles/dots are plain views (not buttons) and drag to reorder.
+extension Notification.Name {
+    /// Asks the window's sidebar to show the archived tabs (the object is that window's BrowserModel).
+    static let melonShowArchive = Notification.Name("melonShowArchive")
+}
+
+/// The bottom Space switcher: one evenly spaced, centred row of Spaces, with New Space at the end. Each Space shows its
+/// icon when it has one; one without an icon is a small dot (Icons style shows its initial instead). The current Space
+/// sits on a raised plate, or in Orbs style becomes an orb of its own colors. The spacing opens up when there are few
+/// Spaces and tightens when there are many; past what fits, the row scrolls sideways, keeps the current Space in view
+/// and fades at its edges. Items drag to reorder.
 private struct SpaceSwitcher: View {
     @ObservedObject var model: AppModel
     @ObservedObject private var badges = AgentBadges.shared
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the switcher style
     var accentHex: String?
     var select: (String) -> Void
     var onNew: () -> Void
@@ -663,9 +673,8 @@ private struct SpaceSwitcher: View {
     var rename: (Space) -> Void
     var delete: (Space) -> Void
 
-    private let full: CGFloat = 32
-    private let gap: CGFloat = 6
-    private let plusW: CGFloat = 56   // trailing controls: Archive + New Space
+    private let slot: CGFloat = 30
+    private let sideW: CGFloat = 30   // New Space on the right, and the same room on the left so the row stays centred
 
     private func spaceA11yLabel(_ space: Space) -> String {
         var l = space.name
@@ -682,38 +691,59 @@ private struct SpaceSwitcher: View {
     var body: some View {
         GeometryReader { geo in
             let spaces = model.spaces
-            let avail = max(0, geo.size.width - plusW - gap)
-            let needed = CGFloat(spaces.count) * full + CGFloat(max(0, spaces.count - 1)) * gap
-            let allFit = needed <= avail
-            // Crowded: the active space keeps its full icon; the rest collapse to dots that SHRINK to fit
-            // the leftover width (tighter inter-item gap, no 32pt hit frame — so 15+ spaces still fit).
-            let g: CGFloat = allFit ? gap : 4
-            let dotCount = max(1, spaces.count - 1)
-            let dotSpan = max(0, avail - full - CGFloat(spaces.count) * g)
-            let dotSize = min(13, max(5, dotSpan / CGFloat(dotCount)))
-            HStack(spacing: g) {
-                ForEach(spaces) { space in
-                    let isActive = space.id == model.activeSpaceId
-                    Group {
-                        if allFit || isActive {
-                            SpaceTile(space: space, active: isActive, size: full,
-                                      status: badges.status(space: space.id),
-                                      remote: space.folder?.ssh != nil,
-                                      conn: model.remoteConn[space.id]?.state,
-                                      accentHex: accentHex)
-                        } else {
-                            SpaceDot(space: space, size: dotSize, accentHex: accentHex,
-                                     status: badges.status(space: space.id),
-                                     remote: space.folder?.ssh != nil,
-                                     conn: model.remoteConn[space.id]?.state)
+            let avail = max(slot, geo.size.width - sideW * 2 - 8)
+            let n = CGFloat(spaces.count)
+            // Room per gap if the row filled the width, kept between snug and airy.
+            let gap = n > 1 ? min(14, max(2, (avail - n * slot) / (n - 1))) : 0
+            let overflows = n * slot + max(0, n - 1) * gap > avail + 0.5
+            HStack(spacing: 4) {
+                Color.clear.frame(width: sideW, height: slot)
+                    .background(PanelAnchorReader(anchor: archiveAnchor))
+                Group {
+                    if overflows {
+                        ScrollViewReader { proxy in
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                row(spaces, gap: 2).padding(.horizontal, 6)
+                            }
+                            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08),
+                                                         .init(color: .black, location: 0.92), .init(color: .clear, location: 1)],
+                                                 startPoint: .leading, endPoint: .trailing))
+                            .onAppear { proxy.scrollTo(model.activeSpaceId, anchor: .center) }
+                            .onChange(of: model.activeSpaceId) { id in
+                                Motion.with(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
+                            }
                         }
+                    } else {
+                        row(spaces, gap: gap)
                     }
+                }
+                .frame(maxWidth: .infinity)
+                newSpaceButton
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .frame(height: 34)
+        .onReceive(NotificationCenter.default.publisher(for: .melonShowArchive)) { note in
+            if (note.object as? BrowserModel) === browser { showArchive() }
+        }
+    }
+
+    private func row(_ spaces: [Space], gap: CGFloat) -> some View {
+        HStack(spacing: gap) {
+            ForEach(spaces) { space in
+                let isActive = space.id == model.activeSpaceId
+                SpaceTile(space: space, active: isActive, size: slot,
+                          status: badges.status(space: space.id),
+                          remote: space.folder?.ssh != nil,
+                          conn: model.remoteConn[space.id]?.state,
+                          accentHex: accentHex)
+                    .id(space.id)
                     .contentShape(Rectangle())
                     .onTapGesture { select(space.id) }
                     .a11yButton(spaceA11yLabel(space), value: isActive ? "Current space" : nil,
                                 hint: "Switch to this space", selected: isActive, activate: { select(space.id) },
                                 actions: [A11yAction("Edit Space") { edit(space) }, A11yAction("Rename Space") { rename(space) }])
-                    .a11yKeyboard(cornerRadius: 8, activate: { select(space.id) })
+                    .a11yKeyboard(cornerRadius: 9, activate: { select(space.id) })
                     .contextMenu {
                         Button("Edit Space…") { edit(space) }
                         Button("Rename…") { rename(space) }
@@ -726,36 +756,28 @@ private struct SpaceSwitcher: View {
                             }
                         }
                         Divider()
+                        Button("Archived Tabs…") { showArchive() }
+                        Divider()
                         Button("Delete Space", role: .destructive) { delete(space) }.disabled(model.spaces.count <= 1)
                     }
                     .onDrag { SpaceDragState.dragged = space.id; return NSItemProvider(object: space.id as NSString) }
                     .onDrop(of: [.melonSpace], delegate: SpaceDropDelegate(targetId: space.id, model: model))
-                }
-                Spacer(minLength: 0)
-                // Archive (Arc's clock): tabs put away automatically or by hand.
-                Image(systemName: "clock.arrow.circlepath")
-                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.frameTextMuted(accentHex))
-                    .frame(width: 28, height: 30)
-                    .contentShape(Rectangle())
-                    .modifier(ChromeHover(accentHex: accentHex, radius: 8))
-                    .background(PanelAnchorReader(anchor: archiveAnchor))
-                    .onTapGesture { showArchive() }
-                    .help("Archive")
-                    .a11yButton("Archive", activate: showArchive)
-                    .a11yKeyboard(cornerRadius: 8, activate: showArchive)
-                // New space ("+") — a plain tappable tile, not a Button (consistency with the items).
-                Image(systemName: "plus")
-                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.frameTextMuted(accentHex))
-                    .frame(width: plusW, height: 30)
-                    .contentShape(Rectangle())
-                    .modifier(ChromeHover(accentHex: accentHex, radius: 8))
-                    .onTapGesture { onNew() }
-                    .help("New Space")
-                    .a11yButton("New Space", activate: onNew)
-                    .a11yKeyboard(cornerRadius: 8, activate: onNew)
             }
         }
-        .frame(height: 34)
+        .animation(Motion.anim(.spring(response: 0.32, dampingFraction: 0.85)), value: model.spaces.map(\.id))
+    }
+
+    private var newSpaceButton: some View {
+        Image(systemName: "plus")
+            .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.frameTextMuted(accentHex))
+            .frame(width: sideW, height: slot)
+            .contentShape(Rectangle())
+            .modifier(ChromeHover(accentHex: accentHex, radius: 9))
+            .onTapGesture { onNew() }
+            .help("New Space")
+            .a11yButton("New Space", activate: onNew)
+            .a11yKeyboard(cornerRadius: 9, activate: onNew)
+            .contextMenu { Button("Archived Tabs…") { showArchive() } }
     }
 
     private func showArchive() {
@@ -785,7 +807,8 @@ private struct SpaceDropDelegate: DropDelegate {
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
 }
 
-/// A full space icon tile (active = raised pill; inactive = dimmed glyph), with status + remote badges.
+/// One Space in the switcher, with its status and remote badges. Its icon when it has one; without one, a small dot
+/// (or its initial, in Icons style). The current Space sits on a raised plate, or in Orbs style is an orb of its colors.
 private struct SpaceTile: View {
     @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the tab look
     let space: Space
@@ -795,56 +818,76 @@ private struct SpaceTile: View {
     let remote: Bool
     let conn: RemoteConn.State?
     let accentHex: String?
+    @State private var hover = false
+
+    private var hasIcon: Bool {
+        guard let icon = space.icon, !icon.isEmpty else { return false }
+        return !icon.hasPrefix("img:") || SpaceIcons.image(for: icon) != nil
+    }
+    private var orbs: Bool { Theme.look.switcher == .orbs }
+    private var ink: Color { Theme.frameText(accentHex) }
 
     var body: some View {
-        Group {
-            if Theme.look.switcher == .orbs { orb } else { tile }
+        ZStack {
+            plate
+            glyph
         }
+        .frame(width: size, height: size)
+        .scaleEffect(hover && !active ? 1.06 : 1)
         .overlay(alignment: .topTrailing) { badges }
+        .onHover { hover = $0 }
+        .animation(Motion.anim(.spring(response: 0.28, dampingFraction: 0.75)), value: active)
+        .animation(Motion.anim(.easeOut(duration: 0.14)), value: hover)
         .help(space.name)
     }
 
-    private var tile: some View {
-        Group {
-            if SpaceIcons.image(for: space.icon) != nil {
-                SpaceIconView(icon: space.icon, size: size * 0.6)
-            } else {
-                Text(space.icon?.isEmpty == false ? space.icon! : String(space.name.prefix(1)).uppercased())
-                    .font(.system(size: size * 0.46)).foregroundStyle(Theme.frameText(accentHex))
-            }
+    /// The current Space's plate (and a faint one on hover), unless it is shown as an orb.
+    @ViewBuilder private var plate: some View {
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        if active && !(orbs && !hasIcon) {
+            shape.fill(Theme.framePill(accentHex, active: true))
+                .overlay(shape.strokeBorder(Color.white.opacity(Theme.frameIsLight(accentHex) ? 0.4 : 0.1), lineWidth: 0.5))
+                .shadow(color: .black.opacity(Theme.frameIsLight(accentHex) ? 0.08 : 0.22), radius: 3, y: 1)
+        } else if hover && !active {
+            shape.fill(Theme.framePill(accentHex, active: false))
         }
-        .frame(width: size, height: size)
-        .background(active ? Theme.framePill(accentHex, active: true) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .opacity(active ? 1 : 0.72)
-        .modifier(ChromeHover(accentHex: accentHex, radius: 8))
     }
 
-    /// The Space's own gradient, so each Space is recognizable by its color before you've switched to it.
-    private var orb: some View {
-        let d: CGFloat = active ? 20 : 16
-        return Group {
+    @ViewBuilder private var glyph: some View {
+        if hasIcon {
+            SpaceIconView(icon: space.icon, size: size * 0.5)
+                .saturation(active ? 1 : 0.85)
+                .opacity(active ? 1 : hover ? 0.9 : 0.62)
+        } else if active && orbs {
             if let img = Theme.meshImage(space.accent, hex2: space.accent2) {
                 Image(decorative: img, scale: 1).resizable().scaledToFill()
+                    .frame(width: 18, height: 18).clipShape(Circle())
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.25), lineWidth: 0.5))
+                    .padding(3)
+                    .overlay(Circle().strokeBorder(ink.opacity(0.85), lineWidth: 1.5))
+                    .transition(.scale.combined(with: .opacity))
             }
+        } else if orbs || !active {
+            // No icon: a quiet dot, filled in for the current Space.
+            Circle().fill(ink.opacity(active ? 0.95 : hover ? 0.7 : 0.42))
+                .frame(width: active ? 8 : 6, height: active ? 8 : 6)
+                .overlay(Circle().strokeBorder(remoteRing ?? .clear, lineWidth: 1.5).padding(-2.5))
+        } else {
+            Text(String(space.name.prefix(1)).uppercased())
+                .font(.system(size: size * 0.42, weight: .semibold, design: .rounded)).foregroundStyle(ink)
         }
-        .frame(width: d, height: d)
-        .clipShape(Circle())
-        .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5))
-        .padding(active ? 2.5 : 0)
-        .overlay(Circle().strokeBorder(Theme.frameText(accentHex).opacity(active ? 0.9 : 0), lineWidth: 1.5))
-        .frame(width: size, height: size)
-        .modifier(ChromeHover(accentHex: accentHex, radius: 8))
-        .animation(Motion.anim(.spring(response: 0.3, dampingFraction: 0.7)), value: active)
     }
+
+    private var remoteRing: Color? { remote ? RemoteStatusPill.color(conn) : nil }
 
     @ViewBuilder private var badges: some View {
         // Remote (ssh) marker: a small network glyph in the connection's color (green connected, amber while
         // connecting/reconnecting, red offline, faint when disconnected).
         // The agent badge takes the top-right corner; a remote marker then moves to the bottom-right.
         if status != .idle {
-            AgentStatusDot(status: status, size: 8, backing: Theme.frame(accentHex)).offset(x: 1, y: -1)
+            AgentStatusDot(status: status, size: 7, backing: Theme.frame(accentHex)).offset(x: 1, y: -1)
         }
-        if remote {
+        if remote && hasIcon {
             Image(systemName: "network")
                 .font(.system(size: 7, weight: .bold))
                 .foregroundStyle(RemoteStatusPill.color(conn) ?? Theme.frameTextFaint(accentHex))
@@ -883,35 +926,6 @@ struct AgentStatusDot: View {
         .allowsHitTesting(false)
         .help(status == .running ? "Agent working" : status == .needsYou ? "Agent needs you" : "Agent has updates")
         .accessibilityHidden(true)
-    }
-}
-
-/// A collapsed space (shown when the bar is crowded): a dot in the space's accent, with a green ring when
-/// a remote host is connected.
-private struct SpaceDot: View {
-    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
-    let space: Space
-    let size: CGFloat
-    let accentHex: String?
-    var status: AmbientStatus = .idle
-    let remote: Bool
-    let conn: RemoteConn.State?
-
-    var body: some View {
-        let ring = remote ? RemoteStatusPill.color(conn) : nil
-        Circle()
-            .fill(Theme.accent(space.accent))
-            .frame(width: size, height: size)
-            .overlay(Circle().stroke(ring ?? Color.white.opacity(0.18), lineWidth: ring != nil ? 1.5 : 0.5))
-            .overlay(alignment: .topTrailing) {
-                if status != .idle {
-                    AgentStatusDot(status: status, size: 6, backing: Theme.frame(accentHex)).offset(x: 3, y: -3)
-                }
-            }
-            // Narrow width (just the dot) so many spaces pack in; tall hit area for easy clicking.
-            .frame(width: size, height: 30)
-            .contentShape(Rectangle())
-            .help(space.name)
     }
 }
 

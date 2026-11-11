@@ -1504,6 +1504,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     @objc func showChromeFlagsCommand(_ sender: Any?) { browser.newTab(url: URL(string: "chrome://flags")) }
     @objc func showChromeExtensionsCommand(_ sender: Any?) { browser.go("chrome://extensions") }
     @objc func showAllHistoryCommand(_ sender: Any?) { browser.newTab(url: URL(string: "melon://history")) }
+    @objc func showArchiveCommand(_ sender: Any?) {
+        if sidebarHidden { showSidebarPinned() }   // the archive opens from the sidebar
+        NotificationCenter.default.post(name: .melonShowArchive, object: browser)
+    }
     @objc func showBookmarksCommand(_ sender: Any?) { browser.newTab(url: URL(string: "melon://bookmarks")) }
     @objc func showPasswordsCommand(_ sender: Any?) { browser.newTab(url: URL(string: "chrome://password-manager")) }
 
