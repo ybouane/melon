@@ -89,8 +89,9 @@ struct SpaceBackground: Equatable {
     var isTranslucent: Bool { style == .glass }
     var isLight: Bool { tone == .light }
     /// The grain layer's opacity (overlay blend). Glass is the desktop itself, so it carries no grain.
-    /// Overlay barely moves a pale surface, so Light takes the full range to look as grainy as Dark.
-    var grainOpacity: Double { style == .flat ? noise * (isLight ? 1 : 0.75) : 0 }
+    /// The slider's full strength is what half used to be (more was too strong); overlay barely moves a pale surface, so
+    /// Light gets more to look as grainy as Dark.
+    var grainOpacity: Double { style == .flat ? noise * 0.5 * (isLight ? 1 : 0.75) : 0 }
 
     init(style: BackgroundStyle = .flat, tone: BackgroundTone = .dark, noise: Double = 0.5, seeThrough: Double = 0.5) {
         self.style = style; self.tone = tone; self.noise = noise; self.seeThrough = seeThrough

@@ -138,16 +138,30 @@ enum Theme {
     /// A cached monochrome film-grain tile — Arc's sidebar isn't a clean gradient; it has a subtle
     /// noisy texture. Overlaid at low opacity over the sidebar gradient. Generated once.
     static let grain: NSImage = makeGrain()
-    private static func makeGrain(_ side: CGFloat = 280) -> NSImage {
-        let ctx = CIContext(options: nil)
-        let rect = CGRect(x: 0, y: 0, width: side, height: side)
-        guard let noise = CIFilter(name: "CIRandomGenerator")?.outputImage else { return NSImage(size: rect.size) }
-        // Desaturate to grayscale grain.
-        let mono = noise.applyingFilter("CIColorControls",
-            parameters: [kCIInputSaturationKey: 0.0, kCIInputBrightnessKey: 0.0, kCIInputContrastKey: 1.0])
-        guard let cg = ctx.createCGImage(mono, from: rect) else { return NSImage(size: rect.size) }
-        // Sized at half its pixels so one grain speck is one device pixel on Retina (it read as blotches at 1:1 points).
-        return NSImage(cgImage: cg, size: NSSize(width: side / 2, height: side / 2))
+    /// Gaussian grey noise from a seeded generator, one speck per device pixel on Retina. The tile is large (384 points)
+    /// so its repeat doesn't show: a small tile under overlay blend reads as a recurring pattern of clumps.
+    private static func makeGrain(_ px: Int = 768) -> NSImage {
+        var state: UInt64 = 0x9E37_79B9_7F4A_7C15
+        func next() -> Double {   // SplitMix64 → [0, 1)
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return Double((z ^ (z >> 31)) >> 11) / Double(1 << 53)
+        }
+        var bytes = [UInt8](repeating: 128, count: px * px)
+        for i in 0..<bytes.count {
+            // Irwin–Hall (four uniforms) is close to Gaussian: soft film grain rather than harsh salt-and-pepper.
+            let g = (next() + next() + next() + next() - 2) / 0.577   // mean 0, sd ≈ 1
+            bytes[i] = UInt8(max(0, min(255, 128 + g * 38)))
+        }
+        let data = Data(bytes) as CFData
+        guard let provider = CGDataProvider(data: data),
+              let cg = CGImage(width: px, height: px, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: px,
+                               space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                               provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        else { return NSImage(size: NSSize(width: px / 2, height: px / 2)) }
+        return NSImage(cgImage: cg, size: NSSize(width: px / 2, height: px / 2))
     }
 }
 
