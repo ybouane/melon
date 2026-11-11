@@ -220,8 +220,9 @@ final class CloudSync: ObservableObject {
             let fs = browser.folders.filter { $0.spaceId == sid }
             let fo = orders(fs.map { "folders/\($0.id.uuidString)" })
             for f in fs {
-                out["folders/\(f.id.uuidString)"] = Self.canonical(["spaceId": sid, "name": f.name, "collapsed": f.collapsed,
-                                                                    "order": fo["folders/\(f.id.uuidString)"]!])
+                var d: [String: Any] = ["spaceId": sid, "name": f.name, "collapsed": f.collapsed, "order": fo["folders/\(f.id.uuidString)"]!]
+                if let p = f.parentId { d["parentId"] = p.uuidString }
+                out["folders/\(f.id.uuidString)"] = Self.canonical(d)
             }
             let ts = browser.tabs.filter { t in
                 guard t.spaceId == sid, t.kind == .web, !t.incognito, let s = URL(string: t.url)?.scheme else { return false }
@@ -232,6 +233,8 @@ final class CloudSync: ObservableObject {
                 var d: [String: Any] = ["spaceId": sid, "url": t.url, "title": t.title, "pinned": t.pinned,
                                         "order": to["tabs/\(t.id.uuidString)"]!]
                 if let f = t.folderId { d["folderId"] = f.uuidString }
+                if t.listPinned { d["listPinned"] = true }
+                if let c = t.customTitle, !c.isEmpty { d["customTitle"] = c }
                 out["tabs/\(t.id.uuidString)"] = Self.canonical(d)
             }
         }
@@ -327,7 +330,8 @@ final class CloudSync: ObservableObject {
             guard let fid = UUID(uuidString: c.id) else { continue }
             if let d = c.data {
                 browser.upsertSyncedFolder(id: fid, name: d["name"] as? String ?? "Folder", spaceId: d["spaceId"] as? String,
-                                           collapsed: d["collapsed"] as? Bool ?? false)
+                                           collapsed: d["collapsed"] as? Bool ?? false,
+                                           parentId: (d["parentId"] as? String).flatMap(UUID.init(uuidString:)))
             } else { browser.deleteFolder(fid) }
         }
         for c in changed where c.col == "tabs" {
@@ -336,10 +340,12 @@ final class CloudSync: ObservableObject {
                 let fid = (d["folderId"] as? String).flatMap(UUID.init(uuidString:))
                 if browser.info(tid) != nil {
                     browser.updateSyncedTab(id: tid, url: url, title: d["title"] as? String ?? url, spaceId: d["spaceId"] as? String,
-                                            pinned: d["pinned"] as? Bool ?? false, folderId: fid)
+                                            pinned: d["pinned"] as? Bool ?? false, folderId: fid,
+                                            listPinned: d["listPinned"] as? Bool ?? false)
                 } else {
                     browser.insertSyncedTab(id: tid, url: url, title: d["title"] as? String ?? url, spaceId: d["spaceId"] as? String,
-                                            pinned: d["pinned"] as? Bool ?? false, folderId: fid)
+                                            pinned: d["pinned"] as? Bool ?? false, folderId: fid,
+                                            listPinned: d["listPinned"] as? Bool ?? false, customTitle: d["customTitle"] as? String)
                 }
             } else if browser.info(tid) != nil {
                 browser.closeTab(tid, force: true)

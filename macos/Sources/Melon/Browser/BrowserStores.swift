@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-/// A saved bookmark or a visited history entry.
+/// A visited history entry (and, in files from before bookmarks became pinned tabs, a bookmark).
 struct LinkEntry: Identifiable, Codable, Equatable {
     var id: String { url }
     var url: String
@@ -10,7 +10,7 @@ struct LinkEntry: Identifiable, Codable, Equatable {
     var date: Double   // epoch seconds (last visit / created)
     /// Set by profile import (optional → older files still decode).
     var visitCount: Int? = nil
-    /// Bookmark folder path ("Bookmarks Bar/Dev"), set by profile import.
+    /// Bookmark folder path ("Bookmarks Bar/Dev"), in files from before bookmarks became pinned tabs.
     var folder: String? = nil
 }
 
@@ -26,90 +26,60 @@ enum AppPaths {
     }
 }
 
-/// Persisted bookmarks (PLAN.md §6C). JSON on disk; survives relaunch.
+/// Melon used to keep bookmarks in a list of their own. They are pinned tabs now: on the first launch after that, the
+/// old list becomes a pinned "Bookmarks" folder (with its folders) in the current Space, and the file is set aside.
 @MainActor
-final class BookmarksStore: ObservableObject {
-    @Published private(set) var items: [LinkEntry] = []
-    private let file = AppPaths.support.appendingPathComponent("bookmarks.json")
-
-    init() { load() }
-
-    func contains(_ url: String) -> Bool { items.contains { $0.url == url } }
-
-    func toggle(url: String, title: String, favicon: String?, now: Double) {
-        if let i = items.firstIndex(where: { $0.url == url }) { items.remove(at: i) }
-        else { items.insert(LinkEntry(url: url, title: title, faviconURL: favicon, date: now), at: 0) }
-        save()
-    }
-
-    func remove(_ entry: LinkEntry) { items.removeAll { $0.id == entry.id }; save() }
-
-    /// Merge imported bookmarks (dedupe on URL, existing entries win). Returns (added, duplicates).
-    func merge(_ incoming: [LinkEntry]) -> (added: Int, duplicates: Int) {
-        // Built in a local copy and published once: appending to the @Published array one by one copies it each time.
-        var seen = Set(items.map(\.url)); var added = 0
-        var list = items
-        for e in incoming where seen.insert(e.url).inserted { list.append(e); added += 1 }
-        if added > 0 { items = list; save() }
-        return (added, incoming.count - added)
-    }
-
-    /// Name the bookmarks of `url` that only show their address.
-    func setTitle(_ title: String, forUntitled url: String) {
-        var changed = false
-        for i in items.indices where items[i].url == url && (items[i].title.isEmpty || items[i].title == url) {
-            items[i].title = title; changed = true
+enum BookmarksMigration {
+    static func run(into browser: BrowserModel, spaceId: String?) {
+        let file = AppPaths.support.appendingPathComponent("bookmarks.json")
+        guard let data = try? Data(contentsOf: file) else { return }
+        let items = (try? JSONDecoder().decode([LinkEntry].self, from: data)) ?? []
+        let done = AppPaths.support.appendingPathComponent("bookmarks.migrated.json")
+        guard !items.isEmpty, let sid = spaceId else {
+            try? FileManager.default.removeItem(at: done)
+            try? FileManager.default.moveItem(at: file, to: done)
+            return
         }
-        if changed { save() }
-    }
-
-    /// Import bookmarks from installed Chromium-family browsers (Chrome · Brave · Edge · Vivaldi ·
-    /// Chromium). Dedupes by URL. Returns the number added.
-    @discardableResult
-    func importFromBrowsers() -> Int {
-        let home = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
-        let sources = [
-            "Google/Chrome/Default/Bookmarks", "Google/Chrome/Profile 1/Bookmarks",
-            "BraveSoftware/Brave-Browser/Default/Bookmarks", "Microsoft Edge/Default/Bookmarks",
-            "Vivaldi/Default/Bookmarks", "Chromium/Default/Bookmarks",
-        ].map { home.appendingPathComponent($0) }
-        var collected: [(url: String, name: String)] = []
-        func walk(_ node: Any) {
-            guard let d = node as? [String: Any] else { return }
-            if (d["type"] as? String) == "url", let url = d["url"] as? String {
-                collected.append((url, (d["name"] as? String) ?? url))
+        let root = ProfileImport.stableUUID("bm-folder", "melon|\(sid)")
+        browser.performBatch {
+            browser.upsertSyncedFolder(id: root, name: "Bookmarks", spaceId: sid, collapsed: true)
+            var made: [[String]: UUID] = [[]: root]
+            @MainActor func folder(_ path: [String]) -> UUID {
+                if let f = made[path] { return f }
+                let parent = folder(Array(path.dropLast()))
+                let id = ProfileImport.stableUUID("bm-folder", "melon|\(sid)|" + path.joined(separator: "\u{1F}"))
+                browser.upsertSyncedFolder(id: id, name: path.last ?? "Folder", spaceId: sid, collapsed: true, parentId: parent)
+                made[path] = id
+                return id
             }
-            (d["children"] as? [Any])?.forEach(walk)
+            for e in items {
+                var path = (e.folder ?? "").split(separator: "/").map(String.init)
+                if path.first == "Bookmarks Bar" { path.removeFirst() }
+                let id = ProfileImport.stableUUID("bm", "melon|\(sid)|" + path.joined(separator: "\u{1F}") + "|" + e.url)
+                guard browser.info(id) == nil else { continue }
+                browser.insertSyncedTab(id: id, url: e.url, title: e.title.isEmpty ? e.url : e.title, spaceId: sid, pinned: false, folderId: folder(path))
+            }
         }
-        for path in sources where FileManager.default.fileExists(atPath: path.path) {
-            guard let data = try? Data(contentsOf: path),
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let roots = json["roots"] as? [String: Any] else { continue }
-            for (_, v) in roots { walk(v) }
-        }
-        var added = 0
-        for b in collected where !contains(b.url) && (b.url.hasPrefix("http://") || b.url.hasPrefix("https://")) {
-            items.append(LinkEntry(url: b.url, title: b.name, faviconURL: nil, date: Date().timeIntervalSince1970))
-            added += 1
-        }
-        if added > 0 { save() }
-        return added
+        try? FileManager.default.removeItem(at: done)
+        try? FileManager.default.moveItem(at: file, to: done)
+        NSLog("[Melon] moved \(items.count) bookmarks into a pinned Bookmarks folder")
     }
-
-    private func load() {
-        guard let data = try? Data(contentsOf: file),
-              let list = Log.attempt("decode \(file.lastPathComponent)", { try JSONDecoder().decode([LinkEntry].self, from: data) }) else { return }
-        items = list
-    }
-    private func save() { Log.attempt("save \(file.lastPathComponent)") { try JSONEncoder().encode(items).write(to: file, options: .atomic) } }
 }
 
 /// A persisted open tab for session restore.
 // `folderId`/`spaceId` are optional → older session files (without them) still decode (missing
 // optional keys decode to nil).
-struct SavedTab: Codable { var id: String? = nil; var url: String; var pinned: Bool; var folderId: String?; var spaceId: String?; var toolKind: String?; var splitId: String?; var hideHeader: Bool? = nil; var lastActive: Double? = nil }
+struct SavedTab: Codable {
+    var id: String? = nil; var url: String; var pinned: Bool; var folderId: String?; var spaceId: String?; var toolKind: String?
+    var splitId: String?; var hideHeader: Bool? = nil; var lastActive: Double? = nil
+    /// In the Space's Pinned section.
+    var listPinned: Bool? = nil
+    /// The page's title, so a tab restored asleep still shows its name; and the person's rename of it.
+    var title: String? = nil
+    var customTitle: String? = nil
+}
 /// A persisted tab folder (Arc-style sidebar grouping).
-struct SavedFolder: Codable { var id: String; var name: String; var spaceId: String?; var collapsed: Bool }
+struct SavedFolder: Codable { var id: String; var name: String; var spaceId: String?; var collapsed: Bool; var parentId: String? = nil }
 
 /// Session restore (PLAN.md §6C "session restore"): remembers the open tabs + folders so relaunching
 /// reopens exactly where you left off, like a real browser.

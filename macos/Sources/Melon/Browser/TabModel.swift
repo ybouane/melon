@@ -29,7 +29,11 @@ struct TabInfo: Identifiable, Equatable {
     var canGoForward: Bool = false
     /// Why the page's renderer died ("crashed", "oom", "killed", …), until the next load. nil while it's alive.
     var rendererGone: String?
+    /// In the Favorites grid at the top of the sidebar: always loaded, never archived.
     var pinned: Bool = false
+    /// In the Space's Pinned section (Arc's pinned tabs): kept above Today, loaded when opened, never archived. Tabs in
+    /// folders are in that section too.
+    var listPinned: Bool = false
     /// The Space this tab belongs to (tabs are scoped per Space, §1.1). nil = the default Space.
     var spaceId: String?
     /// Private/incognito tab — uses an off-the-record profile (no history/cookies persisted).
@@ -87,6 +91,8 @@ struct TabFolder: Identifiable, Equatable {
     var name: String
     var spaceId: String?
     var collapsed: Bool = false
+    /// The folder this one sits in; nil at the top of the Pinned section.
+    var parentId: UUID? = nil
 }
 
 /// One rendered tab. Behind this protocol sit two backends, chosen at runtime by `TabFactory`:
@@ -285,9 +291,8 @@ final class BrowserModel: ObservableObject {
         return NSPoint(x: r.maxX, y: r.maxY)   // AppKit y is bottom-up → maxY is the top edge
     }
 
-    /// Stores (set by the window controller) so navigation feeds history and ⌘D toggles bookmarks.
+    /// Stores (set by the window controller) so navigation feeds history.
     var history: HistoryStore?
-    var bookmarks: BookmarksStore?
     var session: SessionStore?
     /// Every tab in this window is off the record: nothing reaches history, the session file or per-site zoom, and
     /// workspace tools (which belong to a Space) aren't available. Fixed for the window's life.
@@ -322,7 +327,7 @@ final class BrowserModel: ObservableObject {
 
     func host(for id: UUID) -> WebTabHosting? { hosts[id] }
 
-    /// Navigate a host. `melon://start|history|bookmarks|settings` are NATIVE internal pages
+    /// Navigate a host. `melon://start|history|settings` are NATIVE internal pages
     /// served as generated HTML (the WK URL-scheme handler doesn't apply to Chromium's WebContents, so we
     /// serve the HTML directly via loadHTML). `melon://app/…` and the per-tool origins `melon://<tool>/…`
     /// are the PORTLESS web workspace — a real engine navigation handled in-process by the engine's
@@ -345,7 +350,7 @@ final class BrowserModel: ObservableObject {
             host.load(pm); return
         }
         if url.scheme == "melon", let h = url.host, Self.nativePages.contains(h) {
-            // Perform any history/bookmarks management action (?remove/?clear) and render the clean page.
+            // Perform any history management action (?remove/?clear) and render the clean page.
             let clean = MelonScheme.applyAction(url)
             host.loadHTML(MelonScheme.html(for: clean), baseURL: clean)
         } else {
@@ -403,7 +408,7 @@ final class BrowserModel: ObservableObject {
         "search", "activity", "screenshot", "videostudio", "preview", "docs", "logs",
     ]
     /// Internal pages served as generated HTML (NOT the Core) — see MelonScheme.
-    static let nativePages: Set<String> = ["start", "history", "bookmarks", "settings"]
+    static let nativePages: Set<String> = ["start", "history", "settings"]
 
     static func isToolHost(_ host: String?) -> Bool { host.map { toolKinds.contains($0) } ?? false }
 
@@ -718,6 +723,12 @@ final class BrowserModel: ObservableObject {
             refreshContent()
             return
         }
+        if (tabs[idx].listPinned || tabs[idx].folderId != nil) && !force {
+            // A tab in the Pinned section stays there, as in Arc: closing it puts it to sleep (Remove deletes it).
+            hibernate(id)
+            persistSession()
+            return
+        }
         if let u = URL(string: tabs[idx].url), !tabs[idx].url.isEmpty { closed.append(u) }
         A11y.announce("Closed tab \(tabs[idx].displayTitle)")
         tabs.remove(at: idx)
@@ -792,17 +803,18 @@ final class BrowserModel: ObservableObject {
         select(pool[idx].id)
     }
 
+    /// Add a tab to the Favorites grid, or take it out (back to Today).
     func togglePin(_ id: UUID) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
         tabs[idx].pinned.toggle()
-        if tabs[idx].pinned { wakeIfNeeded(id) }   // pinned ⇒ always loaded
+        if tabs[idx].pinned { tabs[idx].listPinned = false; tabs[idx].folderId = nil; wakeIfNeeded(id) }   // pinned ⇒ always loaded
         persistSession()
     }
     /// Set a tab's pinned state explicitly (drag a tab into / out of the pinned area).
     func setPinned(_ id: UUID, _ pinned: Bool) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }), tabs[idx].pinned != pinned else { return }
         tabs[idx].pinned = pinned
-        if pinned { wakeIfNeeded(id) }             // pinned ⇒ always loaded (keep it live in the bg)
+        if pinned { tabs[idx].listPinned = false; tabs[idx].folderId = nil; wakeIfNeeded(id) }   // pinned ⇒ always loaded (keep it live in the bg)
         persistSession()
     }
 
@@ -868,8 +880,9 @@ final class BrowserModel: ObservableObject {
 
     /// Create a folder in the current Space and optionally move a tab into it. Returns the folder id.
     @discardableResult
-    func newFolder(named name: String = "New Folder", containing tabId: UUID? = nil, edit: Bool = true) -> UUID {
-        let f = TabFolder(id: UUID(), name: name, spaceId: currentSpaceId)
+    func newFolder(named name: String = "New Folder", containing tabId: UUID? = nil, in parent: UUID? = nil, edit: Bool = true) -> UUID {
+        if let parent, let i = folders.firstIndex(where: { $0.id == parent }) { folders[i].collapsed = false }
+        let f = TabFolder(id: UUID(), name: name, spaceId: currentSpaceId, parentId: parent)
         folders.append(f)
         if let tabId { setFolder(tabId, f.id) }
         persistSession()
@@ -878,11 +891,34 @@ final class BrowserModel: ObservableObject {
     }
     /// The folder whose name the sidebar is editing in place.
     @Published var renamingFolderId: UUID?
-    /// Put a tab into a folder (or nil to ungroup it).
+    /// Put a tab into a folder (or nil to take it out). A folder is in the Pinned section, so a tab taken out of one
+    /// stays pinned.
     func setFolder(_ tabId: UUID, _ folderId: UUID?) {
         guard let i = tabs.firstIndex(where: { $0.id == tabId }) else { return }
+        if folderId == nil && tabs[i].folderId != nil { tabs[i].listPinned = true }
         tabs[i].folderId = folderId
+        if folderId != nil { tabs[i].pinned = false; tabs[i].listPinned = false }
         persistSession()
+    }
+
+    /// Pin a tab in the Space's Pinned section, or unpin it back to Today (out of any folder).
+    func setListPinned(_ id: UUID, _ on: Bool) {
+        guard let i = tabs.firstIndex(where: { $0.id == id }) else { return }
+        tabs[i].pinned = false
+        tabs[i].listPinned = on
+        tabs[i].folderId = nil
+        persistSession()
+    }
+    /// Whether a tab is in the Pinned section (loose or in a folder).
+    func isListPinned(_ id: UUID) -> Bool { info(id).map { $0.listPinned || $0.folderId != nil } ?? false }
+
+    /// The folders directly inside `parent` (nil: the top of the Pinned section) in the current Space, in order. A
+    /// folder whose parent isn't here (a sync that hasn't brought it yet) shows at the top.
+    func childFolders(of parent: UUID?) -> [TabFolder] {
+        let here = visibleFolders
+        guard parent == nil else { return here.filter { $0.parentId == parent } }
+        let ids = Set(here.map(\.id))
+        return here.filter { f in f.parentId.map { !ids.contains($0) } ?? true }
     }
     func toggleFolder(_ id: UUID) {
         guard let i = folders.firstIndex(where: { $0.id == id }) else { return }
@@ -893,9 +929,15 @@ final class BrowserModel: ObservableObject {
         folders[i].name = name
         persistSession()
     }
-    /// Delete a folder; its tabs become ungrouped (not closed).
+    /// Delete a folder; what it holds moves up a level (not closed): its tabs and folders go to its parent folder, or
+    /// stay pinned at the top of the section.
     func deleteFolder(_ id: UUID) {
-        for i in tabs.indices where tabs[i].folderId == id { tabs[i].folderId = nil }
+        let parent = folders.first { $0.id == id }?.parentId
+        for i in tabs.indices where tabs[i].folderId == id {
+            tabs[i].folderId = parent
+            if parent == nil { tabs[i].listPinned = true }
+        }
+        for i in folders.indices where folders[i].parentId == id { folders[i].parentId = parent }
         folders.removeAll { $0.id == id }
         persistSession()
     }
@@ -1185,7 +1227,6 @@ final class BrowserModel: ObservableObject {
             switch u.host {
             case "start":     info.url = ""; info.title = "New Tab"
             case "history":   info.title = "History"
-            case "bookmarks": info.title = "Bookmarks"
             case "settings":  info.title = "Settings"
             default: break
             }
@@ -1264,11 +1305,12 @@ final class BrowserModel: ObservableObject {
             guard isWeb || isTool else { return nil }
             return SavedTab(id: t.id.uuidString, url: t.url, pinned: t.pinned, folderId: t.folderId?.uuidString, spaceId: t.spaceId,
                             toolKind: isTool ? tool : nil, splitId: t.splitId?.uuidString,
-                            hideHeader: t.hideHeader ? true : nil, lastActive: t.lastActiveAt.timeIntervalSince1970)
+                            hideHeader: t.hideHeader ? true : nil, lastActive: t.lastActiveAt.timeIntervalSince1970,
+                            listPinned: t.listPinned ? true : nil, title: t.title, customTitle: t.customTitle)
         }
         session?.save(saved)
         session?.saveFolders(folders.map {
-            SavedFolder(id: $0.id.uuidString, name: $0.name, spaceId: $0.spaceId, collapsed: $0.collapsed)
+            SavedFolder(id: $0.id.uuidString, name: $0.name, spaceId: $0.spaceId, collapsed: $0.collapsed, parentId: $0.parentId?.uuidString)
         })
         // Persist split layouts only for groups that still have a live partner (healSplitGroups ran above).
         let liveGids = Set(tabs.compactMap { $0.splitId })
@@ -1290,7 +1332,8 @@ final class BrowserModel: ObservableObject {
         // Folders first, so restored tabs can be re-assigned into them.
         folders = (session?.loadFolders() ?? []).compactMap { sf in
             guard let id = UUID(uuidString: sf.id) else { return nil }
-            return TabFolder(id: id, name: sf.name, spaceId: sf.spaceId, collapsed: sf.collapsed)
+            return TabFolder(id: id, name: sf.name, spaceId: sf.spaceId, collapsed: sf.collapsed,
+                             parentId: sf.parentId.flatMap(UUID.init(uuidString:)))
         }
         // Saved split layouts (sizes + axis), keyed by splitId — applied when a split is re-shown.
         splitLayouts = Dictionary(uniqueKeysWithValues: (session?.loadSplits() ?? [:]).compactMap { k, v in
@@ -1311,6 +1354,14 @@ final class BrowserModel: ObservableObject {
                 var params: [String: String] = [:]
                 for it in comps.queryItems ?? [] where it.name != "tool" { if let v = it.value { params[it.name] = v } }
                 id = newToolTab(tk, params: params, activate: false, id: s.id.flatMap(UUID.init(uuidString:)))
+            } else if let title = s.title, let sid = s.id.flatMap(UUID.init(uuidString:)), !tabs.contains(where: { $0.id == sid }),
+                      u.scheme == "http" || u.scheme == "https" {
+                // A web page comes back asleep, with its saved title: it loads when it's opened (or, in the Favorites
+                // grid, when its Space is). A Space can hold hundreds of pinned and folder tabs.
+                var t = TabInfo(id: sid)
+                t.url = s.url; t.title = title
+                tabs.append(t)
+                id = sid
             } else {
                 id = newTab(url: u, activate: false, id: s.id.flatMap(UUID.init(uuidString:)))
             }
@@ -1320,6 +1371,8 @@ final class BrowserModel: ObservableObject {
                 // adopted into whichever Space activates first, scrambling which tabs belong where.
                 tabs[i].spaceId = s.spaceId
                 if s.pinned { tabs[i].pinned = true }
+                if s.listPinned == true { tabs[i].listPinned = true }
+                if let c = s.customTitle, !c.isEmpty { tabs[i].customTitle = c }
                 if s.hideHeader == true { tabs[i].hideHeader = true }
                 if let la = s.lastActive { tabs[i].lastActiveAt = Date(timeIntervalSince1970: la) }
                 if let fid = s.folderId, let fuid = UUID(uuidString: fid),
@@ -1338,6 +1391,7 @@ final class BrowserModel: ObservableObject {
         let pick = tabs.first(where: { $0.spaceId == currentSpaceId })?.id ?? firstId
         restoring = false                     // re-enable persistence; the split groups are now complete
         if let pick { select(pick) }          // reforms the active split (all members kept their splitId)
+        ensurePinnedLoaded()                  // the Favorites grid is live in the Space it opens in
         persistSession()                      // save the fully-restored state once
         return firstId != nil
     }
@@ -1390,7 +1444,7 @@ final class BrowserModel: ObservableObject {
     func archiveStaleTabs(now: Date = Date(), hours: Int = BrowserModel.autoArchiveHours) -> Int {
         let visible = Set(paneOrder).union(activeTabId.map { [$0] } ?? [])
         let stale = tabs.filter { t in
-            !t.pinned && t.folderId == nil && !t.incognito && t.kind == .web && t.url.hasPrefix("http")
+            !t.pinned && !t.listPinned && t.folderId == nil && !t.incognito && t.kind == .web && t.url.hasPrefix("http")
                 && !t.audible && !t.isCapturing && !visible.contains(t.id)
                 && ArchiveStore.isStale(lastActive: t.lastActiveAt, now: now, hours: hours)
         }
@@ -1430,13 +1484,10 @@ final class BrowserModel: ObservableObject {
         return u
     }
 
-    func toggleBookmarkActive() {
-        guard let tab = activeTab, !tab.url.isEmpty else { return }
-        bookmarks?.toggle(url: tab.url, title: tab.title, favicon: tab.faviconURL, now: now)
-    }
-    var activeIsBookmarked: Bool {
-        guard let u = activeTab?.url else { return false }
-        return bookmarks?.contains(u) ?? false
+    /// ⌘D: pin the current tab in the Space's Pinned section, or unpin it back to Today (as in Arc).
+    func togglePinActive() {
+        guard let id = activeTabId, !isPrivateWindow else { return }
+        setListPinned(id, !isListPinned(id))
     }
 
     private func applyZoom(_ z: Double) {
@@ -1514,11 +1565,13 @@ final class BrowserModel: ObservableObject {
 extension BrowserModel {
     /// A tab that arrived from another device: added hibernated (no page loads until it's opened), like a
     /// restored pinned tab.
-    func insertSyncedTab(id: UUID, url: String, title: String, spaceId: String?, pinned: Bool, folderId: UUID?) {
+    func insertSyncedTab(id: UUID, url: String, title: String, spaceId: String?, pinned: Bool, folderId: UUID?,
+                         listPinned: Bool = false, customTitle: String? = nil) {
         guard !isPrivateWindow, !tabs.contains(where: { $0.id == id }) else { return }
         var t = TabInfo(id: id)
-        t.url = url; t.title = title; t.spaceId = spaceId; t.pinned = pinned
+        t.url = url; t.title = title; t.spaceId = spaceId; t.pinned = pinned; t.customTitle = customTitle
         t.folderId = folderId.flatMap { f in folders.contains(where: { $0.id == f }) ? f : nil }
+        t.listPinned = listPinned && t.folderId == nil && !pinned
         t.faviconURL = URL(string: url)?.host.map { "https://www.google.com/s2/favicons?sz=64&domain=\($0)" }
         tabs.append(t)
         if pinned && spaceId == currentSpaceId { ensurePinnedLoaded() }
@@ -1535,12 +1588,14 @@ extension BrowserModel {
     }
 
     /// Apply another device's edit to a tab. The page itself is only navigated when it isn't on screen here.
-    func updateSyncedTab(id: UUID, url: String, title: String, spaceId: String?, pinned: Bool, folderId: UUID?) {
+    func updateSyncedTab(id: UUID, url: String, title: String, spaceId: String?, pinned: Bool, folderId: UUID?,
+                         listPinned: Bool = false) {
         guard let i = tabs.firstIndex(where: { $0.id == id }) else { return }
         if tabs[i].spaceId != spaceId, let sid = spaceId { moveTab(id, toSpace: sid) }
         guard let j = tabs.firstIndex(where: { $0.id == id }) else { return }
         tabs[j].pinned = pinned
         tabs[j].folderId = folderId.flatMap { f in folders.contains(where: { $0.id == f }) ? f : nil }
+        tabs[j].listPinned = listPinned && tabs[j].folderId == nil && !pinned
         if tabs[j].url != url, let u = URL(string: url) {
             if let h = hosts[id] {
                 if !paneOrder.contains(id) { navigate(h, to: u) }
@@ -1552,13 +1607,27 @@ extension BrowserModel {
     }
 
     /// Create or update a folder with a given id (from another device).
-    func upsertSyncedFolder(id: UUID, name: String, spaceId: String?, collapsed: Bool) {
+    func upsertSyncedFolder(id: UUID, name: String, spaceId: String?, collapsed: Bool, parentId: UUID? = nil) {
+        // A folder can't sit inside itself, or inside one of its own folders.
+        var parent = parentId
+        var cur = parentId, hops = 0
+        while let c = cur {
+            if c == id || hops > 64 { parent = nil; break }
+            cur = folders.first { $0.id == c }?.parentId; hops += 1
+        }
         if let i = folders.firstIndex(where: { $0.id == id }) {
-            folders[i].name = name; folders[i].spaceId = spaceId; folders[i].collapsed = collapsed
+            folders[i].name = name; folders[i].spaceId = spaceId; folders[i].collapsed = collapsed; folders[i].parentId = parent
         } else {
-            folders.append(TabFolder(id: id, name: name, spaceId: spaceId, collapsed: collapsed))
+            folders.append(TabFolder(id: id, name: name, spaceId: spaceId, collapsed: collapsed, parentId: parent))
         }
         persistSession()
+    }
+
+    /// A page's title, for a sleeping tab that was saved without one (an imported bookmark named from its page).
+    func setTitle(_ title: String, forUntitled id: UUID) {
+        guard let i = tabs.firstIndex(where: { $0.id == id }), hosts[id] == nil,
+              tabs[i].title.isEmpty || tabs[i].title == tabs[i].url else { return }
+        tabs[i].title = title
     }
 
     /// Reorder tabs and folders by the synced `order` values; anything without one keeps its relative place.
