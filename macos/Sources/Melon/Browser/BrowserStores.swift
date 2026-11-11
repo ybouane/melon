@@ -46,10 +46,21 @@ final class BookmarksStore: ObservableObject {
 
     /// Merge imported bookmarks (dedupe on URL, existing entries win). Returns (added, duplicates).
     func merge(_ incoming: [LinkEntry]) -> (added: Int, duplicates: Int) {
+        // Built in a local copy and published once: appending to the @Published array one by one copies it each time.
         var seen = Set(items.map(\.url)); var added = 0
-        for e in incoming where seen.insert(e.url).inserted { items.append(e); added += 1 }
-        if added > 0 { save() }
+        var list = items
+        for e in incoming where seen.insert(e.url).inserted { list.append(e); added += 1 }
+        if added > 0 { items = list; save() }
         return (added, incoming.count - added)
+    }
+
+    /// Name the bookmarks of `url` that only show their address.
+    func setTitle(_ title: String, forUntitled url: String) {
+        var changed = false
+        for i in items.indices where items[i].url == url && (items[i].title.isEmpty || items[i].title == url) {
+            items[i].title = title; changed = true
+        }
+        if changed { save() }
     }
 
     /// Import bookmarks from installed Chromium-family browsers (Chrome · Brave · Edge · Vivaldi ·
@@ -159,23 +170,26 @@ final class HistoryStore: ObservableObject {
     /// Merge imported history (dedupe on URL: keep the newest visit time, the larger visit count and a
     /// non-empty title), newest first, within the store cap. Returns (added, merged into existing, dropped by cap).
     func merge(_ incoming: [LinkEntry]) -> (added: Int, updated: Int, trimmed: Int) {
-        var index = Dictionary(items.enumerated().map { ($1.url, $0) }, uniquingKeysWith: { a, _ in a })
+        // Built in a local copy and published once: a large import appended to the @Published array one entry at a
+        // time copies the whole array per entry and hangs the app.
+        var list = items
+        var index = Dictionary(list.enumerated().map { ($1.url, $0) }, uniquingKeysWith: { a, _ in a })
         var added = 0, updated = 0
         for e in incoming {
             if let i = index[e.url] {
-                var cur = items[i]
+                var cur = list[i]
                 cur.date = max(cur.date, e.date)
                 cur.visitCount = max(cur.visitCount ?? 1, e.visitCount ?? 1)
                 if cur.title == cur.url, e.title != e.url { cur.title = e.title }
-                if cur != items[i] { items[i] = cur; updated += 1 }
+                if cur != list[i] { list[i] = cur; updated += 1 }
             } else {
-                index[e.url] = items.count; items.append(e); added += 1
+                index[e.url] = list.count; list.append(e); added += 1
             }
         }
-        items.sort { $0.date > $1.date }
-        let trimmed = max(0, items.count - cap)
-        if trimmed > 0 { items.removeLast(trimmed) }
-        if added + updated > 0 { save() }
+        list.sort { $0.date > $1.date }
+        let trimmed = max(0, list.count - cap)
+        if trimmed > 0 { list.removeLast(trimmed) }
+        if added + updated > 0 { items = list; save() }
         return (added, updated, trimmed)
     }
 

@@ -1525,6 +1525,15 @@ extension BrowserModel {
         persistSession()
     }
 
+    /// Run many tab and folder changes (an import) and save the session once at the end, not after each one.
+    func performBatch(_ body: () -> Void) {
+        let was = restoring
+        restoring = true
+        body()
+        restoring = was
+        persistSession()
+    }
+
     /// Apply another device's edit to a tab. The page itself is only navigated when it isn't on screen here.
     func updateSyncedTab(id: UUID, url: String, title: String, spaceId: String?, pinned: Bool, folderId: UUID?) {
         guard let i = tabs.firstIndex(where: { $0.id == id }) else { return }
