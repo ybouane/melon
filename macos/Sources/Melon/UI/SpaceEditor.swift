@@ -270,9 +270,9 @@ private struct SpaceEditorView: View {
                     section("Color") { colorSection }
                     if bg.style == .flat {
                         section("Second color") { secondColorSection }
-                        section("Grain") { amountSlider($bg.noise, "Grain") }
+                        section("Grain", reset: { bg.noise = SpaceBackground().noise }) { amountSlider($bg.noise, "Grain") }
                     } else {
-                        section("See-through") { amountSlider($bg.seeThrough, "See-through") }
+                        section("See-through", reset: { bg.seeThrough = SpaceBackground().seeThrough }) { amountSlider($bg.seeThrough, "See-through") }
                     }
                     section("Icon") { iconPicker }
                     section("Profile") { profilePicker }
@@ -392,9 +392,10 @@ private struct SpaceEditorView: View {
         }
     }
 
-    private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+    private func section<C: View>(_ title: String, reset: (() -> Void)? = nil, @ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 11) {
             Text(title.uppercased()).font(.system(size: 10.5, weight: .bold)).tracking(0.7).foregroundStyle(DialogTheme.label)
+                .resetsOnDoubleClick(reset)
             content()
         }
     }

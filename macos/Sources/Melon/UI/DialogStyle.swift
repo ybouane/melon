@@ -89,23 +89,28 @@ struct DialogRow<Trailing: View>: View {
     var iconTint: Color = DialogTheme.secondary
     let title: String
     var detail: String?
+    /// Puts the setting back to its default; the row's label answers a double-click with it.
+    var reset: (() -> Void)? = nil
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
         HStack(spacing: 11) {
-            if let icon {
-                Image(systemName: icon).font(.system(size: 12.5, weight: .medium)).foregroundStyle(iconTint)
-                    .frame(width: 26, height: 26)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.06)))
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13)).foregroundStyle(DialogTheme.text)
-                if let detail {
-                    Text(detail).font(.system(size: 11)).foregroundStyle(DialogTheme.label)
-                        .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 11) {
+                if let icon {
+                    Image(systemName: icon).font(.system(size: 12.5, weight: .medium)).foregroundStyle(iconTint)
+                        .frame(width: 26, height: 26)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.06)))
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 13)).foregroundStyle(DialogTheme.text)
+                    if let detail {
+                        Text(detail).font(.system(size: 11)).foregroundStyle(DialogTheme.label)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .resetsOnDoubleClick(reset)
             trailing
         }
         .padding(.horizontal, 14).padding(.vertical, detail == nil ? 10 : 11)
@@ -113,9 +118,43 @@ struct DialogRow<Trailing: View>: View {
     }
 }
 
+extension View {
+    /// Double-clicking a setting's label puts it back to its default, with a brief flash so the reset is seen.
+    func resetsOnDoubleClick(_ reset: (() -> Void)?) -> some View { modifier(ResetOnDoubleClick(reset: reset)) }
+
+    /// Double-click to reset a binding to `value`.
+    func resetsOnDoubleClick<T>(_ binding: Binding<T>, to value: T) -> some View {
+        resetsOnDoubleClick { binding.wrappedValue = value }
+    }
+}
+
+private struct ResetOnDoubleClick: ViewModifier {
+    let reset: (() -> Void)?
+    @State private var flash = false
+
+    func body(content: Content) -> some View {
+        if let reset {
+            content
+                .contentShape(Rectangle())
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(flash ? 0.08 : 0)).padding(-4))
+                .onTapGesture(count: 2) {
+                    Motion.with(.easeOut(duration: 0.2)) { reset() }
+                    flash = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                        withAnimation(Motion.anim(.easeOut(duration: 0.45))) { flash = false }
+                    }
+                }
+                .help("Double-click to reset to the default")
+                .accessibilityAction(named: "Reset to Default", reset)
+        } else {
+            content
+        }
+    }
+}
+
 extension DialogRow where Trailing == EmptyView {
     init(icon: String? = nil, iconTint: Color = DialogTheme.secondary, title: String, detail: String? = nil) {
-        self.init(icon: icon, iconTint: iconTint, title: title, detail: detail) { EmptyView() }
+        self.init(icon: icon, iconTint: iconTint, title: title, detail: detail, reset: nil) { EmptyView() }
     }
 }
 

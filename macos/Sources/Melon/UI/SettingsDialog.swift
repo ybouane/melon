@@ -166,12 +166,12 @@ private struct GeneralPane: View {
         VStack(alignment: .leading, spacing: 22) {
             DialogSection(title: "Search", footer: "Type four or more words, or end with a question mark, and Return asks it in a small Quick Ask window. Shorter queries search the web.") {
                 DialogCard {
-                    DialogRow(icon: "magnifyingglass", title: "Search engine") {
+                    DialogRow(icon: "magnifyingglass", title: "Search engine", reset: { prefs.searchEngine = "Google" }) {
                         DialogMenu(title: prefs.searchEngine) {
                             ForEach(["Google", "Bing", "DuckDuckGo", "Brave"], id: \.self) { e in Button(e) { prefs.searchEngine = e } }
                         }
                     }
-                    DialogRow(icon: "sparkles", title: "Ask questions with") {
+                    DialogRow(icon: "sparkles", title: "Ask questions with", reset: { prefs.askProvider = "ChatGPT" }) {
                         DialogMenu(title: prefs.askProvider == "Off" ? "Off (always search)" : prefs.askProvider) {
                             ForEach(["ChatGPT", "Claude", "Perplexity"], id: \.self) { e in Button(e) { prefs.askProvider = e } }
                             Divider()
@@ -182,7 +182,8 @@ private struct GeneralPane: View {
             }
             DialogSection(title: "New tabs") {
                 DialogCard {
-                    DialogRow(icon: "house", title: "Homepage", detail: "melon://start is Melon's start page.") {
+                    DialogRow(icon: "house", title: "Homepage", detail: "melon://start is Melon's start page.",
+                              reset: { homepage = "melon://start"; prefs.homepage = homepage }) {
                         TextField("", text: $homepage)
                             .textFieldStyle(.plain).font(.system(size: 12.5)).foregroundStyle(DialogTheme.text)
                             .padding(.horizontal, 9).padding(.vertical, 6).frame(width: 220)
@@ -195,7 +196,7 @@ private struct GeneralPane: View {
             }
             DialogSection(title: "Tabs", footer: "Pinned tabs and tabs in folders are never archived. Find archived tabs with the clock at the bottom of the sidebar.") {
                 DialogCard {
-                    DialogRow(icon: "archivebox", title: "Archive tabs after") {
+                    DialogRow(icon: "archivebox", title: "Archive tabs after", reset: { prefs.autoArchiveHours = 12 }) {
                         DialogMenu(title: archiveTitle(prefs.autoArchiveHours)) {
                             ForEach([12, 24, 168, 720, 0], id: \.self) { h in Button(archiveTitle(h)) { prefs.autoArchiveHours = h } }
                         }
@@ -268,24 +269,18 @@ private struct AppearancePane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            DialogSection(title: "Style", footer: "This is the background for Spaces that don't have their own. To give a Space its own background or color, right-click it in the sidebar and choose Edit Space.") {
-                BackgroundControls(background: $prefs.background, hex: "3E9B8F")
-                    .padding(14)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DialogTheme.card))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(DialogTheme.stroke))
-            }
-            DialogSection(title: "Layout") {
+            DialogSection(title: "Layout", footer: "Each Space has its own color and background: right-click it in the sidebar and choose Edit Space. Double-click a setting to put it back to its default.") {
                 DialogCard {
-                    segmentedRow("Address bar", "rectangle.topthird.inset.filled", $prefs.addressPlacement) { $0.title }
+                    segmentedRow("Address bar", "rectangle.topthird.inset.filled", $prefs.addressPlacement, default: .top) { $0.title }
                     if prefs.addressPlacement == .sidebar {
                         DialogRow(icon: "sidebar.left", title: "In the sidebar",
                                   detail: "The field follows the focused pane. In a split, each pane keeps a small label, and a mini map in the field shows which pane it means.")
                     }
-                    segmentedRow("Active tab", "capsule", $prefs.tabPillStyle) { $0.title }
-                    segmentedRow("Tab rows", "list.bullet", $prefs.tabDensity) { $0.title }
-                    segmentedRow("Space switcher", "circle.grid.2x1", $prefs.spaceSwitcherStyle) { $0.title }
-                    pointsRow("Page margin", "rectangle.inset.filled", value: $prefs.cardInset, range: 3...18)
-                    pointsRow("Page corners", "app", value: $prefs.cardRadius, range: 0...22)
+                    segmentedRow("Active tab", "capsule", $prefs.tabPillStyle, default: .soft) { $0.title }
+                    segmentedRow("Tab rows", "list.bullet", $prefs.tabDensity, default: .regular) { $0.title }
+                    segmentedRow("Space switcher", "circle.grid.2x1", $prefs.spaceSwitcherStyle, default: .tiles) { $0.title }
+                    pointsRow("Page margin", "rectangle.inset.filled", value: $prefs.cardInset, range: 3...18, default: 8)
+                    pointsRow("Page corners", "app", value: $prefs.cardRadius, range: 0...22, default: 11)
                 }
             }
             DialogSection(title: "Split tabs") {
@@ -296,22 +291,22 @@ private struct AppearancePane: View {
             }
             DialogSection(title: "Mini apps") {
                 DialogCard {
-                    segmentedRow("Theme", "terminal", $prefs.toolTheme) { $0.title }
+                    segmentedRow("Theme", "terminal", $prefs.toolTheme, default: .match) { $0.title }
                 }
             }
             Button("Reset Appearance to Defaults") { prefs.resetAppearance() }.buttonStyle(SoftButton(prominent: false))
         }
     }
 
-    private func segmentedRow<T: Hashable & CaseIterable>(_ title: String, _ icon: String, _ value: Binding<T>,
+    private func segmentedRow<T: Hashable & CaseIterable>(_ title: String, _ icon: String, _ value: Binding<T>, default def: T,
                                                            label: @escaping (T) -> String) -> some View where T.AllCases: RandomAccessCollection {
-        DialogRow(icon: icon, title: title) {
+        DialogRow(icon: icon, title: title, reset: { value.wrappedValue = def }) {
             DialogSegmented(options: Array(T.allCases), selection: value, label: label).frame(width: 310)
         }
     }
 
-    private func pointsRow(_ title: String, _ icon: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
-        DialogRow(icon: icon, title: title) {
+    private func pointsRow(_ title: String, _ icon: String, value: Binding<Double>, range: ClosedRange<Double>, default def: Double) -> some View {
+        DialogRow(icon: icon, title: title, reset: { value.wrappedValue = def }) {
             HStack(spacing: 10) {
                 Slider(value: value, in: range, step: 1).accessibilityLabel(title).accessibilityValue("\(Int(value.wrappedValue)) points")
                 Text("\(Int(value.wrappedValue)) pt").font(.system(size: 11, design: .monospaced)).foregroundStyle(DialogTheme.label)

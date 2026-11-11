@@ -197,9 +197,9 @@ struct BackgroundControls: View {
             }
             .pickerStyle(.segmented)
             if background.style == .flat {
-                amountRow("Grain", "circle.grid.cross", $background.noise)
+                amountRow("Grain", "circle.grid.cross", $background.noise, default: SpaceBackground().noise)
             } else {
-                amountRow("See-through", "drop.halffull", $background.seeThrough)
+                amountRow("See-through", "drop.halffull", $background.seeThrough, default: SpaceBackground().seeThrough)
             }
         }
     }
@@ -210,9 +210,10 @@ struct BackgroundControls: View {
         return b
     }
 
-    private func amountRow(_ title: String, _ icon: String, _ value: Binding<Double>) -> some View {
+    private func amountRow(_ title: String, _ icon: String, _ value: Binding<Double>, default def: Double) -> some View {
         HStack(spacing: 10) {
             Label(title, systemImage: icon).frame(width: 110, alignment: .leading)
+                .resetsOnDoubleClick(value, to: def)
             Slider(value: value, in: 0...1).accessibilityLabel(title)
                 .accessibilityValue("\(Int((value.wrappedValue * 100).rounded())) percent")
             Text("\(Int((value.wrappedValue * 100).rounded()))%")
