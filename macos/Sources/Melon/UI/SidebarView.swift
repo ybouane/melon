@@ -224,6 +224,7 @@ struct SidebarView: View {
                                        select: { browser.select(tab.id) },
                                        unpin: { browser.setPinned(tab.id, false) },
                                        remove: { browser.closeTab(tab.id, force: true) })
+                                .onDrop(of: [.melonTab], delegate: PinnedDropDelegate(targetId: tab.id, browser: browser))
                         }
                     }
                     .padding(.vertical, 4)
@@ -1332,6 +1333,36 @@ private struct FolderRow: View {
             Button("Rename…", action: startRename)
             Divider()
             Button("Delete Folder", action: delete)
+        }
+    }
+}
+
+/// Drag-to-reorder in the pinned grid: tiles make room as a pinned tile passes over them (the move happens on entry,
+/// animated, like Arc's favorites), and a regular tab dropped on a tile is pinned at that spot.
+private struct PinnedDropDelegate: DropDelegate {
+    let targetId: UUID
+    let browser: BrowserModel
+
+    func validateDrop(info: DropInfo) -> Bool { TabDragState.dragged != nil || info.hasItemsConforming(to: [.melonTab]) }
+
+    func dropEntered(info: DropInfo) {
+        guard let id = TabDragState.dragged, id != targetId, browser.info(id)?.pinned == true else { return }
+        let pinned = browser.visibleTabs.filter(\.pinned).map(\.id)
+        guard let from = pinned.firstIndex(of: id), let to = pinned.firstIndex(of: targetId) else { return }
+        Motion.with(.spring(response: 0.3, dampingFraction: 0.82)) {
+            // Moving forward lands after the target (before the one past it); moving back lands before it.
+            browser.moveTab(id, before: from < to ? (to + 1 < pinned.count ? pinned[to + 1] : nil) : targetId)
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let target = targetId
+        return TabRow.loadDraggedID(info.itemProviders(for: [.melonTab])) { id in
+            guard browser.info(id)?.pinned != true else { return }   // already placed while dragging
+            browser.setPinned(id, true)
+            browser.moveTab(id, before: target)
         }
     }
 }
