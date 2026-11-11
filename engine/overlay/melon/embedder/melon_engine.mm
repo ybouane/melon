@@ -2271,11 +2271,6 @@ MelonArgv& GetMelonArgv() {
                                             NSHomeDirectory()];
     }
     a->store.push_back(std::string("--user-data-dir=") + base::SysNSStringToUTF8(userData));
-    // An existing profile may be encrypted with the key in the shared "Chromium Safe Storage" item: let
-    // OSCrypt copy it into "Melon Safe Storage" once. A fresh install never reads the shared item.
-    if ([NSFileManager.defaultManager fileExistsAtPath:[userData stringByAppendingPathComponent:@"Local State"]]) {
-      a->store.push_back("--melon-legacy-safe-storage");
-    }
     a->store.push_back("--no-first-run");
     a->store.push_back("--no-default-browser-check");
     // NOTE: only the LAST --disable-features wins (CommandLine doesn't merge duplicates), so the
