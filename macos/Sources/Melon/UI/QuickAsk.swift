@@ -29,6 +29,7 @@ final class QuickAskController: NSObject, NSWindowDelegate {
     func present(question: String, url: URL, provider: String, over parent: NSWindow, spaceId: String?, incognito: Bool,
                  onHandoff: @escaping (Handoff, WebTabHosting, UUID, URL) -> Void) {
         dismiss(animated: false)
+        if !incognito { Telemetry.shared.track("quick_ask", ["provider": provider]) }
         zoomedURL = ""; zoomedWhileLoading = true
         self.provider = provider
         self.onHandoff = onHandoff

@@ -26,7 +26,7 @@ final class Diagnostics: ObservableObject {
     }
 
     /// Send crash and error reports without asking (official builds). Off until the person turns it on.
-    @Published var autoSend: Bool { didSet { UserDefaults.standard.set(autoSend, forKey: "diagnostics.autoSend") } }
+    @Published var autoSend: Bool { didSet { AppDefaults.store.set(autoSend, forKey: "diagnostics.autoSend") } }
     /// A crash from an earlier run that the person hasn't decided about yet (the sidebar notice).
     @Published private(set) var pendingCrash: Event?
     @Published private(set) var sendingCrash = false
@@ -41,7 +41,7 @@ final class Diagnostics: ObservableObject {
     private let launchedAt = Date()
 
     private init() {
-        autoSend = UserDefaults.standard.bool(forKey: "diagnostics.autoSend")
+        autoSend = AppDefaults.store.bool(forKey: "diagnostics.autoSend")
     }
 
     // MARK: paths

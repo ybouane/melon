@@ -235,6 +235,7 @@ final class AppModel: ObservableObject {
         if let accent2, !accent2.isEmpty { params["accent2"] = accent2 }
         if let background, !background.isEmpty { params["background"] = background }
         if let profileId, !profileId.isEmpty { params["profileId"] = profileId }
+        Telemetry.shared.track("space_create", ["folder": folder?.isEmpty == false, "remote": ssh?.isEmpty == false, "count": spaces.count + 1])
         Task {
             let created = await client.tryCall("spaces.create", params: params, as: Space.self)
             // The Core assigns the final profileId (an own profile == the new space's id). Import the
