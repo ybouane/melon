@@ -11,23 +11,70 @@ struct ImportedExtension: Equatable, Identifiable {
     var name: String
 }
 
-/// Arc's sidebar: its Spaces (pinned tabs, folders, open tabs) and the Favorites shared by every Space.
+/// Arc's sidebar: its Spaces (a pinned section of tabs and folders, nested as in Arc, then the open "Today" tabs) and
+/// the Favorites, which Arc shares across the Spaces of a profile.
 struct ArcSidebar: Equatable {
-    struct Tab: Equatable { var id: String; var url: String; var title: String }
-    struct Folder: Equatable { var id: String; var name: String; var tabs: [Tab] }
+    struct Tab: Equatable {
+        var id: String
+        var url: String
+        var title: String
+        /// The name the person gave the tab in Arc, when they renamed it.
+        var customTitle: String? = nil
+    }
+    struct Folder: Equatable { var id: String; var name: String; var items: [Item] }
+    indirect enum Item: Equatable {
+        case tab(Tab)
+        case folder(Folder)
+
+        /// Every tab in this item, through its folders, in order.
+        var tabs: [Tab] {
+            switch self {
+            case .tab(let t): return [t]
+            case .folder(let f): return f.items.flatMap(\.tabs)
+            }
+        }
+    }
     struct Space: Equatable {
         var id: String
         var title: String
         var emoji: String?
         var colorHex: String?
-        var pinned: [Tab] = []
-        var folders: [Folder] = []
+        /// Which Arc profile the Space uses ("default", or the profile's directory), whose Favorites it shows.
+        var profile = "default"
+        var pinned: [Item] = []
         var open: [Tab] = []
-        var isEmpty: Bool { pinned.isEmpty && folders.isEmpty && open.isEmpty }
+        var isEmpty: Bool { pinned.isEmpty && open.isEmpty }
+        var pinnedTabs: [Tab] { pinned.flatMap(\.tabs) }
+        var allTabs: [Tab] { pinnedTabs + open }
     }
     var spaces: [Space] = []
+    /// The default profile's Favorites.
     var favorites: [Tab] = []
-    var tabCount: Int { favorites.count + spaces.reduce(0) { $0 + $1.pinned.count + $1.open.count + $1.folders.reduce(0) { $0 + $1.tabs.count } } }
+    /// Other profiles' Favorites, by profile.
+    var otherFavorites: [String: [Tab]] = [:]
+    var allFavorites: [Tab] { favorites + otherFavorites.values.flatMap { $0 } }
+    var tabCount: Int { allFavorites.count + spaces.reduce(0) { $0 + $1.allTabs.count } }
+
+    /// The Favorites a Space shows: its profile's.
+    func favorites(for space: Space) -> [Tab] { space.profile == "default" ? favorites : otherFavorites[space.profile] ?? [] }
+
+    /// Rewrites every tab, wherever it sits.
+    mutating func mapTabs(_ f: (inout Tab) -> Void) {
+        func items(_ list: inout [Item]) {
+            for i in list.indices {
+                switch list[i] {
+                case .tab(var t): f(&t); list[i] = .tab(t)
+                case .folder(var fo): items(&fo.items); list[i] = .folder(fo)
+                }
+            }
+        }
+        for i in favorites.indices { f(&favorites[i]) }
+        for k in otherFavorites.keys { for i in otherFavorites[k]!.indices { f(&otherFavorites[k]![i]) } }
+        for s in spaces.indices {
+            items(&spaces[s].pinned)
+            for i in spaces[s].open.indices { f(&spaces[s].open[i]) }
+        }
+    }
 }
 
 /// What a browser profile holds, for the import screen. nil = not counted (unsupported, or unreadable without access).
@@ -105,11 +152,11 @@ extension ProfileImport {
         }
         let roots = ["toolbar_____": "Bookmarks Bar", "menu________": "Other Bookmarks", "unfiled_____": "Other Bookmarks",
                      "mobile______": "Mobile Bookmarks"]
-        func folderPath(_ id: Int64) -> String? {
+        func folderPath(_ id: Int64) -> [String]? {
             var parts: [String] = []
             var cur: Int64? = id
             while let c = cur, let n = nodes[c] {
-                if let root = roots[n.guid] { return ([root] + parts.reversed()).joined(separator: "/") }
+                if let root = roots[n.guid] { return [root] + parts.reversed() }
                 if n.guid == "root________" { return nil }
                 parts.append(n.title.isEmpty ? "Folder" : n.title)
                 cur = n.parent
@@ -120,7 +167,7 @@ extension ProfileImport {
         for id in order {
             guard let n = nodes[id], n.type == 1, let url = n.url, url.hasPrefix("http://") || url.hasPrefix("https://"),
                   let path = folderPath(n.parent) else { continue }
-            out.append(ImportedBookmark(url: url, title: n.title.isEmpty ? url : n.title, folder: path, dateAdded: n.added))
+            out.append(ImportedBookmark(url: url, title: n.title.isEmpty ? url : n.title, path: path, dateAdded: n.added))
         }
         return out
     }
@@ -193,7 +240,7 @@ extension ProfileImport {
     // MARK: Arc
 
     /// Arc's StorableSidebar.json: spaces list their pinned and unpinned containers; items form a tree of tabs,
-    /// folders ("list") and splits. Folders inside folders are flattened into one, named by their path.
+    /// folders ("list") and splits. Folders keep their nesting; a split's tabs take its place in order.
     static func parseArcSidebar(_ data: Data) throws -> ArcSidebar {
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let containers = (json["sidebar"] as? [String: Any])?["containers"] as? [Any],
@@ -204,39 +251,36 @@ extension ProfileImport {
         for case let it as [String: Any] in (main["items"] as? [Any]) ?? [] {
             if let id = it["id"] as? String { items[id] = it }
         }
+        func nonEmpty(_ s: Any?) -> String? { (s as? String).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } }
         func tab(_ it: [String: Any]) -> ArcSidebar.Tab? {
             guard let t = (it["data"] as? [String: Any])?["tab"] as? [String: Any], let url = t["savedURL"] as? String,
                   url.hasPrefix("http://") || url.hasPrefix("https://"), let id = it["id"] as? String else { return nil }
-            let custom = (it["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-            return ArcSidebar.Tab(id: id, url: url, title: custom ?? (t["savedTitle"] as? String) ?? url)
+            let custom = nonEmpty(it["title"])
+            return ArcSidebar.Tab(id: id, url: url, title: custom ?? nonEmpty(t["savedTitle"]) ?? url, customTitle: custom)
         }
         func children(_ id: String) -> [[String: Any]] {
             ((items[id]?["childrenIds"] as? [String]) ?? []).compactMap { items[$0] }
         }
-        /// Every tab under `item` (through folders and splits), in order.
-        func tabs(under item: [String: Any]) -> [ArcSidebar.Tab] {
-            if let t = tab(item) { return [t] }
-            guard let id = item["id"] as? String else { return [] }
-            return children(id).flatMap { tabs(under: $0) }
-        }
-        func container(_ id: String?, into space: inout ArcSidebar.Space, pinned: Bool) {
-            guard let id else { return }
-            for child in children(id) {
-                let data = child["data"] as? [String: Any] ?? [:]
-                if data["list"] != nil, let fid = child["id"] as? String {
-                    let name = (child["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Folder"
-                    let ts = tabs(under: child)
-                    if !ts.isEmpty { space.folders.append(.init(id: fid, name: name, tabs: ts)) }
-                } else {
-                    let ts = tabs(under: child)
-                    if pinned { space.pinned += ts } else { space.open += ts }
-                }
+        /// An item as tabs and folders: a tab is itself, a folder keeps its tree, a split (or anything else) gives its tabs.
+        func convert(_ it: [String: Any]) -> [ArcSidebar.Item] {
+            if let t = tab(it) { return [.tab(t)] }
+            guard let id = it["id"] as? String else { return [] }
+            let inner = children(id).flatMap(convert)
+            if (it["data"] as? [String: Any])?["list"] != nil {
+                return [.folder(.init(id: id, name: nonEmpty(it["title"]) ?? "Folder", items: inner))]
             }
+            return inner
+        }
+        func profileKey(_ p: Any?) -> String {
+            guard let d = p as? [String: Any], d["default"] == nil,
+                  let c = (d["custom"] as? [String: Any])?["_0"] as? [String: Any] else { return "default" }
+            return [c["directoryBasename"] as? String, c["machineID"] as? String].compactMap { $0 }.joined(separator: "@")
         }
         var out = ArcSidebar()
         for case let s as [String: Any] in (main["spaces"] as? [Any]) ?? [] {
             guard let id = s["id"] as? String else { continue }
-            var space = ArcSidebar.Space(id: id, title: (s["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Space")
+            var space = ArcSidebar.Space(id: id, title: nonEmpty(s["title"]) ?? "Space")
+            space.profile = profileKey(s["profile"])
             let info = s["customInfo"] as? [String: Any]
             let icon = info?["iconType"] as? [String: Any]
             if let e = icon?["emoji_v2"] as? String, !e.isEmpty { space.emoji = e }
@@ -253,16 +297,19 @@ extension ProfileImport {
                 if let k = ids[i] as? String, let v = ids[i + 1] as? String { byKind[k] = v }
                 i += 2
             }
-            container(byKind["pinned"], into: &space, pinned: true)
-            container(byKind["unpinned"], into: &space, pinned: false)
+            if let pid = byKind["pinned"] { space.pinned = children(pid).flatMap(convert) }
+            // Today: open tabs only; a folder there (rare) gives its tabs.
+            if let uid = byKind["unpinned"] { space.open = children(uid).flatMap(convert).flatMap(\.tabs) }
             out.spaces.append(space)
         }
-        // Favorites: the top-apps container of the default profile.
+        // Favorites: each profile's top-apps container.
         let top = (main["topAppsContainerIDs"] as? [Any]) ?? []
         var i = 0
         while i + 1 < top.count {
-            if let k = top[i] as? [String: Any], k["default"] != nil, let cid = top[i + 1] as? String {
-                out.favorites = children(cid).flatMap { tabs(under: $0) }
+            if let k = top[i] as? [String: Any], let cid = top[i + 1] as? String {
+                let tabs = children(cid).flatMap(convert).flatMap(\.tabs)
+                let key = profileKey(k)
+                if key == "default" { out.favorites = tabs } else if !tabs.isEmpty { out.otherFavorites[key] = tabs }
             }
             i += 2
         }
@@ -311,6 +358,10 @@ extension ProfileImport {
         if let d = try? Data(contentsOf: base.appendingPathComponent("Bookmarks")), let b = try? parseChromiumBookmarks(d) {
             out.counts[.bookmarks] = b.count
         }
+        if source.supports(.tabs) {
+            out.counts[.tabs] = ChromeSessions.latestSessionFile(profileDir: base)
+                .flatMap { try? Data(contentsOf: $0) }.flatMap { try? ChromeSessions.parse($0).count } ?? 0
+        }
         out.counts[.history] = count(base.appendingPathComponent("History"), "SELECT COUNT(*) FROM urls WHERE hidden = 0 AND last_visit_time > 0 AND (url LIKE 'http://%' OR url LIKE 'https://%')")
         let logins = ["Login Data", "Login Data For Account"].compactMap {
             count(base.appendingPathComponent($0), "SELECT COUNT(*) FROM logins WHERE password_value IS NOT NULL AND length(password_value) > 0")
@@ -352,27 +403,19 @@ extension ProfileImport {
         return out
     }
 
-    /// Bookmarks and Arc tabs saved without a name get the title the browser's history has for the page.
+    /// Bookmarks, open tabs and Arc tabs saved without a name get the title the browser's history has for the page.
     static func fillUntitled(_ p: inout ImportPayload, historyDB: URL) {
         func untitled(_ title: String, _ url: String) -> Bool { title.trimmingCharacters(in: .whitespaces).isEmpty || title == url }
         var want = Set(p.bookmarks.filter { untitled($0.title, $0.url) }.map(\.url))
+        want.formUnion(p.tabs.filter { untitled($0.title, $0.url) }.map(\.url))
         if let arc = p.arc {
-            for t in arc.favorites + arc.spaces.flatMap({ $0.pinned + $0.open + $0.folders.flatMap(\.tabs) }) where untitled(t.title, t.url) {
-                want.insert(t.url)
-            }
+            for t in arc.allFavorites + arc.spaces.flatMap(\.allTabs) where untitled(t.title, t.url) { want.insert(t.url) }
         }
         let titles = historyTitles(historyDB, urls: want)
         guard !titles.isEmpty else { return }
         for i in p.bookmarks.indices { if let t = titles[p.bookmarks[i].url], untitled(p.bookmarks[i].title, p.bookmarks[i].url) { p.bookmarks[i].title = t } }
-        func fix(_ tabs: inout [ArcSidebar.Tab]) { for i in tabs.indices { if let t = titles[tabs[i].url], untitled(tabs[i].title, tabs[i].url) { tabs[i].title = t } } }
-        if var arc = p.arc {
-            fix(&arc.favorites)
-            for s in arc.spaces.indices {
-                fix(&arc.spaces[s].pinned); fix(&arc.spaces[s].open)
-                for f in arc.spaces[s].folders.indices { fix(&arc.spaces[s].folders[f].tabs) }
-            }
-            p.arc = arc
-        }
+        for i in p.tabs.indices { if let t = titles[p.tabs[i].url], untitled(p.tabs[i].title, p.tabs[i].url) { p.tabs[i].title = t } }
+        p.arc?.mapTabs { tab in if let t = titles[tab.url], untitled(tab.title, tab.url) { tab.title = t } }
     }
 
     /// One integer from a database opened read-only and immutable (no locks, no journal), or nil when it can't be read.

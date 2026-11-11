@@ -208,9 +208,6 @@ final class ProfileImportTests: XCTestCase {
         XCTAssertEqual(again.added, 0); XCTAssertEqual(again.updated, 1)
         XCTAssertEqual(h.items[0].date, 200); XCTAssertEqual(h.items[0].visitCount, 3)
         XCTAssertEqual(h.merge(a).updated, 0)
-        let b = BookmarksStore()
-        XCTAssertEqual(b.merge([LinkEntry(url: "https://b/", title: "B", faviconURL: nil, date: 1)]).added, 1)
-        XCTAssertEqual(b.merge([LinkEntry(url: "https://b/", title: "B", faviconURL: nil, date: 1)]).duplicates, 1)
     }
 
     // MARK: Firefox, extensions, Arc
@@ -262,8 +259,10 @@ final class ProfileImportTests: XCTestCase {
             "f",{"id":"f","childrenIds":[],"data":{"tab":{"savedURL":"https://fav.example/","savedTitle":"Fav"}}},
             "p1",{"id":"p1","childrenIds":["t1","l1"],"data":{"itemContainer":{}}},
             "t1",{"id":"t1","title":"Renamed","childrenIds":[],"data":{"tab":{"savedURL":"https://one.example/","savedTitle":"One"}}},
-            "l1",{"id":"l1","title":"Docs","childrenIds":["t2","x"],"data":{"list":{}}},
+            "l1",{"id":"l1","title":"Docs","childrenIds":["t2","x","l2"],"data":{"list":{}}},
             "t2",{"id":"t2","childrenIds":[],"data":{"tab":{"savedURL":"https://two.example/","savedTitle":"Two"}}},
+            "l2",{"id":"l2","title":"Deep","childrenIds":["t4"],"data":{"list":{}}},
+            "t4",{"id":"t4","childrenIds":[],"data":{"tab":{"savedURL":"https://four.example/","savedTitle":"Four"}}},
             "x",{"id":"x","childrenIds":[],"data":{"tab":{"savedURL":"chrome://settings","savedTitle":"S"}}},
             "u1",{"id":"u1","childrenIds":["t3"],"data":{"itemContainer":{}}},
             "t3",{"id":"t3","childrenIds":[],"data":{"tab":{"savedURL":"https://three.example/","savedTitle":"Three"}}}]}]}}
@@ -272,8 +271,18 @@ final class ProfileImportTests: XCTestCase {
         XCTAssertEqual(arc.spaces.count, 1)
         let s = arc.spaces[0]
         XCTAssertEqual(s.title, "Work"); XCTAssertEqual(s.emoji, "💼"); XCTAssertEqual(s.colorHex, "FF8000")
-        XCTAssertEqual(s.pinned.map(\.title), ["Renamed"])
-        XCTAssertEqual(s.folders.map(\.name), ["Docs"]); XCTAssertEqual(s.folders[0].tabs.map(\.url), ["https://two.example/"])
+        // The pinned section keeps its order and nesting, and a renamed tab keeps its name.
+        guard s.pinned.count == 2, case .tab(let one) = s.pinned[0], case .folder(let docs) = s.pinned[1] else {
+            return XCTFail("pinned section: \(s.pinned)")
+        }
+        XCTAssertEqual(one.title, "Renamed"); XCTAssertEqual(one.customTitle, "Renamed")
+        XCTAssertEqual(docs.name, "Docs")
+        guard docs.items.count == 2, case .tab(let two) = docs.items[0], case .folder(let deep) = docs.items[1] else {
+            return XCTFail("folder: \(docs.items)")
+        }
+        XCTAssertEqual(two.url, "https://two.example/"); XCTAssertNil(two.customTitle)
+        XCTAssertEqual(deep.name, "Deep"); XCTAssertEqual(deep.items.flatMap(\.tabs).map(\.url), ["https://four.example/"])
+        XCTAssertEqual(s.pinnedTabs.map(\.url), ["https://one.example/", "https://two.example/", "https://four.example/"])
         XCTAssertEqual(s.open.map(\.url), ["https://three.example/"])
         XCTAssertEqual(arc.favorites.map(\.url), ["https://fav.example/"])
         XCTAssertEqual(ProfileImport.stableUUID("arc", "s1"), ProfileImport.stableUUID("arc", "s1"))
@@ -294,19 +303,52 @@ final class ProfileImportTests: XCTestCase {
         XCTAssertEqual(profiles.map(\.id), ["Default", "Profile 1"])
         let p = ProfileImport.collect(source: .chrome, profiles: profiles, kinds: [.bookmarks, .history], home: tmp)
         XCTAssertEqual(p.bookmarks.map(\.url), ["https://a.example/", "https://b.example/"])
-        XCTAssertEqual(p.bookmarks.map(\.folder), ["Default/Bookmarks Bar", "Profile 1/Bookmarks Bar"])
+        XCTAssertEqual(p.bookmarks.map(\.path), [["Default", "Bookmarks Bar"], ["Profile 1", "Bookmarks Bar"]])
         // Neither profile has a History file, so that kind fails once for the whole import.
         XCTAssertEqual(p.errors[.history], .notFound("History"))
         XCTAssertNil(p.errors[.bookmarks])
         XCTAssertEqual(ProfileImport.preview(source: .chrome, profiles: profiles, home: tmp).counts[.bookmarks], 2)
     }
 
+    /// A session log: two windows (one a popup), a pinned tab, a moved tab, a closed tab and a tab whose current page
+    /// is an earlier navigation, encoded the way Chrome writes it.
+    func testChromeSessionTabs() throws {
+        var d = Data("SNSS".utf8) + le32(3)
+        func cmd(_ id: UInt8, _ body: Data) { d += le16(UInt16(body.count + 1)) + Data([id]) + body }
+        func str(_ s: String) -> Data { let b = Data(s.utf8); return le32(Int32(b.count)) + b + Data(count: (4 - b.count % 4) % 4) }
+        func str16(_ s: String) -> Data {
+            let u = Array(s.utf16); var b = le32(Int32(u.count))
+            for c in u { b += le16(c) }
+            return b + Data(count: (4 - (u.count * 2) % 4) % 4)
+        }
+        func nav(_ tab: Int32, _ i: Int32, _ url: String, _ title: String) {
+            let body = le32(tab) + le32(i) + str(url) + str16(title)
+            cmd(6, le32(Int32(body.count)) + body)
+        }
+        cmd(9, le32(1) + le32(0)); cmd(9, le32(2) + le32(1))   // window 1 normal, window 2 a popup
+        for (t, i) in [(10, 1), (11, 0), (12, 2), (13, 3)] as [(Int32, Int32)] { cmd(0, le32(1) + le32(t)); cmd(2, le32(t) + le32(i)) }
+        cmd(0, le32(2) + le32(20))
+        nav(10, 0, "https://b.example/", "B"); cmd(7, le32(10) + le32(0))
+        nav(11, 0, "https://a.example/", "A"); cmd(7, le32(11) + le32(0))
+        nav(12, 0, "https://first.example/", "First"); nav(12, 1, "https://later.example/", "Later"); cmd(7, le32(12) + le32(0))
+        nav(13, 0, "https://gone.example/", "Gone"); cmd(16, le32(13) + Data(count: 12))
+        nav(20, 0, "https://popup.example/", "Popup")
+        cmd(12, le32(12) + Data([1, 0, 0, 0]))
+        let tabs = try ChromeSessions.parse(d)
+        XCTAssertEqual(tabs.map(\.url), ["https://first.example/", "https://a.example/", "https://b.example/"])
+        XCTAssertEqual(tabs.map(\.pinned), [true, false, false])
+        XCTAssertEqual(tabs.map(\.title), ["First", "A", "B"])
+    }
+
+    private func le32(_ v: Int32) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
+    private func le16(_ v: UInt16) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
+
     func testArcTabsAreNotAlsoBookmarks() {
         var p = ImportPayload(requested: [.bookmarks, .spaces])
         p.bookmarks = ["https://pinned.example/", "https://fav.example/", "https://only-bookmark.example/"]
-            .map { ImportedBookmark(url: $0, title: $0, folder: "Bookmarks Bar", dateAdded: nil) }
+            .map { ImportedBookmark(url: $0, title: $0, path: ["Bookmarks Bar"], dateAdded: nil) }
         var space = ArcSidebar.Space(id: "s", title: "Home")
-        space.pinned = [.init(id: "t1", url: "https://pinned.example/", title: "Pinned")]
+        space.pinned = [.folder(.init(id: "f", name: "F", items: [.tab(.init(id: "t1", url: "https://pinned.example/", title: "Pinned"))]))]
         p.arc = ArcSidebar(spaces: [space], favorites: [.init(id: "t2", url: "https://fav.example/", title: "Fav")])
         ProfileImport.dropArcTabBookmarks(&p)
         XCTAssertEqual(p.bookmarks.map(\.url), ["https://only-bookmark.example/"])

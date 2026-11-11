@@ -89,6 +89,7 @@ enum ImportSource: String, CaseIterable, Identifiable {
         switch kind {
         case .bookmarks, .history: return true
         case .passwords, .extensions: return isChromium
+        case .tabs: return isChromium && self != .arc   // Arc's tabs come with its Spaces
         case .spaces: return self == .arc
         }
     }
@@ -107,11 +108,18 @@ enum ImportSource: String, CaseIterable, Identifiable {
 }
 
 enum ImportKind: String, CaseIterable, Identifiable {
-    case bookmarks, history, passwords, extensions, spaces
+    case tabs, spaces, bookmarks, history, passwords, extensions
     var id: String { rawValue }
-    var title: String { self == .spaces ? "Spaces & Tabs" : rawValue.capitalized }
+    var title: String {
+        switch self {
+        case .tabs: return "Open Tabs"
+        case .spaces: return "Spaces & Tabs"
+        default: return rawValue.capitalized
+        }
+    }
     var icon: String {
         switch self {
+        case .tabs: return "macwindow.on.rectangle"
         case .bookmarks: return "bookmark.fill"
         case .history: return "clock.fill"
         case .passwords: return "key.fill"
@@ -129,8 +137,12 @@ struct ImportProfile: Identifiable, Hashable {
 struct ImportedBookmark: Equatable {
     var url: String
     var title: String
-    var folder: String       // "Bookmarks Bar/Dev", "Other Bookmarks"
+    /// Its folders, from the browser's root: ["Bookmarks Bar", "Dev"], ["Other Bookmarks"].
+    var path: [String]
     var dateAdded: Double?   // epoch seconds
+
+    /// The path as one string, for display and tests ("Bookmarks Bar/Dev").
+    var folder: String { path.joined(separator: "/") }
 }
 
 struct ImportedHistory: Equatable {
@@ -177,6 +189,7 @@ enum ImportError: LocalizedError, Equatable {
 
 struct ImportPayload {
     var bookmarks: [ImportedBookmark] = []
+    var tabs: [ImportedTab] = []
     var history: [ImportedHistory] = []
     var logins: [ImportedLogin] = []
     var extensions: [ImportedExtension] = []
@@ -242,22 +255,22 @@ enum ProfileImport {
             ("bookmark_bar", "Bookmarks Bar"), ("other", "Other Bookmarks"), ("synced", "Mobile Bookmarks"),
         ]
         var out: [ImportedBookmark] = []
-        func walk(_ node: [String: Any], path: String) {
+        func walk(_ node: [String: Any], path: [String]) {
             switch node["type"] as? String {
             case "url":
                 guard let url = node["url"] as? String, importable(url) else { return }
                 let added = (node["date_added"] as? String).flatMap(Double.init).flatMap(webKitToUnix)
-                out.append(ImportedBookmark(url: url, title: (node["name"] as? String) ?? url, folder: path, dateAdded: added))
+                out.append(ImportedBookmark(url: url, title: (node["name"] as? String) ?? url, path: path, dateAdded: added))
             case "folder":
                 for c in (node["children"] as? [[String: Any]]) ?? [] {
-                    let childPath = (c["type"] as? String) == "folder" ? path + "/" + ((c["name"] as? String) ?? "Folder") : path
+                    let childPath = (c["type"] as? String) == "folder" ? path + [(c["name"] as? String) ?? "Folder"] : path
                     walk(c, path: childPath)
                 }
             default: break
             }
         }
         for (key, title) in rootNames {
-            if let r = roots[key] as? [String: Any] { walk(r, path: title) }
+            if let r = roots[key] as? [String: Any] { walk(r, path: [title]) }
         }
         return out
     }
@@ -357,30 +370,30 @@ enum ProfileImport {
             throw ImportError.unreadable("Bookmarks.plist has an unexpected format.")
         }
         var out: [ImportedBookmark] = []
-        func walk(_ node: [String: Any], path: String) {
+        func walk(_ node: [String: Any], path: [String]) {
             switch node["WebBookmarkType"] as? String {
             case "WebBookmarkTypeLeaf":
                 guard let url = node["URLString"] as? String, importable(url) else { return }
                 let title = ((node["URIDictionary"] as? [String: Any])?["title"] as? String) ?? url
-                out.append(ImportedBookmark(url: url, title: title.isEmpty ? url : title, folder: path, dateAdded: nil))
+                out.append(ImportedBookmark(url: url, title: title.isEmpty ? url : title, path: path, dateAdded: nil))
             case "WebBookmarkTypeList":
                 for c in (node["Children"] as? [[String: Any]]) ?? [] {
                     if (c["WebBookmarkType"] as? String) == "WebBookmarkTypeList" {
                         let title = (c["Title"] as? String) ?? ""
                         if path.isEmpty {   // top level: map Safari's special lists onto Chrome's roots
                             switch title {
-                            case "BookmarksBar": walk(c, path: "Bookmarks Bar")
-                            case "BookmarksMenu": walk(c, path: "Other Bookmarks")
+                            case "BookmarksBar": walk(c, path: ["Bookmarks Bar"])
+                            case "BookmarksMenu": walk(c, path: ["Other Bookmarks"])
                             case "com.apple.ReadingList": break   // Reading List isn't bookmarks
-                            default: walk(c, path: "Other Bookmarks/" + title)
+                            default: walk(c, path: ["Other Bookmarks", title])
                             }
-                        } else { walk(c, path: path + "/" + title) }
-                    } else { walk(c, path: path.isEmpty ? "Other Bookmarks" : path) }
+                        } else { walk(c, path: path + [title]) }
+                    } else { walk(c, path: path.isEmpty ? ["Other Bookmarks"] : path) }
                 }
             default: break
             }
         }
-        walk(root, path: "")
+        walk(root, path: [])
         return out
     }
 
@@ -407,7 +420,7 @@ enum ProfileImport {
     final class KeyCache { var key: Data? }
 
     /// Several profiles of one browser in one pass. Bookmarks keep each profile's folders under the profile's name;
-    /// history, passwords and extensions are merged (the stores dedupe by URL, logins and extensions here). A kind
+    /// open tabs follow one another, profile by profile; history, passwords and extensions are merged (the stores dedupe by URL, logins and extensions here). A kind
     /// only fails when no profile could be read for it.
     static func collect(source: ImportSource, profiles: [ImportProfile], kinds: Set<ImportKind>,
                         home: URL = FileManager.default.homeDirectoryForCurrentUser,
@@ -427,7 +440,8 @@ enum ProfileImport {
             let p = collect(source: source, profile: profile, kinds: wanted, home: home, keyCache: cache) { msg in
                 progress("\(profile.name) (\(i + 1) of \(profiles.count)): \(msg)")
             }
-            out.bookmarks += p.bookmarks.map { var b = $0; b.folder = profile.name + "/" + b.folder; return b }
+            out.bookmarks += p.bookmarks.map { var b = $0; b.path = [profile.name] + b.path; return b }
+            out.tabs += p.tabs
             out.history += p.history
             for l in p.logins where seenLogins.insert("\(l.origin)\u{0}\(l.username)\u{0}\(l.blocked)").inserted { out.logins.append(l) }
             for e in p.extensions where seenExtensions.insert(e.id).inserted { out.extensions.append(e) }
@@ -445,8 +459,7 @@ enum ProfileImport {
     /// already brought in as a tab is left out, so the sidebar doesn't list it twice.
     static func dropArcTabBookmarks(_ p: inout ImportPayload) {
         guard let arc = p.arc else { return }
-        var urls = Set(arc.favorites.map(\.url))
-        for s in arc.spaces { for t in s.pinned + s.open + s.folders.flatMap(\.tabs) { urls.insert(t.url) } }
+        let urls = Set((arc.allFavorites + arc.spaces.flatMap(\.allTabs)).map(\.url))
         p.bookmarks.removeAll { urls.contains($0.url) }
     }
 
@@ -480,6 +493,14 @@ enum ProfileImport {
             do { p.bookmarks = try parseChromiumBookmarks(readFile(base.appendingPathComponent("Bookmarks"), what: "Bookmarks")) }
             catch let e as ImportError { p.errors[.bookmarks] = e }
             catch { p.errors[.bookmarks] = .unreadable(error.localizedDescription) }
+        }
+        if kinds.contains(.tabs) {
+            progress("Reading open tabs…")
+            if let f = ChromeSessions.latestSessionFile(profileDir: base) {
+                do { p.tabs = try ChromeSessions.parse(readFile(f, what: "Open tabs")) }
+                catch let e as ImportError { p.errors[.tabs] = e }
+                catch { p.errors[.tabs] = .unreadable(error.localizedDescription) }
+            }
         }
         if kinds.contains(.history) {
             progress("Reading history…")
