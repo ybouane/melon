@@ -86,7 +86,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         browser.bookmarks = bookmarks
         browser.session = role == .primary ? session : nil
         browser.onPrivateWindowEmptied = { [weak self] in self?.window?.performClose(nil) }
-        if role == .primary { ImportSheetController.shared.attach(bookmarks: bookmarks, history: history, model: model) }
+        if role == .primary { ImportSheetController.shared.attach(bookmarks: bookmarks, history: history, model: model, browser: browser) }
         buildUI()
         if !isPrivate { model.start() }
         bind()
@@ -502,7 +502,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         applyWindowLayout()
         // Dev: --melon-open-settings pops the Settings window (to screenshot the appearance picker).
         if CommandLine.arguments.contains("--melon-open-settings") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in self?.showSettingsCommand(nil) }
+            let pane = Self.argValue("--melon-settings-pane").flatMap(SettingsDialog.Pane.init(rawValue:))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                guard let w = self?.window else { return }
+                SettingsDialog.present(over: w, pane: pane)
+            }
         }
         // Connect the Web Extension controller to this window's tabs (announces existing tabs).
         if #available(macOS 15.4, *) { WebExtensionsManager.shared.attach(browser: browser) }
@@ -1326,7 +1330,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     @objc func reloadCommand(_ sender: Any?)      { browser.reload() }
     @objc func goBackCommand(_ sender: Any?)      { browser.goBack() }
     @objc func goForwardCommand(_ sender: Any?)   { browser.goForward() }
-    @objc func toggleSplitCommand(_ sender: Any?) { browser.toggleSplit() }
+    @objc func toggleSplitCommand(_ sender: Any?) { browser.toggleSplit(); Telemetry.shared.track("split_view_toggle") }
     @objc func newSpaceCommand(_ sender: Any?)    { promptNewSpace() }
 
     @objc func closeTabCommand(_ sender: Any?) {
@@ -1489,10 +1493,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     @objc func showBookmarksCommand(_ sender: Any?) { browser.newTab(url: URL(string: "melon://bookmarks")) }
     @objc func showPasswordsCommand(_ sender: Any?) { browser.newTab(url: URL(string: "chrome://password-manager")) }
 
-    private var settings: SettingsWindowController?
     @objc func showSettingsCommand(_ sender: Any?) {
-        if settings == nil { settings = SettingsWindowController() }
-        settings?.showWindow(nil); settings?.window?.makeKeyAndOrderFront(nil)
+        guard let window else { return }
+        window.makeKeyAndOrderFront(nil)
+        SettingsDialog.present(over: window)
     }
 
     @objc func helpCommand(_ sender: Any?) {

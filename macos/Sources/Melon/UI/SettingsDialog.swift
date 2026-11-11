@@ -1,0 +1,475 @@
+import AppKit
+import SwiftUI
+
+/// Melon's Settings: a floating dialog over the browser window in the Space editor's style, with the panes in a
+/// sidebar. Every change applies right away, so a click on the window behind simply closes it. The full Chromium
+/// settings stay one click away under Advanced; the sections Melon owns are hidden there, so the two never disagree.
+@MainActor
+enum SettingsDialog {
+    enum Pane: String, CaseIterable, Identifiable {
+        case general, appearance, account, privacy, importing, connections, about, advanced
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .general: return "General"
+            case .appearance: return "Appearance"
+            case .account: return "Account & Sync"
+            case .privacy: return "Privacy"
+            case .importing: return "Import"
+            case .connections: return "Connections"
+            case .about: return "About Melon"
+            case .advanced: return "Advanced"
+            }
+        }
+
+        var icon: String {
+            switch self {
+            case .general: return "gearshape.fill"
+            case .appearance: return "paintpalette.fill"
+            case .account: return "person.crop.circle.fill"
+            case .privacy: return "hand.raised.fill"
+            case .importing: return "square.and.arrow.down.fill"
+            case .connections: return "network"
+            case .about: return "info.circle.fill"
+            case .advanced: return "slider.horizontal.3"
+            }
+        }
+
+        var tint: Color {
+            switch self {
+            case .general: return Color(hex: 0x9AA4B2)
+            case .appearance: return Color(hex: 0xF0A0C8)
+            case .account: return Color(hex: 0x7DB7F5)
+            case .privacy: return Color(hex: 0x6FD3A8)
+            case .importing: return Color(hex: 0xF5C47D)
+            case .connections: return Color(hex: 0xA8A0F5)
+            case .about: return Color(hex: 0x8FD19E)
+            case .advanced: return Color(hex: 0xB9B9C2)
+            }
+        }
+    }
+
+    static let size = NSSize(width: 820, height: 600)
+    private static let dialog = FloatingDialog()
+    private static let state = SettingsState()
+
+    static var isVisible: Bool { dialog.isVisible }
+
+    static func present(over window: NSWindow, pane: Pane? = nil) {
+        if let pane { state.pane = pane }
+        if dialog.isVisible, dialog.panel?.parent === window { dialog.panel?.makeKeyAndOrderFront(nil); return }
+        dialog.present(SettingsDialogView(state: state, close: { dialog.close() }), size: size, over: window, onClose: {})
+        Telemetry.shared.track("settings_open", ["pane": state.pane.rawValue])
+    }
+
+    static func close() { dialog.close() }
+}
+
+@MainActor
+final class SettingsState: ObservableObject {
+    @Published var pane: SettingsDialog.Pane = .general
+}
+
+private struct SettingsDialogView: View {
+    @ObservedObject var state: SettingsState
+    let close: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar
+            Rectangle().fill(DialogTheme.stroke).frame(width: 1)
+            VStack(spacing: 0) {
+                HStack {
+                    Text(state.pane.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(DialogTheme.text)
+                        .id(state.pane).transition(.opacity)
+                    Spacer()
+                    Button(action: close) {
+                        Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundStyle(DialogTheme.secondary)
+                            .frame(width: 26, height: 26).background(Circle().fill(Color.white.opacity(0.07)))
+                    }
+                    .buttonStyle(.plain).keyboardShortcut(.cancelAction).help("Close Settings")
+                    .accessibilityLabel("Close Settings")
+                }
+                .padding(.horizontal, 26).padding(.top, 20).padding(.bottom, 12)
+                ScrollView {
+                    pane
+                        .padding(.horizontal, 26).padding(.bottom, 26).padding(.top, 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .id(state.pane)
+                        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .opacity))
+                }
+            }
+            .animation(Motion.anim(.easeOut(duration: 0.2)), value: state.pane)
+        }
+        .frame(width: SettingsDialog.size.width, height: SettingsDialog.size.height)
+        .background(DialogTheme.bg)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 9) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 26, height: 26)
+                Text("Settings").font(.system(size: 15, weight: .semibold)).foregroundStyle(DialogTheme.text)
+            }
+            .padding(.horizontal, 10).padding(.top, 22).padding(.bottom, 16)
+            ForEach(SettingsDialog.Pane.allCases) { p in
+                let on = state.pane == p
+                Button { Motion.with(.easeOut(duration: 0.18)) { state.pane = p } } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: p.icon).font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.black.opacity(0.75))
+                            .frame(width: 22, height: 22)
+                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(p.tint))
+                        Text(p.title).font(.system(size: 13, weight: on ? .semibold : .regular)).foregroundStyle(DialogTheme.text)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(on ? Color.white.opacity(0.09) : .clear))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+                if p == .appearance || p == .connections { Spacer().frame(height: 10) }
+            }
+            Spacer()
+            Text("Melon \(CloudConfig.appVersion)").font(.system(size: 10.5)).foregroundStyle(DialogTheme.label)
+                .padding(.horizontal, 10).padding(.bottom, 16)
+        }
+        .padding(.horizontal, 10)
+        .frame(width: 210)
+        .background(Color.black.opacity(0.18))
+    }
+
+    @ViewBuilder private var pane: some View {
+        switch state.pane {
+        case .general: GeneralPane()
+        case .appearance: AppearancePane()
+        case .account: AccountPane()
+        case .privacy: PrivacyPane()
+        case .importing: ImportPane()
+        case .connections: ConnectionsPane(close: close)
+        case .about: AboutPane()
+        case .advanced: AdvancedPane(close: close)
+        }
+    }
+}
+
+// MARK: - Panes
+
+private struct GeneralPane: View {
+    @ObservedObject var prefs = Prefs.shared
+    @State private var homepage = Prefs.shared.homepage
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            DialogSection(title: "Search", footer: "Type four or more words, or end with a question mark, and Return asks it in a small Quick Ask window. Shorter queries search the web.") {
+                DialogCard {
+                    DialogRow(icon: "magnifyingglass", title: "Search engine") {
+                        DialogMenu(title: prefs.searchEngine) {
+                            ForEach(["Google", "Bing", "DuckDuckGo", "Brave"], id: \.self) { e in Button(e) { prefs.searchEngine = e } }
+                        }
+                    }
+                    DialogRow(icon: "sparkles", title: "Ask questions with") {
+                        DialogMenu(title: prefs.askProvider == "Off" ? "Off (always search)" : prefs.askProvider) {
+                            ForEach(["ChatGPT", "Claude", "Perplexity"], id: \.self) { e in Button(e) { prefs.askProvider = e } }
+                            Divider()
+                            Button("Off (always search)") { prefs.askProvider = "Off" }
+                        }
+                    }
+                }
+            }
+            DialogSection(title: "New tabs") {
+                DialogCard {
+                    DialogRow(icon: "house", title: "Homepage", detail: "melon://start is Melon's start page.") {
+                        TextField("", text: $homepage)
+                            .textFieldStyle(.plain).font(.system(size: 12.5)).foregroundStyle(DialogTheme.text)
+                            .padding(.horizontal, 9).padding(.vertical, 6).frame(width: 220)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.black.opacity(0.25)))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(DialogTheme.stroke))
+                            .onSubmit { commitHomepage() }
+                            .onDisappear { commitHomepage() }
+                    }
+                }
+            }
+            DialogSection(title: "Tabs", footer: "Pinned tabs and tabs in folders are never archived. Find archived tabs with the clock at the bottom of the sidebar.") {
+                DialogCard {
+                    DialogRow(icon: "archivebox", title: "Archive tabs after") {
+                        DialogMenu(title: archiveTitle(prefs.autoArchiveHours)) {
+                            ForEach([12, 24, 168, 720, 0], id: \.self) { h in Button(archiveTitle(h)) { prefs.autoArchiveHours = h } }
+                        }
+                    }
+                }
+            }
+            DefaultBrowserCard()
+        }
+    }
+
+    private func commitHomepage() {
+        let h = homepage.trimmingCharacters(in: .whitespaces)
+        if !h.isEmpty, h != prefs.homepage { prefs.homepage = h }
+    }
+
+    private func archiveTitle(_ h: Int) -> String {
+        switch h {
+        case 0: return "Never"
+        case 168: return "7 days"
+        case 720: return "30 days"
+        default: return "\(h) hours"
+        }
+    }
+}
+
+/// Whether Melon opens links from other apps, with the button to make it so.
+struct DefaultBrowserCard: View {
+    @State private var isDefault = DefaultBrowser.isMelon
+
+    var body: some View {
+        DialogSection(title: "Default browser") {
+            DialogCard {
+                DialogRow(icon: "link", iconTint: isDefault ? DialogTheme.accent : DialogTheme.secondary,
+                          title: isDefault ? "Melon is your default browser" : "Open links from other apps in Melon") {
+                    if isDefault {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(DialogTheme.accent).font(.system(size: 16))
+                    } else {
+                        Button("Make Default") {
+                            DefaultBrowser.makeMelon { ok in isDefault = ok || DefaultBrowser.isMelon }
+                        }
+                        .buttonStyle(SoftButton(prominent: false))
+                    }
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in isDefault = DefaultBrowser.isMelon }
+    }
+}
+
+/// Asking macOS to make Melon the default browser (macOS confirms it with its own prompt).
+enum DefaultBrowser {
+    static var isMelon: Bool {
+        guard let url = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!) else { return false }
+        return Bundle(url: url)?.bundleIdentifier == Bundle.main.bundleIdentifier
+    }
+
+    @MainActor static func makeMelon(_ done: @escaping (Bool) -> Void) {
+        let app = Bundle.main.bundleURL
+        NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: "http") { error in
+            DispatchQueue.main.async {
+                Telemetry.shared.track("default_browser_set", ["ok": error == nil])
+                done(error == nil)
+            }
+        }
+    }
+}
+
+private struct AppearancePane: View {
+    @ObservedObject var prefs = Prefs.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            DialogSection(title: "Style", footer: "This is the background for Spaces that don't have their own. To give a Space its own background or color, right-click it in the sidebar and choose Edit Space.") {
+                BackgroundControls(background: $prefs.background, hex: "3E9B8F")
+                    .padding(14)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DialogTheme.card))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(DialogTheme.stroke))
+            }
+            DialogSection(title: "Layout") {
+                DialogCard {
+                    segmentedRow("Address bar", "rectangle.topthird.inset.filled", $prefs.addressPlacement) { $0.title }
+                    if prefs.addressPlacement == .sidebar {
+                        DialogRow(icon: "sidebar.left", title: "In the sidebar",
+                                  detail: "The field follows the focused pane. In a split, each pane keeps a small label, and a mini map in the field shows which pane it means.")
+                    }
+                    segmentedRow("Active tab", "capsule", $prefs.tabPillStyle) { $0.title }
+                    segmentedRow("Tab rows", "list.bullet", $prefs.tabDensity) { $0.title }
+                    segmentedRow("Space switcher", "circle.grid.2x1", $prefs.spaceSwitcherStyle) { $0.title }
+                    pointsRow("Page margin", "rectangle.inset.filled", value: $prefs.cardInset, range: 3...18)
+                    pointsRow("Page corners", "app", value: $prefs.cardRadius, range: 0...22)
+                }
+            }
+            DialogSection(title: "Split tabs") {
+                SplitTabStylePicker(style: $prefs.splitTabStyle, hex: "3E9B8F", background: prefs.background)
+                    .padding(14)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DialogTheme.card))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(DialogTheme.stroke))
+            }
+            DialogSection(title: "Mini apps") {
+                DialogCard {
+                    segmentedRow("Theme", "terminal", $prefs.toolTheme) { $0.title }
+                }
+            }
+            Button("Reset Appearance to Defaults") { prefs.resetAppearance() }.buttonStyle(SoftButton(prominent: false))
+        }
+    }
+
+    private func segmentedRow<T: Hashable & CaseIterable>(_ title: String, _ icon: String, _ value: Binding<T>,
+                                                           label: @escaping (T) -> String) -> some View where T.AllCases: RandomAccessCollection {
+        DialogRow(icon: icon, title: title) {
+            DialogSegmented(options: Array(T.allCases), selection: value, label: label).frame(width: 310)
+        }
+    }
+
+    private func pointsRow(_ title: String, _ icon: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
+        DialogRow(icon: icon, title: title) {
+            HStack(spacing: 10) {
+                Slider(value: value, in: range, step: 1).accessibilityLabel(title).accessibilityValue("\(Int(value.wrappedValue)) points")
+                Text("\(Int(value.wrappedValue)) pt").font(.system(size: 11, design: .monospaced)).foregroundStyle(DialogTheme.label)
+                    .frame(width: 38, alignment: .trailing)
+            }
+            .frame(width: 310)
+        }
+    }
+}
+
+private struct PrivacyPane: View {
+    @ObservedObject var telemetry = Telemetry.shared
+    @ObservedObject var diagnostics = Diagnostics.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            if telemetry.available || diagnostics.canSend {
+                DialogSection(title: "Help improve Melon", footer: "Statistics say which features are used, never the pages you visit, what you search, your tabs, files or passwords. Crash reports say what crashed and your Melon and system versions.") {
+                    DialogCard {
+                        if telemetry.available {
+                            DialogRow(icon: "chart.bar.xaxis", title: "Share anonymous usage statistics",
+                                      detail: "Counts like how many Spaces you use and which settings you change, with a random id that isn't your account.") {
+                                Toggle("", isOn: $telemetry.enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                            }
+                        }
+                        if diagnostics.canSend {
+                            DialogRow(icon: "ladybug", title: "Send crash and error reports automatically") {
+                                Toggle("", isOn: $diagnostics.autoSend).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                            }
+                            DialogRow(icon: "exclamationmark.bubble", title: "Report a problem", detail: "Tell us what went wrong, with a screenshot if you like.") {
+                                Button("Report…") { FeedbackWindowController.present(kind: .bug) }.buttonStyle(SoftButton(prominent: false))
+                            }
+                        }
+                    }
+                }
+            }
+            DialogSection(title: "Browsing data") {
+                DialogCard {
+                    pageRow("Clear browsing data", "trash", "chrome://settings/clearBrowserData")
+                    pageRow("Passwords", "key", "chrome://password-manager")
+                    pageRow("Site settings and permissions", "lock.shield", "chrome://settings/content")
+                }
+            }
+            DialogSection(title: "Legal") {
+                DialogCard {
+                    linkRow("Privacy Policy", "doc.text", "https://melon.surf/privacy")
+                    linkRow("Terms of Service", "doc.plaintext", "https://melon.surf/terms")
+                }
+            }
+            DialogSection(title: "Logs") {
+                DialogCard {
+                    DialogRow(icon: "folder", title: "Melon's logs", detail: "Kept on this device.") {
+                        Button("Show in Finder") { diagnostics.revealLogs() }.buttonStyle(SoftButton(prominent: false))
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct ImportPane: View {
+    @StateObject private var vm = ImportViewModel(context: "settings")
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Bring your bookmarks, history, passwords, extensions and Arc Spaces into Melon. Importing again only adds what's new.")
+                .font(.system(size: 12)).foregroundStyle(DialogTheme.secondary).fixedSize(horizontal: false, vertical: true)
+            ImportPanel(vm: vm)
+            if vm.phase == .choosing, !vm.browsers.isEmpty {
+                HStack {
+                    Spacer()
+                    Button { vm.run() } label: { Text("Import").frame(minWidth: 80) }
+                        .buttonStyle(SoftButton(prominent: true)).disabled(!vm.canImport)
+                }
+            }
+        }
+    }
+}
+
+private struct ConnectionsPane: View {
+    let close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            DialogSection(title: "Remote work", footer: "Run Spaces on your servers over SSH, pair devices and reach them with Melon Connect.") {
+                DialogCard {
+                    DialogRow(icon: "server.rack", title: "Remote environments, devices & Melon Connect") {
+                        Button("Open…") { close(); ConnectionsWindowController.shared.present() }.buttonStyle(SoftButton(prominent: false))
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct AboutPane: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            HStack(spacing: 16) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 64, height: 64)
+                    .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Melon").font(.system(size: 22, weight: .bold)).foregroundStyle(DialogTheme.text)
+                    Text("Version \(CloudConfig.appVersion) · Chromium \(CloudConfig.appVersion.split(separator: "-").first ?? "")")
+                        .font(.system(size: 12)).foregroundStyle(DialogTheme.label)
+                }
+            }
+            if Updater.isAvailable {
+                DialogSection(title: "Updates") { UpdatesCard() }
+            }
+            DialogSection(title: "Links") {
+                DialogCard {
+                    linkRow("melon.surf", "globe", "https://melon.surf")
+                    linkRow("Source code on GitHub", "chevron.left.forwardslash.chevron.right", "https://github.com/ybouane/melon")
+                    linkRow("Privacy Policy", "doc.text", "https://melon.surf/privacy")
+                    linkRow("Terms of Service", "doc.plaintext", "https://melon.surf/terms")
+                }
+            }
+        }
+    }
+}
+
+private struct AdvancedPane: View {
+    let close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            DialogSection(title: "Chromium", footer: "These open the full Chromium settings. The sections Melon owns are hidden there, so settings never disagree about who's in charge.") {
+                DialogCard {
+                    pageRow("Advanced settings", "gearshape.2", "chrome://settings", close: close)
+                    pageRow("Extensions", "puzzlepiece.extension", "chrome://extensions", close: close)
+                    pageRow("Experimental features", "flag", "chrome://flags", close: close)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Rows that open something
+
+/// A row that opens a chrome:// page as a tab in the browser window.
+@MainActor private func pageRow(_ title: String, _ icon: String, _ url: String, close: (() -> Void)? = nil) -> some View {
+    Button {
+        guard let u = URL(string: url),
+              let mwc = NSApp.windows.compactMap({ $0.windowController as? MainWindowController }).first(where: { !$0.isPrivate }) else { return }
+        close?() ?? SettingsDialog.close()
+        mwc.window?.makeKeyAndOrderFront(nil)
+        mwc.browser.newTab(url: u)
+    } label: {
+        DialogRow(icon: icon, title: title) {
+            Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(DialogTheme.label)
+        }
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+}
+
+/// A row that opens a web page in a new tab.
+@MainActor private func linkRow(_ title: String, _ icon: String, _ url: String) -> some View {
+    pageRow(title, icon, url)
+}

@@ -1,28 +1,32 @@
 import SwiftUI
 
-/// Settings ▸ Updates: the running version, what the updater is doing, and Restart to Update once a release is staged.
-struct UpdatesSection: View {
+/// Settings ▸ About: the running version, what the updater is doing, and Restart to Update once a release is staged.
+struct UpdatesCard: View {
     @ObservedObject var updater = Updater.shared
 
     var body: some View {
-        Section("Updates") {
-            HStack(alignment: .firstTextBaseline) {
+        DialogCard {
+            HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Melon \(updater.currentVersion)").font(.system(size: 13, weight: .medium))
-                    status.font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text("Melon \(updater.currentVersion)").font(.system(size: 13, weight: .semibold)).foregroundStyle(DialogTheme.text)
+                    status.font(.system(size: 11)).foregroundStyle(DialogTheme.label)
                 }
                 Spacer()
                 action
             }
+            .padding(14)
             if let notes = updater.release?.notes, !notes.isEmpty, updater.phase != .upToDate {
                 Text((try? AttributedString(markdown: notes, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(notes))
-                    .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(8)
+                    .font(.system(size: 11)).foregroundStyle(DialogTheme.secondary).lineLimit(8)
+                    .padding(14)
             }
             if case .disabled = updater.phase {} else {
-                Toggle("Download updates automatically", isOn: $updater.autoDownload)
+                DialogRow(icon: "arrow.down.circle", title: "Download updates automatically") {
+                    Toggle("", isOn: $updater.autoDownload).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
                 if let v = updater.notApplied {
-                    Label("Melon \(v) was downloaded but didn't install. Melon will try again when you ask.", systemImage: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11)).foregroundStyle(.orange)
+                    DialogRow(icon: "exclamationmark.triangle.fill", iconTint: Color(hex: 0xFFB86B), title: "Melon \(v) didn't install",
+                              detail: "It was downloaded but didn't install. Melon will try again when you ask.")
                 }
             }
         }
@@ -41,7 +45,7 @@ struct UpdatesSection: View {
             Text("Downloading Melon \(updater.release?.version ?? "")\(f.map { " · \(Int($0 * 100))%" } ?? "")…")
         case .verifying: Text("Verifying Melon \(updater.release?.version ?? "")…")
         case .ready: Text("Melon \(updater.release?.version ?? "") is ready. It installs the next time Melon restarts.")
-        case .failed(let msg): Text(msg).foregroundStyle(.orange)
+        case .failed(let msg): Text(msg).foregroundStyle(Color(hex: 0xFFB86B))
         }
     }
 
@@ -50,9 +54,9 @@ struct UpdatesSection: View {
         case .disabled: EmptyView()
         case .checking, .verifying: ProgressView().controlSize(.small)
         case .downloading(let f): ProgressView(value: f ?? 0).frame(width: 90)
-        case .ready: Button("Restart to Update") { updater.restartToUpdate() }.buttonStyle(.borderedProminent)
-        case .idle where updater.release != nil: Button("Download") { updater.check(userInitiated: true) }
-        default: Button("Check Now") { updater.check(userInitiated: true) }
+        case .ready: Button("Restart to Update") { updater.restartToUpdate() }.buttonStyle(SoftButton(prominent: true))
+        case .idle where updater.release != nil: Button("Download") { updater.check(userInitiated: true) }.buttonStyle(SoftButton(prominent: false))
+        default: Button("Check Now") { updater.check(userInitiated: true) }.buttonStyle(SoftButton(prominent: false))
         }
     }
 }

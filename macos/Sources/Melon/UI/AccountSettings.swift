@@ -1,108 +1,178 @@
 import SwiftUI
 
-/// Settings ▸ Account & Sync: sign in with an emailed code, keep Spaces and tabs in sync across devices, see and sign out
-/// the other devices. Everything happens in the browser; there is no website account page. A build without Melon Cloud
-/// (a self-build) shows no section at all.
-struct AccountSection: View {
+/// Signing in with an emailed code: the email, then the 6-digit code. Used by the first-run guide and by Settings ▸
+/// Account. Everything happens in the browser; there is no website account page.
+struct AccountSignInForm: View {
     @ObservedObject var account = CloudAccount.shared
-    @ObservedObject var sync = CloudSync.shared
     @State private var email = ""
     @State private var code = ""
+    @FocusState private var focus: Field?
+    /// Fields on a glass backdrop are a little lighter than on the dialog's dark card.
+    var onGlass = false
+
+    private enum Field { case email, code }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            switch account.phase {
+            case .signedOut, .sendingCode:
+                HStack(spacing: 8) {
+                    field("you@example.com", text: $email, icon: "envelope", content: .username)
+                        .focused($focus, equals: .email)
+                        .onSubmit(send)
+                    Button(action: send) {
+                        HStack(spacing: 6) {
+                            if account.phase == .sendingCode { ProgressView().controlSize(.small) }
+                            Text(account.phase == .sendingCode ? "Sending…" : "Email Me a Code")
+                        }
+                    }
+                    .buttonStyle(SoftButton(prominent: true))
+                    .disabled(account.phase == .sendingCode || !email.contains("@"))
+                }
+                .transition(.opacity.combined(with: .move(edge: .leading)))
+            case .awaitingCode(let e), .verifying(let e):
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Enter the 6-digit code sent to \(e).").font(.system(size: 12)).foregroundStyle(DialogTheme.secondary)
+                    HStack(spacing: 8) {
+                        field("123456", text: $code, icon: "number", content: .oneTimeCode, mono: true)
+                            .frame(width: 170)
+                            .focused($focus, equals: .code)
+                            .onSubmit(verify)
+                            .onChange(of: code) { v in
+                                let digits = String(v.filter(\.isNumber).prefix(6))
+                                if digits != v { code = digits }
+                                if digits.count == 6 { verify() }
+                            }
+                        Button(action: verify) {
+                            HStack(spacing: 6) {
+                                if account.phase == .verifying(email: e) { ProgressView().controlSize(.small) }
+                                Text("Sign In")
+                            }
+                        }
+                        .buttonStyle(SoftButton(prominent: true))
+                        .disabled(code.count != 6 || account.phase == .verifying(email: e))
+                        Spacer()
+                        Button("Use another email") { code = ""; account.cancelSignIn() }
+                            .buttonStyle(.link).font(.system(size: 11.5))
+                    }
+                }
+                .transition(.opacity.combined(with: .move(edge: .trailing)))
+                .onAppear { focus = .code }
+            case .signedIn:
+                EmptyView()
+            }
+            if let err = account.error {
+                Label(err, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11)).foregroundStyle(Color(hex: 0xFFB86B))
+            }
+        }
+        .animation(Motion.anim(.spring(response: 0.35, dampingFraction: 0.85)), value: account.phase)
+    }
+
+    private func send() {
+        guard email.contains("@"), account.phase != .sendingCode else { return }
+        account.sendCode(to: email.trimmingCharacters(in: .whitespaces))
+    }
+
+    private func verify() {
+        guard code.count == 6 else { return }
+        if case .verifying = account.phase { return }
+        account.verify(code: code)
+    }
+
+    private func field(_ prompt: String, text: Binding<String>, icon: String, content: NSTextContentType, mono: Bool = false) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon).font(.system(size: 12)).foregroundStyle(DialogTheme.label)
+            TextField("", text: text, prompt: Text(prompt).foregroundColor(.white.opacity(0.3)))
+                .textFieldStyle(.plain)
+                .textContentType(content)
+                .font(mono ? .system(size: 15, weight: .medium, design: .monospaced) : .system(size: 13))
+                .foregroundStyle(DialogTheme.text)
+        }
+        .padding(.horizontal, 11).padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(onGlass ? 0.1 : 0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.white.opacity(0.1)))
+    }
+}
+
+/// Settings ▸ Account: sign in, keep Spaces and tabs in sync across devices, see and sign out the other devices. A
+/// build without Melon Cloud (a self-build) says so.
+struct AccountPane: View {
+    @ObservedObject var account = CloudAccount.shared
+    @ObservedObject var sync = CloudSync.shared
     @State private var confirmDelete = false
 
     var body: some View {
-        if account.available {
-            Section("Account & Sync") {
-                switch account.phase {
-                case .signedOut, .sendingCode:
-                    signedOut
-                case .awaitingCode(let e), .verifying(let e):
-                    codeEntry(e)
-                case .signedIn:
-                    signedIn
+        VStack(alignment: .leading, spacing: 22) {
+            if !account.available {
+                DialogCard {
+                    DialogRow(icon: "icloud.slash", title: "Melon Cloud isn't part of this build",
+                              detail: "Sync and accounts come with the official Melon from melon.surf.")
                 }
-                if let err = account.error {
-                    Label(err, systemImage: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11)).foregroundStyle(.orange)
-                }
-            }
-            .onAppear { account.loadDevices() }
-        }
-    }
-
-    private var signedOut: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                Image(systemName: "arrow.triangle.2.circlepath.icloud.fill")
-                    .font(.system(size: 22)).foregroundStyle(.tint)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Sync your Spaces across devices").font(.system(size: 13, weight: .semibold))
-                    Text("Spaces, folders, pinned and open tabs follow you. Close a tab here and it closes everywhere. Works offline and catches up when you're back.")
-                        .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else if account.phase == .signedIn {
+                signedIn
+            } else {
+                DialogSection(title: "Sync") {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(alignment: .top, spacing: 12) {
+                            Image(systemName: "arrow.triangle.2.circlepath.icloud.fill")
+                                .font(.system(size: 22)).foregroundStyle(DialogTheme.accent)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Your Spaces on every device").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(DialogTheme.text)
+                                Text("Spaces, folders, pinned and open tabs follow you. Close a tab here and it closes everywhere. Works offline and catches up when you're back.")
+                                    .font(.system(size: 11.5)).foregroundStyle(DialogTheme.label).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        AccountSignInForm()
+                    }
+                    .padding(14)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DialogTheme.card))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(DialogTheme.stroke))
                 }
             }
-            HStack {
-                TextField("Email", text: $email, prompt: Text("you@example.com"))
-                    .labelsHidden()
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { account.sendCode(to: email) }
-                Button(account.phase == .sendingCode ? "Sending…" : "Email Me a Code") { account.sendCode(to: email) }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(account.phase == .sendingCode || email.isEmpty)
-            }
         }
-        .padding(.vertical, 2)
-    }
-
-    private func codeEntry(_ email: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Enter the 6-digit code sent to \(email).").font(.system(size: 12))
-            HStack {
-                TextField("Code", text: $code, prompt: Text("123456"))
-                    .labelsHidden()
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 15, weight: .medium, design: .monospaced))
-                    .frame(width: 120)
-                    .onSubmit { account.verify(code: code) }
-                Button("Sign In") { account.verify(code: code) }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(code.filter(\.isNumber).count != 6 || account.phase == .verifying(email: email))
-                Spacer()
-                Button("Use Another Email") { code = ""; account.cancelSignIn() }.buttonStyle(.link)
-            }
-        }
+        .onAppear { account.loadDevices() }
     }
 
     private var signedIn: some View {
-        Group {
-            HStack(spacing: 10) {
-                Image(systemName: "person.crop.circle.fill").font(.system(size: 26)).foregroundStyle(.tint)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(account.email ?? "").font(.system(size: 13, weight: .semibold))
-                    Text(statusText).font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Sync Now") { sync.syncSoon() }.disabled(!sync.enabled)
-            }
-            Toggle("Sync Spaces and tabs", isOn: $sync.enabled)
-            if !account.devices.isEmpty {
-                ForEach(account.devices) { d in
-                    HStack {
-                        Image(systemName: "laptopcomputer").foregroundStyle(.secondary).frame(width: 18)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(d.name + (d.current ? " (this device)" : "")).font(.system(size: 12))
-                            Text("Last seen " + d.lastSeenAt.formatted(.relative(presentation: .named)))
-                                .font(.system(size: 10.5)).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 22) {
+            DialogSection(title: "Account") {
+                DialogCard {
+                    HStack(spacing: 12) {
+                        Text(String((account.email ?? "?").prefix(1)).uppercased())
+                            .font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.black.opacity(0.8))
+                            .frame(width: 38, height: 38).background(Circle().fill(DialogTheme.accent))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(account.email ?? "").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(DialogTheme.text)
+                            Text(statusText).font(.system(size: 11)).foregroundStyle(DialogTheme.label)
                         }
                         Spacer()
-                        if !d.current { Button("Sign Out") { account.signOutDevice(d.id) }.controlSize(.small) }
+                        Button("Sync Now") { sync.syncSoon() }.buttonStyle(SoftButton(prominent: false)).disabled(!sync.enabled)
+                    }
+                    .padding(14)
+                    DialogRow(icon: "arrow.triangle.2.circlepath", title: "Sync Spaces and tabs") {
+                        Toggle("", isOn: $sync.enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    }
+                }
+            }
+            if !account.devices.isEmpty {
+                DialogSection(title: "Devices") {
+                    DialogCard {
+                        ForEach(account.devices) { d in
+                            DialogRow(icon: "laptopcomputer", title: d.name + (d.current ? " (this device)" : ""),
+                                      detail: "Last seen " + d.lastSeenAt.formatted(.relative(presentation: .named))) {
+                                if !d.current {
+                                    Button("Sign Out") { account.signOutDevice(d.id) }.buttonStyle(SoftButton(prominent: false)).controlSize(.small)
+                                }
+                            }
+                        }
                     }
                 }
             }
             HStack {
-                Button("Sign Out of Melon") { account.signOut() }
+                Button("Sign Out of Melon") { account.signOut() }.buttonStyle(SoftButton(prominent: false))
                 Spacer()
-                Button("Delete Account…", role: .destructive) { confirmDelete = true }.buttonStyle(.link)
+                Button("Delete Account…") { confirmDelete = true }.buttonStyle(SoftButton(prominent: false, destructive: true))
             }
             .confirmationDialog("Delete your Melon account?", isPresented: $confirmDelete) {
                 Button("Delete Account and Synced Data", role: .destructive) { account.deleteAccount() }
