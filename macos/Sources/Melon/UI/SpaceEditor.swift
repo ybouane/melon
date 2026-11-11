@@ -195,8 +195,6 @@ private struct SpaceEditorView: View {
     @State private var folder = ""
     @State private var sshHost = ""
     @State private var remotePath = ""
-    @State private var sshChecking = false
-    @State private var sshStatus: (ok: Bool, msg: String)? = nil
     /// "" = the shared Default profile; "__own__" = an isolated own profile; else a named profile's id.
     @State private var profileId: String = ""
     /// On save, copy the Default profile's extensions into this Space's (scoped) profile.
@@ -264,6 +262,7 @@ private struct SpaceEditorView: View {
             }
             .padding(.top, 30).padding(.bottom, 22)
 
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     section("Style") { backgroundSection }
@@ -276,9 +275,20 @@ private struct SpaceEditorView: View {
                     }
                     section("Icon") { iconPicker }
                     section("Profile") { profilePicker }
-                    folderDisclosure
+                    folderDisclosure.id("folder")
                 }
                 .padding(.horizontal, 24).padding(.bottom, 18)
+            }
+            // Opening the Project Directory brings it into view; it's at the bottom and grows as a remote host is set up.
+            .onChange(of: folderOpen) { open in
+                if open { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { Motion.with(.easeInOut(duration: 0.3)) { proxy.scrollTo("folder", anchor: .top) } } }
+            }
+            .onAppear {
+                // Dev: --melon-edit-space folder opens the editor scrolled to its Project Directory (screenshots).
+                if MainWindowController.argValue("--melon-edit-space") == "folder" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { proxy.scrollTo("folder", anchor: .top) }
+                }
+            }
             }
 
             // Footer
@@ -598,7 +608,7 @@ private struct SpaceEditorView: View {
 
     private var folderSummary: String {
         if !folderOpen { return space == nil ? "Optional — scope terminal/agents to a project" : "Local or remote (SSH)" }
-        if isRemote { return sshHost.isEmpty ? "Remote SSH host" : "ssh · \(sshHost)" }
+        if isRemote { return sshHost.isEmpty ? "Remote SSH host" : "ssh · \(sshHost.hasPrefix("ssh://") ? String(sshHost.dropFirst(6)) : sshHost)" }
         return folder.isEmpty ? "Local folder" : folder
     }
 
@@ -610,61 +620,7 @@ private struct SpaceEditorView: View {
     }
 
     private var remoteFields: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            if !model.sshHosts.isEmpty {
-                Menu {
-                    ForEach(model.sshHosts) { h in
-                        Button { sshHost = h.host } label: {
-                            Text(h.hostName != nil ? "\(h.host)  —  \(h.user.map { "\($0)@" } ?? "")\(h.hostName!)" : h.host)
-                        }
-                    }
-                } label: {
-                    HStack { Image(systemName: "server.rack"); Text(sshHost.isEmpty ? "Choose a host from ~/.ssh/config" : sshHost)
-                        Spacer(); Image(systemName: "chevron.up.chevron.down").font(.system(size: 9)) }
-                        .font(.system(size: 12)).foregroundStyle(DialogTheme.text)
-                        .padding(.horizontal, 10).padding(.vertical, 7)
-                        .background(RoundedRectangle(cornerRadius: 9).fill(DialogTheme.cardHi))
-                }.menuStyle(.borderlessButton)
-            }
-            labeledField("Host", "alias or user@host", $sshHost)
-            labeledField("Path", "remote project path (e.g. ~/code/app)", $remotePath)
-            HStack(spacing: 9) {
-                Button {
-                    guard !sshHost.isEmpty else { return }
-                    sshChecking = true; sshStatus = nil
-                    Task {
-                        let r = await model.checkSsh(sshHost)
-                        sshChecking = false
-                        sshStatus = (r.ok, r.ok ? "Connected" : (r.error ?? "Unreachable"))
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        if sshChecking { ProgressView().controlSize(.small).scaleEffect(0.7) }
-                        Text("Test connection")
-                    }
-                }
-                .buttonStyle(SoftButton(prominent: false)).controlSize(.small)
-                .disabled(sshHost.isEmpty || sshChecking)
-                if let s = sshStatus {
-                    HStack(spacing: 4) {
-                        Image(systemName: s.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        Text(s.msg).lineLimit(1)
-                    }
-                    .font(.system(size: 11)).foregroundStyle(s.ok ? Color.green : Color.orange)
-                }
-                Spacer()
-            }
-            Text("Uses your ~/.ssh/config (keys, ProxyJump) — Melon stores no credentials. Terminals + the agent run on the host.")
-                .font(.system(size: 10.5)).foregroundStyle(DialogTheme.label).fixedSize(horizontal: false, vertical: true)
-            if !sshHost.isEmpty { SpaceConnectionStatus(sshHost: sshHost) }
-        }
-    }
-
-    private func labeledField(_ label: String, _ placeholder: String, _ binding: Binding<String>) -> some View {
-        HStack(spacing: 8) {
-            Text(label).font(.system(size: 11)).foregroundStyle(DialogTheme.label).frame(width: 38, alignment: .leading)
-            TextField(placeholder, text: binding).textFieldStyle(.roundedBorder)
-        }
+        RemoteHostSetup(model: model, host: $sshHost, path: $remotePath, accent: accent)
     }
 
     private func chooseFolder() {

@@ -513,6 +513,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 SettingsDialog.present(over: w, pane: pane)
             }
         }
+        // Dev: --melon-edit-space opens the Space editor on the current Space (screenshots).
+        if CommandLine.arguments.contains("--melon-edit-space") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
+                guard let self, let w = self.window, let sp = self.model.spaces.first(where: { $0.id == self.model.activeSpaceId }) ?? self.model.spaces.first else { return }
+                SpaceEditor.present(space: sp, model: self.model, over: w)
+            }
+        }
         if let src = Self.argValue("--melon-test-import").flatMap(ImportSource.init(rawValue:)) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
                 guard let w = self?.window else { return }

@@ -268,10 +268,29 @@ final class AppModel: ObservableObject {
         return p
     }
 
-    struct SshCheck: Codable { var ok: Bool; var error: String? }
-    /// Preflight an SSH host (BatchMode `ssh <host> true`) — for the editor's Test Connection button.
-    func checkSsh(_ host: String) async -> SshCheck {
-        (await client.tryCall("ssh.check", params: ["host": host], as: SshCheck.self)) ?? SshCheck(ok: false, error: "unreachable")
+    /// Connect to a host without prompting: its OS, or what went wrong and what to offer.
+    func checkSsh(_ host: String) async -> SshCheckResult {
+        (await client.tryCall("ssh.check", params: ["host": host], as: SshCheckResult.self))
+            ?? SshCheckResult(ok: false, error: "Melon's background service didn't answer.", kind: "ssh")
+    }
+    func resolveSsh(_ host: String) async -> SshResolved? {
+        await client.tryCall("ssh.resolve", params: ["host": host], as: SshResolved?.self) ?? nil
+    }
+    func sshHostKeys(_ host: String) async -> [SshHostKey] {
+        await client.tryCall("ssh.hostKeys", params: ["host": host], as: [SshHostKey].self) ?? []
+    }
+    /// Trust a host seen for the first time, after its fingerprint was shown.
+    func trustSsh(_ host: String) async -> SshCheckResult {
+        (await client.tryCall("ssh.trust", params: ["host": host], as: SshCheckResult.self))
+            ?? SshCheckResult(ok: false, error: "Melon's background service didn't answer.", kind: "ssh")
+    }
+    /// Put this Mac's key on the host with the account password (used once, never kept).
+    func setupSshKey(_ host: String, password: String) async -> SshCheckResult {
+        (await client.tryCall("ssh.setupKey", params: ["host": host, "password": password], as: SshCheckResult.self))
+            ?? SshCheckResult(ok: false, error: "Melon's background service didn't answer.", kind: "ssh")
+    }
+    func listRemoteDir(_ host: String, _ path: String) async -> RemoteDirListing? {
+        await client.tryCall("ssh.listDir", params: ["host": host, "path": path], as: RemoteDirListing.self)
     }
 
     /// Update a Space's fields (name / accent / icon) — Arc-style space customization.

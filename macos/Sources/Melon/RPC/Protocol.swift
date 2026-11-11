@@ -37,8 +37,32 @@ struct SshHost: Codable, Identifiable, Hashable {
     var host: String
     var hostName: String?
     var user: String?
+    var port: Int?
+    /// "config" (an alias in ~/.ssh/config) or "known-hosts" (a machine connected to before).
+    var source: String?
     var id: String { host }
 }
+
+/// What OpenSSH resolves a host to (`ssh -G`).
+struct SshResolved: Codable, Hashable {
+    var hostName: String
+    var user: String
+    var port: Int
+    var proxyJump: String?
+    var identityFiles: [String]
+}
+
+/// A connection check; `kind` says what to offer when it failed.
+struct SshCheckResult: Codable, Hashable {
+    var ok: Bool
+    var platform: String?
+    var error: String?
+    var kind: String?
+    var createdKey: String?
+}
+
+struct SshHostKey: Codable, Hashable { var type: String; var fingerprint: String }
+struct RemoteDirListing: Codable, Hashable { var path: String; var dirs: [String] }
 
 struct Space: Codable, Identifiable, Hashable {
     var id: String
