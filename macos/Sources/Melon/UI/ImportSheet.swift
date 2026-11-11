@@ -3,21 +3,21 @@ import SwiftUI
 
 /// Bringing a person's things over from another browser: File ▸ Import From Browser…, Settings ▸ Import, and the
 /// first-run guide all use `ImportPanel`. It finds the browsers installed, shows what each profile holds, then
-/// imports bookmarks and history (merged by URL into Melon's stores), passwords (into the chosen Space's profile),
-/// Web Store extensions and, from Arc, its Spaces with their pinned tabs, folders and open tabs.
+/// imports open tabs (pinned ones pinned) and bookmarks (as a pinned folder of tabs) into the chosen Space, history
+/// (merged by URL into Melon's store), passwords (into that Space's profile), Web Store extensions and, from Arc, its
+/// Spaces with their Favorites, pinned tabs, folders and Today tabs.
 @MainActor
 final class ImportSheetController {
     static let shared = ImportSheetController()
 
-    private(set) weak var bookmarks: BookmarksStore?
     private(set) weak var history: HistoryStore?
     private(set) weak var model: AppModel?
     private(set) weak var browser: BrowserModel?
     private let dialog = FloatingDialog()
 
     /// Called by the main window controller so imports can reach the live stores.
-    func attach(bookmarks: BookmarksStore, history: HistoryStore, model: AppModel, browser: BrowserModel) {
-        self.bookmarks = bookmarks; self.history = history; self.model = model; self.browser = browser
+    func attach(history: HistoryStore, model: AppModel, browser: BrowserModel) {
+        self.history = history; self.model = model; self.browser = browser
     }
 
     func present(over parent: NSWindow? = nil) {
@@ -38,7 +38,7 @@ final class ImportSheetController {
             while vm.phase == .loading { try? await Task.sleep(nanoseconds: 100_000_000) }
             vm.source = source
             while vm.preview == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
-            vm.kinds = vm.kinds.intersection([.bookmarks, .history, .spaces])
+            vm.kinds = vm.kinds.intersection([.tabs, .bookmarks, .history, .spaces])
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             NSLog("[Melon] test import from \(source.rawValue): \(vm.chosenProfiles.count) profiles, \(vm.kinds.map(\.rawValue).sorted())")
             vm.run()
@@ -171,6 +171,7 @@ final class ImportViewModel: ObservableObject {
         guard let n = preview?.counts[k] else { return nil }
         let f = n.formatted()
         switch k {
+        case .tabs: return n == 1 ? "1 tab" : "\(f) tabs"
         case .bookmarks: return n == 1 ? "1 bookmark" : "\(f) bookmarks"
         case .history: return n == 1 ? "1 page" : "\(f) pages"
         case .passwords: return n == 1 ? "1 password" : "\(f) passwords"
@@ -182,7 +183,8 @@ final class ImportViewModel: ObservableObject {
     func detail(_ k: ImportKind) -> String {
         let name = source?.title ?? "the browser"
         switch k {
-        case .bookmarks: return "With their folders, merged with any you already have."
+        case .tabs: return "Pinned tabs stay pinned and the rest open as tabs, in the same order."
+        case .bookmarks: return "Into a pinned “\(name) Bookmarks” folder, with all of their folders."
         case .history: return "So the address bar suggests the sites you visit."
         case .passwords: return "macOS asks once to unlock \(name)'s passwords. Only you can approve it."
         case .extensions:
@@ -190,7 +192,7 @@ final class ImportViewModel: ObservableObject {
             if names.isEmpty { return "Installed again from the Chrome Web Store." }
             let shown = names.prefix(3).joined(separator: ", ")
             return names.count > 3 ? "\(shown) and \(names.count - 3) more, from the Chrome Web Store." : "\(shown), from the Chrome Web Store."
-        case .spaces: return "Each Arc Space with its icon and color, pinned tabs, folders and open tabs. Favorites become pinned tabs."
+        case .spaces: return "Each Arc Space with its icon and color: its Favorites, pinned tabs and folders as they are, and Today's tabs."
         }
     }
 
@@ -224,19 +226,22 @@ final class ImportViewModel: ObservableObject {
                 continue
             }
             switch k {
+            case .tabs:
+                guard let r = importTabs(p.tabs, source: source) else { steps[k] = .failed("Melon isn't ready yet."); continue }
+                imported[k] = r.pinned + r.open
+                steps[k] = .done(r.pinned + r.open == 0 ? "None open" : r.pinned > 0
+                                 ? "\(r.pinned.formatted()) pinned, \(r.open.formatted()) open" : "\(r.open.formatted()) open")
             case .bookmarks:
-                guard let store = c.bookmarks else { steps[k] = .failed("Melon isn't ready yet."); continue }
-                let r = store.merge(p.bookmarks.map {
-                    LinkEntry(url: $0.url, title: $0.title, faviconURL: nil, date: $0.dateAdded ?? Date().timeIntervalSince1970, folder: $0.folder)
-                })
+                guard let r = importBookmarks(p.bookmarks, source: source) else { steps[k] = .failed("Melon isn't ready yet."); continue }
                 imported[k] = r.added
-                let untitled = p.bookmarks.filter { $0.title.isEmpty || $0.title == $0.url }.map(\.url)
-                if !untitled.isEmpty {
+                if !r.untitled.isEmpty, let browser = c.browser {
                     Task { @MainActor in
-                        for (url, title) in await PageTitles.fetch(untitled) { c.bookmarks?.setTitle(title, forUntitled: url) }
+                        for (url, title) in await PageTitles.fetch(r.untitled.map(\.url)) {
+                            for u in r.untitled where u.url == url { browser.setTitle(title, forUntitled: u.id) }
+                        }
                     }
                 }
-                steps[k] = .done(r.duplicates > 0 ? "\(r.added.formatted()) added, \(r.duplicates.formatted()) already here" : "\(r.added.formatted()) added")
+                steps[k] = .done(r.added == 0 ? "Already here" : "\(r.added.formatted()) in “\(r.folder)”")
             case .history:
                 guard let store = c.history else { steps[k] = .failed("Melon isn't ready yet."); continue }
                 let r = store.merge(p.history.map { LinkEntry(url: $0.url, title: $0.title, faviconURL: nil, date: $0.lastVisit, visitCount: $0.visitCount) })
@@ -278,36 +283,111 @@ final class ImportViewModel: ObservableObject {
         return .done("\(n.formatted()) saved" + (model.spaces.count > 1 ? " in \(space.name)" : ""))
     }
 
-    /// Arc's Spaces become Melon Spaces (same name, icon and color) with their pinned tabs, folders and open tabs, all
-    /// unloaded until opened. Ids come from Arc's, so importing again adds only what's new.
+    /// The Space that open tabs and bookmarks go into: the one chosen, else the current one.
+    private var targetSpace: String? {
+        guard let model else { return nil }
+        return (model.spaces.first { $0.id == spaceId } ?? model.spaces.first { $0.id == model.activeSpaceId } ?? model.spaces.first)?.id
+    }
+
+    /// The browser's open tabs, in its order: pinned ones into the Space's Pinned section, the others as tabs, all asleep
+    /// until opened. Importing again skips what's already here.
+    private func importTabs(_ list: [ImportedTab], source: ImportSource) -> (pinned: Int, open: Int)? {
+        guard let browser = ImportSheetController.shared.browser, let sid = targetSpace else { return nil }
+        var pinned = 0, open = 0
+        browser.performBatch {
+            for t in list {
+                let id = ProfileImport.stableUUID("tab", "\(source.rawValue)|\(sid)|\(t.pinned)|\(t.url)")
+                guard browser.info(id) == nil else { continue }
+                browser.insertSyncedTab(id: id, url: t.url, title: t.title, spaceId: sid, pinned: false, folderId: nil, listPinned: t.pinned)
+                if t.pinned { pinned += 1 } else { open += 1 }
+            }
+        }
+        return (pinned, open)
+    }
+
+    /// Bookmarks become a pinned folder of tabs ("Chrome Bookmarks") in the Space, keeping every folder inside it: the
+    /// bookmarks bar's contents at its top, the other roots ("Other Bookmarks", "Mobile Bookmarks") as folders. Folders
+    /// start closed; the tabs sleep until opened. Ids come from the bookmark's place, so importing again adds only
+    /// what's new.
+    private func importBookmarks(_ list: [ImportedBookmark], source: ImportSource) -> (added: Int, folder: String, untitled: [(id: UUID, url: String)])? {
+        guard let browser = ImportSheetController.shared.browser, let sid = targetSpace else { return nil }
+        let name = "\(source.title) Bookmarks"
+        let multi = chosenProfiles.count > 1
+        var added = 0
+        var untitled: [(id: UUID, url: String)] = []
+        let key = "\(source.rawValue)|\(sid)"
+        let root = ProfileImport.stableUUID("bm-folder", key)
+        browser.performBatch {
+            if !browser.folders.contains(where: { $0.id == root }) {
+                browser.upsertSyncedFolder(id: root, name: name, spaceId: sid, collapsed: true)
+            }
+            var made: [[String]: UUID] = [[]: root]
+            @MainActor func folder(_ path: [String]) -> UUID {
+                if let f = made[path] { return f }
+                let parent = folder(Array(path.dropLast()))
+                let id = ProfileImport.stableUUID("bm-folder", key + "|" + path.joined(separator: "\u{1F}"))
+                if !browser.folders.contains(where: { $0.id == id }) {
+                    browser.upsertSyncedFolder(id: id, name: path.last ?? "Folder", spaceId: sid, collapsed: true, parentId: parent)
+                }
+                made[path] = id
+                return id
+            }
+            for b in list {
+                // The bookmarks bar is what people think of as their bookmarks: its contents sit at the folder's top.
+                var path = b.path
+                let barAt = multi ? 1 : 0
+                if path.count > barAt, path[barAt] == "Bookmarks Bar" { path.remove(at: barAt) }
+                let fid = folder(path)
+                let id = ProfileImport.stableUUID("bm", key + "|" + path.joined(separator: "\u{1F}") + "|" + b.url)
+                guard browser.info(id) == nil else { continue }
+                let titled = !(b.title.isEmpty || b.title == b.url)
+                browser.insertSyncedTab(id: id, url: b.url, title: titled ? b.title : b.url, spaceId: sid, pinned: false, folderId: fid)
+                if !titled { untitled.append((id, b.url)) }
+                added += 1
+            }
+        }
+        return (added, name, untitled)
+    }
+
+    /// Arc's Spaces become Melon Spaces (same name, icon and color), organized as in Arc: each profile's Favorites in
+    /// the Favorites grid of its first Space, the pinned tabs and folders (nested, in order, with their custom names) in
+    /// the Pinned section, and Today's tabs as tabs, all asleep until opened. Ids come from Arc's, so importing again adds
+    /// only what's new.
     private func importArc(_ arc: ArcSidebar) -> (spaces: Int, tabs: Int) {
         guard let model, let browser = ImportSheetController.shared.browser else { return (0, 0) }
         var spaces = 0, tabs = 0
-        var favoritesPlaced = arc.favorites.isEmpty
+        var favoritesPlaced = Set<String>()
         browser.performBatch {
-            for s in arc.spaces where !s.isEmpty || !favoritesPlaced {
+            for s in arc.spaces {
+                let favorites = favoritesPlaced.contains(s.profile) ? [] : arc.favorites(for: s)
+                guard !s.isEmpty || !favorites.isEmpty else { continue }
                 let sid = ProfileImport.stableUUID("arc-space", s.id).uuidString.lowercased()
                 if !model.spaces.contains(where: { $0.id == sid }) {
                     model.createSpace(id: sid, name: s.title, folder: nil, icon: s.emoji ?? "🌐", accent: s.colorHex)
                     spaces += 1
                 }
-                @MainActor func add(_ t: ArcSidebar.Tab, pinned: Bool, folder: UUID?) {
+                @MainActor func add(_ t: ArcSidebar.Tab, favorite: Bool = false, pinned: Bool = false, folder: UUID? = nil) {
                     let id = ProfileImport.stableUUID("arc-tab", t.id)
-                    guard !browser.tabs.contains(where: { $0.id == id }) else { return }
-                    browser.insertSyncedTab(id: id, url: t.url, title: t.title, spaceId: sid, pinned: pinned, folderId: folder)
+                    guard browser.info(id) == nil else { return }
+                    browser.insertSyncedTab(id: id, url: t.url, title: t.title, spaceId: sid, pinned: favorite, folderId: folder,
+                                            listPinned: pinned, customTitle: t.customTitle)
                     tabs += 1
                 }
-                if !favoritesPlaced {
-                    arc.favorites.forEach { add($0, pinned: true, folder: nil) }
-                    favoritesPlaced = true
+                @MainActor func addPinned(_ items: [ArcSidebar.Item], in parent: UUID?) {
+                    for item in items {
+                        switch item {
+                        case .tab(let t): add(t, pinned: parent == nil, folder: parent)
+                        case .folder(let f):
+                            let fid = ProfileImport.stableUUID("arc-folder", f.id)
+                            browser.upsertSyncedFolder(id: fid, name: f.name, spaceId: sid, collapsed: true, parentId: parent)
+                            addPinned(f.items, in: fid)
+                        }
+                    }
                 }
-                s.pinned.forEach { add($0, pinned: true, folder: nil) }
-                for f in s.folders {
-                    let fid = ProfileImport.stableUUID("arc-folder", f.id)
-                    browser.upsertSyncedFolder(id: fid, name: f.name, spaceId: sid, collapsed: true)
-                    f.tabs.forEach { add($0, pinned: false, folder: fid) }
-                }
-                s.open.forEach { add($0, pinned: false, folder: nil) }
+                favoritesPlaced.insert(s.profile)
+                favorites.forEach { add($0, favorite: true) }
+                addPinned(s.pinned, in: nil)
+                s.open.forEach { add($0) }
             }
         }
         return (spaces, tabs)
@@ -489,10 +569,11 @@ struct ImportPanel: View {
                 .accessibilityAddTraits(vm.kinds.contains(k) ? .isSelected : [])
                 if k != vm.orderedKinds.last { Rectangle().fill(DialogTheme.stroke).frame(height: 1).padding(.leading, 49) }
             }
-            if vm.kinds.contains(.passwords), let spaces = vm.model?.spaces, spaces.count > 1 {
+            if !vm.kinds.isDisjoint(with: [.passwords, .tabs, .bookmarks]), let spaces = vm.model?.spaces, spaces.count > 1 {
                 Rectangle().fill(DialogTheme.stroke).frame(height: 1)
                 HStack {
-                    Text("Save passwords in").font(.system(size: 12)).foregroundStyle(DialogTheme.secondary)
+                    Text(vm.kinds.isDisjoint(with: [.tabs, .bookmarks]) ? "Save passwords in" : "Bring them into")
+                        .font(.system(size: 12)).foregroundStyle(DialogTheme.secondary)
                     Spacer()
                     DialogMenu(title: spaces.first { $0.id == vm.spaceId }?.name ?? "Space") {
                         ForEach(spaces) { s in Button(s.name) { vm.spaceId = s.id } }

@@ -11,7 +11,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     let model = AppModel()
     let browser = BrowserModel()
     let history = HistoryStore()
-    let bookmarks = BookmarksStore()
     let session = SessionStore()
     private var keyMonitor: Any?
     private let commandBar = CommandBarController()
@@ -83,10 +82,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         window.delegate = self   // defines the zoom "standard frame" → reliable double-click maximize⇄restore
         browser.isPrivateWindow = isPrivate
         browser.history = isPrivate ? nil : history
-        browser.bookmarks = bookmarks
         browser.session = role == .primary ? session : nil
         browser.onPrivateWindowEmptied = { [weak self] in self?.window?.performClose(nil) }
-        if role == .primary { ImportSheetController.shared.attach(bookmarks: bookmarks, history: history, model: model, browser: browser) }
+        if role == .primary { ImportSheetController.shared.attach(history: history, model: model, browser: browser) }
         buildUI()
         if !isPrivate { model.start() }
         bind()
@@ -111,6 +109,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         MediaController.shared.attach(browser)
         CloudMessages.shared.start()
         CloudSync.shared.attach(model: model, browser: browser)
+        // Bookmarks from before they became pinned tabs move into a pinned folder, once the Spaces are known.
+        model.$spaces.first { !$0.isEmpty }
+            .sink { [weak self] spaces in
+                guard let self else { return }
+                BookmarksMigration.run(into: self.browser, spaceId: self.model.activeSpaceId ?? spaces.first?.id)
+            }
+            .store(in: &cancellables)
         // Dev: --melon-install <id|url> installs a Web Store extension on launch (test).
         if let inst = Self.argValue("--melon-install"), #available(macOS 15.4, *) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { WebExtensionsManager.shared.installFromWebStore(inst) }
@@ -714,7 +719,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private func makeSidebarRoot() -> SidebarView {
         SidebarView(
-            browser: browser, model: model, bookmarks: bookmarks,
+            browser: browser, model: model,
             openCommandBar: { [weak self] mode in self?.showCommandBar(mode) },
             onNewSpace: { [weak self] in self?.promptNewSpace() },
             onToggleSidebar: { [weak self] in self?.toggleSidebarHidden() }
@@ -1057,7 +1062,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
         // ⌘⌥ shortcuts.
         if opt {
-            if key == "b" { browser.newTab(url: URL(string: "melon://bookmarks")); return true }
             if key == "u" { viewSourceCommand(nil); return true }   // ⌥⌘U — View Source
             if key == "i" { toggleDevToolsCommand(nil); return true }   // ⌥⌘I — Toggle DevTools
             if key == "r" { readerModeCommand(nil); return true }   // ⌥⌘R — Reader Mode
@@ -1082,7 +1086,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         case (true,  "g"): findPrevCommand(nil)
         case (false, "["): browser.goBack()
         case (false, "]"): browser.goForward()
-        case (false, "d"): browser.toggleBookmarkActive()
+        case (false, "d"): browser.togglePinActive()
         case (true,  "h"): browser.go("melon://start")
         case (false, "y"): browser.newTab(url: URL(string: "melon://history"))
         // ⌘S saves the focused editor (routes to the web pane's window.__melonSave). If the active tab
@@ -1206,7 +1210,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             action("chevron.left.forwardslash.chevron.right", "View Source") { [weak self] in self?.viewSourceCommand(nil) }
             action("printer", "Print Page") { [weak self] in self?.printCommand(nil) }
             action("clock.arrow.circlepath", "Show History") { [weak self] in self?.browser.newTab(url: URL(string: "melon://history")) }
-            action("book", "Show Bookmarks") { [weak self] in self?.browser.newTab(url: URL(string: "melon://bookmarks")) }
             action("gearshape", "Open Settings") { [weak self] in self?.showSettingsCommand(nil) }
             action("arrow.clockwise", "Reload Page") { [weak self] in self?.browser.reload() }
         }
@@ -1354,17 +1357,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     @objc func saveCommand(_ sender: Any?) { _ = saveActiveDocument() }
 
-    /// Import bookmarks from other installed browsers (Chrome/Brave/Edge/…), then show the Bookmarks page.
-    @objc func installAppCommand(_ sender: Any?) { WebAppsController.shared.installActiveTab() }
-    @objc func importBookmarksCommand(_ sender: Any?) {
-        let n = BookmarksStore().importFromBrowsers()
-        let a = NSAlert()
-        a.messageText = n > 0 ? "Imported \(n) bookmark\(n == 1 ? "" : "s")" : "No new bookmarks found"
-        a.informativeText = n > 0 ? "Imported from your installed Chromium-family browsers." : "Couldn't find Chrome/Brave/Edge bookmarks to import."
-        a.addButton(withTitle: "OK")
-        a.runModal()
-        if n > 0 { browser.newTab(url: URL(string: "melon://bookmarks")) }
-    }
 
     /// Reader Mode (Safari/Arc parity): extract the page's main article into a clean, typographic reader
     /// view. Toggling off reloads the real page. Injected into the active tab (works on the engine + WKWebView).
@@ -1464,7 +1456,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         NSPasteboard.general.clearContents(); NSPasteboard.general.setString(u, forType: .string)
     }
 
-    @objc func addBookmarkCommand(_ sender: Any?) { browser.toggleBookmarkActive() }
+    @objc func installAppCommand(_ sender: Any?) { WebAppsController.shared.installActiveTab() }
+    @objc func togglePinCommand(_ sender: Any?) { browser.togglePinActive() }
 
     @objc func findCommand(_ sender: Any?) {
         // The terminal has its own find bar over the scrollback; the shortcut is caught here before the page sees it.
@@ -1490,7 +1483,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         wc.applyWindowLayout()
     }
 
-    /// Open a URL (used by History/Bookmarks menu items via represented object).
+    /// Open a URL (used by History menu items via represented object).
     @objc func openHistoryItem(_ sender: NSMenuItem) {
         if let s = sender.representedObject as? String { browser.go(s, newTab: true) }
     }
@@ -1508,7 +1501,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if sidebarHidden { showSidebarPinned() }   // the archive opens from the sidebar
         NotificationCenter.default.post(name: .melonShowArchive, object: browser)
     }
-    @objc func showBookmarksCommand(_ sender: Any?) { browser.newTab(url: URL(string: "melon://bookmarks")) }
     @objc func showPasswordsCommand(_ sender: Any?) { browser.newTab(url: URL(string: "chrome://password-manager")) }
 
     @objc func showSettingsCommand(_ sender: Any?) {
@@ -1525,11 +1517,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         ⌘R  Reload              ⇧⌘R  Force reload
         ⌘[ / ⌘]  Back / Forward  ⌘.  Stop
         ⌘F  Find on page        ⌘G / ⇧⌘G  Next / Previous
-        ⌘+ / ⌘- / ⌘0  Zoom       ⌘D  Bookmark
+        ⌘+ / ⌘- / ⌘0  Zoom       ⌘D  Pin / unpin tab
         ⌃Tab / ⌃⇧Tab  Next / Previous tab
         ⇧⌘T  Reopen closed tab   ⌘W  Close tab
         ⌘S  Toggle sidebar      ⌘\\  Split view
-        ⌘Y  History             ⌥⌘B  Bookmarks
+        ⌘Y  History
         """
         a.runModal()
     }

@@ -62,7 +62,6 @@ struct SidebarView: View {
     @ObservedObject var browser: BrowserModel
     @ObservedObject private var a11yState = A11yState.shared   // re-render on Increase Contrast / Reduce Motion toggles
     @ObservedObject var model: AppModel
-    @ObservedObject var bookmarks: BookmarksStore
     @ObservedObject private var downloads = DownloadsManager.shared
 
     var openCommandBar: (CommandBarMode) -> Void
@@ -145,13 +144,11 @@ struct SidebarView: View {
         .frame(minWidth: 230)
     }
 
-    /// The three zones (PLAN.md §5): pinned apps (capped so the list always has room), bookmarks, then the Space's tabs.
+    /// The zones (PLAN.md §5), as in Arc: the Favorites grid (capped so the list always has room), then the Space's
+    /// Pinned section (tabs and folders) and its Today tabs.
     private func spaceContents(pinnedMax: CGFloat) -> some View {
         VStack(spacing: 0) {
             pinnedZone(maxHeight: pinnedMax).padding(.top, 6)
-            if !bookmarks.items.isEmpty {
-                bookmarksZone.padding(.top, 6)
-            }
             // The Space's name labels the tabs under it, so it sits with them rather than above the pins.
             spaceHeader.padding(.top, 8)
             tabList
@@ -322,7 +319,50 @@ struct SidebarView: View {
 
     // MARK: - Tab list
 
-    private var ungrouped: [TabInfo] { open.filter { $0.folderId == nil } }
+    /// Today: the Space's open tabs outside the Pinned section.
+    private var ungrouped: [TabInfo] { open.filter { $0.folderId == nil && !$0.listPinned } }
+    /// The Pinned section's loose tabs (not in a folder).
+    private var loosePinned: [TabInfo] { open.filter { $0.folderId == nil && $0.listPinned } }
+
+    /// How many tabs each folder holds, counting the folders inside it.
+    private func folderCounts() -> [UUID: Int] {
+        var direct: [UUID: Int] = [:]
+        for t in open { if let f = t.folderId { direct[f, default: 0] += 1 } }
+        let folders = browser.visibleFolders
+        var memo: [UUID: Int] = [:]
+        func total(_ id: UUID, _ depth: Int) -> Int {
+            if let m = memo[id] { return m }
+            guard depth < 32 else { return 0 }
+            let n = (direct[id] ?? 0) + folders.filter { $0.parentId == id }.reduce(0) { $0 + total($1.id, depth + 1) }
+            memo[id] = n
+            return n
+        }
+        for f in folders { _ = total(f.id, 0) }
+        return memo
+    }
+
+    /// A folder with what it holds when open: its folders, then its tabs, each a level further in.
+    private func folderTree(_ folder: TabFolder, depth: Int, counts: [UUID: Int]) -> AnyView {
+        AnyView(VStack(alignment: .leading, spacing: Theme.look.density.rowGap) {
+            FolderRow(folder: folder, count: counts[folder.id] ?? 0, depth: depth, browser: browser,
+                      toggle: { browser.toggleFolder(folder.id) },
+                      delete: { browser.deleteFolder(folder.id) },
+                      newTabInside: { let id = browser.newTab(); browser.setFolder(id, folder.id) },
+                      newFolderInside: { browser.newFolder(in: folder.id) },
+                      dropTab: { browser.setFolder($0, folder.id) })
+            if !folder.collapsed && depth < 24 {
+                ForEach(browser.childFolders(of: folder.id)) { f in folderTree(f, depth: depth + 1, counts: counts) }
+                ForEach(open.filter { $0.folderId == folder.id }) { tab in tabRow(tab, depth: depth + 1) }
+            }
+        })
+    }
+
+    /// Arc's line between the Pinned section and Today.
+    private var pinnedDivider: some View {
+        Rectangle().fill(Theme.frameText(spaceAccent).opacity(0.12)).frame(height: 1)
+            .padding(.horizontal, 8).padding(.vertical, 5)
+            .accessibilityHidden(true)
+    }
 
     @State private var endDropTargeted = false
 
@@ -330,19 +370,13 @@ struct SidebarView: View {
         GeometryReader { geo in
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.look.density.rowGap) {
+                    // The Pinned section: folders (nested as made), then the loose pinned tabs.
+                    let counts = folderCounts()
+                    let topFolders = browser.childFolders(of: nil)
+                    ForEach(topFolders) { folder in folderTree(folder, depth: 0, counts: counts) }
+                    ForEach(loosePinned) { tab in tabRow(tab, depth: 0) }
+                    if !topFolders.isEmpty || !loosePinned.isEmpty { pinnedDivider }
                     newTabButton
-                    // Folders (Arc-style groups) first, each collapsible with its tabs nested.
-                    ForEach(browser.visibleFolders) { folder in
-                        let folderTabs = open.filter { $0.folderId == folder.id }
-                        FolderRow(folder: folder, count: folderTabs.count, browser: browser,
-                                  toggle: { browser.toggleFolder(folder.id) },
-                                  delete: { browser.deleteFolder(folder.id) },
-                                  newTabInside: { let id = browser.newTab(); browser.setFolder(id, folder.id) },
-                                  dropTab: { browser.setPinned($0, false); browser.setFolder($0, folder.id) })
-                        if !folder.collapsed {
-                            ForEach(folderTabs) { tab in tabRow(tab, indented: true) }
-                        }
-                    }
                     // Ungrouped tabs. A split collapses its panes into ONE pill rendered IN PLACE at the
                     // first pane tab's position (so a tab joining a split doesn't jump to the top); the
                     // other pane tabs are skipped here (they live in the pill).
@@ -351,7 +385,7 @@ struct SidebarView: View {
                             // Render the group's combined pill once, at its first member's position.
                             if tab.id == members.first?.id { splitGroupPill(members, gid: gid) }
                         } else {
-                            tabRow(tab, indented: false)
+                            tabRow(tab, depth: 0)
                         }
                     }
                     // The whole empty area below the last tab is a "move to the end" drop target — not a
@@ -373,9 +407,8 @@ struct SidebarView: View {
                                 browser.moveSplitGroup(g, before: nil)
                                 return true
                             }
-                            // Drop into the regular list ⇒ unpin (drag a pinned tab back to regular), detach
-                            // from any split, and move to the end.
-                            return TabRow.loadDraggedID(providers) { browser.setPinned($0, false); browser.setFolder($0, nil); browser.pullPaneOut($0, before: nil) }
+                            // Drop into Today ⇒ out of the Favorites and the Pinned section, out of any split, at the end.
+                            return TabRow.loadDraggedID(providers) { browser.setListPinned($0, false); browser.pullPaneOut($0, before: nil) }
                         }
                 }
                 .frame(minHeight: geo.size.height, alignment: .top)
@@ -424,7 +457,7 @@ struct SidebarView: View {
         }
         .onDrop(of: TabDropDelegate.types, delegate: TabDropDelegate(
             rowHeight: 0, targetId: gid,
-            reorder: { dragged in browser.setPinned(dragged, false); browser.pullPaneOut(dragged, before: members[0].id) },
+            reorder: { dragged in browser.setListPinned(dragged, false); browser.pullPaneOut(dragged, before: members[0].id) },
             split: { _ in }, moveGroup: { browser.moveSplitGroup($0, before: members[0].id) }))
         .padding(.vertical, 3)
         .accessibilityElement(children: .contain)
@@ -457,65 +490,29 @@ struct SidebarView: View {
         return p
     }
 
-    @State private var bookmarksCollapsed = false
-
-    /// Zone 2: bookmarks (⌘D) as a collapsible list of full-width rows (favorites) between the pinned
-    /// grid and the regular tab list. Click opens in a new tab; right-click removes.
-    @ViewBuilder private var bookmarksZone: some View {
-        if !bookmarks.items.isEmpty {
-            VStack(alignment: .leading, spacing: 1) {
-                Button { Motion.with(.easeOut(duration: 0.15)) { bookmarksCollapsed.toggle() } } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: bookmarksCollapsed ? "chevron.right" : "chevron.down")
-                            .font(.system(size: 9, weight: .semibold)).frame(width: 10)
-                        Image(systemName: "bookmark.fill").font(.system(size: 9))
-                        Text("Bookmarks").font(.system(size: 11, weight: .semibold))
-                        Spacer()
-                        Text("\(bookmarks.items.count)").font(.system(size: 10))
-                    }
-                    .foregroundStyle(Theme.frameTextMuted(spaceAccent))
-                    .padding(.horizontal, 8).padding(.vertical, 5).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                .accessibilityLabel("Bookmarks, \(bookmarks.items.count)")
-                .accessibilityValue(bookmarksCollapsed ? "collapsed" : "expanded")
-                .accessibilityHint("Shows or hides the bookmarks list")
-                if !bookmarksCollapsed {
-                    // Cap the list so a large bookmark set scrolls in place instead of pushing the
-                    // regular tab list off-screen.
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            ForEach(bookmarks.items) { bm in
-                                BookmarkRow(entry: bm,
-                                            open: { browser.go(bm.url, newTab: true) },
-                                            remove: { bookmarks.remove(bm) })
-                            }
-                        }
-                    }
-                    .frame(maxHeight: min(CGFloat(bookmarks.items.count) * 30 + 2, 200))
-                }
-            }
-            .padding(.horizontal, 8).padding(.top, 4)
-        }
-    }
-
-    @ViewBuilder private func tabRow(_ tab: TabInfo, indented: Bool) -> some View {
-        TabRow(tab: tab, active: tab.id == browser.activeTabId, indented: indented,
+    @ViewBuilder private func tabRow(_ tab: TabInfo, depth: Int) -> some View {
+        let inPinned = tab.listPinned || tab.folderId != nil
+        TabRow(tab: tab, active: tab.id == browser.activeTabId, depth: depth, inPinnedSection: inPinned,
                canMoveUp: browser.canMoveTab(tab.id, by: -1),
                canMoveDown: browser.canMoveTab(tab.id, by: 1),
                folders: browser.visibleFolders,
                select: { browser.select(tab.id) },
                close: { browser.requestCloseTab(tab.id) },
-               pin: { browser.togglePin(tab.id) },
+               pin: { browser.setListPinned(tab.id, !inPinned) },
+               favorite: { browser.togglePin(tab.id) },
+               remove: { browser.closeTab(tab.id, force: true) },
                duplicate: { browser.duplicate(tab.id) },
                copyLink: { browser.copyLink(tab.id) },
                closeOthers: { browser.closeOthers(tab.id) },
                moveUp: { browser.moveTab(tab.id, by: -1) },
                moveDown: { browser.moveTab(tab.id, by: 1) },
-               // Dropping a tab onto a regular row puts it in the regular list — so a PINNED tab
-               // dragged here is unpinned (drag-to-unpin). A regular tab: setPinned(false) is a no-op.
-               // `pullPaneOut` also DETACHES the tab from any split it was in, so dragging a pane out of the
-               // grid to the sidebar leaves it standing alone (the rest of the split stays intact).
-               move: { dragged in browser.setPinned(dragged, false); browser.pullPaneOut(dragged, before: tab.id) },
+               // Dropping a tab onto a row puts it where that row is: in the same folder, the Pinned section or Today
+               // (so a Favorite dragged here leaves the grid). `pullPaneOut` also DETACHES the tab from any split it
+               // was in, so dragging a pane out of the grid to the sidebar leaves it standing alone.
+               move: { dragged in
+                   if let f = tab.folderId { browser.setFolder(dragged, f) } else { browser.setListPinned(dragged, tab.listPinned) }
+                   browser.pullPaneOut(dragged, before: tab.id)
+               },
                split: { dragged in browser.splitTabs(dragged, with: tab.id) },
                mute: { browser.toggleMute(tab.id) },
                archive: { browser.archiveTab(tab.id) },
@@ -1029,13 +1026,21 @@ private struct TabRow: View {
     @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the tab look
     let tab: TabInfo
     let active: Bool
-    var indented: Bool = false
+    /// How many folders deep the row sits in the Pinned section.
+    var depth: Int = 0
+    /// In the Pinned section (loose or in a folder), as opposed to Today.
+    var inPinnedSection: Bool = false
     var canMoveUp: Bool
     var canMoveDown: Bool
     var folders: [TabFolder] = []
     var select: () -> Void
     var close: () -> Void
+    /// Pin in the Pinned section, or unpin to Today.
     var pin: () -> Void
+    /// Add to the Favorites grid, or take out of it.
+    var favorite: () -> Void = {}
+    /// Delete a Pinned-section tab (closing one only puts it to sleep).
+    var remove: () -> Void = {}
     var duplicate: () -> Void
     var copyLink: () -> Void
     var closeOthers: () -> Void
@@ -1080,7 +1085,8 @@ private struct TabRow: View {
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
     private var tabA11yActions: [A11yAction] {
-        [A11yAction("Close Tab", close), A11yAction(tab.pinned ? "Unpin Tab" : "Pin Tab", pin),
+        [A11yAction("Close Tab", close), A11yAction(inPinnedSection ? "Unpin Tab" : "Pin Tab", pin),
+         A11yAction(tab.pinned ? "Remove from Favorites" : "Add to Favorites", favorite),
          A11yAction(tab.muted ? "Unmute Tab" : "Mute Tab", mute), A11yAction("Duplicate Tab", duplicate),
          A11yAction("Rename Tab") { startRename() }]
     }
@@ -1158,7 +1164,7 @@ private struct TabRow: View {
             .allowsHitTesting(hover && !editing)
             .padding(.trailing, 6)
         }
-        .padding(.leading, indented ? 14 : 0)                 // nested under a folder (Arc)
+        .padding(.leading, CGFloat(depth) * 14)               // nested under its folders (Arc)
         .background(
             Group {
                 if active {
@@ -1169,7 +1175,7 @@ private struct TabRow: View {
                     RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.framePill(accentHex, active: false))
                 }
             }
-            .padding(.leading, indented ? 14 : 0)
+            .padding(.leading, CGFloat(depth) * 14)
         )
         .animation(Motion.anim(.spring(response: 0.28, dampingFraction: 0.86)), value: active)   // the pill slides between rows
         .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
@@ -1211,7 +1217,8 @@ private struct TabRow: View {
                                                                     reorder: move, split: split, moveGroup: moveGroup))
         .contextMenu {
             Button("Rename…") { startRename() }
-            Button(tab.pinned ? "Unpin" : "Pin", action: pin)
+            Button(inPinnedSection ? "Unpin" : "Pin", action: pin)
+            Button(tab.pinned ? "Remove from Favorites" : "Add to Favorites", action: favorite)
             Button(tab.muted ? "Unmute Tab" : "Mute Tab", action: mute)
             Button(tab.hideHeader ? "Show Address Bar" : "Hide Address Bar", action: toggleHeader)
             Button("Duplicate", action: duplicate)
@@ -1236,8 +1243,13 @@ private struct TabRow: View {
                 }
             }
             Divider()
-            Button("Archive Tab", action: archive)
-            Button("Close Tab", action: close)
+            if inPinnedSection {
+                Button("Close Tab", action: close)
+                Button("Remove from Sidebar", role: .destructive, action: remove)
+            } else {
+                Button("Archive Tab", action: archive)
+                Button("Close Tab", action: close)
+            }
             Button("Close Other Tabs", action: closeOthers)
         }
     }
@@ -1282,10 +1294,13 @@ private struct FolderRow: View {
     @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
     let folder: TabFolder
     let count: Int
+    /// How many folders this one sits inside.
+    var depth: Int = 0
     @ObservedObject var browser: BrowserModel
     var toggle: () -> Void
     var delete: () -> Void
     var newTabInside: () -> Void
+    var newFolderInside: () -> Void = {}
     var dropTab: (UUID) -> Void
     @State private var hover = false
     @State private var dropTargeted = false
@@ -1327,13 +1342,15 @@ private struct FolderRow: View {
         .padding(.horizontal, 8).padding(.vertical, 6)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
             .fill(dropTargeted || hover || editing ? Theme.framePill(accentHex, active: dropTargeted) : .clear))
+        .padding(.leading, CGFloat(depth) * 14)
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { if !editing { startRename() } }
         .onTapGesture { if !editing { toggle() } }
         .a11yButton("Folder \(folder.name), \(count) \(count == 1 ? "tab" : "tabs")",
                     value: folder.collapsed ? "collapsed" : "expanded", hint: "Expands or collapses the folder",
                     activate: toggle,
-                    actions: [A11yAction("New Tab in Folder", newTabInside), A11yAction("Rename Folder", startRename),
+                    actions: [A11yAction("New Tab in Folder", newTabInside), A11yAction("New Folder Inside", newFolderInside),
+                              A11yAction("Rename Folder", startRename),
                               A11yAction("Delete Folder", delete)],
                     enabled: !editing)
         .a11yKeyboard(cornerRadius: 8, activate: toggle)
@@ -1344,6 +1361,7 @@ private struct FolderRow: View {
         }
         .contextMenu {
             Button("New Tab in Folder", action: newTabInside)
+            Button("New Folder Inside", action: newFolderInside)
             Button("Rename…", action: startRename)
             Divider()
             Button("Delete Folder", action: delete)
@@ -1694,50 +1712,6 @@ private struct SplitCardCell: View {
     }
 }
 
-/// A bookmark row in the sidebar's Bookmarks list — favicon + title; click opens it, right-click removes.
-private struct BookmarkRow: View {
-    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
-    @ObservedObject private var store = FaviconStore.shared
-    let entry: LinkEntry
-    var open: () -> Void
-    var remove: () -> Void
-    @State private var hover = false
-    @Environment(\.spaceAccentHex) private var accentHex
-
-    var body: some View {
-        HStack(spacing: 9) {
-            Group {
-                // The site's own icon (fetched once and kept on disk), so imported bookmarks aren't all the same glyph.
-                if let n = store.native(pageURL: entry.url) {
-                    Image(nsImage: n.image).resizable().interpolation(.high).scaledToFit()
-                } else if let s = entry.faviconURL, let url = URL(string: s) {
-                    AsyncImage(url: url) { phase in
-                        if let img = phase.image { img.resizable().scaledToFit() } else { fallback }
-                    }
-                } else { fallback }
-            }.frame(width: 15, height: 15).clipShape(RoundedRectangle(cornerRadius: 4))
-            Text(entry.title.isEmpty ? entry.url : entry.title)
-                .font(.system(size: 12.5)).foregroundStyle(Theme.frameTextMuted(accentHex))
-                .lineLimit(1).truncationMode(.tail)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 8).padding(.vertical, 5)
-        .background(RoundedRectangle(cornerRadius: 7).fill(hover ? Theme.framePill(accentHex, active: false) : .clear))
-        .contentShape(Rectangle())
-        .onTapGesture(perform: open)
-        .a11yButton("Bookmark: " + (entry.title.isEmpty ? entry.url : entry.title), hint: "Opens in a new tab",
-                    activate: open, actions: [A11yAction("Remove Bookmark", remove)])
-        .a11yKeyboard(cornerRadius: 7, activate: open)
-        .onHover { hover = $0 }
-        .contextMenu {
-            Button("Open", action: open)
-            Button("Remove Bookmark", role: .destructive, action: remove)
-        }
-    }
-    private var fallback: some View {
-        Image(systemName: "bookmark").font(.system(size: 10)).foregroundStyle(Theme.frameTextFaint(accentHex))
-    }
-}
 
 private struct Favicon: View {
     @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look

@@ -128,7 +128,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         file.addItem(.separator())
         add(file, "Save", #selector(MainWindowController.saveCommand(_:)), "s", target: wc)
         file.addItem(.separator())
-        add(file, "Import Bookmarks…", #selector(MainWindowController.importBookmarksCommand(_:)), "", target: wc)
         add(file, "Import From Browser…", #selector(MainWindowController.importFromBrowserCommand(_:)), "", target: wc)
         file.addItem(.separator())
         add(file, "Install Page as App…", #selector(MainWindowController.installAppCommand(_:)), "", target: wc)
@@ -139,6 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(file, "Print…", #selector(MainWindowController.printCommand(_:)), "p", target: wc)
         file.addItem(.separator())
         add(file, "Reopen Closed Tab", #selector(MainWindowController.reopenClosedTabCommand(_:)), "t", [.command, .shift], target: wc)
+        add(file, "Pin or Unpin Tab", #selector(MainWindowController.togglePinCommand(_:)), "d", target: wc)
         add(file, "Close Tab", #selector(MainWindowController.closeTabCommand(_:)), "w", target: wc)
         add(file, "Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift])
 
@@ -199,13 +199,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(history, "Clear History…", #selector(MainWindowController.clearHistoryCommand(_:)))
         history.addItem(.separator())  // dynamic items appended below this
 
-        // Bookmarks (dynamic tail)
-        let bookmarks = sub(main, "Bookmarks")
-        bookmarks.delegate = self
-        add(bookmarks, "Add Bookmark", #selector(MainWindowController.addBookmarkCommand(_:)), "d", target: wc)
-        add(bookmarks, "Show All Bookmarks", #selector(MainWindowController.showBookmarksCommand(_:)), "b", [.command, .option], target: wc)
-        bookmarks.addItem(.separator())
-
         // Window
         let window = sub(main, "Window")
         add(window, "Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")
@@ -232,18 +225,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.mainMenu = main
     }
 
-    /// Rebuild the dynamic tails of History / Bookmarks when opened.
+    /// Rebuild the dynamic tail of History when opened.
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard let wc = active else { return }
         menu.items.filter { $0.tag == dynamicTag }.forEach { menu.removeItem($0) }
         let rows: [LinkEntry]
         switch menu.title {
-        case "History":   rows = wc.history.recent(15)
-        case "Bookmarks": rows = wc.bookmarks.items
+        case "History": rows = wc.history.recent(15)
         default: return
         }
         if rows.isEmpty {
-            let none = NSMenuItem(title: menu.title == "History" ? "No history yet" : "No bookmarks yet", action: nil, keyEquivalent: "")
+            let none = NSMenuItem(title: "No history yet", action: nil, keyEquivalent: "")
             none.isEnabled = false; none.tag = dynamicTag; menu.addItem(none)
             return
         }

@@ -648,7 +648,7 @@ private struct ImportStep: View {
     var body: some View {
         VStack(spacing: 22) {
             StepTitle(title: vm.phase == .done ? "Welcome home" : "Bring your things over",
-                      subtitle: vm.phase == .done ? "Your bookmarks, history and the rest are in Melon now."
+                      subtitle: vm.phase == .done ? "Your tabs, history and the rest are in Melon now."
                         : "Melon found these browsers. Choose one and what to bring; it all stays on this device.",
                       shown: shown)
                 .padding(.top, 10)

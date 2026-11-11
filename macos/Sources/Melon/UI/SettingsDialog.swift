@@ -372,7 +372,7 @@ private struct ImportPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Bring your bookmarks, history, passwords, extensions and Arc Spaces into Melon. Importing again only adds what's new.")
+            Text("Bring your open tabs, bookmarks, history, passwords, extensions and Arc Spaces into Melon. Importing again only adds what's new.")
                 .font(.system(size: 12)).foregroundStyle(DialogTheme.secondary).fixedSize(horizontal: false, vertical: true)
             ImportPanel(vm: vm)
             if vm.phase == .choosing, !vm.browsers.isEmpty {

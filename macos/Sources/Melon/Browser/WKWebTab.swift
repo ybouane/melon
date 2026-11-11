@@ -43,7 +43,7 @@ final class WKWebTab: NSObject, WebTabHosting, WKNavigationDelegate, WKUIDelegat
         config.userContentController.addUserScript(
             WKUserScript(source: hoverJS, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
 
-        // Serve melon:// internal pages (start/history/bookmarks/settings) via WebKit, not the OS.
+        // Serve melon:// internal pages (start/history/settings) via WebKit, not the OS.
         config.setURLSchemeHandler(MelonSchemeHandler(), forURLScheme: "melon")
 
         // Attach the Web Extension controller so content scripts / background / APIs run (15.4+).

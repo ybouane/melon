@@ -3,9 +3,9 @@ import WebKit
 
 /// Serves Melon's internal pages over a real `melon://` URL-scheme handler, so WebKit renders them
 /// itself and NEVER hands the URL to the OS (the old "no application set to open melon://history"
-/// error). Pages: melon://start, melon://history, melon://bookmarks, melon://settings.
+/// error). Pages: melon://start, melon://history, melon://settings.
 ///
-/// History / Bookmarks are premium, searchable, date-grouped pages. Row management (delete / clear)
+/// History is a premium, searchable, date-grouped page. Row management (delete / clear)
 /// rides the URL — clicking an action navigates to `melon://history?remove=<url>` / `?clear=1`, which the
 /// BrowserModel intercepts (applyAction) to mutate the store, then reloads the clean page. This works in
 /// BOTH the Chromium engine and the WebKit fallback without a per-engine JS bridge.
@@ -26,7 +26,6 @@ enum MelonScheme {
     @MainActor static func html(for url: URL) -> String {
         switch url.host {
         case "history":   return listPage("History", kind: "history", rows: HistoryStore().items)
-        case "bookmarks": return listPage("Bookmarks", kind: "bookmarks", rows: BookmarksStore().items)
         case "settings":  return settingsPage()
         default:          return StartPage.html
         }
@@ -41,15 +40,14 @@ enum MelonScheme {
             CloudMessages.shared.dismiss(id)
             return URL(string: "melon://start")!
         }
-        guard host == "history" || host == "bookmarks" else { return url }
+        guard host == "history" else { return url }
         let clean = URL(string: "melon://\(host)")!
         if q.contains(where: { $0.name == "clear" }) {
-            if host == "history" { HistoryStore().clear() } else { let s = BookmarksStore(); for e in s.items { s.remove(e) } }
+            HistoryStore().clear()
             return clean
         }
         if let target = q.first(where: { $0.name == "remove" })?.value {
-            if host == "history" { let s = HistoryStore(); s.items.first { $0.url == target }.map { s.remove($0) } }
-            else { let s = BookmarksStore(); s.items.first { $0.url == target }.map { s.remove($0) } }
+            let s = HistoryStore(); s.items.first { $0.url == target }.map { s.remove($0) }
             return clean
         }
         return url

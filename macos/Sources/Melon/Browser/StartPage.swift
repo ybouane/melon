@@ -21,7 +21,7 @@ enum StartPage {
         let notes = priv ? "" : CloudMessages.shared.startMessages.prefix(2).map { messageHTML($0) }.joined()
         let heading = priv ? "Private window" : greeting()
         let sub = priv
-            ? "History, cookies and site data are deleted when you close all private windows. Downloads and bookmarks are kept."
+            ? "History, cookies and site data are deleted when you close all private windows. Downloads are kept."
             : dateLine()
         return """
     <!doctype html><html><head><meta charset="utf-8">
