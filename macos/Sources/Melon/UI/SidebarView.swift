@@ -1652,6 +1652,7 @@ private struct SplitCardCell: View {
 /// A bookmark row in the sidebar's Bookmarks list — favicon + title; click opens it, right-click removes.
 private struct BookmarkRow: View {
     @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
+    @ObservedObject private var store = FaviconStore.shared
     let entry: LinkEntry
     var open: () -> Void
     var remove: () -> Void
@@ -1661,7 +1662,10 @@ private struct BookmarkRow: View {
     var body: some View {
         HStack(spacing: 9) {
             Group {
-                if let s = entry.faviconURL, let url = URL(string: s) {
+                // The site's own icon (fetched once and kept on disk), so imported bookmarks aren't all the same glyph.
+                if let n = store.native(pageURL: entry.url) {
+                    Image(nsImage: n.image).resizable().interpolation(.high).scaledToFit()
+                } else if let s = entry.faviconURL, let url = URL(string: s) {
                     AsyncImage(url: url) { phase in
                         if let img = phase.image { img.resizable().scaledToFit() } else { fallback }
                     }

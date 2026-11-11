@@ -508,6 +508,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 SettingsDialog.present(over: w, pane: pane)
             }
         }
+        if let src = Self.argValue("--melon-test-import").flatMap(ImportSource.init(rawValue:)) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
+                guard let w = self?.window else { return }
+                ImportSheetController.shared.runTestImport(src, over: w)
+            }
+        }
         // Connect the Web Extension controller to this window's tabs (announces existing tabs).
         if #available(macOS 15.4, *) { WebExtensionsManager.shared.attach(browser: browser) }
         // Chromium-engine downloads show up in the same downloads tray as WKWebView ones.

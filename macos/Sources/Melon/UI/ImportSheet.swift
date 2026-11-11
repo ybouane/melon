@@ -27,6 +27,25 @@ final class ImportSheetController {
                        size: NSSize(width: 600, height: 640), over: window, outside: .nudge, onClose: {})
         Telemetry.shared.track("import_open", ["from": "dialog"])
     }
+
+    /// Dev: `--melon-test-import <source>` opens the dialog on that browser and brings over its bookmarks, history
+    /// and Spaces from every profile (no passwords or extensions), to check an import end to end in a test copy.
+    func runTestImport(_ source: ImportSource, over window: NSWindow) {
+        let vm = ImportViewModel(context: "test")
+        dialog.present(ImportDialogView(vm: vm, close: { [weak self] in self?.dialog.close() }),
+                       size: NSSize(width: 600, height: 640), over: window, outside: .nudge, onClose: {})
+        Task { @MainActor in
+            while vm.phase == .loading { try? await Task.sleep(nanoseconds: 100_000_000) }
+            vm.source = source
+            while vm.preview == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+            vm.kinds = vm.kinds.intersection([.bookmarks, .history, .spaces])
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            NSLog("[Melon] test import from \(source.rawValue): \(vm.chosenProfiles.count) profiles, \(vm.kinds.map(\.rawValue).sorted())")
+            vm.run()
+            while vm.phase != .done { try? await Task.sleep(nanoseconds: 100_000_000) }
+            NSLog("[Melon] test import done: \(vm.imported.map { "\($0.key.rawValue)=\($0.value)" }.sorted()) steps=\(vm.steps.values.map { "\($0)" })")
+        }
+    }
 }
 
 extension MainWindowController {
@@ -57,6 +76,8 @@ final class ImportViewModel: ObservableObject {
     @Published var browsers: [DetectedBrowser] = []
     @Published var source: ImportSource? { didSet { if source != oldValue { profile = profiles.first; loadPreview() } } }
     @Published var profile: ImportProfile? { didSet { if profile != oldValue { loadPreview() } } }
+    /// Every profile of the browser at once (the default when it has several), instead of the one in `profile`.
+    @Published var allProfiles = true { didSet { if allProfiles != oldValue { loadPreview() } } }
     @Published var preview: ImportPreview?
     @Published var kinds: Set<ImportKind> = []
     @Published var spaceId: String?
@@ -79,7 +100,12 @@ final class ImportViewModel: ObservableObject {
     var current: DetectedBrowser? { browsers.first { $0.source == source } }
     var profiles: [ImportProfile] { current?.profiles ?? [] }
     var orderedKinds: [ImportKind] { ImportKind.allCases.filter { source?.supports($0) == true } }
-    var canImport: Bool { phase == .choosing && profile != nil && !kinds.isEmpty }
+    /// The profiles the import reads.
+    var chosenProfiles: [ImportProfile] {
+        if allProfiles && profiles.count > 1 { return profiles }
+        return profile.map { [$0] } ?? []
+    }
+    var canImport: Bool { phase == .choosing && !chosenProfiles.isEmpty && !kinds.isEmpty }
 
     func detect() {
         phase = .loading
@@ -120,14 +146,15 @@ final class ImportViewModel: ObservableObject {
         previewToken += 1
         let token = previewToken
         preview = nil
-        guard let source, let profile else { kinds = []; return }
+        let chosen = chosenProfiles
+        guard let source, !chosen.isEmpty else { kinds = []; return }
         if source == .safari {
             preview = ImportPreview()
             kinds = [.bookmarks, .history]
             return
         }
         Task.detached(priority: .userInitiated) {
-            let p = ProfileImport.preview(source: source, profile: profile)
+            let p = ProfileImport.preview(source: source, profiles: chosen)
             await MainActor.run {
                 guard token == self.previewToken else { return }
                 self.preview = p
@@ -168,24 +195,29 @@ final class ImportViewModel: ObservableObject {
     }
 
     func run() {
-        guard let source, let profile, canImport else { return }
+        guard let source, canImport else { return }
         let kinds = kinds
+        let chosen = chosenProfiles
         phase = .running
         needsFullDiskAccess = false
         imported = [:]
         steps = Dictionary(uniqueKeysWithValues: orderedKinds.filter(kinds.contains).map { ($0, Step.waiting) })
         status = "Reading \(source.title)…"
         Task.detached(priority: .userInitiated) {
-            let payload = ProfileImport.collect(source: source, profile: profile, kinds: kinds) { msg in
+            let payload = ProfileImport.collect(source: source, profiles: chosen, kinds: kinds) { msg in
                 Task { @MainActor in self.status = msg }
             }
-            await MainActor.run { self.apply(payload, source: source) }
+            await self.apply(payload, source: source)
         }
     }
 
-    private func apply(_ p: ImportPayload, source: ImportSource) {
+    /// Brings each kind in on the main thread, one at a time, pausing between them so the steps visibly progress.
+    private func apply(_ p: ImportPayload, source: ImportSource) async {
         let c = ImportSheetController.shared
+        status = ""
         for k in orderedKinds where p.requested.contains(k) {
+            steps[k] = .working
+            try? await Task.sleep(nanoseconds: 140_000_000)
             if let err = p.errors[k] {
                 steps[k] = .failed(err.errorDescription ?? "Couldn't be read.")
                 if err.isPermissionDenied { needsFullDiskAccess = true }
@@ -198,12 +230,19 @@ final class ImportViewModel: ObservableObject {
                     LinkEntry(url: $0.url, title: $0.title, faviconURL: nil, date: $0.dateAdded ?? Date().timeIntervalSince1970, folder: $0.folder)
                 })
                 imported[k] = r.added
+                let untitled = p.bookmarks.filter { $0.title.isEmpty || $0.title == $0.url }.map(\.url)
+                if !untitled.isEmpty {
+                    Task { @MainActor in
+                        for (url, title) in await PageTitles.fetch(untitled) { c.bookmarks?.setTitle(title, forUntitled: url) }
+                    }
+                }
                 steps[k] = .done(r.duplicates > 0 ? "\(r.added.formatted()) added, \(r.duplicates.formatted()) already here" : "\(r.added.formatted()) added")
             case .history:
                 guard let store = c.history else { steps[k] = .failed("Melon isn't ready yet."); continue }
                 let r = store.merge(p.history.map { LinkEntry(url: $0.url, title: $0.title, faviconURL: nil, date: $0.lastVisit, visitCount: $0.visitCount) })
                 imported[k] = r.added + r.updated
-                steps[k] = .done("\((r.added + r.updated).formatted()) pages" + (r.trimmed > 0 ? ", the oldest \(r.trimmed.formatted()) left out" : ""))
+                // Melon keeps a capped history, so a long one comes over as its most recent pages.
+                steps[k] = .done(r.trimmed > 0 ? "Your \(store.items.count.formatted()) most recent pages" : "\((r.added + r.updated).formatted()) pages")
             case .passwords:
                 steps[k] = importPasswords(p.logins)
             case .extensions:
@@ -220,7 +259,7 @@ final class ImportViewModel: ObservableObject {
         }
         status = ""
         phase = .done
-        var params: [String: Any] = ["source": source.rawValue, "context": context]
+        var params: [String: Any] = ["source": source.rawValue, "context": context, "profiles": chosenProfiles.count]
         for (k, n) in imported { params[k.rawValue] = n }
         params["failed"] = steps.values.filter { if case .failed = $0 { return true }; return false }.count
         Telemetry.shared.track("import_complete", params)
@@ -245,29 +284,31 @@ final class ImportViewModel: ObservableObject {
         guard let model, let browser = ImportSheetController.shared.browser else { return (0, 0) }
         var spaces = 0, tabs = 0
         var favoritesPlaced = arc.favorites.isEmpty
-        for s in arc.spaces where !s.isEmpty || !favoritesPlaced {
-            let sid = ProfileImport.stableUUID("arc-space", s.id).uuidString.lowercased()
-            if !model.spaces.contains(where: { $0.id == sid }) {
-                model.createSpace(id: sid, name: s.title, folder: nil, icon: s.emoji ?? "🌐", accent: s.colorHex)
-                spaces += 1
+        browser.performBatch {
+            for s in arc.spaces where !s.isEmpty || !favoritesPlaced {
+                let sid = ProfileImport.stableUUID("arc-space", s.id).uuidString.lowercased()
+                if !model.spaces.contains(where: { $0.id == sid }) {
+                    model.createSpace(id: sid, name: s.title, folder: nil, icon: s.emoji ?? "🌐", accent: s.colorHex)
+                    spaces += 1
+                }
+                @MainActor func add(_ t: ArcSidebar.Tab, pinned: Bool, folder: UUID?) {
+                    let id = ProfileImport.stableUUID("arc-tab", t.id)
+                    guard !browser.tabs.contains(where: { $0.id == id }) else { return }
+                    browser.insertSyncedTab(id: id, url: t.url, title: t.title, spaceId: sid, pinned: pinned, folderId: folder)
+                    tabs += 1
+                }
+                if !favoritesPlaced {
+                    arc.favorites.forEach { add($0, pinned: true, folder: nil) }
+                    favoritesPlaced = true
+                }
+                s.pinned.forEach { add($0, pinned: true, folder: nil) }
+                for f in s.folders {
+                    let fid = ProfileImport.stableUUID("arc-folder", f.id)
+                    browser.upsertSyncedFolder(id: fid, name: f.name, spaceId: sid, collapsed: true)
+                    f.tabs.forEach { add($0, pinned: false, folder: fid) }
+                }
+                s.open.forEach { add($0, pinned: false, folder: nil) }
             }
-            func add(_ t: ArcSidebar.Tab, pinned: Bool, folder: UUID?) {
-                let id = ProfileImport.stableUUID("arc-tab", t.id)
-                guard !browser.tabs.contains(where: { $0.id == id }) else { return }
-                browser.insertSyncedTab(id: id, url: t.url, title: t.title, spaceId: sid, pinned: pinned, folderId: folder)
-                tabs += 1
-            }
-            if !favoritesPlaced {
-                arc.favorites.forEach { add($0, pinned: true, folder: nil) }
-                favoritesPlaced = true
-            }
-            s.pinned.forEach { add($0, pinned: true, folder: nil) }
-            for f in s.folders {
-                let fid = ProfileImport.stableUUID("arc-folder", f.id)
-                browser.upsertSyncedFolder(id: fid, name: f.name, spaceId: sid, collapsed: true)
-                f.tabs.forEach { add($0, pinned: false, folder: fid) }
-            }
-            s.open.forEach { add($0, pinned: false, folder: nil) }
         }
         return (spaces, tabs)
     }
@@ -276,6 +317,51 @@ final class ImportViewModel: ObservableObject {
         steps = [:]; imported = [:]
         phase = .choosing
         loadPreview()
+    }
+}
+
+/// Names for imported bookmarks that came without one (and that the browser's history didn't know): the page's own
+/// title, fetched without cookies. A page that sends the visitor to another site, like a sign-in, is left alone, since
+/// its title isn't the bookmark's.
+enum PageTitles {
+    static func fetch(_ urls: [String], limit: Int = 200) async -> [String: String] {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 8
+        c.httpShouldSetCookies = false
+        c.httpAdditionalHeaders = ["Accept": "text/html"]
+        let session = URLSession(configuration: c)
+        defer { session.finishTasksAndInvalidate() }
+        var out: [String: String] = [:]
+        let list = Array(Set(urls).prefix(limit))
+        // A few at a time.
+        for chunk in stride(from: 0, to: list.count, by: 6).map({ Array(list[$0..<min($0 + 6, list.count)]) }) {
+            await withTaskGroup(of: (String, String?).self) { group in
+                for u in chunk { group.addTask { (u, await title(of: u, session: session)) } }
+                for await (u, t) in group { if let t { out[u] = t } }
+            }
+        }
+        return out
+    }
+
+    private static func title(of url: String, session: URLSession) async -> String? {
+        guard let u = URL(string: url), u.scheme == "https" || u.scheme == "http",
+              let (data, resp) = try? await session.data(from: u), (resp as? HTTPURLResponse)?.statusCode == 200,
+              let final = resp.url, final.host?.lowercased() == u.host?.lowercased() else { return nil }
+        let head = data.prefix(512 * 1024)
+        guard let html = String(data: head, encoding: .utf8) ?? String(data: head, encoding: .isoLatin1),
+              let rx = try? NSRegularExpression(pattern: "<title[^>]*>([^<]{1,300})</title>", options: .caseInsensitive),
+              let m = rx.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
+              let r = Range(m.range(at: 1), in: html) else { return nil }
+        let t = decodeEntities(String(html[r])).components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
+        return t.isEmpty ? nil : t
+    }
+
+    static func decodeEntities(_ s: String) -> String {
+        var out = s
+        for (e, c) in [("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&#x27;", "'"), ("&apos;", "'"), ("&nbsp;", " "), ("&middot;", "·"), ("&mdash;", "—"), ("&ndash;", "–")] {
+            out = out.replacingOccurrences(of: e, with: c)
+        }
+        return out
     }
 }
 
@@ -330,8 +416,15 @@ struct ImportPanel: View {
                 if b.profiles.count > 1 {
                     HStack(spacing: 8) {
                         Text("Profile").font(.system(size: 12)).foregroundStyle(DialogTheme.secondary)
-                        DialogMenu(title: vm.profile?.name ?? "Choose", icon: "person.crop.circle") {
-                            ForEach(b.profiles) { p in Button(p.name) { vm.profile = p } }
+                        DialogMenu(title: vm.allProfiles ? "All \(b.profiles.count) Profiles" : vm.profile?.name ?? "Choose",
+                                   icon: vm.allProfiles ? "person.2.crop.square.stack" : "person.crop.circle") {
+                            Button("All \(b.profiles.count) Profiles") { vm.allProfiles = true }
+                            Divider()
+                            ForEach(b.profiles) { p in Button(p.name) { vm.allProfiles = false; vm.profile = p } }
+                        }
+                        if vm.allProfiles {
+                            Text(b.profiles.map(\.name).joined(separator: ", ")).font(.system(size: 11)).foregroundStyle(DialogTheme.label)
+                                .lineLimit(1).truncationMode(.tail)
                         }
                     }
                 }
