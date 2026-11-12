@@ -343,6 +343,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // Dev: --melon-test-lifecycle opens every tab in the Space, goes back to the first, discards the rest the way
         // Memory Saver would, then reopens one: the log shows the pages unloading and reloading in place.
         if CommandLine.arguments.contains("--melon-test-lifecycle") { browser.runLifecycleTest() }
+        // Dev: --melon-test-switch opens three pages, then switches between them every 2s (to film tab switching).
+        if CommandLine.arguments.contains("--melon-test-switch") {
+            let urls = ["https://en.wikipedia.org/wiki/Watermelon", "https://news.ycombinator.com", "https://example.com"]
+            var ids: [UUID] = []
+            for (i, u) in urls.enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2 + Double(i)) { [weak self] in
+                    if let id = self?.browser.newTab(url: URL(string: u)) { ids.append(id) }
+                }
+            }
+            for k in 0..<8 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 12 + Double(k) * 2) { [weak self] in
+                    guard !ids.isEmpty else { return }
+                    NSLog("[Melon] switch-test: select %d", k % ids.count)
+                    self?.browser.select(ids[k % ids.count])
+                }
+            }
+        }
         if CommandLine.arguments.contains("--melon-test-tabcycle") {
             var opened: [UUID] = []
             func at(_ t: Double, _ body: @escaping () -> Void) {

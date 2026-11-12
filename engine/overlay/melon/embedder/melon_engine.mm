@@ -27,6 +27,7 @@
 #import <objc/message.h>
 
 #include <functional>
+#include <deque>
 #include <map>
 #include <memory>
 #include <set>
@@ -452,6 +453,8 @@ namespace melon {
 // Tab lifecycle, following ungoogled-chromium: freeze hidden tabs beyond the few most recently used, and discard in place (the
 // WebContents survives, which the shell's views rely on). Memory Saver itself is a pref, defaulted on below.
 constexpr char kTabLifecycleFeatures[] = "InfiniteTabsFreezing,WebContentsDiscard";
+// How many tabs just taken off screen keep painting, for instant switching back (see -setVisible:forView:).
+constexpr size_t kWarmHiddenTabs = 2;
 
 // Memory Saver on by default (Medium: a tab hidden for about 4 hours is unloaded), as ungoogled-chromium does. Only the DEFAULT
 // changes, so a person who turned it off keeps it off.
@@ -3817,6 +3820,9 @@ struct MelonTab {
   // down while web_contents is still alive: declared LAST so it is destroyed FIRST (members destroy
   // in reverse declaration order).
   base::ScopedClosureRunner capture_lock;
+  // Set once the shell has shown the tab: only those keep painting for a while after being hidden (a page made in the
+  // background never was on screen, so it has nothing worth keeping warm).
+  bool shown_once = false;
 
   // The live WebContents for this tab, whether Melon owns it (internal) or the host Browser does (web).
   content::WebContents* contents() const {
@@ -4265,6 +4271,9 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // Maps the NSView handed to the shell -> the owning tab. Keyed by the raw NSView pointer
   // (the WebContents' native view), which the shell passes back on every call.
   std::map<NSView*, std::unique_ptr<melon::MelonTab>> _tabs;
+  // The few tabs most recently taken off screen, newest first, that still hold their capture lock so switching back
+  // to them is instant (their last frame is there). Older hidden tabs let it go and get Chrome's hidden-tab treatment.
+  std::deque<NSView*> _warmHidden;
   // chrome:// WebUI tabs (settings/history/…) are hosted in the windowless host Browser's tab strip
   // (which OWNS the WebContents), so they're NOT in `_tabs`. We keep just their state observer here,
   // keyed by the WebContents' native view, so the WebUI page drives the same TabInfo (title/url/favicon)
@@ -5763,6 +5772,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   }
   // A DevTools front-end inspecting this view observes its WebContents — drop it first.
   _devToolsByInspectedView.erase(view);
+  std::erase(_warmHidden, view);
   auto it = _tabs.find(view);
   if (it == _tabs.end()) {
     return;
@@ -6018,7 +6028,9 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   if (!wc) {
     return;
   }
+  std::erase(_warmHidden, view);
   if (visible) {
+    tab->shown_once = true;
     // On screen: hold the capture lock so the page keeps painting even when the window is occluded or on another
     // macOS Space (see MelonTab::capture_lock).
     if (!tab->capture_lock) {
@@ -6030,10 +6042,19 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     wc->WasShown();
     wc->Focus();
   } else {
-    // Off screen: let it go. A held capture makes Chromium treat the page as visible, so a hidden tab would never be
-    // throttled, frozen or discarded by Memory Saver (and would hold a wake lock); worse, telling a DISCARDED page it
-    // is hidden while captured reloads it.
-    if (tab->capture_lock) {
+    // Off screen: a held capture makes Chromium treat the page as visible, so a hidden tab would never be throttled,
+    // frozen or discarded by Memory Saver (and would hold a wake lock); worse, telling a DISCARDED page it is hidden
+    // while captured reloads it. So it's let go, except for the last couple of tabs left: those keep painting so
+    // switching back shows the page at once instead of an empty card while the first new frame is made.
+    if (tab->capture_lock && tab->shown_once && !wc->WasDiscarded()) {
+      _warmHidden.push_front(view);
+      while (_warmHidden.size() > melon::kWarmHiddenTabs) {
+        if (melon::MelonTab* old = [self tabForView:_warmHidden.back()]; old && old->capture_lock) {
+          old->capture_lock.RunAndReset();
+        }
+        _warmHidden.pop_back();
+      }
+    } else if (tab->capture_lock) {
       tab->capture_lock.RunAndReset();
     }
     wc->WasHidden();
@@ -6057,9 +6078,14 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 }
 
 - (BOOL)discardView:(NSView*)view {
-  content::WebContents* wc = [self contentsForView:view];
+  melon::MelonTab* tab = [self tabForView:view];
+  content::WebContents* wc = tab ? tab->contents() : nullptr;
   if (!wc || wc->WasDiscarded()) {
     return NO;
+  }
+  // A warm tab still holds its capture, which would reload the page the moment it's discarded.
+  if (std::erase(_warmHidden, view) && tab->capture_lock) {
+    tab->capture_lock.RunAndReset();
   }
   // Through Chrome's tab lifecycle unit (the Memory Saver path) when the tab is in a host strip, so its discard
   // rules and bookkeeping apply; with WebContentsDiscard on this keeps the WebContents.
