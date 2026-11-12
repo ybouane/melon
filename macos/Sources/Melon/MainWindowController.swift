@@ -1460,7 +1460,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     @objc func copyURLCommand(_ sender: Any?) {
         guard let u = browser.activeURLString else { return }
-        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(u, forType: .string)
+        NSPasteboard.general.copyURL(u)
     }
 
     @objc func installAppCommand(_ sender: Any?) { WebAppsController.shared.installActiveTab() }
@@ -1510,10 +1510,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
     @objc func showPasswordsCommand(_ sender: Any?) { browser.newTab(url: URL(string: "chrome://password-manager")) }
 
-    @objc func showSettingsCommand(_ sender: Any?) {
+    @objc func showSettingsCommand(_ sender: Any?) { showSettings() }
+
+    /// Open Settings, on `pane` when given (otherwise where it was last left).
+    func showSettings(pane: SettingsDialog.Pane? = nil) {
         guard let window else { return }
         window.makeKeyAndOrderFront(nil)
-        SettingsDialog.present(over: window)
+        SettingsDialog.present(over: window, pane: pane)
     }
 
     @objc func helpCommand(_ sender: Any?) {

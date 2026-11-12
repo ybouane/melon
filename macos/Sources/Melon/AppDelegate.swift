@@ -88,7 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func checkForUpdatesCommand(_ sender: Any?) {
         Updater.shared.check(userInitiated: true)
-        active?.showSettingsCommand(nil)
+        active?.showSettings(pane: .about)   // About is where the update's progress shows
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
