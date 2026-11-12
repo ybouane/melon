@@ -59,6 +59,10 @@ struct SshCheckResult: Codable, Hashable {
     var error: String?
     var kind: String?
     var createdKey: String?
+    /// On "ssh-auth": the host takes a password or verification code.
+    var passwordAllowed: Bool?
+    /// Melon holds a password for this host until it quits.
+    var signedIn: Bool?
 }
 
 struct SshHostKey: Codable, Hashable { var type: String; var fingerprint: String }

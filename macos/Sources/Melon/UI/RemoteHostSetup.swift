@@ -5,11 +5,12 @@ import SwiftUI
 /// 1. **Host**: one field that searches the hosts Melon found (aliases in ~/.ssh/config, then machines from
 ///    known_hosts) or takes `user@host:port`. Picking one shows what OpenSSH resolves it to (`ssh -G`).
 /// 2. **Connection**: checked as soon as a host is chosen. A failure says what to do next: compare and trust a new
-///    host key (a changed one is refused), put this Mac's key on the host with the account password (used once,
-///    never kept), or try again.
+///    host key (a changed one is refused), sign in with the account password (kept in memory until Melon quits, as
+///    T3 Code does), optionally adding this Mac's key so it isn't asked again, or try again.
 /// 3. **Folder**: typed, or browsed on the host itself.
 ///
-/// Melon keeps no SSH credentials: everything goes through the system `ssh` with your config, keys and agent.
+/// Melon saves no SSH credentials: everything goes through the system `ssh` with your config, keys and agent, and
+/// ~/.ssh/config is one click away.
 struct RemoteHostSetup: View {
     @ObservedObject var model: AppModel
     @Binding var host: String
@@ -24,13 +25,14 @@ struct RemoteHostSetup: View {
     @State private var checking = false
     @State private var keys: [SshHostKey] = []
     @State private var password = ""
-    @State private var askingPassword = false
     @State private var browsing = false
     @State private var listing: RemoteDirListing?
     @State private var listingError: String?
     @State private var showHidden = false
     @State private var checkToken = 0
     @State private var setupError: String?
+    @State private var addKey = false
+    @State private var copiedKey = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -41,14 +43,28 @@ struct RemoteHostSetup: View {
                 step(3, "Project folder") { folderField }
                     .transition(.opacity)
             }
-            Text("Melon uses your ~/.ssh/config, keys and ssh-agent and stores no SSH credentials. Terminals, files and agents run on the host.")
-                .font(.system(size: 10.5)).foregroundStyle(DialogTheme.label).fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("Melon uses your ~/.ssh/config, keys and ssh-agent and saves no SSH credentials. Terminals, files and agents run on the host.")
+                    .font(.system(size: 10.5)).foregroundStyle(DialogTheme.label).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Button("Edit SSH Config…") { SshConfigFile.open() }
+                    .buttonStyle(.plain).font(.system(size: 10.5, weight: .medium)).foregroundStyle(accent)
+                    .help("Open ~/.ssh/config in your text editor. Hosts you add there show up here.")
+            }
         }
         .animation(Motion.anim(.easeOut(duration: 0.18)), value: host.isEmpty)
         .onAppear {
             model.loadSshHosts()
             query = host
             if !host.isEmpty { connect() }
+        }
+        // Signed in some other way (the password dialog a connection asked for): check again so this card catches up.
+        .onChange(of: hostReachable) { up in
+            if up && check?.ok == false && check?.kind == "ssh-auth" && !checking { connect() }
+        }
+        // Back from editing ~/.ssh/config: pick up the hosts that changed.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.loadSshHosts()
         }
     }
 
@@ -107,9 +123,15 @@ struct RemoteHostSetup: View {
         let list = matches
         VStack(alignment: .leading, spacing: 0) {
             if list.isEmpty {
-                Text(query.isEmpty ? "No hosts in ~/.ssh/config or known_hosts yet. Type user@host to add one."
-                                   : "Press Return to use “\(query)”.")
-                    .font(.system(size: 11.5)).foregroundStyle(DialogTheme.label).padding(10)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(query.isEmpty ? "No hosts in ~/.ssh/config or known_hosts yet. Type user@host, or add one to your SSH config."
+                                       : "Press Return to use “\(query)”.")
+                        .font(.system(size: 11.5)).foregroundStyle(DialogTheme.label)
+                    if query.isEmpty {
+                        Button("Edit SSH Config…") { SshConfigFile.open() }.buttonStyle(SoftButton(prominent: false)).controlSize(.small)
+                    }
+                }
+                .padding(10)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 1) {
@@ -204,6 +226,17 @@ struct RemoteHostSetup: View {
             } else if let c = check {
                 if c.ok {
                     statusLine("Connected" + (c.platform.map { " · \($0)" } ?? ""), icon: "checkmark.circle.fill", tint: .green)
+                    if c.signedIn == true && c.createdKey == nil {
+                        HStack(spacing: 6) {
+                            Text("Signed in with a password. Melon will ask again after you quit.")
+                                .font(.system(size: 11)).foregroundStyle(DialogTheme.label).fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 4)
+                            Button("Forget Password") {
+                                let h = host
+                                Task { await model.signOutSsh(h); connect() }
+                            }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(DialogTheme.label)
+                        }
+                    }
                     if let k = c.createdKey {
                         Text("Melon made a key for this Mac at \((k as NSString).abbreviatingWithTildeInPath) and added it to \(displayHost).")
                             .font(.system(size: 11)).foregroundStyle(DialogTheme.label).fixedSize(horizontal: false, vertical: true)
@@ -228,6 +261,11 @@ struct RemoteHostSetup: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DialogTheme.card))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(DialogTheme.stroke))
+    }
+
+    /// Some Space on this host is connected (the sidebar's status for it).
+    private var hostReachable: Bool {
+        !host.isEmpty && model.remoteConn.values.contains { $0.host == host && $0.state == .connected }
     }
 
     private var displayHost: String { host.hasPrefix("ssh://") ? String(host.dropFirst(6)) : host }
@@ -276,41 +314,62 @@ struct RemoteHostSetup: View {
         }
     }
 
+    private var account: String {
+        resolved.map { $0.user.isEmpty ? displayHost : "\($0.user)@\($0.hostName)" } ?? displayHost
+    }
+
     @ViewBuilder private func keySetup(_ c: SshCheckResult) -> some View {
-        statusLine("\(displayHost) doesn't accept this Mac's key yet", icon: "key.fill", tint: .orange)
-        message("Melon signs in with SSH keys, never a stored password. Enter the account password once and Melon will add this Mac's key to the host (making one if needed), the way `ssh-copy-id` does. The password isn't kept.")
-        if askingPassword {
+        if c.passwordAllowed == true {
+            // T3 Code's way: the password, in the app, for this session. Adding this Mac's key is the optional extra
+            // that stops it being asked for again after a restart.
+            statusLine("\(displayHost) needs a password", icon: "lock.fill", tint: .orange)
+            message("None of this Mac's SSH keys are accepted there. Sign in with the account password, as you would in Terminal. Melon keeps it until you quit and never saves it.")
             HStack(spacing: 8) {
-                SecureField("Password for \(resolved.map { $0.user.isEmpty ? displayHost : "\($0.user)@\($0.hostName)" } ?? displayHost)", text: $password)
-                    .textFieldStyle(.roundedBorder).onSubmit(installKey)
-                Button("Add Key", action: installKey).buttonStyle(SoftButton(prominent: true)).controlSize(.small)
+                SecureField("Password for \(account)", text: $password)
+                    .textFieldStyle(.roundedBorder).onSubmit(signIn)
+                Button(addKey ? "Add Key" : "Sign In", action: signIn).buttonStyle(SoftButton(prominent: true)).controlSize(.small)
                     .disabled(password.isEmpty || checking)
             }
+            Toggle(isOn: $addKey) {
+                Text("Also add this Mac's key to \(displayHost), so it won't ask again")
+                    .font(.system(size: 11)).foregroundStyle(DialogTheme.secondary)
+            }
+            .toggleStyle(.checkbox).controlSize(.small)
+            .help("Runs ssh-copy-id with this password, making a key at ~/.ssh/id_ed25519 first if this Mac has none.")
+            if let e = setupError {
+                Text(e).font(.system(size: 11)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
         } else {
+            statusLine("\(displayHost) doesn't accept this Mac's key", icon: "key.fill", tint: .orange)
+            message("The host only takes SSH keys. Add this Mac's public key to ~/.ssh/authorized_keys on the host, or point its entry in your SSH config at the right key with IdentityFile.")
             HStack(spacing: 8) {
-                Button("Set Up Key Access…") { askingPassword = true }.buttonStyle(SoftButton(prominent: true)).controlSize(.small)
+                if let key = SshConfigFile.publicKey {
+                    Button(copiedKey ? "Copied" : "Copy This Mac's Public Key") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(key + "\n", forType: .string)
+                        copiedKey = true
+                    }.buttonStyle(SoftButton(prominent: false)).controlSize(.small)
+                }
+                Button("Edit SSH Config…") { SshConfigFile.open() }.buttonStyle(SoftButton(prominent: false)).controlSize(.small)
                 retryButton
             }
         }
-        if let e = setupError, askingPassword {
-            Text(e).font(.system(size: 11)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-        }
     }
 
-    private func installKey() {
-        let pw = password, h = host
+    private func signIn() {
+        let pw = password, h = host, withKey = addKey
         guard !pw.isEmpty else { return }
         password = ""
         checking = true
         checkToken += 1
         let token = checkToken
         Task {
-            let r = await model.setupSshKey(h, password: pw)
+            let r = withKey ? await model.setupSshKey(h, password: pw) : await model.signInSsh(h, password: pw)
             guard token == checkToken else { return }
             checking = false
             check = r
             setupError = r.ok ? nil : r.error
-            if r.ok { askingPassword = false }
+            if r.ok && browsing && listing == nil { load(path.isEmpty ? "~" : path) }
         }
     }
 

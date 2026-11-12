@@ -89,7 +89,10 @@ final class AppModel: ObservableObject {
         client.onConnected = { [weak self] up in
             Task { @MainActor in
                 self?.connected = up
-                if up { await self?.refresh() }
+                if up {
+                    await self?.refresh()
+                    await self?.showPendingSshPasswords()
+                }
             }
         }
         client.onEvent = { [weak self] event, payload in
@@ -211,6 +214,16 @@ final class AppModel: ObservableObject {
                let list = try? JSONDecoder().decode([RemoteConn].self, from: data) {
                 applyRemote(list)
             }
+        case "ssh.passwordRequest":
+            // A connection to a host was refused and a password would get in: ask for it, the way ssh would in Terminal.
+            if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+               let id = obj["requestId"] as? String, let host = obj["host"] as? String {
+                askSshPassword(id: id, host: host, attempt: (obj["attempt"] as? Int) ?? 1)
+            }
+        case "ssh.passwordSettled":
+            if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any], let id = obj["requestId"] as? String {
+                SshPasswordPrompt.dismiss(id: id)
+            }
         case "notify":
             if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
                let title = obj["title"] as? String {
@@ -288,6 +301,26 @@ final class AppModel: ObservableObject {
     func setupSshKey(_ host: String, password: String) async -> SshCheckResult {
         (await client.tryCall("ssh.setupKey", params: ["host": host, "password": password], as: SshCheckResult.self))
             ?? SshCheckResult(ok: false, error: "Melon's background service didn't answer.", kind: "ssh")
+    }
+    /// Sign in with the account password for this session: the Core keeps it in memory and uses it for every connection.
+    func signInSsh(_ host: String, password: String) async -> SshCheckResult {
+        (await client.tryCall("ssh.signIn", params: ["host": host, "password": password], as: SshCheckResult.self))
+            ?? SshCheckResult(ok: false, error: "Melon's background service didn't answer.", kind: "ssh")
+    }
+    func signOutSsh(_ host: String) async {
+        _ = await client.tryCall("ssh.signOut", params: ["host": host], as: [String: Bool].self)
+    }
+    private func askSshPassword(id: String, host: String, attempt: Int) {
+        SshPasswordPrompt.present(id: id, host: host, attempt: attempt, model: self) { [client] pw in
+            Task { _ = await client.tryCall("ssh.answerPassword", params: ["requestId": id, "password": pw ?? NSNull()], as: [String: Bool].self) }
+        }
+    }
+    /// A request made while the event stream was down would otherwise wait unseen until it timed out.
+    private func showPendingSshPasswords() async {
+        struct Req: Decodable { var requestId: String; var host: String; var attempt: Int }
+        for r in await client.tryCall("ssh.pendingPasswords", as: [Req].self) ?? [] {
+            askSshPassword(id: r.requestId, host: r.host, attempt: r.attempt)
+        }
     }
     func listRemoteDir(_ host: String, _ path: String) async -> RemoteDirListing? {
         await client.tryCall("ssh.listDir", params: ["host": host, "path": path], as: RemoteDirListing.self)
