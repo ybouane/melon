@@ -106,11 +106,13 @@ enum SshConfigFile {
     }
 }
 
-/// SSH passwords the person chose to remember, one Keychain item per host (service "com.melon.ssh", account = the host
+/// SSH passwords the person chose to remember, one Keychain item per host (service "surf.melon.ssh", account = the host
 /// as the Space names it). Only the app reads them, and only when a connection asks; the Core still holds a password in
 /// memory only. Isolated test runs (`MELON_MOCK_KEYCHAIN=1`) use a 0600 file instead.
 enum SshPasswordStore {
-    private static let service = "com.melon.ssh"
+    private static let service = "surf.melon.ssh"
+    /// Items saved by 156.0.8078.47-d/-e under the old com.melon.ssh name are moved over once per run.
+    private static let renamed: Void = KeychainRename.move(from: "com.melon.ssh", to: service)
     private static var mock: Bool { ProcessInfo.processInfo.environment["MELON_MOCK_KEYCHAIN"] == "1" }
     private static var mockFile: URL { AppPaths.support.appendingPathComponent("ssh-passwords.json") }
 
@@ -129,6 +131,7 @@ enum SshPasswordStore {
     /// Whether one is stored, without reading it (so no Keychain access prompt).
     static func has(_ host: String) -> Bool {
         if mock { return mockMap()[host] != nil }
+        _ = renamed
         var q = base(host)
         q[kSecReturnAttributes as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne

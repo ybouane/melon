@@ -161,7 +161,8 @@ struct CloudSession: Codable, Equatable {
 }
 
 enum CloudSessionStore {
-    private static let service = "com.melon.cloud"
+    private static let service = "surf.melon.cloud"
+    private static var renamed = false
     private static let account = "session"
     private static var mock: Bool { ProcessInfo.processInfo.environment["MELON_MOCK_KEYCHAIN"] == "1" }
     private static var mockFile: URL { AppPaths.support.appendingPathComponent("cloud/session.json") }
@@ -170,6 +171,7 @@ enum CloudSessionStore {
         let data: Data?
         if mock { data = try? Data(contentsOf: mockFile) }
         else {
+            if !renamed { renamed = true; KeychainRename.move(from: "com.melon.cloud", to: service) }
             var q = base(); q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne
             var out: CFTypeRef?
             data = SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess ? out as? Data : nil

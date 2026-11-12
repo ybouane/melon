@@ -180,19 +180,19 @@ ${CLOUD_PLIST}  <!-- Declare Melon as a WEB BROWSER (handles http/https) so macO
   <key>UTExportedTypeDeclarations</key>
   <array>
     <dict>
-      <key>UTTypeIdentifier</key><string>com.melon.tab</string>
+      <key>UTTypeIdentifier</key><string>surf.melon.tab</string>
       <key>UTTypeDescription</key><string>Melon Tab</string>
       <key>UTTypeConformsTo</key><array><string>public.data</string></array>
       <key>UTTypeTagSpecification</key><dict/>
     </dict>
     <dict>
-      <key>UTTypeIdentifier</key><string>com.melon.space</string>
+      <key>UTTypeIdentifier</key><string>surf.melon.space</string>
       <key>UTTypeDescription</key><string>Melon Space</string>
       <key>UTTypeConformsTo</key><array><string>public.data</string></array>
       <key>UTTypeTagSpecification</key><dict/>
     </dict>
     <dict>
-      <key>UTTypeIdentifier</key><string>com.melon.splitgroup</string>
+      <key>UTTypeIdentifier</key><string>surf.melon.splitgroup</string>
       <key>UTTypeDescription</key><string>Melon Split View</string>
       <key>UTTypeConformsTo</key><array><string>public.data</string></array>
       <key>UTTypeTagSpecification</key><dict/>

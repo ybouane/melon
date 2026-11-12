@@ -18,6 +18,7 @@ struct Credential: Codable, Identifiable, Equatable {
 enum LegacyPasswordStore {
     static let file = AppPaths.support.appendingPathComponent("passwords.dat")
     static let neverFile = AppPaths.support.appendingPathComponent("passwords-never.json")
+    // Its old name on purpose: this reader exists only to find the item a pre-2026 Melon saved under it.
     private static let keyService = "com.melon.browser.passwords"
     private static let keyAccount = "master-key-v1"
 

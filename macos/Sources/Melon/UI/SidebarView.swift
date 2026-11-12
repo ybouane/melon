@@ -933,15 +933,15 @@ struct AgentStatusDot: View {
 extension UTType {
     /// Private drag type for a Melon tab. Using a CUSTOM type (not `public.text`) is what lets a tab be
     /// dragged onto the CONTENT area to split: the Chromium web view accepts `public.text` and swallows
-    /// the drag, but it ignores `com.melon.tab`, so the drag falls through to `TabHostView`. The sidebar
+    /// the drag, but it ignores `surf.melon.tab`, so the drag falls through to `TabHostView`. The sidebar
     /// reorder/pin/folder drops use the same type, so one drag serves every destination.
-    static let melonTab = UTType(exportedAs: "com.melon.tab")
+    static let melonTab = UTType(exportedAs: "surf.melon.tab")
     /// Private drag type for reordering Spaces in the bottom switcher (declared in Info.plist alongside
-    /// com.melon.tab). Custom (not public.text) so a space drag never leaks into web/text drop targets.
-    static let melonSpace = UTType(exportedAs: "com.melon.space")
+    /// surf.melon.tab). Custom (not public.text) so a space drag never leaks into web/text drop targets.
+    static let melonSpace = UTType(exportedAs: "surf.melon.space")
     /// A whole split group dragged by its sidebar pill (declared in Info.plist too). Its own type, so pane edges and
-    /// web pages, which take `com.melon.tab`, ignore it.
-    static let melonSplitGroup = UTType(exportedAs: "com.melon.splitgroup")
+    /// web pages, which take `surf.melon.tab`, ignore it.
+    static let melonSplitGroup = UTType(exportedAs: "surf.melon.splitgroup")
 }
 
 /// The space being dragged in the switcher — set synchronously in `.onDrag` (the async item-provider load
@@ -1256,9 +1256,9 @@ private struct TabRow: View {
         }
     }
 
-    /// The drag payload for a sidebar tab: the UUID string under the CUSTOM `com.melon.tab` type only
+    /// The drag payload for a sidebar tab: the UUID string under the CUSTOM `surf.melon.tab` type only
     /// (NOT `public.text`). One representation now serves every destination — sidebar reorder/pin/folder
-    /// AND content-area split — because all of them match on `com.melon.tab`, while the Chromium web view
+    /// AND content-area split — because all of them match on `surf.melon.tab`, while the Chromium web view
     /// (which only accepts text/url/file) ignores it and lets a content-area drop fall through to split.
     static func dragProvider(for id: UUID) -> NSItemProvider {
         let s = id.uuidString
@@ -1270,7 +1270,7 @@ private struct TabRow: View {
         return p
     }
 
-    /// Pull the dragged tab's UUID out of the `com.melon.tab` drop providers and hand it to `apply` on
+    /// Pull the dragged tab's UUID out of the `surf.melon.tab` drop providers and hand it to `apply` on
     /// the main thread. Returns true synchronously so SwiftUI accepts the drop.
     @discardableResult
     static func loadDraggedID(_ providers: [NSItemProvider], _ apply: @escaping (UUID) -> Void) -> Bool {

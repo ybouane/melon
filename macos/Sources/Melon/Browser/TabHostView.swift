@@ -40,7 +40,7 @@ final class TabHostView: NSView {
 
     /// The pasteboard type a sidebar tab drag carries; only Melon tab drags reach this destination, so
     /// page text/file drops pass through to the web view untouched.
-    static let tabDragType = NSPasteboard.PasteboardType("com.melon.tab")
+    static let tabDragType = NSPasteboard.PasteboardType("surf.melon.tab")
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -952,7 +952,7 @@ final class DragHostingView<V: View>: NSHostingView<V> {
     var titleStrip: CGFloat = Theme.headerDragStrip
 
     /// Set by the hosting `PaneView`: the tab this header represents. When non-nil this header is ENTIRELY a
-    /// TAB drag handle — dragging anywhere on it past a small threshold starts a `com.melon.tab` drag
+    /// TAB drag handle — dragging anywhere on it past a small threshold starts a `surf.melon.tab` drag
     /// (handled in AppKit so it NEVER moves the window). Clicks pass through to SwiftUI (URL prompt / buttons).
     var dragTabID: (() -> UUID?)?
     /// Set by `PaneView`: the floating drag IMAGE — the tab's sidebar "tab entry" (favicon + title pill), so
@@ -1004,13 +1004,13 @@ final class DragHostingView<V: View>: NSHostingView<V> {
 
     override func mouseUp(with event: NSEvent) { pressOrigin = nil; super.mouseUp(with: event) }
 
-    /// Lift the tab out as a `com.melon.tab` drag — the SAME drag every target accepts (pane edges → grid
+    /// Lift the tab out as a `surf.melon.tab` drag — the SAME drag every target accepts (pane edges → grid
     /// rearrange, sidebar → reorder/detach/combine), with the tab's sidebar-entry image as the placeholder.
     /// Esc or a drop on nothing animates it back (only a committed drop moves it).
     private func beginTabDrag(_ id: UUID, with event: NSEvent) {
         TabDragState.dragged = id
         let pb = NSPasteboardItem()
-        pb.setData(Data(id.uuidString.utf8), forType: NSPasteboard.PasteboardType("com.melon.tab"))
+        pb.setData(Data(id.uuidString.utf8), forType: NSPasteboard.PasteboardType("surf.melon.tab"))
         let item = NSDraggingItem(pasteboardWriter: pb)
         let img = dragImageProvider?() ?? headerSnapshot()
         let size = img?.size ?? NSSize(width: max(120, bounds.width * 0.8), height: bounds.height)

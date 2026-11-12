@@ -8,13 +8,16 @@ import Security
 /// dev identity (and the Developer ID identity in release) keeps the item's ACL valid across rebuilds, so
 /// macOS doesn't re-prompt on every launch.
 enum Keychain {
-    private static let service = "com.melon.secrets"
+    private static let service = "surf.melon.secrets"
     private static let account = "master-key"
 
     /// Read the existing master key, or create + store a fresh 32-byte one. Returns it base64-encoded for
     /// passing to the Core via the `MELON_SECRET_KEY` env var. Returns nil only if the keychain is
     /// unavailable (e.g. an unsigned binary on a locked keychain) — the Core then falls back to a 0600 file.
     static func masterKeyBase64() -> String? {
+        // Named after the bundle id since 2026-11; carry the key over from its old name first, or every stored secret
+        // would become unreadable.
+        KeychainRename.move(from: "com.melon.secrets", to: service)
         if let existing = read() { return existing.base64EncodedString() }
         var bytes = [UInt8](repeating: 0, count: 32)
         guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return nil }
@@ -51,5 +54,47 @@ enum Keychain {
                                  [kSecValueData as String: data] as CFDictionary) == errSecSuccess
         }
         return status == errSecSuccess
+    }
+}
+
+/// Keychain items were named com.melon.* before the bundle id became surf.melon.browser. Moving one keeps what it holds:
+/// each item under the old service is copied to the new service (same account, data and accessibility), then deleted.
+/// Nothing happens when there is nothing under the old name; an item already under the new name is left as it is.
+enum KeychainRename {
+    static func move(from old: String, to new: String) {
+        // The macOS keychain can't return several items' data in one query: list them, then read each.
+        let find: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: old,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+            kSecReturnAttributes as String: true,
+        ]
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(find as CFDictionary, &out) == errSecSuccess, let items = out as? [[String: Any]] else { return }
+        for item in items {
+            guard let account = item[kSecAttrAccount as String] as? String else { continue }
+            let read: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: old,
+                kSecAttrAccount as String: account,
+                kSecMatchLimit as String: kSecMatchLimitOne,
+                kSecReturnData as String: true,
+            ]
+            var value: CFTypeRef?
+            guard SecItemCopyMatching(read as CFDictionary, &value) == errSecSuccess, let data = value as? Data else { continue }
+            var add: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: new,
+                kSecAttrAccount as String: account,
+                kSecValueData as String: data,
+            ]
+            if let acc = item[kSecAttrAccessible as String] { add[kSecAttrAccessible as String] = acc }
+            if let label = item[kSecAttrLabel as String] { add[kSecAttrLabel as String] = label }
+            let status = SecItemAdd(add as CFDictionary, nil)
+            // Only drop the old item once the new one exists (added now, or already there).
+            guard status == errSecSuccess || status == errSecDuplicateItem else { continue }
+            SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: old,
+                           kSecAttrAccount as String: account] as CFDictionary)
+        }
     }
 }

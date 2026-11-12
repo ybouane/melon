@@ -27,7 +27,7 @@ final class ScreenRecorder: NSObject, ObservableObject {
     private var outputURL: URL?
     private var startDate: Date?
     private var ticker: Timer?
-    private let sampleQueue = DispatchQueue(label: "com.melon.screenrecorder.samples")
+    private let sampleQueue = DispatchQueue(label: "surf.melon.screenrecorder.samples")
     /// Strong-held: SCStreamConfiguration.backgroundColor is `unowned(unsafe)`, so the CGColor must be
     /// retained for the stream's lifetime or it dangles.
     private let captureBackground = CGColor(srgbRed: 0x10 / 255, green: 0x10 / 255, blue: 0x12 / 255, alpha: 1)
