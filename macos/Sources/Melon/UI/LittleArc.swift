@@ -77,8 +77,7 @@ final class LittleArcController: NSObject, NSWindowDelegate {
             split: { [weak self] in self?.splitTapped() },
             copy: { [weak self] in
                 guard let self else { return }
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(self.url.absoluteString, forType: .string)
+                NSPasteboard.general.copyURL(self.url.absoluteString)
             }))
         let container = PeekContainer(toolbar: makeToolbar(), content: host.view, rail: rail, railWidth: railW)
         container.frame = NSRect(origin: .zero, size: frame(over: parent).size)

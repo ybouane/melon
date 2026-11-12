@@ -105,7 +105,7 @@ private struct ConnectionsView: View {
                                 if let img = QRImage.make(p.url) { Image(nsImage: img).interpolation(.none).resizable().frame(width: 150, height: 150).background(.white).cornerRadius(6) }
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(p.url).font(.system(size: 10.5, design: .monospaced)).textSelection(.enabled).lineLimit(5)
-                                    Button("Copy link") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(p.url, forType: .string) }
+                                    Button("Copy link") { NSPasteboard.general.copyURL(p.url) }
                                 }
                             }
                         }

@@ -517,7 +517,7 @@ final class BrowserModel: ObservableObject {
     }
     func copyLink(_ id: UUID) {
         guard let t = tabs.first(where: { $0.id == id }), !t.url.isEmpty else { return }
-        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(t.url, forType: .string)
+        NSPasteboard.general.copyURL(t.url)
     }
     func closeOthers(_ id: UUID) {
         for t in tabs where t.id != id { closeTab(t.id) }
@@ -1646,5 +1646,18 @@ extension BrowserModel {
         let newFolders = sorted(folders, { $0.id }, folderOrder)
         if newFolders.map(\.id) != folders.map(\.id) { folders = newFolders }
         persistSession()
+    }
+}
+
+extension NSPasteboard {
+    /// Put a URL on the clipboard as one clean line: no surrounding whitespace, no line breaks or tabs anywhere (a URL
+    /// pasted from a wrapped page or a terminal can carry them), and any space left inside percent-encoded.
+    func copyURL(_ raw: String) {
+        let clean = raw.unicodeScalars.filter { !CharacterSet.newlines.contains($0) && $0 != "\t" }
+        let s = String(String.UnicodeScalarView(clean)).trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: " ", with: "%20")
+        guard !s.isEmpty else { return }
+        clearContents()
+        setString(s, forType: .string)
     }
 }

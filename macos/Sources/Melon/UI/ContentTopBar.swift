@@ -193,7 +193,7 @@ struct PaneHeader: View {
 
     private func copyURL() {
         guard let u = info?.url, !u.isEmpty else { return }
-        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(u, forType: .string)
+        NSPasteboard.general.copyURL(u)
     }
 
     private var hasURL: Bool { !(info?.url.isEmpty ?? true) }
