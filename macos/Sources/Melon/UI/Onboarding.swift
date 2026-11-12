@@ -70,7 +70,7 @@ final class OnboardingWindow: NSWindow {
         hasShadow = true
         isMovableByWindowBackground = true
         isReleasedWhenClosed = false
-        appearance = NSAppearance(named: .darkAqua)
+        appearance = NSAppearance(named: .aqua)   // melon.surf is light
         title = "Welcome to Melon"
     }
 
@@ -81,17 +81,27 @@ final class OnboardingWindow: NSWindow {
 
     func setContent(_ view: some View) {
         let frame = NSRect(origin: .zero, size: self.frame.size)
-        let blur = NSVisualEffectView(frame: frame)
-        blur.material = .hudWindow
-        blur.blendingMode = .behindWindow
-        blur.state = .active
-        // The window server draws the blur and derives the window's shadow from this mask, so both get the rounded
-        // corners (a layer corner radius alone leaves the blur, and the shadow, square).
-        blur.maskImage = Self.roundedMask(radius: Self.radius)
+        // The desktop behind is blurred by the system: Liquid Glass on macOS 26 and later, the light material before.
+        // At full strength — a see-through blur view shows the desktop unblurred, which reads as no glass at all.
+        let blur: NSView
+        if #available(macOS 26, *) {
+            let glass = NSGlassEffectView(frame: frame)
+            glass.cornerRadius = Self.radius
+            glass.tintColor = NSColor(Brand.bg).withAlphaComponent(0.35)
+            glass.appearance = NSAppearance(named: .aqua)
+            blur = glass
+        } else {
+            let v = NSVisualEffectView(frame: frame)
+            v.material = .popover
+            v.blendingMode = .behindWindow
+            v.state = .active
+            // The window server draws the blur and derives the window's shadow from this mask, so both get the
+            // rounded corners (a layer corner radius alone leaves the blur, and the shadow, square).
+            v.maskImage = Self.roundedMask(radius: Self.radius)
+            blur = v
+        }
         blur.autoresizingMask = [.width, .height]
-        // Lighter than the material alone, so the desktop shows through.
-        blur.alphaValue = 0.72
-        let host = NSHostingView(rootView: view.environment(\.colorScheme, .dark))
+        let host = NSHostingView(rootView: view.environment(\.colorScheme, .light))
         host.frame = frame
         host.autoresizingMask = [.width, .height]
         host.wantsLayer = true
@@ -339,19 +349,19 @@ private struct Backdrop: View {
     private func blobs(_ i: Int) -> [DitherField.Blob] {
         let t = CGFloat(i)
         return [
-            .init(x: 0.12 + 0.05 * sin(t * 1.3), y: 0.05 + 0.04 * cos(t), r: 0.85, color: 0x6FAE7F, strength: 0.62),
-            .init(x: 0.95 - 0.04 * cos(t * 0.9), y: 1.02 - 0.05 * sin(t * 1.1), r: 0.8, color: 0xEE6A50, strength: 0.5),
-            .init(x: 0.62 + 0.08 * sin(t * 0.7), y: -0.12, r: 0.42, color: 0xE8E3D4, strength: 0.22),
+            .init(x: 0.12 + 0.05 * sin(t * 1.3), y: 0.05 + 0.04 * cos(t), r: 0.85, color: Brand.field, strength: 0.8),
+            .init(x: 0.95 - 0.04 * cos(t * 0.9), y: 1.02 - 0.05 * sin(t * 1.1), r: 0.8, color: 0xC9583F, strength: 0.32),
+            .init(x: 0.62 + 0.08 * sin(t * 0.7), y: -0.12, r: 0.42, color: 0x5F6863, strength: 0.18),
         ]
     }
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Brand.bg.opacity(0.3), Brand.bg.opacity(0.46)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [Brand.bg.opacity(0.32), Brand.bg.opacity(0.5)], startPoint: .top, endPoint: .bottom)
             DitherField(blobs: blobs(step), cell: 3)
                 .id(step)
                 .transition(.opacity)
-                .opacity(0.34)
+                .opacity(0.55)
                 .mask(LinearGradient(colors: [.black, .black.opacity(0.55), .black], startPoint: .top, endPoint: .bottom))
         }
         .animation(Motion.anim(.easeInOut(duration: 0.7)), value: step)

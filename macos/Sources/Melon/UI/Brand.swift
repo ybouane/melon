@@ -2,23 +2,25 @@ import AppKit
 import CoreText
 import SwiftUI
 
-/// melon.surf's look, for the places Melon speaks as the brand (the first-run guide): the site's dark "orchard"
-/// palette, Instrument Serif for display type and Inter for text (bundled in Resources/Fonts), and its Bayer-dithered
-/// glows. Everywhere else the app keeps the system's type and the Space's colors.
+/// melon.surf's look, for the places Melon speaks as the brand (the first-run guide): the palette the site is served
+/// with (its "graphite" look in light mode), Instrument Serif for display type and Inter for text (bundled in
+/// Resources/Fonts), and its Bayer-dithered field. Everywhere else the app keeps the system's type and the Space's colors.
 enum Brand {
-    static let bg = Color(hex: 0x0A0C0B)
-    static let fg = Color(hex: 0xEBE6DA)
+    static let bg = Color(hex: 0xF5F5F3)
+    static let fg = Color(hex: 0x1A1B1D)
     static let fgSoft = fg.opacity(0.78)
     static let muted = fg.opacity(0.56)
-    static let dim = fg.opacity(0.34)
+    static let dim = fg.opacity(0.36)
     static let line = fg.opacity(0.09)
-    static let line2 = fg.opacity(0.17)
-    static let glass = Color(red: 20 / 255, green: 25 / 255, blue: 22 / 255).opacity(0.5)
-    static let glassHi = fg.opacity(0.045)
-    static let rind = Color(hex: 0x6FAE7F)
-    static let rindLight = Color(hex: 0x9DD9C4)
-    static let flesh = Color(hex: 0xEE6A50)
-    static let cream = Color(hex: 0xE8E3D4)
+    static let line2 = fg.opacity(0.16)
+    static let glass = Color.white.opacity(0.7)
+    static let glassHi = Color.black.opacity(0.035)
+    static let rind = Color(hex: 0x5F6863)
+    static let rindLight = Color(hex: 0x8A938E)
+    static let flesh = Color(hex: 0xC9583F)
+    static let cream = Color(hex: 0xFFFFFF)
+    /// The site's dither-field ink in this look.
+    static let field: UInt32 = 0xD6D8D9
 
     private static var registered = false
 
@@ -142,7 +144,7 @@ struct DitherField: View {
 
 // MARK: - Buttons and cards
 
-/// The site's solid button: cream on ink, with a soft glow; it lifts a point on hover.
+/// The site's solid button: ink with light text and a soft shadow; it lifts a point on hover.
 struct BrandSolidButton: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @State private var hover = false
@@ -152,7 +154,7 @@ struct BrandSolidButton: ButtonStyle {
             .font(Brand.sans(14.5, .medium))
             .foregroundStyle(Brand.bg)
             .padding(.horizontal, 22).frame(height: 42)
-            .background(Capsule().fill(hover && enabled ? Color.white : Brand.fg))
+            .background(Capsule().fill(hover && enabled ? Brand.fg.opacity(0.86) : Brand.fg))
             .shadow(color: Brand.fg.opacity(enabled ? (hover ? 0.32 : 0.22) : 0), radius: 18, y: 8)
             .contentShape(Capsule())
             .offset(y: hover && enabled && !configuration.isPressed ? -1 : 0)
