@@ -86,6 +86,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func requestFeatureCommand(_ sender: Any?) { FeedbackWindowController.present(kind: .feature) }
     @objc func showLogsCommand(_ sender: Any?) { Diagnostics.shared.revealLogs() }
 
+    /// ⌘Q is held to quit, as in Chrome (see QuitConfirm); a click on the menu item quits at once.
+    @objc func quitCommand(_ sender: Any?) { QuitConfirm.quit() }
+    @objc func toggleWarnBeforeQuittingCommand(_ sender: Any?) {
+        QuitConfirm.enabled.toggle()
+        (sender as? NSMenuItem)?.state = QuitConfirm.enabled ? .on : .off
+    }
+
     @objc func checkForUpdatesCommand(_ sender: Any?) {
         Updater.shared.check(userInitiated: true)
         active?.showSettings(pane: .about)   // About is where the update's progress shows
@@ -114,7 +121,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(appMenu, "Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option])
         add(appMenu, "Show All", #selector(NSApplication.unhideAllApplications(_:)))
         appMenu.addItem(.separator())
-        add(appMenu, "Quit Melon", #selector(NSApplication.terminate(_:)), "q")
+        let warn = add(appMenu, "Warn Before Quitting (⌘Q)", #selector(AppDelegate.toggleWarnBeforeQuittingCommand(_:)), target: self)
+        warn.state = QuitConfirm.enabled ? .on : .off
+        add(appMenu, "Quit Melon", #selector(AppDelegate.quitCommand(_:)), "q", target: self)
 
         // File
         let file = sub(main, "File")

@@ -1127,7 +1127,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         case (false, "="), (false, "+"), (true, "="): browser.zoomIn()
         case (false, "-"): browser.zoomOut()
         case (false, "m"): window?.performMiniaturize(nil)
-        case (false, "q"): NSApplication.shared.terminate(nil)
+        case (false, "q"): QuitConfirm.quit()   // held to quit, as in Chrome
         case (false, "1"), (false, "2"), (false, "3"), (false, "4"), (false, "5"),
              (false, "6"), (false, "7"), (false, "8"), (false, "9"):
             if let n = Int(key) { browser.selectTab(number: n) }
