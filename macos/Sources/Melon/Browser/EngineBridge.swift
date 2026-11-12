@@ -92,6 +92,13 @@ final class EngineBridge {
     /// terminal/agent input is typeable immediately after switching, without a click); on hide, mark
     /// the page hidden. Optional (older frameworks may not export it).
     @objc optional func setVisible(_ visible: Bool, forView view: NSView)
+    /// Memory Saver (Chrome's tab discarding; on by default, as in ungoogled-chromium): tabs hidden for hours are unloaded in
+    /// place and reload when shown. Optional (older frameworks don't have it).
+    @objc optional func memorySaverEnabled() -> Bool
+    @objc optional func setMemorySaverEnabled(_ enabled: Bool)
+    /// Unload a page now, as Memory Saver would (its rules still apply). It reloads in place when next shown.
+    @objc optional func discardView(_ view: NSView) -> Bool
+    @objc optional func isViewDiscarded(_ view: NSView) -> Bool
     func goBack(in view: NSView)
     func goForward(in view: NSView)
     /// The session history for `view`, oldest→newest. Each entry: @{ "title", "url", "offset" } where

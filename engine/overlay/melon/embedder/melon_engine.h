@@ -246,6 +246,14 @@ NS_ASSUME_NONNULL_BEGIN
 // Tab visibility/focus: on show, WasShown() (fires the page's visibilitychange) + Focus() (gives the
 // page keyboard focus so a terminal/agent input is ready to type without a click); on hide, WasHidden().
 - (void)setVisible:(BOOL)visible forView:(NSView*)view;
+// Memory Saver (Chrome's tab discarding, on by default in Melon as in ungoogled-chromium): tabs hidden for hours are unloaded in
+// place (the WebContents, its history and the shell's view are kept) and reload when shown again.
+- (BOOL)memorySaverEnabled;
+- (void)setMemorySaverEnabled:(BOOL)enabled;
+// Unload `view`'s page now, the way Memory Saver would (Chrome's discard rules still apply: audio, capture, unsaved
+// forms… keep it). Returns whether it was discarded. It reloads in place when next shown.
+- (BOOL)discardView:(NSView*)view;
+- (BOOL)isViewDiscarded:(NSView*)view;
 - (void)goBackIn:(NSView*)view;
 - (void)goForwardIn:(NSView*)view;
 // The session history for `view`, oldest→newest. Each entry: @{ @"title": NSString, @"url": NSString,

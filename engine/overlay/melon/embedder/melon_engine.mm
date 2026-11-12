@@ -270,6 +270,8 @@
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
+#include "components/performance_manager/public/user_tuning/prefs.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"  // DevTools dock-side default (devtools.preferences)
@@ -446,6 +448,22 @@ static NSString* MelonCharForKeyCode(ui::KeyboardCode code) {
 #pragma mark - Inspect Element (DevTools without a chrome Browser)
 
 namespace melon {
+
+// Tab lifecycle, following ungoogled-chromium: freeze hidden tabs beyond the few most recently used, and discard in place (the
+// WebContents survives, which the shell's views rely on). Memory Saver itself is a pref, defaulted on below.
+constexpr char kTabLifecycleFeatures[] = "InfiniteTabsFreezing,WebContentsDiscard";
+
+// Memory Saver on by default (Medium: a tab hidden for about 4 hours is unloaded), as ungoogled-chromium does. Only the DEFAULT
+// changes, so a person who turned it off keeps it off.
+void ApplyTabLifecycleDefaults() {
+  PrefService* ls = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!ls) {
+    return;
+  }
+  using performance_manager::user_tuning::prefs::MemorySaverModeState;
+  ls->SetDefaultPrefValue(performance_manager::user_tuning::prefs::kMemorySaverModeState,
+                          base::Value(static_cast<int>(MemorySaverModeState::kEnabled)));
+}
 // Open DevTools to inspect the element at (x, y) in `frame`, in a way that NEVER crashes the bare
 // embedded WebContents (which has no chrome Browser/BrowserView). Defined below; declared here so
 // the context-menu controller (above the `melon` namespace block) can call it.
@@ -2278,6 +2296,10 @@ MelonArgv& GetMelonArgv() {
     // in a second switch. CalculateNativeWinOcclusion drives the OS occlusion tracker that would
     // mark an off-Space/occluded window OCCLUDED and stop the WebContents painting.
     a->store.push_back("--disable-features=DialMediaRouteProvider,CalculateNativeWinOcclusion");
+    // Tab lifecycle, as ungoogled-chromium ships it: hidden tabs beyond the few most recently used are FROZEN (no CPU; memory
+    // kept; woken briefly each minute), and a discarded tab keeps its WebContents (WebContentsDiscard), so the
+    // shell's view stays valid and the page reloads in place when shown. Same single-switch rule as above.
+    a->store.push_back(std::string("--enable-features=") + melon::kTabLifecycleFeatures);
     if (getenv("MELON_MOCK_KEYCHAIN")) {  // unattended CI/smoke only; real Keychain otherwise
       a->store.push_back("--use-mock-keychain");
     }
@@ -3782,7 +3804,8 @@ struct MelonTab {
   // MelonTab's observers/capture_lock are gone (see -destroyWebContentsView:), avoiding a UAF.
   content::WebContents* contents_ref = nullptr;
   std::unique_ptr<content::WebContents> web_contents;
-  // Held for the tab's lifetime to keep the renderer producing compositor frames REGARDLESS of the
+  // Held while the tab is on screen (taken in -setVisible:YES, released in -setVisible:NO) to keep the renderer
+  // producing compositor frames REGARDLESS of the
   // host window's occlusion / off-Space state (PLAN.md §16: off-Space snapshots must capture the
   // real page, not a blank frame). WebContents::IncrementCapturerCount disables Chromium's "hidden
   // rendering" optimizations exactly as screen/tab capture does — per its contract, "renderers will
@@ -4521,6 +4544,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     // Disable native-window occlusion in the SAME --disable-features switch (last one wins) so the
     // harness exercises the exact occlusion-disabling config the production argv uses.
     arg_store->push_back("--disable-features=DialMediaRouteProvider,CalculateNativeWinOcclusion");
+    arg_store->push_back(std::string("--enable-features=") + melon::kTabLifecycleFeatures);
     // Real macOS Keychain for OSCrypt (cookies/passwords/cards are encrypted under the "Melon Safe Storage"
     // key). The app is signed with a stable Developer ID, so the Always Allow ACL survives rebuilds. Unattended
     // CI/smoke runs opt back into a mock keychain with MELON_MOCK_KEYCHAIN=1 (it never prompts).
@@ -4601,6 +4625,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
       melon::NeutralizeBrowserCrApplicationTerminate();
       melon::InstallProcessKeepAlive();
       melon::NeutralizeAppControllerObservers();
+      melon::ApplyTabLifecycleDefaults();
 
       // Re-load any developer-loaded UNPACKED extensions persisted from a previous run, now that the
       // Profile + //extensions stack are live, so they survive relaunch (and run their content
@@ -4691,10 +4716,21 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // and Mode A bring-up already rely on.
   DCHECK(content::BrowserThread::CurrentlyOn(content::BrowserThread::UI));
 
-  content::WebContents* wc = [self contentsForView:view];
+  melon::MelonTab* snapTab = [self tabForView:view];
+  content::WebContents* wc = snapTab ? snapTab->contents() : nullptr;
   if (!wc) {
     NSLog(@"[MelonEngine] snapshotPNGForView: no WebContents for view %p", view);
     return nil;
+  }
+  // A discarded page has nothing to show (and capturing would reload it). A hidden one only paints while captured:
+  // hold a capture for the duration of the read-back, as the on-screen panes always do.
+  if (wc->WasDiscarded()) {
+    return nil;
+  }
+  base::ScopedClosureRunner temporary_capture;
+  if (!snapTab->capture_lock) {
+    temporary_capture = wc->IncrementCapturerCount(gfx::Size(), /*stay_hidden=*/false,
+                                                   /*stay_awake=*/false, /*is_activity=*/false);
   }
   content::RenderWidgetHostView* rwhv = wc->GetRenderWidgetHostView();
   if (!rwhv) {
@@ -5669,6 +5705,8 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     tab->web_contents = std::move(contents);
   }
 
+  // Held while the tab is ON SCREEN (-setVisible: releases it when hidden and takes it back when shown); a new tab
+  // starts with it because the shell is about to show it (a background one is hidden right away).
   // Keep this WebContents producing compositor frames even when its host window is occluded or on a
   // non-active macOS Space. macOS marks off-Space/occluded windows as not-visible and Chromium's mac
   // occlusion checker would then drive the WebContents to OCCLUDED, freezing frame production — so
@@ -5975,18 +6013,65 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 }
 
 - (void)setVisible:(BOOL)visible forView:(NSView*)view {
-  content::WebContents* wc = [self contentsForView:view];
+  melon::MelonTab* tab = [self tabForView:view];
+  content::WebContents* wc = tab ? tab->contents() : nullptr;
   if (!wc) {
     return;
   }
   if (visible) {
+    // On screen: hold the capture lock so the page keeps painting even when the window is occluded or on another
+    // macOS Space (see MelonTab::capture_lock).
+    if (!tab->capture_lock) {
+      tab->capture_lock = wc->IncrementCapturerCount(gfx::Size(), /*stay_hidden=*/false,
+                                                     /*stay_awake=*/true, /*is_activity=*/false);
+    }
     // WasShown() flips the page to visible (fires document visibilitychange), and Focus() routes
     // keyboard focus into the WebContents so a terminal/agent input is typeable immediately on switch.
     wc->WasShown();
     wc->Focus();
   } else {
+    // Off screen: let it go. A held capture makes Chromium treat the page as visible, so a hidden tab would never be
+    // throttled, frozen or discarded by Memory Saver (and would hold a wake lock); worse, telling a DISCARDED page it
+    // is hidden while captured reloads it.
+    if (tab->capture_lock) {
+      tab->capture_lock.RunAndReset();
+    }
     wc->WasHidden();
   }
+}
+
+- (BOOL)memorySaverEnabled {
+  PrefService* ls = g_browser_process ? g_browser_process->local_state() : nullptr;
+  return ls && ls->GetInteger(performance_manager::user_tuning::prefs::kMemorySaverModeState) ==
+                   static_cast<int>(performance_manager::user_tuning::prefs::MemorySaverModeState::kEnabled);
+}
+
+- (void)setMemorySaverEnabled:(BOOL)enabled {
+  PrefService* ls = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!ls) {
+    return;
+  }
+  using performance_manager::user_tuning::prefs::MemorySaverModeState;
+  ls->SetInteger(performance_manager::user_tuning::prefs::kMemorySaverModeState,
+                 static_cast<int>(enabled ? MemorySaverModeState::kEnabled : MemorySaverModeState::kDisabled));
+}
+
+- (BOOL)discardView:(NSView*)view {
+  content::WebContents* wc = [self contentsForView:view];
+  if (!wc || wc->WasDiscarded()) {
+    return NO;
+  }
+  // Through Chrome's tab lifecycle unit (the Memory Saver path) when the tab is in a host strip, so its discard
+  // rules and bookkeeping apply; with WebContentsDiscard on this keeps the WebContents.
+  if (auto* unit = resource_coordinator::TabLifecycleUnitExternal::FromWebContents(wc)) {
+    return unit->DiscardTab(::mojom::LifecycleUnitDiscardReason::EXTERNAL) && wc->WasDiscarded();
+  }
+  return NO;
+}
+
+- (BOOL)isViewDiscarded:(NSView*)view {
+  content::WebContents* wc = [self contentsForView:view];
+  return wc && wc->WasDiscarded();
 }
 
 - (void)loadHTML:(NSString*)html baseURL:(NSURL*)baseURL in:(NSView*)view {
