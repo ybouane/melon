@@ -345,14 +345,16 @@ struct SidebarView: View {
     private func folderTree(_ folder: TabFolder, depth: Int, counts: [UUID: Int]) -> AnyView {
         AnyView(VStack(alignment: .leading, spacing: Theme.look.density.rowGap) {
             FolderRow(folder: folder, count: counts[folder.id] ?? 0, depth: depth, browser: browser,
-                      toggle: { browser.toggleFolder(folder.id) },
+                      toggle: { withAnimation(Motion.anim(.easeOut(duration: 0.18))) { browser.toggleFolder(folder.id) } },
                       delete: { browser.deleteFolder(folder.id) },
                       newTabInside: { let id = browser.newTab(); browser.setFolder(id, folder.id) },
                       newFolderInside: { browser.newFolder(in: folder.id) },
                       dropTab: { browser.setFolder($0, folder.id) })
             if !folder.collapsed && depth < 24 {
                 ForEach(browser.childFolders(of: folder.id)) { f in folderTree(f, depth: depth + 1, counts: counts) }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
                 ForEach(open.filter { $0.folderId == folder.id }) { tab in tabRow(tab, depth: depth + 1) }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
         })
     }
@@ -1319,8 +1321,9 @@ private struct FolderRow: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            Image(systemName: folder.collapsed ? "chevron.right" : "chevron.down")
+            Image(systemName: "chevron.right")
                 .font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.frameTextFaint(accentHex)).frame(width: 10)
+                .rotationEffect(.degrees(folder.collapsed ? 0 : 90))
             Image(systemName: folder.collapsed ? "folder" : "folder.fill").font(.system(size: 11))
                 .foregroundStyle(Theme.frameTextMuted(accentHex))
             if editing {
@@ -1344,8 +1347,12 @@ private struct FolderRow: View {
             .fill(dropTargeted || hover || editing ? Theme.framePill(accentHex, active: dropTargeted) : .clear))
         .padding(.leading, CGFloat(depth) * 14)
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) { if !editing { startRename() } }
-        .onTapGesture { if !editing { toggle() } }
+        // One tap handler, so the first click toggles at once (a separate double-tap recognizer made every click wait
+        // out the double-click interval). The second click of a double-click puts the folder back and renames it.
+        .onTapGesture {
+            guard !editing else { return }
+            if (NSApp.currentEvent?.clickCount ?? 1) >= 2 { toggle(); startRename() } else { toggle() }
+        }
         .a11yButton("Folder \(folder.name), \(count) \(count == 1 ? "tab" : "tabs")",
                     value: folder.collapsed ? "collapsed" : "expanded", hint: "Expands or collapses the folder",
                     activate: toggle,
