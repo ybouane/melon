@@ -6,7 +6,7 @@
  */
 import { spawn } from "node:child_process";
 import { ClaudeAdapter, type RemoteSpawn } from "./claude.js";
-import { remoteExitReason, sshLaunch } from "./remote-ssh.js";
+import { keyOnlyAuth, remoteExitReason, sshLaunch, type SshAuth } from "./remote-ssh.js";
 
 export class RemoteClaudeAdapter extends ClaudeAdapter {
   private lastExit: number | null = null;
@@ -14,6 +14,7 @@ export class RemoteClaudeAdapter extends ClaudeAdapter {
   constructor(
     private readonly host: string,
     private readonly remotePath: string,
+    private readonly auth: SshAuth = keyOnlyAuth,
   ) {
     super();
   }
@@ -25,8 +26,13 @@ export class RemoteClaudeAdapter extends ClaudeAdapter {
       explain: (code) => remoteExitReason(this.host, this.remotePath, "claude", code),
       exitCode: () => this.lastExit,
       spawn: (o, onStderr) => {
-        const { sshArgs, preamble } = sshLaunch(this.host, this.remotePath, "claude", o.args, o.env);
-        const child = spawn("ssh", sshArgs, { cwd: process.env.HOME ?? ".", stdio: ["pipe", "pipe", "pipe"], signal: o.signal });
+        const { sshArgs, preamble } = sshLaunch(this.host, this.remotePath, "claude", o.args, o.env, this.auth);
+        const child = spawn("ssh", sshArgs, {
+          cwd: process.env.HOME ?? ".",
+          env: this.auth.env(),
+          stdio: ["pipe", "pipe", "pipe"],
+          signal: o.signal,
+        });
         this.lastExit = null;
         child.on("exit", (code) => (this.lastExit = code));
         child.on("error", () => {}); // surfaced through the SDK's own exit handling

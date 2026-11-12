@@ -33,7 +33,8 @@ import { NetworkWatcher, classifyUrl, defaultPriority } from "./routes.js";
 import { localService } from "./service.js";
 import type { ConnectService } from "./connect.js";
 import { CloudAccount, RelayDialer, isRelayDialUrl } from "./relay.js";
-import type { SshOptions } from "./ssh.js";
+import { sshBin, type SshOptions } from "./ssh.js";
+import { allowSshPrompt, sshAuthArgs, sshEnv } from "./sshAuth.js";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { logDebug } from "../log.js";
@@ -109,7 +110,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         // A dev checkout's own `tooling/package-core.mjs` output (core/dist/remote → <repo>/dist/runtimes).
         fileURLToPath(new URL("../../../dist/runtimes", import.meta.url)),
       ].filter(Boolean),
-      sshOptions: (): SshOptions => ({ acceptNewHostKey: this.opts.acceptNewHostKey }),
+      sshOptions: (): SshOptions => ({ acceptNewHostKey: this.opts.acceptNewHostKey, promptPassword: true }),
       timings: { ...DEFAULT_TIMINGS, ...opts.timings },
       net: this.net,
       relayToken: (dialUrl) => this.cloudAccount(dialUrl).accessToken(),
@@ -244,6 +245,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     this.manual.delete(spaceId);
     const sp = await this.ctx.store.getSpace(spaceId as never);
     if (sp?.folder?.ssh) {
+      allowSshPrompt(sp.folder.ssh);
       const p = this.probes.get(sp.folder.ssh);
       if (p) p.next = 0;
     }
@@ -907,13 +909,13 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   }
 }
 
-/** `ssh -o BatchMode=yes host true` with a short timeout: can we reach the host right now? */
+/** `ssh host true` with a short timeout, never prompting: can we reach the host right now? */
 function sshReachable(host: string): Promise<{ ok: boolean; error?: string }> {
   return new Promise((resolve) => {
     execFile(
-      "ssh",
-      ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=1", host, "true"],
-      { timeout: 15_000 },
+      sshBin(),
+      [...sshAuthArgs(host), "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=1", host, "true"],
+      { timeout: 15_000, env: sshEnv(host) },
       (err, _out, stderr) => {
         if (!err) return resolve({ ok: true });
         const line = String(stderr ?? "").trim().split("\n").filter(Boolean).pop() ?? (err as Error).message;

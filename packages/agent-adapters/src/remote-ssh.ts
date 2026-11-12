@@ -31,9 +31,16 @@ export function remoteExitReason(host: string, path: string, bin: string, code: 
   return null;
 }
 
+/** How ssh signs in to the host: the BatchMode/prompt options and the process environment (the Core supplies an
+ *  askpass helper and the in-memory password when the host was signed in with one). */
+export interface SshAuth {
+  args(): string[];
+  env(): NodeJS.ProcessEnv;
+}
+export const keyOnlyAuth: SshAuth = { args: () => ["-o", "BatchMode=yes"], env: () => process.env };
+
 export const SSH_OPTS = [
   "-T",
-  "-o", "BatchMode=yes",
   "-o", "ConnectTimeout=12",
   "-o", "TCPKeepAlive=yes",
   // Survive brief blips / laptop sleep (~2 min) before declaring the connection dead.
@@ -48,6 +55,7 @@ export function sshLaunch(
   bin: string,
   args: string[],
   env: Record<string, string | undefined> = {},
+  auth: SshAuth = keyOnlyAuth,
 ): { sshArgs: string[]; preamble: string } {
   // Forward only what was added on top of this process's own env (stored secrets, SDK markers).
   const lines: string[] = [];
@@ -61,7 +69,7 @@ export function sshLaunch(
     `command -v ${bin} >/dev/null 2>&1 || exit ${REMOTE_EXIT.noBin}; ` +
     `exec ${bin} ${args.map(shQuote).join(" ")}`;
   return {
-    sshArgs: [...SSH_OPTS, host, `bash -lc ${shQuote(script)}`],
+    sshArgs: [...SSH_OPTS, ...auth.args(), host, `bash -lc ${shQuote(script)}`],
     preamble: Buffer.from(lines.join("\n"), "utf8").toString("base64") + "\n",
   };
 }

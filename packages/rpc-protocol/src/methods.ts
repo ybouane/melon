@@ -153,6 +153,13 @@ export interface RpcMethods {
   "ssh.trust": { params: { host: string }; result: SshCheckResult };
   "ssh.setupKey": { params: { host: string; password: string }; result: SshCheckResult & { createdKey?: string } };
   "ssh.listDir": { params: { host: string; path: string }; result: { path: string; dirs: string[] } };
+  /** Keep a password for the host in memory (this session only) and connect with it. */
+  "ssh.signIn": { params: { host: string; password: string }; result: SshCheckResult };
+  "ssh.signOut": { params: { host: string }; result: { ok: boolean } };
+  /** Password requests still waiting for an answer (shown again by an app that reconnected). */
+  "ssh.pendingPasswords": { params: Record<string, never>; result: { requestId: string; host: string; attempt: number }[] };
+  /** The app's answer to an `ssh.passwordRequest` event; null = cancelled. */
+  "ssh.answerPassword": { params: { requestId: string; password: string | null }; result: { ok: boolean } };
   /** Facts about the environment this Core runs on (used to expand `~` for remote Spaces). */
   "remote.info": {
     params: Record<string, never>;

@@ -10,6 +10,7 @@ import { RpcError } from "@melon/rpc-protocol";
 import type { FsEntry } from "@melon/types";
 import { logWarn } from "../log.js";
 import { baseArgs, classifySshError, isSafeSshHost, sshBin } from "../remote/ssh.js";
+import { sshEnv, withSshPasswordThrowing } from "../remote/sshAuth.js";
 import { withRetry } from "../retry.js";
 
 export interface SshOpOptions {
@@ -34,7 +35,7 @@ export function isTransientSshError(e: unknown): boolean {
 function sshOnce(host: string, command: string, input: string | undefined, timeoutMs: number): Promise<string> {
   return new Promise((resolve, reject) => {
     if (!isSafeSshHost(host)) return reject(new RpcError("invalid_params", "invalid ssh host"));
-    const p = spawn(sshBin(), [...baseArgs(), host, command], { stdio: ["pipe", "pipe", "pipe"] });
+    const p = spawn(sshBin(), [...baseArgs({}, host), host, command], { stdio: ["pipe", "pipe", "pipe"], env: sshEnv(host) });
     let out = "";
     let err = "";
     let settled = false;
@@ -79,8 +80,10 @@ function sshOnce(host: string, command: string, input: string | undefined, timeo
 
 export async function sshExec(host: string, command: string, input?: string, o: SshOpOptions = {}): Promise<string> {
   const timeoutMs = o.timeoutMs ?? 60_000;
-  if (!o.idempotent) return sshOnce(host, command, input, timeoutMs);
-  return withRetry(() => sshOnce(host, command, input, timeoutMs), {
+  // A refused sign-in never ran the command, so even a non-idempotent op is safe to run again after a password prompt.
+  const once = () => withSshPasswordThrowing(host, () => sshOnce(host, command, input, timeoutMs));
+  if (!o.idempotent) return once();
+  return withRetry(once, {
     attempts: o.attempts ?? 3,
     isRetryable: isTransientSshError,
     sleep: o.sleep,

@@ -55,8 +55,12 @@ export interface SshCheckResult {
   /** `uname -sm` on success ("Linux x86_64"). */
   platform?: string;
   error?: string;
-  /** host-key-unknown → offer to trust it; host-key-changed → refuse; ssh-auth → offer key setup; ssh-network → retry. */
+  /** host-key-unknown → offer to trust it; host-key-changed → refuse; ssh-auth → sign in or set up a key; ssh-network → retry. */
   kind?: "host-key-unknown" | "host-key-changed" | "ssh-auth" | "ssh-network" | "ssh";
+  /** On ssh-auth: the host takes a password (or verification code). */
+  passwordAllowed?: boolean;
+  /** Melon holds a password for this host for this session. */
+  signedIn?: boolean;
 }
 
 export interface Space {

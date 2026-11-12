@@ -7,30 +7,44 @@
  *   asked of OpenSSH itself with `ssh -G` when one is picked.
  * - check: a BatchMode connection that reports the host's OS and, on failure, what to do next: trust a new host key
  *   (after showing its fingerprint; a CHANGED key is never overridden), set up key access, or retry.
- * - key setup: copies this Mac's public key to the host with `ssh-copy-id`, answering the one password prompt from an
- *   in-app field through SSH_ASKPASS. The password lives only for that call.
+ * - password sign-in (T3 Code's model): a host that takes a password gets it from the app, either from the editor's
+ *   field or from a dialog the Core requests when a connection is refused. It is kept in memory for the session and
+ *   given to every ssh process for that host through SSH_ASKPASS (remote/sshAuth.ts).
+ * - key setup (optional, so the password isn't asked again after a restart): copies this Mac's public key to the host
+ *   with `ssh-copy-id`, answering its password prompt the same way. That password lives only for that call.
  * - listDir: folders on the host, for choosing a Space's remote project folder.
  */
 import { spawn } from "node:child_process";
-import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { SshCheckResult, SshHost, SshResolved } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 import { logUnlessMissing } from "../log.js";
 import { classifySshError, isSafeSshHost, sshExec, sshResolve } from "../remote/ssh.js";
+import {
+  allowSshPrompt,
+  answerSshPassword,
+  forgetSshSecret,
+  hasSshSecret,
+  pendingSshPasswords,
+  setSshPrompter,
+  setSshSecret,
+  sshEnv,
+} from "../remote/sshAuth.js";
 
 /** Connect once without prompting and report the host's OS, or why it failed. */
 async function checkHost(host: string, acceptNewHostKey = false): Promise<SshCheckResult> {
   if (!isSafeSshHost(host)) return { ok: false, error: "That isn't a valid SSH host.", kind: "ssh" };
   try {
     const r = await sshExec(host, "uname -sm", { connectTimeoutSec: 10, timeoutMs: 15_000, acceptNewHostKey });
-    if (r.code === 0) return { ok: true, platform: r.stdout.trim().split("\n").pop() || undefined };
+    const signedIn = hasSshSecret(host);
+    if (r.code === 0) return { ok: true, platform: r.stdout.trim().split("\n").pop() || undefined, signedIn };
     const e = classifySshError(r.stderr, host);
-    const kind = (e.details as { kind?: SshCheckResult["kind"] } | undefined)?.kind ?? "ssh";
-    return { ok: false, error: e.message, kind };
+    const d = (e.details ?? {}) as { kind?: SshCheckResult["kind"]; passwordAllowed?: boolean };
+    return { ok: false, error: e.message, kind: d.kind ?? "ssh", passwordAllowed: d.passwordAllowed, signedIn };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e), kind: "ssh-network" };
   }
@@ -94,24 +108,16 @@ async function setupKey(host: string, password: string): Promise<SshCheckResult 
     createdKey = pub;
   }
   // The askpass helper only echoes an environment variable: the password never touches the disk or a command line.
-  const dir = await mkdtemp(join(tmpdir(), "melon-askpass-"));
-  try {
-    await chmod(dir, 0o700);
-    const helper = join(dir, "askpass.sh");
-    await writeFile(helper, '#!/bin/sh\nprintf \'%s\\n\' "$MELON_SSH_SECRET"\n', { mode: 0o700 });
-    const env = { ...process.env, SSH_ASKPASS: helper, SSH_ASKPASS_REQUIRE: "force", DISPLAY: process.env.DISPLAY || "melon", MELON_SSH_SECRET: password };
-    // The host key must already be trusted: the helper would otherwise answer a yes/no host-key question.
-    const r = await run("ssh-copy-id", ["-i", pub, "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10", "-o", "NumberOfPasswordPrompts=1", host], {
-      env,
-      timeoutMs: 45_000,
-    });
-    if (r.code !== 0) {
-      const e = classifySshError(r.stderr, host);
-      const kind = (e.details as { kind?: SshCheckResult["kind"] } | undefined)?.kind ?? "ssh";
-      return { ok: false, error: kind === "ssh-auth" ? "That password wasn't accepted." : e.message, kind, createdKey };
-    }
-  } finally {
-    await rm(dir, { recursive: true, force: true });
+  // The host key must already be trusted: the helper answers a yes/no host-key question with "no".
+  const r = await run("ssh-copy-id", ["-i", pub, "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10", "-o", "NumberOfPasswordPrompts=1", host], {
+    env: sshEnv(host, process.env, password),
+    timeoutMs: 45_000,
+  });
+  if (r.code !== 0) {
+    const e = classifySshError(r.stderr, host);
+    const kind = (e.details as { kind?: SshCheckResult["kind"] } | undefined)?.kind ?? "ssh";
+    const passwordAllowed = kind === "ssh-auth" ? true : undefined; // it just asked for one
+    return { ok: false, error: kind === "ssh-auth" ? "That password wasn't accepted." : e.message, kind, passwordAllowed, createdKey };
   }
   return { ...(await checkHost(host)), createdKey };
 }
@@ -240,7 +246,28 @@ export async function parseKnownHosts(file = join(homedir(), ".ssh", "known_host
   return out;
 }
 
-export const sshModule: ModuleFactory = (_ctx: CoreContext): CoreModule => ({
+/** Sign in with a password for this session: keep it only if the host accepts it. */
+async function signIn(host: string, password: string): Promise<SshCheckResult> {
+  if (!isSafeSshHost(host)) return { ok: false, error: "That isn't a valid SSH host.", kind: "ssh" };
+  if (!password) return { ok: false, error: "Enter the password.", kind: "ssh-auth", passwordAllowed: true };
+  setSshSecret(host, password);
+  const r = await checkHost(host);
+  if (r.ok) return r;
+  if (r.kind === "ssh-auth") {
+    forgetSshSecret(host);
+    return { ...r, error: "That password wasn't accepted.", signedIn: false };
+  }
+  // Not a password problem (unreachable, an untrusted host key): keep it for the retry.
+  return r;
+}
+
+export const sshModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
+  // Connections that need a password ask the app for it (a dialog in the shell) through this event.
+  setSshPrompter({
+    ask: (req) => ctx.bus.emit("ssh.passwordRequest", req),
+    settled: (requestId) => ctx.bus.emit("ssh.passwordSettled", { requestId }),
+  });
+  return {
   name: "ssh",
   handlers: {
     "ssh.hosts": async () => {
@@ -257,5 +284,15 @@ export const sshModule: ModuleFactory = (_ctx: CoreContext): CoreModule => ({
       if (!isSafeSshHost(host)) throw new Error("invalid ssh host");
       return listDir(host, String(path ?? "~"));
     },
+    "ssh.signIn": ({ host, password }) => {
+      allowSshPrompt(String(host));
+      return signIn(host, String(password ?? ""));
+    },
+    "ssh.pendingPasswords": () => pendingSshPasswords(),
+    "ssh.signOut": ({ host }) => ({ ok: forgetSshSecret(String(host)) }),
+    "ssh.answerPassword": ({ requestId, password }) => ({
+      ok: answerSshPassword(String(requestId), typeof password === "string" ? password : null),
+    }),
   },
-});
+  };
+};

@@ -65,6 +65,10 @@ export interface CoreEvents {
   "task.updated": { spaceId: string; task: Task };
   "notes.changed": { spaceId: string };
   "activity.updated": { snapshot: ActivitySnapshot };
+  /** A connection to `host` needs its password: the app asks and answers with `ssh.answerPassword`. */
+  "ssh.passwordRequest": { requestId: string; host: string; attempt: number };
+  /** That request has its answer (from the dialog, the Space editor, or a timeout): close its dialog. */
+  "ssh.passwordSettled": { requestId: string };
   /** Every remote Space's connection state, re-sent whenever one changes. */
   "remote.status": { spaces: SpaceConnection[] };
   /** Generic toast/notification surfaced by the shell (PLAN.md §13.3). */

@@ -26,6 +26,8 @@ import { computeSnapshot } from "./activity.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 import { agentEnvSecrets, allSecrets } from "../secrets-store.js";
 import { AgentStore } from "../remote/agentStore.js";
+import { sshBin } from "../remote/ssh.js";
+import { sshAuthArgs, sshEnv } from "../remote/sshAuth.js";
 import { logDebug, logWarn } from "../log.js";
 import { diffSince, isPinned, pinTree, restoreTree, snapshotTree } from "./checkpoint.js";
 
@@ -112,8 +114,9 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   /** The adapter for a run: on a plain-SSH Space the provider CLI runs ON the host (same protocol as local). */
   const adapterFor = (harness: string, remote: { host: string; path: string } | null): AgentAdapter => {
     if (!remote) return createAdapter(harness as never);
-    if (harness === "claude") return new RemoteClaudeAdapter(remote.host, remote.path);
-    if (harness === "codex") return new RemoteCodexAdapter(remote.host, remote.path);
+    const auth = { args: () => sshAuthArgs(remote.host), env: () => sshEnv(remote.host) };
+    if (harness === "claude") return new RemoteClaudeAdapter(remote.host, remote.path, auth);
+    if (harness === "codex") return new RemoteCodexAdapter(remote.host, remote.path, auth);
     throw new Error(`${harness} can't run on a remote host yet. Pick a Claude or GPT model for this Space.`);
   };
 
@@ -124,7 +127,7 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     if (hit && !force && Date.now() - hit.at < 60_000) return hit.p;
     const p = new Promise<Record<string, string | null>>((resolve) => {
       const script = "for b in claude codex; do printf '%s=' $b; command -v $b >/dev/null 2>&1 && $b --version 2>/dev/null | head -1 || echo; done";
-      execFile("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, `bash -lc ${JSON.stringify(script)}`], { timeout: 25_000 }, (err, out) => {
+      execFile(sshBin(), [...sshAuthArgs(host), "-o", "ConnectTimeout=10", host, `bash -lc ${JSON.stringify(script)}`], { timeout: 25_000, env: sshEnv(host) }, (err, out) => {
         const res: Record<string, string | null> = {};
         for (const line of String(out ?? "").split("\n")) {
           const m = /^(claude|codex)=(.*)$/.exec(line.trim());

@@ -13,6 +13,7 @@ import type { CoreContext } from "../ctx.js";
 import { logWarn } from "../log.js";
 import { openText, sealText } from "../secrets-store.js";
 import { isSafeSshHost, sshBin } from "../remote/ssh.js";
+import { sshEnv } from "../remote/sshAuth.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 import { createReconnectingPty, remoteShellCommand, type IPtyLike, type PtyConnStatus } from "./remote-pty.js";
 
@@ -146,7 +147,8 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
                   remote,
                   remoteCmd,
                 ],
-                { name: "xterm-256color", cols: c, rows: r, cwd: processEnv.HOME ?? ".", env: processEnv },
+                // A signed-in host's password prompt is answered by the askpass helper instead of shown in the terminal.
+                { name: "xterm-256color", cols: c, rows: r, cwd: processEnv.HOME ?? ".", env: sshEnv(remote, processEnv) },
               ),
           });
           sessionCwd = rp || "~";

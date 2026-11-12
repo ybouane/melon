@@ -26,6 +26,7 @@ import { RpcError } from "@melon/rpc-protocol";
 import type { CoreContext } from "../ctx.js";
 import { backoffDelay } from "../retry.js";
 import { isSafeSshHost, sshBin } from "../remote/ssh.js";
+import { sshAuthArgs, sshEnv } from "../remote/sshAuth.js";
 import { SSH_NETWORK_EXIT } from "./remote-pty.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 
@@ -92,8 +93,7 @@ class LspServer {
         sshBin(),
         [
           "-T",
-          "-o",
-          "BatchMode=yes",
+          ...sshAuthArgs(ssh),
           "-o",
           "ConnectTimeout=12",
           "-o",
@@ -103,7 +103,7 @@ class LspServer {
           ssh,
           `cd ${shq(rootDirFromUri(rootUri))} && exec bash -lc ${shq(remoteCmd)}`,
         ],
-        { stdio: ["pipe", "pipe", "pipe"] },
+        { stdio: ["pipe", "pipe", "pipe"], env: sshEnv(ssh) },
       );
     } else {
       this.proc = spawn(bin, args, { cwd: rootDirFromUri(rootUri), stdio: ["pipe", "pipe", "pipe"] });
@@ -310,8 +310,8 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     const ok = await new Promise<boolean>((resolve) => {
       const p = spawn(
         sshBin(),
-        ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", space.folder!.ssh!, `bash -lc 'command -v ${bin}'`],
-        { stdio: ["ignore", "ignore", "ignore"] },
+        ["-T", ...sshAuthArgs(space.folder!.ssh!), "-o", "ConnectTimeout=10", space.folder!.ssh!, `bash -lc 'command -v ${bin}'`],
+        { stdio: ["ignore", "ignore", "ignore"], env: sshEnv(space.folder!.ssh!) },
       );
       const timer = setTimeout(() => p.kill("SIGKILL"), 15_000); // hard cap on top of ConnectTimeout
       p.on("exit", (code) => {

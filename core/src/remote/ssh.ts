@@ -17,6 +17,7 @@ import { REMOTE_MIN_PROTOCOL_VERSION, REMOTE_PROTOCOL_VERSION, RpcError } from "
 import { compareVersions } from "./updater.js";
 import { sha256hex } from "./crypto.js";
 import type { InstanceInfo } from "./instance.js";
+import { sshAuthArgs, sshEnv, passwordWouldHelp, withSshPassword } from "./sshAuth.js";
 
 export interface SshExecResult {
   code: number;
@@ -28,6 +29,9 @@ export interface SshOptions {
   /** Explicit, user-confirmed consent to trust a host key seen for the first time (never overrides a CHANGED key). */
   acceptNewHostKey?: boolean;
   connectTimeoutSec?: number;
+  /** When a password would get in, ask the person for it (in the app) and retry. Off for the setup checks, which
+   *  show the refusal in place instead. */
+  promptPassword?: boolean;
 }
 
 /** Reject ssh destinations that could be parsed as options (`-oProxyCommand=…`) or smuggle shell/metacharacters. */
@@ -40,10 +44,11 @@ export function assertSshHost(host: unknown): asserts host is string {
 export const sshBin = (): string => process.env.MELON_SSH_BIN || "ssh";
 const q = (s: string): string => `'${s.replace(/'/g, "'\\''")}'`;
 
-export function baseArgs(o: SshOptions = {}): string[] {
+/** The options every non-interactive ssh call uses. Without a password for `host`, BatchMode=yes: a hung prompt would
+ *  freeze the connection supervisor. With one, prompts go to the askpass helper (sshAuth.ts), never to a TTY. */
+export function baseArgs(o: SshOptions = {}, host?: string): string[] {
   const a = [
-    "-o",
-    "BatchMode=yes", // never prompt: a hung prompt would freeze the connection supervisor
+    ...(host ? sshAuthArgs(host) : ["-o", "BatchMode=yes"]),
     "-o",
     `ConnectTimeout=${o.connectTimeoutSec ?? 12}`,
     "-o",
@@ -75,20 +80,30 @@ export function classifySshError(stderr: string, host: string): RpcError {
   if (/Permission denied/i.test(stderr))
     return new RpcError("unauthenticated", `SSH authentication to ${host} failed (check your key / ssh-agent): ${e}`, {
       kind: "ssh-auth",
+      passwordAllowed: passwordWouldHelp(stderr),
+      stderr: e,
     });
   if (/timed out|No route to host|Connection refused|Could not resolve/i.test(stderr))
     return new RpcError("unavailable", `Cannot reach ${host}: ${e}`, { kind: "ssh-network" });
   return new RpcError("unavailable", e || "ssh failed", { kind: "ssh" });
 }
 
-export function sshExec(
-  host: string,
-  command: string,
-  o: SshOptions & { input?: string | Buffer; timeoutMs?: number; stdin?: NodeJS.ReadableStream } = {},
-): Promise<SshExecResult> {
+type ExecOptions = SshOptions & { input?: string | Buffer; timeoutMs?: number; stdin?: NodeJS.ReadableStream };
+
+export function sshExec(host: string, command: string, o: ExecOptions = {}): Promise<SshExecResult> {
+  // A streamed stdin can't be replayed, so an upload never retries after a password prompt.
+  if (!o.promptPassword || o.stdin) return sshExecOnce(host, command, o);
+  return withSshPassword(
+    host,
+    () => sshExecOnce(host, command, o),
+    (r) => (r.code === 255 ? r.stderr : null),
+  );
+}
+
+function sshExecOnce(host: string, command: string, o: ExecOptions): Promise<SshExecResult> {
   return new Promise((resolve, reject) => {
     if (!isSafeSshHost(host)) return reject(new RpcError("invalid_params", "invalid ssh host"));
-    const p = spawn(sshBin(), [...baseArgs(o), host, command], { stdio: ["pipe", "pipe", "pipe"] });
+    const p = spawn(sshBin(), [...baseArgs(o, host), host, command], { stdio: ["pipe", "pipe", "pipe"], env: sshEnv(host) });
     let stdout = "";
     let stderr = "";
     p.stdout.setEncoding("utf8");
@@ -455,7 +470,7 @@ export class Tunnel extends EventEmitter<TunnelEvents> {
       assertSshHost(this.host);
       const remote = await this.resolveRemotePort();
       const args = [
-        ...baseArgs(this.o),
+        ...baseArgs(this.o, this.host),
         "-N",
         "-o",
         "ExitOnForwardFailure=yes",
@@ -463,7 +478,7 @@ export class Tunnel extends EventEmitter<TunnelEvents> {
         `127.0.0.1:${this.localPort}:127.0.0.1:${remote}`,
         this.host,
       ];
-      const p = spawn(sshBin(), args, { stdio: ["ignore", "ignore", "pipe"] });
+      const p = spawn(sshBin(), args, { stdio: ["ignore", "ignore", "pipe"], env: sshEnv(this.host) });
       this.proc = p;
       let err = "";
       p.stderr?.on("data", (d: Buffer) => {
