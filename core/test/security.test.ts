@@ -163,7 +163,7 @@ test("ssh host validation rejects option injection and metacharacters", async ()
   const r = JSON.parse((await rpc({}, "ssh.check", { host: `-oProxyCommand=touch ${marker}` })).body);
   assert.equal(r.ok, true);
   assert.equal(r.result.ok, false);
-  assert.match(r.result.error, /invalid ssh host/);
+  assert.match(r.result.error, /isn.t a valid SSH host/);
   assert.ok(!existsSync(marker));
 });
 
