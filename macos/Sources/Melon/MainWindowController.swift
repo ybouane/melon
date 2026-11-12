@@ -340,6 +340,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // open several tabs (a normal page, a chrome:// page that is Browser-hosted, and more), then
         // close them all, then open one more. Verifies insert (AppendWebContents) + close
         // (DestroyTabFeatures → DetachAndDelete) never crash. Each step NSLogs so the log proves survival.
+        // Dev: --melon-test-lifecycle opens every tab in the Space, goes back to the first, discards the rest the way
+        // Memory Saver would, then reopens one: the log shows the pages unloading and reloading in place.
+        if CommandLine.arguments.contains("--melon-test-lifecycle") { browser.runLifecycleTest() }
         if CommandLine.arguments.contains("--melon-test-tabcycle") {
             var opened: [UUID] = []
             func at(_ t: Double, _ body: @escaping () -> Void) {

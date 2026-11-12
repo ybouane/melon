@@ -161,6 +161,7 @@ private struct SettingsDialogView: View {
 private struct GeneralPane: View {
     @ObservedObject var prefs = Prefs.shared
     @State private var homepage = Prefs.shared.homepage
+    @State private var memorySaver = EngineBridge.shared.engine?.memorySaverEnabled?() ?? true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -194,11 +195,17 @@ private struct GeneralPane: View {
                     }
                 }
             }
-            DialogSection(title: "Tabs", footer: "Pinned tabs and tabs in folders are never archived. Find archived tabs in History ▸ Archived Tabs, or by right-clicking the sidebar.") {
+            DialogSection(title: "Tabs", footer: "Pinned tabs and tabs in folders are never archived. Find archived tabs in History ▸ Archived Tabs, or by right-clicking the sidebar. Memory Saver unloads a tab you haven't looked at for a few hours (it stays in the sidebar and reloads when you open it); tabs playing sound or sharing your camera, microphone or screen are kept.") {
                 DialogCard {
                     DialogRow(icon: "archivebox", title: "Archive tabs after", reset: { prefs.autoArchiveHours = 12 }) {
                         DialogMenu(title: archiveTitle(prefs.autoArchiveHours)) {
                             ForEach([12, 24, 168, 720, 0], id: \.self) { h in Button(archiveTitle(h)) { prefs.autoArchiveHours = h } }
+                        }
+                    }
+                    if let engine = EngineBridge.shared.engine, engine.setMemorySaverEnabled != nil {
+                        DialogRow(icon: "memorychip", title: "Memory Saver", reset: { memorySaver = true; engine.setMemorySaverEnabled?(true) }) {
+                            Toggle("", isOn: Binding(get: { memorySaver }, set: { memorySaver = $0; engine.setMemorySaverEnabled?($0) }))
+                                .labelsHidden().toggleStyle(.switch).controlSize(.small)
                         }
                     }
                 }
