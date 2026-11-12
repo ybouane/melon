@@ -1,4 +1,5 @@
 import AppKit
+import Security
 import UniformTypeIdentifiers
 
 /// The dialog a remote Space's connection asks for when its host wants a password (T3 Code's in-app prompt): the
@@ -10,7 +11,8 @@ enum SshPasswordPrompt {
     private static var open: [String: NSAlert] = [:]
     private static var settledEarly = Set<String>()
 
-    static func present(id: String, host: String, attempt: Int, model: AppModel, answer: @escaping (String?) -> Void) {
+    /// `answer` gets the password (nil = cancelled) and whether to remember it in the Keychain.
+    static func present(id: String, host: String, attempt: Int, model: AppModel, answer: @escaping (String?, Bool) -> Void) {
         guard showing.insert(host).inserted else { return }
         Task {
             let name = host.hasPrefix("ssh://") ? String(host.dropFirst(6)) : host
@@ -19,7 +21,7 @@ enum SshPasswordPrompt {
             let alert = NSAlert()
             alert.messageText = attempt > 1 ? "That password wasn't accepted" : "Sign in to \(name)"
             alert.informativeText = (attempt > 1 ? "Try the password for \(dest) again." : "Enter the password or verification code for \(dest).")
-                + " Melon keeps it until you quit and never saves it."
+                + " Unless you remember it, Melon keeps it only until you quit."
             alert.icon = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)
             let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
             field.placeholderString = "Password"
@@ -27,6 +29,9 @@ enum SshPasswordPrompt {
             alert.addButton(withTitle: "Sign In")
             alert.addButton(withTitle: "Cancel")
             alert.window.initialFirstResponder = field
+            alert.showsSuppressionButton = true
+            alert.suppressionButton?.title = "Remember in my Keychain"
+            alert.suppressionButton?.state = SshPasswordStore.has(host) ? .on : .off
 
             // Answered elsewhere while the host was being resolved: nothing to ask.
             if settledEarly.remove(id) != nil { showing.remove(host); return }
@@ -35,7 +40,7 @@ enum SshPasswordPrompt {
                 showing.remove(host)
                 open[id] = nil
                 let pw = field.stringValue
-                answer(r == .alertFirstButtonReturn && !pw.isEmpty ? pw : nil)
+                answer(r == .alertFirstButtonReturn && !pw.isEmpty ? pw : nil, alert.suppressionButton?.state == .on)
             }
             if let w = NSApp.keyWindow ?? NSApp.mainWindow, w.isVisible, w.attachedSheet == nil {
                 alert.beginSheetModal(for: w, completionHandler: finish)
@@ -98,5 +103,65 @@ enum SshConfigFile {
             }
         }
         return nil
+    }
+}
+
+/// SSH passwords the person chose to remember, one Keychain item per host (service "com.melon.ssh", account = the host
+/// as the Space names it). Only the app reads them, and only when a connection asks; the Core still holds a password in
+/// memory only. Isolated test runs (`MELON_MOCK_KEYCHAIN=1`) use a 0600 file instead.
+enum SshPasswordStore {
+    private static let service = "com.melon.ssh"
+    private static var mock: Bool { ProcessInfo.processInfo.environment["MELON_MOCK_KEYCHAIN"] == "1" }
+    private static var mockFile: URL { AppPaths.support.appendingPathComponent("ssh-passwords.json") }
+
+    private static func base(_ host: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: host]
+    }
+    private static func mockMap() -> [String: String] {
+        (try? Data(contentsOf: mockFile)).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
+    }
+    private static func writeMock(_ m: [String: String]) {
+        guard let d = try? JSONEncoder().encode(m) else { return }
+        try? d.write(to: mockFile, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: mockFile.path)
+    }
+
+    /// Whether one is stored, without reading it (so no Keychain access prompt).
+    static func has(_ host: String) -> Bool {
+        if mock { return mockMap()[host] != nil }
+        var q = base(host)
+        q[kSecReturnAttributes as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        return SecItemCopyMatching(q as CFDictionary, nil) == errSecSuccess
+    }
+
+    /// The stored password. Reading can show the Keychain's own access prompt, so this runs off the main thread.
+    static func load(_ host: String) async -> String? {
+        await Task.detached {
+            if mock { return mockMap()[host] }
+            var q = base(host)
+            q[kSecReturnData as String] = true
+            q[kSecMatchLimit as String] = kSecMatchLimitOne
+            var out: CFTypeRef?
+            guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
+            return String(data: d, encoding: .utf8)
+        }.value
+    }
+
+    static func save(_ host: String, _ password: String) {
+        if mock { var m = mockMap(); m[host] = password; writeMock(m); return }
+        let data = Data(password.utf8)
+        var add = base(host)
+        add[kSecValueData as String] = data
+        add[kSecAttrLabel as String] = "Melon SSH password (\(host))"
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        if SecItemAdd(add as CFDictionary, nil) == errSecDuplicateItem {
+            SecItemUpdate(base(host) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        }
+    }
+
+    static func delete(_ host: String) {
+        if mock { var m = mockMap(); m[host] = nil; writeMock(m); return }
+        SecItemDelete(base(host) as CFDictionary)
     }
 }

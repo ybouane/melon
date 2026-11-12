@@ -6,11 +6,11 @@ import SwiftUI
 ///    known_hosts) or takes `user@host:port`. Picking one shows what OpenSSH resolves it to (`ssh -G`).
 /// 2. **Connection**: checked as soon as a host is chosen. A failure says what to do next: compare and trust a new
 ///    host key (a changed one is refused), sign in with the account password (kept in memory until Melon quits, as
-///    T3 Code does), optionally adding this Mac's key so it isn't asked again, or try again.
+///    T3 Code does, or remembered in the Keychain), optionally adding this Mac's key instead, or try again.
 /// 3. **Folder**: typed, or browsed on the host itself.
 ///
-/// Melon saves no SSH credentials: everything goes through the system `ssh` with your config, keys and agent, and
-/// ~/.ssh/config is one click away.
+/// Everything goes through the system `ssh` with your config, keys and agent; a password is saved (in the Keychain) only
+/// when the person asks, and ~/.ssh/config is one click away.
 struct RemoteHostSetup: View {
     @ObservedObject var model: AppModel
     @Binding var host: String
@@ -32,6 +32,7 @@ struct RemoteHostSetup: View {
     @State private var checkToken = 0
     @State private var setupError: String?
     @State private var addKey = false
+    @State private var remember = false
     @State private var copiedKey = false
 
     var body: some View {
@@ -44,7 +45,7 @@ struct RemoteHostSetup: View {
                     .transition(.opacity)
             }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Melon uses your ~/.ssh/config, keys and ssh-agent and saves no SSH credentials. Terminals, files and agents run on the host.")
+                Text("Melon uses your ~/.ssh/config, keys and ssh-agent. A password stays in memory unless you remember it in your Keychain. Terminals, files and agents run on the host.")
                     .font(.system(size: 10.5)).foregroundStyle(DialogTheme.label).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 Button("Edit SSH Config…") { SshConfigFile.open() }
@@ -212,6 +213,13 @@ struct RemoteHostSetup: View {
             let rr = await res
             guard token == checkToken else { return }
             resolved = rr
+            // Remembered in the Keychain: sign in with it instead of asking (a password that stopped working is dropped).
+            if r.kind == "ssh-auth", r.passwordAllowed == true, SshPasswordStore.has(h), let pw = await SshPasswordStore.load(h) {
+                let s = await model.signInSsh(h, password: pw)
+                guard token == checkToken else { return }
+                if s.ok || s.kind != "ssh-auth" { resolved = rr; check = s; checking = false; return }
+                SshPasswordStore.delete(h)
+            }
             check = r
             checking = false
             if r.kind == "host-key-unknown" { keys = await model.sshHostKeys(h) }
@@ -228,11 +236,13 @@ struct RemoteHostSetup: View {
                     statusLine("Connected" + (c.platform.map { " · \($0)" } ?? ""), icon: "checkmark.circle.fill", tint: .green)
                     if c.signedIn == true && c.createdKey == nil {
                         HStack(spacing: 6) {
-                            Text("Signed in with a password. Melon will ask again after you quit.")
+                            Text(SshPasswordStore.has(host) ? "Signed in with the password saved in your Keychain."
+                                                            : "Signed in with a password. Melon will ask again after you quit.")
                                 .font(.system(size: 11)).foregroundStyle(DialogTheme.label).fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 4)
                             Button("Forget Password") {
                                 let h = host
+                                SshPasswordStore.delete(h)
                                 Task { await model.signOutSsh(h); connect() }
                             }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(DialogTheme.label)
                         }
@@ -323,13 +333,18 @@ struct RemoteHostSetup: View {
             // T3 Code's way: the password, in the app, for this session. Adding this Mac's key is the optional extra
             // that stops it being asked for again after a restart.
             statusLine("\(displayHost) needs a password", icon: "lock.fill", tint: .orange)
-            message("None of this Mac's SSH keys are accepted there. Sign in with the account password, as you would in Terminal. Melon keeps it until you quit and never saves it.")
+            message("None of this Mac's SSH keys are accepted there. Sign in with the account password, as you would in Terminal. Melon keeps it until you quit, or in your Keychain if you remember it.")
             HStack(spacing: 8) {
                 SecureField("Password for \(account)", text: $password)
                     .textFieldStyle(.roundedBorder).onSubmit(signIn)
                 Button(addKey ? "Add Key" : "Sign In", action: signIn).buttonStyle(SoftButton(prominent: true)).controlSize(.small)
                     .disabled(password.isEmpty || checking)
             }
+            Toggle(isOn: $remember) {
+                Text("Remember in my Keychain").font(.system(size: 11)).foregroundStyle(DialogTheme.secondary)
+            }
+            .toggleStyle(.checkbox).controlSize(.small).disabled(addKey)
+            .help("Saved for \(displayHost) in the macOS Keychain, so Melon signs in on its own after a restart.")
             Toggle(isOn: $addKey) {
                 Text("Also add this Mac's key to \(displayHost), so it won't ask again")
                     .font(.system(size: 11)).foregroundStyle(DialogTheme.secondary)
@@ -357,7 +372,7 @@ struct RemoteHostSetup: View {
     }
 
     private func signIn() {
-        let pw = password, h = host, withKey = addKey
+        let pw = password, h = host, withKey = addKey, keep = remember && !addKey
         guard !pw.isEmpty else { return }
         password = ""
         checking = true
@@ -369,6 +384,7 @@ struct RemoteHostSetup: View {
             checking = false
             check = r
             setupError = r.ok ? nil : r.error
+            if r.ok { if keep { SshPasswordStore.save(h, pw) } else { SshPasswordStore.delete(h) } }
             if r.ok && browsing && listing == nil { load(path.isEmpty ? "~" : path) }
         }
     }

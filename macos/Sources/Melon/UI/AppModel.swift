@@ -311,8 +311,22 @@ final class AppModel: ObservableObject {
         _ = await client.tryCall("ssh.signOut", params: ["host": host], as: [String: Bool].self)
     }
     private func askSshPassword(id: String, host: String, attempt: Int) {
-        SshPasswordPrompt.present(id: id, host: host, attempt: attempt, model: self) { [client] pw in
+        let client = client
+        let reply: (String?) -> Void = { pw in
             Task { _ = await client.tryCall("ssh.answerPassword", params: ["requestId": id, "password": pw ?? NSNull()], as: [String: Bool].self) }
+        }
+        Task {
+            // A remembered password answers the first ask. Asked again means it no longer works: forget it and ask.
+            if SshPasswordStore.has(host) {
+                if attempt == 1, let pw = await SshPasswordStore.load(host) { reply(pw); return }
+                if attempt > 1 { SshPasswordStore.delete(host) }
+            }
+            SshPasswordPrompt.present(id: id, host: host, attempt: attempt, model: self) { pw, remember in
+                if let pw {
+                    if remember { SshPasswordStore.save(host, pw) } else { SshPasswordStore.delete(host) }
+                }
+                reply(pw)
+            }
         }
     }
     /// A request made while the event stream was down would otherwise wait unseen until it timed out.
