@@ -366,6 +366,10 @@ private final class QuickAskContainer: NSView {
         }
     }
 
+    // The container only receives clicks on the header's empty part and the edges (see hitTest), so taking the first
+    // click there lets the panel move or resize at once, even while another window is in front of it.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     override func mouseDown(with event: NSEvent) {
         guard let window else { return }
         let p = convert(event.locationInWindow, from: nil)
