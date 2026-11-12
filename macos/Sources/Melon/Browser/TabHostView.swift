@@ -185,7 +185,12 @@ final class TabHostView: NSView {
                 // the hidden tab underneath. Its size is untouched, so running TUIs don't relayout.
                 pv.contentForFocus?.isHidden = true
                 // Tell the engine the page is hidden (fires visibilitychange) so it pauses/blurs.
-                if let c = pv.contentForFocus { EngineBridge.shared.engine?.setVisible?(false, forView: c) }
+                // Only on the transition: re-sending "hidden" to a page Memory Saver has discarded reloads it, so doing it
+                // on every layout would bring back every discarded tab at each tab switch.
+                if pv.engineVisible, let c = pv.contentForFocus {
+                    EngineBridge.shared.engine?.setVisible?(false, forView: c)
+                    pv.engineVisible = false
+                }
             } else { pv.removeFromSuperview(); panes[id] = nil }
         }
         for (id, content) in newPanes {
@@ -208,6 +213,7 @@ final class TabHostView: NSView {
             // Mark the page visible — and (for the focused pane, called last below) give it page focus —
             // so a terminal/agent fires its visibilitychange/focus handler and is typeable on switch.
             if id != focused { EngineBridge.shared.engine?.setVisible?(true, forView: content) }
+            pv.engineVisible = true
         }
         // Empty Space → show the start/empty state (no real tab was created for it).
         if ids.isEmpty {
@@ -265,6 +271,8 @@ final class TabHostView: NSView {
 
     /// A downscaled thumbnail of the mounted pane for `id` (⌃Tab switcher previews) — nil if not mounted.
     func snapshotPane(_ id: UUID) -> NSImage? { panes[id]?.thumbnail() }
+    /// Whether `id` has a pane (shown, or kept mounted but hidden — TabHostView keeps those marked hidden itself).
+    func hasPane(_ id: UUID) -> Bool { panes[id] != nil }
 
     /// Enter/exit HTML5 element fullscreen for `id` (nil = exit): that pane's content card fills the window
     /// edge-to-edge so the page's fullscreen element actually fills the screen.
@@ -695,6 +703,8 @@ final class PaneView: NSView {
 
     /// The web-content view (for giving it keyboard focus on tab switch).
     var contentForFocus: NSView? { content }
+    /// Whether the engine was last told this pane's page is visible (so "hidden" is sent once, on the change).
+    var engineVisible = false
 
     /// The card (web-content) rect in SCREEN coordinates.
     func cardScreenRect() -> NSRect? {

@@ -271,7 +271,6 @@ final class BrowserModel: ObservableObject {
                 // tab in the sidebar (the user opens one explicitly with ⌘T).
                 paneOrder = []; activeTabId = nil; refreshContent()
             }
-            ensurePinnedLoaded()   // pinned tabs in this Space stay live in the background
         }
     }
     /// Arc-style sidebar folders (named, collapsible tab groups), scoped per Space.
@@ -280,6 +279,8 @@ final class BrowserModel: ObservableObject {
     @Published var hoveredLink: String = ""
 
     private var hosts: [UUID: WebTabHosting] = [:]
+    /// The live host for `id` (nil while it sleeps); for test hooks.
+    func lifecycleHost(_ id: UUID) -> WebTabHosting? { hosts[id] }
     /// The last active tab per Space (keyed by spaceId), so returning to a Space restores its tab.
     private var lastActiveTabBySpace: [String: UUID] = [:]
     weak var hostView: TabHostView?
@@ -734,6 +735,7 @@ final class BrowserModel: ObservableObject {
         tabs.remove(at: idx)
         hosts[id] = nil
         recordedURL[id] = nil
+        tabThumbnails[id] = nil
         extClosed(id)
         paneOrder.removeAll { $0 == id }
         if activeTabId == id {
@@ -814,16 +816,8 @@ final class BrowserModel: ObservableObject {
     func setPinned(_ id: UUID, _ pinned: Bool) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }), tabs[idx].pinned != pinned else { return }
         tabs[idx].pinned = pinned
-        if pinned { tabs[idx].listPinned = false; tabs[idx].folderId = nil; wakeIfNeeded(id) }   // pinned ⇒ always loaded (keep it live in the bg)
+        if pinned { tabs[idx].listPinned = false; tabs[idx].folderId = nil }   // a sleeping tab stays asleep until opened
         persistSession()
-    }
-
-    /// Eagerly load every pinned tab in the current Space so they're live in the background (the
-    /// "pinned tabs are always loaded" guarantee) — called when a Space becomes active.
-    func ensurePinnedLoaded() {
-        for t in tabs where t.pinned && t.spaceId == currentSpaceId && hosts[t.id] == nil {
-            wakeIfNeeded(t.id)
-        }
     }
 
     /// Reorder the sidebar tabs (drag-to-reorder): move `id` to just before `target`, or to the end
@@ -1349,19 +1343,26 @@ final class BrowserModel: ObservableObject {
             guard let u = URL(string: s.url) else { continue }
             // A TOOL tab is recreated as a native tool tab (NOT a regular web tab) — restore its kind
             // explicitly from the saved toolKind, parsing the URL's params (sid/path/dir/command/…).
+            // Everything comes back ASLEEP, as in ungoogled-chromium's lazy session restore: no page or tool loads until it's opened
+            // (the one selected below), Favorites included. A Space can hold hundreds of tabs.
+            let savedId = s.id.flatMap(UUID.init(uuidString:)).flatMap { sid in tabs.contains { $0.id == sid } ? nil : sid } ?? UUID()
             let id: UUID
-            if let tk = s.toolKind, let comps = URLComponents(url: u, resolvingAgainstBaseURL: false) {
+            if let tk = s.toolKind, !isPrivateWindow, let comps = URLComponents(url: u, resolvingAgainstBaseURL: false) {
+                // A tool keeps its params (a terminal's session id revives its scrollback) with today's theme.
                 var params: [String: String] = [:]
                 for it in comps.queryItems ?? [] where it.name != "tool" { if let v = it.value { params[it.name] = v } }
-                id = newToolTab(tk, params: params, activate: false, id: s.id.flatMap(UUID.init(uuidString:)))
-            } else if let title = s.title, let sid = s.id.flatMap(UUID.init(uuidString:)), !tabs.contains(where: { $0.id == sid }),
-                      u.scheme == "http" || u.scheme == "https" {
-                // A web page comes back asleep, with its saved title: it loads when it's opened (or, in the Favorites
-                // grid, when its Space is). A Space can hold hundreds of pinned and folder tabs.
-                var t = TabInfo(id: sid)
-                t.url = s.url; t.title = title
+                params["theme"] = Prefs.shared.resolvedToolTheme
+                var t = TabInfo(id: savedId)
+                t.kind = .tool; t.toolKind = tk
+                t.url = Self.toolURL(tk, params: params).absoluteString
+                t.title = s.title ?? PaneHeader.toolName(for: t.url) ?? tk.capitalized
                 tabs.append(t)
-                id = sid
+                id = savedId
+            } else if u.scheme == "http" || u.scheme == "https" {
+                var t = TabInfo(id: savedId)
+                t.url = s.url; t.title = s.title ?? (u.host ?? s.url)
+                tabs.append(t)
+                id = savedId
             } else {
                 id = newTab(url: u, activate: false, id: s.id.flatMap(UUID.init(uuidString:)))
             }
@@ -1391,7 +1392,6 @@ final class BrowserModel: ObservableObject {
         let pick = tabs.first(where: { $0.spaceId == currentSpaceId })?.id ?? firstId
         restoring = false                     // re-enable persistence; the split groups are now complete
         if let pick { select(pick) }          // reforms the active split (all members kept their splitId)
-        ensurePinnedLoaded()                  // the Favorites grid is live in the Space it opens in
         persistSession()                      // save the fully-restored state once
         return firstId != nil
     }
@@ -1529,6 +1529,21 @@ final class BrowserModel: ObservableObject {
         return PaneNode.flat(paneOrder, axis: splitAxis, fractions: splitFractions)   // added pane / mismatch → flat
     }
 
+    /// Pages made in the background (a ⌘-clicked link, a woken Favorite) never get a pane, so nothing would tell the
+    /// engine they're hidden: they'd keep rendering and running timers at full speed, and Chrome's freezing and
+    /// Memory Saver (which only touch hidden pages) would skip them. Panes that leave the screen are hidden by
+    /// TabHostView; this covers the rest, once each.
+    private var markedHidden = Set<UUID>()
+    private func hideUnmountedHosts(shown: Set<UUID>) {
+        markedHidden.subtract(shown)
+        markedHidden.formIntersection(hosts.keys)
+        guard let engine = EngineBridge.shared.engine else { return }
+        for (id, host) in hosts where !shown.contains(id) && !markedHidden.contains(id) && hostView?.hasPane(id) != true {
+            engine.setVisible?(false, forView: host.view)
+            markedHidden.insert(id)
+        }
+    }
+
     private func refreshContent() {
         if paneOrder.isEmpty, let a = activeTabId { paneOrder = [a] }
         let tree = effectivePaneTree()
@@ -1536,6 +1551,7 @@ final class BrowserModel: ObservableObject {
         let leaves = tree?.leaves ?? paneOrder        // the tree's visual order (== paneOrder for flat splits)
         let panes: [(UUID, NSView)] = leaves.compactMap { id in hosts[id].map { (id, $0.view) } }
         hostView?.show(panes: panes, focused: activeTabId, tree: tree)
+        hideUnmountedHosts(shown: Set(leaves))
         // Mark the focused tab ACTIVE in its host Browser (the "one focused" among visible panes) so
         // chrome.tabs.onActivated + tab.active stay correct. Other panes keep rendering (capture_lock).
         if let aid = activeTabId, let h = hosts[aid] {
@@ -1574,7 +1590,6 @@ extension BrowserModel {
         t.listPinned = listPinned && t.folderId == nil && !pinned
         t.faviconURL = URL(string: url)?.host.map { "https://www.google.com/s2/favicons?sz=64&domain=\($0)" }
         tabs.append(t)
-        if pinned && spaceId == currentSpaceId { ensurePinnedLoaded() }
         persistSession()
     }
 
@@ -1659,5 +1674,49 @@ extension NSPasteboard {
         guard !s.isEmpty else { return }
         clearContents()
         setString(s, forType: .string)
+    }
+}
+
+extension BrowserModel {
+    /// Test hook (--melon-test-lifecycle): load every tab of the Space, return to the first, discard the hidden
+    /// ones through the engine (Chrome's Memory Saver path), then reopen one and check it reloaded in place.
+    func runLifecycleTest() {
+        func at(_ t: Double, _ body: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: body) }
+        func report(_ tag: String, _ ids: [UUID]) {
+            let e = EngineBridge.shared.engine
+            let live = ids.compactMap { self.lifecycleHost($0) }
+            let gone = live.filter { e?.isViewDiscarded?($0.view) == true }.count
+            let loading = live.filter { $0.info.isLoading }.count
+            NSLog("[Melon] lifecycle-test: %@: %d loaded, %d of them discarded, %d loading", tag, live.count, gone, loading)
+        }
+        at(6) {
+            let ids = self.visibleTabs.map(\.id)
+            let opened = Double(ids.count) * 2.5 + 2
+            for t in [5.0, 10, 15, 20] { at(opened + t) { report("after opening +\(Int(t))s", ids) } }
+            for t in [0.3, 1, 2, 4, 8, 12] { at(opened + 23 + t) { report("after discarding +\(t)s", ids) } }
+            NSLog("[Melon] lifecycle-test: %d tabs, %d loaded at launch", ids.count, ids.filter { self.lifecycleHost($0) != nil }.count)
+            for (i, id) in ids.enumerated() { at(Double(i) * 2.5) { self.select(id) } }
+            at(Double(ids.count) * 2.5 + 2) {
+                if let first = ids.first { self.select(first) }
+                NSLog("[Melon] lifecycle-test: all opened; %d loaded", ids.filter { self.lifecycleHost($0) != nil }.count)
+            }
+            at(Double(ids.count) * 2.5 + 25) {
+                guard let engine = EngineBridge.shared.engine, ProcessInfo.processInfo.environment["MELON_TEST_NO_DISCARD"] == nil else { return }
+                var n = 0
+                for id in ids.dropFirst() { if let h = self.lifecycleHost(id), engine.discardView?(h.view) == true { n += 1 } }
+                NSLog("[Melon] lifecycle-test: discarded %d of %d hidden tabs", n, ids.count - 1)
+            }
+            for t in [18.0, 22, 26, 30, 34, 38] { at(opened + 23 + t) { report("after discarding +\(t)s", ids) } }
+            at(Double(ids.count) * 2.5 + 40) {
+                guard ids.count > 1, ProcessInfo.processInfo.environment["MELON_TEST_NO_REOPEN"] == nil else { return }
+                NSLog("[Melon] lifecycle-test: reopening %@", self.info(ids[1])?.url ?? "")
+                self.select(ids[1])
+            }
+            at(Double(ids.count) * 2.5 + 52) {
+                guard ids.count > 1, let h = self.lifecycleHost(ids[1]) else { return }
+                let gone = EngineBridge.shared.engine?.isViewDiscarded?(h.view) ?? true
+                NSLog("[Melon] lifecycle-test: reopened tab discarded=%@ title=%@", gone ? "yes" : "no", h.info.title)
+            }
+        }
     }
 }
