@@ -63,23 +63,46 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
                 MainActor.assumeIsolated {
                     guard let self, let id = note.userInfo?["id"] as? String else { return }
                     self.installing.remove(id)
-                    let warnings = EngineBridge.shared.engine?.permissionWarnings?(forId: id) ?? []
-                    let a = NSAlert()
-                    a.messageText = "Extension added"
-                    a.informativeText = warnings.isEmpty
-                        ? "It didn't request any special permissions."
-                        : "It can:\n\n• " + warnings.joined(separator: "\n• ")
-                    a.alertStyle = .informational
-                    a.addButton(withTitle: "Keep")
-                    a.addButton(withTitle: "Remove")
-                    if a.runModal() == .alertSecondButtonReturn {
-                        EngineBridge.shared.engine?.removeExtension(id)   // declined → uninstall
-                    }
+                    // Brought over from another browser: the person already approved it there, so no prompt.
+                    if self.preApproved.remove(id) != nil { return }
+                    self.pendingReviews.append(id)
+                    // Not inside the engine's install callback: one prompt at a time, after it has returned.
+                    DispatchQueue.main.async { self.showNextReview() }
                 }
             }
         } else {
             loadPersisted()
         }
+    }
+
+    /// Extensions brought over by an import: installed without asking again (they were approved in the other browser).
+    private var preApproved = Set<String>()
+    func preApprove(_ ids: [String]) { preApproved.formUnion(ids) }
+
+    private var pendingReviews: [String] = []
+    private var reviewing = false
+
+    /// Chrome's install prompt, after the fact: what was added, what it can do, and a way to remove it.
+    private func showNextReview() {
+        guard !reviewing, !pendingReviews.isEmpty, let engine = EngineBridge.shared.engine else { return }
+        let id = pendingReviews.removeFirst()
+        let info = engine.listExtensions().first { $0["id"] as? String == id }
+        let name = (info?["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "An extension"
+        let warnings = engine.permissionWarnings?(forId: id) ?? []
+        let a = NSAlert()
+        a.messageText = "“\(name)” was added to Melon"
+        a.informativeText = warnings.isEmpty
+            ? "It doesn't ask for any special permissions."
+            : "It can:\n\n• " + warnings.joined(separator: "\n• ")
+        if let png = engine.extensionActionIconPNG?(id, size: 64) ?? nil, let icon = NSImage(data: png) { a.icon = icon }
+        a.alertStyle = .informational
+        a.addButton(withTitle: "Keep")
+        a.addButton(withTitle: "Remove")
+        reviewing = true
+        let remove = a.runModal() == .alertSecondButtonReturn
+        reviewing = false
+        if remove { engine.removeExtension(id) }   // declined → uninstall
+        if !pendingReviews.isEmpty { DispatchQueue.main.async { self.showNextReview() } }
     }
 
     /// The most recent install failure message (for surfacing in the UI), if any.

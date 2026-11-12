@@ -252,6 +252,8 @@ final class ImportViewModel: ObservableObject {
                 steps[k] = importPasswords(p.logins)
             case .extensions:
                 guard let engine = EngineBridge.shared.engine else { steps[k] = .failed("Extensions need the Chromium engine."); continue }
+                // Approved in the other browser already: install without prompting again.
+                if #available(macOS 15.4, *) { WebExtensionsManager.shared.preApprove(p.extensions.map(\.id)) }
                 for e in p.extensions { engine.installExtension(fromWebStoreId: e.id) }
                 imported[k] = p.extensions.count
                 steps[k] = .done(p.extensions.isEmpty ? "None to install" : "\(p.extensions.count) installing")
