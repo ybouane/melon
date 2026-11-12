@@ -94,7 +94,10 @@ final class Updater: ObservableObject {
 
     // MARK: configuration
 
+    /// Only an official build updates itself: a self-build has no Melon Cloud, and the environment overrides (for testing
+    /// a feed) can't switch the updater on in one either.
     static var feedURL: URL? {
+        guard CloudConfig.enabled else { return nil }
         if let s = ProcessInfo.processInfo.environment["MELON_UPDATE_URL"], let u = URL(string: s) { return u }
         return CloudConfig.baseURL
     }
@@ -251,16 +254,23 @@ final class Updater: ObservableObject {
 
         staged = nil
         phase = .downloading(0)
+        // URLSession reports progress for every few kilobytes; republishing each one redraws Settings and the sidebar
+        // thousands of times. Whole percents are enough.
+        let lastPercent = Atomic(-1)
         let zip = try await Downloader.fetch(url, expectedSize: r.size) { [weak self] f in
+            let pct = Int(f * 100)
+            guard lastPercent.exchange(pct) != pct else { return }
             Task { @MainActor in if case .downloading = self?.phase { self?.phase = .downloading(f) } }
         }
         defer { try? FileManager.default.removeItem(at: zip) }
         phase = .verifying
 
-        let stage = parent.appendingPathComponent(".Melon-update-\(r.version)")
+        // `.noindex`: Spotlight skips it, instead of indexing a second copy of a 650 MB app beside the running one.
+        let stage = parent.appendingPathComponent(".Melon-update-\(r.version).noindex")
         let selfReq = Self.ownRequirement()
         let bundleID = Bundle.main.bundleIdentifier
-        let app = try await Task.detached(priority: .utility) { () throws -> URL in
+        // Background priority (CPU and disk): checking and unpacking a few hundred MB must never slow the Mac down.
+        let app = try await Task.detached(priority: .background) { () throws -> URL in
             guard try Self.sha256(of: zip) == r.sha256.lowercased() else {
                 throw UpdateError("The download of Melon \(r.version) was damaged. It will be fetched again.")
             }
@@ -269,6 +279,7 @@ final class Updater: ObservableObject {
             let ditto = Process()
             ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
             ditto.arguments = ["-x", "-k", zip.path, stage.path]
+            ditto.qualityOfService = .background
             try ditto.run(); ditto.waitUntilExit()
             guard ditto.terminationStatus == 0 else { throw UpdateError("Melon \(r.version) couldn't be unpacked.") }
             guard let app = try FileManager.default.contentsOfDirectory(at: stage, includingPropertiesForKeys: nil)
@@ -298,7 +309,9 @@ final class Updater: ObservableObject {
         let h = try FileHandle(forReadingFrom: url)
         defer { try? h.close() }
         var hasher = SHA256()
-        while let chunk = try h.read(upToCount: 4 << 20), !chunk.isEmpty { hasher.update(data: chunk) }
+        while let chunk = try autoreleasepool(invoking: { try h.read(upToCount: 4 << 20) }), !chunk.isEmpty {
+            hasher.update(data: chunk)
+        }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
@@ -417,4 +430,13 @@ extension Data {
         while t.count % 4 != 0 { t += "=" }
         self.init(base64Encoded: t)
     }
+}
+
+/// A value shared between threads (the downloader's delegate queue and the caller).
+private final class Atomic<T: Equatable>: @unchecked Sendable {
+    private var value: T
+    private let lock = NSLock()
+    init(_ v: T) { value = v }
+    /// Store `v`, returning what was there.
+    func exchange(_ v: T) -> T { lock.lock(); defer { lock.unlock() }; let old = value; value = v; return old }
 }
