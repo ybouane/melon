@@ -368,12 +368,39 @@ struct SidebarView: View {
         })
     }
 
-    /// Arc's line between the Pinned section and Today.
+    @State private var dividerHover = false
+
+    /// Arc's line between the Pinned section and Today, with its "Clear" on hover: every web page in Today goes to the
+    /// archive (tool tabs stay).
     private var pinnedDivider: some View {
-        Rectangle().fill(Theme.frameText(spaceAccent).opacity(0.12)).frame(height: 1)
-            .padding(.horizontal, 8).padding(.vertical, 5)
-            .accessibilityHidden(true)
-    }    @State private var endDropTargeted = false
+        let clearable = ungrouped.contains { $0.kind == .web && $0.url.hasPrefix("http") && !$0.incognito }
+        return HStack(spacing: 8) {
+            Rectangle().fill(Theme.frameText(spaceAccent).opacity(0.12)).frame(height: 1)
+            if clearable && dividerHover {
+                Button {
+                    withAnimation(Motion.anim(.easeOut(duration: 0.18))) { for t in ungrouped { browser.archiveTab(t.id) } }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.down").font(.system(size: 9, weight: .semibold))
+                        Text("Clear").font(.system(size: 11, weight: .medium))
+                    }
+                    .foregroundStyle(Theme.frameTextMuted(spaceAccent))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Archive the tabs under this line")
+                .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, TabDensity.rowInset).frame(height: 14).padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .onHover { h in withAnimation(Motion.anim(.easeOut(duration: 0.12))) { dividerHover = h } }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Today")
+        .accessibilityAction(named: "Clear Today") { for t in ungrouped { browser.archiveTab(t.id) } }
+    }
+
+    @State private var endDropTargeted = false
     /// The tab list's content: its top (relative to the visible area) and height, for the thin scroller.
     @State private var listMetrics = TabListMetrics.Value()
     @State private var scrollerShown = false
@@ -389,7 +416,8 @@ struct SidebarView: View {
                     let topFolders = browser.childFolders(of: nil)
                     ForEach(topFolders) { folder in folderTree(folder, depth: 0, counts: counts) }
                     ForEach(loosePinned) { tab in tabRow(tab, depth: 0) }
-                    if !topFolders.isEmpty || !loosePinned.isEmpty { pinnedDivider }
+                    // Always there in a Space, as in Arc: it is where Today starts and where Clear lives.
+                    if !browser.isPrivateWindow { pinnedDivider }
                     newTabButton
                     // Ungrouped tabs. A split collapses its panes into ONE pill rendered IN PLACE at the
                     // first pane tab's position (so a tab joining a split doesn't jump to the top); the
