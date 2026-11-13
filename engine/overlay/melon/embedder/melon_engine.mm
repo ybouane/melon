@@ -88,6 +88,7 @@
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents_delegate.h"
+#include "chrome/browser/ui/unload_controller.h"        // keep an emptied host Browser alive
 // JavaScript dialogs (alert/confirm/prompt + beforeunload) and <input type=file> file chooser — Mode B
 // has no chrome Browser to host these, so we show native NSAlert / NSOpenPanel directly.
 #include "content/public/browser/javascript_dialog_manager.h"
@@ -501,6 +502,18 @@ inline void (^g_engineTabDropObserver)(NSView* view) = nil;
 // CloseContents (a per-tab delegate, with no access to the engine's view map) calls this; the engine
 // resolves the view and posts g_engineTabDropObserver.
 inline void (^g_closeContentsHandler)(content::WebContents* wc) = nil;
+
+// A host Browser whose strip just emptied must stay usable. Chromium (156) treats an emptied strip as its window
+// closing: UnloadController moves to kUnloadCompleted, and the NEXT tab detached from it then finishes the "close"
+// and deletes the Browser, so the tab after that was appended to freed memory (closing the last loaded tab of a
+// Space twice crashed Melon). A Melon host Browser has no window to close; cancel the close as Chrome does when a
+// last-tab close is cancelled (CancelWindowClose → kIdle).
+inline void KeepHostBrowserOpen(Browser* browser) {
+  UnloadController* uc = browser ? UnloadController::From(browser) : nullptr;
+  if (uc && uc->is_attempting_to_close_browser() && !uc->is_delete_scheduled()) {
+    uc->CancelWindowClose();
+  }
+}
 // "The user gave keyboard/mouse focus to this view's page." Fired (with the page's NSView) when a
 // WebContents gains focus — e.g. the user clicked INSIDE the page. The shell maps the view to its tab and
 // makes that the active/focused pane, so clicking within a webview (not just its chrome) focuses the tab
@@ -5808,6 +5821,8 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
         if (profile->IsOffTheRecord() && tsm->empty()) {
           Profile* otr = profile;   // copy: releasing erases this map entry
           [self releaseOffTheRecordHostBrowser:otr];
+        } else if (tsm->empty()) {
+          melon::KeepHostBrowserOpen(browser);
         }
         break;
       }
@@ -7077,6 +7092,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   }
   auto it = _hostBrowsers.find(profile);
   if (it != _hostBrowsers.end()) {
+    melon::KeepHostBrowserOpen(it->second);   // in case its strip emptied by another path (an extension's tabs.remove)
     return it->second;
   }
   // Browser::Create CHECK_EQs this == kOk (browser.cc) — bail to nil if it isn't.
