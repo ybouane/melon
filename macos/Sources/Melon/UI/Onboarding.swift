@@ -49,14 +49,6 @@ enum Onboarding {
         w.setContent(OnboardingView(model: model))
         window = w
         w.center()
-        w.updateAnchor()
-        // Dev: --melon-test-move-onboarding moves the guide after a few seconds (its dot field must stay put on screen).
-        if CommandLine.arguments.contains("--melon-test-move-onboarding") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak w] in
-                guard let w else { return }
-                w.setFrameOrigin(NSPoint(x: w.frame.minX + 200, y: w.frame.minY - 120))
-            }
-        }
         w.alphaValue = 0
         w.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -67,19 +59,9 @@ enum Onboarding {
     }
 }
 
-/// Where the guide window sits on its screen, so its dithered backdrop can stay put relative to the screen while the
-/// window moves over it (the site's dot field is fixed behind the page the same way).
-final class ScreenAnchor: ObservableObject {
-    /// The screen's size, and the window's top-left corner measured from the screen's top-left, in points.
-    @Published var screenSize = CGSize(width: 1440, height: 900)
-    @Published var offset = CGPoint.zero
-}
-
 /// A borderless, rounded window over a live blur of the desktop. It takes key focus (the sign-in fields type) and
 /// moves by its background.
 final class OnboardingWindow: NSWindow {
-    let anchor = ScreenAnchor()
-    private var tracker: Timer?
     init(size: NSSize) {
         super.init(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .fullSizeContentView],
                    backing: .buffered, defer: false)
@@ -90,36 +72,6 @@ final class OnboardingWindow: NSWindow {
         isReleasedWhenClosed = false
         appearance = NSAppearance(named: .aqua)   // melon.surf is light
         title = "Welcome to Melon"
-        let nc = NotificationCenter.default
-        nc.addObserver(forName: NSWindow.didMoveNotification, object: self, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updateAnchor() }
-        }
-        nc.addObserver(forName: NSWindow.didChangeScreenNotification, object: self, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updateAnchor() }
-        }
-        // A drag may only report the move when it ends: follow the frame every display frame while the button is down.
-        nc.addObserver(forName: NSWindow.willMoveNotification, object: self, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.trackDrag() }
-        }
-    }
-
-    func updateAnchor() {
-        guard let screen = screen ?? NSScreen.main else { return }
-        let s = screen.frame
-        let size = s.size, off = CGPoint(x: frame.minX - s.minX, y: s.maxY - frame.maxY)
-        if anchor.screenSize != size { anchor.screenSize = size }
-        if anchor.offset != off { anchor.offset = off }
-    }
-
-    private func trackDrag() {
-        tracker?.invalidate()
-        tracker = Timer.scheduledTimer(withTimeInterval: 1.0 / 120, repeats: true) { [weak self] t in
-            MainActor.assumeIsolated {
-                guard let self else { t.invalidate(); return }
-                self.updateAnchor()
-                if NSEvent.pressedMouseButtons == 0 { t.invalidate(); self.tracker = nil }
-            }
-        }
     }
 
     override var canBecomeKey: Bool { true }
@@ -150,7 +102,7 @@ final class OnboardingWindow: NSWindow {
             blur = v
         }
         blur.autoresizingMask = [.width, .height]
-        let host = NSHostingView(rootView: view.environment(\.colorScheme, .light).environmentObject(anchor))
+        let host = NSHostingView(rootView: view.environment(\.colorScheme, .light))
         host.frame = frame
         host.autoresizingMask = [.width, .height]
         host.wantsLayer = true
@@ -394,34 +346,24 @@ private struct StepDots: View {
 /// shift a little with each step (cross-fading), over a faint ink wash so text reads on any desktop.
 private struct Backdrop: View {
     let step: Int
-    @EnvironmentObject private var anchor: ScreenAnchor
 
-    /// Laid out over the whole screen (fractions of its height), around the middle where the guide opens.
     private func blobs(_ i: Int) -> [DitherField.Blob] {
         let t = CGFloat(i)
         return [
-            .init(x: 0.3 + 0.04 * sin(t * 1.3), y: 0.3 + 0.03 * cos(t), r: 0.55, color: Brand.field, strength: 0.8),
-            .init(x: 0.72 - 0.03 * cos(t * 0.9), y: 0.78 - 0.04 * sin(t * 1.1), r: 0.5, color: 0xC9583F, strength: 0.32),
-            .init(x: 0.6 + 0.06 * sin(t * 0.7), y: 0.16, r: 0.3, color: 0x5F6863, strength: 0.18),
+            .init(x: 0.12 + 0.05 * sin(t * 1.3), y: 0.05 + 0.04 * cos(t), r: 0.85, color: Brand.field, strength: 0.8),
+            .init(x: 0.95 - 0.04 * cos(t * 0.9), y: 1.02 - 0.05 * sin(t * 1.1), r: 0.8, color: 0xC9583F, strength: 0.32),
+            .init(x: 0.62 + 0.08 * sin(t * 0.7), y: -0.12, r: 0.42, color: 0x5F6863, strength: 0.18),
         ]
     }
 
     var body: some View {
         ZStack {
             LinearGradient(colors: [Brand.bg.opacity(0.1), Brand.bg.opacity(0.22)], startPoint: .top, endPoint: .bottom)
-            // The field is the screen's, not the window's: the window shows the part of it beneath, so the dots stay
-            // where they are on screen as the window moves.
-            // An overlay, so the screen-sized field never sizes the window's layout.
-            Color.clear
-                .overlay(alignment: .topLeading) {
-                    DitherField(blobs: blobs(step), cell: 3, size: anchor.screenSize)
-                        .offset(x: -anchor.offset.x, y: -anchor.offset.y)
-                        .id(step)
-                        .transition(.opacity)
-                }
-                .clipped()
-            .opacity(0.55)
-            .mask(LinearGradient(colors: [.black, .black.opacity(0.55), .black], startPoint: .top, endPoint: .bottom))
+            DitherField(blobs: blobs(step), cell: 3)
+                .id(step)
+                .transition(.opacity)
+                .opacity(0.55)
+                .mask(LinearGradient(colors: [.black, .black.opacity(0.55), .black], startPoint: .top, endPoint: .bottom))
         }
         .animation(Motion.anim(.easeInOut(duration: 0.7)), value: step)
         .allowsHitTesting(false)

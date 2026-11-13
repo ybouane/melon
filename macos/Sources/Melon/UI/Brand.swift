@@ -97,25 +97,16 @@ struct DitherField: View {
     }
     var blobs: [Blob]
     var cell: CGFloat = 3
-    /// Draw at this size instead of the space offered (a field laid out for a whole screen, shown through a window).
-    var size: CGSize? = nil
 
     var body: some View {
-        Group {
-            if let size {
-                image(size)
-            } else {
-                GeometryReader { geo in image(geo.size) }
+        GeometryReader { geo in
+            if let img = DitherField.render(blobs, size: geo.size, cell: cell) {
+                Image(decorative: img, scale: 1).resizable().interpolation(.none)
+                    .frame(width: geo.size.width, height: geo.size.height)
             }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-    }
-
-    @ViewBuilder private func image(_ s: CGSize) -> some View {
-        if let img = DitherField.render(blobs, size: s, cell: cell) {
-            Image(decorative: img, scale: 1).resizable().interpolation(.none).frame(width: s.width, height: s.height)
-        }
     }
 
     private static let bayer: [CGFloat] = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38,
