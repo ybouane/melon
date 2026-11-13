@@ -238,6 +238,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     TabSwitcher.shared.step(1, browser: self.browser)   // open onto the previous tab (b)
                     NSLog("[Melon] switcher-test: OPEN mru=\(self.browser.mruVisibleTabs().map { $0.displayTitle })")
                 }
+                // Then what releasing ⌃ does: the highlighted tab (the previous one) must become active.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 9.1) {
+                    TabSwitcher.shared.commit()
+                    NSLog("[Melon] switcher-test: COMMIT active=%@ (expected example.net)", self.browser.activeTab?.url ?? "none")
+                }
             }
         }
         // Dev: --melon-test-vsplit stacks two tabs (A over B) to inspect the vertical gap + top spacing.

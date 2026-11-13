@@ -42,8 +42,9 @@ final class TabSwitcher {
     /// Switch to the highlighted tab and dismiss (⌃ released, or Return).
     func commit() {
         let pick = items.indices.contains(sel.index) ? items[sel.index].id : nil
+        let target = browser   // close() lets go of the browser
         close()
-        if let pick { browser?.select(pick) }
+        if let pick { target?.select(pick) }
     }
 
     /// Dismiss without switching (Esc).
