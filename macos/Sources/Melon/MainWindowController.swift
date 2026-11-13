@@ -245,6 +245,53 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-resize swings the window's width back and forth at 60 Hz for 10 s, starting 20 s after launch,
+        // so CPU while resizing can be measured against the idle seconds around it.
+        // MELON_TEST_VISIT=<n> first opens the Space's first n tabs, 0.8 s apart, so that many pages are live.
+        if CommandLine.arguments.contains("--melon-test-resize") {
+            let visit = Int(ProcessInfo.processInfo.environment["MELON_TEST_VISIT"] ?? "") ?? 0
+            if visit > 0 {
+                // Waits for the Space to arrive from the Core (until then only the startup tab is visible).
+                Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] t in
+                    guard let self else { t.invalidate(); return }
+                    guard self.browser.currentSpaceId != nil, self.browser.visibleTabs.count > 1 else { return }
+                    t.invalidate()
+                    let ids = Array(self.browser.visibleTabs.prefix(visit).map(\.id))
+                    // …then back to the first, whose pane was hidden meanwhile.
+                    for (i, id) in (ids + ids.prefix(1)).enumerated() {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.8) { self.browser.select(id) }
+                    }
+                    NSLog("[Melon] resize-test: visiting %d tabs", ids.count)
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20 + Double(visit) * 0.8) { [weak self] in
+                guard let self, let w = self.window else { return }
+                let start = Date(), base = w.frame
+                func cpu() -> Double {
+                    var u = rusage(); getrusage(RUSAGE_SELF, &u)
+                    return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6
+                }
+                let cpu0 = cpu()
+                var inFrame = 0.0, frames = 0, worst = 0.0
+                NSLog("[Melon] resize-test: start")
+                Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { t in
+                    let e = Date().timeIntervalSince(start)
+                    guard e < 10 else {
+                        t.invalidate(); w.setFrame(base, display: true)
+                        NSLog("[Melon] resize-test: end — process CPU %.0f%% of a core; %d frames, main thread %.1f ms per frame (worst %.1f)",
+                              (cpu() - cpu0) / e * 100, frames, inFrame / Double(max(frames, 1)) * 1000, worst * 1000)
+                        return
+                    }
+                    var f = base
+                    f.size.width = base.width - 300 + 300 * CGFloat(sin(e * 2))
+                    let t0 = Date()
+                    w.setFrame(f, display: true)
+                    w.displayIfNeeded(); CATransaction.flush()
+                    let d = Date().timeIntervalSince(t0)
+                    inFrame += d; frames += 1; worst = max(worst, d)
+                }
+            }
+        }
         // Dev: --melon-test-vsplit stacks two tabs (A over B) to inspect the vertical gap + top spacing.
         if CommandLine.arguments.contains("--melon-test-vsplit") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
