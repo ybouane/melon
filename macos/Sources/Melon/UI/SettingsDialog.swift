@@ -214,7 +214,7 @@ private struct GeneralPane: View {
                     }
                 }
             }
-            DialogSection(title: "Browsing", footer: "Translation runs on this Mac with Apple's Translation; pages are never sent anywhere to be translated.") {
+            DialogSection(title: "Browsing", footer: "Translation uses Google Translate: a page's text is sent to Google only when you translate that page.") {
                 DialogCard {
                     DialogRow(icon: "macwindow.on.rectangle", title: "Open links from other apps in Little Melon",
                               detail: "Off opens them as tabs.", reset: { prefs.linksInLittleMelon = true }) {
@@ -224,9 +224,14 @@ private struct GeneralPane: View {
                               detail: "A playing video keeps playing in a small window.", reset: { prefs.autoPictureInPicture = true }) {
                         Toggle("", isOn: $prefs.autoPictureInPicture).labelsHidden().toggleStyle(.switch).controlSize(.small)
                     }
-                    DialogRow(icon: "character.bubble", title: "Offer to translate pages in other languages",
+                    DialogRow(icon: "character.bubble", title: "Translate pages with Google Translate",
+                              detail: "Off until you turn it on.", reset: { prefs.googleTranslate = false }) {
+                        Toggle("", isOn: $prefs.googleTranslate).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    }
+                    DialogRow(icon: "text.bubble", title: "Offer to translate pages in other languages",
                               reset: { prefs.offerTranslation = true }) {
                         Toggle("", isOn: $prefs.offerTranslation).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                            .disabled(!prefs.googleTranslate)
                     }
                 }
             }

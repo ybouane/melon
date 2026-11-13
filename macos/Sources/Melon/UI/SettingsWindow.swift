@@ -28,7 +28,9 @@ final class Prefs: ObservableObject {
     @Published var autoPictureInPicture: Bool { didSet { d.set(autoPictureInPicture, forKey: "autoPictureInPicture"); changed("auto_pip", String(autoPictureInPicture)) } }
     /// Block known ad and tracker domains on every site (sites can be exempted one by one).
     @Published var blockAds: Bool { didSet { d.set(blockAds, forKey: "blockAds"); changed("block_ads", String(blockAds)); ContentBlocker.shared.apply() } }
-    /// Offer to translate pages written in another language, on this Mac (Apple's Translation).
+    /// Translate pages with Google Translate. Off until the user turns it on, since a translated page's text goes to Google.
+    @Published var googleTranslate: Bool { didSet { d.set(googleTranslate, forKey: "googleTranslate"); changed("google_translate", String(googleTranslate)) } }
+    /// Offer to translate pages written in another language (only while Google Translate is on).
     @Published var offerTranslation: Bool { didSet { d.set(offerTranslation, forKey: "offerTranslation"); changed("offer_translation", String(offerTranslation)) } }
 
     /// The background a Space wears until it is given its own, and the starting point for new Spaces.
@@ -54,6 +56,7 @@ final class Prefs: ObservableObject {
         linksInLittleMelon = flag("linksInLittleMelon", true)
         autoPictureInPicture = flag("autoPictureInPicture", true)
         blockAds = flag("blockAds", true)
+        googleTranslate = flag("googleTranslate", false)
         offerTranslation = flag("offerTranslation", true)
         // MELON_UI_<key> overrides the stored value for one run, so tests never write to the user's real defaults domain.
         let d = self.d
