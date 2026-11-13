@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wc.model.coreStatus = core.status
         wc.model.retryCore = { [weak self] in self?.core.retry() }
         installMenu(target: windowActions)
+        Shortcuts.shared.applyToMenu()   // customized keys show in the menus
         Telemetry.shared.trackLaunch()
         // First run: the guide comes first; the browser window is built (hidden) behind it and fades in after.
         if Onboarding.needed {
@@ -98,6 +99,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         active?.showSettings(pane: .about)   // About is where the update's progress shows
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    /// Set once every page agreed, so the quit that follows goes straight through.
+    private var pagesAgreedToQuit = false
+
+    /// Quitting asks every loaded page first (beforeunload), window by window, as Chrome does: "Leave site?" can
+    /// cancel the quit. A page that doesn't answer is named and can be closed anyway (see PageCloser), so no page can
+    /// keep Melon from quitting. Windows whose pages already agreed (they were just closed) aren't asked again.
+    /// While pages answer, the quit is cancelled and started again once they agree, like Chrome. (Not terminateLater:
+    /// AppKit's wait for that reply doesn't drain the main queue here, and the pages' answers arrive on it.)
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if pagesAgreedToQuit { return .terminateNow }
+        let pages = MainWindowController.all.filter { !$0.pagesAgreedToClose }.flatMap { $0.browser.loadedPages }
+        var answer: Bool?
+        PageCloser.ask(pages) { [weak self] ok in
+            if answer == nil { answer = ok; return }
+            guard ok, let self else { return }
+            self.pagesAgreedToQuit = true
+            sender.terminate(nil)
+        }
+        if let answer { return answer ? .terminateNow : .terminateCancel }
+        answer = false
+        return .terminateCancel
+    }
 
     /// Returns the controller for the key window (for multi-window correctness).
     private var active: MainWindowController? { MainWindowController.frontmost ?? windowController }

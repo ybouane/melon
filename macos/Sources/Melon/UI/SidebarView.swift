@@ -225,7 +225,7 @@ struct SidebarView: View {
                                        live: browser.host(for: tab.id) != nil,
                                        select: { browser.select(tab.id) },
                                        unpin: { browser.setPinned(tab.id, false) },
-                                       remove: { browser.closeTab(tab.id, force: true) },
+                                       remove: { browser.requestCloseTab(tab.id, force: true) },
                                        menu: { AnyView(favoriteMenu(tab)) })
                                 .onDrop(of: [.melonTab], delegate: PinnedDropDelegate(targetId: tab.id, browser: browser))
                         }
@@ -572,10 +572,10 @@ struct SidebarView: View {
             Divider()
             // … and close, individually or the whole split.
             ForEach(members, id: \.id) { t in
-                Button("Close \(t.title.isEmpty ? "Tab" : t.title)", role: .destructive) { browser.closeTab(t.id) }
+                Button("Close \(t.title.isEmpty ? "Tab" : t.title)", role: .destructive) { browser.requestCloseTab(t.id) }
             }
             Divider()
-            Button("Close Split", role: .destructive) { for m in members { browser.closeTab(m.id) } }
+            Button("Close Split", role: .destructive) { for m in members { browser.requestCloseTab(m.id) } }
         }
     }
 
@@ -600,7 +600,7 @@ struct SidebarView: View {
                close: { browser.requestCloseTab(tab.id) },
                pin: { browser.setListPinned(tab.id, !inPinned) },
                favorite: { browser.togglePin(tab.id) },
-               remove: { browser.closeTab(tab.id, force: true) },
+               remove: { browser.requestCloseTab(tab.id, force: true) },
                duplicate: { browser.duplicate(tab.id) },
                copyLink: { browser.copyLink(tab.id) },
                closeOthers: { browser.closeOthers(tab.id) },
@@ -654,7 +654,7 @@ struct SidebarView: View {
         }
         Divider()
         Button("Close Tab") { browser.requestCloseTab(tab.id) }
-        Button("Remove from Sidebar", role: .destructive) { browser.closeTab(tab.id, force: true) }
+        Button("Remove from Sidebar", role: .destructive) { browser.requestCloseTab(tab.id, force: true) }
         Button("Close Other Tabs") { browser.closeOthers(tab.id) }
     }
 

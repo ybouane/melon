@@ -345,6 +345,12 @@ final class BrowserModel: ObservableObject {
 
     func host(for id: UUID) -> WebTabHosting? { hosts[id] }
 
+    /// Every loaded page in this window, with its tab's title: what has to be asked (beforeunload) before the
+    /// window closes or Melon quits.
+    var loadedPages: [(view: NSView, title: String)] {
+        tabs.compactMap { t in hosts[t.id].map { ($0.view, t.displayTitle) } }
+    }
+
     /// Navigate a host. `melon://start|history|settings` are NATIVE internal pages
     /// served as generated HTML (the WK URL-scheme handler doesn't apply to Chromium's WebContents, so we
     /// serve the HTML directly via loadHTML). `melon://app/…` and the per-tool origins `melon://<tool>/…`
@@ -707,7 +713,13 @@ final class BrowserModel: ObservableObject {
     /// User-initiated close (⌘W / the tab's ✕): an EDITOR tool tab with unsaved changes first asks to
     /// discard (the web pane exposes `window.__melonDirty`); everything else closes immediately. Internal
     /// callers keep using `closeTab` directly.
-    func requestCloseTab(_ id: UUID) {
+    func requestCloseTab(_ id: UUID, force: Bool = false) {
+        // The page is asked first (beforeunload). A Favorite keeps its page loaded when closed, unless it's removed.
+        if let t = info(id), let host = hosts[id], !t.pinned || force, t.kind != .tool {
+            PageCloser.ask([(host.view, t.displayTitle)]) { [weak self] ok in if ok { self?.closeTab(id, force: force) } }
+            return
+        }
+        if force { closeTab(id, force: true); return }
         guard info(id)?.toolKind == "editor", let host = hosts[id] else { closeTab(id); return }
         host.evaluateJS("window.__melonDirty === true") { [weak self] r in
             guard let self else { return }
