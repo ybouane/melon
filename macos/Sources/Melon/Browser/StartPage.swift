@@ -20,6 +20,12 @@ enum StartPage {
         }.joined()
         let notes = priv ? "" : CloudMessages.shared.startMessages.prefix(2).map { messageHTML($0) }.joined()
         let heading = priv ? "Private window" : greeting()
+        // The hints show the keys as currently set in Settings ▸ Shortcuts (spaced out, "⌘ T").
+        func keys(_ id: String) -> String { Shortcuts.shared.combo(for: id).map { $0.display.map(String.init).joined(separator: " ") } ?? "" }
+        let hints = [("newTab", "Command bar"), ("openLocation", ""), ("newPrivateWindow", "Private window")]
+            .filter { !$0.1.isEmpty && !keys($0.0).isEmpty }
+            .map { "<span><kbd>\(esc(keys($0.0)))</kbd> \($0.1)</span>" }.joined()
+        let locationKeys = keys("openLocation")
         let sub = priv
             ? "History, cookies and site data are deleted when you close all private windows. Downloads are kept."
             : dateLine()
@@ -123,12 +129,12 @@ enum StartPage {
       <form id="f" autocomplete="off">
         <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 20 20"/></svg>
         <input id="q" name="q" type="text" spellcheck="false" placeholder="Search or enter address" aria-label="Search or enter address">
-        <kbd>⌘ L</kbd>
+        \(locationKeys.isEmpty ? "" : "<kbd>\(esc(locationKeys))</kbd>")
       </form>
       \(tiles.isEmpty ? "" : "<nav class=\"tiles\" aria-label=\"Recently visited\">\(tiles)</nav>")
       \(notes.isEmpty ? "" : "<div class=\"msgs\">\(notes)</div>")
     </main>
-    <div class="hints"><span><kbd>⌘ T</kbd> Command bar</span><span><kbd>⌘ ⇧ N</kbd> Private window</span></div>
+    <div class="hints">\(hints)</div>
     <script>
       // Typed text that looks like an address opens it; anything else goes to the user's search engine.
       const tpl = \(jsString(searchTemplate));

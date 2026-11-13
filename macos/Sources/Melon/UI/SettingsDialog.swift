@@ -7,13 +7,14 @@ import SwiftUI
 @MainActor
 enum SettingsDialog {
     enum Pane: String, CaseIterable, Identifiable {
-        case general, appearance, account, privacy, importing, connections, about, advanced
+        case general, appearance, shortcuts, account, privacy, importing, connections, about, advanced
         var id: String { rawValue }
 
         var title: String {
             switch self {
             case .general: return "General"
             case .appearance: return "Appearance"
+            case .shortcuts: return "Shortcuts"
             case .account: return "Account & Sync"
             case .privacy: return "Privacy"
             case .importing: return "Import"
@@ -27,6 +28,7 @@ enum SettingsDialog {
             switch self {
             case .general: return "gearshape.fill"
             case .appearance: return "paintpalette.fill"
+            case .shortcuts: return "keyboard.fill"
             case .account: return "person.crop.circle.fill"
             case .privacy: return "hand.raised.fill"
             case .importing: return "square.and.arrow.down.fill"
@@ -40,6 +42,7 @@ enum SettingsDialog {
             switch self {
             case .general: return Color(hex: 0x9AA4B2)
             case .appearance: return Color(hex: 0xF0A0C8)
+            case .shortcuts: return Color(hex: 0xF5A97D)
             case .account: return Color(hex: 0x7DB7F5)
             case .privacy: return Color(hex: 0x6FD3A8)
             case .importing: return Color(hex: 0xF5C47D)
@@ -131,7 +134,7 @@ private struct SettingsDialogView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(on ? .isSelected : [])
-                if p == .appearance || p == .connections { Spacer().frame(height: 10) }
+                if p == .shortcuts || p == .connections { Spacer().frame(height: 10) }
             }
             Spacer()
             Text("Melon \(CloudConfig.appVersion)").font(.system(size: 10.5)).foregroundStyle(DialogTheme.label)
@@ -146,6 +149,7 @@ private struct SettingsDialogView: View {
         switch state.pane {
         case .general: GeneralPane()
         case .appearance: AppearancePane()
+        case .shortcuts: ShortcutsPane()
         case .account: AccountPane()
         case .privacy: PrivacyPane()
         case .importing: ImportPane()
