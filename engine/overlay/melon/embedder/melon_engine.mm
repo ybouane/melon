@@ -88,6 +88,10 @@
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents_delegate.h"
+#include "components/input/native_web_keyboard_event.h"   // keys a page didn't use go back to the shell
+#include "content/public/browser/render_process_host.h"    // ending a hung page's renderer
+#include "content/public/browser/render_widget_host.h"
+#include "content/public/common/result_codes.h"
 #include "chrome/browser/ui/unload_controller.h"        // keep an emptied host Browser alive
 // JavaScript dialogs (alert/confirm/prompt + beforeunload) and <input type=file> file chooser — Mode B
 // has no chrome Browser to host these, so we show native NSAlert / NSOpenPanel directly.
@@ -502,6 +506,13 @@ inline void (^g_engineTabDropObserver)(NSView* view) = nil;
 // CloseContents (a per-tab delegate, with no access to the engine's view map) calls this; the engine
 // resolves the view and posts g_engineTabDropObserver.
 inline void (^g_closeContentsHandler)(content::WebContents* wc) = nil;
+// A page answered the beforeunload the shell asked for (-requestCloseView:completion:): proceed is NO when the
+// user chose Stay. A page stuck in its handler counts as proceed once content's beforeunload timeout runs out.
+inline void (^g_beforeUnloadReplyHandler)(content::WebContents* wc, bool proceed) = nil;
+// A visible page stopped (or started again) answering input. `restarter` restarts the hang timer (Wait).
+inline void (^g_rendererHangHandler)(content::WebContents* wc, bool hung, base::RepeatingClosure restarter) = nil;
+// A key the page didn't use (no preventDefault). The shell runs its shortcut for it; YES means it did.
+inline BOOL (^g_unhandledKeyObserver)(NSEvent* event) = nil;
 
 // A host Browser whose strip just emptied must stay usable. Chromium (156) treats an emptied strip as its window
 // closing: UnloadController moves to kUnloadCompleted, and the NEXT tab detached from it then finishes the "close"
@@ -3305,8 +3316,19 @@ class MelonJSDialogManager : public content::JavaScriptDialogManager {
                            const std::u16string& default_prompt_text,
                            DialogClosedCallback callback,
                            bool* did_suppress_message) override {
+    // A page that keeps opening alerts would otherwise hold the app modal for good (you couldn't even quit):
+    // from its second dialog on, Chrome's "don't let this page create more dialogs" box is offered.
+    if (blocked_.count(web_contents)) {
+      *did_suppress_message = true;
+      std::move(callback).Run(false, std::u16string());
+      return;
+    }
     @autoreleasepool {
       NSAlert* alert = [[NSAlert alloc] init];
+      if (++shown_[web_contents] > 1) {
+        alert.showsSuppressionButton = YES;
+        alert.suppressionButton.title = @"Don’t allow this page to show more dialogs";
+      }
       alert.alertStyle = NSAlertStyleInformational;
       std::string host;
       if (render_frame_host) {
@@ -3330,20 +3352,36 @@ class MelonJSDialogManager : public content::JavaScriptDialogManager {
       }
       NSModalResponse resp = [alert runModal];
       bool ok = (resp == NSAlertFirstButtonReturn);
+      if (alert.showsSuppressionButton && alert.suppressionButton.state == NSControlStateValueOn) {
+        blocked_.insert(web_contents);
+      }
       std::u16string text = input ? base::SysNSStringToUTF16(input.stringValue) : default_prompt_text;
       std::move(callback).Run(ok, text);
     }
+  }
+
+  // The tab is going away: its address may be reused by a new page, which starts with a clean slate.
+  void Forget(content::WebContents* web_contents) {
+    blocked_.erase(web_contents);
+    shown_.erase(web_contents);
   }
 
   void RunBeforeUnloadDialog(content::WebContents* web_contents,
                              content::RenderFrameHost* render_frame_host,
                              bool is_reload,
                              DialogClosedCallback callback) override {
+    if (blocked_.count(web_contents)) {   // a page that lost its dialogs can't hold a close either
+      std::move(callback).Run(true, std::u16string());
+      return;
+    }
     @autoreleasepool {
       NSAlert* alert = [[NSAlert alloc] init];
       alert.alertStyle = NSAlertStyleWarning;
       alert.messageText = is_reload ? @"Reload site?" : @"Leave site?";
-      alert.informativeText = @"Changes you made may not be saved.";
+      // Name the site: on quit several pages may ask in turn.
+      std::string host = web_contents ? std::string(web_contents->GetLastCommittedURL().host()) : std::string();
+      alert.informativeText = host.empty() ? @"Changes you made may not be saved."
+          : [NSString stringWithFormat:@"Changes you made on %s may not be saved.", host.c_str()];
       [alert addButtonWithTitle:is_reload ? @"Reload" : @"Leave"];
       [alert addButtonWithTitle:@"Stay"];
       NSModalResponse resp = [alert runModal];
@@ -3355,6 +3393,10 @@ class MelonJSDialogManager : public content::JavaScriptDialogManager {
     return false;
   }
   void CancelDialogs(content::WebContents*, bool) override {}
+
+ private:
+  std::set<content::WebContents*> blocked_;
+  std::map<content::WebContents*, int> shown_;
 };
 
 class MelonWebContentsDelegate : public content::WebContentsDelegate {
@@ -3377,6 +3419,44 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
     if (melon::g_closeContentsHandler) {
       melon::g_closeContentsHandler(source);
     }
+  }
+
+  // The answer to a beforeunload the shell dispatched. The shell closes the tab itself, so content
+  // doesn't go on to ClosePage (that would come back through CloseContents a second time).
+  void BeforeUnloadFired(content::WebContents* tab, bool proceed, bool* proceed_to_fire_unload) override {
+    if (proceed_to_fire_unload) {
+      *proceed_to_fire_unload = false;
+    }
+    if (melon::g_beforeUnloadReplyHandler) {
+      melon::g_beforeUnloadReplyHandler(tab, proceed);
+    }
+  }
+
+  // Chrome's "Page Unresponsive": only reported for visible pages that ignore input.
+  void RendererUnresponsive(content::WebContents* source,
+                            content::RenderWidgetHost*,
+                            base::RepeatingClosure hang_monitor_restarter) override {
+    NSLog(@"[MelonEngine] page unresponsive: %s", source->GetLastCommittedURL().spec().substr(0, 80).c_str());
+    if (melon::g_rendererHangHandler) {
+      melon::g_rendererHangHandler(source, true, std::move(hang_monitor_restarter));
+    }
+  }
+  void RendererResponsive(content::WebContents* source, content::RenderWidgetHost*) override {
+    NSLog(@"[MelonEngine] page responsive again");
+    if (melon::g_rendererHangHandler) {
+      melon::g_rendererHangHandler(source, false, base::RepeatingClosure());
+    }
+  }
+
+  // A key the page let through (no preventDefault): the shell may run its shortcut for it, the way
+  // Chrome runs a menu command for an accelerator the page didn't take.
+  bool HandleKeyboardEvent(content::WebContents*, const input::NativeWebKeyboardEvent& event) override {
+    if (event.skip_if_unhandled || event.GetType() != blink::WebInputEvent::Type::kRawKeyDown ||
+        !event.os_event || !melon::g_unhandledKeyObserver) {
+      return false;
+    }
+    NSEvent* ns = event.os_event.Get();
+    return ns.type == NSEventTypeKeyDown && melon::g_unhandledKeyObserver(ns);
   }
 
   // <input type=file> (and directory upload). The default no-ops, so file inputs did nothing — show a
@@ -4278,6 +4358,8 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 - (nullable NSView*)adoptStripWebContents:(content::WebContents*)raw;
 // WebContents::Close() (window.close() / chrome.tabs.remove) → close the hosting peek / sidebar tab.
 - (void)handleCloseContents:(content::WebContents*)wc;
+- (void)finishBeforeUnload:(content::WebContents*)wc proceed:(bool)proceed;
+- (void)rendererHang:(content::WebContents*)wc hung:(bool)hung restarter:(base::RepeatingClosure)restarter;
 @end
 
 @implementation MelonEngine {
@@ -4351,6 +4433,11 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // already tracks) apart from extension-driven ones (chrome.tabs.create/remove) that it must mirror.
   std::set<content::WebContents*> _shellInitiatedInserts;
   std::set<content::WebContents*> _shellInitiatedRemovals;
+  // Shell close requests waiting on a page's beforeunload (-requestCloseView:completion:).
+  std::map<content::WebContents*, NSMutableArray*> _beforeUnloadWaiters;
+  // Wait on "Page Unresponsive" restarts the hang timer through these, keyed by the hung page.
+  std::map<content::WebContents*, base::RepeatingClosure> _hangRestarters;
+  void (^_rendererHangObserver)(NSView* view, BOOL hung);
   // Latest renderer-reported preferred size for the live popup (NSZeroSize until the first report);
   // the Swift host reads it on appear so an already-sized popup opens at the right size immediately.
   NSSize _extPopupPreferredSize;
@@ -4365,6 +4452,12 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     __weak MelonEngine* weakSelf = self;
     melon::g_closeContentsHandler = ^(content::WebContents* wc) {
       [weakSelf handleCloseContents:wc];
+    };
+    melon::g_beforeUnloadReplyHandler = ^(content::WebContents* wc, bool proceed) {
+      [weakSelf finishBeforeUnload:wc proceed:proceed];
+    };
+    melon::g_rendererHangHandler = ^(content::WebContents* wc, bool hung, base::RepeatingClosure restarter) {
+      [weakSelf rendererHang:wc hung:hung restarter:std::move(restarter)];
     };
   }
   return self;
@@ -5791,6 +5884,12 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     return;
   }
   melon::MelonTab* tab = it->second.get();
+  if (content::WebContents* wc = tab->contents()) {
+    // Closed while its beforeunload was still pending (the shell gave up waiting): those requests are answered.
+    [self finishBeforeUnload:wc proceed:true];
+    _hangRestarters.erase(wc);
+    melon::MelonJSDialogManager::GetInstance()->Forget(wc);
+  }
   if (content::WebContents* raw = tab->contents_ref) {
     // Browser-backed: the host Browser OWNS the WebContents.
     //   1) drop the Melon delegate so the wc no longer points at the about-to-be-freed delegate,
@@ -6021,6 +6120,92 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
       melon::g_engineTabDropObserver(heldView);
     }
   });
+}
+
+#pragma mark - Closing pages (beforeunload, hung pages)
+
+- (NSView*)viewForContents:(content::WebContents*)wc {
+  for (auto& [v, tab] : _tabs) {
+    if (tab->contents() == wc) {
+      return v;
+    }
+  }
+  return nil;
+}
+
+// Ask the page in `view` whether it may close, as Chrome does before closing a tab or quitting: its beforeunload
+// runs, and "Leave site?" shows if the page asks for it. `completion` gets NO when the user chose Stay. A page
+// with no handlers, or none running, answers YES at once; one stuck in its handler gets YES when content's
+// beforeunload timeout runs out. Repeated requests while one is pending share the one answer.
+- (void)requestCloseView:(NSView*)view completion:(void (^)(BOOL proceed))completion {
+  content::WebContents* wc = [self contentsForView:view];
+  if (!wc || wc->IsBeingDestroyed() || !wc->NeedToFireBeforeUnloadOrUnloadEvents()) {
+    completion(YES);
+    return;
+  }
+  NSMutableArray* waiters = _beforeUnloadWaiters[wc];
+  if (!waiters) {
+    waiters = [NSMutableArray array];
+    _beforeUnloadWaiters[wc] = waiters;
+  }
+  [waiters addObject:[completion copy]];
+  if (waiters.count == 1) {
+    wc->DispatchBeforeUnload(/*auto_cancel=*/false);
+  }
+}
+
+- (void)finishBeforeUnload:(content::WebContents*)wc proceed:(bool)proceed {
+  auto it = _beforeUnloadWaiters.find(wc);
+  if (it == _beforeUnloadWaiters.end()) {
+    return;   // a beforeunload the shell didn't ask for (a navigation)
+  }
+  NSArray* waiters = it->second;
+  _beforeUnloadWaiters.erase(it);
+  // Posted: the shell tears the tab down in response, which must not happen inside content's callback.
+  dispatch_async(dispatch_get_main_queue(), ^{
+    for (void (^w)(BOOL) in waiters) {
+      w(proceed);
+    }
+  });
+}
+
+- (void)rendererHang:(content::WebContents*)wc hung:(bool)hung restarter:(base::RepeatingClosure)restarter {
+  if (hung) {
+    _hangRestarters[wc] = std::move(restarter);
+  } else {
+    _hangRestarters.erase(wc);
+  }
+  NSView* view = [self viewForContents:wc];
+  if (view && _rendererHangObserver) {
+    _rendererHangObserver(view, hung);
+  }
+}
+
+- (void)setRendererHangObserver:(void (^)(NSView* view, BOOL hung))handler {
+  _rendererHangObserver = [handler copy];
+}
+
+// "Wait" on Page Unresponsive: give the page another hang period before asking again.
+- (void)waitForUnresponsiveView:(NSView*)view {
+  content::WebContents* wc = [self contentsForView:view];
+  auto it = wc ? _hangRestarters.find(wc) : _hangRestarters.end();
+  if (it != _hangRestarters.end()) {
+    it->second.Run();
+  }
+}
+
+// "Exit Page": end the renderer, as Chrome's hung-page dialog does. The tab shows its crashed state.
+- (void)terminateRendererForView:(NSView*)view {
+  content::WebContents* wc = [self contentsForView:view];
+  content::RenderFrameHost* frame = wc ? wc->GetPrimaryMainFrame() : nullptr;
+  if (frame && frame->GetProcess()) {
+    _hangRestarters.erase(wc);
+    frame->GetProcess()->Shutdown(content::RESULT_CODE_HUNG);
+  }
+}
+
+- (void)setUnhandledKeyObserver:(BOOL (^)(NSEvent* event))handler {
+  melon::g_unhandledKeyObserver = [handler copy];
 }
 
 #pragma mark - Navigation

@@ -123,6 +123,20 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setWebContentsFocusedObserver:(nullable void (^)(NSView* view))handler
     NS_SWIFT_NAME(setWebContentsFocusedObserver(_:));
 
+// Before closing a tab or quitting: run the page's beforeunload (it may show "Leave site?"). `completion` runs
+// on the main thread with NO when the user chose Stay. A page stuck in its handler answers YES after content's
+// timeout. Selector: requestCloseView:completion:.
+- (void)requestCloseView:(NSView*)view completion:(void (^)(BOOL proceed))completion;
+// Chrome's Page Unresponsive: fired on main with (view, YES) when a visible page stops answering input and
+// (view, NO) when it recovers. Answer with -waitForUnresponsiveView: or -terminateRendererForView:.
+- (void)setRendererHangObserver:(nullable void (^)(NSView* view, BOOL hung))handler
+    NS_SWIFT_NAME(setRendererHangObserver(_:));
+- (void)waitForUnresponsiveView:(NSView*)view;
+- (void)terminateRendererForView:(NSView*)view;
+// A key the page didn't use (no preventDefault) is offered to the shell; return YES when it ran a shortcut.
+- (void)setUnhandledKeyObserver:(nullable BOOL (^)(NSEvent* event))handler
+    NS_SWIFT_NAME(setUnhandledKeyObserver(_:));
+
 // Fired when the user picks "Inspect Element" inside an extension action popup. The shell pins the
 // popover open (so it + its DevTools target survive the outside-clicks DevTools generates). Pass nil to
 // clear.

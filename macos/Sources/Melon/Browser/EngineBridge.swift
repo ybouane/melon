@@ -166,6 +166,16 @@ final class EngineBridge {
     /// page. The shell maps the view to its tab and focuses that pane (so an in-page click focuses the tab).
     @objc optional func setWebContentsFocusedObserver(_ handler: @escaping (NSView) -> Void)
 
+    /// Run the page's beforeunload before closing it (it may show "Leave site?"); `completion(false)` means the
+    /// user chose Stay. A page stuck in its handler answers true after Chromium's timeout.
+    @objc(requestCloseView:completion:) optional func requestClose(_ view: NSView, completion: @escaping (Bool) -> Void)
+    /// Page Unresponsive: `(view, true)` when a visible page stops answering input, `(view, false)` when it recovers.
+    @objc optional func setRendererHangObserver(_ handler: @escaping (NSView, Bool) -> Void)
+    @objc(waitForUnresponsiveView:) optional func waitForUnresponsive(_ view: NSView)
+    @objc(terminateRendererForView:) optional func terminateRenderer(_ view: NSView)
+    /// A key the page didn't use comes back here; return true when a shortcut ran.
+    @objc optional func setUnhandledKeyObserver(_ handler: @escaping (NSEvent) -> Bool)
+
     /// Fired when the user inspects an extension action popup — the shell pins the popover open so it and
     /// its DevTools target survive the outside-clicks DevTools generates.
     @objc optional func setExtensionPopupInspectObserver(_ handler: @escaping () -> Void)
