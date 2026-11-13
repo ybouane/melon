@@ -212,6 +212,23 @@ if [ -d "$ENGINE_FW" ] && [ "${MELON_NO_ENGINE:-0}" != "1" ]; then
   # -R preserves the framework's Versions/Current symlink structure (and Helpers/Libraries/Resources).
   cp -R "$ENGINE_FW" "$APP/Contents/Frameworks/Melon.framework"
   EMBEDDED_ENGINE=1
+  # Chromium shows web notifications that stay until clicked (requireInteraction, progress) from an "(Alerts)" helper
+  # whose Info.plist asks macOS for the alert style, as Chrome's does. It's the default helper under that name, wearing
+  # Melon's name and icon (macOS shows them on the notification).
+  HELPERS="$APP/Contents/Frameworks/Melon.framework/Versions/C/Helpers"
+  if [ -d "$HELPERS/Melon Helper.app" ] && [ ! -d "$HELPERS/Melon Helper (Alerts).app" ]; then
+    ALERTS="$HELPERS/Melon Helper (Alerts).app"
+    cp -R "$HELPERS/Melon Helper.app" "$ALERTS"
+    mv "$ALERTS/Contents/MacOS/Melon Helper" "$ALERTS/Contents/MacOS/Melon Helper (Alerts)"
+    PB=/usr/libexec/PlistBuddy
+    $PB -c "Set :CFBundleExecutable Melon Helper (Alerts)" \
+        -c "Set :CFBundleIdentifier surf.melon.browser.framework.AlertNotificationService" \
+        -c "Set :CFBundleName Melon" -c "Set :CFBundleDisplayName Melon" \
+        -c "Add :NSUserNotificationAlertStyle string alert" \
+        -c "Add :CFBundleIconFile string AppIcon" "$ALERTS/Contents/Info.plist"
+    mkdir -p "$ALERTS/Contents/Resources"
+    [ -f "$APP/Contents/Resources/AppIcon.icns" ] && cp "$APP/Contents/Resources/AppIcon.icns" "$ALERTS/Contents/Resources/"
+  fi
 else
   echo "==> engine framework not embedded (missing $ENGINE_FW or MELON_NO_ENGINE=1) — WKWebView fallback."
 fi
@@ -276,7 +293,7 @@ if [ "$EMBEDDED_ENGINE" = "1" ]; then
   FW="$APP/Contents/Frameworks/Melon.framework"
   V="$FW/Versions/C"
   echo "==> signing engine helpers + libraries + framework"
-  for h in "Melon Helper" "Melon Helper (Renderer)" "Melon Helper (GPU)"; do
+  for h in "Melon Helper" "Melon Helper (Renderer)" "Melon Helper (GPU)" "Melon Helper (Alerts)"; do
     [ -d "$V/Helpers/$h.app" ] || continue
     if [ "$RELEASE" = "1" ]; then
       codesign --force "${RT[@]}" --entitlements "$ENT_HELPER" --sign "$SIGN_ID" "$V/Helpers/$h.app"
