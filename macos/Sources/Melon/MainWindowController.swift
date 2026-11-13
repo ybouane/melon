@@ -1899,7 +1899,7 @@ extension MainWindowController {
             guard let h = browser.host(for: id) else { done("no host"); return }
             if gesture { h.evaluateJSWithGesture(s) { done($0 ?? "nil") } } else { h.evaluateJS(s) { done($0 ?? "nil") } }
         }
-        var t = UUID(), pip = UUID(), inline = UUID(), other = UUID(), fr = UUID()
+        var t = UUID(), pip = UUID(), inline = UUID(), other = UUID(), fr = UUID(), evil = UUID(), safe = UUID(), bad = UUID()
         let only = ProcessInfo.processInfo.environment["MELON_TEST_ONLY"].flatMap { $0.isEmpty ? nil : $0 }
         var steps: [(String, Double, () -> Void)] = [
             // 1. A link from another app arrives as a GetURL Apple event, through the system, to this process.
@@ -2007,12 +2007,27 @@ extension MainWindowController {
                     DispatchQueue.main.async { self.b2("after removing it: \(list.contains { $0["origin"] as? String == "https://sync-test.example/" } ? "still there" : "gone")") }
                 }
             }),
+            // 9. Google services (run against lab2's fake Safe Browsing API with MELON_UI_googleSafeBrowsing=1, and a local
+            //    list holding bad.localhost): Google's verdicts, Melon's list, and Cast as this launch has it.
+            ("google", 6, { evil = self.browser.newTab(url: URL(string: "http://evil.localhost:\(port)/fr.html")) }),
+            ("google", 3, { js(evil, "({title: document.title})") { self.b2("Google-listed phishing site: \($0)") } }),
+            ("google", 0.5, { safe = self.browser.newTab(url: URL(string: "http://safe.localhost:\(port)/fr.html")) }),
+            ("google", 3, { js(safe, "({title: document.title})") { self.b2("prefix match Google cleared: \($0)") } }),
+            ("google", 0.5, { bad = self.browser.newTab(url: URL(string: "http://bad.localhost:\(port)/fr.html")) }),
+            ("google", 3, { js(bad, "({title: document.title})") { self.b2("site on Melon's list: \($0)") } }),
+            ("google", 0.5, {
+                EngineBridge.shared.engine?.setSafeBrowsing?(localList: false, google: true, apiKey: GoogleServices.safeBrowsingKey)
+                self.browser.closeTab(bad, force: true)
+                bad = self.browser.newTab(url: URL(string: "http://bad.localhost:\(port)/fr.html?again"))
+            }),
+            ("google", 3, { js(bad, "({title: document.title})") { self.b2("same site with Melon's list off: \($0)") } }),
+            ("google", 0.5, { self.b2("Cast available: \(self.browser.host(for: safe)?.canCast() ?? false)") }),
             ("done", 1, { self.b2("done") }),
         ]
         if let only { steps = steps.filter { $0.0 == only || $0.0 == "done" } }
         var at = 0.0
         for s in steps { at += s.1; DispatchQueue.main.asyncAfter(deadline: .now() + at, execute: s.2) }
-        _ = (other, inline)
+        _ = (other, inline, evil, safe, bad)
     }
 }
 
