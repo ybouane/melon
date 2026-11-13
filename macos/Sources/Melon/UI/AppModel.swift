@@ -58,7 +58,7 @@ final class AppModel: ObservableObject {
         }
         didSet {
             guard let id = activeSpaceId else { return }
-            UserDefaults.standard.set(id, forKey: "melon.lastActiveSpaceId")
+            AppDefaults.store.set(id, forKey: "melon.lastActiveSpaceId")
             // Switching to a remote space brings it online right away (unless you disconnected it).
             if id != oldValue, let s = spaces.first(where: { $0.id == id }), s.folder?.ssh != nil || s.folder?.environmentId != nil,
                remoteConn[id]?.state != .disconnected { connectSpace(id) }
@@ -112,7 +112,7 @@ final class AppModel: ObservableObject {
             SpaceProfiles.map = Dictionary(list.map { ($0.id, $0.profileId) }, uniquingKeysWith: { a, _ in a })
             if activeSpaceId == nil || !list.contains(where: { $0.id == activeSpaceId }) {
                 // Return to the LAST active Space if it still exists, else the first.
-                let saved = UserDefaults.standard.string(forKey: "melon.lastActiveSpaceId")
+                let saved = AppDefaults.store.string(forKey: "melon.lastActiveSpaceId")
                 activeSpaceId = (saved != nil && list.contains { $0.id == saved }) ? saved : list.first?.id
             }
         } catch {

@@ -1320,7 +1320,7 @@ final class BrowserModel: ObservableObject {
         // Set the active Space UP FRONT (from the cached last space) so the sidebar partitions tabs from the
         // very first render. Otherwise currentSpaceId is nil while tabs are recreated, and visibleTabs
         // briefly returns EVERY Space's tabs → all tabs flash in the sidebar before snapping to their Space.
-        if let cachedSpace = UserDefaults.standard.string(forKey: "melon.lastActiveSpaceId") {
+        if let cachedSpace = AppDefaults.store.string(forKey: "melon.lastActiveSpaceId") {
             currentSpaceId = cachedSpace
         }
         // Folders first, so restored tabs can be re-assigned into them.
@@ -1388,7 +1388,7 @@ final class BrowserModel: ObservableObject {
         // Reopen in the LAST active Space (persisted by AppModel), selecting one of its tabs — not the
         // first restored tab (which was scrambling the reopen onto the first Space). The Core's
         // activeSpaceId arrives async with the same value, so there's no extra switch/flash.
-        if let lastSpace = UserDefaults.standard.string(forKey: "melon.lastActiveSpaceId") { currentSpaceId = lastSpace }
+        if let lastSpace = AppDefaults.store.string(forKey: "melon.lastActiveSpaceId") { currentSpaceId = lastSpace }
         let pick = tabs.first(where: { $0.spaceId == currentSpaceId })?.id ?? firstId
         restoring = false                     // re-enable persistence; the split groups are now complete
         if let pick { select(pick) }          // reforms the active split (all members kept their splitId)
