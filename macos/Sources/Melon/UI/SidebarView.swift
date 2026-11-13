@@ -156,13 +156,13 @@ struct SidebarView: View {
     }
 
     private var privateHeader: some View {
-        HStack(spacing: 7) {
-            Image(systemName: "eyeglasses").font(.system(size: 13, weight: .medium))
+        HStack(spacing: TabDensity.iconGap) {
+            Image(systemName: "eyeglasses").font(.system(size: 13, weight: .medium)).frame(width: 16)
             Text("Private window").font(.system(size: 12, weight: .semibold))
             Spacer()
         }
         .foregroundStyle(Theme.frameTextMuted(spaceAccent))
-        .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 5)
+        .padding(.leading, 8 + TabDensity.rowInset).padding(.trailing, 16).padding(.top, 4).padding(.bottom, 5)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }
@@ -198,8 +198,13 @@ struct SidebarView: View {
 
     private static let pinTileHeight: CGFloat = 46
     private static let pinTileSpacing: CGFloat = 8
-    /// 3 columns for a handful of pinned apps, 4 once there are enough to warrant the tighter grid.
-    private var pinnedColumns: Int { pinned.count > 6 ? 4 : 3 }
+    /// Arc's grid: up to four Favorites share one row, wider as there are fewer; more wrap in rows of four, or three
+    /// when that fills the rows better (5, 6 and 9).
+    private var pinnedColumns: Int {
+        let n = pinned.count
+        if n <= 4 { return max(1, n) }
+        return [5, 6, 9].contains(n) ? 3 : 4
+    }
 
     /// Zone 1: pinned tabs as a grid of LARGE favicon tiles (the always-loaded "apps"). The grid grows in
     /// rows but is CAPPED at `maxHeight` (≤ 50% of the sidebar) and scrolls past that, so a big pinned
@@ -225,7 +230,8 @@ struct SidebarView: View {
                                 .onDrop(of: [.melonTab], delegate: PinnedDropDelegate(targetId: tab.id, browser: browser))
                         }
                     }
-                    .padding(.vertical, 4)
+                    // The margin sits inside the scroll view, so the active tile's shadow isn't cut off at the sides.
+                    .padding(.vertical, 4).padding(.horizontal, 8)
                 }
                 .frame(height: height)
                 .scrollDisabled(natural <= maxHeight)
@@ -235,11 +241,12 @@ struct SidebarView: View {
                     .frame(maxWidth: .infinity).frame(height: 30)
             }
         }
-        .padding(.horizontal, 10).padding(.top, 2)
+        // The grid keeps the tab list's 8-point margin, so the tiles' edges line up with the rows' pills.
+        .padding(.top, 2)
         .background(
             RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(Theme.accent(spaceAccent).opacity(pinDropTargeted ? 0.8 : 0), lineWidth: 1.5)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 4)
         )
         .contentShape(Rectangle())
         .onDrop(of: [.melonTab], isTargeted: $pinDropTargeted) { providers in
@@ -266,8 +273,8 @@ struct SidebarView: View {
     }
 
     private var spaceHeader: some View {
-        HStack(spacing: 7) {
-            SpaceIconView(icon: activeSpace?.icon, size: 12)
+        HStack(spacing: TabDensity.iconGap) {
+            SpaceIconView(icon: activeSpace?.icon, size: 12).frame(width: 16)
             if renamingSpace {
                 TextField("Space name", text: $spaceDraft)
                     .textFieldStyle(.plain).font(.system(size: 12, weight: .semibold))
@@ -290,7 +297,8 @@ struct SidebarView: View {
                                  connect: { model.connectSpace(sp.id) }, disconnect: { model.disconnectSpace(sp.id) })
             }
         }
-        .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 5)
+        // In line with the tab icons below it: the list's 8-point margin plus a row's inset.
+        .padding(.leading, 8 + TabDensity.rowInset).padding(.trailing, 16).padding(.top, 4).padding(.bottom, 5)
         .contentShape(Rectangle())
         .contextMenu { sidebarMenu }
         .accessibilityElement(children: .combine)
@@ -365,9 +373,7 @@ struct SidebarView: View {
         Rectangle().fill(Theme.frameText(spaceAccent).opacity(0.12)).frame(height: 1)
             .padding(.horizontal, 8).padding(.vertical, 5)
             .accessibilityHidden(true)
-    }
-
-    @State private var endDropTargeted = false
+    }    @State private var endDropTargeted = false
     /// The tab list's content: its top (relative to the visible area) and height, for the thin scroller.
     @State private var listMetrics = TabListMetrics.Value()
     @State private var scrollerShown = false
@@ -620,13 +626,13 @@ struct SidebarView: View {
 
     private var newTabButton: some View {
         Button { openCommandBar(.newTab) } label: {
-            HStack(spacing: 9) {
+            HStack(spacing: TabDensity.iconGap) {
                 Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).frame(width: 16)
                 Text("New Tab").font(.system(size: 13))
                 Spacer()
             }
             .foregroundStyle(Theme.frameTextMuted(spaceAccent))
-            .padding(.horizontal, 8).frame(height: Theme.look.density.rowHeight)
+            .padding(.leading, TabDensity.rowInset).padding(.trailing, 8).frame(height: Theme.look.density.rowHeight)
             .contentShape(Rectangle())
             .modifier(ChromeHover(accentHex: spaceAccent, radius: 8))
         }
@@ -1161,7 +1167,7 @@ private struct TabRow: View {
 
     var body: some View {
         // A plain tappable row (not a Button) so right-click reliably surfaces the context menu.
-        HStack(spacing: 9) {
+        HStack(spacing: TabDensity.iconGap) {
             if tab.incognito {
                 Image(systemName: "eyeglasses").font(.system(size: 12))
                     .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: 16).help("Private tab")
@@ -1212,7 +1218,7 @@ private struct TabRow: View {
                 ProgressView().controlSize(.small).scaleEffect(0.55).frame(width: 20, height: 20)
             }
         }
-        .padding(.horizontal, 8).frame(minHeight: Theme.look.density.rowHeight)
+        .padding(.leading, TabDensity.rowInset).padding(.trailing, 8).frame(minHeight: Theme.look.density.rowHeight)
         .overlay(alignment: .trailing) {
             Button(action: close) {
                 Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
@@ -1383,15 +1389,14 @@ private struct FolderRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 7) {
-            Image(systemName: "chevron.right")
-                .font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.frameTextFaint(accentHex)).frame(width: 10)
-                .rotationEffect(.degrees(folder.collapsed ? 0 : 90))
-            Image(systemName: folder.collapsed ? "folder" : "folder.fill").font(.system(size: 11))
-                .foregroundStyle(Theme.frameTextMuted(accentHex))
+        // Shaped like a tab row, as in Arc: the folder icon in the favicon column, the name in the title column, no
+        // disclosure arrow or count; the icon opens with the folder.
+        HStack(spacing: TabDensity.iconGap) {
+            Image(systemName: folder.collapsed ? "folder" : "folder.fill").font(.system(size: 13))
+                .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: 16)
             if editing {
                 TextField("Folder name", text: $draft)
-                    .textFieldStyle(.plain).font(.system(size: 12, weight: .semibold))
+                    .textFieldStyle(.plain).font(.system(size: 13))
                     .foregroundStyle(Theme.frameText(accentHex))
                     .focused($nameFocused)
                     .onSubmit { commitRename() }
@@ -1399,13 +1404,12 @@ private struct FolderRow: View {
                     .onChange(of: nameFocused) { f in if !f { commitRename() } }
                     .onAppear { draft = folder.name; DispatchQueue.main.async { nameFocused = true } }
             } else {
-                Text(folder.name).font(.system(size: 12, weight: .semibold))
+                Text(folder.name).font(.system(size: 13))
                     .foregroundStyle(Theme.frameTextMuted(accentHex)).lineLimit(1)
                 Spacer(minLength: 0)
-                Text("\(count)").font(.system(size: 11)).foregroundStyle(Theme.frameTextFaint(accentHex))
             }
         }
-        .padding(.horizontal, 8).padding(.vertical, 6)
+        .padding(.leading, TabDensity.rowInset).padding(.trailing, 8).frame(minHeight: Theme.look.density.rowHeight)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
             .fill(dropTargeted || hover || editing ? Theme.framePill(accentHex, active: dropTargeted) : .clear))
         .padding(.leading, CGFloat(depth) * 14)
