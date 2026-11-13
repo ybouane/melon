@@ -194,8 +194,44 @@ final class BrowserModel: ObservableObject {
             mru.insert(id, at: 0)
             if mru.count > 64 { mru.removeLast(mru.count - 64) }
             scheduleThumbnailCapture(id)   // cache a preview once it settles (off the switch hot-path)
+            autoPictureInPicture(leaving: oldValue, entering: id)
         }
     }
+
+    /// Arc's automatic Picture in Picture: switching away from a tab whose video is playing pops the video out, and
+    /// coming back puts it back. Skips videos meant to stay in the page: `playsinline` ones, muted ones (decorative
+    /// loops), small ones and those that opt out (`disablePictureInPicture`). Runs after the switch, once the panes
+    /// have settled, and only when the old tab is no longer on screen (a split keeps it visible).
+    private func autoPictureInPicture(leaving old: UUID?, entering new: UUID) {
+        guard Prefs.shared.autoPictureInPicture else { return }
+        hosts[new]?.evaluateJS(Self.autoPipExitJS) { _ in }
+        guard let old, old != new else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.paneOrder.contains(old), let t = self.info(old), t.kind == .web else { return }
+            self.hosts[old]?.evaluateJSWithGesture(Self.autoPipEnterJS) { r in NSLog("[Melon] auto PiP: %@", r ?? "nil") }
+        }
+    }
+
+    private static let autoPipEnterJS = """
+    (function(){
+      if (document.pictureInPictureElement || !document.pictureInPictureEnabled) return {pip:false};
+      var vs = Array.prototype.filter.call(document.querySelectorAll('video'), function(v){
+        return !v.paused && !v.ended && v.readyState > 2 && !v.muted && v.volume > 0 && !v.hasAttribute('playsinline')
+          && !v.disablePictureInPicture && v.offsetWidth * v.offsetHeight > 200 * 120;
+      });
+      if (!vs.length) return {pip:false};
+      vs.sort(function(a,b){ return b.offsetWidth * b.offsetHeight - a.offsetWidth * a.offsetHeight; });
+      vs[0].requestPictureInPicture().then(function(){ window.__melonAutoPip = true; }).catch(function(){});
+      return {pip:true};
+    })()
+    """
+    private static let autoPipExitJS = """
+    (function(){
+      if (window.__melonAutoPip && document.pictureInPictureElement) document.exitPictureInPicture().catch(function(){});
+      window.__melonAutoPip = false;
+      return {};
+    })()
+    """
     /// Tab activation history, most-recent first (`mru[0]` == active). ⌃Tab steps through THIS, not the
     /// sidebar order, so it returns to the tab you were just on (like ⌘Tab between apps).
     private(set) var mru: [UUID] = []
@@ -561,6 +597,9 @@ final class BrowserModel: ObservableObject {
     /// Focus the split pane whose engine view is `view` — the engine relays this when the user clicks
     /// INSIDE a webview, so clicking page content (not just the address bar) focuses that pane. A no-op
     /// if the view isn't a currently-visible pane (focusPane self-guards when it's already active).
+    /// The tab whose engine view is `view`, if it's in this window.
+    func tabId(hostingEngineView view: NSView) -> UUID? { hosts.first(where: { $0.value.view === view })?.key }
+
     func focusPaneHostingEngineView(_ view: NSView) {
         guard let id = hosts.first(where: { $0.value.view === view })?.key, paneOrder.contains(id) else { return }
         focusPane(id)
@@ -1256,15 +1295,11 @@ final class BrowserModel: ObservableObject {
             default: break
             }
         }
-        // Favicon: the engine doesn't push favicons under Mode B, so derive one from the host
-        // (Google's favicon service) — gives tabs real site icons regardless of backend. NOT for tool
-        // tabs (their host is 127.0.0.1) — they use a per-tool SF Symbol from `toolKind`.
-        if info.kind != .tool, !info.incognito, (info.faviconURL?.isEmpty ?? true), let u = URL(string: info.url),
-           let host = u.host, u.scheme == "http" || u.scheme == "https" {
-            info.faviconURL = "https://www.google.com/s2/favicons?sz=64&domain=\(host)"
-        }
+        // Favicons come from the page (the engine reports its icon URL) or from FaviconStore, which fetches the site's own
+        // icon. Never from a third-party favicon service: that would tell it every site visited.
         let urlChanged = tabs[idx].url != info.url
         let toolFinishedLoading = info.kind == .tool && tabs[idx].isLoading && !info.isLoading
+        let webFinishedLoading = info.kind == .web && tabs[idx].isLoading && !info.isLoading
         // MERGE, don't overwrite: the engine owns url/title/favicon/loading/nav; the MODEL owns
         // spaceId / pinned / folderId / incognito (sidebar-managed). A wholesale `tabs[idx] = info`
         // reset those on every navigation+title update — which silently un-scoped tabs (so Spaces
@@ -1284,6 +1319,9 @@ final class BrowserModel: ObservableObject {
         merged.capturingScreen = info.capturingScreen
         tabs[idx] = merged
         if toolFinishedLoading { pushToolTheme(to: info.id) }
+        if info.kind == .web, webFinishedLoading || urlChanged {
+            PageTranslator.shared.pageChanged(info.id, in: self, finished: webFinishedLoading)
+        }
         // Record a history visit; re-record when the title finally resolves (so entries don't get
         // stuck on the placeholder "New Tab"). history.record upserts by URL.
         let key = info.url + "\u{1}" + info.title
@@ -1619,7 +1657,6 @@ extension BrowserModel {
         t.url = url; t.title = title; t.spaceId = spaceId; t.pinned = pinned; t.customTitle = customTitle
         t.folderId = folderId.flatMap { f in folders.contains(where: { $0.id == f }) ? f : nil }
         t.listPinned = listPinned && t.folderId == nil && !pinned
-        t.faviconURL = URL(string: url)?.host.map { "https://www.google.com/s2/favicons?sz=64&domain=\($0)" }
         tabs.append(t)
         persistSession()
     }

@@ -214,6 +214,22 @@ private struct GeneralPane: View {
                     }
                 }
             }
+            DialogSection(title: "Browsing", footer: "Translation runs on this Mac with Apple's Translation; pages are never sent anywhere to be translated.") {
+                DialogCard {
+                    DialogRow(icon: "macwindow.on.rectangle", title: "Open links from other apps in Little Melon",
+                              detail: "Off opens them as tabs.", reset: { prefs.linksInLittleMelon = true }) {
+                        Toggle("", isOn: $prefs.linksInLittleMelon).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    }
+                    DialogRow(icon: "pip", title: "Picture in Picture when you switch tabs",
+                              detail: "A playing video keeps playing in a small window.", reset: { prefs.autoPictureInPicture = true }) {
+                        Toggle("", isOn: $prefs.autoPictureInPicture).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    }
+                    DialogRow(icon: "character.bubble", title: "Offer to translate pages in other languages",
+                              reset: { prefs.offerTranslation = true }) {
+                        Toggle("", isOn: $prefs.offerTranslation).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    }
+                }
+            }
             DefaultBrowserCard()
         }
     }
@@ -329,6 +345,7 @@ private struct AppearancePane: View {
 }
 
 private struct PrivacyPane: View {
+    @ObservedObject var prefs = Prefs.shared
     @ObservedObject var telemetry = Telemetry.shared
     @ObservedObject var diagnostics = Diagnostics.shared
 
@@ -351,6 +368,13 @@ private struct PrivacyPane: View {
                                 Button("Report…") { FeedbackWindowController.present(kind: .bug) }.buttonStyle(SoftButton(prominent: false))
                             }
                         }
+                    }
+                }
+            }
+            DialogSection(title: "Ads and trackers", footer: "Requests to known ad and tracker domains are blocked when a page loads them from another site. If a site breaks, turn blocking off for it in the page's controls menu.") {
+                DialogCard {
+                    DialogRow(icon: "shield.lefthalf.filled", title: "Block ads and trackers", reset: { prefs.blockAds = true }) {
+                        Toggle("", isOn: $prefs.blockAds).labelsHidden().toggleStyle(.switch).controlSize(.small)
                     }
                 }
             }

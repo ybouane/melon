@@ -23,6 +23,18 @@ final class SidePanelWindow: NSObject {
     }
     static func close() { shared.close() }
 
+    /// Open `extId`'s side panel over `window` (chrome.sidePanel.open(), or a toolbar click on an extension whose button
+    /// opens its panel). Already open: left as it is.
+    static func open(extId: String, browser: BrowserModel, over window: NSWindow) {
+        guard shared.currentExtId != extId,
+              let activeView = browser.activeTabId.flatMap({ browser.host(for: $0)?.view }),
+              let v = EngineBridge.shared.engine?.makeExtensionSidePanelView?(forId: extId, inActiveView: activeView) ?? nil
+        else { return }
+        var title = "Side Panel"
+        if #available(macOS 15.4, *), let name = WebExtensionsManager.shared.items.first(where: { $0.id == extId })?.name { title = name }
+        shared.present(v, extId: extId, title: title, over: window) { EngineBridge.shared.engine?.dismissExtensionSidePanel?() }
+    }
+
     private func present(_ view: NSView, extId: String, title: String, over parent: NSWindow,
                          onClose: @escaping () -> Void) {
         close()

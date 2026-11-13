@@ -14,6 +14,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Menu items target this rather than one window, so a command always acts on the window in front.
     private let windowActions = ActiveWindowActions()
 
+    /// Links from other apps (Melon as the default browser, `open -a Melon <url>`). Chromium's AppController registered
+    /// itself for the GetURL Apple event during engine bring-up, before this delegate existed, and Melon never opens
+    /// links through it; take the event back here so they reach the browser.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleGetURL(_:withReply:)),
+                                                     forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+    }
+
+    @objc private func handleGetURL(_ event: NSAppleEventDescriptor, withReply reply: NSAppleEventDescriptor) {
+        guard let s = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue, let url = URL(string: s) else { return }
+        openExternal([url])
+    }
+
+    /// Files dropped on the Dock icon or opened with Melon (an .html, a .pdf), and URLs when AppKit routes them here.
+    func application(_ application: NSApplication, open urls: [URL]) { openExternal(urls) }
+
+    /// Links arriving before the browser window is up (a cold launch from a link) wait here.
+    private var pendingLinks: [URL] = []
+    private var browserShown = false
+
+    /// Open links from other apps: in a Little Melon window over the front browser window, as Arc does, or as tabs
+    /// (Settings ▸ General). Files always open as tabs.
+    private func openExternal(_ urls: [URL]) {
+        let urls = urls.filter { ["http", "https", "file"].contains($0.scheme?.lowercased() ?? "") }
+        guard !urls.isEmpty else { return }
+        guard browserShown, let wc = MainWindowController.all.first(where: { !$0.isPrivate && $0.window?.isVisible == true }) ?? active else {
+            pendingLinks += urls
+            return
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        wc.window?.makeKeyAndOrderFront(nil)
+        for url in urls {
+            if Prefs.shared.linksInLittleMelon, url.scheme != "file", urls.count == 1 { wc.openLittleArc(url) }
+            else { wc.browser.newTab(url: url) }
+        }
+        Telemetry.shared.track("external_link_open", ["little": Prefs.shared.linksInLittleMelon])
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         Diagnostics.shared.start()   // first, so the log file catches everything after it
         // Load the Chromium engine framework (if embedded) BEFORE anything touches EngineBridge.
@@ -47,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             showBrowser(wc, fadeIn: false)
         }
         installCaptureSignal()
+        ContentBlocker.shared.start()
         Updater.shared.start()
         AXDump.install(for: wc)   // --melon-dump-ax / SIGUSR2 → accessibility tree on stderr
         // Dev: --melon-shot <path> captures the window a few seconds after launch (deterministic).
@@ -74,6 +113,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // Asked once the browser is up, so the system prompt never lands on the first-run guide.
         Notifier.requestAuthorization()
+        browserShown = true
+        if !pendingLinks.isEmpty {
+            let links = pendingLinks; pendingLinks = []
+            // After the restored session has settled, so the link's tab or peek isn't replaced by it.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.openExternal(links) }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -205,6 +250,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(view, "Zoom Out", #selector(MainWindowController.zoomOutCommand(_:)), "-", target: wc)
         view.addItem(.separator())
         add(view, "Reader Mode", #selector(MainWindowController.readerModeCommand(_:)), "r", [.command, .option], target: wc)
+        add(view, "Translate Page", #selector(MainWindowController.translatePageCommand(_:)), "t", [.command, .option], target: wc)
         add(view, "Toggle Sidebar", #selector(MainWindowController.toggleSidebarCommand(_:)), "/", target: wc)
         add(view, "Toggle Split View", #selector(MainWindowController.toggleSplitCommand(_:)), "\\", target: wc)
         add(view, "Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])

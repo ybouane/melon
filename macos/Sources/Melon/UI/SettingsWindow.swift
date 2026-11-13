@@ -22,6 +22,15 @@ final class Prefs: ObservableObject {
     /// Hours before an untouched tab is archived (0 = never). Pinned and folder tabs are exempt.
     @Published var autoArchiveHours: Int { didSet { d.set(autoArchiveHours, forKey: "autoArchiveHours"); changed("auto_archive_hours", String(autoArchiveHours)) } }
 
+    /// Links opened from other apps (Mail, Slack…) open in a Little Melon window, as in Arc; off opens them as tabs.
+    @Published var linksInLittleMelon: Bool { didSet { d.set(linksInLittleMelon, forKey: "linksInLittleMelon"); changed("links_in_little_melon", String(linksInLittleMelon)) } }
+    /// A playing video pops out into Picture in Picture when you switch away from its tab, as in Arc.
+    @Published var autoPictureInPicture: Bool { didSet { d.set(autoPictureInPicture, forKey: "autoPictureInPicture"); changed("auto_pip", String(autoPictureInPicture)) } }
+    /// Block known ad and tracker domains on every site (sites can be exempted one by one).
+    @Published var blockAds: Bool { didSet { d.set(blockAds, forKey: "blockAds"); changed("block_ads", String(blockAds)); ContentBlocker.shared.apply() } }
+    /// Offer to translate pages written in another language, on this Mac (Apple's Translation).
+    @Published var offerTranslation: Bool { didSet { d.set(offerTranslation, forKey: "offerTranslation"); changed("offer_translation", String(offerTranslation)) } }
+
     /// The background a Space wears until it is given its own, and the starting point for new Spaces.
     @Published var background: SpaceBackground { didSet { d.set(background.raw, forKey: "background"); notifyAppearance() } }
     @Published var addressPlacement: AddressPlacement { didSet { d.set(addressPlacement.rawValue, forKey: "addressPlacement"); notifyAppearance(); changed("address_placement", addressPlacement.rawValue) } }
@@ -38,6 +47,14 @@ final class Prefs: ObservableObject {
         homepage = d.string(forKey: "homepage") ?? "melon://start"
         askProvider = ProcessInfo.processInfo.environment["MELON_UI_askProvider"] ?? d.string(forKey: "askProvider") ?? "ChatGPT"
         autoArchiveHours = d.object(forKey: "autoArchiveHours") as? Int ?? 12
+        func flag(_ key: String, _ def: Bool) -> Bool {
+            ProcessInfo.processInfo.environment["MELON_UI_" + key].map { $0 == "1" || $0 == "true" }
+                ?? (UserDefaults.standard.object(forKey: key) as? Bool ?? def)
+        }
+        linksInLittleMelon = flag("linksInLittleMelon", true)
+        autoPictureInPicture = flag("autoPictureInPicture", true)
+        blockAds = flag("blockAds", true)
+        offerTranslation = flag("offerTranslation", true)
         // MELON_UI_<key> overrides the stored value for one run, so tests never write to the user's real defaults domain.
         let d = self.d
         func stored(_ key: String) -> String? { ProcessInfo.processInfo.environment["MELON_UI_" + key] ?? d.string(forKey: key) }

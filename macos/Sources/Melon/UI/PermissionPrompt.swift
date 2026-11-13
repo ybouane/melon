@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UserNotifications
 
 /// Per-Space web permissions (clipboard · camera · microphone · location · notifications · MIDI · …),
 /// Chrome/Arc style. The live request and the per-site state both surface in the address-bar TOOL MENU
@@ -34,6 +35,31 @@ final class PermissionStore: ObservableObject {
         guard let p = pending else { return }
         EngineBridge.shared.engine?.respondToPermission?(p.id, allow: allow)
         advance()
+        if allow, p.kinds.contains(where: { $0.lowercased().contains("notification") }) { Self.checkSystemNotifications(for: p.origin) }
+    }
+
+    /// A site allowed to notify still can't while macOS has Melon's notifications turned off: say so, with a way there.
+    static func checkSystemNotifications(for origin: String) {
+        UNUserNotificationCenter.current().getNotificationSettings { s in
+            let status = s.authorizationStatus
+            DispatchQueue.main.async {
+                switch status {
+                case .notDetermined:
+                    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+                case .denied:
+                    let a = NSAlert()
+                    a.messageText = "Notifications are off for Melon"
+                    a.informativeText = "\(host(origin)) can send notifications now, but macOS won't show any from Melon until you turn them on in System Settings ▸ Notifications."
+                    a.addButton(withTitle: "Open System Settings")
+                    a.addButton(withTitle: "Not Now")
+                    if a.runModal() == .alertFirstButtonReturn,
+                       let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")") {
+                        NSWorkspace.shared.open(url)
+                    }
+                default: break
+                }
+            }
+        }
     }
 
     private func advance() { pending = queue.isEmpty ? nil : queue.removeFirst() }

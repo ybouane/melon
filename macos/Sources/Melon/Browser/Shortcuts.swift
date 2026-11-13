@@ -159,6 +159,7 @@ final class Shortcuts: ObservableObject {
             c("zoomIn", "Zoom In", "Page", "=", cmd, .website, #selector(W.zoomInCommand(_:))),
             c("zoomOut", "Zoom Out", "Page", "-", cmd, .website, #selector(W.zoomOutCommand(_:))),
             c("readerMode", "Reader Mode", "Page", "r", co, .melon, #selector(W.readerModeCommand(_:))),
+            c("translatePage", "Translate Page", "Page", "t", co, .melon, #selector(W.translatePageCommand(_:))),
             c("toggleSidebar", "Toggle Sidebar", "View", "/", cmd, .both, #selector(W.toggleSidebarCommand(_:))),
             c("toggleSplit", "Toggle Split View", "View", "\\", cmd, .website, #selector(W.toggleSplitCommand(_:))),
             c("screenshot", "Capture Screenshot", "View", "s", cs, .melon, #selector(W.screenshotCommand(_:))),

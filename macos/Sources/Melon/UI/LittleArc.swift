@@ -25,6 +25,8 @@ final class LittleArcController: NSObject, NSWindowDelegate {
     private var autoCloseOnBlur = true
     private var parentObservers: [NSObjectProtocol] = []
     private let railW: CGFloat = 54
+    /// The page the peek shows, while it's open.
+    var presentedURL: URL? { panel?.isVisible == true ? url : nil }
 
     func present(url: URL, over parent: NSWindow, spaceId: String?, kind: TabKind = .web, incognito: Bool = false,
                  onSplit: @escaping (URL) -> Void, onPromote: @escaping (URL) -> Void) {

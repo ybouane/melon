@@ -299,6 +299,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if CommandLine.arguments.contains("--melon-test-close") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.runCloseTest() }
         }
+        // Dev: --melon-test-batch2 checks links from other apps, downloads, notifications, content blocking, the extension
+        // side panel, automatic Picture in Picture and translation against the local pages in MELON_TEST_PORT's server.
+        if CommandLine.arguments.contains("--melon-test-batch2") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.runBatch2Test() }
+        }
         // Dev: --melon-test-vsplit stacks two tabs (A over B) to inspect the vertical gap + top spacing.
         if CommandLine.arguments.contains("--melon-test-vsplit") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
@@ -659,6 +664,29 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         EngineBridge.shared.engine?.setUnhandledKeyObserver? { event in
             let target = (event.window?.windowController as? MainWindowController) ?? Self.frontmost
             return target?.handleUnhandledKey(event) ?? false
+        }
+        // A page asked to come forward (window.focus(), or client.focus() after its notification was clicked).
+        EngineBridge.shared.engine?.setActivateContentsObserver? { view in
+            DispatchQueue.main.async {
+                for wc in Self.all {
+                    guard let id = wc.browser.tabId(hostingEngineView: view) else { continue }
+                    if let s = wc.browser.info(id)?.spaceId, s != wc.browser.currentSpaceId {
+                        wc.model.activeSpaceId = s
+                        wc.browser.currentSpaceId = s
+                    }
+                    wc.browser.select(id)
+                    NSApp.activate(ignoringOtherApps: true)
+                    wc.window?.makeKeyAndOrderFront(nil)
+                    return
+                }
+            }
+        }
+        // An extension asked for its side panel.
+        EngineBridge.shared.engine?.setExtensionSidePanelOpenObserver? { extId in
+            DispatchQueue.main.async {
+                guard let wc = Self.frontmost, let w = wc.window else { return }
+                SidePanelWindow.open(extId: extId, browser: wc.browser, over: w)
+            }
         }
         // Chrome's Page Unresponsive: a visible page stopped answering input.
         EngineBridge.shared.engine?.setRendererHangObserver? { view, hung in
@@ -1082,6 +1110,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 // WebExtensionsManager, which re-queries the scoped list.
                 let pid = id.flatMap { SpaceProfiles.map[$0] } ?? id ?? "default"
                 EngineBridge.shared.engine?.setActiveExtensionProfileId?(pid)
+                if self.role == .primary { SyncExtras.shared.extensionsChanged(activeProfile: pid) }   // synced per profile
                 // Force EVERY pane's focus-outline to the new accent: a reused pane whose ring/split state
                 // didn't change skips updateBorder() in refreshContent, so its outline kept the old color.
                 self.browser.hostView?.refreshPaneAccents()
@@ -1465,6 +1494,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// Reader Mode (Safari/Arc parity): extract the page's main article into a clean, typographic reader
     /// view. Toggling off reloads the real page. Injected into the active tab (works on the engine + WKWebView).
+    /// Translate the page on this Mac, or show the original when it's translated.
+    @objc func translatePageCommand(_ sender: Any?) { PageTranslator.shared.toggle(browser) }
+
     @objc func readerModeCommand(_ sender: Any?) {
         guard let id = browser.activeTabId, browser.info(id)?.kind != .tool else { return }
         browser.host(for: id)?.evaluateJS(Self.readerJS) { _ in }
@@ -1851,6 +1883,168 @@ extension MainWindowController {
         case "quit": sequence(quit)
         case "hang": sequence(Array(checks[15...19]))   // section 4
         default: sequence(checks + quit)
+        }
+    }
+}
+
+// MARK: - --melon-test-batch2
+
+extension MainWindowController {
+    private func b2(_ s: String) { NSLog("[Melon] batch2-test: %@", s) }
+
+    fileprivate func runBatch2Test() {
+        let port = ProcessInfo.processInfo.environment["MELON_TEST_PORT"] ?? "18791"
+        let base = "http://127.0.0.1:\(port)"
+        func js(_ id: UUID, _ s: String, gesture: Bool = false, _ done: @escaping (String) -> Void = { _ in }) {
+            guard let h = browser.host(for: id) else { done("no host"); return }
+            if gesture { h.evaluateJSWithGesture(s) { done($0 ?? "nil") } } else { h.evaluateJS(s) { done($0 ?? "nil") } }
+        }
+        var t = UUID(), pip = UUID(), inline = UUID(), other = UUID(), fr = UUID()
+        let only = ProcessInfo.processInfo.environment["MELON_TEST_ONLY"].flatMap { $0.isEmpty ? nil : $0 }
+        var steps: [(String, Double, () -> Void)] = [
+            // 1. A link from another app arrives as a GetURL Apple event, through the system, to this process.
+            ("links", 0, {
+                let ev = NSAppleEventDescriptor(eventClass: AEEventClass(kInternetEventClass), eventID: AEEventID(kAEGetURL),
+                                                targetDescriptor: NSAppleEventDescriptor.currentProcess(),
+                                                returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+                ev.setParam(NSAppleEventDescriptor(string: "\(base)/pixel.png?from=mail"), forKeyword: keyDirectObject)
+                _ = try? ev.sendEvent(options: [.noReply], timeout: 5)
+            }),
+            ("links", 2, { self.b2("link from another app opened in Little Melon: \(self.littleArc.presentedURL?.absoluteString ?? "no")"); self.littleArc.dismiss() }),
+            // 2. Downloads save without asking.
+            ("download", 1, { t = self.browser.newTab(url: URL(string: "\(base)/notify.html")) }),
+            ("download", 3, { js(t, "location.href='/dl.txt';({})", gesture: true) }),
+            ("download", 3, {
+                let d = DownloadsManager.shared.items.first { $0.filename.hasPrefix("melon-dl-test") }
+                self.b2("download asked where to save: \(NSApp.modalWindow != nil || NSApp.windows.contains { $0 is NSSavePanel && $0.isVisible })")
+                self.b2("download saved to: \(d?.localURL?.path ?? "none") state=\(String(describing: d?.state))")
+            }),
+            // 3. Notifications: a banner from the page reaches Notification Center; window.focus() brings its tab forward.
+            ("notify", 0.5, {
+                if let v = self.browser.host(for: t)?.view {
+                    EngineBridge.shared.engine?.setPermission?(forView: v, url: "\(base)/notify.html", type: "notifications", state: "allow")
+                }
+            }),
+            ("notify", 1, { js(t, "window.show(false)") { self.b2("notification permission in page: \($0)") } }),
+            ("notify", 2, {
+                UNUserNotificationCenterShim.delivered { titles in self.b2("delivered notifications: \(titles)") }
+                UNUserNotificationCenter.current().getNotificationSettings { s in
+                    let st = s.authorizationStatus.rawValue
+                    DispatchQueue.main.async { self.b2("macOS notification permission for Melon (0 not asked, 1 denied, 2 allowed, 3 provisional): \(st)") }
+                }
+            }),
+            ("notify", 0.5, { js(t, "window.show(true)") { _ in } }),
+            ("notify", 2.5, {
+                let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep"); p.arguments = ["-f", "Melon Helper \\(Alerts\\)"]
+                let pipe = Pipe(); p.standardOutput = pipe; try? p.run(); p.waitUntilExit()
+                self.b2("alerts helper running: \(!(String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "").isEmpty)")
+            }),
+            ("notify", 0.5, { other = self.browser.newTab(url: URL(string: "\(base)/pixel.png?other")) }),
+            ("notify", 2, { js(t, "window.focus();({})", gesture: true) }),
+            ("notify", 1.5, { self.b2("window.focus() brought its tab forward: \(self.browser.activeTabId == t)") }),
+            // 4. Content blocking: a listed third-party domain is blocked; exempting the site lets it load.
+            ("ads", 0.5, { t = self.browser.newTab(url: URL(string: "\(base)/ads.html")) }),
+            ("ads", 4, { js(t, "window.res()") { self.b2("ads blocked (tracker 0, own 1): \($0)") }
+                         ContentBlocker.shared.setBlocking(false, for: "127.0.0.1") }),
+            ("ads", 3, { self.browser.reload() }),
+            ("ads", 3, { js(t, "window.res()") { self.b2("site exempted (tracker 1): \($0)") }
+                         ContentBlocker.shared.setBlocking(true, for: "127.0.0.1") }),
+            // 5. An extension whose button opens its side panel.
+            ("panel", 1, {
+                let path = ProcessInfo.processInfo.environment["MELON_TEST_EXT"] ?? ""
+                let id = EngineBridge.shared.engine?.loadExtension?(fromPath: path) ?? nil
+                self.b2("side panel extension loaded: \(id ?? "nil")")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                    guard let id, let v = self.browser.activeTabId.flatMap({ self.browser.host(for: $0)?.view }) else { return }
+                    let popup = EngineBridge.shared.engine?.makeExtensionPopupView?(forId: id, inActiveView: v) ?? nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        self.b2("toolbar click opened the side panel: \(SidePanelWindow.shared.currentExtId == id) (popup: \(popup != nil))")
+                        SidePanelWindow.close()
+                    }
+                }
+            }),
+            // 6. Automatic Picture in Picture: a playing video pops out on a tab switch, not a playsinline one.
+            ("pip", 5, { pip = self.browser.newTab(url: URL(string: "\(base)/video-pip.html")) }),
+            ("pip", 3, { js(pip, "window.startPlay().then(x=>({playing:x}))", gesture: true) { self.b2("video started: \($0)") } }),
+            ("pip", 1, { other = self.browser.newTab(url: URL(string: "\(base)/pixel.png?pip")) }),
+            ("pip", 2, { js(pip, "({pip: !!document.pictureInPictureElement})") { self.b2("switching away put the video in PiP: \($0)") } }),
+            ("pip", 0.5, { self.browser.select(pip) }),
+            ("pip", 1.5, { js(pip, "({pip: !!document.pictureInPictureElement})") { self.b2("coming back took it out: \($0)") } }),
+            ("pip", 0.5, { inline = self.browser.newTab(url: URL(string: "\(base)/video-inline.html")) }),
+            ("pip", 3, { js(inline, "window.startPlay().then(x=>x)", gesture: true) }),
+            ("pip", 1, { self.browser.select(other) }),
+            ("pip", 2, { js(inline, "({pip: !!document.pictureInPictureElement})") { self.b2("playsinline video stayed in the page (pip false): \($0)") } }),
+            // 7. Translation: a French page is offered; translate when the languages are on this Mac.
+            ("translate", 0.5, { fr = self.browser.newTab(url: URL(string: "\(base)/fr.html")) }),
+            ("translate", 4, {
+                let card = self.browser.hostView?.subviews.first { ($0 as? PromptCard)?.promptId == "translate" }
+                self.b2("translate offer shown: \(card != nil)")
+                if #available(macOS 15.0, *) {
+                    Task { @MainActor in
+                        let st = await LanguageAvailabilityShim.status()
+                        self.b2("French→\(PageTranslator.shared.target.languageCode?.identifier ?? "?") on this Mac: \(st)")
+                        if st == "installed" { PageTranslator.shared.toggle(self.browser) }
+                    }
+                }
+            }),
+            ("translate", 6, { js(fr, "({p: document.getElementById('p1').textContent.slice(0,60), code: document.getElementById('code').textContent})") { self.b2("after translating: \($0)") } }),
+            ("translate", 0.5, { PageTranslator.shared.toggle(self.browser) }),
+            ("translate", 1, { js(fr, "({p: document.getElementById('p1').textContent.slice(0,40)})") { self.b2("show original: \($0)") } }),
+            // 8. Password sync's engine side: a login written to a profile's store reads back, seals and opens.
+            ("pwsync", 1, {
+                let n = EngineBridge.shared.engine?.importPasswords?([["origin": "https://sync-test.example/", "username": "melon", "password": "s3cret-test"]],
+                                                                     intoProfileId: "default") ?? 0
+                self.b2("imported \(n) test login")
+            }),
+            ("pwsync", 2, {
+                EngineBridge.shared.engine?.exportPasswords?(forProfileId: "default") { list in
+                    DispatchQueue.main.async {
+                        let mine = list.first { $0["origin"] as? String == "https://sync-test.example/" }
+                        self.b2("exported \(list.count) login(s); test login read back: \(mine?["password"] as? String == "s3cret-test")")
+                        let key = SymmetricKey(size: .bits256)
+                        let box = SyncExtras.seal(CloudSync.canonical(mine ?? [:]), key: key) ?? ""
+                        self.b2("sealed box hides the password: \(!box.contains("s3cret")) and opens: \(SyncExtras.open(box, key: key)?.contains("s3cret-test") == true)")
+                        EngineBridge.shared.engine?.removePasswords?([["origin": "https://sync-test.example/", "username": "melon"]], fromProfileId: "default")
+                    }
+                }
+            }),
+            ("pwsync", 2, {
+                EngineBridge.shared.engine?.exportPasswords?(forProfileId: "default") { list in
+                    DispatchQueue.main.async { self.b2("after removing it: \(list.contains { $0["origin"] as? String == "https://sync-test.example/" } ? "still there" : "gone")") }
+                }
+            }),
+            ("done", 1, { self.b2("done") }),
+        ]
+        if let only { steps = steps.filter { $0.0 == only || $0.0 == "done" } }
+        var at = 0.0
+        for s in steps { at += s.1; DispatchQueue.main.asyncAfter(deadline: .now() + at, execute: s.2) }
+        _ = (other, inline)
+    }
+}
+
+import UserNotifications
+import Translation
+import CryptoKit
+
+/// Test helpers that read system state for --melon-test-batch2.
+enum UNUserNotificationCenterShim {
+    static func delivered(_ done: @escaping @MainActor ([String]) -> Void) {
+        UNUserNotificationCenter.current().getDeliveredNotifications { list in
+            let titles = list.map(\.request.content.title)
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: list.filter { $0.request.content.title.hasPrefix("Melon test") }.map(\.request.identifier))
+            DispatchQueue.main.async { done(titles) }
+        }
+    }
+}
+
+@available(macOS 15.0, *)
+enum LanguageAvailabilityShim {
+    @MainActor static func status() async -> String {
+        switch await LanguageAvailability().status(from: Locale.Language(identifier: "fr"), to: PageTranslator.shared.target) {
+        case .installed: return "installed"
+        case .supported: return "supported (not downloaded)"
+        case .unsupported: return "unsupported"
+        @unknown default: return "unknown"
         }
     }
 }
