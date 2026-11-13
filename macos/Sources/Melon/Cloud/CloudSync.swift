@@ -43,7 +43,10 @@ final class CloudSync: ObservableObject {
         var outbox: [String: Rec] = [:]     // local writes not yet acknowledged by the server
         var clockMs: Int64 = 0
         var clockCounter = 0
+        /// The collections the server accepts (from its last pull); history, extensions and passwords sync only when listed.
+        var collections: [String]? = nil
     }
+    private var server: Set<String> { Set(state.collections ?? []) }
 
     private func load() {
         if let d = try? Data(contentsOf: stateFile), let s = try? JSONDecoder().decode(SyncState.self, from: d) { state = s }
@@ -60,6 +63,12 @@ final class CloudSync: ObservableObject {
         guard self.browser == nil, !browser.isPrivateWindow, CloudConfig.enabled else { return }   // a self-build never syncs
         self.model = model
         self.browser = browser
+        SyncExtras.shared.model = model
+        SyncExtras.shared.browser = browser
+        SyncExtras.shared.onChange = { [weak self] in self?.scheduleScan() }
+        EngineBridge.shared.engine?.observeExtensions {
+            DispatchQueue.main.async { SyncExtras.shared.extensionsChanged(activeProfile: SyncExtras.shared.activeProfile) }
+        }
         load()
         Publishers.Merge3(browser.$tabs.map { _ in () }, browser.$folders.map { _ in () }, model.$spaces.map { _ in () })
             .sink { [weak self] _ in self?.scheduleScan() }
@@ -151,6 +160,7 @@ final class CloudSync: ObservableObject {
                 // Our cursor is older than the server keeps tombstones for: read everything again and treat what's gone as deleted.
                 state.cursor = 0; full = true; seen = []; continue
             }
+            if let cols = r["collections"] as? [String] { state.collections = cols }
             let records = r["records"] as? [[String: Any]] ?? []
             for rec in records { if let c = rec["collection"] as? String, let i = rec["id"] as? String { seen.insert("\(c)/\(i)") } }
             apply(records)
@@ -158,6 +168,8 @@ final class CloudSync: ObservableObject {
             save()
             if r["more"] as? Bool != true { break }
         }
+        SyncExtras.shared.pulledOnce(server: server,
+                                     havePasswordRecords: state.base.contains { $0.key.hasPrefix("passwords/") && $0.value.data != nil })
         if full {
             let gone = state.base.filter { $0.value.data != nil && !seen.contains($0.key) && state.outbox[$0.key] == nil }
             apply(gone.map { key, rec in
@@ -184,13 +196,17 @@ final class CloudSync: ObservableObject {
     /// Diff the live browser against `base`; queue what changed. Returns whether anything was queued.
     @discardableResult
     private func scan() -> Bool {
-        guard let snap = snapshot() else { return false }
+        guard var snap = snapshot() else { return false }
+        let extras = SyncExtras.shared.snapshot(server: server)
+        snap.merge(extras.records) { a, _ in a }
         var changed = false
         for (key, data) in snap where state.base[key]?.data != data {
             let rec = Rec(data: data, hlc: tick())
             state.base[key] = rec; state.outbox[key] = rec; changed = true
         }
         for (key, rec) in state.base where rec.data != nil && snap[key] == nil {
+            // History, extensions and passwords say for themselves which missing records really are gone.
+            if SyncExtras.collections.contains(Self.split(key).0), !extras.covers(key) { continue }
             let tomb = Rec(data: nil, hlc: tick())
             state.base[key] = tomb; state.outbox[key] = tomb; changed = true
         }
@@ -297,10 +313,15 @@ final class CloudSync: ObservableObject {
             if let o = state.outbox[key], o.hlc >= hlc { continue }
             if r["deviceId"] as? String == me, state.base[key]?.hlc == hlc { continue }
             let data = r["data"] as? [String: Any]
+            let previous = Self.object(state.base[key]?.data)
+            if SyncExtras.collections.contains(col) {
+                SyncExtras.shared.apply(col: col, id: id, data: data, previous: previous)
+            }
             state.base[key] = Rec(data: data.map(Self.canonical), hlc: hlc)
             state.outbox[key] = nil
             changed.append((col, id, data))
         }
+        SyncExtras.shared.finishApply()
         guard !changed.isEmpty else { return }
 
         // Spaces first (tabs and folders point at them), then folders, then tabs, then the order of everything.
