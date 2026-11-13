@@ -367,10 +367,15 @@ struct SidebarView: View {
     }
 
     @State private var endDropTargeted = false
+    /// The tab list's content: its top (relative to the visible area) and height, for the thin scroller.
+    @State private var listMetrics = TabListMetrics.Value()
+    @State private var scrollerShown = false
+    @State private var scrollerHide: DispatchWorkItem?
 
     private var tabList: some View {
         GeometryReader { geo in
-            ScrollView {
+            // The system scroller is thick when macOS always shows scroll bars; Arc draws a thin one only while scrolling.
+            ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: Theme.look.density.rowGap) {
                     // The Pinned section: folders (nested as made), then the loose pinned tabs.
                     let counts = folderCounts()
@@ -416,8 +421,39 @@ struct SidebarView: View {
                 .frame(minHeight: geo.size.height, alignment: .top)
                 .animation(Motion.anim(.spring(response: 0.32, dampingFraction: 0.82)), value: open.map(\.id))  // smooth reorder
                 .padding(.horizontal, 8)
+                .background(ScrollObserver { m in
+                    let scrolled = abs(m.top - listMetrics.top) > 0.5
+                    listMetrics = m
+                    if scrolled { flashScroller() }
+                })
             }
+            .overlay(alignment: .topTrailing) { thinScroller(viewport: geo.size.height) }
         }
+    }
+
+    /// A 3-point capsule at the right edge: where the visible part sits in the list, shown while it scrolls.
+    @ViewBuilder private func thinScroller(viewport: CGFloat) -> some View {
+        let content = listMetrics.height
+        if content > viewport + 1, viewport > 0 {
+            let thumb = max(28, viewport * viewport / content)
+            let progress = min(1, max(0, -listMetrics.top / (content - viewport)))
+            Capsule()
+                .fill(Theme.frameText(spaceAccent).opacity(0.32))
+                .frame(width: 3, height: thumb)
+                .offset(x: -2, y: progress * (viewport - thumb))
+                .opacity(scrollerShown ? 1 : 0)
+                .animation(Motion.anim(.easeOut(duration: 0.25)), value: scrollerShown)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func flashScroller() {
+        scrollerShown = true
+        scrollerHide?.cancel()
+        let hide = DispatchWorkItem { scrollerShown = false }
+        scrollerHide = hide
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: hide)
     }
 
     /// A persistent split group, surfaced in the sidebar as ONE combined pill. How it draws inside is the Split tabs
@@ -2174,4 +2210,53 @@ final class ClosureMenuItem: NSMenuItem {
     }
     required init(coder: NSCoder) { fatalError() }
     @objc private func fire() { run() }
+}
+
+/// The sidebar tab list's content position and height.
+enum TabListMetrics {
+    struct Value: Equatable { var top: CGFloat = 0; var height: CGFloat = 0 }
+}
+
+/// Reads the scroll position and content height straight from the NSScrollView a SwiftUI ScrollView is built on (a
+/// geometry preference doesn't reliably leave the scroll view): placed inside the content, it finds the enclosing
+/// scroll view and reports whenever the visible area or the content size changes.
+private struct ScrollObserver: NSViewRepresentable {
+    var onChange: (TabListMetrics.Value) -> Void
+
+    func makeNSView(context: Context) -> Probe { Probe(onChange: onChange) }
+    func updateNSView(_ v: Probe, context: Context) { v.onChange = onChange }
+
+    final class Probe: NSView {
+        var onChange: (TabListMetrics.Value) -> Void
+        private weak var observed: NSScrollView?
+
+        init(onChange: @escaping (TabListMetrics.Value) -> Void) {
+            self.onChange = onChange
+            super.init(frame: .zero)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        deinit { NotificationCenter.default.removeObserver(self) }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let sv = enclosingScrollView, sv !== observed else { return }
+            observed = sv
+            NotificationCenter.default.removeObserver(self)
+            sv.contentView.postsBoundsChangedNotifications = true
+            NotificationCenter.default.addObserver(self, selector: #selector(changed), name: NSView.boundsDidChangeNotification,
+                                                   object: sv.contentView)
+            if let doc = sv.documentView {
+                doc.postsFrameChangedNotifications = true
+                NotificationCenter.default.addObserver(self, selector: #selector(changed), name: NSView.frameDidChangeNotification,
+                                                       object: doc)
+            }
+            changed()
+        }
+
+        @objc private func changed() {
+            guard let sv = observed, let doc = sv.documentView else { return }
+            let m = TabListMetrics.Value(top: -sv.contentView.bounds.minY, height: doc.frame.height)
+            DispatchQueue.main.async { [weak self] in self?.onChange(m) }   // never mutate SwiftUI state mid-layout
+        }
+    }
 }
