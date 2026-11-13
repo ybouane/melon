@@ -652,7 +652,7 @@ private struct TermsStep: View {
             if let u = URL(string: url) { NSWorkspace.shared.open(u) }
         } label: {
             HStack(spacing: 4) { Text(title); Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .bold)) }
-                .font(.system(size: 12, weight: .medium)).foregroundStyle(Brand.rindLight)
+                .font(.system(size: 12, weight: .medium)).foregroundStyle(Brand.flesh)   // links take the site's accent
         }
         .buttonStyle(.plain)
     }
@@ -723,6 +723,7 @@ private struct ImportStep: View {
                 .padding(.top, 10)
             ScrollView {
                 ImportPanel(vm: vm, onGlass: true)
+                    .environment(\.dialogPalette, .brandLight)   // the guide is light
                     .padding(18)
                     .glassCard()
                     .padding(.horizontal, 4).padding(.bottom, 6)
@@ -771,6 +772,7 @@ private struct AccountStep: View {
                     .transition(.scale.combined(with: .opacity))
                 } else {
                     AccountSignInForm(onGlass: true)
+                        .environment(\.dialogPalette, .brandLight)
                         .padding(20)
                         .frame(width: 520)
                         .glassCard()

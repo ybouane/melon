@@ -451,6 +451,7 @@ enum PageTitles {
 
 /// Browser tiles, then what to bring over; while importing, each kind's progress; then what came in.
 struct ImportPanel: View {
+    @Environment(\.dialogPalette) private var theme
     @ObservedObject var vm: ImportViewModel
     /// Cards on a glass backdrop (first run) are a little lighter than on the dialog's dark card.
     var onGlass = false
@@ -459,13 +460,13 @@ struct ImportPanel: View {
         Group {
             switch vm.phase {
             case .loading:
-                VStack(spacing: 10) { ProgressView().controlSize(.small); Text("Looking for browsers…").font(.system(size: 12)).foregroundStyle(DialogTheme.secondary) }
+                VStack(spacing: 10) { ProgressView().controlSize(.small); Text("Looking for browsers…").font(.system(size: 12)).foregroundStyle(theme.secondary) }
                     .frame(maxWidth: .infinity, minHeight: 200)
             case .choosing:
                 if vm.browsers.isEmpty {
                     VStack(spacing: 8) {
-                        Image(systemName: "safari").font(.system(size: 30, weight: .light)).foregroundStyle(DialogTheme.label)
-                        Text("No other browsers were found.").font(.system(size: 13)).foregroundStyle(DialogTheme.secondary)
+                        Image(systemName: "safari").font(.system(size: 30, weight: .light)).foregroundStyle(theme.label)
+                        Text("No other browsers were found.").font(.system(size: 13)).foregroundStyle(theme.secondary)
                     }
                     .frame(maxWidth: .infinity, minHeight: 200)
                 } else {
@@ -478,7 +479,7 @@ struct ImportPanel: View {
         .animation(Motion.anim(.easeInOut(duration: 0.25)), value: vm.phase)
     }
 
-    private var cardFill: Color { Color.white.opacity(onGlass ? 0.07 : 0.045) }
+    private var cardFill: Color { onGlass ? theme.glassCard : Color.white.opacity(0.045) }
 
     // MARK: Choosing
 
@@ -497,7 +498,7 @@ struct ImportPanel: View {
                 }
                 if b.profiles.count > 1 {
                     HStack(spacing: 8) {
-                        Text("Profile").font(.system(size: 12)).foregroundStyle(DialogTheme.secondary)
+                        Text("Profile").font(.system(size: 12)).foregroundStyle(theme.secondary)
                         DialogMenu(title: vm.allProfiles ? "All \(b.profiles.count) Profiles" : vm.profile?.name ?? "Choose",
                                    icon: vm.allProfiles ? "person.2.crop.square.stack" : "person.crop.circle") {
                             Button("All \(b.profiles.count) Profiles") { vm.allProfiles = true }
@@ -505,7 +506,7 @@ struct ImportPanel: View {
                             ForEach(b.profiles) { p in Button(p.name) { vm.allProfiles = false; vm.profile = p } }
                         }
                         if vm.allProfiles {
-                            Text(b.profiles.map(\.name).joined(separator: ", ")).font(.system(size: 11)).foregroundStyle(DialogTheme.label)
+                            Text(b.profiles.map(\.name).joined(separator: ", ")).font(.system(size: 11)).foregroundStyle(theme.label)
                                 .lineLimit(1).truncationMode(.tail)
                         }
                     }
@@ -517,12 +518,12 @@ struct ImportPanel: View {
 
     private func accessNote(_ b: DetectedBrowser) -> some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "lock.shield").font(.system(size: 15)).foregroundStyle(DialogTheme.accent)
+            Image(systemName: "lock.shield").font(.system(size: 15)).foregroundStyle(theme.accent)
             VStack(alignment: .leading, spacing: 6) {
                 Text(b.source == .safari
                      ? "macOS protects Safari's data. Give Melon Full Disk Access to bring over its bookmarks and history; Safari passwords can be exported from the Passwords app."
                      : "macOS kept Melon out of \(b.source.title)'s data. Allow Melon in Privacy & Security, then come back.")
-                    .font(.system(size: 11.5)).foregroundStyle(DialogTheme.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(.system(size: 11.5)).foregroundStyle(theme.secondary).fixedSize(horizontal: false, vertical: true)
                 Button("Open Privacy & Security") {
                     if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") { NSWorkspace.shared.open(u) }
                 }
@@ -541,25 +542,25 @@ struct ImportPanel: View {
                 Button { vm.toggle(k) } label: {
                     HStack(alignment: .top, spacing: 11) {
                         Image(systemName: k.icon).font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(vm.kinds.contains(k) ? Color.black.opacity(0.8) : DialogTheme.secondary)
+                            .foregroundStyle(vm.kinds.contains(k) ? Color.black.opacity(0.8) : theme.secondary)
                             .frame(width: 26, height: 26)
                             .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(vm.kinds.contains(k) ? DialogTheme.accent : Color.white.opacity(0.07)))
+                                .fill(vm.kinds.contains(k) ? theme.accent : theme.chip))
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
-                                Text(k.title).font(.system(size: 13, weight: .medium)).foregroundStyle(DialogTheme.text)
+                                Text(k.title).font(.system(size: 13, weight: .medium)).foregroundStyle(theme.text)
                                 if let count {
-                                    Text(count).font(.system(size: 11, weight: .medium)).foregroundStyle(DialogTheme.label)
+                                    Text(count).font(.system(size: 11, weight: .medium)).foregroundStyle(theme.label)
                                 } else if vm.preview == nil {
                                     ProgressView().controlSize(.mini)
                                 }
                             }
-                            Text(empty ? "Nothing to bring over." : vm.detail(k)).font(.system(size: 11)).foregroundStyle(DialogTheme.label)
+                            Text(empty ? "Nothing to bring over." : vm.detail(k)).font(.system(size: 11)).foregroundStyle(theme.label)
                                 .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
                         }
                         Spacer(minLength: 8)
                         Image(systemName: vm.kinds.contains(k) ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 17)).foregroundStyle(vm.kinds.contains(k) ? DialogTheme.accent : DialogTheme.label)
+                            .font(.system(size: 17)).foregroundStyle(vm.kinds.contains(k) ? theme.accent : theme.label)
                             .padding(.top, 3)
                     }
                     .padding(.horizontal, 12).padding(.vertical, 10)
@@ -569,13 +570,13 @@ struct ImportPanel: View {
                 .disabled(empty)
                 .opacity(empty ? 0.45 : 1)
                 .accessibilityAddTraits(vm.kinds.contains(k) ? .isSelected : [])
-                if k != vm.orderedKinds.last { Rectangle().fill(DialogTheme.stroke).frame(height: 1).padding(.leading, 49) }
+                if k != vm.orderedKinds.last { Rectangle().fill(theme.stroke).frame(height: 1).padding(.leading, 49) }
             }
             if !vm.kinds.isDisjoint(with: [.passwords, .tabs, .bookmarks]), let spaces = vm.model?.spaces, spaces.count > 1 {
-                Rectangle().fill(DialogTheme.stroke).frame(height: 1)
+                Rectangle().fill(theme.stroke).frame(height: 1)
                 HStack {
                     Text(vm.kinds.isDisjoint(with: [.tabs, .bookmarks]) ? "Save passwords in" : "Bring them into")
-                        .font(.system(size: 12)).foregroundStyle(DialogTheme.secondary)
+                        .font(.system(size: 12)).foregroundStyle(theme.secondary)
                     Spacer()
                     DialogMenu(title: spaces.first { $0.id == vm.spaceId }?.name ?? "Space") {
                         ForEach(spaces) { s in Button(s.name) { vm.spaceId = s.id } }
@@ -585,7 +586,7 @@ struct ImportPanel: View {
             }
         }
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(cardFill))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(DialogTheme.stroke))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(theme.stroke))
         .animation(Motion.anim(.easeOut(duration: 0.15)), value: vm.kinds)
     }
 
@@ -599,21 +600,21 @@ struct ImportPanel: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(vm.phase == .done ? "Brought over from \(vm.source?.title ?? "")" : "Importing from \(vm.source?.title ?? "")…")
-                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(DialogTheme.text)
+                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(theme.text)
                     Text(vm.phase == .done ? "Everything below is in Melon now." : (vm.status.isEmpty ? "Working…" : vm.status))
-                        .font(.system(size: 11.5)).foregroundStyle(DialogTheme.label).lineLimit(1)
+                        .font(.system(size: 11.5)).foregroundStyle(theme.label).lineLimit(1)
                 }
             }
             VStack(spacing: 0) {
                 ForEach(vm.orderedKinds.filter { vm.steps[$0] != nil }) { k in
                     StepRow(kind: k, step: vm.steps[k] ?? .waiting, running: vm.phase == .running)
                     if k != vm.orderedKinds.last(where: { vm.steps[$0] != nil }) {
-                        Rectangle().fill(DialogTheme.stroke).frame(height: 1).padding(.leading, 49)
+                        Rectangle().fill(theme.stroke).frame(height: 1).padding(.leading, 49)
                     }
                 }
             }
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(cardFill))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(DialogTheme.stroke))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(theme.stroke))
             if vm.needsFullDiskAccess {
                 Button("Open Full Disk Access Settings…") {
                     if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") { NSWorkspace.shared.open(u) }
@@ -629,19 +630,20 @@ struct ImportPanel: View {
 }
 
 private struct StepRow: View {
+    @Environment(\.dialogPalette) private var theme
     let kind: ImportKind
     let step: ImportViewModel.Step
     let running: Bool
 
     var body: some View {
         HStack(spacing: 11) {
-            Image(systemName: kind.icon).font(.system(size: 12, weight: .semibold)).foregroundStyle(DialogTheme.secondary)
+            Image(systemName: kind.icon).font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.secondary)
                 .frame(width: 26, height: 26)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.07)))
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(theme.chip))
             VStack(alignment: .leading, spacing: 2) {
-                Text(kind.title).font(.system(size: 13, weight: .medium)).foregroundStyle(DialogTheme.text)
+                Text(kind.title).font(.system(size: 13, weight: .medium)).foregroundStyle(theme.text)
                 switch step {
-                case .done(let s): Text(s).font(.system(size: 11)).foregroundStyle(DialogTheme.label)
+                case .done(let s): Text(s).font(.system(size: 11)).foregroundStyle(theme.label)
                 case .failed(let s): Text(s).font(.system(size: 11)).foregroundStyle(Color(hex: 0xFFB86B)).fixedSize(horizontal: false, vertical: true)
                 default: EmptyView()
                 }
@@ -649,7 +651,7 @@ private struct StepRow: View {
             Spacer()
             Group {
                 switch step {
-                case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(DialogTheme.accent).transition(.scale.combined(with: .opacity))
+                case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.accent).transition(.scale.combined(with: .opacity))
                 case .failed: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Color(hex: 0xFFB86B))
                 default: ProgressView().controlSize(.small)
                 }
@@ -662,6 +664,7 @@ private struct StepRow: View {
 }
 
 private struct BrowserTile: View {
+    @Environment(\.dialogPalette) private var theme
     let browser: DetectedBrowser
     let selected: Bool
     let fill: Color
@@ -674,24 +677,24 @@ private struct BrowserTile: View {
                 ZStack(alignment: .topTrailing) {
                     Group {
                         if let icon = DetectedBrowser.icon(for: browser.source) { Image(nsImage: icon).resizable() }
-                        else { Image(systemName: "globe").resizable().foregroundStyle(DialogTheme.secondary).padding(6) }
+                        else { Image(systemName: "globe").resizable().foregroundStyle(theme.secondary).padding(6) }
                     }
                     .frame(width: 40, height: 40)
                     .shadow(color: .black.opacity(0.3), radius: 5, y: 2)
                     .scaleEffect(hover || selected ? 1.06 : 1)
                 }
-                Text(browser.source.title).font(.system(size: 12, weight: .medium)).foregroundStyle(DialogTheme.text).lineLimit(1)
+                Text(browser.source.title).font(.system(size: 12, weight: .medium)).foregroundStyle(theme.text).lineLimit(1)
                 Text(browser.isDefault ? "Default browser" : (browser.needsAccess ? "Needs access" : "\(browser.profiles.count) profile\(browser.profiles.count == 1 ? "" : "s")"))
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(browser.isDefault ? DialogTheme.accent : DialogTheme.label)
+                    .foregroundStyle(browser.isDefault ? theme.accent : theme.label)
             }
             .frame(maxWidth: .infinity).padding(.vertical, 12)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(selected ? Color.white.opacity(0.11) : fill))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(selected ? theme.selected : fill))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(selected ? DialogTheme.accent : DialogTheme.stroke, lineWidth: selected ? 1.5 : 1))
+                .strokeBorder(selected ? theme.accent : theme.stroke, lineWidth: selected ? 1.5 : 1))
             .overlay(alignment: .topTrailing) {
                 if selected {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 14)).foregroundStyle(DialogTheme.accent)
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 14)).foregroundStyle(theme.accent)
                         .background(Circle().fill(Color.black.opacity(0.4)).padding(1)).padding(6)
                         .transition(.scale.combined(with: .opacity))
                 }

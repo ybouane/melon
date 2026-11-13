@@ -15,6 +15,33 @@ enum DialogTheme {
     static let accent = Color(hex: 0x6FD3A8)
 }
 
+/// Colours for dialog content that also appears outside the dark dialogs: the import panel is shown in Settings (dark)
+/// and in the first-run guide (melon.surf's light look). Views read it from the environment; the default is the dark one.
+struct DialogPalette {
+    var text, secondary, label, stroke, accent: Color
+    /// A small unselected fill (icon chips) and a selected tile's fill.
+    var chip, selected: Color
+    /// The panel's card, on glass.
+    var glassCard: Color
+
+    static let dark = DialogPalette(text: DialogTheme.text, secondary: DialogTheme.secondary, label: DialogTheme.label,
+                                    stroke: DialogTheme.stroke, accent: DialogTheme.accent,
+                                    chip: Color.white.opacity(0.07), selected: Color.white.opacity(0.11),
+                                    glassCard: Color.white.opacity(0.07))
+    static let brandLight = DialogPalette(text: Brand.fg, secondary: Brand.fg.opacity(0.66), label: Brand.fg.opacity(0.5),
+                                          stroke: Brand.line2, accent: Color(hex: 0x2F9E74),
+                                          chip: Color.black.opacity(0.05), selected: Color.white.opacity(0.7),
+                                          glassCard: Color.white.opacity(0.5))
+}
+
+private struct DialogPaletteKey: EnvironmentKey { static let defaultValue = DialogPalette.dark }
+extension EnvironmentValues {
+    var dialogPalette: DialogPalette {
+        get { self[DialogPaletteKey.self] }
+        set { self[DialogPaletteKey.self] = newValue }
+    }
+}
+
 struct SoftButton: ButtonStyle {
     var prominent: Bool
     /// Fixed primary fill — DELIBERATELY independent of the space accent, so the Save button never changes

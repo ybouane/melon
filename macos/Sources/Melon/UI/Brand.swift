@@ -10,15 +10,17 @@ enum Brand {
     static let fg = Color(hex: 0x1A1B1D)
     static let fgSoft = fg.opacity(0.78)
     static let muted = fg.opacity(0.56)
-    static let dim = fg.opacity(0.36)
+    static let dim = fg.opacity(0.46)
     static let line = fg.opacity(0.09)
     static let line2 = fg.opacity(0.16)
     static let glass = Color.white.opacity(0.7)
     static let glassHi = Color.black.opacity(0.035)
     static let rind = Color(hex: 0x5F6863)
-    static let rindLight = Color(hex: 0x8A938E)
+    /// The rind tone for text and small marks: dark enough to read on the light page.
+    static let rindLight = Color(hex: 0x3F4744)
     static let flesh = Color(hex: 0xC9583F)
-    static let cream = Color(hex: 0xFFFFFF)
+    /// A warm third tint between rind and flesh, for icons that need one.
+    static let cream = Color(hex: 0xA8743F)
     /// The site's dither-field ink in this look.
     static let field: UInt32 = 0xD6D8D9
 

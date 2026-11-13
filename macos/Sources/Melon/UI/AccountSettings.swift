@@ -3,6 +3,7 @@ import SwiftUI
 /// Signing in with an emailed code: the email, then the 6-digit code. Used by the first-run guide and by Settings ▸
 /// Account. Everything happens in the browser; there is no website account page.
 struct AccountSignInForm: View {
+    @Environment(\.dialogPalette) private var theme
     @ObservedObject var account = CloudAccount.shared
     @State private var email = ""
     @State private var code = ""
@@ -32,7 +33,7 @@ struct AccountSignInForm: View {
                 .transition(.opacity.combined(with: .move(edge: .leading)))
             case .awaitingCode(let e), .verifying(let e):
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Enter the 6-digit code sent to \(e).").font(.system(size: 12)).foregroundStyle(DialogTheme.secondary)
+                    Text("Enter the 6-digit code sent to \(e).").font(.system(size: 12)).foregroundStyle(theme.secondary)
                     HStack(spacing: 8) {
                         field("123456", text: $code, icon: "number", content: .oneTimeCode, mono: true)
                             .frame(width: 170)
@@ -82,16 +83,16 @@ struct AccountSignInForm: View {
 
     private func field(_ prompt: String, text: Binding<String>, icon: String, content: NSTextContentType, mono: Bool = false) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: icon).font(.system(size: 12)).foregroundStyle(DialogTheme.label)
-            TextField("", text: text, prompt: Text(prompt).foregroundColor(.white.opacity(0.3)))
+            Image(systemName: icon).font(.system(size: 12)).foregroundStyle(theme.label)
+            TextField("", text: text, prompt: Text(prompt).foregroundColor(theme.label))
                 .textFieldStyle(.plain)
                 .textContentType(content)
                 .font(mono ? .system(size: 15, weight: .medium, design: .monospaced) : .system(size: 13))
-                .foregroundStyle(DialogTheme.text)
+                .foregroundStyle(theme.text)
         }
         .padding(.horizontal, 11).padding(.vertical, 9)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(onGlass ? 0.1 : 0.06)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.white.opacity(0.1)))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(onGlass ? theme.glassCard : Color.white.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(theme.stroke))
     }
 }
 
