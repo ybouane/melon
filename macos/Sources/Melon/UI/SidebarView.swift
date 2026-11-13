@@ -350,22 +350,38 @@ struct SidebarView: View {
         return memo
     }
 
-    /// A folder with what it holds when open: its folders, then its tabs, each a level further in.
-    private func folderTree(_ folder: TabFolder, depth: Int, counts: [UUID: Int]) -> AnyView {
-        AnyView(VStack(alignment: .leading, spacing: Theme.look.density.rowGap) {
-            FolderRow(folder: folder, count: counts[folder.id] ?? 0, depth: depth, browser: browser,
-                      toggle: { withAnimation(Motion.anim(.easeOut(duration: 0.18))) { browser.toggleFolder(folder.id) } },
-                      delete: { browser.deleteFolder(folder.id) },
-                      newTabInside: { let id = browser.newTab(); browser.setFolder(id, folder.id) },
-                      newFolderInside: { browser.newFolder(in: folder.id) },
-                      dropTab: { browser.setFolder($0, folder.id) })
-            if !folder.collapsed && depth < 24 {
-                ForEach(browser.childFolders(of: folder.id)) { f in folderTree(f, depth: depth + 1, counts: counts) }
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-                ForEach(open.filter { $0.folderId == folder.id }) { tab in tabRow(tab, depth: depth + 1) }
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        })
+    /// One line of the Pinned section: a folder, or a tab at its nesting depth.
+    private enum PinnedLine: Identifiable {
+        case folder(TabFolder, depth: Int)
+        case tab(TabInfo, depth: Int)
+        var id: UUID { switch self { case .folder(let f, _): return f.id; case .tab(let t, _): return t.id } }
+        var depth: Int { switch self { case .folder(_, let d), .tab(_, let d): return d } }
+    }
+
+    /// The Pinned section as one flat list, so the lazy tab list only builds the lines on screen (a nested stack per
+    /// folder would be built whole): each folder, then what it holds when open, its folders before its tabs, a level in.
+    private func pinnedLines() -> [PinnedLine] {
+        var byFolder: [UUID: [TabInfo]] = [:]
+        for t in open { if let f = t.folderId { byFolder[f, default: []].append(t) } }
+        var lines: [PinnedLine] = []
+        func add(_ folder: TabFolder, _ depth: Int) {
+            lines.append(.folder(folder, depth: depth))
+            guard !folder.collapsed, depth < 24 else { return }
+            for f in browser.childFolders(of: folder.id) { add(f, depth + 1) }
+            for t in byFolder[folder.id] ?? [] { lines.append(.tab(t, depth: depth + 1)) }
+        }
+        for f in browser.childFolders(of: nil) { add(f, 0) }
+        for t in loosePinned { lines.append(.tab(t, depth: 0)) }
+        return lines
+    }
+
+    private func folderRow(_ folder: TabFolder, depth: Int, counts: [UUID: Int]) -> some View {
+        FolderRow(folder: folder, count: counts[folder.id] ?? 0, depth: depth, browser: browser,
+                  toggle: { withAnimation(Motion.anim(.easeOut(duration: 0.18))) { browser.toggleFolder(folder.id) } },
+                  delete: { browser.deleteFolder(folder.id) },
+                  newTabInside: { let id = browser.newTab(); browser.setFolder(id, folder.id) },
+                  newFolderInside: { browser.newFolder(in: folder.id) },
+                  dropTab: { browser.setFolder($0, folder.id) })
     }
 
     @State private var dividerHover = false
@@ -410,28 +426,39 @@ struct SidebarView: View {
         GeometryReader { geo in
             // The system scroller is thick when macOS always shows scroll bars; Arc draws a thin one only while scrolling.
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: Theme.look.density.rowGap) {
-                    // The Pinned section: folders (nested as made), then the loose pinned tabs.
-                    let counts = folderCounts()
-                    let topFolders = browser.childFolders(of: nil)
-                    ForEach(topFolders) { folder in folderTree(folder, depth: 0, counts: counts) }
-                    ForEach(loosePinned) { tab in tabRow(tab, depth: 0) }
-                    // Always there in a Space, as in Arc: it is where Today starts and where Clear lives.
-                    if !browser.isPrivateWindow { pinnedDivider }
-                    newTabButton
-                    // Ungrouped tabs. A split collapses its panes into ONE pill rendered IN PLACE at the
-                    // first pane tab's position (so a tab joining a split doesn't jump to the top); the
-                    // other pane tabs are skipped here (they live in the pill).
-                    ForEach(ungrouped) { tab in
-                        if let gid = tab.splitId, let members = splitGroups[gid] {
-                            // Render the group's combined pill once, at its first member's position.
-                            if tab.id == members.first?.id { splitGroupPill(members, gid: gid) }
-                        } else {
-                            tabRow(tab, depth: 0)
+                VStack(spacing: 0) {
+                    // Lazy: only the rows on screen exist. With hundreds of tabs, every resize step otherwise has SwiftUI walk
+                    // them all (the title bar's drag region and the window's key-view question), a full core while resizing.
+                    LazyVStack(alignment: .leading, spacing: Theme.look.density.rowGap) {
+                        // The Pinned section: folders (nested as made), then the loose pinned tabs.
+                        let counts = folderCounts()
+                        ForEach(pinnedLines()) { line in
+                            Group {
+                                switch line {
+                                case .folder(let f, let depth): folderRow(f, depth: depth, counts: counts)
+                                case .tab(let t, let depth): tabRow(t, depth: depth)
+                                }
+                            }
+                            .transition(line.depth > 0 ? .opacity.combined(with: .move(edge: .top)) : .identity)
+                        }
+                        // Always there in a Space, as in Arc: it is where Today starts and where Clear lives.
+                        if !browser.isPrivateWindow { pinnedDivider }
+                        newTabButton
+                        // Ungrouped tabs. A split collapses its panes into ONE pill rendered IN PLACE at the
+                        // first pane tab's position (so a tab joining a split doesn't jump to the top); the
+                        // other pane tabs are skipped here (they live in the pill).
+                        ForEach(ungrouped) { tab in
+                            if let gid = tab.splitId, let members = splitGroups[gid] {
+                                // Render the group's combined pill once, at its first member's position.
+                                if tab.id == members.first?.id { splitGroupPill(members, gid: gid) }
+                            } else {
+                                tabRow(tab, depth: 0)
+                            }
                         }
                     }
                     // The whole empty area below the last tab is a "move to the end" drop target — not a
-                    // thin sliver — so dropping anywhere under the list reliably reorders to the end.
+                    // thin sliver — so dropping anywhere under the list reliably reorders to the end. Outside the lazy
+                    // stack, which would give it only its minimum height.
                     Color.clear
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .frame(minHeight: 40)
@@ -2318,3 +2345,4 @@ private struct ScrollObserver: NSViewRepresentable {
         }
     }
 }
+
