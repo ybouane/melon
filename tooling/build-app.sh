@@ -85,6 +85,12 @@ else
   fi
   echo "==> self-build $APP_VERSION: Melon Cloud features (account, sync, announcements, relay) are off"
 fi
+# Google Safe Browsing (Settings ▸ Privacy) is offered only in a build that carries a Safe Browsing API key, from the
+# builder's own Google Cloud project. Any build can have one; it lands only in the built app's Info.plist.
+if [ -n "${MELON_SAFE_BROWSING_KEY:-}" ]; then
+  CLOUD_PLIST+="  <key>MelonSafeBrowsingKey</key><string>$(xml "$MELON_SAFE_BROWSING_KEY")</string>"$'\n'
+  echo "    Google Safe Browsing key embedded"
+fi
 
 echo "==> swift build ($CONFIG)"
 ( cd macos && swift build -c "$CONFIG" )
@@ -132,7 +138,7 @@ if [ -f "$LOGO" ]; then
     && echo "==> brand logo: BrandLogo.png from ${LOGO#$ROOT/}"
 fi
 
-# Melon Cloud keys (official builds only) were resolved above into CLOUD_PLIST; a self-build embeds none.
+# Melon Cloud keys (official builds only) and a Safe Browsing key (any build) were resolved above into CLOUD_PLIST.
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
