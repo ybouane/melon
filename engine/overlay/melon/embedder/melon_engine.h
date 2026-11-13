@@ -144,6 +144,11 @@ NS_ASSUME_NONNULL_BEGIN
     NS_SWIFT_NAME(setExtensionSidePanelOpenObserver(_:));
 // Block ad and tracker domains (a hosts-style file) as third parties in every profile, except on `hosts`.
 - (void)setContentBlockingEnabled:(BOOL)enabled domainsFile:(NSString*)path exceptions:(NSArray<NSString*>*)hosts;
+// Safe Browsing: Melon's local malware/phishing list on or off, and Google Safe Browsing on or off with the build's
+// API key (nil/empty leaves Google off).
+- (void)setSafeBrowsingLocalList:(BOOL)local google:(BOOL)google apiKey:(nullable NSString*)key;
+// Melon's periodic Chrome Web Store check for extension updates.
+- (void)setExtensionUpdatesEnabled:(BOOL)enabled;
 // Password sync: every saved login in a profile ({origin, username, password, blocked}), and removing some.
 - (void)exportPasswordsForProfileId:(NSString*)profileId completion:(void (^)(NSArray<NSDictionary*>*))completion;
 - (void)removePasswords:(NSArray<NSDictionary<NSString*, NSString*>*>*)entries fromProfileId:(NSString*)profileId;

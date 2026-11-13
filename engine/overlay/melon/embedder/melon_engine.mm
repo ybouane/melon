@@ -21,6 +21,7 @@
 // + link errors. Everything is real code; nothing is faked to "look" working.
 
 #import "melon/embedder/melon_engine.h"
+#include "melon/embedder/melon_blocklist.h"
 
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
@@ -466,6 +467,17 @@ namespace melon {
 // Tab lifecycle, following ungoogled-chromium: freeze hidden tabs beyond the few most recently used, and discard in place (the
 // WebContents survives, which the shell's views rely on). Memory Saver itself is a pref, defaulted on below.
 constexpr char kTabLifecycleFeatures[] = "InfiniteTabsFreezing,WebContentsDiscard";
+// The one --disable-features switch (the last one on a command line wins). Cast (the media router) joins it when the
+// user turned Cast off: Chrome decides that once per launch.
+inline std::string DisabledFeatures() {
+  std::string f = "DialMediaRouteProvider,CalculateNativeWinOcclusion";
+  if (const char* c = getenv("MELON_CAST"); c && std::string(c) == "0") {
+    f += ",MediaRouter";
+  }
+  return f;
+}
+// Melon's periodic Chrome Web Store update check (Settings ▸ Privacy ▸ Google services).
+inline bool g_extensionUpdates = true;
 // How many tabs just taken off screen keep painting, for instant switching back (see -setVisible:forView:).
 constexpr size_t kWarmHiddenTabs = 2;
 
@@ -1930,6 +1942,10 @@ void RegisterWidevineFromInstalledChrome() {
     return;
   }
   done = true;
+  if (const char* w = getenv("MELON_WIDEVINE"); w && std::string(w) == "0") {
+    NSLog(@"[MelonEngine] widevine: turned off in Settings");
+    return;
+  }
   @autoreleasepool {
     base::FilePath user_data;
     if (!base::PathService::Get(chrome::DIR_USER_DATA, &user_data)) {
@@ -2334,7 +2350,7 @@ MelonArgv& GetMelonArgv() {
     // native-window occlusion feature is disabled HERE alongside DialMediaRouteProvider rather than
     // in a second switch. CalculateNativeWinOcclusion drives the OS occlusion tracker that would
     // mark an off-Space/occluded window OCCLUDED and stop the WebContents painting.
-    a->store.push_back("--disable-features=DialMediaRouteProvider,CalculateNativeWinOcclusion");
+    a->store.push_back(std::string("--disable-features=") + melon::DisabledFeatures());
     // Tab lifecycle, as ungoogled-chromium ships it: hidden tabs beyond the few most recently used are FROZEN (no CPU; memory
     // kept; woken briefly each minute), and a discarded tab keeps its WebContents (WebContentsDiscard), so the
     // shell's view stays valid and the page reloads in place when shown. Same single-switch rule as above.
@@ -4885,7 +4901,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     arg_store->push_back("--no-default-browser-check");
     // Disable native-window occlusion in the SAME --disable-features switch (last one wins) so the
     // harness exercises the exact occlusion-disabling config the production argv uses.
-    arg_store->push_back("--disable-features=DialMediaRouteProvider,CalculateNativeWinOcclusion");
+    arg_store->push_back(std::string("--disable-features=") + melon::DisabledFeatures());
     arg_store->push_back(std::string("--enable-features=") + melon::kTabLifecycleFeatures);
     // Real macOS Keychain for OSCrypt (cookies/passwords/cards are encrypted under the "Melon Safe Storage"
     // key). The app is signed with a stable Developer ID, so the Always Allow ACL survives rebuilds. Unattended
@@ -6516,6 +6532,16 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   }
 }
 
+// Safe Browsing: Melon's local list, and Google's when on with the build's key (see melon_blocklist.h).
+- (void)setSafeBrowsingLocalList:(BOOL)local google:(BOOL)google apiKey:(NSString*)key {
+  melon::SetSafeBrowsingConfig(local, google, key.length ? base::SysNSStringToUTF8(key) : std::string());
+}
+
+// The periodic Chrome Web Store update check (it sends Google the ids of installed extensions).
+- (void)setExtensionUpdatesEnabled:(BOOL)enabled {
+  melon::g_extensionUpdates = enabled;
+}
+
 #pragma mark - Navigation
 
 - (void)load:(NSURL*)url in:(NSView*)view {
@@ -7827,7 +7853,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 // (set_expected_version below makes a same/older CRX a silent no-op), so this is a safe periodic UPDATE —
 // ungoogled removed Chrome's own auto-update scheduler, so Melon runs its own. Re-arms itself ~every 5h.
 - (void)checkExtensionUpdates {
-  Profile* profile = [self extensionProfile];
+  Profile* profile = melon::g_extensionUpdates ? [self extensionProfile] : nullptr;
   if (extensions::ExtensionRegistry* registry =
           profile ? extensions::ExtensionRegistry::Get(profile) : nullptr) {
     int n = 0;
