@@ -136,6 +136,17 @@ NS_ASSUME_NONNULL_BEGIN
 // A key the page didn't use (no preventDefault) is offered to the shell; return YES when it ran a shortcut.
 - (void)setUnhandledKeyObserver:(nullable BOOL (^)(NSEvent* event))handler
     NS_SWIFT_NAME(setUnhandledKeyObserver(_:));
+// A page asked to come forward (window.focus(), client.focus() after a notification click). Pass nil to clear.
+- (void)setActivateContentsObserver:(nullable void (^)(NSView* view))handler
+    NS_SWIFT_NAME(setActivateContentsObserver(_:));
+// An extension asked for its side panel: chrome.sidePanel.open(), or a toolbar click with openPanelOnActionClick.
+- (void)setExtensionSidePanelOpenObserver:(nullable void (^)(NSString* extId))handler
+    NS_SWIFT_NAME(setExtensionSidePanelOpenObserver(_:));
+// Block ad and tracker domains (a hosts-style file) as third parties in every profile, except on `hosts`.
+- (void)setContentBlockingEnabled:(BOOL)enabled domainsFile:(NSString*)path exceptions:(NSArray<NSString*>*)hosts;
+// Password sync: every saved login in a profile ({origin, username, password, blocked}), and removing some.
+- (void)exportPasswordsForProfileId:(NSString*)profileId completion:(void (^)(NSArray<NSDictionary*>*))completion;
+- (void)removePasswords:(NSArray<NSDictionary<NSString*, NSString*>*>*)entries fromProfileId:(NSString*)profileId;
 
 // Fired when the user picks "Inspect Element" inside an extension action popup. The shell pins the
 // popover open (so it + its DevTools target survive the outside-clicks DevTools generates). Pass nil to

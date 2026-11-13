@@ -93,6 +93,14 @@
 #include "content/public/browser/render_widget_host.h"
 #include "content/public/common/result_codes.h"
 #include "chrome/browser/ui/unload_controller.h"        // keep an emptied host Browser alive
+#include "base/strings/string_split.h"
+#include "base/strings/string_util.h"
+#include "chrome/browser/extensions/component_loader.h"  // the hidden content-blocker extension
+#include "extensions/browser/api/declarative_net_request/rules_monitor_service.h"
+#include "extensions/common/api/declarative_net_request.h"
+#include "extensions/browser/extension_function.h"
+#include "extensions/browser/extension_function_registry.h"
+#include "components/password_manager/core/browser/password_store/password_store_consumer.h"  // password sync
 // JavaScript dialogs (alert/confirm/prompt + beforeunload) and <input type=file> file chooser — Mode B
 // has no chrome Browser to host these, so we show native NSAlert / NSOpenPanel directly.
 #include "content/public/browser/javascript_dialog_manager.h"
@@ -513,6 +521,10 @@ inline void (^g_beforeUnloadReplyHandler)(content::WebContents* wc, bool proceed
 inline void (^g_rendererHangHandler)(content::WebContents* wc, bool hung, base::RepeatingClosure restarter) = nil;
 // A key the page didn't use (no preventDefault). The shell runs its shortcut for it; YES means it did.
 inline BOOL (^g_unhandledKeyObserver)(NSEvent* event) = nil;
+// A page asked to be brought forward (window.focus(), a service worker's client.focus() after a notification click).
+inline void (^g_activateContentsHandler)(content::WebContents* wc) = nil;
+// An extension asked for its side panel (chrome.sidePanel.open(), or an action click with openPanelOnActionClick).
+inline void (^g_sidePanelOpenObserver)(NSString* extId) = nil;
 
 // A host Browser whose strip just emptied must stay usable. Chromium (156) treats an emptied strip as its window
 // closing: UnloadController moves to kUnloadCompleted, and the NEXT tab detached from it then finishes the "close"
@@ -3421,6 +3433,14 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
     }
   }
 
+  // A page asked to come forward (window.focus(), or a service worker's client.focus() after a notification
+  // click): the shell selects its tab and brings Melon to the front.
+  void ActivateContents(content::WebContents* contents) override {
+    if (melon::g_activateContentsHandler) {
+      melon::g_activateContentsHandler(contents);
+    }
+  }
+
   // The answer to a beforeunload the shell dispatched. The shell closes the tab itself, so content
   // doesn't go on to ClosePage (that would come back through CloseContents a second time).
   void BeforeUnloadFired(content::WebContents* tab, bool proceed, bool* proceed_to_fire_unload) override {
@@ -4323,6 +4343,213 @@ inline void MelonEnsurePasswordPrefs(Profile* profile) {
         prefs->GetBoolean(password_manager::prefs::kCredentialsEnableService));
 }
 
+// Downloads save straight to the Downloads folder, as in Arc and Chrome (ungoogled asks where to save every file).
+// Only while the user hasn't chosen: Chromium's own setting still turns the question back on.
+inline void MelonEnsureDownloadPrefs(Profile* profile) {
+  PrefService* prefs = profile ? profile->GetPrefs() : nullptr;
+  if (prefs && !prefs->GetUserPrefValue(prefs::kPromptForDownload)) {
+    prefs->SetBoolean(prefs::kPromptForDownload, false);
+  }
+}
+
+// ── Content blocking ────────────────────────────────────────────────────────────────────────────────
+// Ads and trackers are blocked by Chromium's own declarativeNetRequest engine, driven by a hidden component extension
+// (no UI, can't be removed) that holds one dynamic rule: block requests to the listed domains when they're third
+// parties of the page. Sites the user exempts get an allowAllRequests rule. The domain list is a hosts-style file the
+// Core keeps fresh (MELON_ADBLOCK_FILE); nothing is looked up per request outside the browser.
+inline constexpr char kContentBlockerId[] = "dipplmngnengbfbngfpoenkcpaoiebkp";
+inline constexpr char kContentBlockerManifest[] =
+    R"({"name":"Melon Content Blocker","version":"1.0","manifest_version":3,"permissions":["declarativeNetRequest"],)"
+    R"("incognito":"spanning","key":"MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsoqZJLZYGeMJo9WLkagS8dzXFheu6bQ19TsJYZd87uSP58s2I86sNiW0SssNOwpomtmYtoJ8XH0m7jaM7z35h8SHgpyvlMecg1ja++LDAcA3akW465+FZ/JkeBR6quAWn0yBq6pOXLjE+3/alRTERqdMi46+jYZ2rjcIGSUYS1Mhckly8g78deDQa64paBh3HeQ6STGEp6yr1ohYmbGFDVaSVMz+Cqa/a1ZlvVT49jaUFNlKHhWAn3qiOXHuQ9oNTViji1pRqqIseVN1Wjm/ZRXyGZXHflJAR9700tQG5G0F9gosFq5PcpjlRjQRPCR1L72HMa7c41soskgj/mAa9QIDAQAB"})";
+struct ContentBlockerState {
+  bool enabled = false;
+  base::FilePath domains_file;
+  std::vector<std::string> exceptions;   // hosts where nothing is blocked
+  int generation = 0;
+};
+inline ContentBlockerState& ContentBlocker() {
+  static base::NoDestructor<ContentBlockerState> s;
+  return *s;
+}
+
+// Profiles Melon has resolved (the content blocker is applied to each when its settings change).
+inline std::set<Profile*>& KnownProfiles() {
+  static base::NoDestructor<std::set<Profile*>> s;
+  return *s;
+}
+
+// Off the UI thread: the domain list and exceptions as DNR rules (empty when the list can't be read). Also writes the
+// component's folder: just its manifest (its rules are dynamic).
+inline std::vector<extensions::api::declarative_net_request::Rule> BuildContentBlockerRules(ContentBlockerState st,
+                                                                                          base::FilePath dir) {
+  base::CreateDirectory(dir);
+  base::WriteFile(dir.Append(FILE_PATH_LITERAL("manifest.json")), kContentBlockerManifest);
+  std::vector<extensions::api::declarative_net_request::Rule> rules;
+  std::string data;
+  if (!base::ReadFileToString(st.domains_file, &data)) {
+    return rules;
+  }
+  base::ListValue domains;
+  std::set<std::string> seen;
+  for (std::string_view line : base::SplitStringPiece(data, "\n", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
+    if (line[0] == '#') continue;
+    std::vector<std::string_view> parts = base::SplitStringPiece(line, " \t", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
+    if (parts.empty()) continue;
+    std::string host = base::ToLowerASCII(parts.back());
+    if (host.find('.') == std::string::npos || !base::IsStringASCII(host) || !seen.insert(host).second) continue;
+    domains.Append(host);
+  }
+  if (domains.empty()) {
+    return rules;
+  }
+  base::ListValue types;
+  for (const char* t : {"sub_frame", "stylesheet", "script", "image", "font", "object", "xmlhttprequest", "ping",
+                        "csp_report", "media", "websocket", "webtransport", "webbundle", "other"}) {
+    types.Append(t);
+  }
+  base::DictValue block;
+  block.Set("id", 1);
+  block.Set("priority", 1);
+  block.Set("action", base::DictValue().Set("type", "block"));
+  block.Set("condition", base::DictValue()
+                             .Set("requestDomains", std::move(domains))
+                             .Set("domainType", "thirdParty")
+                             .Set("resourceTypes", std::move(types)));
+  if (auto r = extensions::api::declarative_net_request::Rule::FromValue(block); r.has_value()) {
+    rules.push_back(std::move(r.value()));
+  }
+  if (!st.exceptions.empty()) {
+    base::ListValue hosts;
+    for (const std::string& h : st.exceptions) hosts.Append(h);
+    base::ListValue frames;
+    frames.Append("main_frame");
+    frames.Append("sub_frame");
+    base::DictValue allow;
+    allow.Set("id", 2);
+    allow.Set("priority", 2);
+    allow.Set("action", base::DictValue().Set("type", "allowAllRequests"));
+    allow.Set("condition", base::DictValue().Set("requestDomains", std::move(hosts)).Set("resourceTypes", std::move(frames)));
+    if (auto r = extensions::api::declarative_net_request::Rule::FromValue(allow); r.has_value()) {
+      rules.push_back(std::move(r.value()));
+    }
+  }
+  return rules;
+}
+
+// Bring `profile`'s blocker in line with ContentBlocker(): loaded with fresh rules when on, unloaded when off.
+inline void ApplyContentBlocker(Profile* profile) {
+  extensions::ComponentLoader* loader = profile ? extensions::ComponentLoader::Get(profile) : nullptr;
+  if (!loader) {
+    return;
+  }
+  ContentBlockerState& st = ContentBlocker();
+  if (!st.enabled || st.domains_file.empty()) {
+    if (loader->Exists(kContentBlockerId)) {
+      loader->Remove(std::string(kContentBlockerId));
+    }
+    return;
+  }
+  const int generation = st.generation;
+  base::FilePath dir = profile->GetPath().Append(FILE_PATH_LITERAL("Melon Content Blocker"));
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(&BuildContentBlockerRules, st, dir),
+      base::BindOnce(
+          [](base::WeakPtr<Profile> weak, int generation, base::FilePath dir,
+             std::vector<extensions::api::declarative_net_request::Rule> rules) {
+            Profile* p = weak.get();
+            if (!p || generation != ContentBlocker().generation || rules.empty()) {
+              return;
+            }
+            // Loaded from its folder once per profile. (AddOrReplace, like a developer-loaded component: Add() only
+            // takes ids on Chromium's built-in allowlist.)
+            extensions::ComponentLoader* loader = extensions::ComponentLoader::Get(p);
+            if (loader && !loader->Exists(kContentBlockerId)) {
+              loader->AddOrReplace(dir);
+            }
+            const extensions::Extension* ext =
+                extensions::ExtensionRegistry::Get(p)->enabled_extensions().GetByID(kContentBlockerId);
+            auto* svc = extensions::declarative_net_request::RulesMonitorService::Get(p);
+            if (!ext || !svc) {
+              NSLog(@"[MelonEngine] CONTENT_BLOCKER: not loaded in %s", p->GetPath().BaseName().AsUTF8Unsafe().c_str());
+              return;
+            }
+            const size_t count = rules.size();
+            svc->UpdateDynamicRules(*ext, {1, 2}, std::move(rules),
+                                    base::BindOnce([](std::string name, size_t n, std::optional<std::string> error) {
+                                      NSLog(@"[MelonEngine] CONTENT_BLOCKER %s: %zu rules %s", name.c_str(), n,
+                                            error ? error->c_str() : "applied");
+                                    }, p->GetPath().BaseName().AsUTF8Unsafe(), count));
+          },
+          profile->GetWeakPtr(), generation, dir));
+}
+
+// chrome.sidePanel.open(): Chrome's version needs a Views side panel, which Mode B has none of (patch 0007 makes it a
+// no-op). This replaces it: with a user gesture, the shell opens the extension's panel in its side panel window.
+class MelonSidePanelOpenFunction : public ExtensionFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION("sidePanel.open", SIDEPANEL_OPEN)
+  MelonSidePanelOpenFunction() = default;
+
+ private:
+  ~MelonSidePanelOpenFunction() override = default;
+  ResponseAction Run() override {
+    if (!user_gesture()) {
+      return RespondNow(Error("`sidePanel.open()` may only be called in response to a user gesture."));
+    }
+    if (!g_sidePanelOpenObserver || !extension()) {
+      return RespondNow(Error("No side panel available."));
+    }
+    g_sidePanelOpenObserver(base::SysUTF8ToNSString(extension_id()));
+    return RespondNow(NoArguments());
+  }
+};
+
+// Reads a profile's saved logins once, for sync (the shell end-to-end encrypts them before they leave this Mac).
+class MelonPasswordExporter : public password_manager::PasswordStoreConsumer {
+ public:
+  explicit MelonPasswordExporter(void (^done)(NSArray*)) : done_([done copy]) {}
+  base::WeakPtr<password_manager::PasswordStoreConsumer> AsWeakPtr() { return weak_factory_.GetWeakPtr(); }
+
+  void OnGetPasswordStoreResultsOrErrorFrom(
+      password_manager::PasswordStoreInterface*,
+      base::expected<std::vector<password_manager::StoredCredential>, password_manager::PasswordStoreBackendError>
+          results) override {
+    NSMutableArray* out = [NSMutableArray array];
+    if (results.has_value()) {
+      for (const auto& c : *results) {
+        if (c.scheme != password_manager::PasswordForm::Scheme::kHtml || !c.url.SchemeIsHTTPOrHTTPS()) {
+          continue;
+        }
+        [out addObject:@{
+          @"origin" : base::SysUTF8ToNSString(c.url.GetWithEmptyPath().spec()),
+          @"username" : base::SysUTF16ToNSString(c.username_value),
+          @"password" : c.blocked_by_user ? @"" : base::SysUTF16ToNSString(c.password_value.value()),
+          @"blocked" : c.blocked_by_user ? @"1" : @"0",
+        }];
+      }
+    }
+    void (^done)(NSArray*) = done_;
+    delete this;
+    done(out);
+  }
+
+ private:
+  ~MelonPasswordExporter() override = default;
+  void (^done_)(NSArray*);
+  base::WeakPtrFactory<MelonPasswordExporter> weak_factory_{this};
+};
+
+// Per-profile defaults Melon wants on every profile it resolves.
+inline void MelonEnsureProfileDefaults(Profile* profile) {
+  // profileForId runs for every tab and lookup; a profile gets its defaults the first time only.
+  if (!profile || !KnownProfiles().insert(profile).second) {
+    return;
+  }
+  MelonEnsureDownloadPrefs(profile);
+  ApplyContentBlocker(profile);
+}
+
 }  // namespace melon
 
 std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::CreateLoginDelegate(
@@ -5146,6 +5373,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     melon::KeepProfileAlive(profile);
     melon::MelonEnsureSpellcheck(profile);
     melon::MelonEnsurePasswordPrefs(profile);
+    melon::MelonEnsureProfileDefaults(profile);
     NSLog(@"[MelonEngine] profileForId:'%@' -> DEFAULT profile path='%s' otr=%d", profileId,
           profile ? profile->GetPath().AsUTF8Unsafe().c_str() : "(null)",
           profile ? profile->IsOffTheRecord() : 0);
@@ -5216,6 +5444,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   _profilesById[idStr] = profile;
   melon::MelonEnsureSpellcheck(profile);
   melon::MelonEnsurePasswordPrefs(profile);
+  melon::MelonEnsureProfileDefaults(profile);
   // TASK 1: pin this per-Space profile alive for the app's life. Without this, once its transient
   // keep-alives churn to zero (e.g. an OTR layered over it is destroyed on private-tab close, or a
   // Space is switched away from), ProfileDestroyer would force-destroy it on a timer and crash via
@@ -5618,6 +5847,42 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   }
   NSLog(@"[MelonEngine] PASSWORD_IMPORT %ld login(s) -> profile '%@'", (long)n, profileId);
   return n;
+}
+
+// Every saved login in `profileId`'s password store, as {origin, username, password, blocked}, for password sync.
+- (void)exportPasswordsForProfileId:(NSString*)profileId completion:(void (^)(NSArray<NSDictionary*>*))completion {
+  Profile* profile = [self profileForId:profileId];
+  scoped_refptr<password_manager::PasswordStoreInterface> store =
+      profile ? ProfilePasswordStoreFactory::GetForProfile(profile, ServiceAccessType::EXPLICIT_ACCESS) : nullptr;
+  if (!store) {
+    completion(@[]);
+    return;
+  }
+  auto* exporter = new melon::MelonPasswordExporter(completion);   // deletes itself with the answer
+  store->GetAllLogins(exporter->AsWeakPtr());
+}
+
+// Remove logins (deleted on another device): entries are {origin, username, blocked}.
+- (void)removePasswords:(NSArray<NSDictionary<NSString*, NSString*>*>*)entries fromProfileId:(NSString*)profileId {
+  Profile* profile = [self profileForId:profileId];
+  scoped_refptr<password_manager::PasswordStoreInterface> store =
+      profile ? ProfilePasswordStoreFactory::GetForProfile(profile, ServiceAccessType::EXPLICIT_ACCESS) : nullptr;
+  if (!store) {
+    return;
+  }
+  for (NSDictionary<NSString*, NSString*>* e in entries) {
+    GURL url(base::SysNSStringToUTF8(e[@"origin"]));
+    if (!url.is_valid()) {
+      continue;
+    }
+    password_manager::StoredCredential c;
+    c.scheme = password_manager::PasswordForm::Scheme::kHtml;
+    c.url = url.GetWithEmptyPath();
+    c.signon_realm = c.url.spec();
+    c.username_value = base::UTF8ToUTF16(base::SysNSStringToUTF8(e[@"username"] ?: @""));
+    c.blocked_by_user = [e[@"blocked"] isEqualToString:@"1"];
+    store->RemoveLogin(FROM_HERE, c);
+  }
 }
 
 // Register the observer fired when a pending request is withdrawn (page navigated / tab closed) so
@@ -6206,6 +6471,49 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 
 - (void)setUnhandledKeyObserver:(BOOL (^)(NSEvent* event))handler {
   melon::g_unhandledKeyObserver = [handler copy];
+}
+
+- (void)setActivateContentsObserver:(void (^)(NSView* view))handler {
+  __weak MelonEngine* weakSelf = self;
+  void (^h)(NSView*) = [handler copy];
+  if (!h) {
+    melon::g_activateContentsHandler = nil;
+    return;
+  }
+  melon::g_activateContentsHandler = ^(content::WebContents* wc) {
+    if (NSView* v = [weakSelf viewForContents:wc]) {
+      h(v);
+    }
+  };
+}
+
+- (void)setExtensionSidePanelOpenObserver:(void (^)(NSString* extId))handler {
+  melon::g_sidePanelOpenObserver = [handler copy];
+  // Take over sidePanel.open from Chrome's Views-only version (registering a name again replaces it).
+  static bool registered = false;
+  if (!registered) {
+    registered = true;
+    ExtensionFunctionRegistry::GetInstance().RegisterFunction<melon::MelonSidePanelOpenFunction>();
+  }
+}
+
+// Content blocking for every profile: on/off, the hosts-style domain list, and the hosts where nothing is blocked.
+- (void)setContentBlockingEnabled:(BOOL)enabled domainsFile:(NSString*)path exceptions:(NSArray<NSString*>*)hosts {
+  melon::ContentBlockerState& st = melon::ContentBlocker();
+  st.enabled = enabled;
+  st.domains_file = path.length ? base::FilePath(base::SysNSStringToUTF8(path)) : base::FilePath();
+  st.exceptions.clear();
+  for (NSString* h in hosts) {
+    st.exceptions.push_back(base::ToLowerASCII(base::SysNSStringToUTF8(h)));
+  }
+  st.generation++;
+  // Profiles resolved later get it from MelonEnsureProfileDefaults.
+  ProfileManager* pm = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  for (Profile* profile : melon::KnownProfiles()) {
+    if (pm && pm->IsValidProfile(profile)) {
+      melon::ApplyContentBlocker(profile);
+    }
+  }
 }
 
 #pragma mark - Navigation
@@ -8044,6 +8352,12 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   const extensions::Extension* ext = registry->enabled_extensions().GetByID(ToStd(extId));
   if (!ext) {
     NSLog(@"[MelonEngine] EXT_POPUP %@: not enabled/installed", extId);
+    return nil;
+  }
+  // chrome.sidePanel.setPanelBehavior({openPanelOnActionClick: true}): the toolbar button opens the side panel.
+  if (auto* svc = extensions::SidePanelService::Get(profile);
+      svc && svc->OpenSidePanelOnIconClick(ext->id()) && melon::g_sidePanelOpenObserver) {
+    melon::g_sidePanelOpenObserver(extId);
     return nil;
   }
   extensions::ExtensionActionManager* action_manager =

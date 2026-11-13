@@ -175,6 +175,15 @@ final class EngineBridge {
     @objc(terminateRendererForView:) optional func terminateRenderer(_ view: NSView)
     /// A key the page didn't use comes back here; return true when a shortcut ran.
     @objc optional func setUnhandledKeyObserver(_ handler: @escaping (NSEvent) -> Bool)
+    /// A page asked to come forward (window.focus(), client.focus() after a notification click).
+    @objc optional func setActivateContentsObserver(_ handler: @escaping (NSView) -> Void)
+    /// An extension asked for its side panel (chrome.sidePanel.open(), or a toolbar click with openPanelOnActionClick).
+    @objc optional func setExtensionSidePanelOpenObserver(_ handler: @escaping (String) -> Void)
+    /// Ad and tracker blocking in every profile: a hosts-style domain list, and the hosts where nothing is blocked.
+    @objc(setContentBlockingEnabled:domainsFile:exceptions:) optional func setContentBlocking(_ enabled: Bool, domainsFile: String, exceptions: [String])
+    /// Password sync: every saved login in a profile ({origin, username, password, blocked}), and removing some.
+    @objc(exportPasswordsForProfileId:completion:) optional func exportPasswords(forProfileId profileId: String, completion: @escaping ([[String: Any]]) -> Void)
+    @objc(removePasswords:fromProfileId:) optional func removePasswords(_ entries: [[String: String]], fromProfileId profileId: String)
 
     /// Fired when the user inspects an extension action popup — the shell pins the popover open so it and
     /// its DevTools target survive the outside-clicks DevTools generates.
