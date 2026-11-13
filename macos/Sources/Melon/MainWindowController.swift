@@ -40,7 +40,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         return owner(NSApp.keyWindow) ?? owner(NSApp.mainWindow)
             ?? NSApp.orderedWindows.lazy.compactMap { $0.windowController as? MainWindowController }.first
     }
-    private static var all: [MainWindowController] { NSApp.windows.compactMap { $0.windowController as? MainWindowController } }
+    static var all: [MainWindowController] { NSApp.windows.compactMap { $0.windowController as? MainWindowController } }
 
     convenience init(role: Role = .primary) {
         let window = NSWindow(
@@ -291,6 +291,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     inFrame += d; frames += 1; worst = max(worst, d)
                 }
             }
+        }
+        // Dev: --melon-test-close checks closing and keys against real pages: "Leave site?" (Stay, then Leave), a page
+        // stuck in beforeunload, a page that keeps opening alerts, a hung page, the Shortcuts web priorities, and
+        // finally quitting (Stay keeps Melon open, Leave quits). Dialogs are answered by the test; with
+        // MELON_TEST_SHOTS=<dir> each one is captured first. Results go to the log as "close-test:" lines.
+        if CommandLine.arguments.contains("--melon-test-close") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.runCloseTest() }
         }
         // Dev: --melon-test-vsplit stacks two tabs (A over B) to inspect the vertical gap + top spacing.
         if CommandLine.arguments.contains("--melon-test-vsplit") {
@@ -648,6 +655,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             DispatchQueue.main.async { ExtensionPopupWindow.unpinAfterInspect() }
         }
         installExtensionCommandMonitor()
+        // Keys a page didn't use come back from the engine: Prefer Websites / Use Both shortcuts run then.
+        EngineBridge.shared.engine?.setUnhandledKeyObserver? { event in
+            let target = (event.window?.windowController as? MainWindowController) ?? Self.frontmost
+            return target?.handleUnhandledKey(event) ?? false
+        }
+        // Chrome's Page Unresponsive: a visible page stopped answering input.
+        EngineBridge.shared.engine?.setRendererHangObserver? { view, hung in
+            DispatchQueue.main.async { HungPageController.shared.update(view: view, hung: hung) }
+        }
         // Per-Space permission prompts (clipboard / camera / mic / geolocation / …): the engine relays
         // each request here; we show an Arc-style card and the decision is persisted per Space.
         PermissionPromptController.shared.install()
@@ -940,6 +956,25 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         A11yState.shared.refresh()
     }
 
+    /// Set once this window's pages agreed to close, so quitting right after doesn't ask them again.
+    private(set) var pagesAgreedToClose = false
+
+    /// Closing a window asks its pages first (beforeunload), like closing each tab would.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if pagesAgreedToClose { return true }
+        var answer: Bool?
+        PageCloser.ask(browser.loadedPages) { [weak self] ok in
+            guard let self else { return }
+            if answer == nil { answer = ok; return }   // answered at once: windowShouldClose returns it below
+            guard ok else { return }
+            self.pagesAgreedToClose = true
+            sender.close()
+        }
+        if answer == nil { answer = false; return false }   // still waiting: the close finishes when they agree
+        pagesAgreedToClose = answer == true
+        return answer == true
+    }
+
     func windowWillClose(_ notification: Notification) {
         guard role != .primary else { return }
         browser.tearDownForWindowClose()
@@ -1132,59 +1167,50 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if ctrl && !cmd && event.keyCode == 48 {
             TabSwitcher.shared.step(shift ? -1 : 1, browser: browser); return true
         }
-        // ⌃⌘↑ / ⌃⌘↓ — move the active tab up / down the list (repeat ↓ to send it to the end). A
-        // keyboard path for reordering that complements drag-to-reorder (keyCode 126=up, 125=down).
-        if cmd && ctrl && (event.keyCode == 126 || event.keyCode == 125), let a = browser.activeTabId {
-            browser.moveTab(a, by: event.keyCode == 126 ? -1 : 1); return true
+        // Everything else is a Shortcuts command (Settings ▸ Shortcuts), with Arc's rule for keys a page also wants.
+        guard !Shortcuts.shared.isRecording, let combo = KeyCombo(event: event), combo.isAssignable,
+              let command = Shortcuts.shared.command(for: combo) else { return false }
+        if pageHasKeyFocus {
+            switch Shortcuts.shared.priority(for: command.id) {
+            case .melon: break
+            case .website: return false   // the page first; handleUnhandledKey runs it if the page doesn't use it
+            case .both: if !Shortcuts.shared.isSecondPress(combo) { return false }
+            }
         }
-        guard cmd else { return false }
+        return runShortcut(command.id)
+    }
 
-        // ⌘⌥ shortcuts.
-        if opt {
-            if key == "u" { viewSourceCommand(nil); return true }   // ⌥⌘U — View Source
-            if key == "i" { toggleDevToolsCommand(nil); return true }   // ⌥⌘I — Toggle DevTools
-            if key == "r" { readerModeCommand(nil); return true }   // ⌥⌘R — Reader Mode
-            return false
-        }
-        if ctrl { return false }
+    /// True when a web page (or a mini app) has keyboard focus, so it may want the key itself.
+    private var pageHasKeyFocus: Bool {
+        guard let fr = window?.firstResponder else { return false }
+        return NSStringFromClass(type(of: fr)).contains("RenderWidgetHostView")
+    }
 
-        switch (shift, key) {
-        case (false, "t"): showCommandBar(.newTab)
-        case (true,  "t"): browser.reopenClosedTab()
-        case (true,  "p"): newPrivateWindowCommand(nil)
-        case (false, "n"): newWindowCommand(nil)
-        case (true,  "n"): if !isPrivate { promptNewSpace() }
-        case (false, "l"): showCommandBar(.editURL)
-        case (false, "o"): openFileCommand(nil)
-        case (false, "p"): printCommand(nil)
-        case (false, "w"): closeTabCommand(nil)
-        case (false, "r"), (true, "r"): browser.reload()
-        case (false, "."): browser.stop()
-        case (false, "f"): findCommand(nil)
-        case (false, "g"): findNextCommand(nil)
-        case (true,  "g"): findPrevCommand(nil)
-        case (false, "["): browser.goBack()
-        case (false, "]"): browser.goForward()
-        case (false, "d"): browser.togglePinActive()
-        case (true,  "h"): browser.go("melon://start")
-        case (false, "y"): browser.newTab(url: URL(string: "melon://history"))
-        // ⌘S saves the focused editor (routes to the web pane's window.__melonSave). If the active tab
-        // isn't an editor, DON'T consume it — let the page handle ⌘S. Sidebar moved to ⌘/ ; screenshot ⌘⇧S.
-        case (false, "s"): return saveActiveDocument()
-        case (false, "/"): toggleSidebarCommand(nil)
-        case (true,  "s"): screenshotCommand(nil)
-        case (false, "\\"): browser.toggleSplit()
-        case (false, ","): showSettingsCommand(nil)
-        case (false, "0"): browser.zoomReset()
-        case (false, "="), (false, "+"), (true, "="): browser.zoomIn()
-        case (false, "-"): browser.zoomOut()
-        case (false, "m"): window?.performMiniaturize(nil)
-        case (false, "q"): QuitConfirm.quit()   // held to quit, as in Chrome
-        case (false, "1"), (false, "2"), (false, "3"), (false, "4"), (false, "5"),
-             (false, "6"), (false, "7"), (false, "8"), (false, "9"):
-            if let n = Int(key) { browser.selectTab(number: n) }
+    /// A key the page let through (no preventDefault) comes back from the engine: run its shortcut if it has one.
+    /// Prefer Melon shortcuts never reach the page, so this only runs Prefer Websites and Use Both ones.
+    func handleUnhandledKey(_ event: NSEvent) -> Bool {
+        guard !Shortcuts.shared.isRecording, let combo = KeyCombo(event: event), combo.isAssignable,
+              let command = Shortcuts.shared.command(for: combo) else { return false }
+        return runShortcut(command.id)
+    }
+
+    /// Run a Shortcuts command. False when it didn't apply (Save outside the editor), so the key goes on to the page.
+    @discardableResult
+    func runShortcut(_ id: String) -> Bool {
+        switch id {
+        case "save": return saveActiveDocument()
+        case "quit": QuitConfirm.quit()
+        case "moveTabUp", "moveTabDown":
+            guard let a = browser.activeTabId else { return false }
+            browser.moveTab(a, by: id == "moveTabUp" ? -1 : 1)
+        case "closeWindow": window?.performClose(nil)
+        case "minimize": window?.performMiniaturize(nil)
+        case "fullScreen": window?.toggleFullScreen(nil)
+        case "newSpace": if isPrivate { return false }; promptNewSpace()
         default:
-            return false
+            if id.hasPrefix("tab"), let n = Int(id.dropFirst(3)) { browser.selectTab(number: n); return true }
+            guard let sel = Shortcuts.shared.command(id)?.selector, responds(to: sel) else { return false }
+            perform(sel, with: nil)
         }
         return true
     }
@@ -1667,5 +1693,164 @@ struct ShowSidebarButton: View {
         .buttonStyle(ChromeButtonStyle(accentHex: accentHex))
         .help("Show Sidebar").accessibilityLabel("Show Sidebar")
         .ignoresSafeArea()   // it sits in the title bar on purpose; the safe-area inset would push it below the traffic lights
+    }
+}
+
+// MARK: - --melon-test-close
+
+extension MainWindowController {
+    private func closeLog(_ s: String) { NSLog("[Melon] close-test: %@", s) }
+
+    /// The modal alert on screen, if any, with its buttons.
+    private func modalButtons() -> (window: NSWindow, buttons: [NSButton])? {
+        let w = NSApp.modalWindow ?? window?.attachedSheet
+        guard let w, let content = w.contentView else { return nil }
+        var found: [NSButton] = []
+        func walk(_ v: NSView) { for s in v.subviews { if let b = s as? NSButton { found.append(b) }; walk(s) } }
+        walk(content)
+        return (w, found)
+    }
+
+    private func shootModal(_ name: String) {
+        guard let dir = ProcessInfo.processInfo.environment["MELON_TEST_SHOTS"], let w = modalButtons()?.window else { return }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        p.arguments = ["-x", "-o", "-l", "\(w.windowNumber)", "\(dir)/\(name).png"]
+        try? p.run(); p.waitUntilExit()
+    }
+
+    /// Click the dialog button titled `title`; logs what the dialog said.
+    @discardableResult
+    private func answerModal(_ title: String, shot: String? = nil) -> Bool {
+        guard let m = modalButtons() else { closeLog("no dialog to answer with \(title)"); return false }
+        let texts = m.window.contentView.map { v -> [String] in
+            var t: [String] = []
+            func walk(_ v: NSView) { for s in v.subviews { if let f = s as? NSTextField, !f.stringValue.isEmpty { t.append(f.stringValue) }; walk(s) } }
+            walk(v); return t
+        } ?? []
+        closeLog("dialog [\(texts.joined(separator: " | "))] buttons [\(m.buttons.map(\.title).filter { !$0.isEmpty }.joined(separator: ", "))]")
+        if let shot { shootModal(shot) }
+        guard let b = m.buttons.first(where: { $0.title == title }) else { closeLog("no button \(title)"); return false }
+        b.performClick(nil)
+        return true
+    }
+
+    private func pageTab(_ html: String) -> UUID {
+        let url = URL(string: "data:text/html;charset=utf-8," + html.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)!
+        return browser.newTab(url: url)
+    }
+
+    private func renderView(in v: NSView) -> NSView? {
+        if NSStringFromClass(type(of: v)).contains("RenderWidgetHostViewCocoa") { return v }
+        for s in v.subviews { if let r = renderView(in: s) { return r } }
+        return nil
+    }
+
+    private func keyEvent(_ chars: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                         windowNumber: window?.windowNumber ?? 0, context: nil, characters: chars,
+                         charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!
+    }
+
+    /// Runs `steps` one after another, `gap` seconds apart (each step may schedule its own waits by returning extra delay).
+    private func sequence(_ steps: [(Double, () -> Void)]) {
+        var t = 0.0
+        for (delay, step) in steps { t += delay; DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: step) }
+    }
+
+    fileprivate func runCloseTest() {
+        let leave = "<title>Unsaved draft</title><p>draft</p><script>addEventListener('beforeunload',e=>{e.preventDefault();e.returnValue=''})</script>"
+        let stuck = "<title>Stuck page</title><script>addEventListener('beforeunload',()=>{for(;;){}})</script>"
+        let keys = "<title>Keys</title><script>window.__grab=false;window.__got=0;window.__seen=0;addEventListener('keydown',e=>{if(!e.metaKey)return;if(window.__grab&&e.key==='/'){e.preventDefault();window.__got++}else window.__seen++})</script>"
+        var a = UUID(), b = UUID(), c = UUID(), d = UUID(), e = UUID(), f = UUID()
+        var t0 = Date()
+        let exists = { (id: UUID) in self.browser.info(id) != nil }
+        let quitOnly = ProcessInfo.processInfo.environment["MELON_TEST_ONLY"] == "quit"
+        let checks: [(Double, () -> Void)] = [
+            // 1. Leave site? → Stay keeps the tab; → Leave closes it.
+            (0, { a = self.pageTab(leave) }),
+            (3, { self.browser.host(for: a)?.evaluateJSWithGesture("1") { _ in } }),
+            (1, { self.browser.requestCloseTab(a) }),
+            (1.5, { self.answerModal("Stay", shot: "leave-site") }),
+            (1, { self.closeLog("after Stay, tab still open: \(exists(a))") }),
+            (0.5, { self.browser.host(for: a)?.evaluateJSWithGesture("1") { _ in }; self.browser.requestCloseTab(a) }),
+            (1.5, { self.answerModal("Leave") }),
+            (1, { self.closeLog("after Leave, tab still open: \(exists(a))") }),
+            // 2. A page stuck in its handler can't keep its tab open.
+            (0.5, { b = self.pageTab(stuck) }),
+            (3, { self.browser.host(for: b)?.evaluateJSWithGesture("1") { _ in }
+                  t0 = Date()
+                  switch ProcessInfo.processInfo.environment["MELON_TEST_STUCK"] {
+                  case "busy": self.browser.host(for: b)?.evaluateJS("setTimeout(()=>{for(;;){}},10);1") { _ in }
+                               DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.browser.closeTab(b) }
+                  case "plain": self.browser.closeTab(b)
+                  default: self.browser.requestCloseTab(b)
+                  } }),
+            (3, { self.closeLog(String(format: "stuck page closed: %@ (asked %.1f s ago)", exists(b) ? "no" : "yes", Date().timeIntervalSince(t0))) }),
+            // 3. A page that keeps opening alerts: from the second one it can be told to stop.
+            (0.5, { c = self.pageTab("<title>Nagging page</title>")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                        self.browser.host(for: c)?.evaluateJS("setTimeout(()=>{for(let i=0;i<30;i++)alert('Again '+i)},50);1") { _ in } } }),
+            (3.5, { self.answerModal("OK") }),
+            (1, { if let m = self.modalButtons(), let box = m.buttons.first(where: { $0.title.hasPrefix("Don") }) {
+                      box.state = .on; self.closeLog("second alert offers: \(box.title)"); self.shootModal("alert-loop")
+                  } else { self.closeLog("second alert has no stop box") }
+                  self.answerModal("OK") }),
+            (1.5, { self.closeLog("dialog still up after stopping the page: \(NSApp.modalWindow != nil)") }),
+            // 4. A hung page: Page Unresponsive, then Exit Page.
+            (0.5, { d = self.pageTab("<title>Busy page</title><p>busy</p>") }),
+            (3, { self.browser.host(for: d)?.evaluateJS("setTimeout(()=>{for(;;){}},300);1") { _ in } }),
+            (1, { if let v = self.browser.host(for: d)?.view, let r = self.renderView(in: v) {
+                      r.keyDown(with: self.keyEvent("a", 0, [])); r.keyDown(with: self.keyEvent("b", 11, []))
+                      self.closeLog("sent keys to the busy page")
+                  } }),
+            (25, { self.closeLog("hung page sheet shown: \(self.window?.attachedSheet != nil)")
+                   if self.window?.attachedSheet != nil { self.answerModal("Exit Page", shot: "hung-page") } }),
+            (2, { self.closeLog("busy page tab kept after Exit Page: \(exists(d))") }),
+            // 5. Shortcuts against a page that uses ⌘/ or not.
+            (0.5, { e = self.pageTab(keys) }),
+            (3, { guard let v = self.browser.host(for: e)?.view, let r = self.renderView(in: v) else { self.closeLog("no render view"); return }
+                  self.window?.makeFirstResponder(r)
+                  let sc = Shortcuts.shared
+                  let ev = self.keyEvent("/", 44, [.command])
+                  sc.setPriority(.melon, for: "toggleSidebar")
+                  let hidden0 = self.sidebarHidden
+                  self.closeLog("Prefer Melon: monitor takes ⌘/: \(self.handleShortcut(ev)), sidebar toggled: \(self.sidebarHidden != hidden0)")
+                  sc.setPriority(.website, for: "toggleSidebar")
+                  self.closeLog("Prefer Websites: monitor lets ⌘/ through: \(!self.handleShortcut(ev))")
+                  let hidden1 = self.sidebarHidden
+                  r.keyDown(with: ev)   // the page ignores it → comes back → Melon runs it
+                  DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                      self.closeLog("page ignored ⌘/ → Melon ran it: \(self.sidebarHidden != hidden1)")
+                      self.browser.host(for: e)?.evaluateJS("window.__grab=true;1") { _ in
+                          let hidden2 = self.sidebarHidden
+                          r.keyDown(with: ev)   // the page takes it → Melon doesn't
+                          DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                              self.browser.host(for: e)?.evaluateJS("({got:window.__got})") { got in
+                                  self.closeLog("page took ⌘/ (\(got ?? "?")) → Melon left it: \(self.sidebarHidden == hidden2)")
+                                  sc.setPriority(.both, for: "toggleSidebar")
+                                  let first = self.handleShortcut(ev), second = self.handleShortcut(ev)
+                                  self.closeLog("Use Both: first press to page: \(!first), quick second press to Melon: \(second)")
+                                  sc.reset("toggleSidebar")
+                              }
+                          }
+                      }
+                  } }),
+        ]
+        let quit: [(Double, () -> Void)] = [
+            // 6. Quitting: Stay cancels, Leave quits.
+            (quitOnly ? 0 : 4, { f = self.pageTab(leave) }),
+            (3, { self.browser.host(for: f)?.evaluateJSWithGesture("1") { _ in }
+                  self.closeLog("quitting (expect Leave site?)"); NSApp.terminate(nil) }),
+            (1.5, { self.answerModal("Stay", shot: "quit-leave-site") }),
+            (1.5, { self.closeLog("still running after Stay on quit") }),
+            (0.5, { self.browser.host(for: f)?.evaluateJSWithGesture("1") { _ in }; NSApp.terminate(nil) }),
+            (1.5, { self.closeLog("answering Leave: Melon should quit now"); self.answerModal("Leave") }),
+        ]
+        switch ProcessInfo.processInfo.environment["MELON_TEST_ONLY"] {
+        case "quit": sequence(quit)
+        case "hang": sequence(Array(checks[15...19]))   // section 4
+        default: sequence(checks + quit)
+        }
     }
 }
