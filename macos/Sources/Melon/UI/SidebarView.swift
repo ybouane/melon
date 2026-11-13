@@ -1450,6 +1450,7 @@ private struct PinnedTile: View {
     @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the tab look
     let tab: TabInfo
     let active: Bool
+    /// Whether its page is loaded; only VoiceOver is told (a sleeping Favorite looks the same).
     var live: Bool
     var select: () -> Void
     var unpin: () -> Void
@@ -1475,9 +1476,8 @@ private struct PinnedTile: View {
     }
 
     var body: some View {
+        // A Favorite looks the same whether its page is loaded or asleep (as in Arc).
         Favicon(tab: tab, size: 22, onLight: lightFrame || (active && Theme.look.pill == .solid))
-            .saturation(live ? 1 : 0.35)         // hibernated (closed-but-kept): quieter, still recognisable
-            .opacity(live ? 1 : 0.62)
             .frame(maxWidth: .infinity)
             .frame(height: 46)
             .background(shape.fill(fill))
