@@ -220,7 +220,8 @@ struct SidebarView: View {
                                        live: browser.host(for: tab.id) != nil,
                                        select: { browser.select(tab.id) },
                                        unpin: { browser.setPinned(tab.id, false) },
-                                       remove: { browser.closeTab(tab.id, force: true) })
+                                       remove: { browser.closeTab(tab.id, force: true) },
+                                       menu: { AnyView(favoriteMenu(tab)) })
                                 .onDrop(of: [.melonTab], delegate: PinnedDropDelegate(targetId: tab.id, browser: browser))
                         }
                     }
@@ -568,6 +569,32 @@ struct SidebarView: View {
                    browser.select(list[i + d].id)
                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { TabKeyNav.pending = nil }
                })
+    }
+
+    /// A Favorite's right-click menu: what a tab row offers, minus what only makes sense in a list (moving up and down,
+    /// folders).
+    @ViewBuilder private func favoriteMenu(_ tab: TabInfo) -> some View {
+        Button("Rename…") {
+            if let name = textPrompt("Rename Tab", "Leave it empty to use the page's title.", tab.customTitle ?? tab.displayTitle) {
+                browser.renameTab(tab.id, to: name)
+            }
+        }
+        Button("Remove from Favorites") { browser.setPinned(tab.id, false) }
+        Button("Move to Pinned") { browser.setListPinned(tab.id, true) }
+        Button(tab.muted ? "Unmute Tab" : "Mute Tab") { browser.toggleMute(tab.id) }
+        Button(tab.hideHeader ? "Show Address Bar" : "Hide Address Bar") { browser.toggleHeader(tab.id) }
+        Button("Duplicate") { browser.duplicate(tab.id) }
+        Button("Copy Link") { browser.copyLink(tab.id) }
+        let others = model.spaces.filter { $0.id != tab.spaceId }
+        if !others.isEmpty {
+            Menu("Move to Space") {
+                ForEach(others, id: \.id) { sp in Button(sp.name) { browser.moveTab(tab.id, toSpace: sp.id) } }
+            }
+        }
+        Divider()
+        Button("Close Tab") { browser.requestCloseTab(tab.id) }
+        Button("Remove from Sidebar", role: .destructive) { browser.closeTab(tab.id, force: true) }
+        Button("Close Other Tabs") { browser.closeOthers(tab.id) }
     }
 
     private func textPrompt(_ title: String, _ info: String, _ initial: String) -> String? {
@@ -1455,6 +1482,8 @@ private struct PinnedTile: View {
     var select: () -> Void
     var unpin: () -> Void
     var remove: () -> Void
+    /// The full right-click menu (built by the sidebar, which has the browser).
+    var menu: () -> AnyView = { AnyView(EmptyView()) }
     @State private var hover = false
     @Environment(\.spaceAccentHex) private var accentHex
 
@@ -1496,10 +1525,7 @@ private struct PinnedTile: View {
                 TabEntryDragView(tab: tab, accentHex: accentHex)
             }
             .help(tab.title.isEmpty ? "Pinned" : tab.title)
-            .contextMenu {
-                Button("Unpin (keep as tab)", action: unpin)
-                Button("Remove", role: .destructive, action: remove)
-            }
+            .contextMenu { menu() }
     }
 }
 
