@@ -180,6 +180,7 @@ final class TabHostView: NSView {
         for (id, pv) in panes where !ids.contains(id) {
             if live.contains(id) {
                 pv.isHidden = true
+                pv.setParked(true)
                 // Hide the web content itself too: the engine's view composites through its own layer tree, which an
                 // ancestor's hidden flag doesn't always reach, so a see-through page (start page, empty Space) showed
                 // the hidden tab underneath. Its size is untouched, so running TUIs don't relayout.
@@ -200,6 +201,7 @@ final class TabHostView: NSView {
                 panes[id] = p; addSubview(p); return p
             }()
             pv.isHidden = false
+            pv.setParked(false)
             pv.contentForFocus?.isHidden = false
             // Tool views have NO address bar. Force tool-mode for any per-tool origin (or legacy `?tool=`)
             // workspace URL too, so a `melon://<tool>/` page can never render as a regular web tab (even
@@ -723,6 +725,21 @@ final class PaneView: NSView {
     }
     private var recordingFlat = false
     private var layoutObserver: NSObjectProtocol?
+
+    /// A pane kept for a tab that isn't on screen. Its headers leave the view tree meanwhile (the page stays, so a
+    /// running terminal never relays out): with dozens of tabs open, their SwiftUI headers otherwise redraw on every
+    /// change to the browser and get re-laid out at every step of a window resize, though none of them shows.
+    private var parked = false
+    func setParked(_ p: Bool) {
+        guard parked != p else { return }
+        parked = p
+        if p {
+            headerHost.removeFromSuperview(); toolHeaderHost.removeFromSuperview()
+        } else {
+            addSubview(headerHost); addSubview(toolHeaderHost)
+            needsLayout = true
+        }
+    }
 
     private var headerHidden = false
     /// Hide this pane's header (address bar / tool title) so the card fills the pane — a compact, chrome-less
