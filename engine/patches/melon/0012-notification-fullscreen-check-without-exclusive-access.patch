@@ -1,0 +1,20 @@
+diff --git a/chrome/browser/notifications/platform_notification_service_impl.cc b/chrome/browser/notifications/platform_notification_service_impl.cc
+--- a/chrome/browser/notifications/platform_notification_service_impl.cc
++++ b/chrome/browser/notifications/platform_notification_service_impl.cc
+@@ -144,10 +144,13 @@
+         //      notification.
+         //  (b) the browser is fullscreen
+         //  (c) the browser has focus.
++        // Melon (Mode B): the embedder's host Browser may have no exclusive
++        // access manager or context.
++        ExclusiveAccessManager* exclusive_access =
++            ExclusiveAccessManager::From(browser_window_interface);
+         if (active_contents->GetURL().DeprecatedGetOriginAsURL() == origin &&
+-            ExclusiveAccessManager::From(browser_window_interface)
+-                ->context()
+-                ->IsFullscreen() &&
++            exclusive_access && exclusive_access->context() &&
++            exclusive_access->context()->IsFullscreen() &&
+             browser_window_interface->GetWindow()->IsActive()) {
+           found = true;
+         }
