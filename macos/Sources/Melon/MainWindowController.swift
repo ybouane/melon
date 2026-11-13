@@ -1974,20 +1974,14 @@ extension MainWindowController {
             ("pip", 3, { js(inline, "window.startPlay().then(x=>x)", gesture: true) }),
             ("pip", 1, { self.browser.select(other) }),
             ("pip", 2, { js(inline, "({pip: !!document.pictureInPictureElement})") { self.b2("playsinline video stayed in the page (pip false): \($0)") } }),
-            // 7. Translation: a French page is offered; translate when the languages are on this Mac.
+            // 7. Translation (run with MELON_UI_googleTranslate=1): a French page is offered and translated by Google.
             ("translate", 0.5, { fr = self.browser.newTab(url: URL(string: "\(base)/fr.html")) }),
             ("translate", 4, {
                 let card = self.browser.hostView?.subviews.first { ($0 as? PromptCard)?.promptId == "translate" }
                 self.b2("translate offer shown: \(card != nil)")
-                if #available(macOS 15.0, *) {
-                    Task { @MainActor in
-                        let st = await LanguageAvailabilityShim.status()
-                        self.b2("French→\(PageTranslator.shared.target.languageCode?.identifier ?? "?") on this Mac: \(st)")
-                        if st == "installed" { PageTranslator.shared.toggle(self.browser) }
-                    }
-                }
+                PageTranslator.shared.toggle(self.browser)
             }),
-            ("translate", 6, { js(fr, "({p: document.getElementById('p1').textContent.slice(0,60), code: document.getElementById('code').textContent})") { self.b2("after translating: \($0)") } }),
+            ("translate", 6, { js(fr, "({h: document.querySelector('h1').textContent, p: document.getElementById('p1').textContent, p2: document.getElementById('p2').innerHTML, link: !!document.getElementById('lnk'), code: document.getElementById('code').textContent})") { self.b2("after translating: \($0)") } }),
             ("translate", 0.5, { PageTranslator.shared.toggle(self.browser) }),
             ("translate", 1, { js(fr, "({p: document.getElementById('p1').textContent.slice(0,40)})") { self.b2("show original: \($0)") } }),
             // 8. Password sync's engine side: a login written to a profile's store reads back, seals and opens.
@@ -2023,7 +2017,6 @@ extension MainWindowController {
 }
 
 import UserNotifications
-import Translation
 import CryptoKit
 
 /// Test helpers that read system state for --melon-test-batch2.
@@ -2037,14 +2030,3 @@ enum UNUserNotificationCenterShim {
     }
 }
 
-@available(macOS 15.0, *)
-enum LanguageAvailabilityShim {
-    @MainActor static func status() async -> String {
-        switch await LanguageAvailability().status(from: Locale.Language(identifier: "fr"), to: PageTranslator.shared.target) {
-        case .installed: return "installed"
-        case .supported: return "supported (not downloaded)"
-        case .unsupported: return "unsupported"
-        @unknown default: return "unknown"
-        }
-    }
-}
