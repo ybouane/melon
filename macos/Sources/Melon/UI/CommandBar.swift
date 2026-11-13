@@ -321,6 +321,9 @@ private struct Row: View {
                 if let s = candidate.faviconURL, let url = URL(string: s) {
                     AsyncImage(url: url) { $0.resizable().scaledToFit() } placeholder: { icon }
                         .frame(width: 16, height: 16).clipShape(RoundedRectangle(cornerRadius: 3))
+                } else if let n = candidate.subtitle.isEmpty ? nil : FaviconStore.shared.native(pageURL: candidate.subtitle) {
+                    Image(nsImage: n.image).resizable().scaledToFit()
+                        .frame(width: 16, height: 16).clipShape(RoundedRectangle(cornerRadius: 3))
                 } else { icon.frame(width: 18) }
                 Text(candidate.title).font(.system(size: 13)).foregroundStyle(titleColor).lineLimit(1)
                 // Inline subtitle only for "— url" style rows (history / go-to), not action hints.

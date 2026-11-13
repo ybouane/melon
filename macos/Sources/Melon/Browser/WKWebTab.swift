@@ -248,8 +248,8 @@ final class WKWebTab: NSObject, WebTabHosting, WKNavigationDelegate, WKUIDelegat
                 guard let self else { return }
                 if let href = result as? String, !href.isEmpty {
                     self.info.faviconURL = href
-                } else if let host = self.webView.url?.host {
-                    self.info.faviconURL = "https://www.google.com/s2/favicons?sz=64&domain=\(host)"
+                } else if let u = self.webView.url, let host = u.host, let scheme = u.scheme {
+                    self.info.faviconURL = "\(scheme)://\(host)/favicon.ico"   // the site's own icon
                 }
                 self.push()
             }

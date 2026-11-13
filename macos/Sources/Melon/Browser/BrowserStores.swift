@@ -169,7 +169,12 @@ final class HistoryStore: ObservableObject {
     private func load() {
         guard let data = try? Data(contentsOf: file),
               let list = Log.attempt("decode \(file.lastPathComponent)", { try JSONDecoder().decode([LinkEntry].self, from: data) }) else { return }
-        items = list
+        // Older versions stored Google favicon-service links; drop them so no page loads icons from there.
+        items = list.map { e in
+            var e = e
+            if e.faviconURL?.contains("google.com/s2/favicons") == true { e.faviconURL = nil }
+            return e
+        }
     }
     private func save() { Log.attempt("save \(file.lastPathComponent)") { try JSONEncoder().encode(items).write(to: file, options: .atomic) } }
 }
