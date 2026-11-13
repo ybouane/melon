@@ -179,7 +179,13 @@ enum TabFactory {
 /// objects are kept in `hosts`; `tabs` holds value snapshots for SwiftUI.
 @MainActor
 final class BrowserModel: ObservableObject {
-    @Published private(set) var tabs: [TabInfo] = []
+    @Published private(set) var tabs: [TabInfo] = [] {
+        // The sidebar asks for tabs by id hundreds of times per redraw: keep the lookups O(1) instead of scanning.
+        didSet { tabIndex = Dictionary(tabs.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a }); visibleCache = nil }
+    }
+    private var tabIndex: [UUID: Int] = [:]
+    /// `visibleTabs` and each visible tab's place among its Favorites or the other tabs, until `tabs` or the Space changes.
+    private var visibleCache: (tabs: [TabInfo], place: [UUID: (index: Int, count: Int)])?
     @Published var activeTabId: UUID? {
         didSet {
             guard oldValue != activeTabId, let id = activeTabId else { return }
@@ -239,6 +245,7 @@ final class BrowserModel: ObservableObject {
     /// switching Spaces appears to "do nothing" (the sidebar list changes but the page stays put).
     @Published var currentSpaceId: String? {
         didSet {
+            visibleCache = nil
             guard oldValue != currentSpaceId else { return }
             // Remember the tab that was active in the Space we're LEAVING, so returning to it restores
             // that tab instead of jumping to the list's first tab.
@@ -319,11 +326,21 @@ final class BrowserModel: ObservableObject {
     /// Tabs belonging to the current Space — STRICT per-Space partition (Arc). Before the Space loads
     /// from the Core (currentSpaceId == nil), show everything (only the startup tab exists then); once
     /// a Space is active, the didSet has adopted any unscoped tabs so this cleanly partitions.
-    var visibleTabs: [TabInfo] {
+    var visibleTabs: [TabInfo] { visible.tabs }
+
+    private var visible: (tabs: [TabInfo], place: [UUID: (index: Int, count: Int)]) {
+        if let visibleCache { return visibleCache }
         // No active Space yet (early startup): show only UNSCOPED tabs (the startup tab), NOT every Space's
         // tabs — otherwise all spaces' restored tabs flash in the sidebar until currentSpaceId arrives.
-        guard let sid = currentSpaceId else { return tabs.filter { $0.spaceId == nil } }
-        return tabs.filter { $0.spaceId == sid }
+        let sid = currentSpaceId
+        let list = tabs.filter { $0.spaceId == sid }
+        var place: [UUID: (index: Int, count: Int)] = [:]
+        let favorites = list.filter(\.pinned).map(\.id), others = list.filter { !$0.pinned }.map(\.id)
+        for (i, id) in favorites.enumerated() { place[id] = (i, favorites.count) }
+        for (i, id) in others.enumerated() { place[id] = (i, others.count) }
+        let v = (tabs: list, place: place)
+        visibleCache = v
+        return v
     }
 
     func host(for id: UUID) -> WebTabHosting? { hosts[id] }
@@ -375,7 +392,10 @@ final class BrowserModel: ObservableObject {
         }
         pendingCoreTabs.removeAll()
     }
-    func info(_ id: UUID) -> TabInfo? { tabs.first { $0.id == id } }
+    func info(_ id: UUID) -> TabInfo? {
+        guard let i = tabIndex[id], tabs.indices.contains(i), tabs[i].id == id else { return nil }
+        return tabs[i]
+    }
     func underlyingWebView(_ id: UUID) -> WKWebView? { hosts[id]?.underlyingWebView }
 
     /// Notify the Web Extension controller of tab events (no-op pre-15.4).
@@ -862,9 +882,8 @@ final class BrowserModel: ObservableObject {
     }
     /// Can this tab move up / down within its visible group? (for enabling the menu items)
     func canMoveTab(_ id: UUID, by dir: Int) -> Bool {
-        let group = visibleTabs.filter { $0.pinned == (info(id)?.pinned ?? false) }
-        guard let gi = group.firstIndex(where: { $0.id == id }) else { return false }
-        return (gi + dir) >= 0 && (gi + dir) < group.count
+        guard let p = visible.place[id] else { return false }
+        return (p.index + dir) >= 0 && (p.index + dir) < p.count
     }
 
     // MARK: - Tab folders (Arc-style sidebar groups)
