@@ -86,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         installCaptureSignal()
         ContentBlocker.shared.start()
+        GoogleServices.apply()
         Updater.shared.start()
         AXDump.install(for: wc)   // --melon-dump-ax / SIGUSR2 → accessibility tree on stderr
         // Dev: --melon-shot <path> captures the window a few seconds after launch (deterministic).

@@ -214,7 +214,7 @@ private struct GeneralPane: View {
                     }
                 }
             }
-            DialogSection(title: "Browsing", footer: "Translation uses Google Translate: a page's text is sent to Google only when you translate that page.") {
+            DialogSection(title: "Browsing") {
                 DialogCard {
                     DialogRow(icon: "macwindow.on.rectangle", title: "Open links from other apps in Little Melon",
                               detail: "Off opens them as tabs.", reset: { prefs.linksInLittleMelon = true }) {
@@ -223,15 +223,6 @@ private struct GeneralPane: View {
                     DialogRow(icon: "pip", title: "Picture in Picture when you switch tabs",
                               detail: "A playing video keeps playing in a small window.", reset: { prefs.autoPictureInPicture = true }) {
                         Toggle("", isOn: $prefs.autoPictureInPicture).labelsHidden().toggleStyle(.switch).controlSize(.small)
-                    }
-                    DialogRow(icon: "character.bubble", title: "Translate pages with Google Translate",
-                              detail: "Off until you turn it on.", reset: { prefs.googleTranslate = false }) {
-                        Toggle("", isOn: $prefs.googleTranslate).labelsHidden().toggleStyle(.switch).controlSize(.small)
-                    }
-                    DialogRow(icon: "text.bubble", title: "Offer to translate pages in other languages",
-                              reset: { prefs.offerTranslation = true }) {
-                        Toggle("", isOn: $prefs.offerTranslation).labelsHidden().toggleStyle(.switch).controlSize(.small)
-                            .disabled(!prefs.googleTranslate)
                     }
                 }
             }
@@ -353,6 +344,17 @@ private struct PrivacyPane: View {
     @ObservedObject var prefs = Prefs.shared
     @ObservedObject var telemetry = Telemetry.shared
     @ObservedObject var diagnostics = Diagnostics.shared
+    /// Cast and Widevine as this launch has them (they change at the next launch).
+    private let launchCast = Prefs.shared.castEnabled
+    private let launchWidevine = Prefs.shared.widevine
+
+    private func toggle(_ on: Binding<Bool>) -> some View {
+        Toggle("", isOn: on).labelsHidden().toggleStyle(.switch).controlSize(.small)
+    }
+
+    private func restartNote(_ now: Bool, launch: Bool) -> String {
+        now == launch ? "" : " Changes when Melon restarts."
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -380,6 +382,54 @@ private struct PrivacyPane: View {
                 DialogCard {
                     DialogRow(icon: "shield.lefthalf.filled", title: "Block ads and trackers", reset: { prefs.blockAds = true }) {
                         Toggle("", isOn: $prefs.blockAds).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    }
+                }
+            }
+            DialogSection(title: "Safe Browsing", footer: GoogleServices.safeBrowsingKey == nil
+                          ? "Melon's list of known malware and phishing sites is kept on this Mac and updated daily. The sites you visit are never sent anywhere to be checked."
+                          : "Melon's list of known malware and phishing sites is kept on this Mac and updated daily. Google Safe Browsing keeps Google's lists on this Mac too: when a site matches one, only a short piece of the site's hash goes to Google to confirm it, never its address.") {
+                DialogCard {
+                    DialogRow(icon: "exclamationmark.shield", title: "Block dangerous sites with Melon's list",
+                              reset: { prefs.localSafeBrowsing = true }) {
+                        toggle($prefs.localSafeBrowsing)
+                    }
+                    if GoogleServices.safeBrowsingKey != nil {
+                        DialogRow(icon: "checkmark.shield", title: "Also check sites with Google Safe Browsing",
+                                  reset: { prefs.googleSafeBrowsing = false }) {
+                            toggle($prefs.googleSafeBrowsing)
+                        }
+                    }
+                }
+            }
+            DialogSection(title: "Google services", footer: "Each of these sends something to Google or runs Google's code. Melon works without them. Usage statistics, when you share them, reach Google Analytics through Melon Cloud.") {
+                DialogCard {
+                    DialogRow(icon: "character.bubble", title: "Translate pages with Google Translate",
+                              detail: "A page's text goes to Google when you translate it.", reset: { prefs.googleTranslate = false }) {
+                        toggle($prefs.googleTranslate)
+                    }
+                    DialogRow(icon: "text.bubble", title: "Offer to translate pages in other languages",
+                              reset: { prefs.offerTranslation = true }) {
+                        toggle($prefs.offerTranslation).disabled(!prefs.googleTranslate)
+                    }
+                    DialogRow(icon: "app.dashed", title: "Site icons from Google",
+                              detail: "When a site has no icon of its own, ask Google's favicon service. Google sees the site's name.",
+                              reset: { prefs.googleFavicons = false }) {
+                        toggle($prefs.googleFavicons)
+                    }
+                    DialogRow(icon: "puzzlepiece.extension", title: "Extension updates from the Chrome Web Store",
+                              detail: "Every few hours, asks Google for newer versions of your extensions. Off keeps the versions you have.",
+                              reset: { prefs.extensionUpdates = true }) {
+                        toggle($prefs.extensionUpdates)
+                    }
+                    DialogRow(icon: "tv.and.mediabox", title: "Cast to TVs and speakers",
+                              detail: "Chromecast and other Google Cast devices on your network." + restartNote(prefs.castEnabled, launch: launchCast),
+                              reset: { prefs.castEnabled = true }) {
+                        toggle($prefs.castEnabled)
+                    }
+                    DialogRow(icon: "play.rectangle", title: "Play protected video (Widevine)",
+                              detail: "Google's DRM module, taken from Google Chrome on this Mac, plays Netflix, Disney+ and Spotify." + restartNote(prefs.widevine, launch: launchWidevine),
+                              reset: { prefs.widevine = true }) {
+                        toggle($prefs.widevine)
                     }
                 }
             }

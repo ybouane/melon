@@ -181,6 +181,8 @@ final class EngineBridge {
     @objc optional func setExtensionSidePanelOpenObserver(_ handler: @escaping (String) -> Void)
     /// Ad and tracker blocking in every profile: a hosts-style domain list, and the hosts where nothing is blocked.
     @objc(setContentBlockingEnabled:domainsFile:exceptions:) optional func setContentBlocking(_ enabled: Bool, domainsFile: String, exceptions: [String])
+    @objc(setSafeBrowsingLocalList:google:apiKey:) optional func setSafeBrowsing(localList: Bool, google: Bool, apiKey: String?)
+    @objc(setExtensionUpdatesEnabled:) optional func setExtensionUpdatesEnabled(_ enabled: Bool)
     /// Password sync: every saved login in a profile ({origin, username, password, blocked}), and removing some.
     @objc(exportPasswordsForProfileId:completion:) optional func exportPasswords(forProfileId profileId: String, completion: @escaping ([[String: Any]]) -> Void)
     @objc(removePasswords:fromProfileId:) optional func removePasswords(_ entries: [[String: String]], fromProfileId profileId: String)

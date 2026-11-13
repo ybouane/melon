@@ -30,6 +30,14 @@ final class Prefs: ObservableObject {
     @Published var blockAds: Bool { didSet { d.set(blockAds, forKey: "blockAds"); changed("block_ads", String(blockAds)); ContentBlocker.shared.apply() } }
     /// Translate pages with Google Translate. Off until the user turns it on, since a translated page's text goes to Google.
     @Published var googleTranslate: Bool { didSet { d.set(googleTranslate, forKey: "googleTranslate"); changed("google_translate", String(googleTranslate)) } }
+    /// Google services (Settings ▸ Privacy). See GoogleServices for what each one sends and its fallback.
+    @Published var googleFavicons: Bool { didSet { d.set(googleFavicons, forKey: "googleFavicons"); changed("google_favicons", String(googleFavicons)); if googleFavicons { FaviconStore.shared.retryMisses() } } }
+    @Published var googleSafeBrowsing: Bool { didSet { d.set(googleSafeBrowsing, forKey: "googleSafeBrowsing"); changed("google_safe_browsing", String(googleSafeBrowsing)); GoogleServices.apply() } }
+    @Published var localSafeBrowsing: Bool { didSet { d.set(localSafeBrowsing, forKey: "localSafeBrowsing"); changed("local_safe_browsing", String(localSafeBrowsing)); GoogleServices.apply() } }
+    @Published var extensionUpdates: Bool { didSet { d.set(extensionUpdates, forKey: "extensionUpdates"); changed("extension_updates", String(extensionUpdates)); GoogleServices.apply() } }
+    /// Cast and Widevine take effect at the next launch (Chromium sets them up once).
+    @Published var castEnabled: Bool { didSet { d.set(castEnabled, forKey: "castEnabled"); changed("cast", String(castEnabled)) } }
+    @Published var widevine: Bool { didSet { d.set(widevine, forKey: "widevine"); changed("widevine", String(widevine)) } }
     /// Offer to translate pages written in another language (only while Google Translate is on).
     @Published var offerTranslation: Bool { didSet { d.set(offerTranslation, forKey: "offerTranslation"); changed("offer_translation", String(offerTranslation)) } }
 
@@ -57,6 +65,12 @@ final class Prefs: ObservableObject {
         autoPictureInPicture = flag("autoPictureInPicture", true)
         blockAds = flag("blockAds", true)
         googleTranslate = flag("googleTranslate", false)
+        googleFavicons = flag("googleFavicons", false)
+        googleSafeBrowsing = flag("googleSafeBrowsing", false)
+        localSafeBrowsing = flag("localSafeBrowsing", true)
+        extensionUpdates = flag("extensionUpdates", true)
+        castEnabled = flag("castEnabled", true)
+        widevine = flag("widevine", true)
         offerTranslation = flag("offerTranslation", true)
         // MELON_UI_<key> overrides the stored value for one run, so tests never write to the user's real defaults domain.
         let d = self.d

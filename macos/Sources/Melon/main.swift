@@ -25,6 +25,9 @@ MainActor.assumeIsolated {
         setenv("MELON_ADBLOCK_FILE", AppPaths.support.appendingPathComponent("blocklist/ads.txt").path, 1)
     }
 
+    // Cast, Widevine and the local malware list are set up once per launch, from Settings ▸ Privacy.
+    GoogleServices.prepareLaunch()
+
     // Load the Chromium engine framework FIRST — before NSApp is created. Chromium's browser
     // process requires NSApp to be its `BrowserCrApplication` subclass (it CHECKs this in
     // RegisterBrowserCrApp during bring-up; a plain NSApplication created first would crash it).

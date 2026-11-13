@@ -1,8 +1,9 @@
 import AppKit
 
-/// Site icons for the start page, fetched from the site itself (never a third-party favicon service) and kept on disk,
-/// so the new-tab page shows real icons offline and instantly. Prefers the site's touch icon (a full-bleed, high-res
-/// square) and falls back to its favicon. Fetches run without cookies and only for sites already in the history.
+/// Site icons for the start page, fetched from the site itself and kept on disk, so the new-tab page shows real icons
+/// offline and instantly. Prefers the site's touch icon (a full-bleed, high-res square) and falls back to its favicon.
+/// Fetches run without cookies and only for sites already in the history. Google's favicon service is asked only when
+/// the user turned it on (Settings ▸ Privacy ▸ Google services) and the site itself has no usable icon.
 @MainActor
 final class FaviconStore: ObservableObject {
     static let shared = FaviconStore()
@@ -78,6 +79,14 @@ final class FaviconStore: ObservableObject {
         }
     }
 
+    /// Forget the sites that had no icon of their own, so they're tried again (Google's favicon service was turned on).
+    func retryMisses() {
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        for f in files where f.pathExtension == "miss" { try? FileManager.default.removeItem(at: f) }
+        natives = [:]
+        revision += 1
+    }
+
     private func needsFetch(_ key: String) -> Bool {
         let fm = FileManager.default
         func age(_ s: String) -> TimeInterval? {
@@ -98,6 +107,10 @@ final class FaviconStore: ObservableObject {
         }
         candidates.append((origin.appendingPathComponent("apple-touch-icon.png"), .touch))
         candidates.append((origin.appendingPathComponent("favicon.ico"), .favicon))
+        if Prefs.shared.googleFavicons, let host = origin.host,
+           let g = URL(string: "https://www.google.com/s2/favicons?sz=128&domain=\(host)") {
+            candidates.append((g, .touch))
+        }
         var seen = Set<URL>()
         for (url, kind) in candidates where seen.insert(url).inserted {
             guard let (data, resp) = try? await session.data(from: url), (resp as? HTTPURLResponse)?.statusCode == 200,
