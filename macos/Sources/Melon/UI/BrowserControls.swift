@@ -125,6 +125,7 @@ private struct BrowserControlsPopover: View {
             // Per-site permissions (camera/mic/location/notifications/clipboard) for the current page,
             // editable inline — the same per-Space content settings the prompt writes to.
             PermissionSettingsSection(browser: browser, tabId: tabId)
+            ContentBlockingRow(browser: browser, tabId: tabId)
 
             Divider().overlay(Theme.separator)
             HStack(spacing: 8) {
@@ -388,6 +389,29 @@ private struct PermissionSettingsSection: View {
     }
     private func label(_ s: String) -> String { s == "allow" ? "Allowed" : s == "block" ? "Blocked" : "Ask" }
     private func color(_ s: String) -> Color { s == "allow" ? Theme.doneUnseen : s == "block" ? Theme.needsYou : Theme.textMuted }
+}
+
+/// "Block ads and trackers" for this site: turning it off exempts the site (and reloads it) when blocking breaks it.
+private struct ContentBlockingRow: View {
+    @ObservedObject var browser: BrowserModel
+    @ObservedObject var blocker = ContentBlocker.shared
+    @ObservedObject var prefs = Prefs.shared
+    let tabId: UUID
+
+    var body: some View {
+        if prefs.blockAds, let u = browser.info(tabId)?.url, u.hasPrefix("http"), let host = URL(string: u)?.host {
+            HStack(spacing: 10) {
+                Image(systemName: "shield.lefthalf.filled").font(.system(size: 13)).foregroundStyle(Theme.textMuted).frame(width: 22)
+                Text("Block ads and trackers").font(.system(size: 12)).foregroundStyle(Theme.text)
+                Spacer()
+                Toggle("", isOn: Binding(get: { blocker.isBlocking(on: host) },
+                                         set: { blocker.setBlocking($0, for: host); browser.reload() }))
+                    .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                    .accessibilityLabel("Block ads and trackers on \(ContentBlocker.site(host))")
+            }
+            .padding(.horizontal, 14).padding(.vertical, 5)
+        }
+    }
 }
 
 /// One extension icon tile in the controls grid: click opens its popup (or dispatches onClicked),
