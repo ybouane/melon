@@ -4,6 +4,12 @@ import AppKit
 // loop and embed SwiftUI islands via NSHostingController. Top-level code runs on the main
 // thread at launch, so we assume main-actor isolation to construct the (main-actor) delegate.
 MainActor.assumeIsolated {
+    // A write to a pipe or socket whose other end has gone (an extension's native messaging host that quit, the
+    // Core) must fail with EPIPE, not end Melon with SIGPIPE and no crash report. Chromium sets this up in
+    // RunContentProcess, which Mode B skips. A no-op handler rather than SIG_IGN, so processes Melon starts get
+    // the default back on exec.
+    signal(SIGPIPE) { _ in }
+
     BundleIDMigration.run()   // before anything reads a setting
 
     // Portless transport: choose a unix-socket path for the Core BEFORE anything starts, so all three
