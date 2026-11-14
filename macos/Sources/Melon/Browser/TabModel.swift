@@ -351,6 +351,8 @@ final class BrowserModel: ObservableObject {
     /// Recently closed tabs (url) for reopen (⇧⌘T), most-recent last.
     private var closed: [URL] = []
     private var recordedURL: [UUID: String] = [:]
+    /// Tabs whose page is loading again after sleeping: their row keeps its saved title and icon until the page has its own.
+    private var waking: Set<UUID> = []
 
     /// A Melon start page shown for empty new tabs.
     static let startPage = URL(string: "melon://start")!
@@ -570,6 +572,7 @@ final class BrowserModel: ObservableObject {
         guard hosts[id] == nil, let t = info(id) else { return }
         let host = makeHost(id: id, spaceId: t.spaceId, kind: t.kind, incognito: t.incognito)
         hosts[id] = host
+        if !t.url.isEmpty { waking.insert(id) }
         navigate(host, to: URL(string: t.url) ?? Self.startPage)
         extOpened(id)
     }
@@ -805,7 +808,7 @@ final class BrowserModel: ObservableObject {
         A11y.announce("Closed tab \(tabs[idx].displayTitle)")
         tabs.remove(at: idx)
         hosts[id] = nil
-        recordedURL[id] = nil
+        recordedURL[id] = nil; waking.remove(id)
         tabThumbnails[id] = nil
         extClosed(id)
         paneOrder.removeAll { $0 == id }
@@ -853,7 +856,7 @@ final class BrowserModel: ObservableObject {
     func hibernate(_ id: UUID) {
         guard hosts[id] != nil else { return }
         hosts[id] = nil
-        recordedURL[id] = nil
+        recordedURL[id] = nil; waking.remove(id)
         extClosed(id)
         paneOrder.removeAll { $0 == id }
         if activeTabId == id {
@@ -1321,6 +1324,16 @@ final class BrowserModel: ObservableObject {
         // reset those on every navigation+title update — which silently un-scoped tabs (so Spaces
         // never partitioned the list) and un-pinned them. Keep the model fields, take the rest.
         var merged = tabs[idx]
+        if waking.contains(info.id) {
+            // A woken tab's page starts out blank and untitled: keep what the row showed until the page says otherwise.
+            if info.url.isEmpty || info.url == "about:blank" {
+                info.url = merged.url; info.title = merged.title; info.faviconURL = merged.faviconURL
+            } else {
+                if info.title.isEmpty || info.title == info.url { info.title = merged.title }
+                if info.faviconURL == nil { info.faviconURL = merged.faviconURL }
+                if !info.isLoading { waking.remove(info.id) }
+            }
+        }
         merged.kind = info.kind
         merged.url = info.url
         merged.title = info.title
