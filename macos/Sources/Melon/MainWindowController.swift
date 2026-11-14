@@ -1796,6 +1796,25 @@ extension MainWindowController {
         for (delay, step) in steps { t += delay; DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: step) }
     }
 
+    /// The sidebar as one line, e.g. "Alpha[A1 A2] Beta+[B1] P1 | T1 T2" (+: collapsed), for the drag test.
+    fileprivate func sidebarLayout() -> String {
+        let pool = browser.visibleTabs.filter { !$0.pinned }
+        let rank = PinnedOrder.rank(browser.pinnedOrder)
+        func name(_ id: UUID) -> String { browser.info(id)?.displayTitle ?? "?" }
+        func walk(_ parent: UUID?) -> String {
+            browser.pinnedChildren(of: parent, rank: rank).map { item -> String in
+                switch item {
+                case .tab(let id): return name(id)
+                case .folder(let id):
+                    let f = browser.folders.first { $0.id == id }
+                    return "\(f?.name ?? "?")\(f?.collapsed == true ? "+" : "")[\(walk(id))]"
+                }
+            }.joined(separator: " ")
+        }
+        let today = pool.filter { $0.folderId == nil && !$0.listPinned }.map(\.displayTitle).joined(separator: " ")
+        return "\(walk(nil)) | \(today)"
+    }
+
     fileprivate func runSpacesTest() {
         let env = ProcessInfo.processInfo.environment
         let port = env["MELON_TEST_PORT"] ?? "18791"
@@ -1828,6 +1847,37 @@ extension MainWindowController {
                        log("asleep \(pins.filter(self.browser.isAsleep).count)") }),
                (4, { log("waking"); self.browser.select(pins[1]) }),
                (3, { log("awake \(!self.browser.isAsleep(pins[1]))"); log("done") })])
+            return
+        }
+        if env["MELON_TEST_PHASE"] == "layout" {
+            sequence([(6, { log("layout \(self.sidebarLayout())"); log("done") })])
+            return
+        }
+        if env["MELON_TEST_PHASE"] == "drags" {
+            // A known sidebar for driving real drags from outside: Alpha (open) holds A1 and A2, Beta (closed) holds
+            // B1, P1 is pinned loose, Today has T1 to T3. Every change to the layout is logged as one line.
+            sequence([(6, {
+                let tab = { (name: String) -> UUID in
+                    let id = self.browser.newTab(url: URL(string: "http://\(name.lowercased()).localhost:\(port)/"), activate: false)
+                    self.browser.renameTab(id, to: name); return id
+                }
+                let alpha = self.browser.newFolder(named: "Alpha", edit: false), beta = self.browser.newFolder(named: "Beta", edit: false)
+                for n in ["A1", "A2"] { self.browser.setFolder(tab(n), alpha) }
+                self.browser.setFolder(tab("B1"), beta)
+                self.browser.toggleFolder(beta)
+                self.browser.setListPinned(tab("P1"), true)
+                for n in ["T1", "T2", "T3"] { _ = tab(n) }
+                for t in self.browser.visibleTabs where t.customTitle == nil { self.browser.requestCloseTab(t.id, force: true) }
+                NSApp.activate(ignoringOtherApps: true); self.window?.orderFrontRegardless()
+                var last = ""
+                Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
+                    MainActor.assumeIsolated {
+                        let line = self.sidebarLayout()
+                        if line != last { last = line; log("layout \(line)") }
+                    }
+                }
+                log("ready")
+            })])
             return
         }
         if env["MELON_TEST_PHASE"] == "folders" {
