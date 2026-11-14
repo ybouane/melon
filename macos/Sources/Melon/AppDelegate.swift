@@ -144,6 +144,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Updater.shared.check(userInitiated: true)
         active?.showSettings(pane: .about)   // About is where the update's progress shows
     }
+    /// The standard About panel, with a line linking to the author on X.
+    @objc func showAboutPanel(_ sender: Any?) {
+        let credits = NSMutableAttributedString(string: "Made by ", attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
+        credits.append(NSAttributedString(string: "@ybouane", attributes: [.font: NSFont.systemFont(ofSize: 11), .link: URL(string: "https://x.com/ybouane")!]))
+        let centered = NSMutableParagraphStyle(); centered.alignment = .center
+        credits.addAttribute(.paragraphStyle, value: centered, range: NSRange(location: 0, length: credits.length))
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     /// Set once every page agreed, so the quit that follows goes straight through.
@@ -179,7 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // App
         let appMenu = sub(main, "Melon")
-        add(appMenu, "About Melon", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+        add(appMenu, "About Melon", #selector(AppDelegate.showAboutPanel(_:)), target: self)
         if Updater.isAvailable {
             add(appMenu, "Check for Updates…", #selector(AppDelegate.checkForUpdatesCommand(_:)), target: self)
         }

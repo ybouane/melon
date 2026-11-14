@@ -511,6 +511,7 @@ private struct AboutPane: View {
                 DialogCard {
                     linkRow("melon.surf", "globe", "https://melon.surf")
                     linkRow("Source code on GitHub", "chevron.left.forwardslash.chevron.right", "https://github.com/ybouane/melon")
+                    linkRow("@ybouane on X", "at", "https://x.com/ybouane")
                     linkRow("Privacy Policy", "doc.text", "https://melon.surf/privacy")
                     linkRow("Terms of Service", "doc.plaintext", "https://melon.surf/terms")
                 }
