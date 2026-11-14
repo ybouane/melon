@@ -547,6 +547,7 @@ inline void KeepHostBrowserOpen(Browser* browser) {
   UnloadController* uc = browser ? UnloadController::From(browser) : nullptr;
   if (uc && uc->is_attempting_to_close_browser() && !uc->is_delete_scheduled()) {
     uc->CancelWindowClose();
+    NSLog(@"[MelonEngine] host Browser %p emptied; kept open", browser);
   }
 }
 // "The user gave keyboard/mouse focus to this view's page." Fired (with the page's NSView) when a
@@ -607,8 +608,20 @@ inline void EnsurePopupDevToolsWatcher() {
 class MelonHostStripObserver : public TabStripModelObserver {
  public:
   using TabFn = std::function<void(content::WebContents*)>;
-  MelonHostStripObserver(TabFn on_insert, TabFn on_remove)
-      : on_insert_(std::move(on_insert)), on_remove_(std::move(on_remove)) {}
+  MelonHostStripObserver(TabFn on_insert, TabFn on_remove, std::function<void()> on_empty = {},
+                         std::function<void()> on_destroyed = {})
+      : on_insert_(std::move(on_insert)), on_remove_(std::move(on_remove)), on_empty_(std::move(on_empty)),
+        on_destroyed_(std::move(on_destroyed)) {}
+  void TabStripEmpty() override {
+    if (on_empty_) {
+      on_empty_();
+    }
+  }
+  void OnTabStripModelDestroyed(TabStripModel*) override {
+    if (on_destroyed_) {
+      on_destroyed_();
+    }
+  }
   void OnTabStripModelChanged(TabStripModel* /*model*/,
                               const TabStripModelChange& change,
                               const TabStripSelectionChange& /*selection*/) override {
@@ -630,6 +643,8 @@ class MelonHostStripObserver : public TabStripModelObserver {
  private:
   TabFn on_insert_;
   TabFn on_remove_;
+  std::function<void()> on_empty_;
+  std::function<void()> on_destroyed_;
 };
 
 // Watches the profile's ExtensionRegistry so the shell's extension list refreshes the moment an
@@ -4599,6 +4614,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 - (void)onHostStripInserted:(content::WebContents*)wc;
 - (void)onHostStripRemoved:(content::WebContents*)wc;
 - (nullable NSView*)adoptStripWebContents:(content::WebContents*)raw;
+- (void)hostBrowserGone:(Browser*)browser profile:(Profile*)profile;
 // WebContents::Close() (window.close() / chrome.tabs.remove) → close the hosting peek / sidebar tab.
 - (void)handleCloseContents:(content::WebContents*)wc;
 - (void)finishBeforeUnload:(content::WebContents*)wc proceed:(bool)proceed;
@@ -7642,13 +7658,53 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // WebContentsDelegate) so the shell can mirror them as Little-Melon peeks. weakSelf: a late callback
   // after engine teardown is a safe no-op.
   __weak MelonEngine* weakObserverSelf = self;
+  base::WeakPtr<BrowserWindowInterface> weakBrowser = browser->GetWeakPtr();
+  auto keepOpen = [weakBrowser] {
+    if (weakBrowser) {
+      melon::KeepHostBrowserOpen(static_cast<Browser*>(weakBrowser.get()));
+    }
+  };
   auto stripObserver = std::make_unique<melon::MelonHostStripObserver>(
-      [weakObserverSelf](content::WebContents* wc) { [weakObserverSelf onHostStripInserted:wc]; },
-      [weakObserverSelf](content::WebContents* wc) { [weakObserverSelf onHostStripRemoved:wc]; });
+      [weakObserverSelf, keepOpen](content::WebContents* wc) {
+        keepOpen();   // a tab an extension put into an emptied strip (a welcome page) must not find it closing
+        [weakObserverSelf onHostStripInserted:wc];
+      },
+      [weakObserverSelf](content::WebContents* wc) { [weakObserverSelf onHostStripRemoved:wc]; },
+      // However the strip emptied (an extension closed its last tab, say), cancel the close Chromium starts, once the
+      // strip's own observers have run: otherwise the next tab to leave deletes the Browser under Melon.
+      [weakBrowser] {
+        base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+            FROM_HERE, base::BindOnce(
+                           [](base::WeakPtr<BrowserWindowInterface> b) {
+                             if (b) {
+                               melon::KeepHostBrowserOpen(static_cast<Browser*>(b.get()));
+                             }
+                           },
+                           weakBrowser));
+      },
+      [weakObserverSelf, profile, browser] { [weakObserverSelf hostBrowserGone:browser profile:profile]; });
   browser->tab_strip_model()->AddObserver(stripObserver.get());
   _hostStripObservers[profile] = std::move(stripObserver);
   NSLog(@"[MelonEngine] created host Browser (%p) with stub window for profile %p", browser, profile);
   return browser;
+}
+
+// A host Browser was deleted after all: forget it, so the profile's next tab gets a new one instead of freed memory.
+- (void)hostBrowserGone:(Browser*)browser profile:(Profile*)profile {
+  auto it = _hostBrowsers.find(profile);
+  if (it == _hostBrowsers.end() || it->second != browser) {
+    return;
+  }
+  _hostBrowsers.erase(it);
+  // The observer is the caller: release it on the next turn.
+  auto ob = _hostStripObservers.find(profile);
+  if (ob != _hostStripObservers.end()) {
+    std::shared_ptr<melon::MelonHostStripObserver> doomed(std::move(ob->second));
+    _hostStripObservers.erase(ob);
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce([](std::shared_ptr<melon::MelonHostStripObserver>) {}, doomed));
+  }
+  NSLog(@"[MelonEngine] host Browser %p for profile %p was deleted; the next tab gets a new one", browser, profile);
 }
 
 // A private window's data must not outlive it. Chrome drops an incognito profile (its cookies, cache and storage) when
