@@ -602,6 +602,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 SettingsDialog.present(over: w, pane: pane)
             }
         }
+        // Dev: --melon-open-feedback [form|sending|sent] opens Report a Problem in that state, sending nothing (screenshots).
+        if let state = Self.argValue("--melon-open-feedback") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { FeedbackWindowController.presentForScreenshot(state: state) }
+        }
         // Dev: --melon-edit-space opens the Space editor on the current Space (screenshots).
         if CommandLine.arguments.contains("--melon-edit-space") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
