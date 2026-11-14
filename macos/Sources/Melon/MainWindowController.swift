@@ -1812,6 +1812,24 @@ extension MainWindowController {
             ])
             return
         }
+        if env["MELON_TEST_PHASE"] == "pinwake" {
+            // Three pinned tabs put to sleep, then one opened from the sidebar, for filming how its row wakes.
+            var pins: [UUID] = []
+            sequence([(6, {
+                let folder = self.browser.newFolder(named: "Folder", edit: false)
+                pins = (0..<3).map { k in
+                    let id = self.browser.newTab(url: URL(string: "http://pin\(k).localhost:\(port)/"))
+                    if k == 0 { self.browser.setListPinned(id, true) } else { self.browser.setFolder(id, folder) }
+                    return id
+                }
+                _ = self.browser.newTab(url: URL(string: "http://today.localhost:\(port)/"))
+            }), (6, { for id in pins { self.browser.hibernate(id) }
+                       NSApp.activate(ignoringOtherApps: true); self.window?.orderFrontRegardless()
+                       log("asleep \(pins.filter(self.browser.isAsleep).count)") }),
+               (4, { log("waking"); self.browser.select(pins[1]) }),
+               (3, { log("awake \(!self.browser.isAsleep(pins[1]))"); log("done") })])
+            return
+        }
         if env["MELON_TEST_PHASE"] == "folders" {
             // A folder holding a tab and a folder that holds two more, beside a tab outside it: deleting the folder
             // closes the three tabs inside and both folders, and keeps the one outside.
