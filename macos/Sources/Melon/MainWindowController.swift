@@ -85,6 +85,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         browser.session = role == .primary ? session : nil
         browser.onPrivateWindowEmptied = { [weak self] in self?.window?.performClose(nil) }
         if role == .primary { ImportSheetController.shared.attach(history: history, model: model, browser: browser) }
+        if !isPrivate { model.loadCachedSpaces() }
         buildUI()
         if !isPrivate { model.start() }
         bind()
@@ -572,7 +573,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
         // Paint the LAST session's Space color immediately (before the window shows + before the Core
         // sends spaces) so the window opens already in the right tone — no slate flash / load delay.
-        let cached = isPrivate ? Theme.privateAccent : UserDefaults.standard.string(forKey: "melon.lastAccentHex")
+        let cached = isPrivate ? Theme.privateAccent : AppDefaults.store.string(forKey: "melon.lastAccentHex")
         lastAccentHex = .some(cached)
         applyAppearance()            // sets mode (noise/glass) + opacity + the cached frame color
         browser.accentHex = cached   // seed the per-pane header tint too, so the WHOLE chrome opens in the
@@ -1073,7 +1074,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let animate = (lastAccentHex != nil) && (lastAccentHex! != space?.accent)
         lastAccentHex = .some(space?.accent)
         applyFrameColor(space?.accent, animated: animate)
-        UserDefaults.standard.set(space?.accent, forKey: "melon.lastAccentHex")  // cache for next launch
+        AppDefaults.store.set(space?.accent, forKey: "melon.lastAccentHex")  // cache for next launch
     }
 
     /// Agent runs shown in this window's panes while it is the key window.
@@ -1098,7 +1099,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         model.$activeSpaceId
             .receive(on: DispatchQueue.main)
             .sink { [weak self] id in
-                guard let self, !self.isPrivate else { return }
+                // No Space yet (a first launch, before the Core answers): keep the restored tab and the cached colour.
+                guard let self, !self.isPrivate, id != nil || !self.model.spaces.isEmpty else { return }
                 // Apply the new Space's accent FIRST, then switch the content. The focused-pane border in
                 // TabHostView is AppKit and only re-reads browser.accentHex when refreshContent re-lays the
                 // panes — which currentSpaceId triggers — so the accent must already be updated by then, or
