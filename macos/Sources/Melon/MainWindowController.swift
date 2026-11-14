@@ -1827,6 +1827,24 @@ extension MainWindowController {
             })])
             return
         }
+        if env["MELON_TEST_PHASE"] == "ext" {
+            // A fresh Space whose host Browser has emptied gets an extension (MELON_TEST_EXT) that opens and closes two
+            // welcome tabs in it, as a synced extension does after its install; then Spaces are switched and a page opens.
+            var fresh: String?, other: String?
+            sequence([
+                (6, { let before = Set(self.model.spaces.map(\.id)); other = self.browser.currentSpaceId
+                      self.model.createSpace(name: "Fresh", folder: nil)
+                      DispatchQueue.main.asyncAfter(deadline: .now() + 2) { fresh = self.model.spaces.map(\.id).first { !before.contains($0) } } }),
+                (3, { guard let s = fresh else { return log("no fresh Space") }
+                      switchTo(s); let t = self.browser.newTab(url: URL(string: "http://first.localhost:\(port)/")); log("opened a page in the fresh Space")
+                      DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.browser.closeTab(t); log("closed it") } }),
+                (4, { let id = EngineBridge.shared.engine?.loadExtension?(fromPath: env["MELON_TEST_EXT"] ?? "") ?? nil; log("extension loaded: \(id ?? "nil")") }),
+                (8, { if let o = other { switchTo(o) }; if let t = self.browser.visibleTabs.first { self.browser.select(t.id) }; log("switched away") }),
+                (2, { if let s = fresh { switchTo(s) }; _ = self.browser.newTab(url: URL(string: "http://second.localhost:\(port)/")); log("opened a page in the fresh Space again") }),
+                (3, { if let o = other { switchTo(o) }; log("survived"); log("done") }),
+            ])
+            return
+        }
         // Storm: from the first moment, before the Core has even sent the Spaces.
         var n = 0
         var newSpace: String?
