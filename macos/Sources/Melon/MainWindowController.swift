@@ -305,6 +305,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if CommandLine.arguments.contains("--melon-test-batch2") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.runBatch2Test() }
         }
+        // Dev: --melon-test-spaces with MELON_TEST_PHASE=seed makes three Spaces with pages from MELON_TEST_PORT's server;
+        // relaunched without it, it switches Spaces and tabs quickly from the first moment, then makes a new Space and
+        // opens a page in it. Results go to the log as "spaces-test:" lines.
+        if CommandLine.arguments.contains("--melon-test-spaces") { runSpacesTest() }
         // Dev: --melon-test-vsplit stacks two tabs (A over B) to inspect the vertical gap + top spacing.
         if CommandLine.arguments.contains("--melon-test-vsplit") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
@@ -1790,6 +1794,54 @@ extension MainWindowController {
     private func sequence(_ steps: [(Double, () -> Void)]) {
         var t = 0.0
         for (delay, step) in steps { t += delay; DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: step) }
+    }
+
+    fileprivate func runSpacesTest() {
+        let env = ProcessInfo.processInfo.environment
+        let port = env["MELON_TEST_PORT"] ?? "18791"
+        let log = { (s: String) in NSLog("[Melon] spaces-test: %@", s) }
+        let switchTo = { (id: String) in self.model.activeSpaceId = id; self.browser.currentSpaceId = id }
+        if env["MELON_TEST_PHASE"] == "seed" {
+            // Three pages in each of the first three Spaces (the profile already has several).
+            sequence([(6, { log("spaces: \(self.model.spaces.count)") })] + (0..<3).map { i in (3.0, {
+                guard self.model.spaces.count > i else { return }
+                switchTo(self.model.spaces[i].id)
+                for k in 0..<3 { _ = self.browser.newTab(url: URL(string: "http://s\(i)-\(k).localhost:\(port)/?s=\(i)&k=\(k)")) }
+            }) } + [
+                (3, { if self.model.spaces.count > 1 { switchTo(self.model.spaces[1].id) }; log("seeded \(self.browser.tabs.count) tabs"); log("done") }),
+            ])
+            return
+        }
+        if env["MELON_TEST_PHASE"] == "folders" {
+            // A folder holding a tab and a folder that holds two more, beside a tab outside it: deleting the folder
+            // closes the three tabs inside and both folders, and keeps the one outside.
+            sequence([(6, {
+                let outside = self.browser.newTab(url: URL(string: "http://out.localhost:\(port)/"))
+                self.browser.setListPinned(outside, true)
+                let top = self.browser.newFolder(named: "Top", edit: false), sub = self.browser.newFolder(named: "Sub", in: top, edit: false)
+                for (k, f) in [top, sub, sub].enumerated() { self.browser.setFolder(self.browser.newTab(url: URL(string: "http://f\(k).localhost:\(port)/")), f) }
+                let before = self.browser.tabs.count
+                self.browser.deleteFolder(top)
+                log("tabs \(before) -> \(self.browser.tabs.count), folders left \(self.browser.folders.filter { [top, sub].contains($0.id) }.count), outside kept \(self.browser.info(outside) != nil)")
+                log("done")
+            })])
+            return
+        }
+        // Storm: from the first moment, before the Core has even sent the Spaces.
+        var n = 0
+        var newSpace: String?
+        func tick() {
+            n += 1
+            let ids = self.model.spaces.map(\.id)
+            if !ids.isEmpty { switchTo(ids[n % ids.count]) }
+            if let t = self.browser.visibleTabs.randomElement() { self.browser.select(t.id) }
+            if n == 40 { let before = Set(self.model.spaces.map(\.id)); self.model.createSpace(name: "New", folder: nil); log("created a Space")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { newSpace = self.model.spaces.map(\.id).first { !before.contains($0) } } }
+            if n == 50, let s = newSpace { switchTo(s); _ = self.browser.newTab(url: URL(string: "http://new.localhost:\(port)/")); log("opened a page in the new Space") }
+            if n < 120 { DispatchQueue.main.asyncAfter(deadline: .now() + (n < 40 ? 0.15 : 0.5), execute: tick) }
+            else { log("survived \(n) switches, \(self.browser.tabs.count) tabs, \(self.model.spaces.count) spaces"); log("done") }
+        }
+        DispatchQueue.main.async(execute: tick)
     }
 
     fileprivate func runCloseTest() {
