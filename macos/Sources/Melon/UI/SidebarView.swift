@@ -16,6 +16,38 @@ enum TabDragState {   // touched only on the main thread
     nonisolated(unsafe) static var group: UUID?
     /// The group a drop should move: only while no single tab drag has started since.
     static var draggedGroup: UUID? { dragged == nil ? group : nil }
+    /// The Pinned-section folder being dragged by its row.
+    nonisolated(unsafe) static var folder: UUID?
+}
+
+/// What is being dragged over the sidebar. The drag's own types say which kind it is, so a drag state left over from an
+/// earlier, cancelled drag can't be mistaken for this one.
+enum SidebarDragged: Equatable {
+    case tab(UUID), folder(UUID), group(UUID)
+    var id: UUID { switch self { case .tab(let i), .folder(let i), .group(let i): return i } }
+
+    @MainActor static func current(_ has: (UTType) -> Bool) -> SidebarDragged? {
+        if has(.melonFolder), let f = TabDragState.folder { return .folder(f) }
+        if has(.melonSplitGroup), let g = TabDragState.group { return .group(g) }
+        if let t = TabDragState.dragged { return .tab(t) }
+        return nil
+    }
+    @MainActor static func current(_ info: DropInfo) -> SidebarDragged? { current { info.hasItemsConforming(to: [$0]) } }
+    @MainActor static func current(_ providers: [NSItemProvider]) -> SidebarDragged? {
+        current { t in providers.contains { $0.hasItemConformingToTypeIdentifier(t.identifier) } }
+    }
+    /// The drag is over: forget it.
+    static func finish() { TabDragState.dragged = nil; TabDragState.group = nil; TabDragState.folder = nil }
+}
+
+/// What a sidebar row does with a drop. The top and bottom bands of the row put the dragged item before or after it;
+/// the middle band, when `middle` gives a mode for the item, splits with a tab or goes into a folder.
+struct RowDrop {
+    var accepts: (SidebarDragged) -> Bool = { _ in true }
+    var middle: (SidebarDragged) -> TabDropMode? = { _ in nil }
+    /// How far in the insertion bar sits for a drop after the row, with the pointer at x (nil: the row's own depth).
+    var afterDepth: (CGFloat) -> Int? = { _ in nil }
+    var perform: (SidebarDragged, SidebarDropZone, CGFloat) -> Void
 }
 
 /// Catches ONLY the middle mouse button (button 2) — SwiftUI has no middle-click gesture. hitTest
@@ -359,20 +391,103 @@ struct SidebarView: View {
     }
 
     /// The Pinned section as one flat list, so the lazy tab list only builds the lines on screen (a nested stack per
-    /// folder would be built whole): each folder, then what it holds when open, its folders before its tabs, a level in.
+    /// folder would be built whole): each container's folders and tabs in their mixed order, an open folder's contents
+    /// right under it, a level in.
     private func pinnedLines() -> [PinnedLine] {
-        var byFolder: [UUID: [TabInfo]] = [:]
-        for t in open { if let f = t.folderId { byFolder[f, default: []].append(t) } }
+        let rank = PinnedOrder.rank(browser.pinnedOrder)
+        let tabsById = Dictionary(open.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let foldersById = Dictionary(browser.visibleFolders.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var lines: [PinnedLine] = []
-        func add(_ folder: TabFolder, _ depth: Int) {
-            lines.append(.folder(folder, depth: depth))
-            guard !folder.collapsed, depth < 24 else { return }
-            for f in browser.childFolders(of: folder.id) { add(f, depth + 1) }
-            for t in byFolder[folder.id] ?? [] { lines.append(.tab(t, depth: depth + 1)) }
+        func add(_ parent: UUID?, _ depth: Int) {
+            for item in browser.pinnedChildren(of: parent, rank: rank) {
+                switch item {
+                case .folder(let id):
+                    guard let f = foldersById[id] else { continue }
+                    lines.append(.folder(f, depth: depth))
+                    if !f.collapsed && depth < 24 { add(id, depth + 1) }
+                case .tab(let id):
+                    if let t = tabsById[id] { lines.append(.tab(t, depth: depth)) }
+                }
+            }
         }
-        for f in browser.childFolders(of: nil) { add(f, 0) }
-        for t in loosePinned { lines.append(.tab(t, depth: 0)) }
+        add(nil, 0)
         return lines
+    }
+
+    /// Today's rows in order: each tab, and each split once (by its first tab).
+    private var todayLine: [UUID] {
+        ungrouped.compactMap { t in
+            guard let gid = t.splitId, let members = splitGroups[gid] else { return t.id }
+            return t.id == members.first?.id ? t.id : nil
+        }
+    }
+
+    /// The level a drop just after `line` moves out to, when the pointer is left of the row's indent and `line` ends its
+    /// folder (so the dragged item can land after the folder instead of inside it).
+    private func outdent(_ line: UUID, in container: UUID?, depth: Int, x: CGFloat) -> Int? {
+        guard container != nil, depth > 0, browser.pinnedChildren(of: container).last?.id == line else { return nil }
+        let level = max(0, Int((x - 4) / 14))
+        return level < depth ? level : nil
+    }
+
+    /// What a drop on a Pinned-section row does: a tab or a folder (`id`) in `container`, `depth` folders deep.
+    private func pinnedDrop(_ id: UUID, in container: UUID?, depth: Int, isFolder: Bool, expanded: Bool) -> RowDrop {
+        // An open folder's bottom edge leads into it (to its top), as the rows under it show.
+        func firstInside(except x: UUID) -> UUID? { browser.pinnedChildren(of: id).map(\.id).first { $0 != x } }
+        let opensInto = isFolder && expanded && !browser.pinnedChildren(of: id).isEmpty
+        return RowDrop(
+            accepts: { d in
+                switch d {
+                case .group: return false
+                case .tab: return true
+                // A folder can't go inside itself or anything in it.
+                case .folder(let f): return !browser.folder(container, isInside: f) && !(isFolder && browser.folder(id, isInside: f))
+                }
+            },
+            middle: { d in
+                if case .group = d { return nil }
+                if isFolder { return .into }
+                if case .tab = d { return .split }
+                return nil
+            },
+            afterDepth: { x in opensInto ? depth + 1 : outdent(id, in: container, depth: depth, x: x) ?? depth },
+            perform: { d, zone, x in
+                guard d.id != id else { return }
+                Motion.with(.spring(response: 0.3, dampingFraction: 0.86)) {
+                    if case .tab(let t) = d, zone == .middle, !isFolder { browser.splitTabs(t, with: id); return }
+                    switch zone {
+                    case .before: browser.placeInPinned(d.id, in: container, before: id)
+                    case .middle: browser.placeInPinned(d.id, in: id, before: nil)
+                    case .after:
+                        if opensInto {
+                            browser.placeInPinned(d.id, in: id, before: firstInside(except: d.id))
+                        } else if let level = outdent(id, in: container, depth: depth, x: x), var folder = container {
+                            // After the folder `level` deep that holds this row.
+                            for _ in 0..<max(0, depth - 1 - level) { folder = browser.pinnedParent(of: folder) ?? folder }
+                            browser.placeInPinned(d.id, in: browser.pinnedParent(of: folder), after: folder)
+                        } else {
+                            browser.placeInPinned(d.id, in: container, after: id)
+                        }
+                    }
+                }
+            })
+    }
+
+    /// What a drop on a Today row (a tab, or a split by its first tab) does.
+    private func todayDrop(_ id: UUID, splits: Bool = true) -> RowDrop {
+        RowDrop(
+            accepts: { d in if case .folder = d { return false }; return true },
+            middle: { d in if splits, case .tab = d { return .split }; return nil },
+            perform: { d, zone, _ in
+                let line = todayLine
+                let next = line.firstIndex(of: id).flatMap { $0 + 1 < line.count ? line[$0 + 1] : nil }
+                let target = zone == .after ? next : id
+                switch d {
+                case .tab(let t): if zone == .middle { browser.splitTabs(t, with: id) } else { browser.placeInToday(t, before: target) }
+                case .group(let g): browser.moveSplitGroup(g, before: target)
+                case .folder: break
+                }
+            })
     }
 
     private func folderRow(_ folder: TabFolder, depth: Int, counts: [UUID: Int]) -> some View {
@@ -381,10 +496,13 @@ struct SidebarView: View {
                   delete: { browser.deleteFolder(folder.id) },
                   newTabInside: { let id = browser.newTab(); browser.setFolder(id, folder.id) },
                   newFolderInside: { browser.newFolder(in: folder.id) },
-                  dropTab: { browser.setFolder($0, folder.id) })
+                  drop: pinnedDrop(folder.id, in: folder.parentId.flatMap { p in browser.isFolder(p) ? p : nil }, depth: depth,
+                                   isFolder: true, expanded: !folder.collapsed))
     }
 
     @State private var dividerHover = false
+    @State private var dividerDropTargeted = false
+    @State private var newTabDropTargeted = false
 
     /// Arc's line between the Pinned section and Today, with its "Clear" on hover: every web page in Today goes to the
     /// archive (tool tabs stay).
@@ -410,6 +528,18 @@ struct SidebarView: View {
         }
         .padding(.horizontal, TabDensity.rowInset).frame(height: 14).padding(.vertical, 2)
         .contentShape(Rectangle())
+        // Dropping on the line pins at the end of the Pinned section (the way in when it's empty).
+        .overlay(alignment: .top) { if dividerDropTargeted { DropBar() } }
+        .onDrop(of: TabDropDelegate.types, isTargeted: $dividerDropTargeted) { providers in
+            switch SidebarDragged.current(providers) {
+            case .tab(let id)?, .folder(let id)?:
+                SidebarDragged.finish()
+                Motion.with(.spring(response: 0.3, dampingFraction: 0.86)) { browser.placeInPinned(id, in: nil, before: nil) }
+                return true
+            default:
+                return TabRow.loadDraggedID(providers) { browser.placeInPinned($0, in: nil, before: nil) }
+            }
+        }
         .onHover { h in withAnimation(Motion.anim(.easeOut(duration: 0.12))) { dividerHover = h } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Today")
@@ -471,13 +601,13 @@ struct SidebarView: View {
                             }
                         }
                         .onDrop(of: TabDropDelegate.types, isTargeted: $endDropTargeted) { providers in
-                            if let g = TabDragState.draggedGroup {
-                                TabDragState.group = nil
-                                browser.moveSplitGroup(g, before: nil)
-                                return true
-                            }
                             // Drop into Today ⇒ out of the Favorites and the Pinned section, out of any split, at the end.
-                            return TabRow.loadDraggedID(providers) { browser.setListPinned($0, false); browser.pullPaneOut($0, before: nil) }
+                            switch SidebarDragged.current(providers) {
+                            case .tab(let id)?: SidebarDragged.finish(); browser.placeInToday(id, before: nil); return true
+                            case .group(let g)?: SidebarDragged.finish(); browser.moveSplitGroup(g, before: nil); return true
+                            case .folder?: return false
+                            case nil: return TabRow.loadDraggedID(providers) { browser.placeInToday($0, before: nil) }
+                            }
                         }
                 }
                 .frame(minHeight: geo.size.height, alignment: .top)
@@ -555,10 +685,7 @@ struct SidebarView: View {
         } preview: {
             if let tab = browser.info(focused) { TabEntryDragView(tab: tab, accentHex: spaceAccent, extra: members.count - 1) }
         }
-        .onDrop(of: TabDropDelegate.types, delegate: TabDropDelegate(
-            rowHeight: 0, targetId: gid,
-            reorder: { dragged in browser.setListPinned(dragged, false); browser.pullPaneOut(dragged, before: members[0].id) },
-            split: { _ in }, moveGroup: { browser.moveSplitGroup($0, before: members[0].id) }))
+        .onDrop(of: TabDropDelegate.types, delegate: TabDropDelegate(rowHeight: 0, targetId: gid, drop: todayDrop(members[0].id, splits: false)))
         .padding(.vertical, 3)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Split view with \(members.count) tabs")
@@ -606,14 +733,7 @@ struct SidebarView: View {
                closeOthers: { browser.closeOthers(tab.id) },
                moveUp: { browser.moveTab(tab.id, by: -1) },
                moveDown: { browser.moveTab(tab.id, by: 1) },
-               // Dropping a tab onto a row puts it where that row is: in the same folder, the Pinned section or Today
-               // (so a Favorite dragged here leaves the grid). `pullPaneOut` also DETACHES the tab from any split it
-               // was in, so dragging a pane out of the grid to the sidebar leaves it standing alone.
-               move: { dragged in
-                   if let f = tab.folderId { browser.setFolder(dragged, f) } else { browser.setListPinned(dragged, tab.listPinned) }
-                   browser.pullPaneOut(dragged, before: tab.id)
-               },
-               split: { dragged in browser.splitTabs(dragged, with: tab.id) },
+               drop: inPinned ? pinnedDrop(tab.id, in: tab.folderId, depth: depth, isFolder: false, expanded: false) : todayDrop(tab.id),
                mute: { browser.toggleMute(tab.id) },
                archive: { browser.archiveTab(tab.id) },
                otherSpaces: model.spaces.filter { $0.id != tab.spaceId }.map { (id: $0.id, name: $0.name) },
@@ -622,7 +742,6 @@ struct SidebarView: View {
                addToNewFolder: { browser.newFolder(containing: tab.id) },
                moveToFolder: { browser.setFolder(tab.id, $0) },
                rename: { browser.renameTab(tab.id, to: $0) },
-               moveGroup: { browser.moveSplitGroup($0, before: tab.id) },
                selectNeighbor: { d in
                    let list = open
                    guard let i = list.firstIndex(where: { $0.id == tab.id }), list.indices.contains(i + d) else { return }
@@ -692,6 +811,17 @@ struct SidebarView: View {
             .modifier(ChromeHover(accentHex: spaceAccent, radius: 8))
         }
         .buttonStyle(.plain)
+        // Dropping here puts a tab (or a split) at the top of Today.
+        .overlay(alignment: .bottom) { if newTabDropTargeted { DropBar().offset(y: 2) } }
+        .onDrop(of: TabDropDelegate.types, isTargeted: $newTabDropTargeted) { providers in
+            let first = todayLine.first
+            switch SidebarDragged.current(providers) {
+            case .tab(let id)?: SidebarDragged.finish(); browser.placeInToday(id, before: first); return true
+            case .group(let g)?: SidebarDragged.finish(); browser.moveSplitGroup(g, before: first); return true
+            case .folder?: return false
+            case nil: return TabRow.loadDraggedID(providers) { browser.placeInToday($0, before: first) }
+            }
+        }
         .accessibilityLabel("New Tab")
         .accessibilityHint("Opens the address bar to start a new tab")
     }
@@ -1066,6 +1196,8 @@ extension UTType {
     /// A whole split group dragged by its sidebar pill (declared in Info.plist too). Its own type, so pane edges and
     /// web pages, which take `surf.melon.tab`, ignore it.
     static let melonSplitGroup = UTType(exportedAs: "surf.melon.splitgroup")
+    /// A Pinned-section folder dragged in the sidebar.
+    static let melonFolder = UTType(exportedAs: "surf.melon.folder")
 }
 
 /// The space being dragged in the switcher — set synchronously in `.onDrag` (the async item-provider load
@@ -1073,7 +1205,7 @@ extension UTType {
 @MainActor enum SpaceDragState { static var dragged: String? }
 
 /// How a tab-drop over a row is being interpreted, for live visual feedback.
-enum TabDropMode { case none, reorder, split }
+enum TabDropMode { case none, reorder, after, split, into }
 
 /// Shared drop-indicator state for the whole tab list — exactly ONE row shows an insertion bar / split
 /// ring at a time. Per-row `@State` was unreliable: SwiftUI's `dropExited` is NOT guaranteed to fire
@@ -1086,65 +1218,84 @@ final class TabDropIndicator: ObservableObject {
     static let shared = TabDropIndicator()
     @Published private(set) var target: UUID?
     @Published private(set) var mode: TabDropMode = .none
+    /// How far in an insertion bar sits, when not at its row's depth.
+    @Published private(set) var depth: Int?
     private var clearTask: Task<Void, Never>?
 
-    func set(_ id: UUID, _ m: TabDropMode) {
+    func set(_ id: UUID, _ m: TabDropMode, depth d: Int? = nil) {
         if target != id || mode != m { target = id; mode = m }
+        if depth != d { depth = d }
         clearTask?.cancel()
         clearTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 300_000_000)   // self-heals a stuck indicator
             if !Task.isCancelled { self?.clear() }
         }
     }
-    func clear() { clearTask?.cancel(); clearTask = nil; if target != nil { target = nil }; mode = .none }
+    func clear() { clearTask?.cancel(); clearTask = nil; if target != nil { target = nil }; mode = .none; if depth != nil { depth = nil } }
     func mode(for id: UUID) -> TabDropMode { target == id ? mode : .none }
 }
 
-/// Drop handling for a sidebar tab row: dropping near the top/bottom EDGE reorders (insertion bar);
-/// dropping on the CENTER splits this tab side-by-side with the dragged one (Arc's drag-onto-tab split).
+/// Drop handling for a sidebar row (a tab, a folder, a split): see `RowDrop`. The row shows an insertion bar above or
+/// below it, or a ring for its middle, before you let go.
 private struct TabDropDelegate: DropDelegate {
     let rowHeight: CGFloat
     let targetId: UUID
-    var reorder: (UUID) -> Void
-    var split: (UUID) -> Void
-    /// A split group dropped here moves as a whole.
-    var moveGroup: (UUID) -> Void = { _ in }
+    let drop: RowDrop
 
-    static let types: [UTType] = [.melonTab, .melonSplitGroup]
+    static let types: [UTType] = [.melonTab, .melonSplitGroup, .melonFolder]
 
     func validateDrop(info: DropInfo) -> Bool {
-        TabDragState.dragged != nil || TabDragState.group != nil || info.hasItemsConforming(to: Self.types)
+        if let d = SidebarDragged.current(info) { return drop.accepts(d) }
+        return info.hasItemsConforming(to: [.melonTab])
     }
-    func dropEntered(info: DropInfo) { TabDropIndicator.shared.set(targetId, bandMode(info)) }
+    func dropEntered(info: DropInfo) { show(info) }
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        TabDropIndicator.shared.set(targetId, bandMode(info)); return DropProposal(operation: .move)
+        show(info)
+        guard let d = SidebarDragged.current(info), drop.accepts(d) else { return DropProposal(operation: .forbidden) }
+        return DropProposal(operation: .move)
     }
     func dropExited(info: DropInfo) { TabDropIndicator.shared.clear() }
 
-    private func bandMode(_ info: DropInfo) -> TabDropMode {
-        // Drop near the row's CENTER → combine into a side-by-side split with this tab ("add as a column");
-        // near the top/bottom EDGE → reorder. The split band is kept NARROW (center ~40%) so ordinary
-        // reorders aren't hijacked — and the row shows a ring vs an insertion bar so the intent is always
-        // visible before you let go. A self-drop is always a reorder (you can't split a tab with itself).
-        guard TabDragState.dragged != targetId, TabDragState.draggedGroup == nil else { return .reorder }
-        guard rowHeight > 1 else { return .reorder }
-        let edge = rowHeight * 0.3
-        let y = info.location.y
-        return (y > edge && y < rowHeight - edge) ? .split : .reorder
+    private func zone(_ info: DropInfo, _ d: SidebarDragged) -> SidebarDropZone {
+        // A row can't take itself in its middle (a tab can't split with itself, a folder can't go into itself).
+        SidebarDropZone.at(y: info.location.y, height: rowHeight, hasMiddle: d.id != targetId && drop.middle(d) != nil)
+    }
+    private func show(_ info: DropInfo) {
+        guard let d = SidebarDragged.current(info), drop.accepts(d), d.id != targetId else { TabDropIndicator.shared.clear(); return }
+        switch zone(info, d) {
+        case .before: TabDropIndicator.shared.set(targetId, .reorder)
+        case .after: TabDropIndicator.shared.set(targetId, .after, depth: drop.afterDepth(info.location.x))
+        case .middle: TabDropIndicator.shared.set(targetId, drop.middle(d) ?? .reorder)
+        }
     }
     func performDrop(info: DropInfo) -> Bool {
-        let isSplit = (TabDropIndicator.shared.mode(for: targetId) == .split)
         TabDropIndicator.shared.clear()
-        if let g = TabDragState.draggedGroup {
-            TabDragState.group = nil
-            moveGroup(g)
-            return true
+        guard let d = SidebarDragged.current(info) else {
+            // A tab from elsewhere whose id only its item provider knows.
+            let target = targetId
+            return TabRow.loadDraggedID(info.itemProviders(for: [.melonTab])) { id in
+                if id != target { drop.perform(.tab(id), .before, 0) }
+            }
         }
-        let target = targetId
-        return TabRow.loadDraggedID(info.itemProviders(for: [.melonTab])) { id in
-            guard id != target else { return }
-            isSplit ? split(id) : reorder(id)
+        let z = zone(info, d)
+        SidebarDragged.finish()
+        guard drop.accepts(d), d.id != targetId else { return false }
+        drop.perform(d, z, info.location.x)
+        return true
+    }
+}
+
+/// The insertion bar a drop shows between rows: white, so it reads on any Space color, indented to where the item lands.
+private struct DropBar: View {
+    var depth: Int = 0
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle().fill(Color.white.opacity(0.85)).frame(width: 6, height: 6)
+            Capsule().fill(Color.white.opacity(0.85)).frame(height: 2.5)
         }
+        .padding(.horizontal, 6).padding(.leading, CGFloat(depth) * 14)
+        .shadow(color: Color.black.opacity(0.25), radius: 2)
+        .allowsHitTesting(false)
     }
 }
 
@@ -1172,8 +1323,8 @@ private struct TabRow: View {
     var closeOthers: () -> Void
     var moveUp: () -> Void
     var moveDown: () -> Void
-    var move: (UUID) -> Void
-    var split: (UUID) -> Void = { _ in }
+    /// What a drop on this row does.
+    var drop: RowDrop
     var mute: () -> Void = {}
     var archive: () -> Void = {}
     /// Other Spaces this tab can move to, and the move itself.
@@ -1183,7 +1334,6 @@ private struct TabRow: View {
     var addToNewFolder: () -> Void = {}
     var moveToFolder: (UUID?) -> Void = { _ in }
     var rename: (String) -> Void = { _ in }
-    var moveGroup: (UUID) -> Void = { _ in }
     @State private var hover = false
     @State private var rowHeight: CGFloat = 32
     @ObservedObject private var dropIndicator = TabDropIndicator.shared
@@ -1309,15 +1459,10 @@ private struct TabRow: View {
         // Drop feedback: an insertion bar (reorder, dropping near an edge) OR a full-row accent ring
         // (split, dropping on the row's center → side-by-side split with this tab).
         .overlay(alignment: .top) {
-            if dropMode == .reorder {
-                // White / translucent insertion bar (neutral, reads on any space color).
-                HStack(spacing: 4) {
-                    Circle().fill(Color.white.opacity(0.85)).frame(width: 6, height: 6)
-                    Capsule().fill(Color.white.opacity(0.85)).frame(height: 2.5)
-                }
-                .padding(.horizontal, 6).offset(y: -2)
-                .shadow(color: Color.black.opacity(0.25), radius: 2)
-            }
+            if dropMode == .reorder { DropBar(depth: depth).offset(y: -2) }
+        }
+        .overlay(alignment: .bottom) {
+            if dropMode == .after { DropBar(depth: dropIndicator.depth ?? depth).offset(y: 2) }
         }
         .overlay {
             if dropMode == .split {
@@ -1336,11 +1481,10 @@ private struct TabRow: View {
         // First click selects; clicking the ALREADY-active tab again enters rename (Arc/Finder style).
         .onTapGesture { if editing { return } else if active { startRename() } else { select() } }
         .onHover { hover = $0 }
-        .onDrag { TabDragState.dragged = tab.id; return Self.dragProvider(for: tab.id) } preview: {
+        .onDrag { SidebarDragged.finish(); TabDragState.dragged = tab.id; return Self.dragProvider(for: tab.id) } preview: {
             TabEntryDragView(tab: tab, accentHex: accentHex)
         }
-        .onDrop(of: TabDropDelegate.types, delegate: TabDropDelegate(rowHeight: rowHeight, targetId: tab.id,
-                                                                    reorder: move, split: split, moveGroup: moveGroup))
+        .onDrop(of: TabDropDelegate.types, delegate: TabDropDelegate(rowHeight: rowHeight, targetId: tab.id, drop: drop))
         .contextMenu {
             Button("Rename…") { startRename() }
             Button(inPinnedSection ? "Unpin" : "Pin", action: pin)
@@ -1427,9 +1571,12 @@ private struct FolderRow: View {
     var delete: () -> Void
     var newTabInside: () -> Void
     var newFolderInside: () -> Void = {}
-    var dropTab: (UUID) -> Void
+    /// What a drop on this row does.
+    var drop: RowDrop
     @State private var hover = false
-    @State private var dropTargeted = false
+    @State private var rowHeight: CGFloat = 32
+    @ObservedObject private var dropIndicator = TabDropIndicator.shared
+    private var dropTargeted: Bool { dropIndicator.mode(for: folder.id) == .into }
     @State private var draft = ""
     @FocusState private var nameFocused: Bool
     @Environment(\.spaceAccentHex) private var accentHex
@@ -1485,9 +1632,32 @@ private struct FolderRow: View {
         .a11yKeyboard(cornerRadius: 8, activate: toggle)
         .onHover { hover = $0 }
         .help(editing ? "" : "Double-click to rename")
-        .onDrop(of: [.melonTab], isTargeted: $dropTargeted) { providers in
-            TabRow.loadDraggedID(providers, dropTab)
+        .background(GeometryReader { g in Color.clear.onAppear { rowHeight = g.size.height } })
+        .overlay(alignment: .top) {
+            if dropIndicator.mode(for: folder.id) == .reorder { DropBar(depth: depth).offset(y: -2) }
         }
+        .overlay(alignment: .bottom) {
+            if dropIndicator.mode(for: folder.id) == .after { DropBar(depth: dropIndicator.depth ?? depth).offset(y: 2) }
+        }
+        .animation(Motion.anim(.easeOut(duration: 0.1)), value: dropIndicator.mode(for: folder.id))
+        // Folders drag like tabs: anywhere in the Pinned section, or into another folder.
+        .onDrag {
+            SidebarDragged.finish(); TabDragState.folder = folder.id
+            let p = NSItemProvider(), s = folder.id.uuidString
+            p.registerDataRepresentation(forTypeIdentifier: UTType.melonFolder.identifier, visibility: .ownProcess) { done in
+                done(Data(s.utf8), nil); return nil
+            }
+            return p
+        } preview: {
+            HStack(spacing: 8) {
+                Image(systemName: "folder.fill").font(.system(size: 13))
+                Text(folder.name).font(.system(size: 13)).lineLimit(1)
+            }
+            .foregroundStyle(Theme.frameText(accentHex))
+            .padding(.horizontal, 10).frame(height: 30)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.framePill(accentHex, active: true)))
+        }
+        .onDrop(of: TabDropDelegate.types, delegate: TabDropDelegate(rowHeight: rowHeight, targetId: folder.id, drop: drop))
         .contextMenu {
             Button("New Tab in Folder", action: newTabInside)
             Button("New Folder Inside", action: newFolderInside)

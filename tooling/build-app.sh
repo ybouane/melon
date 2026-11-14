@@ -203,6 +203,12 @@ ${CLOUD_PLIST}  <!-- Declare Melon as a WEB BROWSER (handles http/https) so macO
       <key>UTTypeConformsTo</key><array><string>public.data</string></array>
       <key>UTTypeTagSpecification</key><dict/>
     </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>surf.melon.folder</string>
+      <key>UTTypeDescription</key><string>Melon Folder</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+      <key>UTTypeTagSpecification</key><dict/>
+    </dict>
   </array>
 </dict></plist>
 PLIST
