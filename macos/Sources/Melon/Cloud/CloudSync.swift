@@ -353,7 +353,7 @@ final class CloudSync: ObservableObject {
                 browser.upsertSyncedFolder(id: fid, name: d["name"] as? String ?? "Folder", spaceId: d["spaceId"] as? String,
                                            collapsed: d["collapsed"] as? Bool ?? false,
                                            parentId: (d["parentId"] as? String).flatMap(UUID.init(uuidString:)))
-            } else { browser.deleteFolder(fid) }
+            } else { browser.deleteFolder(fid, keepContents: true) }
         }
         for c in changed where c.col == "tabs" {
             guard let tid = UUID(uuidString: c.id) else { continue }

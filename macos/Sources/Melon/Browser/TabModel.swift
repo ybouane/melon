@@ -993,9 +993,25 @@ final class BrowserModel: ObservableObject {
         folders[i].name = name
         persistSession()
     }
-    /// Delete a folder; what it holds moves up a level (not closed): its tabs and folders go to its parent folder, or
-    /// stay pinned at the top of the section.
-    func deleteFolder(_ id: UUID) {
+    /// Delete a folder with everything in it: its tabs close and its folders go too, all the way down, as in Arc.
+    /// `keepContents` moves what it holds up a level instead (another device's delete: that device sends the
+    /// deletions of the contents itself, and an older Melon moved them up).
+    func deleteFolder(_ id: UUID, keepContents: Bool = false) {
+        guard !keepContents else { return liftFolderContents(id) }
+        var doomed: Set<UUID> = [id]
+        var grew = true
+        while grew {
+            let more = folders.filter { f in f.parentId.map(doomed.contains) == true && !doomed.contains(f.id) }.map(\.id)
+            grew = !more.isEmpty
+            doomed.formUnion(more)
+        }
+        performBatch {
+            for t in tabs where t.folderId.map(doomed.contains) == true { closeTab(t.id, force: true) }
+            folders.removeAll { doomed.contains($0.id) }
+        }
+    }
+
+    private func liftFolderContents(_ id: UUID) {
         let parent = folders.first { $0.id == id }?.parentId
         for i in tabs.indices where tabs[i].folderId == id {
             tabs[i].folderId = parent
