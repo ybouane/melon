@@ -2343,13 +2343,21 @@ private struct SwatchGrid: View {
 /// Non-blocking status strip shown above the space bar while the Core is (re)starting or has failed.
 struct CoreStatusBanner: View {
     @ObservedObject var model: AppModel
+    /// A normal start takes well under a second, and the window already shows the cached Spaces: only a slow one is news.
+    @State private var slowStart = false
     var body: some View {
         switch model.coreStatus {
         case .ready:
             EmptyView()
         case .starting:
-            // Quiet during the normal cold start; only shown if the downlink is still down.
-            if !model.connected { row("Starting Core…", failed: false) } else { EmptyView() }
+            if !model.connected {
+                // A zero-height stand-in until then, so the wait has something on screen to run from.
+                ZStack { Color.clear.frame(height: 0); if slowStart { row("Starting Core…", failed: false) } }
+                    .task {
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                        slowStart = true
+                    }
+            } else { EmptyView() }
         case .restarting(let attempt, let delay):
             row("Core stopped — restarting (try \(attempt), \(String(format: "%.1f", delay))s)…", failed: false)
         case .failed(let msg):
