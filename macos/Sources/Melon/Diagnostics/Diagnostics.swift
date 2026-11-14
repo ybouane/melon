@@ -75,8 +75,8 @@ final class Diagnostics: ObservableObject {
         state.running = true
         NSLog("[Melon] diagnostics: Melon %@ (%@) started, pid %d", CloudConfig.appVersion, canSend ? "official" : "self-build",
               ProcessInfo.processInfo.processIdentifier)
-        // macOS writes a crash report a few seconds after the crash, so a quick relaunch can beat it: look twice.
-        for delay in [6.0, 90.0] {
+        // macOS can take a while to write a crash report, so a quick relaunch can beat it: look a few times.
+        for delay in [6.0, 30.0, 90.0] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.scanCrashReports() }
         }
     }
@@ -186,6 +186,16 @@ final class Diagnostics: ObservableObject {
         }
     }
 
+    private static func newestCrashReport(within seconds: Double) -> Event? {
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DiagnosticReports")
+        let since = Date().timeIntervalSince1970 - seconds
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let newest = files.filter { $0.pathExtension == "ips" && $0.lastPathComponent.hasPrefix("Melon-") }
+            .map { f in (f, (try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate?.timeIntervalSince1970) ?? 0) }
+            .filter { $0.1 > since }.max { $0.1 < $1.1 }
+        return newest.flatMap { CrashReport.event(from: $0.0) }
+    }
+
     // MARK: sending
 
     private func send(_ events: [Event]) async {
@@ -235,6 +245,11 @@ final class Diagnostics: ObservableObject {
         }
         if includeLog, let log = Self.recentLog(lines: 600) {
             attachments.append(["kind": "log", "name": "Melon.log", "contentType": "text/plain", "base64": Data(log.utf8).base64EncodedString()])
+        }
+        // A report about a crash is most useful with the crash itself: the newest from the last day, whether or not it
+        // was already sent on its own.
+        if includeLog, let r = Self.newestCrashReport(within: 86_400)?.report, r.data.count <= 2 << 20 {
+            attachments.append(["kind": "log", "name": r.name, "contentType": "application/json", "base64": r.data.base64EncodedString()])
         }
         if !attachments.isEmpty { body["attachments"] = attachments }
         let o = try await CloudClient.shared.json("POST", "/v1/feedback", body: body, auth: CloudAccount.shared.session != nil)

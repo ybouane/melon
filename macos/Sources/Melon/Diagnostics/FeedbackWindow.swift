@@ -134,7 +134,7 @@ private struct FeedbackView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle("Attach a picture of the browser window", isOn: $model.attachScreenshot)
                         .disabled(model.screenshot == nil)
-                    Toggle("Attach Melon's recent log (web addresses are removed)", isOn: $model.attachLog)
+                    Toggle("Attach Melon's recent log and last crash report (web addresses are removed)", isOn: $model.attachLog)
                 }
                 .font(.system(size: 12))
             }
