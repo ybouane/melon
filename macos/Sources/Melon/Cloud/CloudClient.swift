@@ -69,37 +69,46 @@ final class CloudClient {
     /// Server clock minus ours, learnt from a `clock_skew` refusal, so a Mac whose clock is off still signs acceptably.
     private var clockOffset: TimeInterval = 0
 
-    func call(_ method: String, _ path: String, body: [String: Any]? = nil, auth: Bool = false) async throws -> Data {
-        do { return try await send(method, path, body: body, auth: auth, refreshed: false) }
+    /// `progress` hears how much of the body has gone up (0…1), for uploads worth showing.
+    func call(_ method: String, _ path: String, body: [String: Any]? = nil, auth: Bool = false,
+              progress: (@MainActor (Double) -> Void)? = nil) async throws -> Data {
+        do { return try await send(method, path, body: body, auth: auth, refreshed: false, progress: progress) }
         catch let e as CloudError where e.status == 401 && auth {
-            return try await send(method, path, body: body, auth: auth, refreshed: true)
+            return try await send(method, path, body: body, auth: auth, refreshed: true, progress: progress)
         } catch let e as CloudError where e.code == "clock_skew" {
-            return try await send(method, path, body: body, auth: auth, refreshed: false)   // clockOffset is now set
+            return try await send(method, path, body: body, auth: auth, refreshed: false, progress: progress)   // clockOffset is now set
         }
     }
 
-    func json(_ method: String, _ path: String, body: [String: Any]? = nil, auth: Bool = false) async throws -> [String: Any] {
-        let data = try await call(method, path, body: body, auth: auth)
+    func json(_ method: String, _ path: String, body: [String: Any]? = nil, auth: Bool = false,
+              progress: (@MainActor (Double) -> Void)? = nil) async throws -> [String: Any] {
+        let data = try await call(method, path, body: body, auth: auth, progress: progress)
         return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
     }
 
-    private func send(_ method: String, _ path: String, body: [String: Any]?, auth: Bool, refreshed: Bool) async throws -> Data {
+    private func send(_ method: String, _ path: String, body: [String: Any]?, auth: Bool, refreshed: Bool,
+                      progress: (@MainActor (Double) -> Void)? = nil) async throws -> Data {
         guard let base = CloudConfig.baseURL, let url = URL(string: path, relativeTo: base) else { throw CloudError.notConfigured }
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("Melon/\(CloudConfig.appVersion) (macOS)", forHTTPHeaderField: "User-Agent")
         sign(&req, method: method)
-        if let body {
-            req.httpBody = try JSONSerialization.data(withJSONObject: body)
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        }
+        let payload = try body.map { try JSONSerialization.data(withJSONObject: $0) }
+        if payload != nil { req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        if progress == nil { req.httpBody = payload }
         if auth {
             guard let provider = tokenProvider else { throw CloudError(status: 401, code: "signed_out", message: "Sign in to Melon first.") }
             req.setValue("Bearer \(try await provider(refreshed))", forHTTPHeaderField: "Authorization")
         }
         let data: Data, resp: URLResponse
-        do { (data, resp) = try await session.data(for: req) } catch { throw CloudError.offline }
+        do {
+            if let progress, let payload {
+                (data, resp) = try await session.upload(for: req, from: payload, delegate: UploadProgress(progress))
+            } else {
+                (data, resp) = try await session.data(for: req)
+            }
+        } catch { throw CloudError.offline }
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             let err = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? [String: Any]
@@ -200,5 +209,18 @@ enum CloudSessionStore {
 
     private static func base() -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
+    }
+}
+
+/// Passes on how much of a request body has been sent.
+private final class UploadProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let report: @MainActor (Double) -> Void
+    init(_ report: @escaping @MainActor (Double) -> Void) { self.report = report }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64,
+                    totalBytesExpectedToSend: Int64) {
+        guard totalBytesExpectedToSend > 0 else { return }
+        let f = min(1, Double(totalBytesSent) / Double(totalBytesExpectedToSend))
+        Task { @MainActor [report] in report(f) }
     }
 }
