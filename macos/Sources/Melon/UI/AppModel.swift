@@ -60,10 +60,17 @@ final class AppModel: ObservableObject {
             guard let id = activeSpaceId else { return }
             AppDefaults.store.set(id, forKey: "melon.lastActiveSpaceId")
             // Switching to a remote space brings it online right away (unless you disconnected it).
-            if id != oldValue, let s = spaces.first(where: { $0.id == id }), s.folder?.ssh != nil || s.folder?.environmentId != nil,
-               remoteConn[id]?.state != .disconnected { connectSpace(id) }
+            if id != oldValue { if connected { connectIfRemote(id) } else { connectWhenUp = true } }
         }
     }
+    private func connectIfRemote(_ id: String) {
+        if let s = spaces.first(where: { $0.id == id }), s.folder?.ssh != nil || s.folder?.environmentId != nil,
+           remoteConn[id]?.state != .disconnected { connectSpace(id) }
+    }
+    /// The Spaces as the Core last listed them, so the window opens on the right Space with its tabs, colour and profile
+    /// before the Core answers; without them it opened on no Space and switched once the list arrived.
+    private static let spacesCacheKey = "melon.spacesCache"
+    private var connectWhenUp = false
     /// SSH hosts from ~/.ssh/config, for the remote-space picker (loaded lazily by the Space editor).
     @Published var sshHosts: [SshHost] = []
     /// Live connection state of each REMOTE space (from the Core's supervisor: environment link or SSH probe).
@@ -84,6 +91,14 @@ final class AppModel: ObservableObject {
     @Published var activeRunId: String?
 
     let client = MelonClient()
+
+    /// Before the window's first render: open on the Spaces the Core listed last time.
+    func loadCachedSpaces() {
+        if spaces.isEmpty, let data = AppDefaults.store.data(forKey: Self.spacesCacheKey),
+           let list = try? JSONDecoder().decode([Space].self, from: data), !list.isEmpty {
+            apply(list)
+        }
+    }
 
     func start() {
         client.onConnected = { [weak self] up in
@@ -107,14 +122,10 @@ final class AppModel: ObservableObject {
             // the WHOLE list — that's what was silently blanking the sidebar's space bar.
             let raw = try await client.callRaw("spaces.list")
             let list = (try JSONDecoder().decode([FailableDecodable<Space>].self, from: raw)).compactMap(\.value)
-            spaces = list
-            // Refresh the space→profile map so engine tabs partition by the right (possibly shared) profile.
-            SpaceProfiles.map = Dictionary(list.map { ($0.id, $0.profileId) }, uniquingKeysWith: { a, _ in a })
-            if activeSpaceId == nil || !list.contains(where: { $0.id == activeSpaceId }) {
-                // Return to the LAST active Space if it still exists, else the first.
-                let saved = AppDefaults.store.string(forKey: "melon.lastActiveSpaceId")
-                activeSpaceId = (saved != nil && list.contains { $0.id == saved }) ? saved : list.first?.id
-            }
+            apply(list)
+            if let data = try? JSONEncoder().encode(list) { AppDefaults.store.set(data, forKey: Self.spacesCacheKey) }
+            // A Space chosen before the Core was up (the one from the cache) couldn't be brought online then.
+            if connectWhenUp, let id = activeSpaceId { connectWhenUp = false; connectIfRemote(id) }
         } catch {
             NSLog("[Melon] spaces.list failed: \(error.localizedDescription)")
         }
@@ -122,6 +133,17 @@ final class AppModel: ObservableObject {
         if let data = await client.tryRaw("activity.snapshot"),
            let snap = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { applySnapshot(snap) }
         checkRemoteConnections()
+    }
+
+    private func apply(_ list: [Space]) {
+        if spaces != list { spaces = list }
+        // Refresh the space→profile map so engine tabs partition by the right (possibly shared) profile.
+        SpaceProfiles.map = Dictionary(list.map { ($0.id, $0.profileId) }, uniquingKeysWith: { a, _ in a })
+        if activeSpaceId == nil || !list.contains(where: { $0.id == activeSpaceId }) {
+            // Return to the LAST active Space if it still exists, else the first.
+            let saved = AppDefaults.store.string(forKey: "melon.lastActiveSpaceId")
+            activeSpaceId = (saved != nil && list.contains { $0.id == saved }) ? saved : list.first?.id
+        }
     }
 
     /// Load every remote space's connection state; the Core keeps it fresh afterwards with `remote.status` events
