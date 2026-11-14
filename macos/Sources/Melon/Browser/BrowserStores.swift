@@ -88,6 +88,7 @@ final class SessionStore: ObservableObject {
     private let file = AppPaths.support.appendingPathComponent("session.json")
     private let foldersFile = AppPaths.support.appendingPathComponent("folders.json")
     private let splitsFile = AppPaths.support.appendingPathComponent("splits.json")
+    private let pinnedOrderFile = AppPaths.support.appendingPathComponent("pinned-order.json")
 
     func save(_ tabs: [SavedTab]) {
         Log.attempt("save \(file.lastPathComponent)") { try JSONEncoder().encode(tabs).write(to: file, options: .atomic) }
@@ -104,6 +105,15 @@ final class SessionStore: ObservableObject {
         guard let data = try? Data(contentsOf: foldersFile),
               let list = Log.attempt("decode \(foldersFile.lastPathComponent)", { try JSONDecoder().decode([SavedFolder].self, from: data) }) else { return [] }
         return list
+    }
+    /// The order of folders and tabs among their siblings in the Pinned section.
+    func savePinnedOrder(_ ids: [UUID]) {
+        Log.attempt("save \(pinnedOrderFile.lastPathComponent)") { try JSONEncoder().encode(ids.map(\.uuidString)).write(to: pinnedOrderFile, options: .atomic) }
+    }
+    func loadPinnedOrder() -> [UUID] {
+        guard let data = try? Data(contentsOf: pinnedOrderFile),
+              let list = Log.attempt("decode \(pinnedOrderFile.lastPathComponent)", { try JSONDecoder().decode([String].self, from: data) }) else { return [] }
+        return list.compactMap(UUID.init(uuidString:))
     }
     /// Per-split-group layout (sizes + axis), keyed by the group's splitId string, so a restored split
     /// comes back with the same pane sizes and orientation.

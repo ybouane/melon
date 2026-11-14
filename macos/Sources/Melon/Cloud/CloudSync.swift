@@ -234,20 +234,35 @@ final class CloudSync: ObservableObject {
 
         for sid in spaceIds {
             let fs = browser.folders.filter { $0.spaceId == sid }
-            let fo = orders(fs.map { "folders/\($0.id.uuidString)" })
-            for f in fs {
-                var d: [String: Any] = ["spaceId": sid, "name": f.name, "collapsed": f.collapsed, "order": fo["folders/\(f.id.uuidString)"]!]
-                if let p = f.parentId { d["parentId"] = p.uuidString }
-                out["folders/\(f.id.uuidString)"] = Self.canonical(d)
-            }
             let ts = browser.tabs.filter { t in
                 guard t.spaceId == sid, t.kind == .web, !t.incognito, let s = URL(string: t.url)?.scheme else { return false }
                 return s == "https" || s == "http"
             }
-            let to = orders(ts.map { "tabs/\($0.id.uuidString)" })
+            // One sequence for folders and tabs: the Pinned section as shown (they mix there), then everything else.
+            let syncable = Set(ts.map(\.id))
+            var keys: [String] = [], listed = Set<UUID>()
+            let rank = PinnedOrder.rank(browser.pinnedOrder), pool = browser.tabs.filter { $0.spaceId == sid && !$0.pinned }
+            func walk(_ parent: UUID?, _ depth: Int) {
+                for item in browser.pinnedChildren(of: parent, space: sid, pool: pool, rank: rank) where !listed.contains(item.id) {
+                    listed.insert(item.id)
+                    switch item {
+                    case .folder(let f): keys.append("folders/\(f.uuidString)"); if depth < 24 { walk(f, depth + 1) }
+                    case .tab(let t): if syncable.contains(t) { keys.append("tabs/\(t.uuidString)") }
+                    }
+                }
+            }
+            walk(nil, 0)
+            for f in fs where !listed.contains(f.id) { keys.append("folders/\(f.id.uuidString)") }
+            for t in ts where !listed.contains(t.id) { keys.append("tabs/\(t.id.uuidString)") }
+            let order = orders(keys)
+            for f in fs {
+                var d: [String: Any] = ["spaceId": sid, "name": f.name, "collapsed": f.collapsed, "order": order["folders/\(f.id.uuidString)"]!]
+                if let p = f.parentId { d["parentId"] = p.uuidString }
+                out["folders/\(f.id.uuidString)"] = Self.canonical(d)
+            }
             for t in ts {
                 var d: [String: Any] = ["spaceId": sid, "url": t.url, "title": t.title, "pinned": t.pinned,
-                                        "order": to["tabs/\(t.id.uuidString)"]!]
+                                        "order": order["tabs/\(t.id.uuidString)"]!]
                 if let f = t.folderId { d["folderId"] = f.uuidString }
                 if t.listPinned { d["listPinned"] = true }
                 if let c = t.customTitle, !c.isEmpty { d["customTitle"] = c }

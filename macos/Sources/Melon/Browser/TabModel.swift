@@ -932,6 +932,14 @@ final class BrowserModel: ObservableObject {
     /// Move a tab one slot up/down within its visible group (sidebar context menu — a guaranteed,
     /// click-driven reorder that complements drag-and-drop). `dir` is -1 (up) or +1 (down).
     func moveTab(_ id: UUID, by dir: Int) {
+        if isListPinned(id) {
+            // Among its folders and tabs in the Pinned section.
+            let parent = info(id)?.folderId
+            let line = pinnedChildren(of: parent).map(\.id)
+            guard let i = line.firstIndex(of: id), line.indices.contains(i + dir) else { return }
+            if dir < 0 { placeInPinned(id, in: parent, before: line[i + dir]) } else { placeInPinned(id, in: parent, after: line[i + dir]) }
+            return
+        }
         let group = visibleTabs.filter { $0.pinned == (info(id)?.pinned ?? false) }
         guard let gi = group.firstIndex(where: { $0.id == id }) else { return }
         let target = gi + dir
@@ -946,6 +954,10 @@ final class BrowserModel: ObservableObject {
     }
     /// Can this tab move up / down within its visible group? (for enabling the menu items)
     func canMoveTab(_ id: UUID, by dir: Int) -> Bool {
+        if isListPinned(id) {
+            let line = pinnedChildren(of: info(id)?.folderId).map(\.id)
+            return line.firstIndex(of: id).map { line.indices.contains($0 + dir) } ?? false
+        }
         guard let p = visible.place[id] else { return false }
         return (p.index + dir) >= 0 && (p.index + dir) < p.count
     }
@@ -997,6 +1009,64 @@ final class BrowserModel: ObservableObject {
         let ids = Set(here.map(\.id))
         return here.filter { f in f.parentId.map { !ids.contains($0) } ?? true }
     }
+
+    /// The order of folders and tabs among their siblings in the Pinned section (see `PinnedOrder`).
+    @Published var pinnedOrder: [UUID] = []
+
+    /// What a container of the Pinned section holds (nil: its top level) in `space`, in shown order. `pool` is that
+    /// Space's tabs outside the Favorites.
+    func pinnedChildren(of parent: UUID?, space: String?, pool: [TabInfo], rank: [UUID: Int]? = nil) -> [PinnedOrder.Item] {
+        let here = folders.filter { $0.spaceId == space }
+        let fs: [TabFolder]
+        if let parent { fs = here.filter { $0.parentId == parent } } else {
+            let ids = Set(here.map(\.id))
+            fs = here.filter { f in f.parentId.map { !ids.contains($0) } ?? true }
+        }
+        let ts = pool.filter { parent == nil ? ($0.folderId == nil && $0.listPinned) : $0.folderId == parent }
+        return PinnedOrder.children(folders: fs.map(\.id), tabs: ts.map(\.id), rank: rank ?? PinnedOrder.rank(pinnedOrder))
+    }
+    /// The same for the current Space.
+    func pinnedChildren(of parent: UUID?, rank: [UUID: Int]? = nil) -> [PinnedOrder.Item] {
+        pinnedChildren(of: parent, space: currentSpaceId, pool: visibleTabs.filter { !$0.pinned }, rank: rank)
+    }
+
+    func isFolder(_ id: UUID) -> Bool { folders.contains { $0.id == id } }
+    /// The folder a folder or Pinned-section tab sits in (nil: the top of the section).
+    func pinnedParent(of id: UUID) -> UUID? { folders.first { $0.id == id }?.parentId ?? info(id)?.folderId }
+    /// Whether `folder` is `ancestor` or sits somewhere inside it.
+    func folder(_ folder: UUID?, isInside ancestor: UUID) -> Bool {
+        var cur = folder, hops = 0
+        while let c = cur, hops < 64 { if c == ancestor { return true }; cur = folders.first { $0.id == c }?.parentId; hops += 1 }
+        return false
+    }
+
+    /// Put a tab or a folder into the Pinned section: inside `parent` (nil: the top level), just before `sibling`, or
+    /// last when that's nil. A tab leaves Today, the Favorites and any split; a folder can't go inside itself.
+    func placeInPinned(_ id: UUID, in parent: UUID?, before sibling: UUID?) {
+        if let fi = folders.firstIndex(where: { $0.id == id }) {
+            guard !folder(parent, isInside: id) else { return }
+            folders[fi].parentId = parent
+        } else {
+            guard info(id) != nil else { return }
+            if info(id)?.splitId != nil { pullPaneOut(id, before: nil) }
+            if let parent { setFolder(id, parent) } else { setListPinned(id, true) }
+        }
+        pinnedOrder = PinnedOrder.placing(id, among: pinnedChildren(of: parent).map(\.id), before: sibling, in: pinnedOrder)
+        persistSession()
+    }
+    /// The same, just after `sibling`.
+    func placeInPinned(_ id: UUID, in parent: UUID?, after sibling: UUID) {
+        let line = pinnedChildren(of: parent).map(\.id).filter { $0 != id }
+        let next = line.firstIndex(of: sibling).flatMap { $0 + 1 < line.count ? line[$0 + 1] : nil }
+        placeInPinned(id, in: parent, before: next)
+    }
+    /// Put a tab into Today just before `target`, or last when that's nil.
+    func placeInToday(_ id: UUID, before target: UUID?) {
+        guard info(id) != nil else { return }
+        setListPinned(id, false)
+        pullPaneOut(id, before: target)
+    }
+
     func toggleFolder(_ id: UUID) {
         guard let i = folders.firstIndex(where: { $0.id == id }) else { return }
         folders[i].collapsed.toggle()
@@ -1414,6 +1484,8 @@ final class BrowserModel: ObservableObject {
         session?.saveFolders(folders.map {
             SavedFolder(id: $0.id.uuidString, name: $0.name, spaceId: $0.spaceId, collapsed: $0.collapsed, parentId: $0.parentId?.uuidString)
         })
+        let live = Set(tabs.map(\.id)).union(folders.map(\.id))
+        session?.savePinnedOrder(pinnedOrder.filter(live.contains))
         // Persist split layouts only for groups that still have a live partner (healSplitGroups ran above).
         let liveGids = Set(tabs.compactMap { $0.splitId })
         session?.saveSplits(Dictionary(uniqueKeysWithValues:
@@ -1437,6 +1509,7 @@ final class BrowserModel: ObservableObject {
             return TabFolder(id: id, name: sf.name, spaceId: sf.spaceId, collapsed: sf.collapsed,
                              parentId: sf.parentId.flatMap(UUID.init(uuidString:)))
         }
+        pinnedOrder = session?.loadPinnedOrder() ?? []
         // Saved split layouts (sizes + axis), keyed by splitId — applied when a split is re-shown.
         splitLayouts = Dictionary(uniqueKeysWithValues: (session?.loadSplits() ?? [:]).compactMap { k, v in
             UUID(uuidString: k).map { ($0, v) }
@@ -1767,6 +1840,9 @@ extension BrowserModel {
         if newTabs.map(\.id) != tabs.map(\.id) { tabs = newTabs }
         let newFolders = sorted(folders, { $0.id }, folderOrder)
         if newFolders.map(\.id) != folders.map(\.id) { folders = newFolders }
+        // Folders and tabs share one sequence of positions, which is how they mix in the Pinned section.
+        let mixed = PinnedOrder.merging(synced: tabOrder.merging(folderOrder) { a, _ in a }, into: pinnedOrder)
+        if mixed != pinnedOrder { pinnedOrder = mixed }
         persistSession()
     }
 }
