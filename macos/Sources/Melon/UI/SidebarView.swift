@@ -597,7 +597,7 @@ struct SidebarView: View {
                canMoveDown: browser.canMoveTab(tab.id, by: 1),
                folders: browser.visibleFolders,
                select: { browser.select(tab.id) },
-               close: { browser.requestCloseTab(tab.id) },
+               close: { browser.closeFromSidebar(tab.id) },
                pin: { browser.setListPinned(tab.id, !inPinned) },
                favorite: { browser.togglePin(tab.id) },
                remove: { browser.requestCloseTab(tab.id, force: true) },

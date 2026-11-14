@@ -851,6 +851,16 @@ final class BrowserModel: ObservableObject {
         }
     }
 
+    /// The tab's page isn't loaded (a restored tab not opened yet, or a pinned one closed).
+    func isAsleep(_ id: UUID) -> Bool { hosts[id] == nil }
+
+    /// The sidebar's ✕: a Pinned-section tab goes to sleep, and one already asleep is removed.
+    func closeFromSidebar(_ id: UUID) {
+        guard let t = info(id) else { return }
+        let pinnedRow = t.listPinned || t.folderId != nil
+        requestCloseTab(id, force: pinnedRow && isAsleep(id) && activeTabId != id)
+    }
+
     /// Hibernate a (pinned) tab: drop its live host but KEEP the favorite TabInfo. Focus moves to a
     /// neighbouring live tab; the tile stays in the sidebar and `select` wakes it on click.
     func hibernate(_ id: UUID) {
