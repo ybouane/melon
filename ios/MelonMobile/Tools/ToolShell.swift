@@ -1,0 +1,180 @@
+import SwiftUI
+import MelonKit
+
+/// A synced Space's tool tab, full screen with its own top bar (no browser footer).
+struct ToolScreen: View {
+    let tabId: String
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        NavigationStack {
+            if let tab = model.directory.tab(id: tabId), let kind = tab.toolKind {
+                ToolShell(tab: tab, kind: kind)
+            } else {
+                StateView(symbol: "xmark.square", title: "Tab Closed", message: "This tab was closed on your computer.",
+                          actionTitle: "Open Spaces") { model.isDrawerPresented = true }
+                    .toolbar { SpacesToolbarButton() }
+            }
+        }
+    }
+}
+
+/// The trailing "Spaces" button every tool's bar carries: back to the drawer hub.
+struct SpacesToolbarButton: ToolbarContent {
+    @Environment(AppModel.self) private var model
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                model.isDrawerPresented = true
+            } label: {
+                Image(systemName: "square.grid.2x2")
+            }
+            .accessibilityLabel("Spaces")
+        }
+    }
+}
+
+/// The consistent mini-app container: title, Spaces button, and the environment's connection states as friendly
+/// screens with Retry. The tool's content gets the live session once connected.
+struct ToolShell: View {
+    let tab: SyncedTab
+    let kind: ToolKind
+    @Environment(AppModel.self) private var model
+    @State private var session: RemoteSession?
+    @State private var error: String?
+    @State private var attempt = 0
+
+    var body: some View {
+        let status = model.directory.status(for: tab.spaceId)
+        Group {
+            if !kind.hasMobileView {
+                StateView(symbol: kind.symbol, title: "Open on Your Computer",
+                          message: "\(kind.title) isn't available on the phone yet. It's running on \(computer).")
+            } else if let session {
+                ZStack(alignment: .top) {
+                    content(session)
+                    ConnectionBanner(status: status, computer: computer) { retry() }
+                }
+            } else {
+                connectionState(status)
+            }
+        }
+        .navigationTitle(tab.shownTitle)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { SpacesToolbarButton() }
+        .task(id: attempt) { await connect() }
+        .onChange(of: status) { _, s in
+            if case .connected = s, session == nil { retry() }
+        }
+    }
+
+    private var computer: String {
+        model.directory.space(id: tab.spaceId).flatMap { model.directory.ownerName(of: $0) } ?? "your computer"
+    }
+
+    private var spaceName: String { model.directory.space(id: tab.spaceId)?.name ?? "this Space" }
+
+    private func retry() { error = nil; attempt += 1 }
+
+    private func connect() async {
+        guard kind.hasMobileView, session == nil else { return }
+        do {
+            session = try await model.directory.session(for: tab.spaceId)
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    @ViewBuilder private func content(_ session: RemoteSession) -> some View {
+        let ctx = ToolContext(session: session, spaceId: tab.spaceId, tab: tab, computer: computer)
+        switch kind {
+        case .terminal: TerminalToolView(ctx: ctx)
+        case .agents: AgentToolView(ctx: ctx)
+        case .git: GitToolView(ctx: ctx)
+        case .files: FilesToolView(ctx: ctx)
+        case .editor:
+            if let path = tab.content.editorPath { FileEditorView(ctx: ctx, path: path) } else { FilesToolView(ctx: ctx) }
+        case .notes: NotesToolView(ctx: ctx)
+        default: EmptyView()
+        }
+    }
+
+    @ViewBuilder private func connectionState(_ status: EnvironmentStatus) -> some View {
+        switch status {
+        case .requestingAccess:
+            StateView(symbol: "lock.open", title: "Waiting for \(computer)",
+                      message: "Melon on \(computer) is giving this phone access to \(spaceName). Keep Melon open there.", progress: true)
+        case .connecting:
+            StateView(symbol: "antenna.radiowaves.left.and.right", title: "Connecting to \(computer)…", progress: true)
+        case .offline(let why):
+            StateView(symbol: "moon.zzz", title: "\(computer) Is Offline", message: why.isEmpty ? "Wake it or check its network, then try again." : why,
+                      actionTitle: "Try Again") { retry() }
+        case .revoked:
+            StateView(symbol: "hand.raised", title: "Access Removed",
+                      message: "This phone no longer has access to \(spaceName). Turn on sync for it again on \(computer).",
+                      actionTitle: "Try Again") { retry() }
+        case .notShared:
+            if let error {
+                StateView(symbol: "icloud.slash", title: "Not Available", message: error, actionTitle: "Try Again") { retry() }
+            } else {
+                StateView(symbol: "link", title: "Connecting to \(computer)…", progress: true)
+            }
+        case .connected:
+            if let error {
+                StateView(symbol: "exclamationmark.triangle", title: "Couldn't Connect", message: error, actionTitle: "Try Again") { retry() }
+            } else {
+                StateView(symbol: "link", title: "Opening…", progress: true)
+            }
+        }
+    }
+}
+
+/// What a tool view needs: the session, its Space, the tab, the owner's name.
+struct ToolContext {
+    let session: RemoteSession
+    let spaceId: String
+    let tab: SyncedTab
+    let computer: String
+}
+
+/// A slim banner over a connected tool when the environment drops (the session reconnects on its own).
+private struct ConnectionBanner: View {
+    var status: EnvironmentStatus
+    var computer: String
+    var retry: () -> Void
+
+    var body: some View {
+        if let text {
+            Button(action: retry) {
+                HStack(spacing: 8) {
+                    if case .connecting = status { ProgressView().controlSize(.small) } else { Image(systemName: "wifi.slash") }
+                    Text(text).font(.footnote.weight(.medium)).lineLimit(1)
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 34)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .padding(.top, 6)
+            .transition(.move(edge: .top).combined(with: .opacity))
+            .accessibilityHint("Tries to reconnect")
+        }
+    }
+
+    private var text: String? {
+        switch status {
+        case .connected, .notShared: nil
+        case .connecting: "Reconnecting to \(computer)…"
+        case .requestingAccess: "Waiting for access…"
+        case .offline: "\(computer) is offline"
+        case .revoked: "Access removed"
+        }
+    }
+}
+
+extension SyncedTab.Content {
+    var editorPath: String? { if case .tool(_, _, _, let path) = self { path } else { nil } }
+    var terminalSid: String? { if case .tool(_, let sid, _, _) = self { sid } else { nil } }
+    var agentRunId: String? { if case .tool(_, _, let runId, _) = self { runId } else { nil } }
+}
