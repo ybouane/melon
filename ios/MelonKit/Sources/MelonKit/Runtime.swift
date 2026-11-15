@@ -1,8 +1,40 @@
 import Foundation
 
-/// Connects the facade objects to their implementations. Filled in by the Cloud/Remote layers.
+/// Connects the facade objects to their implementations.
 @MainActor func installImplementations(_ services: MelonServices) {
-    if CloudConfig.current == nil { services.account.state = .unavailable }
+    let secure = SecureStore.standard()
+    let device = DeviceKey.loadOrCreate(secure)
+    let env = EnvironmentService(device: device, secure: secure, hub: services.environments)
+    services.environments.impl = env
+    services.runtime.environments = env
+    guard let config = CloudConfig.current else {
+        services.account.state = .unavailable
+        return
+    }
+    let api = CloudAPI(config: config, store: secure)
+    let account = AccountService(api: api, deviceKey: device, account: services.account,
+                                 stored: secure.codable(CloudTokens.self, "cloud-session"))
+    let sync = SyncService(api: api, store: services.spaces)
+    env.sync = sync
+    env.cloud = api
+    sync.onSharesChanged = { [weak env] in env?.sharesChanged() }
+    account.onChange = { [weak sync, weak env] in
+        Task { @MainActor in
+            await sync?.accountChanged()
+            env?.sharesChanged()
+        }
+    }
+    services.account.impl = account
+    services.spaces.impl = sync
+    services.runtime.account = account
+    services.runtime.sync = sync
+}
+
+/// Keeps the implementation objects alive for the services' lifetime.
+@MainActor final class ServicesRuntime {
+    var account: AccountService?
+    var sync: SyncService?
+    var environments: EnvironmentService?
 }
 
 /// Melon Cloud settings baked into the app's Info.plist (`MelonCloudURL`, `MelonCloudBuildKey`, `MelonCloudVersion`),

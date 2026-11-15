@@ -191,6 +191,8 @@ public enum EnvironmentStatus: Equatable, Sendable {
 @Observable @MainActor
 public final class EnvironmentHub {
     public internal(set) var statuses: [String: EnvironmentStatus] = [:]   // by spaceId
+    /// Link status per environment id (also for environments paired directly, outside any Space).
+    public internal(set) var environmentStatuses: [String: EnvironmentStatus] = [:]
 
     @ObservationIgnored var impl: EnvironmentImpl?
 
@@ -210,13 +212,29 @@ public final class EnvironmentHub {
         try await impl.pair(url: url, hub: self)
     }
 
+    /// Re-probe every link now (call on app foreground; network changes are handled internally).
     public func reconnectAll() async { await impl?.reconnectAll(hub: self) }
+
+    /// The session of an environment paired with `pair(url:)` (or through a grant), by its environment id.
+    public func session(environmentId: String) async throws -> RemoteSession {
+        guard let impl else { throw MelonKitError.cloudUnavailable }
+        return try await impl.session(environmentId: environmentId)
+    }
+
+    /// Environment ids this phone is paired with.
+    public var pairedEnvironmentIds: [String] { impl?.pairedEnvironments ?? [] }
+
+    /// Forget a paired environment (its device key pairing stays valid on the computer until revoked there).
+    public func forget(environmentId: String) async { await impl?.forget(environmentId: environmentId) }
 }
 
 @MainActor protocol EnvironmentImpl: AnyObject {
     func session(for spaceId: String, hub: EnvironmentHub) async throws -> RemoteSession
+    func session(environmentId: String) async throws -> RemoteSession
     func pair(url: String, hub: EnvironmentHub) async throws
     func reconnectAll(hub: EnvironmentHub) async
+    func forget(environmentId: String) async
+    var pairedEnvironments: [String] { get }
 }
 
 /// A bus event from the environment (`agent.event`, `git.changed`, `fs.changed`, `pty.exited`, …).
@@ -245,10 +263,30 @@ public protocol TerminalStream: AnyObject, Sendable {
     var rows: Int { get }
     /// Bounded scrollback at attach time (≤256 KB), then live output.
     var scrollback: String { get }
+    /// Live output. After a re-attach (reconnect, or the shell restarted under the same `sid`) it yields
+    /// `terminalResetSequence` (ESC c) followed by the new scrollback, so feeding it to `TerminalEmulator` never duplicates.
     func output() -> AsyncStream<String>
+    /// Typed alternative to `output()`: `.output`, `.reset(scrollback)` after a re-attach, `.exited`.
+    func terminalEvents() -> AsyncStream<TerminalEvent>
     func send(_ text: String)
     func resize(cols: Int, rows: Int) async
+    /// Detach this view; the PTY keeps running on the computer.
     func close()
+}
+
+public extension TerminalStream {
+    /// Default for other conformers (previews, mocks): `output()` as `.output` events.
+    func terminalEvents() -> AsyncStream<TerminalEvent> {
+        let out = output()
+        return AsyncStream { cont in
+            let t = Task {
+                for await s in out { cont.yield(.output(s)) }
+                cont.yield(.exited(nil))
+                cont.finish()
+            }
+            cont.onTermination = { _ in t.cancel() }
+        }
+    }
 }
 
 // MARK: - Typed tool shapes (packages/types)
@@ -349,56 +387,22 @@ public extension RemoteSession {
     /// Durable, sequenced events of a run after `afterSeq` (0 = all), normalized.
     func agentItems(runId: String, afterSeq: Int) async throws -> (items: [AgentItem], headSeq: Int) {
         let r = try await call("agents.events", ["runId": .string(runId), "afterSeq": .number(Double(afterSeq))])
-        let items = (r["events"]?.array ?? []).flatMap { e -> [AgentItem] in
-            AgentItemMapper.items(event: e["event"] ?? .null, seq: e["seq"]?.int ?? 0, ts: e["ts"]?.number)
-        }
-        return (items, r["headSeq"]?.int ?? afterSeq)
+        var folder = AgentFolder()
+        for e in r["events"]?.array ?? [] { folder.apply(event: e["event"] ?? .null, seq: e["seq"]?.int ?? 0, ts: e["ts"]?.number) }
+        return (folder.items, r["headSeq"]?.int ?? afterSeq)
     }
     func agentSend(runId: String, text: String) async throws { _ = try await call("agents.sendMessage", ["runId": .string(runId), "text": .string(text)]) }
+    /// Answer a `question` request: question id → chosen option labels (or typed text).
+    func agentAnswer(runId: String, requestId: String, answers: [String: [String]]) async throws {
+        let a = JSON.object(answers.mapValues { .array($0.map(JSON.string)) })
+        _ = try await call("agents.permission", ["runId": .string(runId), "requestId": .string(requestId), "decision": ["decision": "allow", "answers": a]])
+    }
     func agentInterrupt(runId: String) async throws { _ = try await call("agents.interrupt", ["runId": .string(runId)]) }
     func agentAllow(runId: String, requestId: String) async throws {
         _ = try await call("agents.permission", ["runId": .string(runId), "requestId": .string(requestId), "decision": ["decision": "allow"]])
     }
     func agentDeny(runId: String, requestId: String) async throws {
         _ = try await call("agents.permission", ["runId": .string(runId), "requestId": .string(requestId), "decision": ["decision": "deny"]])
-    }
-}
-
-/// Maps the Core's AgentEvent union (packages/types/src/agent.ts) to display items. Deltas are folded by the view model.
-public enum AgentItemMapper {
-    public static func items(event e: JSON, seq: Int, ts: Double?) -> [AgentItem] {
-        let at = (e["at"]?.number ?? ts).map { Date(timeIntervalSince1970: $0 > 1e12 ? $0 / 1000 : $0) }
-        let id = "\(seq)"
-        func item(_ k: AgentItem.Kind) -> [AgentItem] { [AgentItem(id: id, seq: seq, kind: k, at: at)] }
-        switch e["t"]?.string {
-        case "message":
-            return item(.message(role: e["role"]?.string ?? "assistant", text: e["text"]?.string ?? ""))
-        case "thinking":
-            return item(.thinking(text: e["text"]?.string ?? ""))
-        case "tool_call":
-            let name = e["name"]?.string ?? e["tool"]?.string ?? "tool"
-            let summary = e["summary"]?.string ?? e["input"].flatMap { inputSummary($0) } ?? ""
-            return item(.toolCall(id: e["id"]?.string ?? id, name: name, summary: summary))
-        case "tool_result":
-            return item(.toolResult(id: e["id"]?.string ?? id, text: e["text"]?.string ?? e["output"]?.string ?? "", isError: e["isError"]?.bool ?? false))
-        case "permission_request":
-            return item(.permission(requestId: e["requestId"]?.string ?? e["id"]?.string ?? id, tool: e["tool"]?.string ?? e["name"]?.string ?? "",
-                                    summary: e["summary"]?.string ?? e["input"].flatMap { inputSummary($0) } ?? ""))
-        case "question":
-            return item(.question(requestId: e["requestId"]?.string ?? e["id"]?.string ?? id, text: e["text"]?.string ?? e["question"]?.string ?? ""))
-        case "diff":
-            return item(.diff(path: e["path"]?.string ?? "", patch: e["patch"]?.string ?? e["diff"]?.string ?? ""))
-        case "status":
-            return item(.status(text: e["text"]?.string ?? e["state"]?.string ?? ""))
-        default:
-            return []
-        }
-    }
-
-    static func inputSummary(_ input: JSON) -> String? {
-        if let s = input.string { return s }
-        for k in ["command", "file_path", "path", "pattern", "url", "description"] { if let v = input[k]?.string { return v } }
-        return nil
     }
 }
 
@@ -410,6 +414,7 @@ public final class MelonServices {
     public let account = MelonAccount()
     public let spaces = SyncedSpacesStore()
     public let environments = EnvironmentHub()
+    let runtime = ServicesRuntime()
 
     public init() {
         installImplementations(self)
