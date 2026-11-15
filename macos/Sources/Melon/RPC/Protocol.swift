@@ -83,6 +83,30 @@ struct Space: Codable, Identifiable, Hashable {
     var noteFolders: [String]
     var createdAt: Double
     var updatedAt: Double
+    /// Melon Cloud sync for this Space (opt-in; nil = local only). docs/MELON-MOBILE.md §2.
+    var sync: SpaceSync?
+
+    var isSynced: Bool { sync?.enabled == true }
+}
+
+/// A Space's sync configuration. `origin` "local" = this computer owns the Space and its environment; "remote" = a copy
+/// of a Space owned by another device (`ownerDeviceId`).
+struct SpaceSync: Codable, Hashable {
+    var enabled: Bool
+    var ownerDeviceId: String?
+    var enabledAt: Double?
+    var origin: String?
+    var detachedAt: Double?
+
+    var isOwnedHere: Bool { origin != "remote" }
+    var dict: [String: Any] {
+        var d: [String: Any] = ["enabled": enabled]
+        if let ownerDeviceId { d["ownerDeviceId"] = ownerDeviceId }
+        if let enabledAt { d["enabledAt"] = enabledAt }
+        if let origin { d["origin"] = origin }
+        if let detachedAt { d["detachedAt"] = detachedAt }
+        return d
+    }
 }
 
 /// Ambient per-Space status for the sidebar badges (§13.3).

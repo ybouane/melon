@@ -257,8 +257,10 @@ final class AppModel: ObservableObject {
     }
 
     func createSpace(id: String? = nil, name: String, folder: String?, icon: String? = nil, accent: String? = nil, accent2: String? = nil, background: String? = nil, ssh: String? = nil,
-                     profileId: String? = nil, importExtensionsFromDefault: Bool = false) {
+                     profileId: String? = nil, importExtensionsFromDefault: Bool = false, sync: SpaceSync? = nil,
+                     created: ((Space) -> Void)? = nil) {
         var params: [String: Any] = ["name": name]
+        if let sync { params["sync"] = sync.dict }
         if let id { params["id"] = id }
         if let folder, !folder.isEmpty {
             var fb: [String: Any] = ["path": folder]
@@ -272,6 +274,7 @@ final class AppModel: ObservableObject {
         if let profileId, !profileId.isEmpty { params["profileId"] = profileId }
         Telemetry.shared.track("space_create", ["folder": folder?.isEmpty == false, "remote": ssh?.isEmpty == false, "count": spaces.count + 1])
         Task {
+            let createdCallback = created
             let created = await client.tryCall("spaces.create", params: params, as: Space.self)
             // The Core assigns the final profileId (an own profile == the new space's id). Import the
             // Default profile's extensions into it now that we know it.
@@ -279,6 +282,7 @@ final class AppModel: ObservableObject {
                 _ = EngineBridge.shared.engine?.importExtensions?(intoProfileId: pid)
             }
             await refresh()
+            if let made = created, let done = createdCallback { done(made) }
         }
     }
 
