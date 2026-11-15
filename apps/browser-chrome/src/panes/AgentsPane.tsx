@@ -973,6 +973,39 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const caps = modelCaps(curModel?.harness ?? activePlatform?.id, curModel);
   const shownEffort = caps.efforts.includes(effort) ? effort : caps.efforts[caps.efforts.length - 1]!;
   const needsSetup = creating && activePlatform && (!activePlatform.available || activePlatform.health?.auth === "unauthenticated");
+  // While the setup card waits, notice an install or a sign-in finished elsewhere (the terminal the card opened) without
+  // anyone pressing Check again: a cheap status poll, plus a look whenever this tab comes back to the front. A change
+  // runs the full re-check, which brings the models and clears the card.
+  const waitingOn = needsSetup && activePlatform ? activePlatform.id : null;
+  const waitingInstalled = Boolean(activePlatform?.available);
+  useEffect(() => {
+    if (!waitingOn) return;
+    let stopped = false;
+    let busy = false;
+    const look = async () => {
+      if (busy || stopped || document.visibilityState === "hidden") return;
+      busy = true;
+      try {
+        const st = await client.call("agents.authStatus", { platform: waitingOn, ...(spaceId ? { spaceId } : {}) });
+        if (stopped) return;
+        if ((st.installed && !waitingInstalled) || st.signedIn === true) recheck();
+      } catch {
+        // the next tick tries again
+      } finally {
+        busy = false;
+      }
+    };
+    const timer = window.setInterval(look, 2500);
+    const onFront = () => void look();
+    window.addEventListener("focus", onFront);
+    document.addEventListener("visibilitychange", onFront);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFront);
+      document.removeEventListener("visibilitychange", onFront);
+    };
+  }, [waitingOn, waitingInstalled, client, spaceId, recheck]);
   const changedCount = git?.files.length ?? 0;
   const runningFor = current && busy ? duration(now - (current.turnStartedAt ?? current.startedAt)) : null;
 
