@@ -48,6 +48,8 @@ final class AppModel {
     var isAddressEntryActive = true
     /// The address field edits the current page (`false`) or opens a new tab (`true`).
     var addressOpensNewTab = true
+    /// Bumped to put the keyboard in the address field (it may already be on screen).
+    private(set) var addressFocusToken = 0
     var sheet: AppSheet?
     /// A split group whose views are being offered ("Select a view").
     var pendingPairURL: String?
@@ -227,6 +229,7 @@ final class AppModel {
     func showSearch(newTab: Bool) {
         addressOpensNewTab = newTab || currentPage == nil
         isAddressEntryActive = true
+        addressFocusToken += 1
     }
 
     /// The fresh search screen (Arc Search's launch state): no page, a focused field. Tabs are kept.
@@ -234,6 +237,7 @@ final class AppModel {
         route = nil
         addressOpensNewTab = true
         isAddressEntryActive = true
+        addressFocusToken += 1
     }
 
     func submit(_ text: String) {

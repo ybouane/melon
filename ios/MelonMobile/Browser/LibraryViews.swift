@@ -3,8 +3,9 @@ import QuickLook
 
 /// Opens a URL from a library list: in the current page when there is one, else as a new tab.
 @MainActor
-private func openFromLibrary(_ url: URL, model: AppModel, dismiss: DismissAction) {
-    dismiss()
+private func openFromLibrary(_ url: URL, model: AppModel) {
+    // Clear the sheet before closing the drawer, so the root doesn't pick the same sheet up again.
+    model.sheet = nil
     model.isDrawerPresented = false
     let space = model.isPrivateSelected ? AppModel.privateSpaceId : (model.isPhoneSelected ? AppModel.phoneSpaceId : model.selectedSpaceId)
     model.newTab(url: url, in: space)
@@ -25,7 +26,7 @@ struct HistoryView: View {
                 ForEach(groups, id: \.0) { day, entries in
                     Section(day) {
                         ForEach(entries) { e in
-                            Button { if let u = URL(string: e.url) { openFromLibrary(u, model: model, dismiss: dismiss) } } label: {
+                            Button { if let u = URL(string: e.url) { openFromLibrary(u, model: model) } } label: {
                                 LibraryRow(title: e.title.isEmpty ? e.url : e.title, subtitle: URLInput.display(URL(string: e.url)), url: URL(string: e.url))
                             }
                             .buttonStyle(.plain)
@@ -88,7 +89,7 @@ struct FavoritesView: View {
         NavigationStack {
             List {
                 ForEach(model.phone.favorites) { f in
-                    Button { if let u = URL(string: f.url) { openFromLibrary(u, model: model, dismiss: dismiss) } } label: {
+                    Button { if let u = URL(string: f.url) { openFromLibrary(u, model: model) } } label: {
                         LibraryRow(title: f.title.isEmpty ? f.url : f.title, subtitle: URLInput.display(URL(string: f.url)), url: URL(string: f.url))
                     }
                     .buttonStyle(.plain)
@@ -129,7 +130,7 @@ struct ArchiveView: View {
                     ForEach(model.phone.archive) { a in
                         Button {
                             let t = model.phone.restore(a)
-                            dismiss()
+                            model.sheet = nil
                             model.isDrawerPresented = false
                             model.open(.phone(t.id))
                         } label: {

@@ -113,6 +113,14 @@ struct AddressEntryView: View {
             focused = true
         }
         .onChange(of: text) { highlighted = 0 }
+        .onChange(of: model.addressFocusToken) {
+            if model.addressOpensNewTab { text = "" }
+            focused = true
+        }
+        .onChange(of: model.isDrawerPresented) { _, open in
+            // Back from the drawer onto the fresh search screen: ready to type again.
+            if !open, model.route == nil { focused = true }
+        }
     }
 
     @ViewBuilder private func background(_ theme: SpaceTheme) -> some View {

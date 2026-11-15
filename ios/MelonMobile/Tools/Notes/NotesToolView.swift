@@ -17,7 +17,6 @@ struct NotesToolView: View {
     @State private var query = ""
     @State private var creating = false
     @State private var newTitle = ""
-    @State private var path = NavigationPath()
 
     var body: some View {
         List {
