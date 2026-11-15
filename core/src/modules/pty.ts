@@ -244,7 +244,8 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       },
       "pty.list": async ({ spaceId }) => {
         await ctx.requireSpace(spaceId);
-        return [...terms.values()].map((t) => t.session);
+        // The Space's terminals, with the stable `sid` a tab (or another device) attaches by.
+        return [...terms.values()].filter((t) => t.spaceId === spaceId).map((t) => (t.sid ? { ...t.session, sid: t.sid } : t.session));
       },
     },
     onStreamData(streamId, data) {

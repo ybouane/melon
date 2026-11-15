@@ -14,6 +14,8 @@ export interface TerminalSession {
   title: string;
   alive: boolean;
   createdAt: number;
+  /** The stable session id a tab attaches by (`pty.create {sid}`), when it was given one. */
+  sid?: string;
 }
 
 export interface TerminalSize {
