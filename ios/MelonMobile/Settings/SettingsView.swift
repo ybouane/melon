@@ -1,0 +1,205 @@
+import SwiftUI
+import WebKit
+import MelonKit
+
+struct SettingsView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmClearData = false
+
+    var body: some View {
+        @Bindable var phone = model.phone
+        NavigationStack {
+            Form {
+                Section("Melon Account") {
+                    NavigationLink { AccountView() } label: {
+                        LabeledContent {
+                            Text(accountSummary).foregroundStyle(.secondary)
+                        } label: {
+                            Label("Account", systemImage: "person.crop.circle")
+                        }
+                    }
+                    LabeledContent {
+                        Text(syncSummary).foregroundStyle(.secondary)
+                    } label: {
+                        Label("Synced Spaces", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                }
+                Section {
+                    NavigationLink { PairView(initialLink: nil, embedded: true) } label: {
+                        Label("Pair a Computer", systemImage: "qrcode.viewfinder")
+                    }
+                } footer: {
+                    Text("Scan the pairing code Melon shows on your computer to reach its Spaces directly on your network.")
+                }
+                Section("Browsing") {
+                    Picker(selection: $phone.settings.searchEngine) {
+                        ForEach(SearchEngine.allCases) { Text($0.title).tag($0) }
+                    } label: {
+                        Label("Search Engine", systemImage: "magnifyingglass")
+                    }
+                    Toggle(isOn: $phone.settings.tintBrowserChrome) {
+                        Label("Tint Toolbar with Space Color", systemImage: "paintpalette")
+                    }
+                    Toggle(isOn: $phone.settings.autoArchive) {
+                        Label("Archive Tabs After 12 Hours", systemImage: "archivebox")
+                    }
+                }
+                Section("Privacy") {
+                    Button("Clear History", role: .destructive) { model.phone.clearHistory() }
+                    Button("Clear Cookies and Website Data", role: .destructive) { confirmClearData = true }
+                }
+                Section {
+                    LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .confirmationDialog("Clear cookies and website data for This Phone?", isPresented: $confirmClearData, titleVisibility: .visible) {
+                Button("Clear", role: .destructive) {
+                    let store = WKWebsiteDataStore.default()
+                    store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
+                }
+            } message: {
+                Text("You'll be signed out of websites on This Phone. Synced Spaces keep their own website data.")
+            }
+        }
+    }
+
+    private var accountSummary: String {
+        switch model.services?.account.state {
+        case .signedIn(let email, _): email
+        case .awaitingCode: "Waiting for code"
+        case .unavailable: "Unavailable"
+        case .signedOut: "Signed out"
+        case nil: model.isDemo ? "Demo" : "—"
+        }
+    }
+
+    private var syncSummary: String {
+        switch model.directory.syncStatus {
+        case .off: "Off"
+        case .syncing: "Syncing…"
+        case .upToDate(let at): "Up to date · \(RelativeTime.string(at))"
+        case .offline: "Offline"
+        case .failed(let why): why
+        }
+    }
+}
+
+/// Melon Cloud sign-in: email → 6-digit code → signed in.
+struct AccountView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var email = ""
+    @State private var code = ""
+    @State private var busy = false
+    @State private var error: String?
+    @FocusState private var focus: Field?
+    enum Field { case email, code }
+
+    var body: some View {
+        Form {
+            switch model.services?.account.state {
+            case .signedIn(let email, _):
+                Section {
+                    LabeledContent("Signed in as", value: email)
+                } footer: {
+                    Text("Spaces you choose to sync on your computer appear in the drawer. Private browsing is never synced.")
+                }
+                Section {
+                    Button("Sign Out", role: .destructive) {
+                        Task { await model.services?.account.signOut() }
+                    }
+                }
+            case .awaitingCode(let email):
+                Section {
+                    TextField("6-digit code", text: $code)
+                        .keyboardType(.numberPad)
+                        .textContentType(.oneTimeCode)
+                        .font(.title2.monospacedDigit())
+                        .focused($focus, equals: .code)
+                        .onChange(of: code) { _, v in
+                            code = String(v.filter(\.isNumber).prefix(6))
+                            if code.count == 6 { verify() }
+                        }
+                } header: {
+                    Text("Enter the code")
+                } footer: {
+                    Text("We sent a code to \(email).")
+                }
+                Section {
+                    Button { verify() } label: { busyLabel("Verify") }.disabled(code.count != 6 || busy)
+                    Button("Use a Different Email") { model.services?.account.cancelSignIn(); code = "" }
+                }
+            case .unavailable, nil:
+                Section {
+                    Text("Melon Cloud isn't configured in this build, so synced Spaces aren't available. You can still pair a computer on your network.")
+                        .foregroundStyle(.secondary)
+                }
+            case .signedOut:
+                Section {
+                    TextField("Email", text: $email)
+                        .keyboardType(.emailAddress)
+                        .textContentType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .focused($focus, equals: .email)
+                        .submitLabel(.continue)
+                        .onSubmit(start)
+                } header: {
+                    Text("Sign in to Melon")
+                } footer: {
+                    Text("We'll email you a sign-in code. Your synced Spaces, tabs and tools follow you to this phone.")
+                }
+                Section {
+                    Button { start() } label: { busyLabel("Continue") }.disabled(!email.contains("@") || busy)
+                }
+            }
+            if let error {
+                Section { Text(error).foregroundStyle(.red) }
+            } else if let last = model.services?.account.lastError {
+                Section { Text(last).foregroundStyle(.red) }
+            }
+        }
+        .navigationTitle("Account")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            if case .awaitingCode = model.services?.account.state { focus = .code } else { focus = .email }
+        }
+    }
+
+    private func busyLabel(_ title: String) -> some View {
+        HStack {
+            Text(title)
+            if busy { Spacer(); ProgressView() }
+        }
+    }
+
+    private func start() {
+        guard let account = model.services?.account, email.contains("@") else { return }
+        busy = true; error = nil
+        Task {
+            do { try await account.startSignIn(email: email.trimmingCharacters(in: .whitespaces)); focus = .code }
+            catch { self.error = error.localizedDescription }
+            busy = false
+        }
+    }
+
+    private func verify() {
+        guard let account = model.services?.account, code.count == 6, !busy else { return }
+        busy = true; error = nil
+        Task {
+            do {
+                try await account.verify(code: code)
+                Haptics.success()
+                await model.directory.refresh()
+            } catch {
+                self.error = error.localizedDescription
+                code = ""
+            }
+            busy = false
+        }
+    }
+}

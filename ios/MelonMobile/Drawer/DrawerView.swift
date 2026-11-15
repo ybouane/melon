@@ -1,0 +1,674 @@
+import SwiftUI
+import MelonKit
+
+/// The Spaces drawer: the universal hub. One page per Space (swipe between them), a fixed Space selector at the bottom.
+struct DrawerView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        @Bindable var model = model
+        let theme = model.theme(for: model.selectedSpaceId)
+        ZStack {
+            SpaceBackgroundView(theme: theme)
+                .id(model.selectedSpaceId)
+                .transition(.opacity)
+            TabView(selection: $model.selectedSpaceId) {
+                ForEach(model.spaceIds, id: \.self) { id in
+                    SpacePage(spaceId: id)
+                        .tag(id)
+                        .environment(\.colorScheme, model.theme(for: id).colorScheme)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: model.selectedSpaceId)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            SpaceSelector()
+                .environment(\.colorScheme, theme.colorScheme)
+        }
+        .onChange(of: model.selectedSpaceId) { Haptics.select() }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(.clear)
+        .presentationCornerRadius(34)
+        .appSheets(when: true)
+    }
+}
+
+// MARK: - One Space
+
+private struct SpacePage: View {
+    let spaceId: String
+    @Environment(AppModel.self) private var model
+    @State private var collapsed: Set<String>? = nil
+    @State private var splitPicker: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                SpaceHeader(spaceId: spaceId)
+                    .padding(.top, 22)
+                switch spaceId {
+                case AppModel.phoneSpaceId: phoneContent
+                case AppModel.privateSpaceId: privateContent
+                default: syncedContent
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 24)
+        }
+        .scrollIndicators(.hidden)
+        .refreshable { await model.directory.refresh() }
+    }
+
+    // MARK: This Phone
+
+    @ViewBuilder private var phoneContent: some View {
+        let tabs = model.phone.sortedTabs
+        let pinned = tabs.filter(\.pinned)
+        let loose = tabs.filter { !$0.pinned }
+        if !model.phone.favorites.isEmpty {
+            FavoritesStrip(favorites: model.phone.favorites)
+        }
+        if !pinned.isEmpty {
+            DrawerSection(title: "Pinned") {
+                ForEach(pinned) { PhoneTabRow(tab: $0) }
+            }
+        }
+        DrawerSection(title: "Tabs") {
+            ForEach(loose) { PhoneTabRow(tab: $0) }
+            NewTabRow(spaceId: spaceId)
+        }
+        if !model.phone.archive.isEmpty {
+            Button { model.sheet = .archive } label: {
+                Label("Archive · \(model.phone.archive.count)", systemImage: "archivebox")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    // MARK: Private
+
+    @ViewBuilder private var privateContent: some View {
+        DrawerSection(title: "Private tabs") {
+            ForEach(model.privateTabs) { PrivateTabRow(tab: $0) }
+            NewTabRow(spaceId: spaceId)
+        }
+        Button(role: .destructive) { model.exitPrivate(); model.isDrawerPresented = false } label: {
+            Label("Close Private Browsing", systemImage: "xmark")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.glass)
+        .controlSize(.large)
+        Text("Private tabs aren't saved, synced or added to history. Closing them clears their cookies and website data.")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 6)
+    }
+
+    // MARK: Synced
+
+    @ViewBuilder private var syncedContent: some View {
+        let s = DrawerSections.build(directory: model.directory, spaceId: spaceId)
+        if !s.favorites.isEmpty {
+            SyncedFavoritesStrip(tabs: s.favorites)
+        }
+        if !s.pinned.isEmpty {
+            DrawerSection(title: "Pinned") {
+                rows(s.pinned, depth: 0)
+            }
+        }
+        DrawerSection(title: "Tabs") {
+            rows(s.tabs, depth: 0)
+            NewTabRow(spaceId: spaceId)
+        }
+    }
+
+    private func isCollapsed(_ f: SyncedFolder) -> Bool {
+        collapsed.map { $0.contains(f.id) } ?? f.collapsed
+    }
+
+    private func toggle(_ f: SyncedFolder) {
+        var set = collapsed ?? Set(model.directory.folders(in: spaceId).filter(\.collapsed).map(\.id))
+        if set.contains(f.id) { set.remove(f.id) } else { set.insert(f.id) }
+        withAnimation(.snappy) { collapsed = set }
+    }
+
+    private func rows(_ rows: [DrawerSections.Row], depth: Int) -> AnyView {
+        AnyView(ForEach(rows) { row in
+            switch row {
+            case .tab(let tab):
+                SyncedTabRow(tab: tab)
+                    .padding(.leading, CGFloat(depth) * 16)
+            case .split(let layout, let leaves):
+                SplitRow(layout: layout, leaves: leaves, isPresented: Binding(
+                    get: { splitPicker == layout.id }, set: { splitPicker = $0 ? layout.id : nil }))
+                    .padding(.leading, CGFloat(depth) * 16)
+            case .folder(let folder, let children):
+                FolderRow(folder: folder, collapsed: isCollapsed(folder), count: children.count) { toggle(folder) }
+                    .padding(.leading, CGFloat(depth) * 16)
+                if !isCollapsed(folder) {
+                    self.rows(children, depth: depth + 1)
+                }
+            }
+        })
+    }
+}
+
+// MARK: - Header + menu
+
+private struct SpaceHeader: View {
+    let spaceId: String
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.name(for: spaceId))
+                    .font(.title2.bold())
+                    .lineLimit(1)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 8)
+            SpaceMenu(spaceId: spaceId)
+        }
+    }
+
+    private var subtitle: String? {
+        guard let space = model.directory.space(id: spaceId) else {
+            return spaceId == AppModel.privateSpaceId ? "Not saved or synced" : "On this phone only"
+        }
+        let owner = model.directory.ownerName(of: space) ?? "your computer"
+        return "\(owner) · \(EnvironmentStatusText.short(model.directory.status(for: spaceId)))"
+    }
+}
+
+enum EnvironmentStatusText {
+    static func short(_ s: EnvironmentStatus) -> String {
+        switch s {
+        case .notShared: "Not shared"
+        case .requestingAccess: "Waiting for access"
+        case .connecting: "Connecting…"
+        case .connected(let route):
+            switch route {
+            case .lan: "Connected"
+            case .tailscale: "Connected via Tailscale"
+            case .relay: "Connected via Melon Cloud"
+            }
+        case .offline: "Offline"
+        case .revoked: "Access removed"
+        }
+    }
+}
+
+struct SpaceMenu: View {
+    let spaceId: String
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Menu {
+            Section {
+                accountItem
+            }
+            if let space = model.directory.space(id: spaceId) {
+                Section("This Space") {
+                    Label("Running on \(model.directory.ownerName(of: space) ?? "your computer")", systemImage: "desktopcomputer")
+                    Label(EnvironmentStatusText.short(model.directory.status(for: spaceId)), systemImage: statusSymbol)
+                    Button("Reconnect", systemImage: "arrow.clockwise") { Task { await model.directory.reconnectAll() } }
+                }
+            }
+            Section {
+                if model.isPrivateActive {
+                    Button("Close Private Browsing", systemImage: "eye.slash") { model.exitPrivate(); model.isDrawerPresented = false }
+                } else {
+                    Button("Private Browsing", systemImage: "eye.slash") { model.enterPrivate(); model.isDrawerPresented = false }
+                }
+            }
+            Section {
+                Button("History", systemImage: "clock") { model.sheet = .history }
+                Button("Favorites", systemImage: "star") { model.sheet = .favorites }
+                Button("Downloads", systemImage: "arrow.down.circle") { model.sheet = .downloads }
+                Button("Archive", systemImage: "archivebox") { model.sheet = .archive }
+            }
+            if spaceId == AppModel.phoneSpaceId, model.phone.tabs.contains(where: { !$0.pinned }) {
+                Section {
+                    Button("Close All Tabs", systemImage: "xmark.square", role: .destructive) {
+                        model.phone.closeAllTabs()
+                        if case .web(.phone(let id)) = model.route, !model.exists(.phone(id)) { model.goHome() }
+                    }
+                }
+            }
+            Section {
+                Button("Settings", systemImage: "gearshape") { model.sheet = .settings }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.body.weight(.semibold))
+                .frame(width: 40, height: 40)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .accessibilityLabel("\(model.name(for: spaceId)) options")
+    }
+
+    @ViewBuilder private var accountItem: some View {
+        switch model.services?.account.state {
+        case .signedIn(let email, _):
+            Button { model.sheet = .account } label: { Label(email, systemImage: "person.crop.circle.fill") }
+        case .awaitingCode(let email):
+            Button { model.sheet = .account } label: { Label("Enter the code sent to \(email)", systemImage: "envelope.badge") }
+        case .unavailable:
+            Label("Melon Cloud unavailable", systemImage: "icloud.slash")
+        default:
+            Button { model.sheet = .account } label: { Label("Sign in to Melon", systemImage: "person.crop.circle") }
+        }
+    }
+
+    private var statusSymbol: String {
+        switch model.directory.status(for: spaceId) {
+        case .connected: "checkmark.circle"
+        case .connecting, .requestingAccess: "clock"
+        case .offline: "moon.zzz"
+        case .revoked, .notShared: "xmark.circle"
+        }
+    }
+}
+
+// MARK: - Sections and rows
+
+private struct DrawerSection<Content: View>: View {
+    var title: String
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title.uppercased())
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .tracking(0.6)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 4)
+                .accessibilityAddTraits(.isHeader)
+            content
+        }
+    }
+}
+
+/// The common look of a drawer row: glyph, title, the selected row on a soft glass plate.
+private struct RowChrome<Leading: View, Trailing: View>: View {
+    var title: String
+    var subtitle: String? = nil
+    var selected: Bool
+    @ViewBuilder var leading: Leading
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: 12) {
+            leading.frame(width: 22)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).lineLimit(1)
+                if let subtitle {
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 4)
+            trailing
+        }
+        .font(.body)
+        .padding(.horizontal, 10)
+        .frame(minHeight: 44)
+        .contentShape(.rect)
+        .background {
+            if selected {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(.white.opacity(0.001))
+                    .glassEffect(.regular, in: .rect(cornerRadius: 12, style: .continuous))
+            }
+        }
+    }
+}
+
+private struct PhoneTabRow: View {
+    var tab: LocalTab
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let ref = TabRef.phone(tab.id)
+        Button {
+            model.open(ref)
+            model.isDrawerPresented = false
+        } label: {
+            RowChrome(title: model.title(for: ref).isEmpty ? URLInput.display(URL(string: tab.url)) : model.title(for: ref),
+                      selected: model.currentRef == ref) {
+                Favicon(url: URL(string: tab.url))
+            } trailing: {
+                closeButton { model.close(ref) }
+            }
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button(tab.pinned ? "Unpin" : "Pin", systemImage: tab.pinned ? "pin.slash" : "pin") { model.phone.setPinned(!tab.pinned, id: tab.id) }
+            if let url = URL(string: tab.url) {
+                ShareLink(item: url)
+                Button("Copy Link", systemImage: "doc.on.doc") { UIPasteboard.general.url = url }
+            }
+            Button("Archive", systemImage: "archivebox") {
+                if model.currentRef == ref { model.close(ref) }
+                model.phone.archiveTab(id: tab.id)
+            }
+            Button("Close Tab", systemImage: "xmark", role: .destructive) { model.close(ref) }
+        }
+        .accessibilityHint("Opens the tab")
+    }
+}
+
+private struct PrivateTabRow: View {
+    var tab: LocalTab
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let ref = TabRef.privateTab(tab.id)
+        Button {
+            model.open(ref)
+            model.isDrawerPresented = false
+        } label: {
+            RowChrome(title: tab.title.isEmpty ? URLInput.display(URL(string: tab.url)) : tab.title, selected: model.currentRef == ref) {
+                Image(systemName: "eye.slash").foregroundStyle(.secondary)
+            } trailing: {
+                closeButton { model.close(ref) }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct SyncedTabRow: View {
+    var tab: SyncedTab
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Button {
+            model.open(synced: tab)
+        } label: {
+            RowChrome(title: tab.shownTitle, subtitle: subtitle, selected: isSelected) {
+                TabGlyph(tab: tab)
+            } trailing: {
+                if tab.toolKind == nil { closeButton { model.close(.synced(tab.id)) } }
+                else if tab.toolKind?.hasMobileView == false {
+                    Image(systemName: "desktopcomputer").font(.caption).foregroundStyle(.tertiary)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            if let url = tab.webURL {
+                ShareLink(item: url)
+                Button("Copy Link", systemImage: "doc.on.doc") { UIPasteboard.general.url = url }
+                Button("Close Tab", systemImage: "xmark", role: .destructive) { model.close(.synced(tab.id)) }
+            }
+        }
+    }
+
+    private var isSelected: Bool {
+        model.route == .web(.synced(tab.id)) || model.route == .tool(tabId: tab.id)
+    }
+
+    private var subtitle: String? {
+        if let url = tab.webURL, HostLocalURL.isHostLocal(url) { return URLInput.display(url) }
+        return nil
+    }
+}
+
+/// A split group: ONE row with a split glyph; tapping offers its views.
+private struct SplitRow: View {
+    var layout: SplitLayout
+    var leaves: [SyncedTab]
+    @Binding var isPresented: Bool
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Button { isPresented = true } label: {
+            RowChrome(title: leaves.map(\.shownTitle).joined(separator: " · "), selected: leaves.contains { leaf in
+                model.route == .web(.synced(leaf.id)) || model.route == .tool(tabId: leaf.id)
+            }) {
+                Image(systemName: layoutIsVertical ? "rectangle.split.1x2" : "rectangle.split.2x1")
+                    .font(.system(size: 15, weight: .medium))
+            } trailing: {
+                HStack(spacing: -4) {
+                    ForEach(leaves.prefix(3)) { TabGlyph(tab: $0, size: 14) }
+                }
+                .foregroundStyle(.secondary)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Split view: \(leaves.map(\.shownTitle).joined(separator: ", "))")
+        .accessibilityHint("Choose which view to open")
+        .popover(isPresented: $isPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+            SplitPicker(leaves: leaves) { leaf in
+                isPresented = false
+                model.open(synced: leaf)
+            }
+            .presentationCompactAdaptation(.popover)
+        }
+    }
+
+    private var layoutIsVertical: Bool {
+        if case .split(let vertical, _, _) = layout.tree { vertical } else { false }
+    }
+}
+
+/// "Select a view": each leaf of the split, in the layout's reading order. Opening one shows it alone, full screen;
+/// the desktop's layout is never changed.
+struct SplitPicker: View {
+    var leaves: [SyncedTab]
+    var pick: (SyncedTab) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Select a view")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .padding(.bottom, 6)
+            ForEach(leaves) { leaf in
+                Button { pick(leaf) } label: {
+                    HStack(spacing: 12) {
+                        TabGlyph(tab: leaf, size: 20)
+                        Text(leaf.shownTitle).lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 46)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.bottom, 8)
+        .frame(minWidth: 240, maxWidth: 320)
+    }
+}
+
+private struct FolderRow: View {
+    var folder: SyncedFolder
+    var collapsed: Bool
+    var count: Int
+    var toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            RowChrome(title: folder.name, selected: false) {
+                Image(systemName: collapsed ? "folder" : "folder.fill")
+                    .foregroundStyle(.secondary)
+            } trailing: {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(collapsed ? 0 : 90))
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Folder \(folder.name), \(count) items")
+        .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
+    }
+}
+
+private struct NewTabRow: View {
+    let spaceId: String
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Button {
+            model.selectedSpaceId = spaceId
+            model.isDrawerPresented = false
+            model.goHome()
+        } label: {
+            RowChrome(title: "New Tab", selected: false) {
+                Image(systemName: "plus").font(.body.weight(.medium))
+            } trailing: { EmptyView() }
+            .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+@MainActor
+private func closeButton(_ action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+        Image(systemName: "xmark")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .frame(width: 30, height: 30)
+            .contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel("Close tab")
+}
+
+// MARK: - Favorites strips
+
+private struct FavoritesStrip: View {
+    var favorites: [Favorite]
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
+            ForEach(favorites.prefix(8)) { fav in
+                Button {
+                    model.isDrawerPresented = false
+                    if let url = URL(string: fav.url) { model.newTab(url: url, in: AppModel.phoneSpaceId, title: fav.title) }
+                } label: {
+                    Favicon(url: URL(string: fav.url), size: 24)
+                        .frame(maxWidth: .infinity, minHeight: 54)
+                        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 16, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(fav.title)
+            }
+        }
+    }
+}
+
+private struct SyncedFavoritesStrip: View {
+    var tabs: [SyncedTab]
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
+            ForEach(tabs) { tab in
+                Button { model.open(synced: tab) } label: {
+                    TabGlyph(tab: tab, size: 24)
+                        .frame(maxWidth: .infinity, minHeight: 54)
+                        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 16, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tab.shownTitle)
+            }
+        }
+    }
+}
+
+// MARK: - Space selector
+
+/// The fixed bottom Space selector: icon + name per Space, the current one tinted with its accent.
+private struct SpaceSelector: View {
+    @Environment(AppModel.self) private var model
+    @Namespace private var glass
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 6) {
+                        ForEach(model.spaceIds, id: \.self) { id in
+                            item(id).id(id)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                }
+            }
+            .scrollIndicators(.hidden)
+            .onChange(of: model.selectedSpaceId) { _, id in
+                withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
+            }
+        }
+        .padding(.bottom, 4)
+    }
+
+    private func item(_ id: String) -> some View {
+        let selected = id == model.selectedSpaceId
+        let theme = model.theme(for: id)
+        return Button {
+            withAnimation(.snappy) { model.selectedSpaceId = id }
+        } label: {
+            HStack(spacing: 6) {
+                icon(id, size: 17)
+                if selected {
+                    Text(model.name(for: id))
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+            .padding(.horizontal, selected ? 14 : 10)
+            .frame(height: 44)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.tint(selected ? theme.accent.opacity(0.55) : nil).interactive(), in: .capsule)
+        .glassEffectID(id, in: glass)
+        .accessibilityLabel(model.name(for: id))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder private func icon(_ id: String, size: CGFloat) -> some View {
+        switch id {
+        case AppModel.phoneSpaceId: Image(systemName: "iphone").font(.system(size: size, weight: .semibold)).frame(width: size * 1.4, height: size * 1.4)
+        case AppModel.privateSpaceId: Image(systemName: "eye.slash").font(.system(size: size, weight: .semibold)).frame(width: size * 1.4, height: size * 1.4)
+        default:
+            let s = model.directory.space(id: id)
+            SpaceIcon(icon: s?.icon, name: s?.name ?? "", size: size)
+        }
+    }
+}
+
+#Preview("Drawer") {
+    let model = AppModel(services: nil, directory: DemoSpaceDirectory(), phone: PhoneStore(empty: true), isDemo: true)
+    model.selectedSpaceId = "melon"
+    return Color.black
+        .sheet(isPresented: .constant(true)) { DrawerView() }
+        .environment(model)
+}
