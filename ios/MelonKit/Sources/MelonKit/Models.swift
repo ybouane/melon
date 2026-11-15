@@ -67,6 +67,9 @@ public struct SyncedSpace: Identifiable, Hashable, Codable, Sendable {
     /// The Melon Cloud device id of the computer that owns the Space (and its environment).
     public var ownerDeviceId: String?
     public var environment: EnvironmentKind
+    /// Its owner stopped syncing it and kept the copies: this is now an independent copy (no further updates).
+    public var detached: Bool?
+    public var isDetached: Bool { detached == true }
 
     public init(id: String, name: String, icon: String? = nil, accent: String? = nil, accent2: String? = nil,
                 background: String? = nil, order: Double = 0, ownerDeviceId: String? = nil, environment: EnvironmentKind = .none) {

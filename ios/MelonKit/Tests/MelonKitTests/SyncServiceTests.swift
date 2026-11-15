@@ -85,9 +85,13 @@ final class MockCloud: URLProtocol, @unchecked Sendable {
     await sync.accountChanged()
     await sync.syncNow()
 
-    #expect(store.spaces.map(\.id) == ["S1"])   // detached hidden, purged dropped
+    // Detached ("keep existing copies") stays as an independent copy, marked; purged is dropped.
+    #expect(store.spaces.map(\.id) == ["S1", "D"])
+    #expect(store.spaces.first { $0.id == "D" }?.isDetached == true)
+    #expect(store.spaces.first { $0.id == "S1" }?.isDetached == false)
+    #expect(store.tabs(in: "D").map(\.id) == ["TD"])
     #expect(store.spaces.first?.environment == .local)
-    #expect(store.tabs.map(\.id) == ["T1", "X1"])
+    #expect(store.tabs(in: "S1").map(\.id) == ["T1", "X1"])
     #expect(store.ownerName(of: store.spaces[0]) == "Studio")
     let seen = MockCloud.seen.withLock { $0 }.filter { $0.host == "cloud.test" }
     #expect(seen.contains { $0.method == "POST" && $0.path == "/v1/purges/P/ack" })
@@ -123,6 +127,7 @@ final class MockCloud: URLProtocol, @unchecked Sendable {
     let sync2 = SyncService(api: api, store: store2, cacheFile: cache)
     MockCloud.routes.withLock { $0["cloud.test"] = [:] }        // every call fails now
     await sync2.accountChanged()
-    #expect(store2.tabs.map(\.id) == ["T1", "X1"])
+    #expect(store2.tabs(in: "S1").map(\.id) == ["T1", "X1"])
+    #expect(store2.spaces.first { $0.id == "D" }?.isDetached == true)     // the kept copy survives offline restarts too
     sync2.stop(clear: true)
 }

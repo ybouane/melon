@@ -104,7 +104,9 @@ final class EnvironmentService: EnvironmentImpl {
         guard await cloud?.tokens != nil else { throw MelonKitError.notSignedIn }
         var share = sync.shares[spaceId]
         if share?.state != .active { try? await sync.refreshShares(); share = sync.shares[spaceId] }
-        guard let share, share.state == .active else {
+        // A kept copy keeps the access it was given (stopping with "keep" revokes nothing); it just can't ask for new access.
+        let keptWithAccess = share?.state == .detached && sync.grant(for: spaceId)?.state == .active
+        guard let share, share.state == .active || keptWithAccess else {
             setStatus(spaceId, .notShared)
             throw MelonKitError.noAccess("This Space isn't shared from its computer.")
         }

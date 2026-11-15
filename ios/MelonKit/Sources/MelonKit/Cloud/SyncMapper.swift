@@ -19,8 +19,12 @@ enum SyncMapper {
         for (key, data) in records where key.hasPrefix("spaces/") {
             let id = String(key.dropFirst("spaces/".count))
             let share = shares[id]
-            if let share, share.state != .active { continue }         // detached / removed: never shown
-            if let s = space(id: id, data: data, share: share) { out.spaces.append(s); visible.insert(id) }
+            if let share, share.state == .removed { continue }        // removed everywhere: never shown
+            // Detached ("keep existing copies"): stays here as an independent copy that no longer updates.
+            if var s = space(id: id, data: data, share: share) {
+                if share?.state == .detached { s.detached = true }
+                out.spaces.append(s); visible.insert(id)
+            }
         }
         for (key, data) in records {
             let (col, id) = split(key)

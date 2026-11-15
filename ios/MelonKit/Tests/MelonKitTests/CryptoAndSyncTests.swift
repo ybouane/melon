@@ -118,12 +118,14 @@ func run(_ exe: String, _ args: [String], cwd: String? = nil) throws -> String {
     let detached = SpaceShare(spaceId: "D", ownerDeviceId: "dev_mac", environmentId: nil, state: .detached, epoch: 2)
     let snap = SyncMapper.build(records: records, shares: ["S1": share, "D": detached])
 
-    #expect(snap.spaces.map(\.id) == ["L", "S1"])
-    let s1 = snap.spaces[1]
+    // D's owner stopped syncing it and kept the copies: it stays as an independent copy, marked.
+    #expect(snap.spaces.map(\.id) == ["L", "S1", "D"])
+    #expect(snap.spaces.first { $0.id == "D" }?.isDetached == true)
+    let s1 = snap.spaces.first { $0.id == "S1" }!
     #expect(s1.name == "Melon" && s1.accent == "#ff8800" && s1.environment == .ssh && s1.ownerDeviceId == "dev_mac")
-    #expect(snap.spaces[0].environment == EnvironmentKind.none)       // legacy: no share doc → no environment
+    #expect(snap.spaces.first { $0.id == "L" }?.environment == EnvironmentKind.none)       // legacy: no share doc → no environment
     #expect(snap.folders == [SyncedFolder(id: "F1", spaceId: "S1", name: "Docs", collapsed: true, parentId: "F0", order: 1)])
-    #expect(!snap.tabs.contains { $0.spaceId == "D" })
+    #expect(snap.tabs.contains { $0.spaceId == "D" })   // a kept copy keeps its tabs
 
     let byId = Dictionary(uniqueKeysWithValues: snap.tabs.map { ($0.id, $0) })
     #expect(byId["X4"] == nil)
@@ -132,7 +134,7 @@ func run(_ exe: String, _ args: [String], cwd: String? = nil) throws -> String {
     #expect(byId["X1"]?.content == .tool(kind: .terminal, sid: "sid-1", runId: nil, path: nil))
     #expect(byId["X2"]?.content == .tool(kind: .agents, sid: nil, runId: "run-1", path: nil))
     #expect(byId["X3"]?.shownTitle == "main.swift")
-    #expect(snap.tabs.map(\.id) == ["T2", "T1", "X1", "X2", "X3"])
+    #expect(snap.tabs.filter { $0.spaceId == "S1" }.map(\.id) == ["T2", "T1", "X1", "X2", "X3"])
 
     let split = try #require(snap.splits["G1"])
     #expect(split.tree.leaves == ["T1", "X1", "T2"])

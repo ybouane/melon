@@ -171,7 +171,13 @@ final class SyncService: SyncImpl {
             if r["more"]?.bool != true { break }
         }
         if full {
-            for key in cache.records.keys where !seen.contains(key) && cache.outbox[key] == nil { cache.records[key] = nil }
+            // A kept copy (owner stopped syncing, "keep existing copies") was forgotten on the server on purpose: keep it.
+            let kept = Set(cache.shares.filter { $0.state == .detached }.map(\.spaceId))
+            for (key, rec) in cache.records where !seen.contains(key) && cache.outbox[key] == nil {
+                let sid = key.hasPrefix("spaces/") ? String(key.dropFirst("spaces/".count)) : rec.data?["spaceId"]?.string
+                if let sid, kept.contains(sid) { continue }
+                cache.records[key] = nil
+            }
             rebuild()
         }
         save()
