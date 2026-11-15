@@ -67,7 +67,7 @@ struct KeyCombo: Codable, Hashable {
         if flags.contains(.option) { s += "⌥" }
         if flags.contains(.shift) { s += "⇧" }
         if flags.contains(.command) { s += "⌘" }
-        return s + (key.count == 1 ? key.uppercased() : key)
+        return s + (key.count == 1 ? Self.shown(key, flags).uppercased() : key)
     }
 
     /// The same combo as an NSMenuItem key equivalent (empty for keys a menu can't show).
@@ -80,8 +80,13 @@ struct KeyCombo: Codable, Hashable {
         case "⇥": return "\t"
         case "↩": return "\r"
         case "Space": return " "
-        default: return key.count == 1 ? key : ""
+        default: return key.count == 1 ? Self.shown(key, flags) : ""
         }
+    }
+
+    /// ⌘= is zoom's key, but Chrome, Safari and Arc all call it ⌘+ (the key's other face), so it's shown as +.
+    private static func shown(_ key: String, _ flags: NSEvent.ModifierFlags) -> String {
+        key == "=" && !flags.contains(.shift) ? "+" : key
     }
 
     private static let specialKeys: [UInt16: String] = [
@@ -201,8 +206,10 @@ final class Shortcuts: ObservableObject {
     /// The command a key runs. When two share a key (a conflict Settings flags), the first in the list wins.
     func command(for combo: KeyCombo) -> ShortcutCommand? {
         if let c = commands.first(where: { self.combo(for: $0.id) == combo }) { return c }
-        // ⌘+ is typed as ⇧⌘=, and means the same as ⌘=.
+        // ⌘+ means the same as ⌘=: on US-style keyboards it's typed as ⇧⌘=, and on layouts where + has its own key
+        // (French, Swiss, Nordic…) the key itself reads "+", with or without ⇧.
         if combo.key == "=", combo.flags.contains(.shift) { return command(for: KeyCombo("=", combo.flags.subtracting(.shift))) }
+        if combo.key == "+" { return command(for: KeyCombo("=", combo.flags.subtracting(.shift))) }
         return nil
     }
 
