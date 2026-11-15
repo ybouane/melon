@@ -62,7 +62,7 @@ enum SpaceEditor {
             onLivePreview: { hex, hex2, background in
                 if let id = space?.id ?? model.activeSpaceId { model.previewAccent(id, hex, hex2: hex2, background: background) }
             },
-            onSave: { name, icon, accent, hex2, background, folder, ssh, profileId, importExtensions in
+            onSave: { name, icon, accent, hex2, background, folder, ssh, profileId, importExtensions, sync in
                 if let space {
                     var patch: [String: Any] = ["name": name, "accent": accent, "icon": icon,
                                                 "accent2": hex2 ?? NSNull(), "background": background ?? NSNull()]
@@ -75,13 +75,19 @@ enum SpaceEditor {
                         patch["folder"] = NSNull()    // cleared → folder-less (browse) space
                     }
                     model.updateSpace(space.id, patch)
+                    switch sync {
+                    case .enable: CloudSync.shared.enableSync(space.id)
+                    case .stop(let mode): CloudSync.shared.stopSync(space.id, mode: mode)
+                    case .unchanged: break
+                    }
                     // Existing space: the profileId is already resolved (own == the space id), so import now.
                     if importExtensions, let pid = profileId ?? (space.profileId.isEmpty ? nil : space.profileId) {
                         _ = EngineBridge.shared.engine?.importExtensions?(intoProfileId: pid)
                     }
                 } else {
                     model.createSpace(name: name, folder: folder, icon: icon, accent: accent, accent2: hex2, background: background, ssh: ssh,
-                                      profileId: profileId, importExtensionsFromDefault: importExtensions)
+                                      profileId: profileId, importExtensionsFromDefault: importExtensions,
+                                      created: sync == .enable ? { made in CloudSync.shared.enableSync(made.id) } : nil)
                 }
                 model.endLivePreview()
                 dismiss()
@@ -180,8 +186,15 @@ private struct SpaceEditorView: View {
     let space: Space?
     @ObservedObject var model: AppModel
     var onLivePreview: (_ hex: String, _ hex2: String?, _ background: String?) -> Void
-    var onSave: (_ name: String, _ icon: String, _ accent: String, _ hex2: String?, _ background: String?, _ folder: String?, _ ssh: String?, _ profileId: String?, _ importExtensions: Bool) -> Void
+    var onSave: (_ name: String, _ icon: String, _ accent: String, _ hex2: String?, _ background: String?, _ folder: String?, _ ssh: String?, _ profileId: String?, _ importExtensions: Bool, _ sync: SpaceSyncChange) -> Void
     var onCancel: () -> Void
+
+    /// "Sync this Space". New Spaces start local only.
+    @State private var syncOn: Bool
+    /// The answer to "Stop syncing?" (applied on Save, like every other field).
+    @State private var stopMode: CloudSync.StopMode?
+    @State private var confirmingStop = false
+    @ObservedObject private var account = CloudAccount.shared
 
     @State private var name: String
     @State private var icon: String
@@ -207,7 +220,8 @@ private struct SpaceEditorView: View {
     @State private var bg: SpaceBackground
 
     init(space: Space?, model: AppModel, onLivePreview: @escaping (String, String?, String?) -> Void,
-         onSave: @escaping (String, String, String, String?, String?, String?, String?, String?, Bool) -> Void, onCancel: @escaping () -> Void) {
+         onSave: @escaping (String, String, String, String?, String?, String?, String?, String?, Bool, SpaceSyncChange) -> Void, onCancel: @escaping () -> Void) {
+        _syncOn = State(initialValue: space?.isSynced ?? false)
         _hex2 = State(initialValue: space?.accent2?.replacingOccurrences(of: "#", with: ""))
         _bg = State(initialValue: SpaceBackground(raw: space?.background) ?? Prefs.shared.background)
         self.space = space; self.model = model; self.onLivePreview = onLivePreview
@@ -276,6 +290,7 @@ private struct SpaceEditorView: View {
                     section("Icon") { iconPicker }
                     section("Profile") { profilePicker }
                     folderDisclosure.id("folder")
+                    if CloudConfig.enabled { section("Synchronization") { syncSection } }
                 }
                 .padding(.horizontal, 24).padding(.bottom, 18)
             }
@@ -306,7 +321,7 @@ private struct SpaceEditorView: View {
                     if profileId == "__own__" { pid = space?.id ?? "__own__" }
                     else if profileId.isEmpty { pid = defaultProfileId }
                     else { pid = profileId }
-                    onSave(nm, icon, accentHex, hex2, bg.raw, f.folder, f.ssh, pid, importExt && profileIsScoped)
+                    onSave(nm, icon, accentHex, hex2, bg.raw, f.folder, f.ssh, pid, importExt && profileIsScoped, syncChange)
                 } label: { Text(space == nil ? "Create Space" : "Save").frame(minWidth: 96) }
                     .buttonStyle(SoftButton(prominent: true)).keyboardShortcut(.defaultAction)
             }
@@ -316,6 +331,7 @@ private struct SpaceEditorView: View {
         }
         .frame(width: 500, height: 640)
         .background(DialogTheme.bg)
+        .overlay { if confirmingStop { stopConfirmation } }
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
         // Reflect the colour LIVE on the window behind the floating card as the wheel/brightness changes.
@@ -400,6 +416,106 @@ private struct SpaceEditorView: View {
             guard !nm.isEmpty else { return }
             Task { if let p = await model.createProfile(nm) { profileId = p.id } }
         }
+    }
+
+    // MARK: Synchronization
+
+    private var wasSynced: Bool { space?.isSynced ?? false }
+    /// A copy of a Space another computer owns: stopping here only unlinks this computer's copy.
+    private var isCopy: Bool { space?.sync?.isOwnedHere == false }
+
+    private var syncChange: SpaceSyncChange {
+        if syncOn && !wasSynced { return .enable }
+        if !syncOn && wasSynced { return .stop(stopMode ?? (isCopy ? .detachHere : .keepCopies)) }
+        return .unchanged
+    }
+
+    private var syncSection: some View {
+        let signedIn = account.session != nil
+        return VStack(alignment: .leading, spacing: 8) {
+            DialogCard {
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(DialogTheme.secondary).frame(width: 18)
+                    Text("Sync this Space").font(.system(size: 13)).foregroundStyle(DialogTheme.text)
+                    Spacer()
+                    Toggle("", isOn: Binding(get: { syncOn }, set: { on in
+                        if !on && wasSynced && !isCopy { confirmingStop = true; return }   // ask what happens to the copies
+                        if !on && wasSynced && isCopy { stopMode = .detachHere }
+                        if on { stopMode = nil }
+                        syncOn = on
+                    }))
+                    .toggleStyle(.switch).controlSize(.small).labelsHidden()
+                    .disabled(!signedIn && !syncOn)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 10)
+            }
+            Text(syncFootnote(signedIn: signedIn))
+                .font(.system(size: 11.5)).foregroundStyle(DialogTheme.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func syncFootnote(signedIn: Bool) -> String {
+        if !signedIn && !syncOn { return "Sign in to Melon in Settings ▸ Account & Sync to make Spaces available on your other devices." }
+        if isCopy && syncOn { return "This Space syncs from another of your devices, which owns it and its environment." }
+        if wasSynced && !syncOn {
+            switch stopMode {
+            case .removeEverywhere?: return "When you save, this Space stops syncing and is removed from your other devices. Their access to its environment is revoked."
+            case .detachHere?: return "When you save, this copy stops syncing and stays on this computer as it is."
+            default: return "When you save, this Space stops syncing. Copies on other devices are kept, and access they were given isn't revoked."
+            }
+        }
+        return "Make this Space, its tabs, and its connected environment available on your other Melon devices. Off keeps everything on this computer."
+    }
+
+    private var stopConfirmation: some View {
+        let spaceName = space?.name ?? "this Space"
+        return ZStack {
+            Color.black.opacity(0.45)
+            VStack(spacing: 14) {
+                Text("Stop syncing \(spaceName)?").font(.system(size: 16, weight: .semibold)).foregroundStyle(DialogTheme.text)
+                Text("This Space will stop syncing from this computer.\nWhat should happen to copies already on other devices?")
+                    .font(.system(size: 12.5)).foregroundStyle(DialogTheme.secondary).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                VStack(spacing: 8) {
+                    stopChoice("Keep existing copies",
+                               "They become independent. Access already given to them isn't revoked.") {
+                        stopMode = .keepCopies; syncOn = false; confirmingStop = false
+                    }
+                    stopChoice("Remove from all devices",
+                               "Revokes their access to its environment now, and deletes the copies as each device connects. The Space stays here.",
+                               destructive: true) {
+                        stopMode = .removeEverywhere; syncOn = false; confirmingStop = false
+                    }
+                }
+                Button("Cancel") { confirmingStop = false }
+                    .buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(DialogTheme.secondary)
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(22)
+            .frame(width: 360)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(DialogTheme.card))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(DialogTheme.stroke, lineWidth: 1))
+            .shadow(color: .black.opacity(0.4), radius: 24, y: 10)
+        }
+    }
+
+    private func stopChoice(_ title: String, _ detail: String, destructive: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(destructive ? Color(red: 1, green: 0.45, blue: 0.42) : DialogTheme.text)
+                Text(detail).font(.system(size: 11.5)).foregroundStyle(DialogTheme.secondary)
+                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DialogTheme.cardHi))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(DialogTheme.stroke, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func section<C: View>(_ title: String, reset: (() -> Void)? = nil, @ViewBuilder _ content: () -> C) -> some View {
@@ -790,4 +906,10 @@ extension NSColor {
         return String(format: "%02X%02X%02X", Int((c.redComponent * 255).rounded()),
                       Int((c.greenComponent * 255).rounded()), Int((c.blueComponent * 255).rounded()))
     }
+}
+
+/// What Save does to a Space's sync.
+enum SpaceSyncChange: Equatable {
+    case unchanged, enable
+    case stop(CloudSync.StopMode)
 }
