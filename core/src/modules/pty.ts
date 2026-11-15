@@ -14,6 +14,15 @@ import { logWarn } from "../log.js";
 import { openText, sealText } from "../secrets-store.js";
 import { isSafeSshHost, sshBin } from "../remote/ssh.js";
 import { sshEnv } from "../remote/sshAuth.js";
+
+/**
+ * A shell's environment with a UTF-8 locale. An app opened from the Finder or the Dock gets no LANG (Terminal.app sets
+ * its own), and without one zsh treats every non-ASCII byte as unprintable: typed accents, emoji and pasted text break.
+ */
+export function withUtf8Locale(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  if (env.LC_ALL || env.LC_CTYPE || env.LANG) return env;
+  return { ...env, LANG: "en_US.UTF-8" };
+}
 import type { CoreModule, ModuleFactory } from "./module.js";
 import { createReconnectingPty, remoteShellCommand, type IPtyLike, type PtyConnStatus } from "./remote-pty.js";
 
@@ -148,7 +157,7 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
                   remoteCmd,
                 ],
                 // A signed-in host's password prompt is answered by the askpass helper instead of shown in the terminal.
-                { name: "xterm-256color", cols: c, rows: r, cwd: processEnv.HOME ?? ".", env: sshEnv(remote, processEnv) },
+                { name: "xterm-256color", cols: c, rows: r, cwd: processEnv.HOME ?? ".", env: withUtf8Locale(sshEnv(remote, processEnv)) },
               ),
           });
           sessionCwd = rp || "~";
@@ -156,7 +165,7 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         } else {
           const dir = cwd ? ctx.resolveInSpace(space, cwd) : (space.folder?.path ?? processEnv.HOME ?? ".");
           const sh = shell ?? processEnv.SHELL ?? "/bin/zsh";
-          p = lib.spawn(sh, [], { name: "xterm-color", cols, rows, cwd: dir, env: processEnv });
+          p = lib.spawn(sh, [], { name: "xterm-color", cols, rows, cwd: dir, env: withUtf8Locale(processEnv) });
           sessionCwd = dir;
           sessionShell = sh;
         }
