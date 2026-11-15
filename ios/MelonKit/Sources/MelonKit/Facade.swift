@@ -1,0 +1,417 @@
+import Foundation
+import Observation
+
+// The surface the app's UI uses. Signatures here are a contract between the UI (ios/MelonMobile) and the
+// implementation (the rest of MelonKit): change a signature only together with its callers.
+
+public enum MelonKitError: Error, LocalizedError, Sendable {
+    case notImplemented(String)
+    case notSignedIn
+    case cloudUnavailable
+    case server(code: String, message: String)
+    case noAccess(String)
+    case offline(String)
+    case identityMismatch
+    case protocolError(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .notImplemented(let what): "\(what) isn't available yet."
+        case .notSignedIn: "Sign in to Melon to see your synced Spaces."
+        case .cloudUnavailable: "Melon Cloud isn't configured in this build."
+        case .server(_, let message): message
+        case .noAccess(let why): why
+        case .offline(let why): why
+        case .identityMismatch: "This computer's identity changed. Pair it again."
+        case .protocolError(let why): why
+        }
+    }
+}
+
+// MARK: - JSON
+
+/// Dynamic JSON for RPC params/results and event payloads.
+public enum JSON: Hashable, Sendable, Codable, ExpressibleByDictionaryLiteral, ExpressibleByArrayLiteral,
+    ExpressibleByStringLiteral, ExpressibleByIntegerLiteral, ExpressibleByBooleanLiteral, ExpressibleByNilLiteral {
+    case null, bool(Bool), number(Double), string(String), array([JSON]), object([String: JSON])
+
+    public init(dictionaryLiteral elements: (String, JSON)...) { self = .object(Dictionary(elements, uniquingKeysWith: { $1 })) }
+    public init(arrayLiteral elements: JSON...) { self = .array(elements) }
+    public init(stringLiteral value: String) { self = .string(value) }
+    public init(integerLiteral value: Int) { self = .number(Double(value)) }
+    public init(booleanLiteral value: Bool) { self = .bool(value) }
+    public init(nilLiteral: ()) { self = .null }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let b = try? c.decode(Bool.self) { self = .bool(b) }
+        else if let n = try? c.decode(Double.self) { self = .number(n) }
+        else if let s = try? c.decode(String.self) { self = .string(s) }
+        else if let a = try? c.decode([JSON].self) { self = .array(a) }
+        else { self = .object(try c.decode([String: JSON].self)) }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .null: try c.encodeNil()
+        case .bool(let b): try c.encode(b)
+        case .number(let n): try c.encode(n)
+        case .string(let s): try c.encode(s)
+        case .array(let a): try c.encode(a)
+        case .object(let o): try c.encode(o)
+        }
+    }
+
+    public subscript(key: String) -> JSON? { if case .object(let o) = self { o[key] } else { nil } }
+    public subscript(index: Int) -> JSON? { if case .array(let a) = self, a.indices.contains(index) { a[index] } else { nil } }
+    public var string: String? { if case .string(let s) = self { s } else { nil } }
+    public var number: Double? { if case .number(let n) = self { n } else { nil } }
+    public var int: Int? { number.map { Int($0) } }
+    public var bool: Bool? { if case .bool(let b) = self { b } else { nil } }
+    public var array: [JSON]? { if case .array(let a) = self { a } else { nil } }
+    public var object: [String: JSON]? { if case .object(let o) = self { o } else { nil } }
+
+    /// Decode into a Codable type (round-trips through JSONEncoder).
+    public func decode<T: Decodable>(_ type: T.Type) throws -> T {
+        try JSONDecoder().decode(T.self, from: JSONEncoder().encode(self))
+    }
+
+    public static func from<T: Encodable>(_ value: T) throws -> JSON {
+        try JSONDecoder().decode(JSON.self, from: JSONEncoder().encode(value))
+    }
+}
+
+// MARK: - Account
+
+@Observable @MainActor
+public final class MelonAccount {
+    public enum State: Equatable, Sendable {
+        case unavailable                // no cloud configured in this build
+        case signedOut
+        case awaitingCode(email: String)
+        case signedIn(email: String, deviceId: String)
+    }
+
+    public internal(set) var state: State = .signedOut
+    public internal(set) var lastError: String?
+
+    /// Set by the implementation (Cloud/AccountService.swift).
+    @ObservationIgnored var impl: AccountImpl?
+
+    public init() {}
+
+    public func startSignIn(email: String) async throws { try await requireImpl().startSignIn(email: email, account: self) }
+    public func verify(code: String) async throws { try await requireImpl().verify(code: code, account: self) }
+    public func cancelSignIn() { state = .signedOut }
+    public func signOut() async { await impl?.signOut(account: self) }
+
+    private func requireImpl() throws -> AccountImpl {
+        guard let impl else { throw MelonKitError.cloudUnavailable }
+        return impl
+    }
+}
+
+@MainActor protocol AccountImpl: AnyObject {
+    func startSignIn(email: String, account: MelonAccount) async throws
+    func verify(code: String, account: MelonAccount) async throws
+    func signOut(account: MelonAccount) async
+}
+
+// MARK: - Synced Spaces
+
+public enum SyncStatus: Equatable, Sendable {
+    case off            // signed out / unavailable
+    case syncing
+    case upToDate(at: Date)
+    case offline
+    case failed(String)
+}
+
+/// The desktop Spaces the user chose to sync, with their tabs, folders and split layouts, kept live.
+@Observable @MainActor
+public final class SyncedSpacesStore {
+    public internal(set) var spaces: [SyncedSpace] = []
+    public internal(set) var tabs: [SyncedTab] = []
+    public internal(set) var folders: [SyncedFolder] = []
+    public internal(set) var splits: [String: SplitLayout] = [:]
+    public internal(set) var shares: [String: SpaceShare] = [:]
+    public internal(set) var status: SyncStatus = .off
+    /// Account device names by id ("Yassine's MacBook Pro"), for "Running on …".
+    public internal(set) var deviceNames: [String: String] = [:]
+
+    @ObservationIgnored var impl: SyncImpl?
+
+    public init() {}
+
+    public func tabs(in spaceId: String) -> [SyncedTab] {
+        tabs.filter { $0.spaceId == spaceId }.sorted { $0.order < $1.order }
+    }
+    public func folders(in spaceId: String) -> [SyncedFolder] {
+        folders.filter { $0.spaceId == spaceId }.sorted { $0.order < $1.order }
+    }
+    /// The split group a tab belongs to (nil for a single-view tab).
+    public func split(of tab: SyncedTab) -> SplitLayout? { tab.splitId.flatMap { splits[$0] } }
+    /// The tabs of a split group, in the layout's reading order.
+    public func leaves(of split: SplitLayout) -> [SyncedTab] {
+        let byId = Dictionary(tabs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return split.tree.leaves.compactMap { byId[$0] }
+    }
+    public func ownerName(of space: SyncedSpace) -> String? { space.ownerDeviceId.flatMap { deviceNames[$0] } }
+
+    public func refresh() async { await impl?.refresh(store: self) }
+
+    /// Web tab edits made on the phone in a synced Space (they sync back to the desktop). Tool tabs and split layouts are
+    /// never written from the phone.
+    public func openWebTab(spaceId: String, url: String, title: String) -> SyncedTab? { impl?.openWebTab(spaceId: spaceId, url: url, title: title, store: self) }
+    public func updateWebTab(id: String, url: String, title: String) { impl?.updateWebTab(id: id, url: url, title: title, store: self) }
+    public func closeTab(id: String) { impl?.closeTab(id: id, store: self) }
+}
+
+@MainActor protocol SyncImpl: AnyObject {
+    func refresh(store: SyncedSpacesStore) async
+    func openWebTab(spaceId: String, url: String, title: String, store: SyncedSpacesStore) -> SyncedTab?
+    func updateWebTab(id: String, url: String, title: String, store: SyncedSpacesStore)
+    func closeTab(id: String, store: SyncedSpacesStore)
+}
+
+// MARK: - Environments
+
+public enum EnvironmentStatus: Equatable, Sendable {
+    case notShared                      // Space has no active share
+    case requestingAccess               // grant pending on the owner computer
+    case connecting
+    case connected(route: Route.Kind)
+    case offline(String)                // owner unreachable (asleep, no route)
+    case revoked
+}
+
+/// Connections to the computers that own synced Spaces, one per environment, shared by every tool view of that Space.
+@Observable @MainActor
+public final class EnvironmentHub {
+    public internal(set) var statuses: [String: EnvironmentStatus] = [:]   // by spaceId
+
+    @ObservationIgnored var impl: EnvironmentImpl?
+
+    public init() {}
+
+    public func status(for spaceId: String) -> EnvironmentStatus { statuses[spaceId] ?? .notShared }
+
+    /// The live session for a Space's environment: requests access if needed, connects over the best route, resumes events.
+    public func session(for spaceId: String) async throws -> RemoteSession {
+        guard let impl else { throw MelonKitError.cloudUnavailable }
+        return try await impl.session(for: spaceId, hub: self)
+    }
+
+    /// Pair directly from a `melon-pair://` link or QR code (LAN/Tailscale), outside the cloud grant flow.
+    public func pair(url: String) async throws {
+        guard let impl else { throw MelonKitError.cloudUnavailable }
+        try await impl.pair(url: url, hub: self)
+    }
+
+    public func reconnectAll() async { await impl?.reconnectAll(hub: self) }
+}
+
+@MainActor protocol EnvironmentImpl: AnyObject {
+    func session(for spaceId: String, hub: EnvironmentHub) async throws -> RemoteSession
+    func pair(url: String, hub: EnvironmentHub) async throws
+    func reconnectAll(hub: EnvironmentHub) async
+}
+
+/// A bus event from the environment (`agent.event`, `git.changed`, `fs.changed`, `pty.exited`, …).
+public struct RemoteEvent: Sendable {
+    public var name: String
+    public var payload: JSON
+    public var seq: Int
+    public init(name: String, payload: JSON, seq: Int) { self.name = name; self.payload = payload; self.seq = seq }
+}
+
+/// One authenticated connection to an environment (Core). Thread-safe; survives route changes and reconnects.
+public protocol RemoteSession: AnyObject, Sendable {
+    var environmentId: String { get }
+    /// Call an RPC method; params/results are the Core's JSON shapes (packages/rpc-protocol/src/methods.ts).
+    func call(_ method: String, _ params: JSON) async throws -> JSON
+    /// Live bus events. After a reconnect with a gap, a synthetic `RemoteEvent(name: "melon.resync")` tells views to refetch.
+    func events() -> AsyncStream<RemoteEvent>
+    /// Attach to (or start) a terminal. `resize: false` attaches without changing the shared PTY's size.
+    func terminal(spaceId: String, sid: String?, cols: Int, rows: Int, resize: Bool) async throws -> TerminalStream
+}
+
+/// A shared PTY: the same session the desktop shows.
+public protocol TerminalStream: AnyObject, Sendable {
+    var id: String { get }
+    var cols: Int { get }
+    var rows: Int { get }
+    /// Bounded scrollback at attach time (≤256 KB), then live output.
+    var scrollback: String { get }
+    func output() -> AsyncStream<String>
+    func send(_ text: String)
+    func resize(cols: Int, rows: Int) async
+    func close()
+}
+
+// MARK: - Typed tool shapes (packages/types)
+
+public struct GitStatus: Codable, Hashable, Sendable {
+    public struct File: Codable, Hashable, Sendable { public var path: String; public var worktree: String; public var index: String }
+    public var branch: String?
+    public var upstream: String?
+    public var ahead: Int
+    public var behind: Int
+    public var dirty: Bool
+    public var files: [File]
+}
+
+public struct GitBranch: Codable, Hashable, Sendable { public var name: String; public var current: Bool; public var upstream: String? }
+
+public struct GitFileDiff: Codable, Hashable, Sendable {
+    public struct Hunk: Codable, Hashable, Sendable {
+        public struct Line: Codable, Hashable, Sendable { public var kind: String; public var content: String }
+        public var header: String
+        public var oldStart: Int, oldLines: Int, newStart: Int, newLines: Int
+        public var lines: [Line]
+    }
+    public var path: String
+    public var oldPath: String?
+    public var hunks: [Hunk]
+    public var binary: Bool?
+}
+
+public struct GitCommitInfo: Codable, Hashable, Sendable { public var hash: String; public var shortHash: String; public var author: String; public var date: String; public var subject: String }
+
+public struct FsEntry: Codable, Hashable, Sendable, Identifiable {
+    public var path: String
+    public var name: String
+    public var kind: String   // "file" | "dir" | "symlink"
+    public var size: Double?
+    public var mtime: Double?
+    public var git: String?
+    public var id: String { path }
+    public var isDirectory: Bool { kind == "dir" }
+}
+
+public struct AgentRun: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var spaceId: String
+    public var adapter: String
+    public var model: String?
+    public var permissionMode: String?
+    public var cwd: String
+    public var state: String
+    public var title: String?
+    public var startedAt: Double?
+    public var endedAt: Double?
+}
+
+/// One entry of an agent conversation, normalized from the Core's AgentEvent union (`t`).
+public struct AgentItem: Hashable, Sendable, Identifiable {
+    public enum Kind: Hashable, Sendable {
+        case message(role: String, text: String)
+        case thinking(text: String)
+        case toolCall(id: String, name: String, summary: String)
+        case toolResult(id: String, text: String, isError: Bool)
+        case permission(requestId: String, tool: String, summary: String)
+        case question(requestId: String, text: String)
+        case diff(path: String, patch: String)
+        case status(text: String)
+    }
+    public var id: String
+    public var seq: Int
+    public var kind: Kind
+    public var at: Date?
+    public init(id: String, seq: Int, kind: Kind, at: Date?) { self.id = id; self.seq = seq; self.kind = kind; self.at = at }
+}
+
+// MARK: - Typed calls
+
+public extension RemoteSession {
+    func gitStatus(spaceId: String) async throws -> GitStatus { try await call("git.status", ["spaceId": .string(spaceId)]).decode(GitStatus.self) }
+    func gitBranches(spaceId: String) async throws -> [GitBranch] { try await call("git.branches", ["spaceId": .string(spaceId)]).decode([GitBranch].self) }
+    func gitDiff(spaceId: String, path: String?, staged: Bool) async throws -> [GitFileDiff] {
+        var p: [String: JSON] = ["spaceId": .string(spaceId), "staged": .bool(staged)]
+        if let path { p["path"] = .string(path) }
+        return try await call("git.diff", .object(p)).decode([GitFileDiff].self)
+    }
+    func gitStage(spaceId: String, paths: [String]) async throws { _ = try await call("git.stage", ["spaceId": .string(spaceId), "paths": .array(paths.map(JSON.string))]) }
+    func gitUnstage(spaceId: String, paths: [String]) async throws { _ = try await call("git.unstage", ["spaceId": .string(spaceId), "paths": .array(paths.map(JSON.string))]) }
+    func gitCommit(spaceId: String, message: String) async throws -> GitCommitInfo {
+        try await call("git.commit", ["spaceId": .string(spaceId), "message": .string(message)]).decode(GitCommitInfo.self)
+    }
+    func gitCheckout(spaceId: String, branch: String) async throws { _ = try await call("git.checkout", ["spaceId": .string(spaceId), "branch": .string(branch)]) }
+
+    func fsTree(spaceId: String, dir: String) async throws -> [FsEntry] { try await call("fs.tree", ["spaceId": .string(spaceId), "dir": .string(dir)]).decode([FsEntry].self) }
+    func fsRead(spaceId: String, path: String) async throws -> String { try await call("fs.read", ["spaceId": .string(spaceId), "path": .string(path)])["content"]?.string ?? "" }
+    func fsStat(spaceId: String, path: String) async throws -> JSON { try await call("fs.stat", ["spaceId": .string(spaceId), "path": .string(path)]) }
+    func fsWrite(spaceId: String, path: String, content: String) async throws { _ = try await call("fs.write", ["spaceId": .string(spaceId), "path": .string(path), "content": .string(content)]) }
+
+    func agentRuns(spaceId: String) async throws -> [AgentRun] { try await call("agents.list", ["spaceId": .string(spaceId)]).decode([AgentRun].self) }
+    /// Durable, sequenced events of a run after `afterSeq` (0 = all), normalized.
+    func agentItems(runId: String, afterSeq: Int) async throws -> (items: [AgentItem], headSeq: Int) {
+        let r = try await call("agents.events", ["runId": .string(runId), "afterSeq": .number(Double(afterSeq))])
+        let items = (r["events"]?.array ?? []).flatMap { e -> [AgentItem] in
+            AgentItemMapper.items(event: e["event"] ?? .null, seq: e["seq"]?.int ?? 0, ts: e["ts"]?.number)
+        }
+        return (items, r["headSeq"]?.int ?? afterSeq)
+    }
+    func agentSend(runId: String, text: String) async throws { _ = try await call("agents.sendMessage", ["runId": .string(runId), "text": .string(text)]) }
+    func agentInterrupt(runId: String) async throws { _ = try await call("agents.interrupt", ["runId": .string(runId)]) }
+    func agentAllow(runId: String, requestId: String) async throws {
+        _ = try await call("agents.permission", ["runId": .string(runId), "requestId": .string(requestId), "decision": ["decision": "allow"]])
+    }
+    func agentDeny(runId: String, requestId: String) async throws {
+        _ = try await call("agents.permission", ["runId": .string(runId), "requestId": .string(requestId), "decision": ["decision": "deny"]])
+    }
+}
+
+/// Maps the Core's AgentEvent union (packages/types/src/agent.ts) to display items. Deltas are folded by the view model.
+public enum AgentItemMapper {
+    public static func items(event e: JSON, seq: Int, ts: Double?) -> [AgentItem] {
+        let at = (e["at"]?.number ?? ts).map { Date(timeIntervalSince1970: $0 > 1e12 ? $0 / 1000 : $0) }
+        let id = "\(seq)"
+        func item(_ k: AgentItem.Kind) -> [AgentItem] { [AgentItem(id: id, seq: seq, kind: k, at: at)] }
+        switch e["t"]?.string {
+        case "message":
+            return item(.message(role: e["role"]?.string ?? "assistant", text: e["text"]?.string ?? ""))
+        case "thinking":
+            return item(.thinking(text: e["text"]?.string ?? ""))
+        case "tool_call":
+            let name = e["name"]?.string ?? e["tool"]?.string ?? "tool"
+            let summary = e["summary"]?.string ?? e["input"].flatMap { inputSummary($0) } ?? ""
+            return item(.toolCall(id: e["id"]?.string ?? id, name: name, summary: summary))
+        case "tool_result":
+            return item(.toolResult(id: e["id"]?.string ?? id, text: e["text"]?.string ?? e["output"]?.string ?? "", isError: e["isError"]?.bool ?? false))
+        case "permission_request":
+            return item(.permission(requestId: e["requestId"]?.string ?? e["id"]?.string ?? id, tool: e["tool"]?.string ?? e["name"]?.string ?? "",
+                                    summary: e["summary"]?.string ?? e["input"].flatMap { inputSummary($0) } ?? ""))
+        case "question":
+            return item(.question(requestId: e["requestId"]?.string ?? e["id"]?.string ?? id, text: e["text"]?.string ?? e["question"]?.string ?? ""))
+        case "diff":
+            return item(.diff(path: e["path"]?.string ?? "", patch: e["patch"]?.string ?? e["diff"]?.string ?? ""))
+        case "status":
+            return item(.status(text: e["text"]?.string ?? e["state"]?.string ?? ""))
+        default:
+            return []
+        }
+    }
+
+    static func inputSummary(_ input: JSON) -> String? {
+        if let s = input.string { return s }
+        for k in ["command", "file_path", "path", "pattern", "url", "description"] { if let v = input[k]?.string { return v } }
+        return nil
+    }
+}
+
+// MARK: - Bootstrap
+
+/// Wires account, sync and environments together. The app creates one at launch.
+@MainActor
+public final class MelonServices {
+    public let account = MelonAccount()
+    public let spaces = SyncedSpacesStore()
+    public let environments = EnvironmentHub()
+
+    public init() {
+        installImplementations(self)
+    }
+}
