@@ -166,7 +166,7 @@ export async function probeClaude(env: NodeJS.ProcessEnv = process.env): Promise
         auth: signedIn ? "authenticated" : "unauthenticated",
         authMethod: external ? "external" : acct.subscriptionType || acct.email ? "subscription" : hasKey ? "apikey" : undefined,
         account: { email: acct.email, plan: acct.subscriptionType, organization: acct.organization },
-        message: signedIn ? undefined : "Claude Code isn't signed in. Run `claude` and use /login.",
+        message: signedIn ? undefined : "Claude Code isn't signed in. Run `claude auth login`.",
         slashCommands: (init.commands ?? []).map((c) => ({ name: c.name, description: c.description })),
         checkedAt,
       },
@@ -367,6 +367,43 @@ export async function probeOpenCode(env: NodeJS.ProcessEnv = process.env): Promi
     },
     notSignedInMessage: "",
   });
+}
+
+// ---- Quick sign-in check ----------------------------------------------------------------------------------
+
+export interface QuickAuth {
+  installed: boolean;
+  /** null when the platform has no cheap way to tell. */
+  signedIn: boolean | null;
+}
+
+/**
+ * A fast look at whether a platform is installed and signed in, cheap enough to poll while the setup card waits for the
+ * user to finish signing in a terminal (`claude auth status` answers in well under a second; the full probe starts a
+ * whole session). A change here is the cue to run the full probe.
+ */
+export async function quickAuth(platform: string, env: NodeJS.ProcessEnv = process.env): Promise<QuickAuth> {
+  if (platform === "claude") {
+    const bin = await findClaudeBinary();
+    if (!bin) return { installed: false, signedIn: null };
+    if (env.ANTHROPIC_API_KEY) return { installed: true, signedIn: true };
+    const r = await run(bin, ["auth", "status", "--json"], 5000, env);
+    try {
+      const j = JSON.parse(r.out.slice(r.out.indexOf("{"), r.out.lastIndexOf("}") + 1)) as { loggedIn?: boolean };
+      return { installed: true, signedIn: typeof j.loggedIn === "boolean" ? j.loggedIn : null };
+    } catch {
+      return { installed: true, signedIn: null };
+    }
+  }
+  if (platform === "codex") {
+    const bin = await findCodexBinary();
+    if (!bin) return { installed: false, signedIn: null };
+    if (env.OPENAI_API_KEY) return { installed: true, signedIn: true };
+    const r = await run(bin, ["login", "status"], 5000, env);
+    return { installed: true, signedIn: r.code === 0 };
+  }
+  const bin = platform === "cursor" ? await findCursorBinary(env) : platform === "opencode" ? await findOpenCodeBinary(env) : null;
+  return { installed: Boolean(bin), signedIn: null };
 }
 
 // ---- Cache ----------------------------------------------------------------------------------------------

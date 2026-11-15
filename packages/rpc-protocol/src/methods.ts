@@ -173,6 +173,9 @@ export interface RpcMethods {
     params: { force?: boolean; spaceId?: SpaceId }; result: PlatformInfo[] };
   // Dynamic per-platform detection: the models the user actually has access to, AFTER auth (queries the
   // provider's REST model list when an API key is set, else the curated default list).
+  // A cheap installed / signed-in check, polled while the setup card waits for a sign-in to finish in a terminal.
+  // `signedIn` is null when the platform can't tell cheaply (or the Space runs on an SSH host).
+  "agents.authStatus": { params: { platform: string; spaceId?: SpaceId }; result: { installed: boolean; signedIn: boolean | null } };
   "agents.detectModels": { params: { platform: string; spaceId?: SpaceId }; result: ModelInfo[] };
   "agents.start": {
     params: { spaceId: SpaceId; model: string; request: AgentRequest };

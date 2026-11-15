@@ -15,6 +15,7 @@ import {
   createAdapter,
   detectModels,
   imageMime,
+  quickAuth,
   redactSecrets,
   RemoteClaudeAdapter,
   RemoteCodexAdapter,
@@ -308,6 +309,12 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     handlers: {
       "agents.models": () => availableModels(),
       // `force` = the Re-check button: bypass the 60s detection cache.
+      "agents.authStatus": async ({ platform, spaceId }) => {
+        const space = spaceId ? await ctx.store.getSpace(spaceId) : null;
+        // A plain-SSH Space's agents sign in on the host; the full probe covers those.
+        if (space?.folder?.ssh) return { installed: true, signedIn: null };
+        return quickAuth(platform);
+      },
       "agents.platforms": async ({ force, spaceId }) => {
         const all = await availablePlatforms({ force: Boolean(force) });
         const space = spaceId ? await ctx.store.getSpace(spaceId) : null;
