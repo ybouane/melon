@@ -1,0 +1,88 @@
+import Foundation
+import MelonKit
+
+/// A canned environment for previews and `MELON_DEMO=1`: answers the calls the mini-apps make with plausible data.
+nonisolated final class DemoSession: RemoteSession, @unchecked Sendable {
+    let environmentId = "demo"
+
+    func call(_ method: String, _ params: JSON) async throws -> JSON {
+        try await Task.sleep(for: .milliseconds(150))
+        switch method {
+        case "git.status":
+            return ["branch": "main", "upstream": "origin/main", "ahead": 2, "behind": 0, "dirty": true, "files": [
+                ["path": "ios/MelonMobile/App/MelonMobileApp.swift", "worktree": "modified", "index": "clean"],
+                ["path": "ios/MelonMobile/Browser/BrowserView.swift", "worktree": "untracked", "index": "clean"],
+                ["path": "docs/MELON-MOBILE.md", "worktree": "clean", "index": "modified"],
+            ]]
+        case "git.branches":
+            return [["name": "main", "current": true, "upstream": "origin/main"], ["name": "mobile-ui", "current": false]]
+        case "git.diff", "git.diffDetail":
+            let path: JSON = .string(params["path"]?.string ?? "file.swift")
+            return [["path": path, "hunks": [["header": "@@ -1,4 +1,5 @@", "oldStart": 1, "oldLines": 4, "newStart": 1, "newLines": 5, "lines": [
+                ["kind": "context", "content": "import SwiftUI"],
+                ["kind": "del", "content": "struct Old: View {"],
+                ["kind": "add", "content": "struct New: View {"],
+                ["kind": "add", "content": "    @State private var model = Model()"],
+                ["kind": "context", "content": "    var body: some View { Text(\"Hi\") }"],
+            ]]]]]
+        case "git.commit":
+            return ["hash": "abcdef1234", "shortHash": "abcdef1", "author": "Demo", "date": "now", "subject": params["message"] ?? ""]
+        case "fs.tree":
+            let dir = params["dir"]?.string ?? ""
+            if dir.isEmpty || dir == "." {
+                return [["path": "ios", "name": "ios", "kind": "dir"], ["path": "docs", "name": "docs", "kind": "dir"],
+                        ["path": "README.md", "name": "README.md", "kind": "file", "size": 1200, "mtime": 1_700_000_000_000]]
+            }
+            return [["path": .string("\(dir)/notes.md"), "name": "notes.md", "kind": "file", "size": 300, "mtime": 1_700_000_000_000]]
+        case "fs.read":
+            return ["content": "# Melon\n\nAn AI-first, project-centric browser.\n"]
+        case "fs.stat":
+            return ["exists": true, "kind": "file", "size": 1200, "mtime": 1_700_000_000_000, "writable": true]
+        case "notes.list":
+            return [["id": "/n/Ideas.md", "path": "/n/Ideas.md", "title": "Ideas", "links": [], "mtime": 1_700_000_000_000],
+                    ["id": "/n/Mobile.md", "path": "/n/Mobile.md", "title": "Mobile", "links": ["Ideas"], "mtime": 1_700_000_000_000]]
+        case "notes.read":
+            return ["content": "# Mobile\n\nShip the drawer. See [[Ideas]].\n"]
+        case "agents.list":
+            return [["id": "r-t1", "spaceId": "melon", "adapter": "claude", "cwd": "/", "state": "waiting", "title": "Fix the tab strip"]]
+        case "agents.events":
+            return ["headSeq": 6, "events": [
+                ["seq": 1, "ts": 0, "event": ["t": "message", "role": "user", "text": "The tab strip flickers when a split closes. Fix it."]],
+                ["seq": 2, "ts": 0, "event": ["t": "thinking", "text": "Looking at the split teardown path first."]],
+                ["seq": 3, "ts": 0, "event": ["t": "tool_call", "id": "c1", "tool": "Read", "args": ["file_path": "macos/Sources/Melon/UI/SplitTabs.swift"]]],
+                ["seq": 4, "ts": 0, "event": ["t": "tool_result", "id": "c1", "result": "412 lines"]],
+                ["seq": 5, "ts": 0, "event": ["t": "message", "role": "assistant", "text": "The flicker comes from **two** layout passes. I'll coalesce them:\n\n- defer `rebuild()`\n- keep the row identity"]],
+                ["seq": 6, "ts": 0, "event": ["t": "permission_request", "id": "p1", "tool": "Edit", "args": ["file_path": "SplitTabs.swift"]]],
+            ]]
+        default:
+            return .null
+        }
+    }
+
+    func events() -> AsyncStream<RemoteEvent> { AsyncStream { _ in } }
+
+    func terminal(spaceId: String, sid: String?, cols: Int, rows: Int, resize: Bool) async throws -> TerminalStream {
+        DemoTerminal(cols: 80, rows: 24)
+    }
+}
+
+nonisolated final class DemoTerminal: TerminalStream, @unchecked Sendable {
+    let id = "demo-pty"
+    let cols: Int, rows: Int
+    let scrollback = "\u{1B}[1;32m➜\u{1B}[0m  \u{1B}[1;36mmelon\u{1B}[0m git:(\u{1B}[31mmain\u{1B}[0m) ls\r\nPLAN.md  core  docs  ios  macos\r\n\u{1B}[1;32m➜\u{1B}[0m  \u{1B}[1;36mmelon\u{1B}[0m "
+    private let lock = NSLock()
+    private var continuation: AsyncStream<String>.Continuation?
+
+    init(cols: Int, rows: Int) { self.cols = cols; self.rows = rows }
+
+    func output() -> AsyncStream<String> {
+        AsyncStream { c in lock.withLock { continuation = c } }
+    }
+    func send(_ text: String) {
+        // Echo, turning Return into a fresh prompt.
+        let out = text.replacingOccurrences(of: "\r", with: "\r\n\u{1B}[1;32m➜\u{1B}[0m  ")
+        lock.withLock { _ = continuation?.yield(out) }
+    }
+    func resize(cols: Int, rows: Int) async {}
+    func close() { lock.withLock { continuation?.finish() } }
+}
