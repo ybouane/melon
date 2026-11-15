@@ -6,11 +6,21 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { EnvironmentIdentity, Scope } from "@melon/rpc-protocol";
+import {
+  ALL_REMOTE_SCOPES,
+  RpcError,
+  type EnvironmentIdentity,
+  type GrantPairing,
+  type GrantRoute,
+  type Scope,
+} from "@melon/rpc-protocol";
+import type { SpaceId } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { Router } from "../router.js";
 import { AuditLog } from "./audit.js";
-import { AuthManager } from "./auth.js";
+import { AuthManager, RESTRICTED_FORBIDDEN_SCOPES } from "./auth.js";
+import { fromB64u } from "./crypto.js";
+import { RelayHost, TokenCloudAccount, setCloudBuild } from "./relay.js";
 import type { Db } from "./db.js";
 import { loadOrCreateIdentity, type EnvironmentIdentityStore } from "./identity.js";
 import { removeInstance, writeInstance } from "./instance.js";
@@ -34,12 +44,35 @@ export interface Exposure {
   port: number;
 }
 
+/** 100.64.0.0/10 (CGNAT) is what Tailscale hands out. */
+export const isTailscaleIp = (ip: string): boolean => {
+  const m = /^100\.(\d+)\./.exec(ip);
+  return !!m && Number(m[1]) >= 64 && Number(m[1]) <= 127;
+};
+
+/** Scopes a Space grant carries: the default remote scopes minus anything environment-wide. */
+export const GRANT_SCOPES: Scope[] = ALL_REMOTE_SCOPES.filter((s) => !RESTRICTED_FORBIDDEN_SCOPES.has(s));
+
+export interface CloudCredentialsStatus {
+  registered: boolean;
+  state: string;
+  environmentId: string;
+  dialUrl?: string;
+  error?: string;
+}
+
 export class RemoteRuntime {
   readonly db: Db;
   readonly identity: EnvironmentIdentityStore;
   readonly audit: AuditLog;
   readonly auth: AuthManager;
   server: RemoteServer | null = null;
+  /** A loopback-only TLS listener the in-app relay host splices to, when the main listener isn't TLS (or is off). */
+  loopbackServer: RemoteServer | null = null;
+  relayHost: RelayHost | null = null;
+  private cloud: TokenCloudAccount | null = null;
+  private cloudChain: Promise<unknown> = Promise.resolve();
+  private loopbackStarting: Promise<RemoteServer> | null = null;
   private router: Router | null = null;
   private lastListen: ListenOptions | null = null;
 
@@ -141,16 +174,192 @@ export class RemoteRuntime {
     return u.toString();
   }
 
+  /** Every live listener (main + the relay's loopback TLS one). */
+  servers(): RemoteServer[] {
+    return [this.server, this.loopbackServer].filter((s): s is RemoteServer => !!s);
+  }
+
   rotateKeys(): string {
     this.identity.rotate();
     this.auth.invalidateAllSessions();
-    for (const d of this.auth.listDevices()) this.server?.dropDevice(d.deviceId);
+    for (const d of this.auth.listDevices()) for (const s of this.servers()) s.dropDevice(d.deviceId);
     return this.identity.fingerprint;
   }
 
   revokeDevice(id: string): void {
     this.auth.revokeDevice(id);
-    this.server?.dropDevice(id);
+    for (const s of this.servers()) s.dropDevice(id);
+  }
+
+  // ── Melon Mobile: Space grants ─────────────────────────────────────────────────────────────────────
+
+  /** The port of a TLS listener reachable on 127.0.0.1 (the main one when it serves TLS there, else our own). */
+  async ensureLoopbackTls(): Promise<number> {
+    const s = this.server;
+    if (s?.tls && ["127.0.0.1", "0.0.0.0", "::", "localhost"].includes(s.host)) return s.port;
+    if (this.loopbackServer) return this.loopbackServer.port;
+    if (!this.router) throw new Error("router not attached");
+    this.loopbackStarting ??= (async () => {
+      const server = await startRemoteServer({
+        ctx: this.ctx,
+        router: this.router!,
+        auth: this.auth,
+        identity: this.identity,
+        audit: this.audit,
+        coreVersion: this.coreVersion,
+        host: "127.0.0.1",
+        port: 0,
+        tls: await loadOrCreateTls(this.ctx.config.home),
+        managedBy: this.lastListen?.managedBy ?? "foreground",
+      });
+      // Only ever created by an RPC, i.e. after the router is serving: ready at once.
+      server.setReady();
+      this.loopbackServer = server;
+      return server;
+    })().finally(() => {
+      this.loopbackStarting = null;
+    });
+    return (await this.loopbackStarting).port;
+  }
+
+  /** Direct routes to this environment for a granted device: LAN / Tailscale when exposure is on (TLS only). */
+  directRoutes(tlsFingerprint: string): GrantRoute[] {
+    const s = this.server;
+    if (!s || !s.tls) return [];
+    const ips =
+      s.host === "0.0.0.0" || s.host === "::"
+        ? lanAddresses()
+        : ["127.0.0.1", "::1", "localhost"].includes(s.host)
+          ? []
+          : [s.host];
+    return ips.map((ip) => ({
+      kind: isTailscaleIp(ip) ? "tailscale" : "lan",
+      url: `https://${ip.includes(":") ? `[${ip}]` : ip}:${s.port}`,
+      tlsFingerprint,
+    }));
+  }
+
+  async grantSpaceAccess(p: {
+    spaceId: string;
+    devicePublicKey: string;
+    deviceName: string;
+  }): Promise<{ paired: true; deviceId: string } | { pairing: GrantPairing }> {
+    if (typeof p?.spaceId !== "string" || !p.spaceId) throw new RpcError("invalid_params", "spaceId required");
+    let keyOk = false;
+    try {
+      keyOk = typeof p.devicePublicKey === "string" && fromB64u(p.devicePublicKey).length === 32;
+    } catch {
+      keyOk = false;
+    }
+    if (!keyOk) throw new RpcError("invalid_params", "devicePublicKey must be a raw 32-byte Ed25519 key (base64url)");
+    if (!(await this.ctx.store.getSpace(p.spaceId as SpaceId)))
+      throw new RpcError("not_found", `space not found: ${p.spaceId}`);
+    const known = this.auth.deviceByKey(p.devicePublicKey);
+    if (known) {
+      if (known.spaces) this.auth.addDeviceSpace(known.deviceId, p.spaceId);
+      for (const s of this.servers()) s.refreshDevice(known.deviceId, "reverify");
+      this.audit.write({ event: "grant.space.added", deviceId: known.deviceId, detail: p.spaceId });
+      return { paired: true, deviceId: known.deviceId };
+    }
+    await this.ensureLoopbackTls();
+    const tls = await loadOrCreateTls(this.ctx.config.home);
+    const { token, expiresAt } = this.auth.createPairingToken({
+      ttlSec: 15 * 60,
+      scopes: GRANT_SCOPES,
+      bindDevicePublicKey: p.devicePublicKey,
+      spaces: [p.spaceId],
+      label: `space-grant:${String(p.deviceName ?? "").slice(0, 40)}`,
+    });
+    const routes = this.directRoutes(tls.fingerprint);
+    const relay = this.relayHost;
+    if (relay && relay.registered && relay.running)
+      routes.push({ kind: "relay", url: relay.dialUrl, tlsFingerprint: tls.fingerprint });
+    const first = routes.find((r) => r.kind !== "relay");
+    const u = new URL("melon-pair://" + (first ? first.url.replace(/^https:\/\//, "") : "relay"));
+    u.searchParams.set("e", this.identity.file.environmentId);
+    u.searchParams.set("t", token);
+    u.searchParams.set("fp", this.identity.fingerprint);
+    u.searchParams.set("s", "https");
+    u.searchParams.set("tls", tls.fingerprint);
+    const r = routes.find((x) => x.kind === "relay");
+    if (r) u.searchParams.set("r", r.url);
+    u.searchParams.set("n", this.identity.file.name);
+    return {
+      pairing: {
+        url: u.toString(),
+        environmentId: this.identity.file.environmentId,
+        fingerprint: this.identity.fingerprint,
+        tlsFingerprint: tls.fingerprint,
+        expiresAt,
+        routes,
+      },
+    };
+  }
+
+  /** Remove a Space from devices; closes their sockets now (they reconnect with what is left, if anything). */
+  revokeSpaceAccess(p: { spaceId: string; deviceIds?: string[] }): { revoked: string[] } {
+    if (typeof p?.spaceId !== "string" || !p.spaceId) throw new RpcError("invalid_params", "spaceId required");
+    if (p.deviceIds !== undefined && !Array.isArray(p.deviceIds))
+      throw new RpcError("invalid_params", "deviceIds must be an array");
+    const { affected, revoked } = this.auth.removeDeviceSpace(p.spaceId, p.deviceIds);
+    for (const id of affected)
+      for (const s of this.servers()) {
+        if (revoked.includes(id)) s.dropDevice(id);
+        else s.refreshDevice(id, "close");
+      }
+    return { revoked: affected };
+  }
+
+  /**
+   * The shell's Melon Cloud session for the in-app relay host: register this environment as a `space-host` (once
+   * per account / cloud) and keep its listen socket up, splicing streams to the loopback TLS listener. Serialized and
+   * idempotent; the shell calls it on every token refresh.
+   */
+  cloudCredentials(p: { url: string; accessToken: string; version: string; buildKey?: string }): Promise<CloudCredentialsStatus> {
+    const run = async (): Promise<CloudCredentialsStatus> => {
+      if (typeof p?.url !== "string" || !/^https?:\/\//.test(p.url)) throw new RpcError("invalid_params", "url required");
+      if (typeof p.accessToken !== "string" || !p.accessToken) throw new RpcError("invalid_params", "accessToken required");
+      if (p.buildKey) setCloudBuild({ version: String(p.version ?? ""), key: p.buildKey });
+      const base = new URL(p.url).origin;
+      if (!this.cloud || this.cloud.base !== base) {
+        this.relayHost?.stop();
+        this.relayHost = null;
+        this.cloud = new TokenCloudAccount(this.ctx.config.home, base);
+      }
+      const account = this.cloud;
+      account.setToken(p.accessToken);
+      this.relayHost ??= new RelayHost({
+        home: this.ctx.config.home,
+        identity: this.identity,
+        account,
+        kind: "space-host",
+        localPort: () => this.ensureLoopbackTls(),
+      });
+      const host = this.relayHost;
+      try {
+        await this.ensureLoopbackTls();
+        await account.resolveAccountId();
+        if (!host.registered) await host.register();
+        host.start();
+      } catch (e) {
+        return { ...this.relayStatus(), error: (e as Error).message };
+      }
+      return this.relayStatus();
+    };
+    const next = this.cloudChain.then(run, run);
+    this.cloudChain = next.catch(() => undefined);
+    return next;
+  }
+
+  relayStatus(): CloudCredentialsStatus {
+    const h = this.relayHost;
+    return {
+      registered: !!h?.registered,
+      state: h?.state ?? "stopped",
+      environmentId: this.identity.file.environmentId,
+      ...(h ? { dialUrl: h.dialUrl } : {}),
+      ...(h?.lastError ? { error: h.lastError } : {}),
+    };
   }
 
   scopesOrDefault(s?: string[]): Scope[] | undefined {
@@ -158,6 +367,11 @@ export class RemoteRuntime {
   }
 
   async dispose(): Promise<void> {
+    this.relayHost?.stop();
+    this.relayHost = null;
+    const lb = this.loopbackServer;
+    this.loopbackServer = null;
+    await lb?.close();
     await this.stopListening();
   }
 

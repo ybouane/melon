@@ -43,11 +43,19 @@ export const relayDialUrl = (cloud: string, environmentId: string): string =>
 export const registerMessage = (accountId: string, environmentId: string, nonce: string): string =>
   `melon-connect-register\n${accountId}\n${environmentId}\n${nonce}`;
 
+let buildOverride: { version: string; key: string } | null = null;
+/** The shell hands its build proof over RPC (`remote.cloudCredentials`) instead of the environment, so it never
+ *  lands in process.env (which every terminal and agent inherits). The environment still wins when set. */
+export function setCloudBuild(b: { version: string; key: string } | null): void {
+  buildOverride = b && b.version && b.key && b.key.length >= 32 ? { version: b.version, key: b.key } : null;
+}
+
 /** This Core's build proof for Melon Cloud, or null when it has none (a self-build). Read live from the environment. */
 export function cloudBuild(env: NodeJS.ProcessEnv = process.env): { version: string; key: string } | null {
   const version = env.MELON_CLOUD_VERSION?.trim();
   const key = env.MELON_CLOUD_BUILD_KEY?.trim();
-  return version && key && key.length >= 32 ? { version, key } : null;
+  if (version && key && key.length >= 32) return { version, key };
+  return env === process.env ? buildOverride : null;
 }
 
 const NO_BUILD =
@@ -338,12 +346,41 @@ export class CloudAccount {
   }
 }
 
+/**
+ * The desktop app's Melon Cloud session, handed to the Core over RPC (`remote.cloudCredentials`): the shell owns the
+ * sign-in and refreshes the token itself, so nothing is persisted here and there is no refresh token.
+ */
+export class TokenCloudAccount extends CloudAccount {
+  private token = "";
+  private acct: string | undefined;
+
+  setToken(token: string): void {
+    this.token = token;
+  }
+  override get accountId(): string | undefined {
+    return this.acct;
+  }
+  override async accessToken(): Promise<string> {
+    if (!this.token) throw new RpcError("unauthenticated", "no Melon Cloud session from the app yet");
+    return this.token;
+  }
+  /** Which account the current token belongs to (needed to sign the environment registration). */
+  async resolveAccountId(): Promise<string> {
+    const j = await this.api<{ account: { id: string } }>("GET", "/v1/account");
+    this.acct = j.account.id;
+    return this.acct;
+  }
+}
+
 // ── environment (host) side ──────────────────────────────────────────────────────────────────────────
 
 interface HostConfig {
   cloud: string;
   environmentId?: string;
   registered?: boolean;
+  /** How it was registered: `host` (CLI, account-wide dial) or `space-host` (desktop app, grant-gated dial). */
+  kind?: "host" | "space-host";
+  accountId?: string;
 }
 
 export type RelayHostState = "stopped" | "connecting" | "online" | "error";
@@ -355,6 +392,8 @@ export interface RelayHostDeps {
   /** The local Core's TLS port (resolved on every stream, so a restarted Core on a new port is picked up). */
   localPort: () => number | Promise<number>;
   timings?: { minBackoffMs?: number };
+  /** Registration kind sent to the cloud. Omitted = the cloud's default (`host`), as the CLI always did. */
+  kind?: "space-host";
 }
 
 const hostCfgPath = (home: string): string => join(home, "environment", "relay.json");
@@ -396,8 +435,14 @@ export class RelayHost extends EventEmitter<{ state: [RelayHostState] }> {
     return (
       !!this.cfg.registered &&
       this.cfg.environmentId === this.d.identity.file.environmentId &&
+      (this.cfg.kind ?? "host") === (this.d.kind ?? "host") &&
+      (!this.cfg.accountId || !this.d.account.accountId || this.cfg.accountId === this.d.account.accountId) &&
       !!getSecret(this.d.home, ENV_TOKEN)
     );
+  }
+
+  get running(): boolean {
+    return !this.stopped;
   }
 
   /** The URL another device dials to reach this environment. */
@@ -440,10 +485,17 @@ export class RelayHost extends EventEmitter<{ state: [RelayHostState] }> {
         fingerprint: this.d.identity.fingerprint,
         nonce,
         signature: this.d.identity.sign(registerMessage(accountId, id, nonce)),
+        ...(this.d.kind ? { kind: this.d.kind } : {}),
       },
     );
     setSecret(this.d.home, ENV_TOKEN, r.envToken);
-    this.cfg = { cloud: this.d.account.base, environmentId: id, registered: true };
+    this.cfg = {
+      cloud: this.d.account.base,
+      environmentId: id,
+      registered: true,
+      accountId,
+      ...(this.d.kind ? { kind: this.d.kind } : {}),
+    };
     this.save();
     // A live listener used the previous token; the relay just closed it — reconnect with the new one.
     if (!this.stopped) this.reconnect(0);

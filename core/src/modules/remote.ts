@@ -31,6 +31,9 @@ export function remoteModule(
       platform: platform(),
       arch: arch(),
       version: CORE_VERSION,
+      ...(runtime
+        ? { environmentId: runtime.identity.file.environmentId, fingerprint: runtime.identity.fingerprint }
+        : {}),
     }),
     "remote.pairingCreate": async ({ ttlSec, scopes }) => {
       const r = need();
@@ -70,6 +73,10 @@ export function remoteModule(
       need().revokeDevice(deviceId);
     },
     "remote.rotateKeys": () => ({ fingerprint: need().rotateKeys() }),
+    // Melon Mobile grants (local shell only — authz refuses them to every remote device).
+    "remote.grantSpaceAccess": (p) => need().grantSpaceAccess(p),
+    "remote.revokeSpaceAccess": (p) => need().revokeSpaceAccess(p),
+    "remote.cloudCredentials": (p) => need().cloudCredentials(p),
   };
   if (client) Object.assign(handlers, client.handlers);
   return { name: "remote", handlers, dispose: () => client?.dispose() };
