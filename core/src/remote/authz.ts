@@ -10,7 +10,22 @@ import { RpcError, type Scope } from "@melon/rpc-protocol";
 import { isAllowed } from "../capabilities.js";
 
 export type Principal =
-  { kind: "local"; tool: string | null } | { kind: "device"; deviceId: string; sessionId: string; scopes: Scope[] };
+  | { kind: "local"; tool: string | null }
+  | {
+      kind: "device";
+      deviceId: string;
+      sessionId: string;
+      scopes: Scope[];
+      /** Space-restricted device (Melon Mobile grant): only these Spaces. Absent = unrestricted. */
+      spaces?: string[];
+    };
+
+/** Methods only the local shell may call: they mint/revoke trust for OTHER devices or hand over cloud credentials. */
+export const LOCAL_ONLY_METHODS: ReadonlySet<string> = new Set([
+  "remote.grantSpaceAccess",
+  "remote.revokeSpaceAccess",
+  "remote.cloudCredentials",
+]);
 
 const PREFIX_SCOPE: Record<string, Scope> = {
   spaces: "spaces",
@@ -44,7 +59,11 @@ export function authorize(p: Principal, method: string): void {
       throw new RpcError("permission_denied", `capability denied: ${p.tool} may not call ${method}`);
     return;
   }
+  if (LOCAL_ONLY_METHODS.has(method))
+    throw new RpcError("permission_denied", `${method} is only available to this machine's Melon`);
   const need = scopeForMethod(method);
+  if (p.spaces && (need === "admin" || need === "secrets" || need === "ports"))
+    throw new RpcError("permission_denied", `${method} is not available to a Space-restricted device`, { scope: need });
   if (p.scopes.includes("*") || p.scopes.includes(need)) return;
   throw new RpcError("permission_denied", `scope '${need}' required for ${method}`, { scope: need });
 }

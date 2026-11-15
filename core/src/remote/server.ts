@@ -39,6 +39,7 @@ import type { AuthManager, VerifiedSession } from "./auth.js";
 import type { EnvironmentIdentityStore } from "./identity.js";
 import { runtimeFacts } from "./identity.js";
 import { RateLimiter } from "./ratelimit.js";
+import { authorizeSpaceCall, eventSpace, filterSpaceResult } from "./spaceScope.js";
 
 export interface RemoteServerOptions {
   ctx: CoreContext;
@@ -71,6 +72,9 @@ export interface RemoteServer {
   identity(): EnvironmentIdentity;
   /** Close every socket belonging to `deviceId` (called on revocation). */
   dropDevice(deviceId: string): void;
+  /** `deviceId`'s Space access changed. `close`: drop its sockets now (it reconnects and sees its new Space list);
+   *  otherwise re-verify them in place (a Space was added). */
+  refreshDevice(deviceId: string, mode: "close" | "reverify"): void;
   close(): Promise<void>;
 }
 
@@ -146,6 +150,8 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     ws: WebSocket;
     session: VerifiedSession;
     ip: string;
+    /** The bearer the socket authenticated with (swapped on `auth`); re-verified to pick up access changes. */
+    token: string;
   }
   const conns = new Set<Conn>();
   const tunnels = new Set<WebSocket>();
@@ -166,26 +172,52 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   });
 
   // ── sequenced event fan-out ─────────────────────────────────────────────────────────────────────
-  const allowedFor = (c: Conn, event: string): boolean => {
+  // A Space-restricted device only receives events that belong to one of its Spaces (resolved once per event).
+  const allowedFor = (c: Conn, event: string, space: () => string | null): boolean => {
     const need = EVENT_SCOPE[event];
-    return !need || c.session.scopes.includes("*") || c.session.scopes.includes(need);
+    if (need && !c.session.scopes.includes("*") && !c.session.scopes.includes(need)) return false;
+    if (!c.session.spaces) return true;
+    const sp = space();
+    return sp !== null && c.session.spaces.includes(sp);
+  };
+  const lazySpace = (event: string, payload: unknown): (() => string | null) => {
+    let done = false;
+    let v: string | null = null;
+    return () => {
+      if (!done) {
+        v = eventSpace(o.ctx, event, payload);
+        done = true;
+      }
+      return v;
+    };
   };
   const unsubBus = o.ctx.bus.subscribe((event, payload) => {
     const s = ++seq;
     ring.push({ seq: s, event, payload });
     if (ring.length > RING) ring.splice(0, ring.length - RING);
     const frame = JSON.stringify({ t: "evt", event, payload, seq: s });
-    for (const c of conns) if (allowedFor(c, event) && c.ws.readyState === c.ws.OPEN) c.ws.send(frame);
+    const space = lazySpace(event, payload);
+    for (const c of conns) if (allowedFor(c, event, space) && c.ws.readyState === c.ws.OPEN) c.ws.send(frame);
   });
+  // Terminal bytes go only to sockets that may see that terminal's Space (restricted devices: its own Spaces).
+  const streamAllowed = (c: Conn, streamId: string): boolean => {
+    if (!c.session.scopes.includes("*") && !c.session.scopes.includes("pty")) return false;
+    if (!c.session.spaces) return true;
+    const sp = o.ctx.runtime.ptySpaces.get(streamId);
+    return !!sp && c.session.spaces.includes(sp);
+  };
   const prevStream = o.ctx.streamOut;
-  o.ctx.streamOut = (frame: StreamFrame) => {
+  let streamClosed = false;
+  const ourStream = (frame: StreamFrame): void => {
     prevStream(frame);
+    if (streamClosed) return;
     const json = JSON.stringify(frame);
     for (const c of conns) {
       if (c.ws.readyState !== c.ws.OPEN) continue;
-      if (c.session.scopes.includes("*") || c.session.scopes.includes("pty")) c.ws.send(json);
+      if (streamAllowed(c, frame.streamId)) c.ws.send(json);
     }
   };
+  o.ctx.streamOut = ourStream;
 
   // ── RPC invocation shared by HTTP + WS ──────────────────────────────────────────────────────────
   async function invoke(
@@ -204,9 +236,12 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
       deviceId: session.deviceId,
       sessionId: session.sessionId,
       scopes: session.scopes,
+      ...(session.spaces ? { spaces: session.spaces } : {}),
     };
     authorize(principal, method);
     if (!o.router.has(method)) throw new RpcError("not_found", `no handler for method: ${method}`);
+    const restricted = session.spaces;
+    if (restricted) await authorizeSpaceCall(o.ctx, restricted, method, params ?? {});
     if (isSensitive(method))
       o.audit.write({ event: "rpc", method, deviceId: session.deviceId, sessionId: session.sessionId, ip });
     const work = Promise.resolve().then(() => o.router.dispatch(method as never, (params ?? {}) as never));
@@ -233,7 +268,8 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
       );
     }
     try {
-      return await Promise.race(racers);
+      const out = await Promise.race(racers);
+      return restricted ? filterSpaceResult(o.ctx, restricted, method, out) : out;
     } catch (e) {
       throw toRpcError(e);
     } finally {
@@ -393,7 +429,8 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
         const token = wsBearer(req) ?? "";
         wss.handleUpgrade(req, socket, head, (ws) => onWs(ws, session, ip, token));
       } else if (url.pathname === "/v1/tcp") {
-        if (!session.scopes.includes("*") && !session.scopes.includes("ports")) return reject(403, "Forbidden");
+        if (session.spaces || (!session.scopes.includes("*") && !session.scopes.includes("ports")))
+          return reject(403, "Forbidden");
         const port = Number(url.searchParams.get("port"));
         if (!Number.isInteger(port) || port < 1 || port > 65535) return reject(400, "Bad Request");
         // Never bridge back into this very server: a `ports`-scoped device must not reach the authenticated surface
@@ -423,8 +460,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   }
 
   function onWs(ws: WebSocket, initial: VerifiedSession, ip: string, initialToken: string): void {
-    const conn: Conn = { ws, session: initial, ip };
-    let currentToken = initialToken;
+    const conn: Conn = { ws, session: initial, ip, token: initialToken };
     let welcomed = false;
     const pending = new Map<number, AbortController>();
     const sendF = (f: unknown): void => {
@@ -434,7 +470,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     // Re-validate the session periodically so revocation/expiry closes a long-lived socket promptly.
     const recheck = setInterval(() => {
       try {
-        conn.session = o.auth.verify(currentToken);
+        conn.session = o.auth.verify(conn.token);
       } catch (e) {
         sendF({ t: "revoked", reason: toRpcError(e).code });
         ws.close(4401, "unauthenticated");
@@ -488,7 +524,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
         conns.add(conn);
         if (resume !== undefined && !gap)
           for (const e of ring)
-            if (e.seq > resume && allowedFor(conn, e.event))
+            if (e.seq > resume && allowedFor(conn, e.event, lazySpace(e.event, e.payload)))
               sendF({ t: "evt", event: e.event, payload: e.payload, seq: e.seq });
         return;
       }
@@ -499,7 +535,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
           // swap in a renewed token without reconnecting
           try {
             conn.session = o.auth.verify(String(f.token));
-            currentToken = String(f.token);
+            conn.token = String(f.token);
             sendF({ t: "auth.ok", expiresAt: conn.session.expiresAt });
           } catch (e) {
             sendF({ t: "error", error: toRpcError(e).toJSON() });
@@ -522,9 +558,11 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
           } catch {
             return;
           }
+          if (!streamAllowed(conn, String(f.streamId))) return;
           return o.router.routeStreamData(String(f.streamId), String(f.data));
         }
         case "stream.close":
+          if (!streamAllowed(conn, String(f.streamId))) return;
           return o.router.routeStreamClose(String(f.streamId));
         case "req": {
           const ac = new AbortController();
@@ -575,13 +613,31 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     dropDevice(deviceId) {
       for (const c of conns)
         if (c.session.deviceId === deviceId) {
-          c.ws.send(JSON.stringify({ t: "revoked", reason: "device revoked" }));
+          conns.delete(c);
+          if (c.ws.readyState === c.ws.OPEN) c.ws.send(JSON.stringify({ t: "revoked", reason: "device revoked" }));
           c.ws.close(4401, "revoked");
         }
     },
+    refreshDevice(deviceId, mode) {
+      for (const c of conns) {
+        if (c.session.deviceId !== deviceId) continue;
+        if (mode === "reverify") {
+          try {
+            c.session = o.auth.verify(c.token);
+            continue;
+          } catch {
+            /* fall through: close */
+          }
+        }
+        conns.delete(c); // stop delivering at once, before the close handshake finishes
+        c.ws.close(1012, "access changed");
+      }
+    },
     async close() {
       unsubBus();
-      o.ctx.streamOut = prevStream;
+      // Restore the stream chain only if nothing wrapped it after us; otherwise just go inert.
+      streamClosed = true;
+      if (o.ctx.streamOut === ourStream) o.ctx.streamOut = prevStream;
       for (const c of conns) c.ws.close(1001, "shutdown");
       for (const t of tunnels) t.close(1001, "shutdown");
       await new Promise<void>((res) => {

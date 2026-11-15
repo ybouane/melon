@@ -22,6 +22,11 @@ export interface CoreRuntime {
   agentRuns: Map<string, AgentRun>;
   /** Snapshot of live terminals. Set by the pty module. */
   listTerminals: () => TerminalSession[];
+  /** Terminal (stream) id → owning Space id, for local terminals and ones on environments reached through this
+   *  Core. Used to authorize Space-restricted devices and to route PTY stream frames only to them. */
+  ptySpaces: Map<string, string>;
+  /** Agent run id → Space id for runs not in `agentRuns` (runs on environments reached through this Core). */
+  runSpaces: Map<string, string>;
 }
 
 export interface CoreContext {
@@ -58,7 +63,7 @@ export function createContext(config: Config, bus: EventBus, store: SpaceStore):
     },
     bus,
     store,
-    runtime: { agentRuns: new Map(), listTerminals: () => [] },
+    runtime: { agentRuns: new Map(), listTerminals: () => [], ptySpaces: new Map(), runSpaces: new Map() },
     streamOut: () => {},
     async requireSpace(id: SpaceId): Promise<Space> {
       const space = await store.getSpace(id);

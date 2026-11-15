@@ -180,6 +180,7 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           createdAt: Date.now(),
         };
         terms.set(id, { pty: p, session, spaceId, sid, ring: "" });
+        ctx.runtime.ptySpaces.set(id, spaceId);
         p.onData((data) => {
           const t = terms.get(id);
           if (t) {
@@ -195,6 +196,7 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           ctx.bus.emit("pty.exited", { spaceId, id, sid, exitCode });
           ctx.streamOut({ t: "stream.close", streamId: id });
           terms.delete(id);
+          ctx.runtime.ptySpaces.delete(id);
         });
         ctx.streamOut({ t: "stream.open", streamId: id, kind: "pty", meta: { cwd: sessionCwd } });
         // Hand back the prior scrollback so the view can paint history before the fresh shell runs.
@@ -235,6 +237,7 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           }
           ctx.streamOut({ t: "stream.close", streamId: id });
           terms.delete(id);
+          ctx.runtime.ptySpaces.delete(id);
           killed++;
         }
         return { killed };

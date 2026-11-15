@@ -317,6 +317,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         const sp = map(payload.run?.spaceId);
         if (sp) {
           this.runOwner.set(payload.run.id, envId);
+          this.ctx.runtime.runSpaces.set(payload.run.id, sp);
           this.ctx.bus.emit("agent.updated", { run: { ...payload.run, spaceId: sp } });
         }
         return;
@@ -718,6 +719,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
             const sp = this.reverse.get(`${id}:${r.spaceId}`);
             if (sp) {
               this.runOwner.set(r.id, id);
+              this.ctx.runtime.runSpaces.set(r.id, sp);
               merged.push({ ...r, spaceId: sp as never });
             }
           }
@@ -754,17 +756,27 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         result = await client.call(method, args, { deadlineMs: deadlineFor(method) });
       } else throw e;
     }
-    if (method === "pty.create" && result?.id) this.ptyOwner.set(result.id, envId);
+    const ptySpaces = this.ctx.runtime.ptySpaces;
+    if (method === "pty.create" && result?.id) {
+      this.ptyOwner.set(result.id, envId);
+      if (space) ptySpaces.set(result.id, space.id);
+    }
     if (method === "pty.attach" && result?.id) this.ptyOwner.set(result.id, envId);
     if (method === "pty.kill" && params?.id) this.ptyOwner.delete(params.id);
-    if (method === "pty.list" && Array.isArray(result)) for (const t of result) this.ptyOwner.set(t.id, envId);
+    if (method === "pty.list" && Array.isArray(result))
+      for (const t of result) {
+        this.ptyOwner.set(t.id, envId);
+        if (space) ptySpaces.set(t.id, space.id);
+      }
     if (method === "agents.start" && result?.id) {
       this.runOwner.set(result.id, envId);
+      this.ctx.runtime.runSpaces.set(result.id, space!.id);
       result = { ...result, spaceId: space!.id, id: asAgentRunId(result.id) };
     }
     if (method === "agents.list" && Array.isArray(result))
       result = result.map((r: AgentRun) => {
         this.runOwner.set(r.id, envId!);
+        if (space) this.ctx.runtime.runSpaces.set(r.id, space.id);
         return { ...r, spaceId: space?.id ?? r.spaceId };
       });
     return { handled: true, result: result ?? undefined };

@@ -7,7 +7,7 @@ import { join } from "node:path";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Db = any;
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 export function openDb(home: string, file = "state.db"): Db {
   mkdirSync(join(home, "environment"), { recursive: true, mode: 0o700 });
@@ -62,6 +62,14 @@ function migrate(db: Db): void {
       CREATE INDEX agent_events_run ON agent_events(run_id, seq);
     `);
     v = 2;
+  }
+  if (v < 3) {
+    // Melon Mobile: Space-restricted devices. NULL = unrestricted, so every existing pairing keeps working.
+    db.exec(`
+      ALTER TABLE devices ADD COLUMN spaces TEXT;
+      ALTER TABLE pairing_tokens ADD COLUMN spaces TEXT;
+    `);
+    v = 3;
   }
   db.prepare("INSERT INTO meta(key,value) VALUES('schema',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(
     String(Math.max(v, SCHEMA_VERSION)),
