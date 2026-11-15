@@ -1,15 +1,14 @@
 import AppKit
 import Contacts
 
-/// AutoFill from macOS into web pages, offered the moment a field takes focus (as Arc and Safari do), and from a text
-/// field's context menu (AutoFill ▸ Contact, Passwords…, Verification Code…, Credit Card…).
+/// AutoFill from macOS into web pages, as in Arc: a text field's context menu (AutoFill ▸ Contact…, Passwords…,
+/// Credit Card…) opens macOS's own pickers on the page's field, and a code or sign-in field taking focus gets the macOS
+/// suggestion under it (your latest verification code from Messages or Mail, or Passwords…).
 ///
-/// macOS has no API that hands a browser your passwords, codes or cards for any site; its AutoFill serves NATIVE fields
-/// that say what they hold (`NSTextContentType`). So for passwords and verification codes Melon lays an invisible
-/// native field of that type exactly over the page's field and gives it focus: macOS shows its own suggestion right
-/// under the page's field (your latest code from Messages or Mail, or Passwords…), and what it fills is copied into the
-/// page. Typing goes straight back to the page. Contact details come from your card in Contacts (the Me card) and are
-/// offered in a small menu under the field, as is a card picker. Nothing is stored or logged by Melon.
+/// The context-menu pickers are AppKit's own AutoFill commands, which accept Chromium's text input. The on-focus
+/// suggestion needs a NATIVE field that says what it holds (`NSTextContentType`), so Melon lays an invisible one exactly
+/// over the page's field; what macOS fills is copied into the page and typing goes straight back to it. If a command
+/// isn't available, Melon falls back to its own pickers (your Contacts card, a card form). Nothing is stored or logged.
 @MainActor
 final class WebAutoFill: NSObject {
     static let shared = WebAutoFill()
@@ -19,7 +18,6 @@ final class WebAutoFill: NSObject {
     private var popover: NSPopover?
     private var target: WebTabHosting?
     private var overlay: NativeFieldOverlay?
-    private var menu: AutoFillMenu?
     /// Fields already offered on this page (by `key`), so dismissing an offer doesn't bring it back on the next focus.
     private var offered: [String: Date] = [:]
     private var offeredPage = ""
@@ -39,6 +37,12 @@ final class WebAutoFill: NSObject {
     /// AutoFill ▸ … from a text field's context menu. `point` is the click, in the web view's own (top-left) points.
     func run(_ kind: Kind, in host: WebTabHosting, at point: NSPoint) {
         dismissOffers()
+        // Contact, Passwords and Credit Card open macOS's own pickers on the page's field, as in Arc and Safari.
+        if kind != .code, systemAutoFill(kind, in: host, fallback: { [weak self] in self?.runFallback(kind, in: host, at: point) }) { return }
+        runFallback(kind, in: host, at: point)
+    }
+
+    private func runFallback(_ kind: Kind, in host: WebTabHosting, at point: NSPoint) {
         switch kind {
         case .contact: fillContact(in: host)
         case .card: showPicker(.card, in: host, at: point)
@@ -53,16 +57,56 @@ final class WebAutoFill: NSObject {
         }
     }
 
-    /// A text field on the page in front took focus (the engine reports it). Offer what fits it: the macOS code or
-    /// password suggestion under it, or a menu with your contact card or a card picker. A field whose offer was just
-    /// dismissed isn't offered again for 30 seconds.
+    /// The system AutoFill commands (AutoFill ▸ Contact…, Passwords…, Credit Card…) that AppKit adds to a text field's
+    /// context menu. Sent with the page's view as first responder, macOS opens its picker under the page's field and
+    /// types what you pick into it (AppKit recognises Chromium's text input). Returns false when this macOS has none;
+    /// `fallback` runs if no picker shows up.
+    private func systemAutoFill(_ kind: Kind, in host: WebTabHosting, fallback: @escaping () -> Void) -> Bool {
+        guard let window = host.view.window else { return false }
+        let wanted = kind == .contact ? "_handleInsertFromContactsCommand:"
+            : kind == .password ? "_handleInsertFromPasswordsCommand:" : "_handleInsertFromCreditCardsCommand:"
+        let append = NSSelectorFromString("_appendSystemAutoFillMenuItemsToMenu:")
+        guard NSApp.responds(to: append) else { return false }
+        let menu = NSMenu()
+        NSApp.perform(append, with: menu)
+        let all = menu.items + menu.items.flatMap { $0.submenu?.items ?? [] }
+        guard let item = all.first(where: { $0.action.map(NSStringFromSelector) == wanted }), let action = item.action else { return false }
+        // The page's own view (the one holding the focused field) must be first responder.
+        if let page = Self.pageView(in: host.view), window.firstResponder !== page { window.makeFirstResponder(page) }
+        // macOS's pickers (and its Touch ID prompt) are windows of other processes, so look at the whole screen.
+        let before = Self.screenWindows()
+        guard NSApp.sendAction(action, to: nil, from: item) else { return false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            if Self.screenWindows().isSubset(of: before) { fallback() }
+        }
+        return true
+    }
+
+    /// The window numbers on screen, every app's (sizes over 40 points only: not cursors or carets).
+    private static func screenWindows() -> Set<Int> {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return Set(list.compactMap { w in
+            guard let b = w[kCGWindowBounds as String] as? [String: Any], let rect = CGRect(dictionaryRepresentation: b as CFDictionary),
+                  rect.width > 40, rect.height > 40 else { return nil }
+            return w[kCGWindowNumber as String] as? Int
+        })
+    }
+
+    /// The Chromium view that takes the page's keyboard input.
+    private static func pageView(in view: NSView) -> NSView? {
+        if String(describing: type(of: view)).contains("RenderWidgetHostView") { return view }
+        for sub in view.subviews { if let v = pageView(in: sub) { return v } }
+        return nil
+    }
+
+    /// A text field on the page in front took focus (the engine reports it). A code or sign-in field gets the macOS
+    /// suggestion under it (your latest code, or Passwords…); contacts and cards are only offered from the context
+    /// menu, as in Arc. A field whose offer was just dismissed isn't offered again for 30 seconds.
     func fieldFocused(in host: WebTabHosting) {
         guard popover == nil, overlay == nil, Date() >= quietUntil else { return }
-        menu?.close()
-        menu = nil
         let children = Set((host.view.window?.childWindows ?? []).map(ObjectIdentifier.init))
         focusedField(in: host, force: false) { [weak self] field in
-            guard let self, let field, let kind = field.kind, self.popover == nil, self.overlay == nil else { return }
+            guard let self, let field, let kind = field.kind, kind == .password || kind == .code, self.popover == nil, self.overlay == nil else { return }
             let page = field.href.components(separatedBy: "#")[0]
             if page != self.offeredPage { self.offeredPage = page; self.offered = [:] }
             if let at = self.offered[field.key], Date().timeIntervalSince(at) < 30 { return }
@@ -70,14 +114,10 @@ final class WebAutoFill: NSObject {
             // browser window; when they're up, Melon doesn't cover them with the macOS offer.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
                 guard let self, self.popover == nil, self.overlay == nil, let window = host.view.window else { return }
-                let chrome = window.childWindows?.contains { !children.contains(ObjectIdentifier($0)) && $0.isVisible && !($0 is AutoFillMenuPanel) } ?? false
+                let chrome = window.childWindows?.contains { !children.contains(ObjectIdentifier($0)) && $0.isVisible } ?? false
                 if chrome { return }
                 self.offered[field.key] = Date()
-                switch kind {
-                case .password, .code: _ = self.startOverlay(kind, field: field, in: host, onNothing: nil)
-                case .contact: self.offerContact(field: field, in: host)
-                case .card: self.offerCard(field: field, in: host)
-                }
+                _ = self.startOverlay(kind, field: field, in: host, onNothing: nil)
             }
         }
     }
@@ -86,8 +126,6 @@ final class WebAutoFill: NSObject {
     func dismissOffers() {
         overlay?.end(restoreFocus: false)
         overlay = nil
-        menu?.close()
-        menu = nil
     }
 
     private func focusedField(in host: WebTabHosting, force: Bool, _ done: @escaping (Field?) -> Void) {
@@ -130,47 +168,6 @@ final class WebAutoFill: NSObject {
     }
 
     // MARK: Contact (Contacts' Me card)
-
-    private func offerContact(field: Field, in host: WebTabHosting) {
-        let status = CNContactStore.authorizationStatus(for: .contacts)
-        let item: AutoFillMenu.Item
-        switch status {
-        case .authorized:
-            guard let me = Self.meCard(CNContactStore()) else { return }
-            let v = Self.contactValues(me)
-            guard let name = v["name"] ?? v["organization"] ?? v["email"] else { return }
-            let detail = [v["email"], v["tel"], v["address-level2"]].compactMap { $0 }.filter { $0 != name }.first
-            item = .init(symbol: "person.crop.circle", title: name, subtitle: detail ?? "Your contact card") { [weak self] in
-                self?.fill(host, kind: .contact, values: v)
-            }
-        case .notDetermined:
-            item = .init(symbol: "person.crop.circle", title: "Fill with My Card", subtitle: "Your details from Contacts") { [weak self] in
-                self?.fillContact(in: host)
-            }
-        default: return
-        }
-        showMenu(header: "Contacts", symbol: "person.crop.circle.fill", items: [item], field: field, in: host)
-    }
-
-    private func offerCard(field: Field, in host: WebTabHosting) {
-        let item = AutoFillMenu.Item(symbol: "creditcard", title: "Credit Card…", subtitle: "Pick a card saved in macOS") { [weak self] in
-            guard let self else { return }
-            let r = self.viewRect(field, in: host)
-            let view = host.view
-            let below = NSPoint(x: r.minX + min(r.width / 2, 40), y: view.isFlipped ? r.maxY : view.bounds.height - r.minY)
-            self.showPicker(.card, in: host, at: below)
-        }
-        showMenu(header: "AutoFill", symbol: "creditcard.fill", items: [item], field: field, in: host)
-    }
-
-    private func showMenu(header: String, symbol: String, items: [AutoFillMenu.Item], field: Field, in host: WebTabHosting) {
-        guard let window = host.view.window else { return }
-        let rect = window.convertToScreen(host.view.convert(viewRect(field, in: host), to: nil))
-        let m = AutoFillMenu(header: header, symbol: symbol, items: items)
-        m.onClose = { [weak self, weak m] in if let self, self.menu === m { self.menu = nil } }
-        menu = m
-        m.show(below: rect, in: window)
-    }
 
     private func fillContact(in host: WebTabHosting) {
         let store = CNContactStore()
