@@ -20,6 +20,7 @@
 
 /* Begin PBXFileReference section */
 		A10000000000000000000004 /* Melon.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Melon.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000060 /* Cloud.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Cloud.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -38,6 +39,7 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000003 /* MelonMobile */,
+				A10000000000000000000060 /* Cloud.xcconfig */,
 				A10000000000000000000002 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -182,6 +184,7 @@
 		};
 		A10000000000000000000042 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A10000000000000000000060 /* Cloud.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -212,6 +215,7 @@
 		};
 		A10000000000000000000043 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A10000000000000000000060 /* Cloud.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;

@@ -3,3 +3,4 @@
 xcuserdata/
 DerivedData/
 .swiftpm/
+CloudSecrets.xcconfig

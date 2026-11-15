@@ -1,0 +1,8 @@
+// Melon Cloud settings, copied into Info.plist (MelonCloudURL / MelonCloudVersion / MelonCloudBuildKey).
+// The build key is never committed: it goes in CloudSecrets.xcconfig next to this file (gitignored), as
+//   MELON_CLOUD_BUILD_KEY = <key minted with `npm run build-key -- ios-<MARKETING_VERSION>` in melon-cloud>
+// Without it the app builds and runs, but Melon Cloud refuses it as an unofficial build.
+MELON_CLOUD_URL = https:/$()/melon.surf
+MELON_CLOUD_VERSION = ios-$(MARKETING_VERSION)
+MELON_CLOUD_BUILD_KEY =
+#include? "CloudSecrets.xcconfig"

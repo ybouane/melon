@@ -2,6 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>MelonCloudURL</key>
+	<string>$(MELON_CLOUD_URL)</string>
+	<key>MelonCloudVersion</key>
+	<string>$(MELON_CLOUD_VERSION)</string>
+	<key>MelonCloudBuildKey</key>
+	<string>$(MELON_CLOUD_BUILD_KEY)</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_melon-core._tcp</string>
