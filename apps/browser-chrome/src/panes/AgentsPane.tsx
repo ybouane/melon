@@ -227,6 +227,7 @@ const PERM_MODES = [
   { id: "plan", label: "Plan", desc: "Reads and proposes a plan before changing anything" },
   { id: "default", label: "Ask", desc: "Asks before edits and commands" },
   { id: "acceptEdits", label: "Accept edits", desc: "Edits files freely, asks before commands" },
+  { id: "auto", label: "Auto", desc: "Goes ahead with safe steps and asks before risky ones" },
   { id: "bypassPermissions", label: "Full access", desc: "Never asks. Use with care" },
 ];
 const PERM_LABEL: Record<string, string> = Object.fromEntries(PERM_MODES.map((m) => [m.id, m.label]));
@@ -381,7 +382,12 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   // Defaults persist across sessions — the last platform/model/effort becomes the new default.
   const [draftPlatform, setDraftPlatform] = useState<string | null>(() => lsGet("melon.agent.platform"));
   const [draftModel, setDraftModel] = useState<string>(() => lsGet("melon.agent.model") ?? "");
-  const [permMode, setPermMode] = useState<string>(() => lsGet("melon.agent.perm") ?? "default");
+  // Auto by default. "Ask" saved before Auto existed was only ever the old default, so it moves to Auto once.
+  const [permMode, setPermMode] = useState<string>(() => {
+    const saved = lsGet("melon.agent.perm");
+    if (saved === "default" && !lsGet("melon.agent.perm.auto")) return "auto";
+    return saved ?? "auto";
+  });
   const [effort, setEffort] = useState<Effort>(() => (lsGet("melon.agent.effort") as Effort) ?? "high");
   const [thinking, setThinking] = useState(true);
   const [slashSel, setSlashSel] = useState(0);
@@ -410,7 +416,10 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     if (draftModel) lsSet("melon.agent.model", draftModel);
   }, [draftModel]);
   useEffect(() => lsSet("melon.agent.effort", effort), [effort]);
-  useEffect(() => lsSet("melon.agent.perm", permMode), [permMode]);
+  useEffect(() => {
+    lsSet("melon.agent.perm", permMode);
+    lsSet("melon.agent.perm.auto", "1"); // from now on a saved "Ask" is the user's own choice
+  }, [permMode]);
 
   // When platforms load, default to a sensible platform/model if none (or an invalid one) is selected.
   useEffect(() => {

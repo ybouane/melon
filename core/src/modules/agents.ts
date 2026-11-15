@@ -382,7 +382,7 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const permissionMode =
           typeof request.extra?.["permissionMode"] === "string"
             ? (request.extra["permissionMode"] as string)
-            : "default";
+            : "auto";
         const run: AgentRun = {
           id: asAgentRunId(runId),
           spaceId: space.id,
@@ -488,7 +488,7 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
               resumeSessionId: prov,
               extra: {
                 env: agentEnvSecrets(ctx.config.home),
-                permissionMode: run.permissionMode ?? "default",
+                permissionMode: run.permissionMode ?? "auto",
                 ...(ssh ? { ssh, remotePath: run.cwd } : {}),
               },
             },

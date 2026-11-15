@@ -212,7 +212,7 @@ export class ClaudeAdapter implements AgentAdapter {
     this.cwd = req.cwd;
     this.input.push(this.turn(req.prompt)); // first turn
     const permissionMode =
-      typeof req.extra?.["permissionMode"] === "string" ? (req.extra["permissionMode"] as string) : "default";
+      typeof req.extra?.["permissionMode"] === "string" ? (req.extra["permissionMode"] as string) : "auto";
     let stderrTail = "";
     void (async () => {
       try {

@@ -26,6 +26,8 @@ export function codexPolicyFor(mode: string | undefined): {
       return { approvalPolicy: "never", sandbox: "danger-full-access", sandboxPolicy: { type: "dangerFullAccess" } };
     case "plan":
       return { approvalPolicy: "on-request", sandbox: "read-only", sandboxPolicy: { type: "readOnly" } };
+    // Auto is Codex's own "Auto" preset: works in the workspace on its own and asks before going past it.
+    case "auto":
     case "acceptEdits":
       return { approvalPolicy: "on-request", sandbox: "workspace-write", sandboxPolicy: { type: "workspaceWrite" } };
     default:
@@ -151,7 +153,7 @@ export class CodexAdapter implements AgentAdapter {
   private threadId: string | null = null;
   private model: string | undefined;
   private effort: string | undefined;
-  private permissionMode = "default";
+  private permissionMode = "auto";
   private cwd = ".";
   private turnActive = false;
   private queued: string[] = [];
@@ -174,7 +176,7 @@ export class CodexAdapter implements AgentAdapter {
     this.model = req.model || undefined;
     const rawEffort = typeof req.extra?.["effort"] === "string" ? (req.extra["effort"] as string) : undefined;
     this.effort = rawEffort;
-    this.permissionMode = typeof req.extra?.["permissionMode"] === "string" ? (req.extra["permissionMode"] as string) : "default";
+    this.permissionMode = typeof req.extra?.["permissionMode"] === "string" ? (req.extra["permissionMode"] as string) : "auto";
     void this.boot(req);
     return this.out;
   }
