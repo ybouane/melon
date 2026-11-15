@@ -133,6 +133,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-autofill <password|code|card> opens that AutoFill picker on the active tab's focused field
+        // (as AutoFill ▸ … from its context menu would) after --melon-eval-delay + 1 s.
+        if let k = Self.argValue("--melon-test-autofill"), let kind = WebAutoFill.Kind(rawValue: k) {
+            let delay = (Self.argValue("--melon-eval-delay").flatMap { Double($0) } ?? 5.5) + 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, let id = self.browser.activeTabId, let host = self.browser.host(for: id) else { return }
+                WebAutoFill.shared.run(kind, in: host, at: NSPoint(x: 160, y: 120))
+            }
+        }
         // Dev: --melon-clearexts removes loaded extensions (cleans up test installs).
         if CommandLine.arguments.contains("--melon-clearexts"), #available(macOS 15.4, *) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
@@ -784,6 +793,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         case "inspect":       if let id = browser.activeTabId { browser.hostView?.openDevTools(for: id) }
         case "opensplit":     if let u = URL(string: url) { browser.openInSplitWithCurrent(u) }
         case "print":         printCommand(nil)
+        // AutoFill ▸ … on a page's text field (url = "x,y", the click in the web view), and a text field taking focus
+        // (the engine's focus tracking; Melon then checks for a verification-code field). Both act on the tab in front.
+        case "autofill-contact", "autofill-password", "autofill-code", "autofill-card":
+            guard let id = browser.activeTabId, let host = browser.host(for: id),
+                  let kind = WebAutoFill.Kind(rawValue: String(action.dropFirst("autofill-".count))) else { break }
+            let xy = url.split(separator: ",").compactMap { Double($0) }
+            WebAutoFill.shared.run(kind, in: host, at: NSPoint(x: xy.first ?? 0, y: xy.count > 1 ? xy[1] : 0))
+        case "autofill-field-focus":
+            if let id = browser.activeTabId, let host = browser.host(for: id), !host.info.incognito { WebAutoFill.shared.fieldFocused(in: host) }
         default: break
         }
     }

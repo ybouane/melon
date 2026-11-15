@@ -181,6 +181,7 @@ ${CLOUD_PLIST}  <!-- Declare Melon as a WEB BROWSER (handles http/https) so macO
        recorder silently fail. Required even for a self-signed dev build. -->
   <key>NSCameraUsageDescription</key><string>Melon needs camera access for video calls and sites you use it on.</string>
   <key>NSMicrophoneUsageDescription</key><string>Melon needs microphone access for calls, recording, and sites you use it on.</string>
+  <key>NSContactsUsageDescription</key><string>Melon fills forms with your contact card when you choose AutoFill ▸ Contact.</string>
   <!-- Declare the custom drag UTI so tab drag-and-drop (sidebar reorder) is recognized by the OS;
        an undeclared UTType(exportedAs:) makes SwiftUI drop type-matching silently fail. -->
   <key>UTExportedTypeDeclarations</key>

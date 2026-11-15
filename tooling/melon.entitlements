@@ -31,6 +31,8 @@
   <key>com.apple.security.device.audio-input</key><true/>
   <key>com.apple.security.device.bluetooth</key><true/>
   <key>com.apple.security.personal-information.location</key><true/>
+  <!-- AutoFill ▸ Contact reads the user's own card (Contacts' Me card), after the system asks. -->
+  <key>com.apple.security.personal-information.addressbook</key><true/>
 
   <!-- The WEB BROWSER declaration iCloud Passwords (and other "is a browser" system gates) check for —
        exactly as Arc + Chrome declare it. MANAGED: see the header note. -->
