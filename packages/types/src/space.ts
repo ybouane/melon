@@ -63,6 +63,18 @@ export interface SshCheckResult {
   signedIn?: boolean;
 }
 
+/** Melon Mobile: whether (and how) this Space is synced to the user's other devices. Absent = local only. */
+export interface SpaceSync {
+  enabled: boolean;
+  /** The device (Melon Cloud device id) whose Core owns this Space's environment. */
+  ownerDeviceId?: string;
+  enabledAt?: number;
+  /** `local`: this machine shared it; `remote`: a copy received from another device. */
+  origin?: "local" | "remote";
+  /** Set when the owner stopped sharing and this copy became independent. */
+  detachedAt?: number;
+}
+
 export interface Space {
   id: SpaceId;
   name: string;
@@ -89,6 +101,8 @@ export interface Space {
   layout?: SavedLayout;
   /** Sort rank in the Space switcher (drag-reorder). Absent → fall back to createdAt order. */
   order?: number;
+  /** Per-Space opt-in sync (Melon Mobile). Absent or `enabled:false` = nothing about the Space leaves this machine. */
+  sync?: SpaceSync;
   createdAt: number;
   updatedAt: number;
 }

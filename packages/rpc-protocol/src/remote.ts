@@ -143,9 +143,32 @@ export interface DeviceInfo {
   name: string;
   publicKey: string;
   scopes: Scope[];
+  /** Space ids this device may touch; absent = unrestricted (every pairing made before Melon Mobile). */
+  spaces?: string[];
   createdAt: number;
   lastSeenAt: number;
   revokedAt?: number;
+}
+
+/** One way a granted device can reach the environment (Melon Mobile). */
+export interface GrantRoute {
+  kind: "lan" | "tailscale" | "relay";
+  /** https://<ip>:<port> for lan/tailscale; wss://<cloud>/v1/connect/dial/<environmentId> for relay. */
+  url: string;
+  tlsFingerprint: string;
+}
+
+/** What the owner hands a device through Melon Cloud to pair with ONE Space of its environment. */
+export interface GrantPairing {
+  /** `melon-pair://…` one-time link; the token is bound to the grantee's key and restricted to the Space. */
+  url: string;
+  environmentId: string;
+  /** Environment key fingerprint (sha256 hex of the Ed25519 public key). */
+  fingerprint: string;
+  /** sha256 hex of the TLS certificate (DER). Clients pin it and ignore hostnames. */
+  tlsFingerprint: string;
+  expiresAt: number;
+  routes: GrantRoute[];
 }
 
 /** Client → server `hello` on a WebSocket, and the server's reply. */

@@ -115,6 +115,7 @@ export class SpaceStore {
     accent?: string;
     accent2?: string;
     background?: string;
+    sync?: Space["sync"];
   }): Promise<Space> {
     const wanted = input.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.id) ? input.id : undefined;
     const id = wanted && !(await this.getSpace(asSpaceId(wanted))) ? wanted : randomUUID();
@@ -134,6 +135,7 @@ export class SpaceStore {
       accent: input.accent,
       accent2: input.accent2,
       background: input.background,
+      ...(input.sync && typeof input.sync === "object" ? { sync: input.sync } : {}),
       folder,
       profileId: asProfileId(profileId),
       pinned: [],
@@ -153,6 +155,8 @@ export class SpaceStore {
     if ((patch as { profileId?: string }).profileId === "__own__")
       (patch as { profileId?: string }).profileId = id as string;
     const next: Space = { ...space, ...patch, id: space.id, updatedAt: Date.now() };
+    // `sync: null` clears the Space's sync state (back to local-only); any other field is kept as is.
+    if ((patch as { sync?: unknown }).sync === null) delete next.sync;
     const { layout, ...rest } = next;
     void layout; // layout persisted separately
     await this.writeSpace(rest as Space);

@@ -32,11 +32,20 @@ import type {
   SshHost,
   SshCheckResult,
   SshResolved,
+  SpaceSync,
   Task,
   TaskStatus,
   TerminalSession,
 } from "@melon/types";
-import type { ConnectStatus, DeviceInfo, EnvironmentSummary, RouteConfig, ServiceStatus, SpaceConnection } from "./remote.js";
+import type {
+  ConnectStatus,
+  DeviceInfo,
+  EnvironmentSummary,
+  GrantPairing,
+  RouteConfig,
+  ServiceStatus,
+  SpaceConnection,
+} from "./remote.js";
 
 export interface RpcMethods {
   // ── spaces ────────────────────────────────────────────────────────────────
@@ -53,6 +62,7 @@ export interface RpcMethods {
       accent?: string;
       accent2?: string;
       background?: string;
+      sync?: SpaceSync;
     };
     result: Space;
   };
@@ -164,7 +174,16 @@ export interface RpcMethods {
   /** Facts about the environment this Core runs on (used to expand `~` for remote Spaces). */
   "remote.info": {
     params: Record<string, never>;
-    result: { home: string; hostname: string; platform: string; arch: string; version: string };
+    result: {
+      home: string;
+      hostname: string;
+      platform: string;
+      arch: string;
+      version: string;
+      /** This Core's environment id + key fingerprint (absent when Melon Remote state is unavailable). */
+      environmentId?: string;
+      fingerprint?: string;
+    };
   };
 
   // ── agents (integration + normalized status — PLAN.md §7) ────────────────────
@@ -312,6 +331,21 @@ export interface RpcMethods {
   "remote.devices": { params: Record<string, never>; result: DeviceInfo[] };
   "remote.revokeDevice": { params: { deviceId: string }; result: void };
   "remote.rotateKeys": { params: Record<string, never>; result: { fingerprint: string } };
+  /** Melon Mobile (local shell only): give the device holding `devicePublicKey` access to ONE Space of this
+   *  environment. A device already paired with that key just gets the Space added; otherwise a one-time pairing
+   *  bound to the key and restricted to the Space is minted (with every route this Core can be reached on). */
+  "remote.grantSpaceAccess": {
+    params: { spaceId: string; devicePublicKey: string; deviceName: string };
+    result: { paired: true; deviceId: string } | { pairing: GrantPairing };
+  };
+  /** Remove a Space from the given devices (every Space-restricted device when omitted). A device left with no
+   *  Space is revoked; affected sockets close at once. */
+  "remote.revokeSpaceAccess": { params: { spaceId: string; deviceIds?: string[] }; result: { revoked: string[] } };
+  /** Local shell only: hand the shell's Melon Cloud session to this Core's in-app relay host (idempotent). */
+  "remote.cloudCredentials": {
+    params: { url: string; accessToken: string; version: string; buildKey?: string };
+    result: { registered: boolean; state: string; environmentId: string; dialUrl?: string; error?: string };
+  };
   // Melon Connect (optional cloud control plane)
   "remote.connectStatus": { params: Record<string, never>; result: ConnectStatus };
   "remote.connectSignIn": { params: Record<string, never>; result: ConnectStatus };
