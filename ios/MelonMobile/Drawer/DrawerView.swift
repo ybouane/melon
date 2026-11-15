@@ -223,6 +223,10 @@ struct SpaceMenu: View {
             }
             if let space = model.directory.space(id: spaceId) {
                 Section("This Space") {
+                    if space.isDetached {
+                        // Its owner stopped syncing it and kept the copies: this one no longer updates.
+                        Label("No longer synced — kept as a copy", systemImage: "link.badge.plus")
+                    }
                     Label("Running on \(model.directory.ownerName(of: space) ?? "your computer")", systemImage: "desktopcomputer")
                     Label(EnvironmentStatusText.short(model.directory.status(for: spaceId)), systemImage: statusSymbol)
                     Button("Reconnect", systemImage: "arrow.clockwise") { Task { await model.directory.reconnectAll() } }
