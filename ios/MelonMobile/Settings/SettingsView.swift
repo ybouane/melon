@@ -26,9 +26,23 @@ struct SettingsView: View {
                     }
                 }
                 Section {
+                    if let hub = model.services?.environments {
+                        ForEach(hub.pairedEnvironmentIds, id: \.self) { env in
+                            LabeledContent {
+                                Text(EnvironmentStatusText.short(hub.environmentStatuses[env] ?? .connecting)).foregroundStyle(.secondary)
+                            } label: {
+                                Label(String(env.prefix(12)), systemImage: "desktopcomputer")
+                            }
+                            .swipeActions {
+                                Button("Forget", role: .destructive) { Task { await hub.forget(environmentId: env) } }
+                            }
+                        }
+                    }
                     NavigationLink { PairView(initialLink: nil, embedded: true) } label: {
                         Label("Pair a Computer", systemImage: "qrcode.viewfinder")
                     }
+                } header: {
+                    Text("Computers")
                 } footer: {
                     Text("Scan the pairing code Melon shows on your computer to reach its Spaces directly on your network.")
                 }

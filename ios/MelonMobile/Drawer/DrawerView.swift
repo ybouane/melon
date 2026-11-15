@@ -5,10 +5,11 @@ import MelonKit
 struct DrawerView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var systemScheme
 
     var body: some View {
         @Bindable var model = model
-        let theme = model.theme(for: model.selectedSpaceId)
+        let theme = model.theme(for: model.selectedSpaceId, system: systemScheme)
         ZStack {
             SpaceBackgroundView(theme: theme)
                 .id(model.selectedSpaceId)
@@ -17,7 +18,7 @@ struct DrawerView: View {
                 ForEach(model.spaceIds, id: \.self) { id in
                     SpacePage(spaceId: id)
                         .tag(id)
-                        .environment(\.colorScheme, model.theme(for: id).colorScheme)
+                        .environment(\.colorScheme, model.theme(for: id, system: systemScheme).colorScheme)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))

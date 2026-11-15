@@ -46,6 +46,7 @@ struct SpaceTheme: Equatable {
     init(space: SyncedSpace) { self.init(accent: space.accent, accent2: space.accent2, background: space.background) }
 
     static let phone = SpaceTheme(accent: melonGreen, background: "flat dark noise=0.40")
+    static let phoneLight = SpaceTheme(accent: melonGreen, background: "flat light noise=0.30")
     static let privateBrowsing = SpaceTheme(accent: privateAccent, background: "midnight dark noise=0.35")
 
     var accent: Color { Color(hex: accentHex) ?? Color(hex: Self.melonGreen)! }

@@ -92,6 +92,11 @@ final class AppModel {
         }
     }
 
+    /// This Phone follows the system appearance; synced Spaces keep their own tone.
+    func theme(for spaceId: String, system: ColorScheme) -> SpaceTheme {
+        spaceId == Self.phoneSpaceId && system == .light ? .phoneLight : theme(for: spaceId)
+    }
+
     func name(for spaceId: String) -> String {
         switch spaceId {
         case Self.phoneSpaceId: "This Phone"
