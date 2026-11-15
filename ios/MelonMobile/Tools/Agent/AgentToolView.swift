@@ -42,12 +42,12 @@ private struct AgentConversationView: View {
         .overlay {
             if !model.loaded { ProgressView() }
             else if model.entries.isEmpty, let e = model.error {
-                StateView(symbol: "sparkles", title: "Can't Load the Conversation", message: e, actionTitle: "Try Again") { Task { await model.load() } }
+                StateView(symbol: "sparkles", title: "Can't Load the Conversation", message: e, actionTitle: "Try Again") { Task { await model.start() } }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
-        .task { await model.load() }
-        .task { await model.listen() }
+        .task { await model.start() }
+        .onDisappear { model.stop() }
     }
 
     // MARK: Composer

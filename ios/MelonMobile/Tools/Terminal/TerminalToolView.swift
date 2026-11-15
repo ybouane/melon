@@ -2,7 +2,8 @@ import SwiftUI
 import MelonKit
 
 /// Keeps a terminal tab attached to its shared PTY. Every (re)attach resets the grid and replays the PTY's bounded
-/// scrollback, so a reconnect never duplicates output. Desktop terminals attach with `resize: false` so the desktop's
+/// scrollback, so a reconnect never duplicates output (MelonKit re-attaches across link drops and reports `.reset`;
+/// this loop only covers a stream that ends or fails to open). Desktop terminals attach with `resize: false` so the desktop's
 /// size is untouched; the phone renders the PTY's own columns (scaled to fit, else horizontally scrollable).
 @Observable @MainActor
 final class TerminalController {
@@ -22,10 +23,12 @@ final class TerminalController {
 
     init(ctx: ToolContext) {
         self.ctx = ctx
-        let emulator = MiniTerminalEmulator()
-        grid = emulator
-        emulator.respond = { [weak self] reply in self?.stream?.send(reply) }
-        emulator.titleChanged = { [weak self] t in self?.title = t }
+        let kit = KitTerminalGrid()
+        grid = kit
+        // Replies the program asked for (cursor position, device attributes) go back to the PTY.
+        kit.emulator.onResponse = { [weak self] reply in
+            MainActor.assumeIsolated { self?.stream?.send(reply) }
+        }
     }
 
     var sid: String? { ctx.tab.content.terminalSid }
@@ -50,8 +53,22 @@ final class TerminalController {
                 surface?.contentChanged()
                 phase = .live
                 delay = .milliseconds(500)
-                for await chunk in s.output() {
-                    grid.feed(chunk)
+                // MelonKit re-attaches on its own after a reconnect and says so with `.reset`: start over from the
+                // PTY's current scrollback (and size) so nothing is shown twice.
+                for await event in s.terminalEvents() {
+                    switch event {
+                    case .output(let chunk):
+                        grid.feed(chunk)
+                    case .reset(let scrollback):
+                        ptySize = (s.cols, s.rows)
+                        grid.reset(cols: s.cols, rows: s.rows)
+                        grid.feed(scrollback)
+                        phase = .live
+                    case .exited(let code):
+                        exited = true
+                        phase = .exited(code)
+                    }
+                    if let t = (grid as? KitTerminalGrid)?.title, !t.isEmpty, t != title { title = t }
                     surface?.contentChanged()
                 }
                 if stream === s { stream = nil }
@@ -67,24 +84,6 @@ final class TerminalController {
         }
     }
 
-    /// `pty.exited` ends the session; `melon.resync` (a reconnect with a gap) forces a clean reattach.
-    func listen() async {
-        for await e in ctx.session.events() {
-            switch e.name {
-            case "pty.exited":
-                let id = e.payload["id"]?.string, s = e.payload["sid"]?.string
-                if (sid != nil && (s == sid || id == sid)) || (stream != nil && id == stream?.id) {
-                    exited = true
-                    phase = .exited(e.payload["exitCode"]?.int)
-                    stream?.close()
-                }
-            case "melon.resync":
-                stream?.close()
-            default:
-                break
-            }
-        }
-    }
 
     func send(_ text: String) { stream?.send(text) }
 
@@ -123,6 +122,7 @@ struct TerminalToolView: View {
             .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
             overlay
         }
+        .navigationSubtitle(controller.title ?? "")
         .toolbar {
             ToolbarItemGroup(placement: .topBarLeading) {
                 Button {
@@ -138,7 +138,6 @@ struct TerminalToolView: View {
                 TerminalSurfaceView.fit(width: viewport.width, height: viewport.height, fontSize: fontSize)
             }
         }
-        .task { await controller.listen() }
         .onDisappear { controller.stop() }
     }
 
