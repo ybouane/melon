@@ -492,3 +492,54 @@
   color: var(--text-faint);
   font: 600 10.5px/1 var(--font-ui);
 }
+
+/* ── Selection ───────────────────────────────────────────────────────────────────────
+ * Like a native app: the chrome (buttons, menus, lists, labels, headers) can't be selected, and only content can —
+ * what you type, code, messages, diffs, logs and errors. Everything is unselectable by default; content opts back in.
+ * Rules use :where() so a tool's own class rules still win when they need to.
+ */
+:where(html) {
+  -webkit-user-select: none;
+  user-select: none;
+}
+:where(
+    input,
+    textarea,
+    [contenteditable]:not([contenteditable="false"]),
+    pre,
+    code,
+    kbd,
+    samp,
+    .mln-selectable,
+    /* agents: replies, your messages, code, diffs, command output, plans, errors */
+    .ag-say,
+    .ag-user__bubble,
+    .ag-codewrap,
+    .ag-diff,
+    .ag-log,
+    .ag-step__body,
+    .ag-step__err,
+    .ag-setup__cmd,
+    .ag-suggest__cmd,
+    .ag-plan__why,
+    .ag-planreview__body,
+    .ag-commit__note,
+    .ag-attach-err,
+    /* git: diff text and errors */
+    .gd-text,
+    .git-err__msg,
+    .git-err__body,
+    /* files and previews */
+    .ed-md,
+    .fx-ql-code,
+    .fx-ql-meta dd
+  ) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+/* Controls stay unselectable even inside content (a code block's Copy button, a link styled as a button). */
+:where(button, select, label, summary, [role="button"], [role="menu"], [role="menuitem"], [role="option"], [role="tab"], [role="listbox"]),
+:where(button, select, label, summary, [role="button"], [role="menu"], [role="menuitem"], [role="option"], [role="tab"], [role="listbox"]) :where(*:not(input, textarea)) {
+  -webkit-user-select: none;
+  user-select: none;
+}
