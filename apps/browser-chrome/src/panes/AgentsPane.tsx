@@ -23,6 +23,7 @@ import type {
   AgentRunId,
   AgentState,
   ModelInfo,
+  NativeSessionInfo,
   GitFileDiff,
   GitFileStatus,
   PlatformInfo,
@@ -226,8 +227,8 @@ const SLASH_COMMANDS = [
 const PERM_MODES = [
   { id: "plan", label: "Plan", desc: "Reads and proposes a plan before changing anything" },
   { id: "default", label: "Ask", desc: "Asks before edits and commands" },
-  { id: "acceptEdits", label: "Accept edits", desc: "Edits files freely, asks before commands" },
   { id: "auto", label: "Auto", desc: "Goes ahead with safe steps and asks before risky ones" },
+  { id: "acceptEdits", label: "Accept edits", desc: "Edits files freely, asks before commands" },
   { id: "bypassPermissions", label: "Full access", desc: "Never asks. Use with care" },
 ];
 const PERM_LABEL: Record<string, string> = Object.fromEntries(PERM_MODES.map((m) => [m.id, m.label]));
@@ -443,6 +444,30 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       .then(setRuns)
       .catch(() => {});
   }, [client, spaceId]);
+
+  // Claude Code / Codex sessions started outside Melon in this Space's folder, offered on the start screen to carry on
+  // here (T3's import). Looked up again whenever the start screen shows or the tab comes back to the front.
+  const [native, setNative] = useState<NativeSessionInfo[]>([]);
+  const [nativeAll, setNativeAll] = useState(false);
+  const [picking, setPicking] = useState<string | null>(null);
+  const refreshNative = useCallback(() => {
+    if (!spaceId) return;
+    client
+      .call("agents.nativeSessions", { spaceId })
+      .then(setNative)
+      .catch(() => {});
+  }, [client, spaceId]);
+  useEffect(() => {
+    if (!creating) return;
+    refreshNative();
+    const onFront = () => document.visibilityState === "visible" && refreshNative();
+    window.addEventListener("focus", onFront);
+    document.addEventListener("visibilitychange", onFront);
+    return () => {
+      window.removeEventListener("focus", onFront);
+      document.removeEventListener("visibilitychange", onFront);
+    };
+  }, [creating, refreshNative]);
 
   const refreshGit = useCallback(() => {
     if (!spaceId) return;
@@ -1511,6 +1536,49 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                         <span className="ag-recent__time">{relTime(r.endedAt ?? r.startedAt)}</span>
                       </button>
                     ))}
+                </section>
+              )}
+              {native.some((n) => !n.runId) && (
+                <section className="ag-recent" aria-label="Sessions from the terminal">
+                  <div className="ag-recent__label">Continue from the terminal</div>
+                  {native
+                    .filter((n) => !n.runId)
+                    .slice(0, nativeAll ? 50 : 5)
+                    .map((n) => (
+                      <button
+                        key={`${n.provider}:${n.sessionId}`}
+                        className="mln-listrow ag-recent__row"
+                        disabled={picking !== null}
+                        title={`${n.provider === "claude" ? "Claude Code" : "Codex"} session in ${n.cwd}`}
+                        onClick={() => {
+                          setPicking(n.sessionId);
+                          client
+                            .call("agents.importSession", { spaceId: spaceId!, provider: n.provider, sessionId: n.sessionId })
+                            .then(async ({ runId }) => {
+                              setRuns(await client.call("agents.list", { spaceId: spaceId! }));
+                              setActiveRun(runId);
+                              setCreating(false);
+                              stickToBottom.current = true;
+                              refreshNative();
+                              requestAnimationFrame(() => taRef.current?.focus());
+                            })
+                            .catch((e: unknown) => setAttachError(e instanceof Error ? e.message : String(e)))
+                            .finally(() => setPicking(null));
+                        }}
+                      >
+                        <PlatformLogo id={n.provider} size={14} />
+                        <span className="ag-recent__title">{n.title}</span>
+                        <span className="ag-native__count">
+                          {picking === n.sessionId ? <Spinner size={10} /> : `${n.messageCount}${n.partial ? "+" : ""} messages`}
+                        </span>
+                        <span className="ag-recent__time">{relTime(n.updatedAt)}</span>
+                      </button>
+                    ))}
+                  {!nativeAll && native.filter((n) => !n.runId).length > 5 && (
+                    <button className="mln-listrow ag-recent__row ag-native__more" onClick={() => setNativeAll(true)}>
+                      Show all {native.filter((n) => !n.runId).length}
+                    </button>
+                  )}
                 </section>
               )}
             </div>
@@ -2982,6 +3050,8 @@ const CSS = `
 .ag-recent__label{font:600 11.5px/1 var(--font-ui);color:var(--text-faint);padding:0 8px 8px}
 .ag-recent__row{gap:10px;min-height:34px}
 .ag-recent__title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ag-native__count{color:var(--text-faint);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ag-native__more{color:var(--text-muted);justify-content:flex-start;padding-left:32px}
 .ag-recent__time{color:var(--text-faint);font-size:12px;font-variant-numeric:tabular-nums;width:64px;text-align:right}
 .ag-setup{display:flex;flex-direction:column;gap:12px;padding:14px 16px;border-radius:14px;background:var(--bg-raised);box-shadow:inset 0 0 0 1px var(--border-subtle)}
 .ag-setup__row{display:flex;align-items:center;gap:12px}
