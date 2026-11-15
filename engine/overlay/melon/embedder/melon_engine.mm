@@ -190,6 +190,7 @@
 #include "melon/embedder/melon_webapps.h"
 #include "net/base/auth.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/focused_node_details.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "content/public/common/referrer.h"
@@ -949,6 +950,12 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
   kMelonCtxViewSource,
   kMelonCtxInspectElement,
   kMelonCtxEmoji,           // macOS Emoji & Symbols palette ([NSApp orderFrontCharacterPalette:])
+  // AutoFill ▸ … on a web page's text field: the shell fills it from macOS (Contacts' Me card, and the system's
+  // own password / verification-code / card AutoFill through native fields it shows over the page's field).
+  kMelonCtxAutoFillContact,
+  kMelonCtxAutoFillPassword,
+  kMelonCtxAutoFillCode,
+  kMelonCtxAutoFillCard,
   // Workspace-tool (melon://terminal/…) items routed back into the tool's JS via window.__melonTerm.
   kMelonCtxTermCopy,
   kMelonCtxTermPaste,
@@ -1304,7 +1311,18 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
                               enabled:canPaste]];
     [menu addItem:[self itemWithTitle:@"Select All" tag:kMelonCtxSelectAll enabled:canSelectAll]];
     [menu addItem:[NSMenuItem separatorItem]];
-    // (Password AutoFill is Chrome's own engine now: the suggestion popup on the field, no menu item.)
+    // AutoFill from macOS, as Safari offers it, on web pages only (not Melon's own tools or chrome:// pages).
+    const GURL page(_pageURL);
+    if (page.SchemeIsHTTPOrHTTPS() || page.SchemeIsFile()) {
+      NSMenuItem* autofill = [[NSMenuItem alloc] initWithTitle:@"AutoFill" action:nil keyEquivalent:@""];
+      NSMenu* sub = [[NSMenu alloc] initWithTitle:@"AutoFill"];
+      [sub addItem:[self itemWithTitle:@"Contact" tag:kMelonCtxAutoFillContact enabled:YES]];
+      [sub addItem:[self itemWithTitle:@"Passwords…" tag:kMelonCtxAutoFillPassword enabled:YES]];
+      [sub addItem:[self itemWithTitle:@"Verification Code…" tag:kMelonCtxAutoFillCode enabled:YES]];
+      [sub addItem:[self itemWithTitle:@"Credit Card…" tag:kMelonCtxAutoFillCard enabled:YES]];
+      autofill.submenu = sub;
+      [menu addItem:autofill];
+    }
     // The macOS Emoji & Symbols palette, reusing the system picker exactly like Chrome does — it inserts
     // into the focused web input via the standard insertText: path.
     [menu addItem:[self itemWithTitle:@"Emoji & Symbols" tag:kMelonCtxEmoji enabled:YES]];
@@ -1530,6 +1548,20 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
             u"window.__melonTerm&&window.__melonTerm." + fn + u"();",
             base::NullCallback(), content::ISOLATED_WORLD_ID_GLOBAL);
       }
+      break;
+    }
+    case kMelonCtxAutoFillContact:
+    case kMelonCtxAutoFillPassword:
+    case kMelonCtxAutoFillCode:
+    case kMelonCtxAutoFillCard: {
+      NSString* kind = tag == kMelonCtxAutoFillContact    ? @"contact"
+                       : tag == kMelonCtxAutoFillPassword ? @"password"
+                       : tag == kMelonCtxAutoFillCode     ? @"code"
+                                                          : @"card";
+      // The shell finds the field through the page's focused element (a right-click focuses it); the click
+      // point says where to show its native fields.
+      melon::MelonFireContextAction([@"autofill-" stringByAppendingString:kind],
+                                    [NSString stringWithFormat:@"%d,%d", _x, _y]);
       break;
     }
     case kMelonCtxEmoji:
@@ -2683,6 +2715,16 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
       capture_indicator_ = dispatcher->GetMediaStreamCaptureIndicator();
       if (capture_indicator_) capture_indicator_->AddObserver(this);
     }
+  }
+
+  // A text field on a web page took focus: the shell checks whether it's a one-time-code field and, if so, offers
+  // the macOS verification-code AutoFill on it. Reported from the engine's own focus tracking, so a page can't
+  // fake it; the shell reads the field itself.
+  void OnFocusChangedInPage(const content::FocusedNodeDetails& details) override {
+    if (details.editable_level == content::EditableLevel::kNotEditable) return;
+    const GURL url = web_contents()->GetLastCommittedURL();
+    if (!(url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile())) return;
+    melon::MelonFireContextAction(@"autofill-field-focus", @"");
   }
 
   // MediaStreamCaptureIndicator::Observer:
