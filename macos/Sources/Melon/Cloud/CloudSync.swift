@@ -88,6 +88,8 @@ final class CloudSync: ObservableObject {
                           browser.$splitLayouts.map { _ in () })
             .sink { [weak self] _ in self?.scheduleScan() }
             .store(in: &bag)
+        // A restarted Core has forgotten the cloud credentials it was handed.
+        model.$connected.removeDuplicates().sink { [weak self] up in if !up { self?.handedCredentials = nil } }.store(in: &bag)
         path.pathUpdateHandler = { [weak self] p in
             if p.status == .satisfied { Task { @MainActor in self?.syncSoon() } }
         }
@@ -599,6 +601,9 @@ final class CloudSync: ObservableObject {
                 throw e
             } catch let e as CloudError where e.status == 404 {
                 state.shareOps?[spaceId] = nil       // nothing to stop on the server
+            } catch let e as CloudError where (400..<500).contains(e.status) && e.status != 401 && e.status != 429 {
+                Log.warn("cloud share \(op.mode) for \(spaceId)", e)   // refused for good: never retried forever
+                state.shareOps?[spaceId] = nil
             }
             save()
         }
@@ -627,12 +632,28 @@ final class CloudSync: ObservableObject {
             }
         }
 
+        // Shares this computer owns whose Space stopped syncing some other way (deleted, or switched off outside the
+        // editor): a deleted Space is removed everywhere with its access revoked; an unsynced one keeps its copies.
+        if model.connected, !model.spaces.isEmpty {
+            for (sid, sh) in shares where sh.ownerDeviceId == me && sh.state == "active" && state.shareOps?[sid] == nil && !isSynced(sid) {
+                if model.spaces.contains(where: { $0.id == sid }) {
+                    queueShare(sid, ShareOp(mode: "keep", keys: []))
+                } else {
+                    queueShare(sid, ShareOp(mode: "remove"))
+                    _ = try? await MelonClient().callRaw("remote.revokeSpaceAccess", params: ["spaceId": sid])
+                }
+            }
+        }
+        if !(state.shareOps ?? [:]).isEmpty { again = true }    // run what was just queued in the next round, right away
+
         for p in r["purges"] as? [[String: Any]] ?? [] {
             guard let sid = p["spaceId"] as? String else { continue }
             removeCopy(sid)
             _ = try? await CloudClient.shared.json("POST", "/v1/purges/\(sid)/ack", body: [:], auth: true)
         }
 
+        // Devices granted earlier reach this computer through the relay: keep it open whenever a share is owned here.
+        if shares.values.contains(where: { $0.ownerDeviceId == me && $0.state != "removed" }) { await handCredentialsToCore() }
         await issueGrants(r["pending"] as? [[String: Any]] ?? [], shares: shares, me: me)
     }
 
@@ -692,10 +713,14 @@ final class CloudSync: ObservableObject {
     /// the relay when it isn't on their network). Handed over fresh before every grant; the Core keeps it in memory.
     func handCredentialsToCore() async {
         guard let base = CloudConfig.baseURL, let token = try? await CloudAccount.shared.accessToken(forceRefresh: false) else { return }
+        // Only when something changed (a refreshed token, a restarted Core): the Core keeps them in memory.
+        let stamp = token
+        if stamp == handedCredentials { return }
         var p: [String: Any] = ["url": base.absoluteString, "accessToken": token, "version": CloudConfig.appVersion]
         if let k = CloudConfig.buildKey { p["buildKey"] = k }
-        _ = try? await MelonClient().callRaw("remote.cloudCredentials", params: p, timeout: 30)
+        if (try? await MelonClient().callRaw("remote.cloudCredentials", params: p, timeout: 30)) != nil { handedCredentials = stamp }
     }
+    private var handedCredentials: String?
 
     // MARK: Live updates
 
