@@ -1,15 +1,15 @@
 import AppKit
 import Contacts
 
-/// AutoFill from macOS into web pages, as Safari offers it: a text field's context menu has AutoFill ▸ Contact,
-/// Passwords…, Verification Code… and Credit Card…, and a page's one-time-code field offers your latest code as it
-/// takes focus.
+/// AutoFill from macOS into web pages, offered the moment a field takes focus (as Arc and Safari do), and from a text
+/// field's context menu (AutoFill ▸ Contact, Passwords…, Verification Code…, Credit Card…).
 ///
-/// macOS has no API that hands a browser your passwords, codes or cards for any site; its AutoFill serves NATIVE
-/// fields that say what they hold (`NSTextContentType`). So Melon shows a small popover of such fields over the page's
-/// field: macOS AutoFills them (passwords and codes with its own picker, Touch ID where it asks for it), and Melon
-/// copies the values into the page's form. Contact details come from your card in Contacts (the Me card), with the
-/// usual permission prompt. Nothing is stored or logged by Melon.
+/// macOS has no API that hands a browser your passwords, codes or cards for any site; its AutoFill serves NATIVE fields
+/// that say what they hold (`NSTextContentType`). So for passwords and verification codes Melon lays an invisible
+/// native field of that type exactly over the page's field and gives it focus: macOS shows its own suggestion right
+/// under the page's field (your latest code from Messages or Mail, or Passwords…), and what it fills is copied into the
+/// page. Typing goes straight back to the page. Contact details come from your card in Contacts (the Me card) and are
+/// offered in a small menu under the field, as is a card picker. Nothing is stored or logged by Melon.
 @MainActor
 final class WebAutoFill: NSObject {
     static let shared = WebAutoFill()
@@ -18,36 +18,159 @@ final class WebAutoFill: NSObject {
 
     private var popover: NSPopover?
     private var target: WebTabHosting?
-    private var lastAutoOffer: (href: String, at: Date)?
+    private var overlay: NativeFieldOverlay?
+    private var menu: AutoFillMenu?
+    /// Fields already offered on this page (by `key`), so dismissing an offer doesn't bring it back on the next focus.
+    private var offered: [String: Date] = [:]
+    private var offeredPage = ""
+    /// Focus changes Melon causes itself (handing focus back to the page) are not new offers.
+    private var quietUntil = Date.distantPast
+
+    /// What the page's focused field is, and where (the page's CSS pixels, from the web view's top-left).
+    struct Field {
+        let kind: Kind?
+        let rect: NSRect
+        let href: String
+        let key: String
+    }
 
     // MARK: Entry points
 
     /// AutoFill ▸ … from a text field's context menu. `point` is the click, in the web view's own (top-left) points.
     func run(_ kind: Kind, in host: WebTabHosting, at point: NSPoint) {
+        dismissOffers()
         switch kind {
         case .contact: fillContact(in: host)
-        case .password, .code, .card: showPicker(kind, in: host, at: point)
-        }
-    }
-
-    /// A text field on the page in front took focus (the engine reports it): if it's an empty one-time-code field,
-    /// offer the macOS code picker on it, at most once a minute per page.
-    func fieldFocused(in host: WebTabHosting) {
-        guard popover == nil else { return }
-        host.evaluateJS(Self.codeFieldScript) { [weak self] result in
-            Task { @MainActor in
-                guard let self, self.popover == nil, let result,
-                      let d = try? JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any],
-                      let x = d["x"] as? Double, let y = d["y"] as? Double, let href = d["href"] as? String else { return }
-                if let last = self.lastAutoOffer, last.href == href, Date().timeIntervalSince(last.at) < 60 { return }
-                self.lastAutoOffer = (href, Date())
-                let zoom = (host as? EngineWebTab)?.zoom ?? 1
-                self.showPicker(.code, in: host, at: NSPoint(x: x * zoom, y: y * zoom), automatic: true)
+        case .card: showPicker(.card, in: host, at: point)
+        case .password, .code:
+            // The macOS suggestion right under the field; the popover of typed fields when macOS shows none.
+            focusedField(in: host, force: true) { [weak self] field in
+                guard let self else { return }
+                guard let field, self.startOverlay(kind, field: field, in: host, onNothing: { [weak self] in
+                    self?.showPicker(kind, in: host, at: point)
+                }) else { self.showPicker(kind, in: host, at: point); return }
             }
         }
     }
 
+    /// A text field on the page in front took focus (the engine reports it). Offer what fits it: the macOS code or
+    /// password suggestion under it, or a menu with your contact card or a card picker. A field whose offer was just
+    /// dismissed isn't offered again for 30 seconds.
+    func fieldFocused(in host: WebTabHosting) {
+        guard popover == nil, overlay == nil, Date() >= quietUntil else { return }
+        menu?.close()
+        menu = nil
+        let children = Set((host.view.window?.childWindows ?? []).map(ObjectIdentifier.init))
+        focusedField(in: host, force: false) { [weak self] field in
+            guard let self, let field, let kind = field.kind, self.popover == nil, self.overlay == nil else { return }
+            let page = field.href.components(separatedBy: "#")[0]
+            if page != self.offeredPage { self.offeredPage = page; self.offered = [:] }
+            if let at = self.offered[field.key], Date().timeIntervalSince(at) < 30 { return }
+            // Chrome's own suggestions (passwords, addresses and cards saved in Melon) open as a child window of the
+            // browser window; when they're up, Melon doesn't cover them with the macOS offer.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                guard let self, self.popover == nil, self.overlay == nil, let window = host.view.window else { return }
+                let chrome = window.childWindows?.contains { !children.contains(ObjectIdentifier($0)) && $0.isVisible && !($0 is AutoFillMenuPanel) } ?? false
+                if chrome { return }
+                self.offered[field.key] = Date()
+                switch kind {
+                case .password, .code: _ = self.startOverlay(kind, field: field, in: host, onNothing: nil)
+                case .contact: self.offerContact(field: field, in: host)
+                case .card: self.offerCard(field: field, in: host)
+                }
+            }
+        }
+    }
+
+    /// Close any offer (switching tabs, the window going away, a context-menu AutoFill).
+    func dismissOffers() {
+        overlay?.end(restoreFocus: false)
+        overlay = nil
+        menu?.close()
+        menu = nil
+    }
+
+    private func focusedField(in host: WebTabHosting, force: Bool, _ done: @escaping (Field?) -> Void) {
+        host.evaluateJS("(\(Self.fieldScript))(\(force))") { result in
+            Task { @MainActor in
+                guard let result, let d = try? JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any],
+                      let x = d["x"] as? Double, let y = d["y"] as? Double, let w = d["w"] as? Double, let h = d["h"] as? Double,
+                      let href = d["href"] as? String, let key = d["key"] as? String else { done(nil); return }
+                done(Field(kind: (d["kind"] as? String).flatMap(Kind.init(rawValue:)), rect: NSRect(x: x, y: y, width: w, height: h),
+                           href: href, key: key))
+            }
+        }
+    }
+
+    /// The field's rectangle in `host.view`'s own coordinates.
+    private func viewRect(_ field: Field, in host: WebTabHosting) -> NSRect {
+        let view = host.view
+        let z = (host as? EngineWebTab)?.zoom ?? 1
+        let r = NSRect(x: field.rect.minX * z, y: field.rect.minY * z, width: max(field.rect.width * z, 24), height: max(field.rect.height * z, 18))
+        return view.isFlipped ? r : NSRect(x: r.minX, y: view.bounds.height - r.maxY, width: r.width, height: r.height)
+    }
+
+    // MARK: Passwords and codes: the macOS suggestion under the page's field
+
+    @discardableResult
+    private func startOverlay(_ kind: Kind, field: Field, in host: WebTabHosting, onNothing: (() -> Void)?) -> Bool {
+        guard host.view.window != nil else { return false }
+        dismissOffers()
+        let o = NativeFieldOverlay(kind: kind == .code ? .code : .password, over: viewRect(field, in: host), in: host.view)
+        o.onFill = { [weak self] values in self?.fill(host, kind: kind, values: values) }
+        o.onEnd = { [weak self, weak o] outcome in
+            guard let self, let o, self.overlay === o else { return }
+            self.overlay = nil
+            self.quietUntil = Date().addingTimeInterval(0.6)
+            if outcome == .nothingOffered { onNothing?() }
+        }
+        overlay = o
+        quietUntil = Date().addingTimeInterval(0.6)
+        return o.start()
+    }
+
     // MARK: Contact (Contacts' Me card)
+
+    private func offerContact(field: Field, in host: WebTabHosting) {
+        let status = CNContactStore.authorizationStatus(for: .contacts)
+        let item: AutoFillMenu.Item
+        switch status {
+        case .authorized:
+            guard let me = Self.meCard(CNContactStore()) else { return }
+            let v = Self.contactValues(me)
+            guard let name = v["name"] ?? v["organization"] ?? v["email"] else { return }
+            let detail = [v["email"], v["tel"], v["address-level2"]].compactMap { $0 }.filter { $0 != name }.first
+            item = .init(symbol: "person.crop.circle", title: name, subtitle: detail ?? "Your contact card") { [weak self] in
+                self?.fill(host, kind: .contact, values: v)
+            }
+        case .notDetermined:
+            item = .init(symbol: "person.crop.circle", title: "Fill with My Card", subtitle: "Your details from Contacts") { [weak self] in
+                self?.fillContact(in: host)
+            }
+        default: return
+        }
+        showMenu(header: "Contacts", symbol: "person.crop.circle.fill", items: [item], field: field, in: host)
+    }
+
+    private func offerCard(field: Field, in host: WebTabHosting) {
+        let item = AutoFillMenu.Item(symbol: "creditcard", title: "Credit Card…", subtitle: "Pick a card saved in macOS") { [weak self] in
+            guard let self else { return }
+            let r = self.viewRect(field, in: host)
+            let view = host.view
+            let below = NSPoint(x: r.minX + min(r.width / 2, 40), y: view.isFlipped ? r.maxY : view.bounds.height - r.minY)
+            self.showPicker(.card, in: host, at: below)
+        }
+        showMenu(header: "AutoFill", symbol: "creditcard.fill", items: [item], field: field, in: host)
+    }
+
+    private func showMenu(header: String, symbol: String, items: [AutoFillMenu.Item], field: Field, in host: WebTabHosting) {
+        guard let window = host.view.window else { return }
+        let rect = window.convertToScreen(host.view.convert(viewRect(field, in: host), to: nil))
+        let m = AutoFillMenu(header: header, symbol: symbol, items: items)
+        m.onClose = { [weak self, weak m] in if let self, self.menu === m { self.menu = nil } }
+        menu = m
+        m.show(below: rect, in: window)
+    }
 
     private func fillContact(in host: WebTabHosting) {
         let store = CNContactStore()
@@ -109,7 +232,7 @@ final class WebAutoFill: NSObject {
         return v
     }
 
-    // MARK: Native AutoFill picker (passwords, codes, cards)
+    // MARK: The popover of typed fields (cards, and passwords or codes when macOS offers nothing under the field)
 
     private func showPicker(_ kind: Kind, in host: WebTabHosting, at point: NSPoint, automatic: Bool = false) {
         close()
@@ -160,25 +283,54 @@ final class WebAutoFill: NSObject {
         a.runModal()
     }
 
-    /// Where the focused field is, if it's an empty one-time-code field (else null). Read by Melon, not the page.
-    static let codeFieldScript = """
-    (() => {
+    /// The focused field: what it's for (`kind`: code, password, card, contact, or null), where it is, and a key naming
+    /// it on its page. Empty, enabled text fields only, unless `force` (a context-menu AutoFill: any field). Read by
+    /// Melon, not the page.
+    static let fieldScript = """
+    (force) => {
       const el = document.activeElement;
-      if (!(el instanceof HTMLInputElement) || el.disabled || el.readOnly || el.value) return null;
-      const words = [el.name, el.id, el.placeholder, el.getAttribute('aria-label'),
-        (el.labels && el.labels[0] && el.labels[0].textContent) || ''].join(' ').toLowerCase();
-      let code = (el.autocomplete || '').toLowerCase().includes('one-time-code');
-      if (!code && ['text', 'tel', 'number', 'password', ''].includes(el.type)) {
-        // A row of one-character boxes (4 to 8 of them) is a code split over boxes.
-        const boxes = el.maxLength === 1 && (el.form || document).querySelectorAll('input[maxlength="1"]').length;
-        code = (boxes >= 4 && boxes <= 8) ||
-          (!/(promo|coupon|zip|postal|country|area|discount|gift|referral|invite)/.test(words) &&
-           /(\\botp\\b|one.?time|verification|verify|2fa|mfa|totp|two.?factor|security.?code|auth\\w*.?code|passcode|sms.?code|\\bcode\\b)/.test(words));
+      if (!(el instanceof HTMLInputElement) || el.disabled || el.readOnly) return null;
+      const type = (el.type || 'text').toLowerCase();
+      if (!['text', 'tel', 'number', 'password', 'email', ''].includes(type)) return null;
+      if (el.value && !force) return null;
+      const visible = (e) => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+      const label = (e) => [e.name, e.id, e.placeholder, e.getAttribute('aria-label'),
+        (e.labels && e.labels[0] && e.labels[0].textContent) || ''].join(' ').toLowerCase();
+      const words = label(el);
+      const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+      const scope = el.form || document;
+      const fields = [...scope.querySelectorAll('input')].filter((e) => !e.disabled && visible(e) &&
+        ['text', 'tel', 'number', 'password', 'email', ''].includes((e.type || 'text').toLowerCase()));
+      const passwords = fields.filter((e) => e.type === 'password');
+      let kind = null;
+      // A one-time code: said by autocomplete, a row of one-character boxes (4 to 8), or its name or label.
+      const boxes = el.maxLength === 1 ? fields.filter((e) => e.maxLength === 1).length : 0;
+      if (ac.includes('one-time-code') || (boxes >= 4 && boxes <= 8) ||
+          (['text', 'tel', 'number', 'password', ''].includes(type) &&
+           !/(promo|coupon|zip|postal|country|area|discount|gift|referral|invite)/.test(words) &&
+           /(\\botp\\b|one.?time|verification|verify|2fa|mfa|totp|two.?factor|security.?code|auth\\w*.?code|passcode|sms.?code|\\bcode\\b)/.test(words)))
+        kind = 'code';
+      else if (type === 'password')
+        kind = (ac.includes('new-password') || /(new|confirm|repeat|retype|again)/.test(words)) ? null : 'password';
+      else if (/\\b(username|webauthn)\\b/.test(ac) ||
+               (passwords.length && (type === 'email' || /\\bemail\\b/.test(ac) || /(user|login|e.?mail|account|identifier|phone)/.test(words))))
+        kind = 'password';
+      else if (/\\bcc-/.test(ac) || /(card.?num|cc.?num|cardnumber|credit.?card|\\bcvc\\b|\\bcvv\\b|card.?code|name.?on.?card|card.?holder|expir)/.test(words))
+        kind = 'card';
+      else {
+        const contactAc = /\\b(name|given-name|family-name|additional-name|email|tel|tel-national|street-address|address-line1|address-line2|address-level1|address-level2|postal-code|country|country-name|organization)\\b/;
+        const contactWords = /(first.?name|last.?name|full.?name|\\bname\\b|surname|e.?mail|phone|mobile|\\btel\\b|address|street|city|town|zip|postal|postcode|company|organi[sz]ation)/;
+        const search = type === 'search' || el.getAttribute('role') === 'combobox' || /(search|query|\\bq\\b|filter)/.test(words);
+        const contactish = (e) => contactAc.test((e.getAttribute('autocomplete') || '').toLowerCase()) || e.type === 'email' || e.type === 'tel' || contactWords.test(label(e));
+        if (!search && contactish(el) && (contactAc.test(ac) || fields.filter(contactish).length >= 2)) kind = 'contact';
       }
-      if (!code) return null;
+      if (!kind && !force) return null;
       const r = el.getBoundingClientRect();
-      return { x: r.left + Math.min(r.width / 2, 40), y: r.bottom, href: location.href };
-    })()
+      if (r.width < 1 || r.height < 1) return null;
+      const index = [...document.querySelectorAll('input')].indexOf(el);
+      return { kind, x: r.left, y: r.top, w: r.width, h: r.height, href: location.href,
+               key: (kind || '') + '|' + (el.name || el.id || index) };
+    }
     """
 
     /// Fills the focused field's form (or the page) with `vals`, keyed by autocomplete token. Fields say what they hold
