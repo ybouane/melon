@@ -316,7 +316,15 @@ public struct GitFileDiff: Codable, Hashable, Sendable {
     public var binary: Bool?
 }
 
-public struct GitCommitInfo: Codable, Hashable, Sendable { public var hash: String; public var shortHash: String; public var author: String; public var date: String; public var subject: String }
+public struct GitCommitInfo: Codable, Hashable, Sendable {
+    public var hash: String
+    public var shortHash: String
+    public var author: String
+    /// Milliseconds since 1970 (the Core sends a number).
+    public var date: Double
+    public var subject: String
+    public var when: Date { Date(timeIntervalSince1970: date / 1000) }
+}
 
 public struct FsEntry: Codable, Hashable, Sendable, Identifiable {
     public var path: String
