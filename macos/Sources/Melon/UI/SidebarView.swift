@@ -693,13 +693,13 @@ struct SidebarView: View {
             // Per-pane focus (works for any group, active or not) …
             ForEach(members, id: \.id) { t in
                 Button { browser.select(t.id) } label: {
-                    Label(t.title.isEmpty ? (t.url.isEmpty ? "Tab" : t.url) : t.title, systemImage: "rectangle.righthalf.inset.filled")
+                    Label(t.shownTitle.isEmpty ? (t.url.isEmpty ? "Tab" : t.url) : t.shownTitle, systemImage: "rectangle.righthalf.inset.filled")
                 }
             }
             Divider()
             // … and close, individually or the whole split.
             ForEach(members, id: \.id) { t in
-                Button("Close \(t.title.isEmpty ? "Tab" : t.title)", role: .destructive) { browser.requestCloseTab(t.id) }
+                Button("Close \(t.shownTitle.isEmpty ? "Tab" : t.shownTitle)", role: .destructive) { browser.requestCloseTab(t.id) }
             }
             Divider()
             Button("Close Split", role: .destructive) { for m in members { browser.requestCloseTab(m.id) } }
@@ -755,7 +755,10 @@ struct SidebarView: View {
     /// folders).
     @ViewBuilder private func favoriteMenu(_ tab: TabInfo) -> some View {
         Button("Rename…") {
-            if let name = textPrompt("Rename Tab", "Leave it empty to use the page's title.", tab.customTitle ?? tab.displayTitle) {
+            let start = tab.customTitle ?? tab.displayTitle
+            // OK on the unchanged name sets nothing, so the tab keeps following the page's title.
+            if let name = textPrompt("Rename Tab", "Leave it empty to use the page's title.", start),
+               name.trimmingCharacters(in: .whitespacesAndNewlines) != start.trimmingCharacters(in: .whitespacesAndNewlines) {
                 browser.renameTab(tab.id, to: name)
             }
         }
@@ -1340,6 +1343,8 @@ private struct TabRow: View {
     @Environment(\.spaceAccentHex) private var accentHex
     @State private var editing = false
     @State private var draft = ""
+    /// What the field started with: leaving it unchanged sets nothing, so the tab keeps following the page's title.
+    @State private var draftStart = ""
     @FocusState private var nameFocused: Bool
 
     /// This row's live drop mode, from the shared (single-target) coordinator.
@@ -1367,8 +1372,21 @@ private struct TabRow: View {
          A11yAction("Rename Tab") { startRename() }]
     }
 
-    private func startRename() { draft = tab.displayTitle; editing = true; DispatchQueue.main.async { nameFocused = true } }
-    private func commitRename() { if editing { rename(draft); editing = false } }
+    /// The field starts from the name on screen and is the user's until they're done: the page retitling itself
+    /// meanwhile (a `document.title` change) doesn't touch it.
+    private func startRename() {
+        draft = tab.displayTitle
+        draftStart = draft
+        editing = true
+        DispatchQueue.main.async { nameFocused = true }
+    }
+    /// Only a real change becomes the tab's name. Emptying the field gives the name back to the page.
+    private func commitRename() {
+        guard editing else { return }
+        editing = false
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed != draftStart.trimmingCharacters(in: .whitespacesAndNewlines) { rename(trimmed) }
+    }
 
     var body: some View {
         // A plain tappable row (not a Button) so right-click reliably surfaces the context menu.
@@ -1387,6 +1405,7 @@ private struct TabRow: View {
                     .onSubmit { commitRename() }
                     .onExitCommand { editing = false }   // Esc cancels
                     .onChange(of: nameFocused) { f in if !f { commitRename() } }
+                    .endEditingOnOutsideClick(editing) { commitRename() }
             } else {
                 // Titles use the whole row. On hover the end fades out under the close button, rather than re-truncating and jumping.
                 Text(tab.displayTitle)
@@ -1604,6 +1623,7 @@ private struct FolderRow: View {
                     .onSubmit { commitRename() }
                     .onExitCommand { browser.renamingFolderId = nil }   // Esc keeps the old name
                     .onChange(of: nameFocused) { f in if !f { commitRename() } }
+                    .endEditingOnOutsideClick(editing) { commitRename() }
                     .onAppear { draft = folder.name; DispatchQueue.main.async { nameFocused = true } }
             } else {
                 Text(folder.name).font(.system(size: 13))
@@ -1745,7 +1765,7 @@ private struct PinnedTile: View {
             .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
             .contentShape(Rectangle())
             .onTapGesture(perform: select)
-            .a11yButton("Pinned tab: " + (tab.title.isEmpty ? "New Tab" : tab.title),
+            .a11yButton("Pinned tab: " + tab.displayTitle,
                         value: live ? nil : "not loaded", hint: "Switch to this pinned tab", selected: active,
                         activate: select, actions: [A11yAction("Unpin Tab", unpin), A11yAction("Remove Pinned Tab", remove)])
             .a11yKeyboard(cornerRadius: 12, activate: select)
@@ -1753,7 +1773,7 @@ private struct PinnedTile: View {
             .onDrag { TabDragState.dragged = tab.id; return TabRow.dragProvider(for: tab.id) } preview: {
                 TabEntryDragView(tab: tab, accentHex: accentHex)
             }
-            .help(tab.title.isEmpty ? "Pinned" : tab.title)
+            .help(tab.shownTitle.isEmpty ? "Pinned" : tab.shownTitle)
             .contextMenu { menu() }
     }
 }
@@ -1781,7 +1801,7 @@ private struct SplitGroupBody: View {
     }
 }
 
-private func paneTitle(_ tab: TabInfo) -> String { tab.title.isEmpty ? "New Tab" : tab.title }
+private func paneTitle(_ tab: TabInfo) -> String { tab.displayTitle }
 
 /// A pane's icon inside a split pill drags just that tab (out of the split, to another row or a pane edge); the rest of
 /// the pill drags the whole split.
@@ -1860,7 +1880,7 @@ private struct SplitPaneChip: View {
                             .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: 16, height: 16)
                             .contentShape(Rectangle())
                     }.buttonStyle(.plain).help("Remove from split")
-                    .accessibilityLabel("Remove \(tab.title.isEmpty ? "tab" : tab.title) from split")
+                    .accessibilityLabel("Remove \(tab.shownTitle.isEmpty ? "tab" : tab.shownTitle) from split")
                 }
             }
             .padding(.leading, showTitle ? (compact ? 7 : 8) : 0).padding(.trailing, showClose ? 3 : 0)

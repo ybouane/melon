@@ -57,6 +57,12 @@ struct TabInfo: Identifiable, Equatable {
     /// When the tab was last in front — drives auto-archive (Arc archives tabs you leave alone).
     var lastActiveAt: Date = Date()
 
+    /// The user's name for the tab if they gave it one, else the page's own title (which may be empty).
+    var shownTitle: String {
+        if let c = customTitle, !c.isEmpty { return c }
+        return title
+    }
+
     /// The title to show in chrome: a user rename wins, else the page/tool title.
     var displayTitle: String {
         if let c = customTitle, !c.isEmpty { return c }

@@ -1291,7 +1291,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             let crossSpace = t.spaceId != nil && t.spaceId != browser.currentSpaceId
             let space = crossSpace ? model.spaces.first(where: { $0.id == t.spaceId }) : nil
             cands.append(CommandCandidate(icon: "square.on.square", faviconURL: t.faviconURL,
-                title: t.title.isEmpty ? t.url : t.title,
+                title: t.shownTitle.isEmpty ? t.url : t.shownTitle,
                 subtitle: crossSpace ? "Switch to tab in \(space?.name ?? "another space")" : "Switch to tab",
                 spaceName: space?.name, spaceIcon: space?.icon,
                 run: { [weak self] in
