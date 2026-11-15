@@ -1,0 +1,87 @@
+import Foundation
+
+/// Email + code sign-in to Melon Cloud, the device-key registration and sign-out.
+@MainActor
+final class AccountService: AccountImpl {
+    let api: CloudAPI
+    let deviceKey: DeviceKey
+    weak var account: MelonAccount?
+    /// Told when the signed-in state changes (sync starts/stops, environments drop).
+    var onChange: (() -> Void)?
+    private var challengeId: String?
+
+    init(api: CloudAPI, deviceKey: DeviceKey, account: MelonAccount, stored: CloudTokens?) {
+        self.api = api
+        self.deviceKey = deviceKey
+        self.account = account
+        if let t = stored { account.state = .signedIn(email: t.email, deviceId: t.deviceId) }   // known at launch, offline too
+        Task { [weak self] in
+            guard let self else { return }
+            await api.setSignedOutHandler { [weak self] in Task { @MainActor in self?.signedOutElsewhere() } }
+            if await api.tokens != nil {
+                self.onChange?()
+                await self.registerDeviceKey()
+            }
+        }
+    }
+
+    func startSignIn(email: String, account: MelonAccount) async throws {
+        let email = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard email.contains("@"), email.contains(".") else {
+            account.lastError = "Enter a valid email address."
+            throw MelonKitError.server(code: "invalid_email", message: "Enter a valid email address.")
+        }
+        account.lastError = nil
+        do {
+            let r = try await api.request("POST", "/v1/auth/start", body: ["email": .string(email)], auth: false)
+            challengeId = r["challengeId"]?.string
+            account.state = .awaitingCode(email: email)
+        } catch let e as CloudError {
+            account.lastError = e.message
+            throw e.kitError
+        }
+    }
+
+    func verify(code: String, account: MelonAccount) async throws {
+        guard case .awaitingCode = account.state, let challengeId else { throw MelonKitError.notSignedIn }
+        let digits = code.filter(\.isNumber)
+        guard digits.count == 6 else {
+            account.lastError = "The code has 6 digits."
+            throw MelonKitError.server(code: "invalid_code", message: "The code has 6 digits.")
+        }
+        account.lastError = nil
+        do {
+            let r = try await api.request("POST", "/v1/auth/verify", body: [
+                "challengeId": .string(challengeId), "code": .string(digits),
+                "device": ["name": .string(DeviceInfo.name), "platform": "ios"],
+            ], auth: false)
+            try await api.adopt(r)
+            self.challengeId = nil
+            if let t = await api.tokens { account.state = .signedIn(email: t.email, deviceId: t.deviceId) }
+            onChange?()
+            await registerDeviceKey()
+        } catch let e as CloudError {
+            account.lastError = e.message
+            throw e.kitError
+        }
+    }
+
+    func signOut(account: MelonAccount) async {
+        if await api.tokens != nil { _ = try? await api.request("POST", "/v1/auth/logout") }
+        await api.clear()
+        challengeId = nil
+        account.state = .signedOut
+        onChange?()
+    }
+
+    /// Registers this device's Ed25519 key so owners can bind Space grants to it (idempotent).
+    func registerDeviceKey() async {
+        _ = try? await api.request("PUT", "/v1/account/device-key", body: ["publicKey": .string(deviceKey.publicKey)])
+    }
+
+    private func signedOutElsewhere() {
+        account?.state = .signedOut
+        account?.lastError = "You were signed out of Melon."
+        onChange?()
+    }
+}

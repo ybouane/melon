@@ -167,7 +167,19 @@ public struct SpaceGrant: Identifiable, Hashable, Codable, Sendable {
     public var environmentId: String?
     public var deviceId: String
     public var state: State
+    /// A one-time pairing bound to this device's key (first access to that environment).
     public var pairing: GrantPairing?
+    /// Set instead of `pairing` when this device's key is already paired with the environment: the owner only added the
+    /// Space to the device's allow-list, so the stored environment session is reused.
+    public var paired: GrantPaired?
+    /// Routes to the environment (also inside `pairing`).
+    public var routes: [Route]?
+}
+
+public struct GrantPaired: Hashable, Codable, Sendable {
+    public var deviceId: String
+    public var environmentId: String
+    public var routes: [Route]?
 }
 
 public struct GrantPairing: Hashable, Codable, Sendable {
