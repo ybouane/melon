@@ -21,6 +21,7 @@ import type {
   LspCapabilities,
   McpServerInfo,
   ModelInfo,
+  NativeSessionInfo,
   Note,
   PermissionDecision,
   PlatformInfo,
@@ -176,6 +177,11 @@ export interface RpcMethods {
   // A cheap installed / signed-in check, polled while the setup card waits for a sign-in to finish in a terminal.
   // `signedIn` is null when the platform can't tell cheaply (or the Space runs on an SSH host).
   "agents.authStatus": { params: { platform: string; spaceId?: SpaceId }; result: { installed: boolean; signedIn: boolean | null } };
+  // Claude Code / Codex sessions started outside Melon whose folder is this Space's, newest first (T3's import).
+  "agents.nativeSessions": { params: { spaceId: SpaceId }; result: NativeSessionInfo[] };
+  // Pick one up: a Melon session linked to the native one, with its history, that resumes it on the next message.
+  // Picking up a session that's already linked returns that session.
+  "agents.importSession": { params: { spaceId: SpaceId; provider: "claude" | "codex"; sessionId: string }; result: { runId: AgentRunId } };
   "agents.detectModels": { params: { platform: string; spaceId?: SpaceId }; result: ModelInfo[] };
   "agents.start": {
     params: { spaceId: SpaceId; model: string; request: AgentRequest };

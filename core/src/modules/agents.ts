@@ -5,7 +5,7 @@
  * the normalized AgentEvent stream into bus events that drive badges + Activity (§13).
  */
 import { createWriteStream, mkdirSync, writeFileSync, type WriteStream } from "node:fs";
-import { mkdir, readFile, stat } from "node:fs/promises";
+import { mkdir, readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
@@ -15,7 +15,10 @@ import {
   createAdapter,
   detectModels,
   imageMime,
+  MODELS,
   quickAuth,
+  readNativeHistory,
+  scanNativeSessions,
   redactSecrets,
   RemoteClaudeAdapter,
   RemoteCodexAdapter,
@@ -153,6 +156,13 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
 
   const AUTH_RE =
     /(unauthori[sz]ed|not logged in|please (run )?.*login|\/login|authentication|invalid (api )?key|credential|token (has )?expired|401|403)/i;
+
+  /** A Space's folder as saved and as the system resolves it: the CLIs record the resolved path (/private/tmp, not /tmp). */
+  async function spaceRoots(root: string | undefined): Promise<string[]> {
+    if (!root) return [];
+    const real = await realpath(root).catch(() => root);
+    return [...new Set([root, real])];
+  }
 
   function update(run: AgentRun): void {
     runs.set(run.id, run);
@@ -309,6 +319,69 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     handlers: {
       "agents.models": () => availableModels(),
       // `force` = the Re-check button: bypass the 60s detection cache.
+      // Sessions started outside Melon in this Space's folder (T3's import). Each is marked with the Melon session
+      // already linked to it, so one picked up before, or started in Melon, isn't offered twice.
+      "agents.nativeSessions": async ({ spaceId }) => {
+        const space = await ctx.requireSpace(spaceId);
+        if (space.folder?.ssh) return []; // those live on the host
+        const roots = await spaceRoots(ctx.spaceRoot(space));
+        if (!roots.length) return [];
+        const linked = new Map<string, string>();
+        for (const [runId, prov] of providerSessions) linked.set(prov, runId);
+        for (const r of runs.values()) if (r.imported) linked.set(r.imported.sessionId, r.id);
+        const found = await scanNativeSessions({ roots });
+        return found.map(({ path: _path, ...s }) => {
+          const runId = linked.get(s.sessionId);
+          return runId ? { ...s, runId: asAgentRunId(runId) } : s;
+        });
+      },
+
+      "agents.importSession": async ({ spaceId, provider, sessionId }) => {
+        const space = await ctx.requireSpace(spaceId);
+        for (const [runId, prov] of providerSessions) if (prov === sessionId) return { runId: asAgentRunId(runId) };
+        const native = (await scanNativeSessions({ roots: await spaceRoots(ctx.spaceRoot(space)), providers: [provider], sinceMs: 3650 * 24 * 3600_000 })).find(
+          (s) => s.sessionId === sessionId,
+        );
+        if (!native) throw new Error("That session isn't in this Space's folder any more.");
+        const history = await readNativeHistory(provider, native.path);
+        const runId = randomUUID();
+        const dir = join(ctx.config.spacesDir, space.id, "agents", runId);
+        await mkdir(dir, { recursive: true });
+        const transcriptPath = join(dir, "transcript.jsonl");
+        const run: AgentRun = {
+          id: asAgentRunId(runId),
+          spaceId: space.id,
+          adapter: provider,
+          // The session's own model, so it carries on as it was; the platform's default if it never said.
+          model: native.model ?? MODELS.find((m) => m.harness === provider)?.id,
+          permissionMode: "auto",
+          // The provider keys a session to the folder it ran in: resuming from anywhere else would start a new one.
+          cwd: native.cwd,
+          state: "done",
+          title: native.title,
+          startedAt: native.startedAt,
+          endedAt: native.updatedAt,
+          transcriptPath,
+          imported: { provider, sessionId, at: Date.now() },
+        };
+        providerSessions.set(runId, sessionId);
+        runs.set(runId, run);
+        store?.upsertRun(run, sessionId);
+        const out = createWriteStream(transcriptPath, { flags: "a" });
+        for (const m of history.messages) {
+          const event: AgentEvent = { t: "message", role: m.role, text: m.text, at: m.at ?? native.updatedAt };
+          out.write(JSON.stringify({ ts: event.at, ...event }) + "\n");
+          try {
+            store?.appendEvent(runId, event);
+          } catch (e) {
+            logWarn("agents", `could not store imported history for ${runId}`, e);
+          }
+        }
+        out.end();
+        update(run);
+        return { runId: asAgentRunId(runId) };
+      },
+
       "agents.authStatus": async ({ platform, spaceId }) => {
         const space = spaceId ? await ctx.store.getSpace(spaceId) : null;
         // A plain-SSH Space's agents sign in on the host; the full probe covers those.

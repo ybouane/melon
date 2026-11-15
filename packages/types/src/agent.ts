@@ -173,6 +173,23 @@ export interface AgentAdapter {
 }
 
 /** A long-lived agent run as the Core tracks it (a resource, independent of tabs). */
+/** A Claude Code or Codex session started outside Melon (in a terminal, the Codex app), found on disk for a Space. */
+export interface NativeSessionInfo {
+  provider: "claude" | "codex";
+  /** The provider's own id: Claude's session UUID or Codex's thread id. */
+  sessionId: string;
+  cwd: string;
+  title: string;
+  model?: string;
+  startedAt: number;
+  updatedAt: number;
+  messageCount: number;
+  /** A very long session: the count covers only its start and its latest part. */
+  partial?: boolean;
+  /** The Melon session already linked to it (picked up before, or started in Melon). */
+  runId?: AgentRunId;
+}
+
 export interface AgentRun {
   id: AgentRunId;
   /** The Space (project) this run belongs to. */
@@ -196,4 +213,6 @@ export interface AgentRun {
   usage?: { inputTokens: number; outputTokens: number; costUsd?: number };
   /** Path to the persisted transcript (agents/<run>/transcript.jsonl). */
   transcriptPath: string;
+  /** Picked up from a session started outside Melon: which one, and when. */
+  imported?: { provider: "claude" | "codex"; sessionId: string; at: number };
 }
