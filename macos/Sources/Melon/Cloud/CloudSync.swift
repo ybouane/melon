@@ -4,6 +4,11 @@ import Network
 
 /// Arc-style sync of Spaces, folders and tabs across the user's devices.
 ///
+/// Sync is per Space and opt-in (`Space.sync`, docs/MELON-MOBILE.md): only Spaces with sync on are snapshotted, a Space
+/// whose sync is switched off leaves `base` without tombstones (its copies elsewhere aren't touched unless the user asks
+/// for them to be removed), and each synced Space this computer owns is registered as a share in Melon Cloud, through
+/// which other devices get Space-scoped access to its environment (the Core here).
+///
 /// Every Space, folder and web tab is one record (`spaces/<id>`, `folders/<id>`, `tabs/<id>`). Local changes are found by
 /// diffing the live browser against the last state both sides agreed on (`base`), stamped with a hybrid logical clock and
 /// queued in an outbox that is kept on disk, so edits made offline (or before a crash) are pushed when the network is
@@ -45,7 +50,16 @@ final class CloudSync: ObservableObject {
         var clockCounter = 0
         /// The collections the server accepts (from its last pull); history, extensions and passwords sync only when listed.
         var collections: [String]? = nil
+        /// Melon Cloud's shares, by Space id (from GET /v1/shares).
+        var shares: [String: Share]? = nil
+        /// Share changes not yet confirmed by the server, by Space id (kept across quits so an offline switch still lands).
+        var shareOps: [String: ShareOp]? = nil
+        /// Spaces already in sync before per-Space sync existed were switched on once (nothing disappears elsewhere).
+        var migratedSpaceSync: Bool? = nil
     }
+    struct Share: Codable, Equatable { var ownerDeviceId: String; var environmentId: String?; var state: String }
+    /// "enable" registers the share; "keep" / "remove" stop it (remove also revokes access and deletes the copies).
+    struct ShareOp: Codable, Equatable { var mode: String; var keys: [String]? = nil }
     private var server: Set<String> { Set(state.collections ?? []) }
 
     private func load() {
@@ -70,7 +84,8 @@ final class CloudSync: ObservableObject {
             DispatchQueue.main.async { SyncExtras.shared.extensionsChanged(activeProfile: SyncExtras.shared.activeProfile) }
         }
         load()
-        Publishers.Merge3(browser.$tabs.map { _ in () }, browser.$folders.map { _ in () }, model.$spaces.map { _ in () })
+        Publishers.Merge4(browser.$tabs.map { _ in () }, browser.$folders.map { _ in () }, model.$spaces.map { _ in () },
+                          browser.$splitLayouts.map { _ in () })
             .sink { [weak self] _ in self?.scheduleScan() }
             .store(in: &bag)
         path.pathUpdateHandler = { [weak self] p in
@@ -101,6 +116,10 @@ final class CloudSync: ObservableObject {
         }
         startLive()
         syncSoon()
+        // The relay that lets this account's other devices reach Spaces owned here.
+        if model?.spaces.contains(where: { $0.isSynced && $0.sync?.isOwnedHere == true }) == true {
+            Task { await handCredentialsToCore() }
+        }
     }
 
     func syncSoon() { Task { await syncNow() } }
@@ -120,6 +139,7 @@ final class CloudSync: ObservableObject {
             try await push()
             try await pull()
             if !state.outbox.isEmpty { try await push() }
+            try await syncShares()
             status = .synced(Date())
         } catch let e as CloudError where e.code == "offline" {
             status = .offline
@@ -196,6 +216,7 @@ final class CloudSync: ObservableObject {
     /// Diff the live browser against `base`; queue what changed. Returns whether anything was queued.
     @discardableResult
     private func scan() -> Bool {
+        migrateSpaceSync()
         guard var snap = snapshot() else { return false }
         let extras = SyncExtras.shared.snapshot(server: server)
         snap.merge(extras.records) { a, _ in a }
@@ -207,6 +228,11 @@ final class CloudSync: ObservableObject {
         for (key, rec) in state.base where rec.data != nil && snap[key] == nil {
             // History, extensions and passwords say for themselves which missing records really are gone.
             if SyncExtras.collections.contains(Self.split(key).0), !extras.covers(key) { continue }
+            // A Space whose sync was switched off leaves quietly: its copies elsewhere are the user's call (keep/remove).
+            if let sid = spaceOf(key, rec), model?.spaces.contains(where: { $0.id == sid }) == true, !isSynced(sid) {
+                state.base[key] = nil; state.outbox[key] = nil; changed = true
+                continue
+            }
             let tomb = Rec(data: nil, hlc: tick())
             state.base[key] = tomb; state.outbox[key] = tomb; changed = true
         }
@@ -218,11 +244,16 @@ final class CloudSync: ObservableObject {
     private func snapshot() -> [String: String]? {
         guard let model, let browser, model.connected, !model.spaces.isEmpty else { return nil }
         var out: [String: String] = [:]
-        let spaceIds = Set(model.spaces.map(\.id))
+        let synced = model.spaces.filter { isSynced($0.id) }
+        let spaceIds = Set(synced.map(\.id))
+        let me = CloudAccount.shared.session?.deviceId
+        let toolsSync = server.contains("tooltabs"), splitsSync = server.contains("splits")
 
-        let spaceOrder = orders(model.spaces.map { "spaces/\($0.id)" })
-        for s in model.spaces {
+        let spaceOrder = orders(synced.map { "spaces/\($0.id)" })
+        for s in synced {
             var d: [String: Any] = ["name": s.name, "order": spaceOrder["spaces/\(s.id)"]!]
+            if let owner = s.sync?.ownerDeviceId ?? me { d["ownerDeviceId"] = owner }
+            d["environment"] = ["kind": s.folder?.ssh != nil ? "ssh" : s.folder?.path != nil ? "local" : "none"]
             if let v = s.icon { d["icon"] = v }
             if let v = s.accent { d["accent"] = v }
             if let v = s.accent2 { d["accent2"] = v }
@@ -238,8 +269,14 @@ final class CloudSync: ObservableObject {
                 guard t.spaceId == sid, t.kind == .web, !t.incognito, let s = URL(string: t.url)?.scheme else { return false }
                 return s == "https" || s == "http"
             }
+            // Tool tabs travel only to clients that know them (the phone opens the same terminal/agent/files live).
+            let tools = toolsSync ? browser.tabs.filter { t in
+                guard t.spaceId == sid, t.kind == .tool, !t.incognito, let k = t.toolKind ?? BrowserModel.toolKind(for: t.url) else { return false }
+                return !["screenshot", "videostudio"].contains(k)
+            } : []
+            let toolIds = Set(tools.map(\.id))
             // One sequence for folders and tabs: the Pinned section as shown (they mix there), then everything else.
-            let syncable = Set(ts.map(\.id))
+            let syncable = Set(ts.map(\.id)).union(toolIds)
             var keys: [String] = [], listed = Set<UUID>()
             let rank = PinnedOrder.rank(browser.pinnedOrder), pool = browser.tabs.filter { $0.spaceId == sid && !$0.pinned }
             func walk(_ parent: UUID?, _ depth: Int) {
@@ -247,13 +284,14 @@ final class CloudSync: ObservableObject {
                     listed.insert(item.id)
                     switch item {
                     case .folder(let f): keys.append("folders/\(f.uuidString)"); if depth < 24 { walk(f, depth + 1) }
-                    case .tab(let t): if syncable.contains(t) { keys.append("tabs/\(t.uuidString)") }
+                    case .tab(let t): if syncable.contains(t) { keys.append("\(toolIds.contains(t) ? "tooltabs" : "tabs")/\(t.uuidString)") }
                     }
                 }
             }
             walk(nil, 0)
             for f in fs where !listed.contains(f.id) { keys.append("folders/\(f.id.uuidString)") }
             for t in ts where !listed.contains(t.id) { keys.append("tabs/\(t.id.uuidString)") }
+            for t in tools where !listed.contains(t.id) { keys.append("tooltabs/\(t.id.uuidString)") }
             let order = orders(keys)
             for f in fs {
                 var d: [String: Any] = ["spaceId": sid, "name": f.name, "collapsed": f.collapsed, "order": order["folders/\(f.id.uuidString)"]!]
@@ -266,7 +304,35 @@ final class CloudSync: ObservableObject {
                 if let f = t.folderId { d["folderId"] = f.uuidString }
                 if t.listPinned { d["listPinned"] = true }
                 if let c = t.customTitle, !c.isEmpty { d["customTitle"] = c }
+                if toolsSync, let g = t.splitId { d["splitId"] = g.uuidString }
                 out["tabs/\(t.id.uuidString)"] = Self.canonical(d)
+            }
+            for t in tools {
+                let kind = t.toolKind ?? BrowserModel.toolKind(for: t.url) ?? "terminal"
+                var d: [String: Any] = ["spaceId": sid, "kind": kind, "title": t.title, "order": order["tooltabs/\(t.id.uuidString)"]!]
+                if let f = t.folderId { d["folderId"] = f.uuidString }
+                if t.listPinned { d["listPinned"] = true }
+                if let c = t.customTitle, !c.isEmpty { d["customTitle"] = c }
+                if let g = t.splitId { d["splitId"] = g.uuidString }
+                // Which live session the tab shows: the terminal's PTY, the agent's run, the editor's file.
+                let q = URLComponents(string: t.url)?.queryItems ?? []
+                for (field, param) in [("sid", "sid"), ("runId", "run"), ("path", "path")] {
+                    if let v = q.first(where: { $0.name == param })?.value, !v.isEmpty { d[field] = v }
+                }
+                out["tooltabs/\(t.id.uuidString)"] = Self.canonical(d)
+            }
+            // Split layouts, so another device shows a split as one tab and lists its views in layout order.
+            if splitsSync {
+                let members = Dictionary(grouping: ts + tools, by: { $0.splitId })
+                for (gid, group) in members {
+                    guard let gid, group.count > 1, let tree = browser.paneTreeForGroup(gid, members: group.map(\.id)) else { continue }
+                    let saved = tree.saved
+                    let l = browser.splitLayouts[gid]
+                    var d: [String: Any] = ["spaceId": sid, "tree": Self.treeDict(saved),
+                                            "axisVertical": l?.axisVertical ?? false]
+                    if let f = l?.fractions { d["fractions"] = f }
+                    out["splits/\(gid.uuidString)"] = Self.canonical(d)
+                }
             }
         }
         return out
@@ -325,6 +391,11 @@ final class CloudSync: ObservableObject {
             let key = "\(col)/\(id)"
             observe(hlc)
             if let b = state.base[key], b.hlc >= hlc { continue }            // ours is as new or newer (incl. our own echo)
+            // A Space this computer doesn't sync (switched off here, or its owner stopped sharing it) takes nothing in.
+            if let sid = col == "spaces" ? id : (r["data"] as? [String: Any])?["spaceId"] as? String ?? spaceOf(key, state.base[key]) {
+                if let sh = state.shares?[sid], sh.state != "active" { continue }
+                if model.spaces.contains(where: { $0.id == sid }), !isSynced(sid) { continue }
+            }
             if let o = state.outbox[key], o.hlc >= hlc { continue }
             if r["deviceId"] as? String == me, state.base[key]?.hlc == hlc { continue }
             let data = r["data"] as? [String: Any]
@@ -353,9 +424,14 @@ final class CloudSync: ObservableObject {
                 } else {
                     // A project folder only binds when that path exists on this device.
                     let path = (d["folderPath"] as? String).flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
+                    // A copy of a Space another device owns: synced, but never this computer's to share or revoke.
+                    let mine = (d["ownerDeviceId"] as? String).map { $0 == me } ?? false
+                    let sync = SpaceSync(enabled: true, ownerDeviceId: d["ownerDeviceId"] as? String,
+                                         enabledAt: Date().timeIntervalSince1970 * 1000, origin: mine ? "local" : "remote")
+                    syncOverride[c.id] = true
                     model.createSpace(id: c.id, name: d["name"] as? String ?? "Space", folder: path, icon: d["icon"] as? String,
                                       accent: d["accent"] as? String, accent2: d["accent2"] as? String,
-                                      background: d["background"] as? String, ssh: path == nil ? nil : d["ssh"] as? String)
+                                      background: d["background"] as? String, ssh: path == nil ? nil : d["ssh"] as? String, sync: sync)
                 }
             } else if model.spaces.count > 1, model.spaces.contains(where: { $0.id == c.id }) {
                 for t in browser.tabs where t.spaceId == c.id { browser.closeTab(t.id, force: true) }
@@ -397,6 +473,230 @@ final class CloudSync: ObservableObject {
         browser.applySyncedOrder(tabOrder: tabOrder, folderOrder: folderOrder)
     }
 
+    // MARK: Per-Space sync + sharing
+
+    /// Sync switched in this run but not yet reflected by the Core's Space list (the RPC is in flight).
+    private var syncOverride: [String: Bool] = [:]
+    private var environmentId: String?
+    private var issuing: Set<String> = []
+
+    func isSynced(_ spaceId: String) -> Bool {
+        guard let s = model?.spaces.first(where: { $0.id == spaceId }) else { return syncOverride[spaceId] ?? false }
+        if let o = syncOverride[spaceId] {
+            if o == s.isSynced { syncOverride[spaceId] = nil }
+            return o
+        }
+        return s.isSynced
+    }
+
+    /// The Space a record belongs to: its own id for `spaces/<id>`, else the `spaceId` it carries.
+    private func spaceOf(_ key: String, _ rec: Rec?) -> String? {
+        let (col, id) = Self.split(key)
+        if col == "spaces" { return id }
+        return Self.object(rec?.data)?["spaceId"] as? String
+    }
+
+    private func baseKeys(of spaceId: String) -> [String] {
+        state.base.compactMap { key, rec in spaceOf(key, rec) == spaceId ? key : nil }
+    }
+
+    /// Before per-Space sync, every Space synced. Those already synced stay synced (owned here unless another device
+    /// claims them first, see `syncShares`); every other Space stays on this computer.
+    private func migrateSpaceSync() {
+        guard state.migratedSpaceSync != true, let model, model.connected, !model.spaces.isEmpty else { return }
+        state.migratedSpaceSync = true
+        let me = CloudAccount.shared.session?.deviceId
+        for s in model.spaces where s.sync == nil && state.base["spaces/\(s.id)"]?.data != nil {
+            let sync = SpaceSync(enabled: true, ownerDeviceId: me, enabledAt: Date().timeIntervalSince1970 * 1000, origin: "local")
+            syncOverride[s.id] = true
+            model.updateSpace(s.id, ["sync": sync.dict])
+            queueShare(s.id, ShareOp(mode: "enable"))
+        }
+        save()
+    }
+
+    private func queueShare(_ spaceId: String, _ op: ShareOp) {
+        var ops = state.shareOps ?? [:]
+        ops[spaceId] = op
+        state.shareOps = ops
+        save()
+    }
+
+    /// How turning a Space's sync off treats the copies already on other devices.
+    enum StopMode { case keepCopies, removeEverywhere, detachHere }
+
+    /// Switch a Space's sync on (this computer becomes its owner) — the Space editor's "Sync this Space".
+    func enableSync(_ spaceId: String) {
+        guard let model else { return }
+        let sync = SpaceSync(enabled: true, ownerDeviceId: CloudAccount.shared.session?.deviceId,
+                             enabledAt: Date().timeIntervalSince1970 * 1000, origin: "local")
+        syncOverride[spaceId] = true
+        model.updateSpace(spaceId, ["sync": sync.dict])
+        queueShare(spaceId, ShareOp(mode: "enable"))
+        scheduleScan()
+        syncSoon()
+    }
+
+    /// Switch a Space's sync off. `keepCopies`: other devices keep an independent copy, granted access isn't revoked.
+    /// `removeEverywhere`: access to its environment is revoked now and the copies are deleted (as each device next
+    /// connects). `detachHere`: a copy of another device's Space stops syncing on this computer and stays as it is.
+    /// Never touches the Space's files, repository or running processes.
+    func stopSync(_ spaceId: String, mode: StopMode) {
+        guard let model, let space = model.spaces.first(where: { $0.id == spaceId }) else { return }
+        let keys = baseKeys(of: spaceId)
+        switch mode {
+        case .removeEverywhere:
+            // Tombstones for everything the Space had in sync, so every device closes its copy (older clients too).
+            for k in keys where state.base[k]?.data != nil {
+                let tomb = Rec(data: nil, hlc: tick())
+                state.base[k] = tomb; state.outbox[k] = tomb
+            }
+            queueShare(spaceId, ShareOp(mode: "remove"))
+            Task { _ = try? await MelonClient().callRaw("remote.revokeSpaceAccess", params: ["spaceId": spaceId]) }
+        case .keepCopies:
+            for k in keys { state.base[k] = nil; state.outbox[k] = nil }
+            queueShare(spaceId, ShareOp(mode: "keep", keys: keys))
+        case .detachHere:
+            for k in keys { state.base[k] = nil; state.outbox[k] = nil }
+        }
+        var sync = space.sync ?? SpaceSync(enabled: false)
+        sync.enabled = false
+        sync.detachedAt = Date().timeIntervalSince1970 * 1000
+        syncOverride[spaceId] = false
+        model.updateSpace(spaceId, ["sync": sync.dict])
+        save()
+        syncSoon()
+    }
+
+    /// Push queued share changes, then read the account's shares: follow what owners did to the copies here, delete
+    /// what was removed, and issue environment access for the Spaces this computer owns.
+    private func syncShares() async throws {
+        guard let model else { return }
+        let me = CloudAccount.shared.session?.deviceId
+        for (spaceId, op) in state.shareOps ?? [:] {
+            do {
+                switch op.mode {
+                case "enable":
+                    var body: [String: Any] = [:]
+                    if let env = await coreEnvironmentId() { body["environmentId"] = env }
+                    _ = try await CloudClient.shared.json("PUT", "/v1/shares/\(spaceId)", body: body, auth: true)
+                case "keep":
+                    _ = try await CloudClient.shared.json("DELETE", "/v1/shares/\(spaceId)", body: ["mode": "keep"], auth: true)
+                    let keys = (op.keys ?? []).map { k -> [String: Any] in let (c, i) = Self.split(k); return ["collection": c, "id": i] }
+                    for chunk in stride(from: 0, to: keys.count, by: 500) {
+                        _ = try await CloudClient.shared.json("POST", "/v1/sync/forget",
+                                                              body: ["keys": Array(keys[chunk..<min(chunk + 500, keys.count)])], auth: true)
+                    }
+                default:
+                    _ = try await CloudClient.shared.json("DELETE", "/v1/shares/\(spaceId)", body: ["mode": "remove"], auth: true)
+                }
+                state.shareOps?[spaceId] = nil
+            } catch let e as CloudError where e.code == "share_owned" {
+                // Another device registered this Space first (both had it before per-Space sync): it's a copy here.
+                state.shareOps?[spaceId] = nil
+                if var sync = model.spaces.first(where: { $0.id == spaceId })?.sync { sync.origin = "remote"; model.updateSpace(spaceId, ["sync": sync.dict]) }
+            } catch let e as CloudError where e.code == "offline" || e.status >= 500 || e.status == 0 {
+                throw e
+            } catch let e as CloudError where e.status == 404 {
+                state.shareOps?[spaceId] = nil       // nothing to stop on the server
+            }
+            save()
+        }
+
+        let r = try await CloudClient.shared.json("GET", "/v1/shares", auth: true)
+        var shares: [String: Share] = [:]
+        for sh in r["shares"] as? [[String: Any]] ?? [] {
+            guard let sid = sh["spaceId"] as? String, let owner = sh["ownerDeviceId"] as? String, let st = sh["state"] as? String else { continue }
+            shares[sid] = Share(ownerDeviceId: owner, environmentId: sh["environmentId"] as? String, state: st)
+        }
+        state.shares = shares
+        save()
+
+        for s in model.spaces where s.isSynced {
+            let share = shares[s.id]
+            if s.sync?.isOwnedHere == false || (share != nil && share!.ownerDeviceId != me) {
+                // A copy: follow its owner. Stopped with "keep" → an independent Space here; "remove" → gone.
+                if share?.state == "detached" { stopSync(s.id, mode: .detachHere) }
+                else if share?.state == "removed" { removeCopy(s.id) }
+                else if let share, s.sync?.ownerDeviceId != share.ownerDeviceId, var sync = s.sync {
+                    sync.ownerDeviceId = share.ownerDeviceId; sync.origin = "remote"
+                    model.updateSpace(s.id, ["sync": sync.dict])
+                }
+            } else if share == nil || share?.state != "active", state.shareOps?[s.id] == nil {
+                queueShare(s.id, ShareOp(mode: "enable"))      // synced and owned here but not registered (or re-enabled)
+            }
+        }
+
+        for p in r["purges"] as? [[String: Any]] ?? [] {
+            guard let sid = p["spaceId"] as? String else { continue }
+            removeCopy(sid)
+            _ = try? await CloudClient.shared.json("POST", "/v1/purges/\(sid)/ack", body: [:], auth: true)
+        }
+
+        await issueGrants(r["pending"] as? [[String: Any]] ?? [], shares: shares, me: me)
+    }
+
+    /// Delete this device's copy of a Space its owner removed everywhere: its tabs close, the Space goes. Files,
+    /// repositories and processes are never touched (they belong to the owner's computer).
+    private func removeCopy(_ spaceId: String) {
+        guard let model, let browser, let s = model.spaces.first(where: { $0.id == spaceId }), s.sync?.isOwnedHere == false else { return }
+        for k in baseKeys(of: spaceId) { state.base[k] = nil; state.outbox[k] = nil }
+        syncOverride[spaceId] = false
+        if model.spaces.count > 1 {
+            for t in browser.tabs where t.spaceId == spaceId { browser.closeTab(t.id, force: true) }
+            model.deleteSpace(spaceId)
+        } else {
+            var sync = s.sync!; sync.enabled = false; sync.detachedAt = Date().timeIntervalSince1970 * 1000
+            model.updateSpace(spaceId, ["sync": sync.dict])
+        }
+        save()
+    }
+
+    /// Another device of this account asked to open a Space this computer owns. Its being synced is the user's consent,
+    /// so access is issued right away: a one-time pairing bound to that device's key and limited to that Space (or the
+    /// Space added to an existing pairing). No credential of this computer or its SSH hosts ever leaves it.
+    private func issueGrants(_ pending: [[String: Any]], shares: [String: Share], me: String?) async {
+        guard !pending.isEmpty else { return }
+        await handCredentialsToCore()
+        for g in pending {
+            guard let gid = g["id"] as? String ?? g["_id"] as? String, let sid = g["spaceId"] as? String,
+                  let key = g["devicePublicKey"] as? String, !issuing.contains(gid),
+                  shares[sid]?.state == "active", shares[sid]?.ownerDeviceId == me, isSynced(sid) else { continue }
+            issuing.insert(gid)
+            defer { issuing.remove(gid) }
+            let params: [String: Any] = ["spaceId": sid, "devicePublicKey": key, "deviceName": g["deviceName"] as? String ?? "Melon device"]
+            guard let data = try? await MelonClient().callRaw("remote.grantSpaceAccess", params: params, timeout: 30),
+                  let res = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+            var body: [String: Any] = [:]
+            if let pairing = res["pairing"] as? [String: Any] { body["pairing"] = pairing }
+            else if res["paired"] as? Bool == true, let did = res["deviceId"] as? String {
+                let fallbackEnv = await coreEnvironmentId() ?? ""
+                var paired: [String: Any] = ["deviceId": did, "environmentId": res["environmentId"] as? String ?? fallbackEnv]
+                if let routes = res["routes"] { paired["routes"] = routes }
+                body["paired"] = paired
+            } else { continue }
+            _ = try? await CloudClient.shared.json("POST", "/v1/grants/\(gid)/issue", body: body, auth: true)
+        }
+    }
+
+    /// The Core's environment id (what other devices pair with).
+    private func coreEnvironmentId() async -> String? {
+        if let environmentId { return environmentId }
+        guard let data = try? await MelonClient().callRaw("remote.info"),
+              let d = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let env = d["environmentId"] as? String else { return nil }
+        environmentId = env
+        return env
+    }
+
+    /// The Core reaches Melon Cloud on this account's behalf to keep its relay open (other devices reach it through
+    /// the relay when it isn't on their network). Handed over fresh before every grant; the Core keeps it in memory.
+    func handCredentialsToCore() async {
+        guard let base = CloudConfig.baseURL, let token = try? await CloudAccount.shared.accessToken(forceRefresh: false) else { return }
+        var p: [String: Any] = ["url": base.absoluteString, "accessToken": token, "version": CloudConfig.appVersion]
+        if let k = CloudConfig.buildKey { p["buildKey"] = k }
+        _ = try? await MelonClient().callRaw("remote.cloudCredentials", params: p, timeout: 30)
+    }
+
     // MARK: Live updates
 
     private func startLive() {
@@ -416,7 +716,9 @@ final class CloudSync: ObservableObject {
                 switch result {
                 case .success(let msg):
                     self.liveBackoff = 2
-                    if case .string(let s) = msg, s.contains("\"changed\"") { self.syncSoon() }
+                    if case .string(let s) = msg {
+                        if s.contains("\"changed\"") || s.contains("grant") { self.syncSoon() }   // incl. shares-changed, grant-request
+                    }
                     self.receive(task)
                 case .failure:
                     self.live = nil
@@ -450,6 +752,15 @@ final class CloudSync: ObservableObject {
         guard parts.count >= 2, let ms = Int64(parts[0]), let c = Int(parts[1], radix: 16) else { return }
         if ms > state.clockMs { state.clockMs = ms; state.clockCounter = c }
         else if ms == state.clockMs { state.clockCounter = max(state.clockCounter, c) }
+    }
+
+    static func treeDict(_ t: PaneNode.Saved) -> [String: Any] {
+        var d: [String: Any] = [:]
+        if let tab = t.tab { d["tab"] = tab }
+        if let v = t.vertical { d["vertical"] = v }
+        if let c = t.children { d["children"] = c.map(treeDict) }
+        if let f = t.fractions { d["fractions"] = f }
+        return d
     }
 
     static func canonical(_ d: [String: Any]) -> String {
