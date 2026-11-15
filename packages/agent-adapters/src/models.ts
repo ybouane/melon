@@ -62,7 +62,7 @@ const PLATFORM_ONBOARD: Record<
   claude: {
     installHint: "npm install -g @anthropic-ai/claude-code",
     auth: "oauth",
-    authHint: "claude  # then run /login (uses your Claude subscription — no API key)",
+    authHint: "claude auth login", // signs in with the Claude subscription; the Sign in button runs this in a terminal
     apiKeyEnv: "ANTHROPIC_API_KEY", // optional alternative to the subscription OAuth flow
     docsUrl: "https://docs.anthropic.com/en/docs/claude-code",
     contextWindow: 200_000,
