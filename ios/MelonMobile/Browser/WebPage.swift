@@ -1,0 +1,295 @@
+import Foundation
+import Observation
+import WebKit
+import MelonKit
+
+/// Which tab a page belongs to: a This Phone tab, a synced Space's web tab, or a private one.
+enum TabRef: Hashable, Codable {
+    case phone(String)
+    case synced(String)
+    case privateTab(String)
+
+    var id: String {
+        switch self { case .phone(let id), .synced(let id), .privateTab(let id): id }
+    }
+    var isPrivate: Bool { if case .privateTab = self { true } else { false } }
+    var isSynced: Bool { if case .synced = self { true } else { false } }
+}
+
+/// What a page tells the app (history, tab records, new windows, downloads).
+@MainActor
+protocol WebPageHost: AnyObject {
+    func pageDidCommit(_ page: WebPage)
+    func pageDidFinish(_ page: WebPage)
+    func page(_ page: WebPage, openInNewTab url: URL)
+    func page(_ page: WebPage, didStart download: WKDownload)
+}
+
+/// One live tab: its WKWebView and the state the chrome shows. Created on demand, dropped when evicted (the tab record
+/// stays; the page reloads from its URL when opened again).
+@Observable @MainActor
+final class WebPage: NSObject {
+    let ref: TabRef
+    let webView: WKWebView
+    /// For synced tabs: the URL never loads on the phone if it is the desktop's own machine.
+    let blocksHostLocal: Bool
+
+    private(set) var url: URL?
+    private(set) var title: String = ""
+    private(set) var progress: Double = 0
+    private(set) var isLoading = false
+    private(set) var canGoBack = false
+    private(set) var canGoForward = false
+    private(set) var hasLoaded = false
+    /// A host-local URL this synced tab points at, shown as "Running on <computer>" instead of loading.
+    var blockedHostLocalURL: URL?
+    /// The toolbar shrinks to a URL pill while the page scrolls down.
+    var chromeCollapsed = false
+    var lastError: String?
+
+    @ObservationIgnored weak var host: WebPageHost?
+    @ObservationIgnored private var observations: [NSKeyValueObservation] = []
+    @ObservationIgnored private var lastOffsetY: CGFloat = 0
+    @ObservationIgnored private var pendingURL: URL?
+
+    init(ref: TabRef, dataStore: WKWebsiteDataStore, blocksHostLocal: Bool) {
+        self.ref = ref
+        self.blocksHostLocal = blocksHostLocal
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = dataStore
+        config.allowsInlineMediaPlayback = true
+        config.allowsPictureInPictureMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = .audio
+        config.defaultWebpagePreferences.allowsContentJavaScript = true
+        config.dataDetectorTypes = [.phoneNumber, .link, .calendarEvent, .address]
+        webView = WKWebView(frame: .zero, configuration: config)
+        super.init()
+        webView.allowsBackForwardNavigationGestures = true
+        webView.allowsLinkPreview = true
+        webView.isInspectable = true
+        webView.scrollView.contentInsetAdjustmentBehavior = .always
+        webView.scrollView.keyboardDismissMode = .interactive
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        observe()
+    }
+
+    // MARK: Loading
+
+    func load(_ url: URL) {
+        if blocksHostLocal, HostLocalURL.isHostLocal(url) {
+            blockedHostLocalURL = url
+            self.url = url
+            hasLoaded = true
+            return
+        }
+        blockedHostLocalURL = nil
+        lastError = nil
+        hasLoaded = true
+        webView.load(URLRequest(url: url))
+    }
+
+    /// Loads `url` the first time the page is shown (lazy restore).
+    func loadIfNeeded(_ url: URL?) {
+        guard !hasLoaded, let url else { return }
+        load(url)
+    }
+
+    func reload() {
+        if let blocked = blockedHostLocalURL { load(blocked); return }
+        if webView.url == nil, let url { load(url) } else { webView.reload() }
+    }
+    func stop() { webView.stopLoading() }
+    func goBack() { webView.goBack() }
+    func goForward() { webView.goForward() }
+
+    var displayHost: String {
+        guard let url else { return "" }
+        var h = url.host(percentEncoded: false) ?? url.absoluteString
+        if h.hasPrefix("www.") { h.removeFirst(4) }
+        return h
+    }
+
+    var shownTitle: String { title.isEmpty ? displayHost : title }
+
+    // MARK: Observation
+
+    private func observe() {
+        observations = [
+            webView.observe(\.title, options: [.new]) { [weak self] wv, _ in
+                MainActor.assumeIsolated { self?.syncFromWebView() }
+            },
+            webView.observe(\.url, options: [.new]) { [weak self] wv, _ in
+                MainActor.assumeIsolated { self?.syncFromWebView() }
+            },
+            webView.observe(\.estimatedProgress, options: [.new]) { [weak self] wv, _ in
+                MainActor.assumeIsolated { self?.progress = wv.estimatedProgress }
+            },
+            webView.observe(\.isLoading, options: [.new]) { [weak self] wv, _ in
+                MainActor.assumeIsolated { self?.isLoading = wv.isLoading }
+            },
+            webView.observe(\.canGoBack, options: [.new]) { [weak self] wv, _ in
+                MainActor.assumeIsolated { self?.canGoBack = wv.canGoBack }
+            },
+            webView.observe(\.canGoForward, options: [.new]) { [weak self] wv, _ in
+                MainActor.assumeIsolated { self?.canGoForward = wv.canGoForward }
+            },
+            webView.scrollView.observe(\.contentOffset, options: [.new]) { [weak self] sv, _ in
+                MainActor.assumeIsolated { self?.scrolled(sv) }
+            },
+        ]
+    }
+
+    private func syncFromWebView() {
+        if let u = webView.url, u != url { url = u }
+        let t = webView.title ?? ""
+        if t != title { title = t }
+    }
+
+    private func scrolled(_ sv: UIScrollView) {
+        let y = sv.contentOffset.y + sv.adjustedContentInset.top
+        defer { lastOffsetY = y }
+        guard sv.isTracking || sv.isDecelerating else { return }
+        let dy = y - lastOffsetY
+        if y <= 4 {
+            if chromeCollapsed { chromeCollapsed = false }
+        } else if dy > 6, !chromeCollapsed, sv.contentSize.height > sv.bounds.height + 120 {
+            chromeCollapsed = true
+        } else if dy < -10, chromeCollapsed {
+            chromeCollapsed = false
+        }
+    }
+
+    // MARK: Find, Reader
+
+    func evaluate(_ script: String) async -> Any? {
+        try? await webView.evaluateJavaScript(script)
+    }
+}
+
+extension WebPage: WKNavigationDelegate {
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
+        guard let url = navigationAction.request.url else { return .allow }
+        if blocksHostLocal, navigationAction.targetFrame?.isMainFrame ?? true, HostLocalURL.isHostLocal(url) {
+            blockedHostLocalURL = url
+            self.url = url
+            return .cancel
+        }
+        if navigationAction.shouldPerformDownload { return .download }
+        // Hand non-web schemes (tel:, mailto:, App Store, maps) to the system.
+        if let scheme = url.scheme?.lowercased(), !["http", "https", "about", "data", "blob", "file", "javascript"].contains(scheme) {
+            if navigationAction.navigationType == .linkActivated || navigationAction.targetFrame == nil || scheme == "itms-apps" {
+                await UIApplication.shared.open(url)
+            }
+            return .cancel
+        }
+        return .allow
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        if let http = navigationResponse.response as? HTTPURLResponse,
+           let disposition = http.value(forHTTPHeaderField: "Content-Disposition"), disposition.lowercased().hasPrefix("attachment") {
+            return .download
+        }
+        return navigationResponse.canShowMIMEType ? .allow : .download
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        host?.page(self, didStart: download)
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        host?.page(self, didStart: download)
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        blockedHostLocalURL = nil
+        lastError = nil
+        syncFromWebView()
+        chromeCollapsed = false
+        host?.pageDidCommit(self)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        syncFromWebView()
+        host?.pageDidFinish(self)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        let e = error as NSError
+        guard e.code != NSURLErrorCancelled, !(e.domain == "WebKitErrorDomain" && e.code == 102) else { return }
+        lastError = e.localizedDescription
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        webView.reload()
+    }
+}
+
+extension WebPage: WKUIDelegate {
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        // target=_blank and window.open: open as a new tab of the same Space.
+        if let url = navigationAction.request.url { host?.page(self, openInNewTab: url) }
+        return nil
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {
+        await JSDialogs.alert(message: message, host: frame.request.url?.host())
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async -> Bool {
+        await JSDialogs.confirm(message: message, host: frame.request.url?.host())
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo) async -> String? {
+        await JSDialogs.prompt(message: prompt, defaultText: defaultText, host: frame.request.url?.host())
+    }
+}
+
+/// JavaScript alert/confirm/prompt as UIKit alerts on the key window.
+@MainActor
+enum JSDialogs {
+    static func alert(message: String, host: String?) async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let a = UIAlertController(title: host, message: message, preferredStyle: .alert)
+            a.addAction(UIAlertAction(title: "OK", style: .default) { _ in c.resume() })
+            guard present(a) else { c.resume(); return }
+        }
+    }
+
+    static func confirm(message: String, host: String?) async -> Bool {
+        await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+            let a = UIAlertController(title: host, message: message, preferredStyle: .alert)
+            a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in c.resume(returning: false) })
+            a.addAction(UIAlertAction(title: "OK", style: .default) { _ in c.resume(returning: true) })
+            guard present(a) else { c.resume(returning: false); return }
+        }
+    }
+
+    static func prompt(message: String, defaultText: String?, host: String?) async -> String? {
+        await withCheckedContinuation { (c: CheckedContinuation<String?, Never>) in
+            let a = UIAlertController(title: host, message: message, preferredStyle: .alert)
+            a.addTextField { $0.text = defaultText }
+            a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in c.resume(returning: nil) })
+            a.addAction(UIAlertAction(title: "OK", style: .default) { [weak a] _ in c.resume(returning: a?.textFields?.first?.text ?? "") })
+            guard present(a) else { c.resume(returning: nil); return }
+        }
+    }
+
+    @discardableResult
+    static func present(_ vc: UIViewController) -> Bool {
+        guard let top = topViewController() else { return false }
+        top.present(vc, animated: true)
+        return true
+    }
+
+    static func topViewController() -> UIViewController? {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }
+            ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        var top = scene?.keyWindow?.rootViewController
+        while let p = top?.presentedViewController { top = p }
+        return top
+    }
+}

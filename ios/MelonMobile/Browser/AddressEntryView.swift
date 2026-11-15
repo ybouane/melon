@@ -1,0 +1,301 @@
+import SwiftUI
+import MelonKit
+
+/// One address-field suggestion.
+struct Suggestion: Identifiable, Hashable {
+    enum Kind: Hashable { case open(URL), search(String), switchTo(TabRef), syncedTab(String), history(URL), favorite(URL) }
+    var id: String
+    var kind: Kind
+    var title: String
+    var subtitle: String?
+    var symbol: String
+    var url: URL?
+}
+
+/// Ranks suggestions from what's typed: the direct URL / search first, then open tabs, favorites and history.
+@MainActor
+enum SuggestionEngine {
+    static func suggestions(for raw: String, model: AppModel) -> [Suggestion] {
+        let text = raw.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return [] }
+        let q = text.lowercased()
+        var out: [Suggestion] = []
+        var seen = Set<String>()
+        func add(_ s: Suggestion) {
+            let key = s.url.map(normalize) ?? s.id
+            guard seen.insert(key).inserted else { return }
+            out.append(s)
+        }
+
+        if let url = URLInput.directURL(text) {
+            add(Suggestion(id: "open", kind: .open(url), title: URLInput.display(url), subtitle: "Open address", symbol: "arrow.up.right", url: url))
+        }
+        let engine = model.phone.settings.searchEngine
+        add(Suggestion(id: "search", kind: .search(text), title: text, subtitle: "Search \(engine.title)", symbol: "magnifyingglass"))
+
+        func matches(_ title: String, _ url: String) -> Bool {
+            title.lowercased().contains(q) || stripScheme(url).hasPrefix(q) || url.lowercased().contains(q)
+        }
+
+        // Open tabs: This Phone, then the selected Space.
+        for tab in model.phone.sortedTabs where matches(tab.title, tab.url) {
+            add(Suggestion(id: "tab-\(tab.id)", kind: .switchTo(.phone(tab.id)), title: tab.title.isEmpty ? tab.url : tab.title,
+                           subtitle: "Switch to tab · This Phone", symbol: "square.on.square", url: URL(string: tab.url)))
+        }
+        for space in model.directory.spaces {
+            for tab in model.directory.tabs(in: space.id) {
+                guard let url = tab.webURL, matches(tab.shownTitle, url.absoluteString) else { continue }
+                add(Suggestion(id: "stab-\(tab.id)", kind: .syncedTab(tab.id), title: tab.shownTitle,
+                               subtitle: "Switch to tab · \(space.name)", symbol: "square.on.square", url: url))
+            }
+        }
+        for fav in model.phone.favorites where matches(fav.title, fav.url) {
+            guard let url = URL(string: fav.url) else { continue }
+            add(Suggestion(id: "fav-\(fav.id)", kind: .favorite(url), title: fav.title, subtitle: URLInput.display(url), symbol: "star", url: url))
+        }
+        let history = model.phone.history
+            .filter { matches($0.title, $0.url) }
+            .sorted { score($0, q) > score($1, q) }
+            .prefix(8)
+        for h in history {
+            guard let url = URL(string: h.url) else { continue }
+            add(Suggestion(id: "h-\(h.id)", kind: .history(url), title: h.title.isEmpty ? URLInput.display(url) : h.title,
+                           subtitle: URLInput.display(url), symbol: "clock", url: url))
+        }
+        return Array(out.prefix(14))
+    }
+
+    private static func stripScheme(_ s: String) -> String {
+        var t = s.lowercased()
+        for p in ["https://", "http://"] where t.hasPrefix(p) { t.removeFirst(p.count) }
+        if t.hasPrefix("www.") { t.removeFirst(4) }
+        return t
+    }
+
+    private static func normalize(_ url: URL) -> String {
+        var s = stripScheme(url.absoluteString)
+        if s.hasSuffix("/") { s.removeLast() }
+        return s
+    }
+
+    private static func score(_ h: HistoryEntry, _ q: String) -> Double {
+        let hostMatch = stripScheme(h.url).hasPrefix(q) ? 50.0 : 0
+        let recency = max(0, 30 - Date.now.timeIntervalSince(h.visitedAt) / 86400)
+        return hostMatch + Double(min(h.visits, 40)) + recency
+    }
+}
+
+/// The keyboard-first address field. On launch (and after a long time away) it is the whole screen, like Arc Search;
+/// from a page it slides over it, prefilled with the page's address.
+struct AddressEntryView: View {
+    @Environment(AppModel.self) private var model
+    @FocusState private var focused: Bool
+    @State private var text = ""
+    @State private var highlighted = 0
+
+    var body: some View {
+        let suggestions = SuggestionEngine.suggestions(for: text, model: model)
+        let theme = model.isPrivateSelected ? SpaceTheme.privateBrowsing : model.theme(for: model.selectedSpaceId)
+        ZStack {
+            background(theme)
+            VStack(spacing: 0) {
+                if text.isEmpty {
+                    StartContent(theme: theme) { focused = false }
+                } else {
+                    suggestionList(suggestions)
+                }
+                field(suggestions, theme: theme)
+            }
+        }
+        .onAppear {
+            if !model.addressOpensNewTab, let url = model.currentPage?.url { text = url.absoluteString } else { text = "" }
+            highlighted = 0
+            focused = true
+        }
+        .onChange(of: text) { highlighted = 0 }
+    }
+
+    @ViewBuilder private func background(_ theme: SpaceTheme) -> some View {
+        if model.currentPage != nil, !model.addressOpensNewTab {
+            Rectangle().fill(.regularMaterial).ignoresSafeArea()
+                .onTapGesture { cancel() }
+        } else if model.isPrivateSelected || !model.isPhoneSelected {
+            SpaceBackgroundView(theme: theme)
+        } else {
+            Color(uiColor: .systemBackground).ignoresSafeArea()
+        }
+    }
+
+    private func suggestionList(_ suggestions: [Suggestion]) -> some View {
+        ScrollView {
+            LazyVStack(spacing: 2) {
+                ForEach(Array(suggestions.enumerated()), id: \.element.id) { i, s in
+                    Button { choose(s) } label: {
+                        HStack(spacing: 14) {
+                            Group {
+                                if let url = s.url, s.symbol != "magnifyingglass" { Favicon(url: url, size: 20, allowsNetwork: !model.isPrivateSelected) }
+                                else { Image(systemName: s.symbol).font(.body.weight(.medium)).frame(width: 20) }
+                            }
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(s.title).lineLimit(1)
+                                if let sub = s.subtitle { Text(sub).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                            }
+                            Spacer(minLength: 0)
+                            if case .switchTo = s.kind { Image(systemName: "arrow.right.circle").foregroundStyle(.tertiary) }
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 50)
+                        .contentShape(.rect)
+                        .background {
+                            if i == highlighted {
+                                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.primary.opacity(0.08))
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 12)
+        }
+        .defaultScrollAnchor(.bottom)
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    private func field(_ suggestions: [Suggestion], theme: SpaceTheme) -> some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: model.isPrivateSelected ? "eye.slash" : "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                TextField(model.isPrivateSelected ? "Search privately" : "Search or enter address", text: $text)
+                    .focused($focused)
+                    .keyboardType(.webSearch)
+                    .textContentType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.go)
+                    .onSubmit { submit(suggestions) }
+                    .onKeyPress(.downArrow) { highlighted = min(highlighted + 1, max(0, suggestions.count - 1)); return .handled }
+                    .onKeyPress(.upArrow) { highlighted = max(0, highlighted - 1); return .handled }
+                    .onKeyPress(.escape) { cancel(); return .handled }
+                if !text.isEmpty {
+                    Button { text = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear")
+                }
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 52)
+            .glassEffect(.regular.tint(theme.style == .flat && model.isPhoneSelected ? nil : theme.controlTint).interactive(), in: .capsule)
+
+            if model.currentPage != nil || model.route != nil {
+                Button("Cancel") { cancel() }
+                    .font(.body.weight(.medium))
+                    .buttonStyle(.plain)
+                    .padding(.trailing, 4)
+            } else if !model.isDrawerPresented {
+                Button {
+                    model.isDrawerPresented = true
+                } label: {
+                    Image(systemName: "square.on.square")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 52, height: 52)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel("Spaces and tabs")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 8)
+        .padding(.top, 6)
+    }
+
+    private func submit(_ suggestions: [Suggestion]) {
+        if highlighted > 0, suggestions.indices.contains(highlighted) { choose(suggestions[highlighted]); return }
+        model.submit(text)
+    }
+
+    private func choose(_ s: Suggestion) {
+        switch s.kind {
+        case .open(let url), .history(let url), .favorite(let url): model.go(to: url)
+        case .search(let q): model.go(to: model.phone.settings.searchEngine.url(for: q))
+        case .switchTo(let ref): model.open(ref)
+        case .syncedTab(let id): if let t = model.directory.tab(id: id) { model.open(synced: t) }
+        }
+    }
+
+    private func cancel() {
+        guard model.route != nil else { focused = false; return }
+        focused = false
+        model.isAddressEntryActive = false
+    }
+}
+
+/// The empty state of the fresh search screen: the wordmark, favorites and a few recent tabs.
+private struct StartContent: View {
+    var theme: SpaceTheme
+    var dismissKeyboard: () -> Void
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 26) {
+                Spacer(minLength: 40)
+                VStack(spacing: 6) {
+                    Image(systemName: model.isPrivateSelected ? "eye.slash.circle.fill" : "circle.hexagongrid.circle.fill")
+                        .font(.system(size: 44))
+                        .foregroundStyle(model.isPrivateSelected ? SpaceTheme.privateBrowsing.accent : theme.accent)
+                        .symbolRenderingMode(.hierarchical)
+                    Text(model.isPrivateSelected ? "Private" : (model.isPhoneSelected ? "Melon" : model.name(for: model.selectedSpaceId)))
+                        .font(.title.bold())
+                }
+                .accessibilityElement(children: .combine)
+                if !model.isPrivateSelected, !model.phone.favorites.isEmpty {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 16) {
+                        ForEach(model.phone.favorites.prefix(8)) { fav in
+                            Button {
+                                if let url = URL(string: fav.url) { model.go(to: url) }
+                            } label: {
+                                VStack(spacing: 6) {
+                                    Favicon(url: URL(string: fav.url), size: 26)
+                                        .frame(width: 58, height: 58)
+                                        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 18, style: .continuous))
+                                    Text(fav.title).font(.caption2).lineLimit(1)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
+                let recent = model.phone.sortedTabs.sorted { $0.lastOpened > $1.lastOpened }.prefix(4)
+                if !model.isPrivateSelected, !recent.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("JUMP BACK IN").font(.caption2.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 14)
+                        ForEach(Array(recent)) { tab in
+                            Button { model.open(.phone(tab.id)) } label: {
+                                HStack(spacing: 12) {
+                                    Favicon(url: URL(string: tab.url), size: 18)
+                                    Text(tab.title.isEmpty ? tab.url : tab.title).lineLimit(1)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 44)
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .defaultScrollAnchor(.bottom)
+        .scrollDismissesKeyboard(.interactively)
+        .onTapGesture(perform: dismissKeyboard)
+    }
+}

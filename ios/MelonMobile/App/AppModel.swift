@@ -1,0 +1,426 @@
+import Foundation
+import Observation
+import SwiftUI
+import WebKit
+import CryptoKit
+import MelonKit
+
+/// What fills the screen: a web tab, or a synced Space's tool tab (mini-app). `nil` = the fresh search screen.
+enum Route: Hashable {
+    case web(TabRef)
+    case tool(tabId: String)
+}
+
+enum AppSheet: Identifiable, Hashable {
+    case history, favorites, downloads, archive, settings, account, pair(String?), reader
+    var id: String {
+        switch self {
+        case .history: "history"
+        case .favorites: "favorites"
+        case .downloads: "downloads"
+        case .archive: "archive"
+        case .settings: "settings"
+        case .account: "account"
+        case .pair(let s): "pair-\(s ?? "")"
+        case .reader: "reader"
+        }
+    }
+}
+
+/// The app's root state: which Space and tab are showing, the live pages, and the sheets.
+@Observable @MainActor
+final class AppModel {
+    static let phoneSpaceId = "phone"
+    static let privateSpaceId = "private"
+    static let freshStartAfter: TimeInterval = 10 * 60
+    static let livePageLimit = 8
+
+    let services: MelonServices?
+    let directory: any SpaceDirectory
+    let phone: PhoneStore
+    let downloads = DownloadManager()
+    let isDemo: Bool
+
+    /// The Space the drawer opens on and new tabs go to.
+    var selectedSpaceId: String = AppModel.phoneSpaceId
+    private(set) var route: Route?
+    var isDrawerPresented = false
+    var isAddressEntryActive = true
+    /// The address field edits the current page (`false`) or opens a new tab (`true`).
+    var addressOpensNewTab = true
+    var sheet: AppSheet?
+    /// A split group whose views are being offered ("Select a view").
+    var pendingPairURL: String?
+
+    private(set) var privateTabs: [LocalTab] = []
+    private(set) var isPrivateActive = false
+    @ObservationIgnored private var privateStore = WKWebsiteDataStore.nonPersistent()
+
+    @ObservationIgnored private var pages: [TabRef: WebPage] = [:]
+    @ObservationIgnored private var lru: [TabRef] = []
+    @ObservationIgnored private var backgroundedAt: Date?
+    @ObservationIgnored private var lastSyncedWrite: [String: (url: String, title: String)] = [:]
+
+    init(services: MelonServices?, directory: any SpaceDirectory, phone: PhoneStore, isDemo: Bool = false) {
+        self.services = services
+        self.directory = directory
+        self.phone = phone
+        self.isDemo = isDemo
+        phone.archiveStaleTabs(except: nil)
+    }
+
+    // MARK: - Spaces
+
+    var isPhoneSelected: Bool { selectedSpaceId == Self.phoneSpaceId }
+    var isPrivateSelected: Bool { selectedSpaceId == Self.privateSpaceId }
+    var selectedSyncedSpace: SyncedSpace? { directory.space(id: selectedSpaceId) }
+
+    /// Spaces in the selector: This Phone, the synced ones, and Private while it's open.
+    var spaceIds: [String] {
+        var ids = [Self.phoneSpaceId] + directory.spaces.map(\.id)
+        if isPrivateActive { ids.append(Self.privateSpaceId) }
+        return ids
+    }
+
+    func theme(for spaceId: String) -> SpaceTheme {
+        switch spaceId {
+        case Self.phoneSpaceId: .phone
+        case Self.privateSpaceId: .privateBrowsing
+        default: directory.space(id: spaceId).map(SpaceTheme.init(space:)) ?? .phone
+        }
+    }
+
+    func name(for spaceId: String) -> String {
+        switch spaceId {
+        case Self.phoneSpaceId: "This Phone"
+        case Self.privateSpaceId: "Private"
+        default: directory.space(id: spaceId)?.name ?? "Space"
+        }
+    }
+
+    /// The Space of what's on screen (for tinting the chrome).
+    var activeSpaceId: String {
+        switch route {
+        case .web(.phone): Self.phoneSpaceId
+        case .web(.privateTab): Self.privateSpaceId
+        case .web(.synced(let id)), .tool(let id): directory.tab(id: id)?.spaceId ?? selectedSpaceId
+        case nil: selectedSpaceId
+        }
+    }
+
+    var activeTheme: SpaceTheme { theme(for: activeSpaceId) }
+
+    // MARK: - Tabs of a Space
+
+    /// Web tabs a horizontal swipe on the address bar steps through, in drawer order.
+    func swipeOrder(spaceId: String) -> [TabRef] {
+        switch spaceId {
+        case Self.phoneSpaceId:
+            let tabs = phone.sortedTabs
+            return (tabs.filter(\.pinned) + tabs.filter { !$0.pinned }).map { .phone($0.id) }
+        case Self.privateSpaceId:
+            return privateTabs.map { .privateTab($0.id) }
+        default:
+            return directory.tabs(in: spaceId).filter { $0.webURL != nil && $0.splitId == nil }.map { .synced($0.id) }
+        }
+    }
+
+    func tabCount(spaceId: String) -> Int {
+        switch spaceId {
+        case Self.phoneSpaceId: phone.tabs.count
+        case Self.privateSpaceId: privateTabs.count
+        default: DrawerSections.build(directory: directory, spaceId: spaceId).rowCount
+        }
+    }
+
+    func url(for ref: TabRef) -> URL? {
+        switch ref {
+        case .phone(let id): phone.tabs.first { $0.id == id }.flatMap { URL(string: $0.url) }
+        case .privateTab(let id): privateTabs.first { $0.id == id }.flatMap { URL(string: $0.url) }
+        case .synced(let id): directory.tab(id: id)?.webURL
+        }
+    }
+
+    func title(for ref: TabRef) -> String {
+        if let p = pages[ref], !p.shownTitle.isEmpty { return p.shownTitle }
+        switch ref {
+        case .phone(let id): return phone.tabs.first { $0.id == id }?.title ?? ""
+        case .privateTab(let id): return privateTabs.first { $0.id == id }?.title ?? ""
+        case .synced(let id): return directory.tab(id: id)?.shownTitle ?? ""
+        }
+    }
+
+    func exists(_ ref: TabRef) -> Bool {
+        switch ref {
+        case .phone(let id): phone.tabs.contains { $0.id == id }
+        case .privateTab(let id): privateTabs.contains { $0.id == id }
+        case .synced(let id): directory.tab(id: id) != nil
+        }
+    }
+
+    // MARK: - Pages
+
+    var currentRef: TabRef? { if case .web(let ref) = route { ref } else { nil } }
+    var currentPage: WebPage? { currentRef.map(page(for:)) }
+
+    func page(for ref: TabRef) -> WebPage {
+        if let p = pages[ref] { touchLRU(ref); return p }
+        let store: WKWebsiteDataStore
+        switch ref {
+        case .phone: store = .default()
+        case .privateTab: store = privateStore
+        case .synced(let id): store = Self.dataStore(forSpace: directory.tab(id: id)?.spaceId ?? "")
+        }
+        let p = WebPage(ref: ref, dataStore: store, blocksHostLocal: ref.isSynced)
+        p.host = self
+        pages[ref] = p
+        touchLRU(ref)
+        return p
+    }
+
+    func livePage(_ ref: TabRef) -> WebPage? { pages[ref] }
+
+    private func touchLRU(_ ref: TabRef) {
+        lru.removeAll { $0 == ref }
+        lru.append(ref)
+        while lru.count > Self.livePageLimit, let old = lru.first(where: { $0 != currentRef }) {
+            lru.removeAll { $0 == old }
+            pages.removeValue(forKey: old)
+        }
+    }
+
+    /// Each synced Space keeps its own cookies and storage, like its desktop profile.
+    static func dataStore(forSpace spaceId: String) -> WKWebsiteDataStore {
+        let uuid = UUID(uuidString: spaceId) ?? {
+            let d = Array(Insecure.MD5.hash(data: Data("melon-space:\(spaceId)".utf8)))
+            return UUID(uuid: (d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7], d[8], d[9], d[10], d[11], d[12], d[13], d[14], d[15]))
+        }()
+        return WKWebsiteDataStore(forIdentifier: uuid)
+    }
+
+    // MARK: - Navigation
+
+    func open(_ ref: TabRef) {
+        guard exists(ref) || pages[ref] != nil else { return }
+        route = .web(ref)
+        isAddressEntryActive = false
+        switch ref {
+        case .phone(let id): selectedSpaceId = Self.phoneSpaceId; phone.updateTab(id: id, touched: true)
+        case .privateTab: selectedSpaceId = Self.privateSpaceId
+        case .synced(let id): if let s = directory.tab(id: id)?.spaceId { selectedSpaceId = s }
+        }
+        page(for: ref).loadIfNeeded(url(for: ref))
+    }
+
+    /// Opens a synced tab: web tabs in the phone's browser, tool tabs as mini-apps.
+    func open(synced tab: SyncedTab) {
+        selectedSpaceId = tab.spaceId
+        if tab.webURL != nil {
+            open(.synced(tab.id))
+        } else {
+            route = .tool(tabId: tab.id)
+            isAddressEntryActive = false
+        }
+        isDrawerPresented = false
+    }
+
+    func showSearch(newTab: Bool) {
+        addressOpensNewTab = newTab || currentPage == nil
+        isAddressEntryActive = true
+    }
+
+    /// The fresh search screen (Arc Search's launch state): no page, a focused field. Tabs are kept.
+    func goHome() {
+        route = nil
+        addressOpensNewTab = true
+        isAddressEntryActive = true
+    }
+
+    func submit(_ text: String) {
+        guard let resolved = URLInput.resolve(text) else { return }
+        let url: URL = switch resolved {
+        case .url(let u): u
+        case .search(let q): phone.settings.searchEngine.url(for: q)
+        }
+        go(to: url)
+    }
+
+    func go(to url: URL) {
+        if !addressOpensNewTab, let page = currentPage {
+            page.load(url)
+            isAddressEntryActive = false
+        } else {
+            newTab(url: url, in: selectedSpaceId)
+        }
+    }
+
+    func newTab(url: URL, in spaceId: String, title: String = "") {
+        let ref: TabRef
+        switch spaceId {
+        case Self.privateSpaceId:
+            let t = LocalTab(url: url.absoluteString, title: title)
+            privateTabs.append(t)
+            ref = .privateTab(t.id)
+        case Self.phoneSpaceId:
+            ref = .phone(phone.addTab(url: url.absoluteString, title: title).id)
+        default:
+            if let t = directory.openWebTab(spaceId: spaceId, url: url.absoluteString, title: title.isEmpty ? (url.host() ?? "") : title) {
+                ref = .synced(t.id)
+            } else {
+                // Sync is unavailable right now: keep the page on the phone instead of losing it.
+                ref = .phone(phone.addTab(url: url.absoluteString, title: title).id)
+            }
+        }
+        route = .web(ref)
+        isAddressEntryActive = false
+        page(for: ref).load(url)
+        if case .phone = ref { selectedSpaceId = Self.phoneSpaceId }
+    }
+
+    func close(_ ref: TabRef) {
+        let order = swipeOrder(spaceId: spaceId(of: ref))
+        switch ref {
+        case .phone(let id): phone.closeTab(id: id)
+        case .privateTab(let id): privateTabs.removeAll { $0.id == id }
+        case .synced(let id): directory.closeTab(id: id)
+        }
+        pages.removeValue(forKey: ref)
+        lru.removeAll { $0 == ref }
+        if currentRef == ref {
+            // Arc Search: closing a tab shows its neighbour, or the fresh search when it was the last.
+            let rest = order.filter { $0 != ref }
+            if let i = order.firstIndex(of: ref), !rest.isEmpty {
+                open(rest[min(i, rest.count - 1)])
+            } else {
+                goHome()
+            }
+        }
+    }
+
+    func closeTool(tabId: String) {
+        if route == .tool(tabId: tabId) { goHome() }
+    }
+
+    func spaceId(of ref: TabRef) -> String {
+        switch ref {
+        case .phone: Self.phoneSpaceId
+        case .privateTab: Self.privateSpaceId
+        case .synced(let id): directory.tab(id: id)?.spaceId ?? selectedSpaceId
+        }
+    }
+
+    /// Swipe on the address bar: the next (+1) or previous (-1) tab of the current Space.
+    @discardableResult
+    func switchTab(by offset: Int) -> Bool {
+        guard let ref = currentRef else { return false }
+        let order = swipeOrder(spaceId: spaceId(of: ref))
+        guard let i = order.firstIndex(of: ref) else { return false }
+        let j = i + offset
+        guard order.indices.contains(j) else { return false }
+        open(order[j])
+        return true
+    }
+
+    func neighbor(by offset: Int) -> TabRef? {
+        guard let ref = currentRef else { return nil }
+        let order = swipeOrder(spaceId: spaceId(of: ref))
+        guard let i = order.firstIndex(of: ref), order.indices.contains(i + offset) else { return nil }
+        return order[i + offset]
+    }
+
+    // MARK: - Private browsing
+
+    func enterPrivate() {
+        if !isPrivateActive {
+            privateStore = .nonPersistent()
+            isPrivateActive = true
+        }
+        selectedSpaceId = Self.privateSpaceId
+        if let last = privateTabs.last { open(.privateTab(last.id)) } else { goHome() }
+    }
+
+    /// Closes every private tab and drops its website data.
+    func exitPrivate() {
+        for t in privateTabs { pages.removeValue(forKey: .privateTab(t.id)); lru.removeAll { $0 == .privateTab(t.id) } }
+        privateTabs.removeAll()
+        isPrivateActive = false
+        if currentRef?.isPrivate == true { route = nil }
+        selectedSpaceId = Self.phoneSpaceId
+        if route == nil { goHome() }
+    }
+
+    // MARK: - Lifecycle
+
+    func didEnterBackground() {
+        backgroundedAt = .now
+        phone.flush()
+    }
+
+    /// Short interruptions resume the page; after ~10 minutes the app opens on a fresh search (tabs kept).
+    func didBecomeActive() {
+        defer { backgroundedAt = nil }
+        let current: String? = if case .web(.phone(let id)) = route { id } else { nil }
+        phone.archiveStaleTabs(except: current)
+        if let ref = currentRef, !exists(ref) { goHome() }
+        if let at = backgroundedAt, Date.now.timeIntervalSince(at) > Self.freshStartAfter, case .web = route {
+            isDrawerPresented = false
+            goHome()
+        }
+        Task { await directory.reconnectAll() }
+    }
+
+    func handle(url: URL) {
+        if url.scheme == "melon-pair" {
+            pendingPairURL = url.absoluteString
+            isDrawerPresented = false
+            sheet = .pair(url.absoluteString)
+        } else if url.scheme == "http" || url.scheme == "https" {
+            newTab(url: url, in: Self.phoneSpaceId)
+        }
+    }
+}
+
+extension AppModel: WebPageHost {
+    func pageDidCommit(_ page: WebPage) {
+        guard let url = page.url else { return }
+        switch page.ref {
+        case .phone(let id):
+            phone.updateTab(id: id, url: url.absoluteString, title: page.title)
+            phone.recordVisit(url: url, title: page.title)
+        case .synced:
+            phone.recordVisit(url: url, title: page.title)
+        case .privateTab(let id):
+            if let i = privateTabs.firstIndex(where: { $0.id == id }) { privateTabs[i].url = url.absoluteString }
+        }
+    }
+
+    func pageDidFinish(_ page: WebPage) {
+        guard let url = page.url else { return }
+        let title = page.title
+        switch page.ref {
+        case .phone(let id):
+            phone.updateTab(id: id, url: url.absoluteString, title: title)
+            phone.updateHistoryTitle(url: url, title: title)
+        case .synced(let id):
+            phone.updateHistoryTitle(url: url, title: title)
+            let s = url.absoluteString
+            // Write back to the desktop only when something actually changed.
+            if lastSyncedWrite[id]?.url != s || lastSyncedWrite[id]?.title != title {
+                lastSyncedWrite[id] = (s, title)
+                if directory.tab(id: id)?.webURL?.absoluteString != s || directory.tab(id: id)?.title != title {
+                    directory.updateWebTab(id: id, url: s, title: title)
+                }
+            }
+        case .privateTab(let id):
+            if let i = privateTabs.firstIndex(where: { $0.id == id }) { privateTabs[i].url = url.absoluteString; privateTabs[i].title = title }
+        }
+    }
+
+    func page(_ page: WebPage, openInNewTab url: URL) {
+        newTab(url: url, in: spaceId(of: page.ref))
+    }
+
+    func page(_ page: WebPage, didStart download: WKDownload) {
+        downloads.track(download)
+    }
+}

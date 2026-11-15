@@ -1,0 +1,35 @@
+import SwiftUI
+
+extension View {
+    /// Presents `AppModel.sheet` from here. The root presents it while the drawer is closed, the drawer while it's open,
+    /// so a menu item works from either place without dismissing the drawer.
+    func appSheets(when drawerOpen: Bool) -> some View {
+        modifier(SheetRouter(drawerOpen: drawerOpen))
+    }
+}
+
+private struct SheetRouter: ViewModifier {
+    var drawerOpen: Bool
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        content.sheet(item: Binding(
+            get: { model.isDrawerPresented == drawerOpen ? model.sheet : nil },
+            set: { model.sheet = $0 }
+        )) { sheet in
+            Group {
+                switch sheet {
+                case .history: HistoryView()
+                case .favorites: FavoritesView()
+                case .downloads: DownloadsView()
+                case .archive: ArchiveView()
+                case .settings: SettingsView()
+                case .account: NavigationStack { AccountView() }
+                case .pair(let link): PairView(initialLink: link)
+                case .reader: ReaderView()
+                }
+            }
+            .environment(model)
+        }
+    }
+}

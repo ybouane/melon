@@ -3,8 +3,49 @@ import MelonKit
 
 @main
 struct MelonMobileApp: App {
-    @State private var services = MelonServices()
+    @State private var model: AppModel = MelonMobileApp.makeModel()
+    @Environment(\.scenePhase) private var scenePhase
+
     var body: some Scene {
-        WindowGroup { Text("Melon \(services.spaces.spaces.count)") }
+        WindowGroup {
+            RootView()
+                .environment(model)
+                .environment(\.melonServices, model.services)
+                .onOpenURL { model.handle(url: $0) }
+                .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                    if let url = activity.webpageURL { model.handle(url: url) }
+                }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .background: model.didEnterBackground()
+            case .active: model.didBecomeActive()
+            default: break
+            }
+        }
+    }
+
+    /// `MELON_DEMO=1` (debug builds) shows demo synced Spaces and a canned environment, since MelonKit's stores can only
+    /// be filled by its own sync.
+    private static func makeModel() -> AppModel {
+        let services = MelonServices()
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["MELON_DEMO"] == "1" {
+            return AppModel(services: services, directory: DemoSpaceDirectory(), phone: PhoneStore(), isDemo: true)
+        }
+        #endif
+        return AppModel(services: services, directory: LiveSpaceDirectory(services: services), phone: PhoneStore())
+    }
+}
+
+private struct MelonServicesKey: EnvironmentKey {
+    static let defaultValue: MelonServices? = nil
+}
+
+extension EnvironmentValues {
+    /// The MelonKit services (account, synced Spaces, environments). Nil in previews.
+    var melonServices: MelonServices? {
+        get { self[MelonServicesKey.self] }
+        set { self[MelonServicesKey.self] = newValue }
     }
 }

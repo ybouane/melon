@@ -1,0 +1,200 @@
+import Foundation
+import Observation
+
+/// A tab of the This Phone Space. It never leaves the phone.
+struct LocalTab: Identifiable, Codable, Hashable {
+    var id: String = UUID().uuidString
+    var url: String
+    var title: String
+    var pinned: Bool = false
+    var lastOpened: Date = .now
+    var order: Double = 0
+}
+
+struct HistoryEntry: Identifiable, Codable, Hashable {
+    var id: String = UUID().uuidString
+    var url: String
+    var title: String
+    var visitedAt: Date = .now
+    var visits: Int = 1
+}
+
+struct Favorite: Identifiable, Codable, Hashable {
+    var id: String = UUID().uuidString
+    var url: String
+    var title: String
+    var addedAt: Date = .now
+}
+
+struct ArchivedTab: Identifiable, Codable, Hashable {
+    var id: String = UUID().uuidString
+    var url: String
+    var title: String
+    var archivedAt: Date = .now
+}
+
+enum SearchEngine: String, Codable, CaseIterable, Identifiable {
+    case google, duckduckgo, bing, ecosia, kagi
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .google: "Google"
+        case .duckduckgo: "DuckDuckGo"
+        case .bing: "Bing"
+        case .ecosia: "Ecosia"
+        case .kagi: "Kagi"
+        }
+    }
+    func url(for query: String) -> URL {
+        let q = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#"))) ?? query
+        let s: String = switch self {
+        case .google: "https://www.google.com/search?q=\(q)"
+        case .duckduckgo: "https://duckduckgo.com/?q=\(q)"
+        case .bing: "https://www.bing.com/search?q=\(q)"
+        case .ecosia: "https://www.ecosia.org/search?q=\(q)"
+        case .kagi: "https://kagi.com/search?q=\(q)"
+        }
+        return URL(string: s)!
+    }
+}
+
+struct PhoneSettings: Codable, Equatable {
+    var searchEngine: SearchEngine = .google
+    var autoArchive = true
+    var tintBrowserChrome = true
+}
+
+/// This Phone's tabs, history, favorites, archive and settings, persisted as JSON in Application Support.
+@Observable @MainActor
+final class PhoneStore {
+    static let historyCap = 3000
+    static let archiveAfter: TimeInterval = 12 * 3600
+
+    private(set) var tabs: [LocalTab] = [] { didSet { tabsFile.save(tabs) } }
+    private(set) var history: [HistoryEntry] = [] { didSet { historyFile.save(history, delay: .seconds(2)) } }
+    private(set) var favorites: [Favorite] = [] { didSet { favoritesFile.save(favorites) } }
+    private(set) var archive: [ArchivedTab] = [] { didSet { archiveFile.save(archive) } }
+    var settings = PhoneSettings() { didSet { settingsFile.save(settings) } }
+
+    @ObservationIgnored private let tabsFile = JSONFile<[LocalTab]>("phone-tabs")
+    @ObservationIgnored private let historyFile = JSONFile<[HistoryEntry]>("history")
+    @ObservationIgnored private let favoritesFile = JSONFile<[Favorite]>("favorites")
+    @ObservationIgnored private let archiveFile = JSONFile<[ArchivedTab]>("archive")
+    @ObservationIgnored private let settingsFile = JSONFile<PhoneSettings>("settings")
+
+    init(empty: Bool = false) {
+        guard !empty else { return }
+        tabs = tabsFile.load() ?? []
+        history = historyFile.load() ?? []
+        favorites = favoritesFile.load() ?? []
+        archive = archiveFile.load() ?? []
+        settings = settingsFile.load() ?? PhoneSettings()
+    }
+
+    // MARK: Tabs
+
+    var sortedTabs: [LocalTab] { tabs.sorted { $0.order < $1.order } }
+
+    @discardableResult
+    func addTab(url: String, title: String) -> LocalTab {
+        let t = LocalTab(url: url, title: title, order: (tabs.map(\.order).max() ?? 0) + 1)
+        tabs.append(t)
+        return t
+    }
+
+    func updateTab(id: String, url: String? = nil, title: String? = nil, touched: Bool = false) {
+        guard let i = tabs.firstIndex(where: { $0.id == id }) else { return }
+        var t = tabs[i]
+        if let url { t.url = url }
+        if let title, !title.isEmpty { t.title = title }
+        if touched { t.lastOpened = .now }
+        if t != tabs[i] { tabs[i] = t }
+    }
+
+    func setPinned(_ pinned: Bool, id: String) {
+        guard let i = tabs.firstIndex(where: { $0.id == id }) else { return }
+        tabs[i].pinned = pinned
+    }
+
+    func closeTab(id: String) { tabs.removeAll { $0.id == id } }
+    func closeAllTabs() { tabs.removeAll { !$0.pinned } }
+
+    func moveTab(id: String, before other: String?) {
+        var list = sortedTabs
+        guard let from = list.firstIndex(where: { $0.id == id }) else { return }
+        let t = list.remove(at: from)
+        let to = other.flatMap { o in list.firstIndex(where: { $0.id == o }) } ?? list.count
+        list.insert(t, at: to)
+        for (i, var x) in list.enumerated() { x.order = Double(i); list[i] = x }
+        tabs = list
+    }
+
+    /// Moves tabs not opened for 12 h into the Archive (pinned and the current one stay).
+    func archiveStaleTabs(except current: String?, now: Date = .now) {
+        guard settings.autoArchive else { return }
+        let stale = tabs.filter { !$0.pinned && $0.id != current && now.timeIntervalSince($0.lastOpened) > Self.archiveAfter }
+        guard !stale.isEmpty else { return }
+        archive.insert(contentsOf: stale.map { ArchivedTab(url: $0.url, title: $0.title) }, at: 0)
+        if archive.count > 500 { archive.removeLast(archive.count - 500) }
+        let ids = Set(stale.map(\.id))
+        tabs.removeAll { ids.contains($0.id) }
+    }
+
+    func archiveTab(id: String) {
+        guard let t = tabs.first(where: { $0.id == id }) else { return }
+        archive.insert(ArchivedTab(url: t.url, title: t.title), at: 0)
+        closeTab(id: id)
+    }
+
+    func restore(_ a: ArchivedTab) -> LocalTab {
+        archive.removeAll { $0.id == a.id }
+        return addTab(url: a.url, title: a.title)
+    }
+
+    func removeArchived(_ ids: Set<String>) { archive.removeAll { ids.contains($0.id) } }
+    func clearArchive() { archive.removeAll() }
+
+    // MARK: History
+
+    func recordVisit(url: URL, title: String) {
+        guard let scheme = url.scheme, scheme == "http" || scheme == "https" else { return }
+        let s = url.absoluteString
+        if let i = history.firstIndex(where: { $0.url == s }) {
+            var e = history.remove(at: i)
+            e.visits += 1; e.visitedAt = .now
+            if !title.isEmpty { e.title = title }
+            history.insert(e, at: 0)
+        } else {
+            history.insert(HistoryEntry(url: s, title: title), at: 0)
+            if history.count > Self.historyCap { history.removeLast(history.count - Self.historyCap) }
+        }
+    }
+
+    func updateHistoryTitle(url: URL, title: String) {
+        guard !title.isEmpty, let i = history.firstIndex(where: { $0.url == url.absoluteString }), history[i].title != title else { return }
+        history[i].title = title
+    }
+
+    func removeHistory(_ ids: Set<String>) { history.removeAll { ids.contains($0.id) } }
+    func clearHistory(since: Date? = nil) {
+        if let since { history.removeAll { $0.visitedAt >= since } } else { history.removeAll() }
+    }
+
+    // MARK: Favorites
+
+    func isFavorite(_ url: String) -> Bool { favorites.contains { $0.url == url } }
+    func toggleFavorite(url: String, title: String) {
+        if let i = favorites.firstIndex(where: { $0.url == url }) { favorites.remove(at: i) }
+        else { favorites.append(Favorite(url: url, title: title)) }
+    }
+    func removeFavorites(_ ids: Set<String>) { favorites.removeAll { ids.contains($0.id) } }
+    func renameFavorite(id: String, title: String) {
+        guard let i = favorites.firstIndex(where: { $0.id == id }) else { return }
+        favorites[i].title = title
+    }
+
+    func flush() {
+        tabsFile.saveNow(tabs); historyFile.saveNow(history); favoritesFile.saveNow(favorites)
+        archiveFile.saveNow(archive); settingsFile.saveNow(settings)
+    }
+}
