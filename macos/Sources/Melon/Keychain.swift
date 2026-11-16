@@ -18,7 +18,15 @@ enum Keychain {
         // Named after the bundle id since 2026-11; carry the key over from its old name first, or every stored secret
         // would become unreadable.
         KeychainRename.move(from: "com.melon.secrets", to: service)
-        if let existing = read() { return existing.base64EncodedString() }
+        let (existing, status) = read()
+        if let existing { return existing.base64EncodedString() }
+        // Only a key that doesn't exist yet is made. A key that can't be read right now (access denied or cancelled
+        // at the prompt, keychain locked) must never be replaced: every secret encrypted with it, this Mac's device
+        // key for its remote computers among them, would become unreadable for good.
+        guard status == errSecItemNotFound else {
+            NSLog("%@", "[Melon] keychain: master key unreadable (status \(status)); not replacing it")
+            return nil
+        }
         var bytes = [UInt8](repeating: 0, count: 32)
         guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return nil }
         let key = Data(bytes)
@@ -33,13 +41,13 @@ enum Keychain {
         ]
     }
 
-    private static func read() -> Data? {
+    private static func read() -> (Data?, OSStatus) {
         var q = baseQuery()
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
         let status = SecItemCopyMatching(q as CFDictionary, &out)
-        return status == errSecSuccess ? (out as? Data) : nil
+        return (status == errSecSuccess ? (out as? Data) : nil, status)
     }
 
     @discardableResult
@@ -48,12 +56,8 @@ enum Keychain {
         add[kSecValueData as String] = data
         // Available after the first unlock (so a background-launched Core can read it), this device only.
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let status = SecItemAdd(add as CFDictionary, nil)
-        if status == errSecDuplicateItem {
-            return SecItemUpdate(baseQuery() as CFDictionary,
-                                 [kSecValueData as String: data] as CFDictionary) == errSecSuccess
-        }
-        return status == errSecSuccess
+        // Add only: an existing item is never overwritten (see masterKeyBase64).
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 }
 
