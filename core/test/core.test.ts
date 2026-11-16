@@ -178,3 +178,17 @@ test("search: ripgrep content + fuzzy file search over the Space folder", async 
   );
   c.close();
 });
+
+test("pty: deleting a Space ends its terminals", async () => {
+  const c = new TestClient();
+  await c.connect(PORT);
+  const space = await c.call<Space>("spaces.create", { name: "PtyProj", folder: { path: repoDir } });
+  const term = await c.call<{ id: string }>("pty.create", { spaceId: space.id, cols: 80, rows: 24, shell: "/bin/sh" });
+  await c.call("spaces.delete", { id: space.id });
+  const deadline = Date.now() + 5000;
+  while (!c.events.some((e) => e.event === "pty.exited" && (e.payload as { id: string }).id === term.id)) {
+    assert.ok(Date.now() < deadline, "the terminal kept running after its Space was deleted");
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  c.close();
+});

@@ -28,6 +28,7 @@ import { logUnlessMissing } from "../log.js";
 
 export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   const watchers = new Map<string, FSWatcher>();
+  const roots = new Map<string, string>();
 
   function ensureWatcher(space: Space): void {
     if (!space.folder || watchers.has(space.id)) return;
@@ -50,10 +51,30 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       .on("unlink", (p) => ctx.bus.emit("fs.changed", { spaceId: space.id, event: { t: "unlink", path: rel(p) } }))
       .on("unlinkDir", (p) => ctx.bus.emit("fs.changed", { spaceId: space.id, event: { t: "unlink", path: rel(p) } }));
     watchers.set(space.id, watcher);
+    roots.set(space.id, root);
   }
+
+  let unsubscribe: (() => void) | null = null;
+  const dropWatcher = (spaceId: string) => {
+    const w = watchers.get(spaceId);
+    if (!w) return;
+    watchers.delete(spaceId);
+    roots.delete(spaceId);
+    void w.close().catch((e) => logUnlessMissing("fs", "closing a watcher failed", e));
+  };
 
   return {
     name: "fs",
+    init() {
+      // Stop watching a deleted Space, and re-watch lazily when a Space's folder moves.
+      unsubscribe = ctx.bus.subscribe((event, payload) => {
+        if (event === "space.removed") dropWatcher((payload as { id: string }).id);
+        else if (event === "space.updated") {
+          const space = (payload as { space: Space }).space;
+          if (watchers.has(space.id) && roots.get(space.id) !== space.folder?.path) dropWatcher(space.id);
+        }
+      });
+    },
     handlers: {
       "fs.tree": async ({ spaceId, dir }) => {
         const space = await ctx.requireSpace(spaceId);
@@ -222,6 +243,7 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       },
     },
     async dispose() {
+      unsubscribe?.();
       await Promise.all([...watchers.values()].map((w) => w.close()));
       watchers.clear();
     },

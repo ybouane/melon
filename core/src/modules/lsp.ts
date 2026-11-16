@@ -330,6 +330,7 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   const maxAttempts = Number(process.env.MELON_LSP_RECONNECT_ATTEMPTS) || 5;
   const baseMs = Number(process.env.MELON_LSP_RECONNECT_BASE_MS) || 500;
   const reconnecting = new Map<string, Promise<LspServer | null>>();
+  let unsubscribe: (() => void) | null = null;
 
   function create(space: Space, reg: { bin: string; args: string[] }, key: string): LspServer {
     const srv: LspServer = new LspServer(
@@ -451,7 +452,21 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         }
       },
     },
+    init() {
+      // A deleted Space's language servers have no editor left to serve.
+      unsubscribe = ctx.bus.subscribe((event, payload) => {
+        if (event !== "space.removed") return;
+        const prefix = `${(payload as { id: string }).id}::`;
+        for (const [key, srv] of servers) {
+          if (!key.startsWith(prefix)) continue;
+          servers.delete(key); // before dispose, so a reconnect loop for it aborts
+          reconnecting.delete(key);
+          srv.dispose();
+        }
+      });
+    },
     dispose() {
+      unsubscribe?.();
       const live = [...servers.values()];
       servers.clear(); // clearing first makes any in-flight reconnect loop abort
       for (const s of live) s.dispose();

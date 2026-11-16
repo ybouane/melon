@@ -41,6 +41,25 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     string,
     { pty: IPtyLike; session: TerminalSession; spaceId: string; sid?: string; ring: string }
   >();
+
+  /** Kill every live terminal of a Space (ssh disconnect, or the Space was deleted). */
+  function killSpace(spaceId: string): number {
+    let killed = 0;
+    for (const [id, t] of terms) {
+      if (t.spaceId !== spaceId) continue;
+      try {
+        t.pty.kill();
+      } catch {
+        /* already gone */
+      }
+      ctx.streamOut({ t: "stream.close", streamId: id });
+      terms.delete(id);
+      ctx.runtime.ptySpaces.delete(id);
+      killed++;
+    }
+    return killed;
+  }
+  let unsubscribe: (() => void) | null = null;
   let nodePty: NodePty | null = null;
   let loadAttempted = false;
 
@@ -226,32 +245,24 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       },
       // Disconnect a REMOTE space without closing it: kill its live ssh terminal sessions (the persistent
       // logins). One-shot ssh ops (fs/git) re-auth on demand, so there's nothing else to drop.
-      "ssh.disconnect": ({ spaceId }) => {
-        let killed = 0;
-        for (const [id, t] of terms) {
-          if (t.spaceId !== spaceId) continue;
-          try {
-            t.pty.kill();
-          } catch {
-            /* already gone */
-          }
-          ctx.streamOut({ t: "stream.close", streamId: id });
-          terms.delete(id);
-          ctx.runtime.ptySpaces.delete(id);
-          killed++;
-        }
-        return { killed };
-      },
+      "ssh.disconnect": ({ spaceId }) => ({ killed: killSpace(spaceId) }),
       "pty.list": async ({ spaceId }) => {
         await ctx.requireSpace(spaceId);
         // The Space's terminals, with the stable `sid` a tab (or another device) attaches by.
         return [...terms.values()].filter((t) => t.spaceId === spaceId).map((t) => (t.sid ? { ...t.session, sid: t.sid } : t.session));
       },
     },
+    init() {
+      // A deleted Space's shells would otherwise keep running with nothing left to show them.
+      unsubscribe = ctx.bus.subscribe((event, payload) => {
+        if (event === "space.removed") killSpace((payload as { id: string }).id);
+      });
+    },
     onStreamData(streamId, data) {
       terms.get(streamId)?.pty.write(data);
     },
     dispose() {
+      unsubscribe?.();
       for (const sid of rings.keys()) flush(sid); // persist scrollback before the Core exits
       for (const t of terms.values()) {
         try {
