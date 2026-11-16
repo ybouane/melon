@@ -192,3 +192,12 @@ test("pty: deleting a Space ends its terminals", async () => {
   }
   c.close();
 });
+
+test("fs: an absolute path that climbs out of the Space folder is refused", async () => {
+  const c = new TestClient();
+  await c.connect(PORT);
+  const space = await c.call<Space>("spaces.create", { name: "Escape", folder: { path: repoDir } });
+  await assert.rejects(c.call("fs.read", { spaceId: space.id, path: `${repoDir}/../../../etc/hosts` }), /escapes/);
+  await assert.rejects(c.call("fs.read", { spaceId: space.id, path: "../outside.txt" }), /escapes/);
+  c.close();
+});
