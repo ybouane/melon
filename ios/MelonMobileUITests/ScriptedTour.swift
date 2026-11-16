@@ -61,6 +61,14 @@ final class ScriptedTour: XCTestCase {
                 case "left": app.swipeLeft()
                 default: app.swipeRight()
                 }
+            case "drag":
+                // drag x1 y1 x2 y2 (normalized): press, then drag to the second point.
+                let n = arg.split(separator: " ").compactMap { Double($0) }
+                if n.count == 4 {
+                    let a = app.coordinate(withNormalizedOffset: CGVector(dx: n[0], dy: n[1]))
+                    let b = app.coordinate(withNormalizedOffset: CGVector(dx: n[2], dy: n[3]))
+                    a.press(forDuration: 0.15, thenDragTo: b, withVelocity: .fast, thenHoldForDuration: 0)
+                }
             case "rotate":
                 XCUIDevice.shared.orientation = arg == "left" ? .landscapeLeft : arg == "right" ? .landscapeRight : .portrait
             case "wait":
