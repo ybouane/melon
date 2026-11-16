@@ -139,8 +139,10 @@ struct SidebarView: View {
                         SidebarNavCluster(browser: browser, accentHex: spaceAccent).background(NoWindowDrag())
                     }
                 }
-                .frame(height: Theme.chromeCenterY * 2 - 16, alignment: .center)
-                .padding(.horizontal, 8).padding(.vertical, 8)
+                // Ends right under the toggle (centered on the traffic lights' line), so the Favorites start 44 points
+                // from the top of the window, as in Arc, instead of a full address-row height down.
+                .frame(height: Theme.chromeCenterY + 14 - 8, alignment: .bottom)
+                .padding(.horizontal, 8).padding(.top, 8)
                 .background(WindowDragArea())
 
                 if addressInSidebar {
@@ -184,7 +186,7 @@ struct SidebarView: View {
     /// Pinned section (tabs and folders) and its Today tabs.
     private func spaceContents(pinnedMax: CGFloat) -> some View {
         VStack(spacing: 0) {
-            pinnedZone(maxHeight: pinnedMax).padding(.top, 6)
+            pinnedZone(maxHeight: pinnedMax)
             // The Space's name labels the tabs under it, so it sits with them rather than above the pins.
             spaceHeader.padding(.top, 8)
             tabList
@@ -242,7 +244,7 @@ struct SidebarView: View {
 
     @State private var pinDropTargeted = false
 
-    private static let pinTileHeight: CGFloat = 46
+    private static let pinTileHeight: CGFloat = 47   // Arc's
     private static let pinTileSpacing: CGFloat = 8
     /// Arc's grid: up to four Favorites share one row, wider as there are fewer; more wrap in rows of four, or three
     /// when that fills the rows better (5, 6 and 9).
@@ -288,7 +290,7 @@ struct SidebarView: View {
             }
         }
         // The grid keeps the tab list's 8-point margin, so the tiles' edges line up with the rows' pills.
-        .padding(.top, 2)
+        .padding(.top, 1)
         .background(
             RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(Theme.accent(spaceAccent).opacity(pinDropTargeted ? 0.8 : 0), lineWidth: 1.5)
@@ -320,10 +322,10 @@ struct SidebarView: View {
 
     private var spaceHeader: some View {
         HStack(spacing: TabDensity.iconGap) {
-            SpaceIconView(icon: activeSpace.flatMap(model.shownIcon), size: 12).frame(width: 16)
+            SpaceIconView(icon: activeSpace.flatMap(model.shownIcon), size: 16).frame(width: Theme.look.density.iconSize)
             if renamingSpace {
                 TextField("Space name", text: $spaceDraft)
-                    .textFieldStyle(.plain).font(.system(size: 12, weight: .semibold))
+                    .textFieldStyle(.plain).font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.frameText(spaceAccent))
                     .focused($spaceNameFocused)
                     .onSubmit { commitSpaceRename() }
@@ -332,7 +334,7 @@ struct SidebarView: View {
             } else {
                 // Double-click the name to rename the Space in place, like a tab or a folder.
                 Text(activeSpace?.name ?? "Melon")
-                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.frameTextMuted(spaceAccent))
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.frameTextMuted(spaceAccent))
                     .lineLimit(1)
                     .onTapGesture(count: 2) { startSpaceRename() }
                     .help("Double-click to rename")
@@ -343,8 +345,9 @@ struct SidebarView: View {
                                  connect: { model.connectSpace(sp.id) }, disconnect: { model.disconnectSpace(sp.id) })
             }
         }
-        // In line with the tab icons below it: the list's 8-point margin plus a row's inset.
-        .padding(.leading, 8 + TabDensity.rowInset).padding(.trailing, 16).padding(.top, 4).padding(.bottom, 5)
+        // In line with the tab icons below it: the list's 8-point margin plus a row's inset. Arc gives the Space's name a
+        // 36-point row, so the first tab sits a little apart from it.
+        .padding(.leading, 8 + TabDensity.rowInset).padding(.trailing, 16).padding(.top, 4).padding(.bottom, 12)
         .contentShape(Rectangle())
         .contextMenu { sidebarMenu }
         .accessibilityElement(children: .combine)
@@ -1007,8 +1010,8 @@ struct SidebarView: View {
     private var newTabButton: some View {
         Button { openCommandBar(.newTab) } label: {
             HStack(spacing: TabDensity.iconGap) {
-                Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).frame(width: 16)
-                Text("New Tab").font(.system(size: 13))
+                Image(systemName: "plus").font(.system(size: 12, weight: .semibold)).frame(width: Theme.look.density.iconSize)
+                Text("New Tab").font(.system(size: Theme.look.density.titleSize))
                 Spacer()
             }
             .foregroundStyle(Theme.frameTextMuted(spaceAccent))
@@ -1598,13 +1601,13 @@ private struct TabRow: View {
         HStack(spacing: TabDensity.iconGap) {
             if tab.incognito {
                 Image(systemName: "eyeglasses").font(.system(size: 12))
-                    .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: 16).help("Private tab")
+                    .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: Theme.look.density.iconSize).help("Private tab")
             } else {
-                Favicon(tab: tab, size: 16, ink: onSolidPill ? Color.black.opacity(0.6) : nil)
+                Favicon(tab: tab, size: Theme.look.density.iconSize, ink: onSolidPill ? Color.black.opacity(0.6) : nil)
             }
             if editing {
                 TextField("", text: $draft)
-                    .textFieldStyle(.plain).font(.system(size: 13))
+                    .textFieldStyle(.plain).font(.system(size: Theme.look.density.titleSize))
                     .foregroundStyle(Theme.frameText(accentHex))
                     .focused($nameFocused)
                     .onSubmit { commitRename() }
@@ -1614,7 +1617,7 @@ private struct TabRow: View {
             } else {
                 // Titles use the whole row. On hover the end fades out under the close button, rather than re-truncating and jumping.
                 Text(tab.displayTitle)
-                    .font(.system(size: 13))
+                    .font(.system(size: Theme.look.density.titleSize))
                     .foregroundStyle(onSolidPill ? Color.black.opacity(0.88) : active ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex))
                     .lineLimit(1).truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1818,11 +1821,11 @@ private struct FolderRow: View {
         // Shaped like a tab row, as in Arc: the folder icon in the favicon column, the name in the title column, no
         // disclosure arrow or count; the icon opens with the folder.
         HStack(spacing: TabDensity.iconGap) {
-            Image(systemName: folder.collapsed ? "folder" : "folder.fill").font(.system(size: 13))
-                .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: 16)
+            Image(systemName: folder.collapsed ? "folder" : "folder.fill").font(.system(size: Theme.look.density.iconSize - 4))
+                .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: Theme.look.density.iconSize)
             if editing {
                 TextField("Folder name", text: $draft)
-                    .textFieldStyle(.plain).font(.system(size: 13))
+                    .textFieldStyle(.plain).font(.system(size: Theme.look.density.titleSize))
                     .foregroundStyle(Theme.frameText(accentHex))
                     .focused($nameFocused)
                     .onSubmit { commitRename() }
@@ -1831,7 +1834,7 @@ private struct FolderRow: View {
                     .endEditingOnOutsideClick(editing) { commitRename() }
                     .onAppear { draft = folder.name; DispatchQueue.main.async { nameFocused = true } }
             } else {
-                Text(folder.name).font(.system(size: 13))
+                Text(folder.name).font(.system(size: Theme.look.density.titleSize))
                     .foregroundStyle(Theme.frameTextMuted(accentHex)).lineLimit(1)
                 Spacer(minLength: 0)
             }

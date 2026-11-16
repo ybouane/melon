@@ -28,14 +28,18 @@ enum TabDensity: String, CaseIterable, Identifiable {
     case compact, regular, comfortable
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
-    /// Regular is Arc's: 34-point rows 2 points apart.
-    var rowHeight: CGFloat { self == .compact ? 30 : self == .regular ? 34 : 38 }
+    /// Regular is Arc's, measured against Arc itself: 40-point rows 1 point apart, 14-point titles, 18-point icons.
+    var rowHeight: CGFloat { self == .compact ? 32 : self == .regular ? 40 : 46 }
     /// The space between tab rows in the sidebar: tight when compact, airier as the rows grow.
-    var rowGap: CGFloat { self == .compact ? 1 : self == .regular ? 2 : 4 }
+    var rowGap: CGFloat { self == .comfortable ? 2 : 1 }
+    /// The title and icon size of tab, folder and New Tab rows.
+    var titleSize: CGFloat { self == .compact ? 13 : 14 }
+    var iconSize: CGFloat { self == .compact ? 16 : 18 }
     /// Where a row's icon starts inside its pill, and the gap between the icon and the title: tabs, folders and the
-    /// New Tab row share them, so every icon sits in one column (and the Space name above lines up with it).
-    static let rowInset: CGFloat = 10
-    static let iconGap: CGFloat = 10
+    /// New Tab row share them, so every icon sits in one column (and the Space name above lines up with it). With the
+    /// list's 8-point margin the icon starts 17 points from the sidebar's edge, as in Arc.
+    static let rowInset: CGFloat = 9
+    static let iconGap: CGFloat = 8
 }
 
 /// How a split shows in the sidebar. Hybrid keeps side-by-side chips for two columns or two rows and switches to the grid
