@@ -53,7 +53,8 @@ enum SpaceEditor {
     private static var clickMonitor: Any?
     private static var resizeObserver: Any?
 
-    static func present(space: Space?, model: AppModel, over parent: NSWindow) {
+    /// `created` runs once a new Space exists (the window switches to it).
+    static func present(space: Space?, model: AppModel, over parent: NSWindow, created: ((Space) -> Void)? = nil) {
         dismiss()
         model.loadSshHosts()
         let view = SpaceEditorView(
@@ -88,7 +89,10 @@ enum SpaceEditor {
                 } else {
                     model.createSpace(name: name, folder: folder, icon: icon, accent: accent, accent2: hex2, background: background, ssh: ssh,
                                       profileId: profileId, importExtensionsFromDefault: importExtensions,
-                                      created: sync == .enable ? { made in CloudSync.shared.enableSync(made.id) } : nil)
+                                      created: { made in
+                                          if sync == .enable { CloudSync.shared.enableSync(made.id) }
+                                          created?(made)
+                                      })
                 }
                 model.endLivePreview()
                 dismiss()
@@ -224,7 +228,12 @@ private struct SpaceEditorView: View {
          onSave: @escaping (String, String, String, String?, String?, String?, String?, String?, Bool, SpaceSyncChange) -> Void, onCancel: @escaping () -> Void) {
         _syncOn = State(initialValue: space?.isSynced ?? false)
         _hex2 = State(initialValue: space?.accent2?.replacingOccurrences(of: "#", with: ""))
-        _bg = State(initialValue: SpaceBackground(raw: space?.background) ?? Prefs.shared.background)
+        // A new Space starts as Glass (the Settings default's tone and amounts); an existing one shows its own.
+        _bg = State(initialValue: SpaceBackground(raw: space?.background) ?? {
+            var b = Prefs.shared.background
+            if space == nil { b.style = .glass }
+            return b
+        }())
         self.space = space; self.model = model; self.onLivePreview = onLivePreview
         self.onSave = onSave; self.onCancel = onCancel
         // New spaces default to the shared "Default" profile (""); an existing space shows its actual
