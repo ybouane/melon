@@ -254,6 +254,11 @@
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/cpp/simple_url_loader.h"
 #include "content/public/browser/storage_partition.h"
+#include "net/cookies/canonical_cookie.h"                 // cookie import
+#include "net/cookies/cookie_access_result.h"
+#include "net/cookies/cookie_options.h"
+#include "net/cookies/cookie_partition_key.h"
+#include "services/network/public/mojom/cookie_manager.mojom.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/strings/escape.h"
@@ -4814,6 +4819,80 @@ class MelonPasswordExporter : public password_manager::PasswordStoreConsumer {
   base::WeakPtrFactory<MelonPasswordExporter> weak_factory_{this};
 };
 
+// Cookies brought over from another Chromium browser's `Cookies` database (decrypted by the shell), written into a
+// profile's cookie store one by one. Counts what the store accepted and answers once every write has returned.
+class MelonCookieImport {
+ public:
+  MelonCookieImport(void (^done)(NSInteger), int pending) : done_([done copy]), pending_(pending) {}
+
+  static void OnSet(MelonCookieImport* self, net::CookieAccessResult result) {
+    if (result.status.IsInclude()) {
+      self->accepted_++;
+    }
+    if (--self->pending_ == 0) {
+      void (^done)(NSInteger) = self->done_;
+      NSInteger n = self->accepted_;
+      delete self;
+      if (done) {
+        done(n);
+      }
+    }
+  }
+
+ private:
+  void (^done_)(NSInteger);
+  int pending_;
+  NSInteger accepted_ = 0;
+};
+
+// One stored cookie, as the shell sends it: the database row's columns with times in microseconds since 1601.
+inline std::unique_ptr<net::CanonicalCookie> MelonCookieFromEntry(NSDictionary* e) {
+  auto str = [&](NSString* k) -> std::string {
+    id v = e[k];
+    return [v isKindOfClass:[NSString class]] ? base::SysNSStringToUTF8((NSString*)v) : std::string();
+  };
+  auto num = [&](NSString* k) -> int64_t {
+    id v = e[k];
+    return [v isKindOfClass:[NSNumber class]] ? [(NSNumber*)v longLongValue] : 0;
+  };
+  auto time = [&](NSString* k) -> base::Time {
+    int64_t us = num(k);
+    return us > 0 ? base::Time::FromDeltaSinceWindowsEpoch(base::Microseconds(us)) : base::Time();
+  };
+  std::optional<net::CookiePartitionKey> partition;
+  const std::string top_site = str(@"topFrameSiteKey");
+  if (!top_site.empty()) {
+    auto key = net::CookiePartitionKey::FromStorage(top_site, num(@"hasCrossSiteAncestor") != 0);
+    if (!key.has_value()) {
+      return nullptr;
+    }
+    partition = std::move(key.value());
+  }
+  int64_t same_site = num(@"sameSite");
+  net::CookieSameSite ss = same_site == 0   ? net::CookieSameSite::NO_RESTRICTION
+                           : same_site == 1 ? net::CookieSameSite::LAX_MODE
+                           : same_site == 2 ? net::CookieSameSite::STRICT_MODE
+                                            : net::CookieSameSite::UNSPECIFIED;
+  int64_t pr = num(@"priority");
+  net::CookiePriority priority = pr == 0 ? net::COOKIE_PRIORITY_LOW
+                                 : pr == 2 ? net::COOKIE_PRIORITY_HIGH
+                                           : net::COOKIE_PRIORITY_MEDIUM;
+  int64_t scheme = num(@"sourceScheme");
+  net::CookieSourceScheme source_scheme = scheme == 1   ? net::CookieSourceScheme::kNonSecure
+                                          : scheme == 2 ? net::CookieSourceScheme::kSecure
+                                                        : net::CookieSourceScheme::kUnset;
+  int64_t type = num(@"sourceType");
+  net::CookieSourceType source_type = type == 1   ? net::CookieSourceType::kHTTP
+                                      : type == 2 ? net::CookieSourceType::kScript
+                                                  : net::CookieSourceType::kOther;
+  int64_t port = e[@"sourcePort"] ? num(@"sourcePort") : -1;
+  return net::CanonicalCookie::FromStorage(
+      str(@"name"), str(@"value"), str(@"domain"), str(@"path"), time(@"creation"), time(@"expires"),
+      time(@"lastAccess"), time(@"lastUpdate"), num(@"secure") != 0, num(@"httpOnly") != 0, ss, priority,
+      std::move(partition), source_scheme, static_cast<int>(port), source_type,
+      net::CanonicalCookieFromStorageCallSite::kCookieManager);
+}
+
 // Per-profile defaults Melon wants on every profile it resolves.
 inline void MelonEnsureProfileDefaults(Profile* profile) {
   // profileForId runs for every tab and lookup; a profile gets its defaults the first time only.
@@ -6122,6 +6201,50 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   }
   NSLog(@"[MelonEngine] PASSWORD_IMPORT %ld login(s) -> profile '%@'", (long)n, profileId);
   return n;
+}
+
+// Cookies imported from another browser into this Space's profile, so its sites stay signed in. Each entry is a
+// cookie database row (see MelonCookieFromEntry); `completion` gets how many the cookie store accepted.
+- (void)importCookies:(NSArray<NSDictionary*>*)entries
+        intoProfileId:(NSString*)profileId
+           completion:(void (^)(NSInteger))completion {
+  Profile* profile = [self profileForId:profileId];
+  network::mojom::CookieManager* manager =
+      profile ? profile->GetDefaultStoragePartition()->GetCookieManagerForBrowserProcess() : nullptr;
+  std::vector<std::unique_ptr<net::CanonicalCookie>> cookies;
+  if (manager) {
+    for (NSDictionary* e in entries) {
+      if (![e isKindOfClass:[NSDictionary class]]) {
+        continue;
+      }
+      std::unique_ptr<net::CanonicalCookie> c = melon::MelonCookieFromEntry(e);
+      if (c) {   // FromStorage returns nothing for a cookie that isn't canonical
+        cookies.push_back(std::move(c));
+      }
+    }
+  }
+  NSLog(@"[MelonEngine] COOKIE_IMPORT %zu of %lu cookie(s) -> profile '%@'", cookies.size(),
+        (unsigned long)entries.count, profileId);
+  if (cookies.empty()) {
+    if (completion) {
+      completion(0);
+    }
+    return;
+  }
+  auto* state = new melon::MelonCookieImport(completion, static_cast<int>(cookies.size()));
+  net::CookieOptions options;
+  options.set_include_httponly();
+  options.set_same_site_cookie_context(net::CookieOptions::SameSiteCookieContext::MakeInclusive());
+  for (auto& c : cookies) {
+    // The URL the cookie could have come from: its host (without a domain cookie's leading dot) over the scheme
+    // its Secure flag needs.
+    std::string host = c->Domain();
+    if (!host.empty() && host[0] == '.') {
+      host = host.substr(1);
+    }
+    GURL source(std::string(c->SecureAttribute() ? "https://" : "http://") + host + c->Path());
+    manager->SetCanonicalCookie(*c, source, options, base::BindOnce(&melon::MelonCookieImport::OnSet, state));
+  }
 }
 
 // Every saved login in `profileId`'s password store, as {origin, username, password, blocked}, for password sync.

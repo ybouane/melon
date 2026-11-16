@@ -477,6 +477,14 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSInteger)importPasswords:(NSArray<NSDictionary<NSString*, NSString*>*>*)entries
                  intoProfileId:(NSString*)profileId
     NS_SWIFT_NAME(importPasswords(_:intoProfileId:));
+// Cookies from another browser's Cookies database (decrypted by the shell) into the Space's profile, so its sites stay
+// signed in. Each entry is one row: name, value, domain, path, creation/expires/lastAccess/lastUpdate (microseconds
+// since 1601), secure, httpOnly, sameSite, priority, sourceScheme, sourcePort, sourceType, topFrameSiteKey,
+// hasCrossSiteAncestor. `completion` gets how many the cookie store accepted.
+- (void)importCookies:(NSArray<NSDictionary*>*)entries
+        intoProfileId:(NSString*)profileId
+           completion:(nullable void (^)(NSInteger accepted))completion
+    NS_SWIFT_NAME(importCookies(_:intoProfileId:completion:));
 
 // Cast (media router). canCastView: reports whether casting is available for the tab; castTabForView:
 // opens Chrome's Cast / device-picker dialog anchored to the tab.
