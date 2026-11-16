@@ -169,7 +169,7 @@ private struct GeneralPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            DialogSection(title: "Search", footer: "Type four or more words, or end with a question mark, and Return asks it in a small Quick Ask window. Shorter queries search the web.") {
+            DialogSection(title: "Search", footer: "Type five or more words, or end with a question mark, and Return asks it in a small Quick Ask window. Shorter queries search the web.") {
                 DialogCard {
                     DialogRow(icon: "magnifyingglass", title: "Search engine", reset: { prefs.searchEngine = "Google" }) {
                         DialogMenu(title: prefs.searchEngine) {

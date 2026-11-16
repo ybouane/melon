@@ -144,12 +144,12 @@ final class Prefs: ObservableObject {
         }
     }
 
-    /// Whether an omnibar query reads as a question for the AI rather than a search: four or more words, or a
-    /// question mark at the end. One to three words stay a web search.
+    /// Whether an omnibar query reads as a question for the AI rather than a search: five or more words, or a
+    /// question mark at the end. One to four words stay a web search.
     static func isQuestion(_ q: String) -> Bool {
         let t = q.trimmingCharacters(in: .whitespacesAndNewlines)
         let words = t.split(whereSeparator: { $0.isWhitespace }).count
-        return words >= 4 || (t.hasSuffix("?") && t.count > 1)
+        return words >= 5 || (t.hasSuffix("?") && t.count > 1)
     }
 
     /// Build a search URL for the chosen engine.
