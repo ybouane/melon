@@ -2460,10 +2460,15 @@ private struct SidebarAddressField: View {
         HStack(spacing: 7) {
             leading(hasURL: hasURL).frame(width: 15)
             HStack(spacing: 5) {
-                Text(label.main)
+                Group {
+                    if hasURL && !isTool {
+                        PaneHeader.addressLabel(for: info, ink: Theme.frameText(accentHex), dim: Theme.frameTextFaint(accentHex))
+                    } else {
+                        Text(label.main).foregroundStyle(hasURL ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex))
+                    }
+                }
                     .font(.system(size: 12.5))
-                    .foregroundStyle(hasURL ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex))
-                    .lineLimit(1).truncationMode(.middle)
+                    .lineLimit(1).truncationMode(.tail)
                 if let d = label.detail {
                     Text(d).font(.system(size: 11)).foregroundStyle(Theme.frameTextFaint(accentHex)).lineLimit(1).layoutPriority(-1)
                 }

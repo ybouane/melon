@@ -156,10 +156,16 @@ struct PaneHeader: View {
                         .accessibilityLabel("Not secure")
                 }
             }.frame(width: 18)
-            Text(addressText)
+            Group {
+                if hasURL {
+                    let ink = labelOnly && !focused ? Theme.frameTextMuted(accent) : Theme.frameText(accent)
+                    Self.addressLabel(for: info, ink: ink, dim: Theme.frameTextFaint(accent))
+                } else {
+                    Text(addressText).foregroundStyle(Theme.frameTextFaint(accent))
+                }
+            }
                 .font(.system(size: labelOnly ? 12 : 13, weight: labelOnly && focused ? .medium : .regular))
-                .foregroundStyle(hasURL ? (labelOnly && !focused ? Theme.frameTextMuted(accent) : Theme.frameText(accent)) : Theme.frameTextFaint(accent))
-                .lineLimit(1).truncationMode(.middle)
+                .lineLimit(1).truncationMode(.tail)
                 .frame(maxWidth: .infinity)
             // Trailing slot (FIXED width) — copy-link on hover. Reserving the slot keeps the URL centered
             // and stops it from jumping when the icon reveals on hover.
@@ -216,6 +222,27 @@ struct PaneHeader: View {
             return name
         }
         return URL(string: raw)?.host ?? raw
+    }
+
+    /// A web page's address as Arc shows it: the site (no scheme, no "www.") and then its path and query, which
+    /// the bar draws dimmed. Anything that isn't an http(s) page keeps its single label with no path.
+    static func addressParts(for info: TabInfo?) -> (site: String, path: String) {
+        guard let raw = info?.url, raw.hasPrefix("http://") || raw.hasPrefix("https://"), toolName(for: raw) == nil,
+              let c = URLComponents(string: raw), var host = c.host, !host.isEmpty else {
+            return (addressText(for: info), "")
+        }
+        if host.hasPrefix("www.") { host.removeFirst(4) }
+        if let port = c.port { host += ":\(port)" }
+        var path = c.percentEncodedPath.removingPercentEncoding ?? c.percentEncodedPath
+        if path == "/" { path = "" }
+        if let q = c.percentEncodedQuery, !q.isEmpty { path += "?" + (q.removingPercentEncoding ?? q) }
+        return (host, path)
+    }
+
+    /// The site in `ink`, its path dimmed after it.
+    static func addressLabel(for info: TabInfo?, ink: Color, dim: Color) -> Text {
+        let p = addressParts(for: info)
+        return Text(p.site).foregroundColor(ink) + Text(p.path).foregroundColor(dim)
     }
 
     /// The display name for a Core-served tool URL (a per-tool origin `melon://terminal/…`, or the legacy
