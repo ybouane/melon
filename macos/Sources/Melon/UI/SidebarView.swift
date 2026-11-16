@@ -1136,7 +1136,15 @@ private struct SpaceSwitcher: View {
     var delete: (Space) -> Void
 
     private let slot: CGFloat = 30
+    /// With many Spaces the tiles shrink down to this before the row starts scrolling.
+    private let minSlot: CGFloat = 20
     private let sideW: CGFloat = 30   // New Space on the right, and the same room on the left so the row stays centred
+
+    /// Arc-style name bubble: the Space under the pointer, and the one whose name is showing.
+    @State private var hovered: String?
+    @State private var tipShown: String?
+    @State private var tipHiddenAt = Date.distantPast
+    @State private var tipWidth: CGFloat = 60
 
     private func spaceA11yLabel(_ space: Space) -> String {
         var l = space.name
@@ -1155,9 +1163,12 @@ private struct SpaceSwitcher: View {
             let spaces = model.spaces
             let avail = max(slot, geo.size.width - sideW * 2 - 8)
             let n = CGFloat(spaces.count)
+            // Tiles keep their full size while they fit with snug gaps, then shrink (down to minSlot) so more Spaces
+            // fit before the row has to scroll.
+            let size = n > 0 ? min(slot, max(minSlot, (avail - max(0, n - 1) * 2) / n)) : slot
             // Room per gap if the row filled the width, kept between snug and airy.
-            let gap = n > 1 ? min(14, max(2, (avail - n * slot) / (n - 1))) : 0
-            let overflows = n * slot + max(0, n - 1) * gap > avail + 0.5
+            let gap = n > 1 ? min(14, max(size < slot ? 1 : 2, (avail - n * size) / (n - 1))) : 0
+            let overflows = n * size + max(0, n - 1) * gap > avail + 0.5
             HStack(spacing: 4) {
                 Color.clear.frame(width: sideW, height: slot)
                     .background(PanelAnchorReader(anchor: archiveAnchor))
@@ -1165,7 +1176,7 @@ private struct SpaceSwitcher: View {
                     if overflows {
                         ScrollViewReader { proxy in
                             ScrollView(.horizontal, showsIndicators: false) {
-                                row(spaces, gap: 2).padding(.horizontal, 6)
+                                row(spaces, gap: 1, size: size).padding(.horizontal, 6)
                             }
                             .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08),
                                                          .init(color: .black, location: 0.92), .init(color: .clear, location: 1)],
@@ -1176,7 +1187,7 @@ private struct SpaceSwitcher: View {
                             }
                         }
                     } else {
-                        row(spaces, gap: gap)
+                        row(spaces, gap: gap, size: size)
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -1185,23 +1196,68 @@ private struct SpaceSwitcher: View {
             .frame(width: geo.size.width, height: geo.size.height)
         }
         .frame(height: 34)
+        .overlayPreferenceValue(SpaceTileAnchors.self) { anchors in
+            GeometryReader { proxy in
+                if let id = tipShown, let a = anchors[id], let space = model.spaces.first(where: { $0.id == id }) {
+                    let r = proxy[a]
+                    let half = tipWidth / 2
+                    SpaceNameBubble(name: space.name, detail: space.folder?.ssh != nil ? RemoteStatusPill.label(model.remoteConn[id]) : nil)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tipWidth = $0 }
+                        // Above the tile, kept inside the sidebar at either end of the row.
+                        .position(x: min(max(r.midX, half + 2), proxy.size.width - half - 2), y: r.minY - 19)
+                        .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .bottom)))
+                }
+            }
+            .allowsHitTesting(false)
+            .animation(Motion.anim(.spring(response: 0.22, dampingFraction: 0.86)), value: tipShown)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .melonShowArchive)) { note in
             if (note.object as? BrowserModel) === browser { showArchive() }
         }
+        .onAppear {
+            // Dev: `-melonTestSpaceTip <n>` shows the n-th Space's name bubble (screenshots without moving the pointer).
+            let n = UserDefaults.standard.integer(forKey: "melonTestSpaceTip")
+            if n > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { if model.spaces.indices.contains(n - 1) { tipShown = model.spaces[n - 1].id } } }
+        }
     }
 
-    private func row(_ spaces: [Space], gap: CGFloat) -> some View {
+    /// Arc's timing: the first name waits a moment; once one is up, moving along the row shows the next at once.
+    private func hoverChanged(_ id: String, _ inside: Bool) {
+        if inside {
+            hovered = id
+            if tipShown != nil || Date().timeIntervalSince(tipHiddenAt) < 0.6 {
+                tipShown = id
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { if hovered == id, SpaceDragState.dragged == nil { tipShown = id } }
+            }
+        } else if hovered == id {
+            hovered = nil
+            // A short grace period, so passing over the gap between two Spaces doesn't blink the bubble.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                if hovered == nil, tipShown != nil { tipShown = nil; tipHiddenAt = Date() }
+            }
+        }
+    }
+
+    private func hideTip() {
+        if tipShown != nil { tipHiddenAt = .distantPast }
+        tipShown = nil
+    }
+
+    private func row(_ spaces: [Space], gap: CGFloat, size: CGFloat) -> some View {
         HStack(spacing: gap) {
             ForEach(spaces) { space in
                 let isActive = space.id == model.activeSpaceId
-                SpaceTile(space: { var s = space; s.icon = model.shownIcon(space); return s }(), active: isActive, size: slot,
+                SpaceTile(space: { var s = space; s.icon = model.shownIcon(space); return s }(), active: isActive, size: size,
                           status: badges.status(space: space.id),
                           remote: space.folder?.ssh != nil,
                           conn: model.remoteConn[space.id]?.state,
-                          accentHex: accentHex)
+                          accentHex: accentHex,
+                          onHover: { hoverChanged(space.id, $0) })
                     .id(space.id)
+                    .anchorPreference(key: SpaceTileAnchors.self, value: .bounds) { [space.id: $0] }
                     .contentShape(Rectangle())
-                    .onTapGesture { select(space.id) }
+                    .onTapGesture { hideTip(); select(space.id) }
                     .a11yButton(spaceA11yLabel(space), value: isActive ? "Current space" : nil,
                                 hint: "Switch to this space", selected: isActive, activate: { select(space.id) },
                                 actions: [A11yAction("Edit Space") { edit(space) }, A11yAction("Rename Space") { rename(space) }])
@@ -1222,10 +1278,8 @@ private struct SpaceSwitcher: View {
                         Divider()
                         Button("Delete Space", role: .destructive) { delete(space) }.disabled(model.spaces.count <= 1)
                     }
-                    .onDrag { SpaceDragState.dragged = space.id; return NSItemProvider(object: space.id as NSString) }
+                    .onDrag { hideTip(); SpaceDragState.dragged = space.id; return NSItemProvider(object: space.id as NSString) }
                     .onDrop(of: [.melonSpace], delegate: SpaceDropDelegate(targetId: space.id, model: model))
-                    // SwiftUI's .help is lost under the drag/menu/accessibility modifiers above; AppKit's tooltip isn't.
-                    .overlay(NativeToolTip(text: space.name))
             }
         }
         .animation(Motion.anim(.spring(response: 0.32, dampingFraction: 0.85)), value: model.spaces.map(\.id))
@@ -1246,6 +1300,37 @@ private struct SpaceSwitcher: View {
 
     private func showArchive() {
         ArchivePopover.toggle(from: archiveAnchor, store: ArchiveStore.shared, spaceId: browser.currentSpaceId) { browser.restoreArchived($0) }
+    }
+}
+
+/// Where each Space tile sits, for placing the name bubble over the right one.
+private struct SpaceTileAnchors: PreferenceKey {
+    static var defaultValue: [String: Anchor<CGRect>] = [:]
+    static func reduce(value: inout [String: Anchor<CGRect>], nextValue: () -> [String: Anchor<CGRect>]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+/// Arc's Space tooltip: a small dark label right above the Space, instead of the system's yellow tooltip.
+private struct SpaceNameBubble: View {
+    let name: String
+    var detail: String?
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(name).font(.system(size: 12, weight: .semibold))
+            if let detail {
+                Text(detail).font(.system(size: 11)).foregroundStyle(.white.opacity(0.6))
+            }
+        }
+        .lineLimit(1)
+        .foregroundStyle(.white)
+        .padding(.horizontal, 9)
+        .frame(height: 24)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color(white: 0.12).opacity(0.94)))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+        .fixedSize()
     }
 }
 
@@ -1282,6 +1367,7 @@ private struct SpaceTile: View {
     let remote: Bool
     let conn: RemoteConn.State?
     let accentHex: String?
+    var onHover: (Bool) -> Void = { _ in }
     @State private var hover = false
 
     private var hasIcon: Bool {
@@ -1299,15 +1385,14 @@ private struct SpaceTile: View {
         .frame(width: size, height: size)
         .scaleEffect(hover && !active ? 1.06 : 1)
         .overlay(alignment: .topTrailing) { badges }
-        .onHover { hover = $0 }
+        .onHover { hover = $0; onHover($0) }
         .animation(Motion.anim(.spring(response: 0.28, dampingFraction: 0.75)), value: active)
         .animation(Motion.anim(.easeOut(duration: 0.14)), value: hover)
-        .help(space.name)
     }
 
     /// The current Space's plate (and a faint one on hover), unless it is shown as an orb.
     @ViewBuilder private var plate: some View {
-        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: min(9, size * 0.3), style: .continuous)
         if active && !(orbs && !hasIcon) {
             shape.fill(Theme.framePill(accentHex, active: true))
                 .overlay(shape.strokeBorder(Color.white.opacity(Theme.frameIsLight(accentHex) ? 0.4 : 0.1), lineWidth: 0.5))
@@ -1319,7 +1404,7 @@ private struct SpaceTile: View {
 
     @ViewBuilder private var glyph: some View {
         if hasIcon {
-            SpaceIconView(icon: space.icon, size: size * 0.5)
+            SpaceIconView(icon: space.icon, size: max(11, size * 0.5))
                 .saturation(active ? 1 : 0.85)
                 .opacity(active ? 1 : hover ? 0.9 : 0.62)
         } else if active && orbs {
