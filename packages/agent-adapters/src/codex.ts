@@ -20,19 +20,22 @@ export function codexPolicyFor(mode: string | undefined): {
   approvalPolicy: "untrusted" | "on-request" | "never";
   sandbox: "read-only" | "workspace-write" | "danger-full-access";
   sandboxPolicy: Obj;
+  approvalsReviewer: "user" | "auto_review";
 } {
+  // Codex's presets as T3 Code presents them (Supervised, Auto-accept edits, Auto, Full access).
   switch (mode) {
     case "bypassPermissions":
-      return { approvalPolicy: "never", sandbox: "danger-full-access", sandboxPolicy: { type: "dangerFullAccess" } };
+      return { approvalPolicy: "never", sandbox: "danger-full-access", sandboxPolicy: { type: "dangerFullAccess" }, approvalsReviewer: "user" };
     case "plan":
-      return { approvalPolicy: "on-request", sandbox: "read-only", sandboxPolicy: { type: "readOnly" } };
-    // Auto is Codex's own "Auto" preset: works in the workspace on its own and asks before going past it.
+      return { approvalPolicy: "on-request", sandbox: "read-only", sandboxPolicy: { type: "readOnly" }, approvalsReviewer: "user" };
+    // Auto: works in the workspace on its own; Codex's reviewer decides what goes past it, risky things still ask.
     case "auto":
+      return { approvalPolicy: "on-request", sandbox: "workspace-write", sandboxPolicy: { type: "workspaceWrite" }, approvalsReviewer: "auto_review" };
     case "acceptEdits":
-      return { approvalPolicy: "on-request", sandbox: "workspace-write", sandboxPolicy: { type: "workspaceWrite" } };
+      return { approvalPolicy: "on-request", sandbox: "workspace-write", sandboxPolicy: { type: "workspaceWrite" }, approvalsReviewer: "user" };
     default:
-      // Supervised: anything Codex doesn't consider trusted asks first.
-      return { approvalPolicy: "untrusted", sandbox: "workspace-write", sandboxPolicy: { type: "workspaceWrite" } };
+      // Supervised: reads freely; commands and file changes ask first.
+      return { approvalPolicy: "untrusted", sandbox: "read-only", sandboxPolicy: { type: "readOnly" }, approvalsReviewer: "user" };
   }
 }
 
@@ -136,6 +139,9 @@ export function mapCodexItem(item: Obj, phase: "started" | "completed"): AgentEv
       if (phase === "started") out.push({ t: "tool_call", tool: "WebSearch", args: { query: str(item.query) ?? "" }, id });
       else out.push({ t: "tool_result", id, result: item.results ?? "" });
       break;
+    case "contextCompaction":
+      if (phase === "completed") out.push({ t: "message", role: "system", text: "Conversation compacted. Codex keeps a summary of what came before." });
+      break;
     case "collabAgentToolCall":
       if (phase === "started") out.push({ t: "tool_call", tool: "Task", args: { description: str(item.prompt) ?? "subagent", prompt: str(item.prompt) }, id });
       else out.push({ t: "tool_result", id, result: "", isError: item.status === "failed" });
@@ -146,10 +152,31 @@ export function mapCodexItem(item: Obj, phase: "started" | "completed"): AgentEv
   return out;
 }
 
+export const CODEX_THREAD_IN_USE =
+  "This conversation is open in another Codex client, such as the Codex app, the Codex CLI or an IDE extension. Codex lets one client write to a conversation at a time. Close it there, then send your message again.";
+
+/** Codex's plan windows as `rate_limit` events: primary (5-hour) and secondary (weekly), percent used. */
+export function codexRateLimits(snap: Obj): AgentEvent[] {
+  const id = str(snap.limitId);
+  if (id && id !== "codex") return [];
+  const out: AgentEvent[] = [];
+  for (const key of ["primary", "secondary"] as const) {
+    const w = obj(snap[key]);
+    if (typeof w.usedPercent !== "number") continue;
+    const mins = typeof w.windowDurationMins === "number" ? w.windowDurationMins : undefined;
+    const window = mins === undefined ? key : mins <= 6 * 60 ? "five_hour" : mins <= 8 * 24 * 60 ? "seven_day" : "monthly";
+    const used = w.usedPercent / 100;
+    const reset = typeof w.resetsAt === "number" ? (w.resetsAt < 1e12 ? w.resetsAt * 1000 : w.resetsAt) : undefined;
+    out.push({ t: "rate_limit", status: used >= 1 ? "rejected" : used >= 0.8 ? "allowed_warning" : "allowed", window, utilization: used, ...(reset ? { resetsAt: reset } : {}) });
+  }
+  return out;
+}
+
 export class CodexAdapter implements AgentAdapter {
   readonly id: AdapterId = "codex";
   private out = new AsyncQueue<AgentEvent>();
   private client: CodexRpcClient | null = null;
+  private lastClient: CodexRpcClient | null = null;
   private threadId: string | null = null;
   private model: string | undefined;
   private effort: string | undefined;
@@ -213,6 +240,14 @@ export class CodexAdapter implements AgentAdapter {
         this.out.close();
       };
       await client.initialize();
+      // The plan's usage windows (5-hour, weekly), as the Codex app shows them; updates follow as notifications.
+      void client
+        .request<Obj>("account/rateLimits/read", {}, 10_000)
+        .then((r) => {
+          const snap = obj(obj(r.rateLimitsByLimitId).codex ?? r.rateLimits);
+          for (const ev of codexRateLimits(snap)) this.out.push(ev);
+        })
+        .catch(() => {});
       const pol = codexPolicyFor(this.permissionMode);
       const params: Obj = { cwd: req.cwd, approvalPolicy: pol.approvalPolicy, sandbox: pol.sandbox };
       if (this.model) params.model = this.model;
@@ -230,7 +265,9 @@ export class CodexAdapter implements AgentAdapter {
 
   private fail(e: unknown): void {
     const msg = e instanceof CodexRpcError ? e.message : String((e as Error)?.message ?? e);
-    this.out.push({ t: "message", role: "system", text: `Codex failed: ${msg}` });
+    // Codex lets one client write to a thread at a time, and a thread stays held while it's open anywhere.
+    const text = /already has an active writer/i.test(msg) ? CODEX_THREAD_IN_USE : `Codex failed: ${msg}`;
+    this.out.push({ t: "message", role: "system", text });
     this.out.push({ t: "status", state: "error" });
     this.finish();
   }
@@ -238,6 +275,7 @@ export class CodexAdapter implements AgentAdapter {
   private finish(): void {
     if (this.closed && !this.client) return;
     this.closed = true;
+    this.lastClient = this.client ?? this.lastClient;
     this.client?.kill();
     this.client = null;
     this.out.close();
@@ -257,6 +295,7 @@ export class CodexAdapter implements AgentAdapter {
       threadId: this.threadId,
       input: this.input(text),
       approvalPolicy: pol.approvalPolicy,
+      approvalsReviewer: pol.approvalsReviewer,
       sandboxPolicy: pol.sandboxPolicy,
     };
     if (this.model) params.model = this.model;
@@ -324,13 +363,19 @@ export class CodexAdapter implements AgentAdapter {
         const total = obj(tu.total);
         this.out.push({
           t: "usage",
+          scope: "session", // the thread's running totals
           inputTokens: Number(total.inputTokens ?? 0),
+          cachedInputTokens: Number(total.cachedInputTokens ?? 0),
+          reasoningTokens: Number(total.reasoningOutputTokens ?? 0),
           outputTokens: Number(total.outputTokens ?? 0),
           contextTokens: Number(last.totalTokens ?? last.inputTokens ?? 0),
           contextWindow: typeof tu.modelContextWindow === "number" ? tu.modelContextWindow : undefined,
         });
         break;
       }
+      case "account/rateLimits/updated":
+        for (const ev of codexRateLimits(obj(p.rateLimits))) this.out.push(ev);
+        break;
       case "turn/completed": {
         const turn = obj(p.turn);
         const err = obj(turn.error);
@@ -435,6 +480,22 @@ export class CodexAdapter implements AgentAdapter {
     if (!resolve) return;
     this.perms.delete(id);
     resolve(d.decision === "allow" ? (d.remember ? "acceptForSession" : "accept") : "decline");
+  }
+
+  /** Codex compacts a thread on request (`thread/compact/start`); the summary replaces the history it keeps. */
+  compact(): void {
+    if (!this.client || !this.threadId) return;
+    this.out.push({ t: "status", state: "running" });
+    void this.client
+      .request("thread/compact/start", { threadId: this.threadId }, 30_000)
+      .catch((e: unknown) => {
+        this.out.push({ t: "message", role: "system", text: `Codex couldn't compact the conversation: ${(e as Error)?.message ?? e}` });
+        this.out.push({ t: "status", state: "done" });
+      });
+  }
+
+  exited(): Promise<void> {
+    return (this.client ?? this.lastClient)?.exited ?? Promise.resolve();
   }
 
   interrupt(): void {

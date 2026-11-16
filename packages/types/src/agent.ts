@@ -126,7 +126,22 @@ export type AgentEvent = (
   | { t: "rate_limit"; status: "allowed" | "allowed_warning" | "rejected"; window?: string; /** epoch ms */ resetsAt?: number; /** 0–1 */ utilization?: number }
   | { t: "question"; id: string; questions: AgentQuestion[] }
   | { t: "permission_request"; id: string; tool: string; args: unknown; scope?: string; reason?: string }
-  | { t: "usage"; inputTokens: number; outputTokens: number; costUsd?: number; contextTokens?: number; contextWindow?: number }
+  /**
+   * Token usage as the provider reports it. `scope` says what the counts cover: "turn" (Claude's result: add them up for
+   * the session) or "session" (Codex's thread totals: the latest replaces the last). Input includes cached tokens.
+   * `costUsd` is Claude's own API-price figure for the session so far.
+   */
+  | {
+      t: "usage";
+      inputTokens: number;
+      outputTokens: number;
+      cachedInputTokens?: number;
+      reasoningTokens?: number;
+      scope?: "turn" | "session";
+      costUsd?: number;
+      contextTokens?: number;
+      contextWindow?: number;
+    }
   /** The agent's reasoning summary (streamed). Shown collapsed in the work log. */
   | { t: "thinking"; text: string }
   /** Reasoning as it streams; the matching `thinking` event replaces what streamed. */
@@ -169,6 +184,10 @@ export interface AgentAdapter {
   setPermissionMode?(mode: string): void;
   respondToPermission(id: string, decision: PermissionDecision): void;
   interrupt(): void;
+  /** Free up context in the live session (Claude's /compact, Codex's thread/compact/start). Absent = not supported. */
+  compact?(): void;
+  /** Resolves once the provider process has exited (so another may safely take over the same session). */
+  exited?(): Promise<void>;
   capabilities(): AdapterCaps;
 }
 
@@ -188,6 +207,8 @@ export interface NativeSessionInfo {
   partial?: boolean;
   /** The Melon session already linked to it (picked up before, or started in Melon). */
   runId?: AgentRunId;
+  /** The app that ran it, in words ("Claude Code", "Codex app", "VS Code", …). */
+  sourceLabel?: string;
 }
 
 export interface AgentRun {

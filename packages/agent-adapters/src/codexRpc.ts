@@ -32,6 +32,8 @@ export class CodexRpcClient {
     throw new CodexRpcError("unsupported server request", -32601);
   };
   onClose: (code: number | null) => void = () => {};
+  /** Resolves when the app-server process is gone (it holds Codex's per-thread writer lock until then). */
+  readonly exited: Promise<void>;
 
   /** `preamble` is written to stdin before any JSON-RPC (the remote launcher reads its env from it). */
   constructor(bin: string, opts: { cwd?: string; env?: NodeJS.ProcessEnv; args?: string[]; preamble?: string } = {}) {
@@ -45,6 +47,10 @@ export class CodexRpcClient {
     this.proc.stderr.setEncoding("utf8");
     this.proc.stderr.on("data", (d: string) => {
       this.stderrTail = (this.stderrTail + d).slice(-2000);
+    });
+    this.exited = new Promise<void>((resolve) => {
+      this.proc.once("exit", () => resolve());
+      this.proc.once("error", () => resolve());
     });
     this.proc.on("error", (e) => this.shutdown(e));
     this.proc.on("exit", (code) => {

@@ -37,6 +37,29 @@ export interface NativeSession {
   messageCount: number;
   /** A very long session: the count covers only its start and its latest part. */
   partial?: boolean;
+  /** The app that ran it, as the provider recorded it (Claude's `entrypoint`, Codex's `originator`). */
+  source?: string;
+}
+
+/** The app a session came from, in words: Claude Code in a terminal, the Codex app, VS Code, another app on the SDK. */
+export function sourceLabel(provider: NativeProvider, source?: string): string {
+  const s = (source ?? "").toLowerCase();
+  if (provider === "claude") {
+    if (!s || s === "cli") return "Claude Code";
+    if (s.includes("desktop")) return "Claude app";
+    if (s.includes("vscode")) return "VS Code";
+    if (s.includes("jetbrains")) return "JetBrains";
+    if (s === "sdk-cli") return "claude -p";
+    if (s.startsWith("sdk")) return "Agent SDK app";
+    return source!;
+  }
+  if (!s || s === "codex_cli_rs" || s === "cli") return "Codex CLI";
+  if (s.includes("desktop")) return "Codex app";
+  if (s.includes("vscode")) return "VS Code";
+  if (s.includes("exec")) return "codex exec";
+  if (s === "melon") return "Melon";
+  if (s.includes("t3")) return "T3 Code";
+  return source!;
 }
 
 /** How far back a scan looks, and how much of a long session is read in. */
@@ -137,6 +160,10 @@ export interface ParsedSession {
   subagent?: boolean;
   /** A big file read as its start and its end: the middle's messages aren't in `messages`. */
   partial?: boolean;
+  /** The app that ran it (Claude `entrypoint`, Codex `originator`). */
+  source?: string;
+  /** A Codex automation's scheduled run: background work, not a conversation to carry on. */
+  automation?: boolean;
 }
 
 /** Every record of a session file, or for a big one its first few MB and its last ones (middle skipped). */
@@ -172,6 +199,7 @@ export async function parseClaude(path: string): Promise<ParsedSession> {
       continue;
     }
     s.sessionId ??= str(r.sessionId);
+    s.source ??= str(r.entrypoint);
     if (type === "ai-title") aiTitle = str(r.aiTitle) ?? aiTitle;
     if (type === "custom-title") customTitle = str(r.customTitle) ?? customTitle;
     if (type === "summary" && !aiTitle) aiTitle = str(r.summary);
@@ -218,6 +246,8 @@ export async function parseCodex(path: string): Promise<ParsedSession> {
       s.startedAt = time(p.timestamp) ?? at ?? s.startedAt;
       const src = obj(p.source);
       if (src.subagent || str(p.source)?.includes("subagent")) s.subagent = true;
+      if (str(p.thread_source) === "automation") s.automation = true;
+      s.source = str(p.originator) ?? s.source;
       continue;
     }
     if (at) {
@@ -287,13 +317,13 @@ async function recentFile(path: string, since: number): Promise<{ mtime: number;
   }
 }
 
-async function claudeFiles(roots: string[], since: number, env: NodeJS.ProcessEnv): Promise<string[]> {
+async function claudeFiles(roots: string[], since: number, env: NodeJS.ProcessEnv, exact: boolean): Promise<string[]> {
   const base = join(claudeHome(env), "projects");
   const slugs = roots.map(claudeSlug);
   const out: string[] = [];
   for (const dir of await listDir(base)) {
     // The slug is lossy, so it only narrows the search; each session's own cwd decides.
-    if (!slugs.some((s) => dir.startsWith(s))) continue;
+    if (!slugs.some((s) => (exact ? dir === s : dir.startsWith(s)))) continue;
     for (const f of await listDir(join(base, dir))) {
       if (!f.endsWith(".jsonl")) continue;
       const path = join(base, dir, f);
@@ -328,6 +358,9 @@ const scanned = new Map<string, { mtime: number; size: number; session: NativeSe
 export interface ScanOptions {
   /** Folders whose sessions to list (a Space's root): a session counts when its cwd is one of them or inside. */
   roots: string[];
+  /** Only sessions run in a root itself, not below it (a Space with no folder of its own works in the home folder,
+   *  which holds every project on the machine). */
+  exact?: boolean;
   env?: NodeJS.ProcessEnv;
   sinceMs?: number;
   providers?: NativeProvider[];
@@ -339,12 +372,13 @@ export async function scanNativeSessions(opts: ScanOptions): Promise<NativeSessi
   const since = Date.now() - (opts.sinceMs ?? RECENT_MS);
   const want = new Set(opts.providers ?? ["claude", "codex"]);
   const found: NativeSession[] = [];
+  const inRoots = (cwd: string) => opts.roots.some((r) => (opts.exact ? cwd.replace(/\/+$/, "") === r.replace(/\/+$/, "") : within(cwd, r)));
   const add = async (provider: NativeProvider, path: string, names?: Map<string, string>) => {
     try {
       const st0 = await stat(path);
       const hit = scanned.get(path);
       if (hit && hit.mtime === st0.mtimeMs && hit.size === st0.size) {
-        if (hit.session && opts.roots.some((r) => within(hit.session!.cwd, r)))
+        if (hit.session && inRoots(hit.session.cwd))
           found.push({ ...hit.session, title: names?.get(hit.session.sessionId) || hit.session.title });
         return;
       }
@@ -353,12 +387,13 @@ export async function scanNativeSessions(opts: ScanOptions): Promise<NativeSessi
       if (provider === "codex") {
         for await (const r of lines(path)) {
           const cwd = str(obj(r.payload).cwd);
-          if (r.type === "session_meta" && cwd && !opts.roots.some((root) => within(cwd, root))) return;
+          if (r.type === "session_meta" && cwd && !inRoots(cwd)) return;
+          if (r.type === "session_meta" && obj(r.payload).thread_source === "automation") return remember(null);
           break;
         }
       }
       const p = provider === "claude" ? await parseClaude(path) : await parseCodex(path);
-      if (p.subagent || !p.sessionId || !p.cwd || !p.messages.some((m) => m.role === "user")) return remember(null);
+      if (p.subagent || p.automation || !p.sessionId || !p.cwd || !p.messages.some((m) => m.role === "user")) return remember(null);
       const st = st0;
       const session: NativeSession = {
         provider,
@@ -371,14 +406,15 @@ export async function scanNativeSessions(opts: ScanOptions): Promise<NativeSessi
         updatedAt: Math.max(p.updatedAt ?? 0, st.mtimeMs),
         messageCount: p.messages.filter((m) => m.role !== "system").length,
         ...(p.partial ? { partial: true } : {}),
+        ...(p.source ? { source: p.source } : {}),
       };
       remember(session);
-      if (opts.roots.some((r) => within(session.cwd, r))) found.push(session);
+      if (inRoots(session.cwd)) found.push(session);
     } catch {
       // unreadable or mid-rotation: skip it
     }
   };
-  if (want.has("claude")) for (const f of await claudeFiles(opts.roots, since, env)) await add("claude", f);
+  if (want.has("claude")) for (const f of await claudeFiles(opts.roots, since, env, Boolean(opts.exact))) await add("claude", f);
   if (want.has("codex")) {
     const names = await codexNames(env);
     for (const f of await codexFiles(since, env)) await add("codex", f, names);

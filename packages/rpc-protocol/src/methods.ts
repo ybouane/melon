@@ -224,6 +224,8 @@ export interface RpcMethods {
   };
   "agents.revert": { params: { runId: AgentRunId; checkpoint: string }; result: { paths: string[] } };
   "agents.interrupt": { params: { runId: AgentRunId }; result: void };
+  /** Free up context: Claude's /compact, Codex's thread/compact/start. */
+  "agents.compact": { params: { runId: AgentRunId }; result: void };
   /** A follow-up turn. While a turn is running, `queue` (default) holds it until the turn ends (listed on
    *  `AgentRun.queued`); `steer` delivers it into the running turn now (Claude `priority: "now"`, Codex `turn/steer`). */
   "agents.sendMessage": { params: { runId: AgentRunId; text: string; mode?: "queue" | "steer" }; result: void };

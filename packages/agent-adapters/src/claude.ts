@@ -117,9 +117,13 @@ export function mapClaudeMessage(raw: unknown): AgentEvent[] {
         const why = msg.errors?.join("\n") || (msg.subtype === "error_max_turns" ? "The agent hit its turn limit." : msg.result) || "The turn failed.";
         out.push({ t: "message", role: "system", text: why });
       }
+      // The turn's own counts (input includes what the prompt cache served), added up per session by the UI.
+      const cached = (msg.usage?.cache_read_input_tokens ?? 0) + (msg.usage?.cache_creation_input_tokens ?? 0);
       out.push({
         t: "usage",
-        inputTokens: msg.usage?.input_tokens ?? 0,
+        scope: "turn",
+        inputTokens: (msg.usage?.input_tokens ?? 0) + cached,
+        cachedInputTokens: msg.usage?.cache_read_input_tokens ?? 0,
         outputTokens: msg.usage?.output_tokens ?? 0,
         costUsd: msg.total_cost_usd ?? undefined,
         contextWindow: Object.values(msg.modelUsage ?? {})[0]?.contextWindow,
@@ -355,6 +359,11 @@ export class ClaudeAdapter implements AgentAdapter {
   /** Into the running turn: Claude Code picks a `priority: "now"` message up at its next step. */
   steer(text: string): void {
     this.input.push(this.turn(text, "now"));
+  }
+
+  /** Claude Code's own /compact: the CLI summarises the conversation and keeps the summary. */
+  compact(): void {
+    this.send("/compact");
   }
 
   setModel(model: string): void {

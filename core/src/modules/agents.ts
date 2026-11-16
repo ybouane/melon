@@ -7,6 +7,7 @@
 import { createWriteStream, mkdirSync, writeFileSync, type WriteStream } from "node:fs";
 import { mkdir, readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
+import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import {
@@ -19,6 +20,7 @@ import {
   quickAuth,
   readNativeHistory,
   scanNativeSessions,
+  sourceLabel,
   redactSecrets,
   RemoteClaudeAdapter,
   RemoteCodexAdapter,
@@ -34,6 +36,7 @@ import { sshBin } from "../remote/ssh.js";
 import { sshAuthArgs, sshEnv } from "../remote/sshAuth.js";
 import { logDebug, logWarn } from "../log.js";
 import { diffSince, isPinned, pinTree, restoreTree, snapshotTree } from "./checkpoint.js";
+import { mirrorRemoteSessions } from "./nativeRemote.js";
 
 export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   const runs = ctx.runtime.agentRuns; // shared with the activity module
@@ -42,6 +45,8 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   const db = ctx.getDb();
   const store = db ? new AgentStore(db) : null; // durable sessions + sequenced event log (survives Core restarts)
   const providerSessions = new Map<string, string>();
+  /** Runs whose provider process is shutting down, until it has exited. */
+  const retiring = new Map<string, Promise<void>>();
 
   /** Append to the transcript + the durable sequenced log; returns the event's sequence number (0 if no store). */
   function persist(runId: string, event: AgentEvent): number {
@@ -163,6 +168,30 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     const real = await realpath(root).catch(() => root);
     return [...new Set([root, real])];
   }
+  const mirrors = new Map<string, { at: number; p: ReturnType<typeof mirrorRemoteSessions> }>();
+  /** Where a Space's sessions come from. A Space with no folder of its own works in the home folder, and the home
+   *  folder holds every project on the machine: only sessions run in it directly belong to that Space. */
+  async function sessionScope(space: Awaited<ReturnType<typeof ctx.requireSpace>>): Promise<{ roots: string[]; exact: boolean; env?: NodeJS.ProcessEnv }> {
+    const host = space.folder?.ssh;
+    if (host) {
+      // A plain-SSH host keeps them in its own home: mirror this folder's candidates, then scan the mirror.
+      const path = space.folder?.path ?? "~";
+      const exact = path === "~" || path === "~/" || /^\/(home|Users)\/[^/]+\/?$/.test(path) || path === "/root";
+      const key = `${host}\0${path}`;
+      let hit = mirrors.get(key);
+      if (!hit || Date.now() - hit.at > 15_000) {
+        hit = { at: Date.now(), p: mirrorRemoteSessions(ctx.config.home, host, path, exact) };
+        mirrors.set(key, hit);
+        hit.p.catch(() => mirrors.delete(key));
+      }
+      const m = await hit.p;
+      return { roots: [m.root], exact, env: { ...process.env, ...m.env } };
+    }
+    const root = ctx.spaceRoot(space);
+    const home = homedir().replace(/\/+$/, "");
+    const exact = !space.folder?.path || root.replace(/\/+$/, "") === home;
+    return { roots: await spaceRoots(root), exact };
+  }
 
   function update(run: AgentRun): void {
     runs.set(run.id, run);
@@ -249,11 +278,14 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         for await (const event of instance.start(req)) {
           if (event.t === "status" && local) {
             if (event.state === "thinking" && !before) before = snapshotTree(run.cwd);
-            else if (event.state === "done" || event.state === "error") await endTurn();
+            else if (event.state === "done") await endTurn();
+            // A failed turn shows as failed at once; its diff (a git walk) follows when ready.
+            else if (event.state === "error") void endTurn().catch(() => {});
           }
           if (event.t === "rate_limit") {
+            const lim = limits.get(run.adapter);
             if (event.status === "rejected") limits.set(run.adapter, { window: event.window, resetsAt: event.resetsAt });
-            else limits.delete(run.adapter);
+            else if (!lim || !event.window || lim.window === event.window) limits.delete(run.adapter);
           }
           publish(runId, event);
           if (event.t === "session") {
@@ -297,6 +329,9 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         publish(runId, { t: "status", state: "error" });
       } finally {
         flushDelta(runId);
+        // The provider process may still be exiting (Codex holds the thread's writer lock until it's gone):
+        // a resume waits for it, so Melon never becomes a second writer on its own session.
+        retiring.set(runId, instance.exited?.() ?? Promise.resolve());
         instances.delete(runId);
         transcripts.get(runId)?.end();
         transcripts.delete(runId);
@@ -304,7 +339,7 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     })();
   }
 
-  return {
+  const self: CoreModule = {
     name: "agents",
     init() {
       if (!store) return;
@@ -323,23 +358,23 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       // already linked to it, so one picked up before, or started in Melon, isn't offered twice.
       "agents.nativeSessions": async ({ spaceId }) => {
         const space = await ctx.requireSpace(spaceId);
-        if (space.folder?.ssh) return []; // those live on the host
-        const roots = await spaceRoots(ctx.spaceRoot(space));
+        const { roots, exact, env } = await sessionScope(space);
         if (!roots.length) return [];
         const linked = new Map<string, string>();
         for (const [runId, prov] of providerSessions) linked.set(prov, runId);
         for (const r of runs.values()) if (r.imported) linked.set(r.imported.sessionId, r.id);
-        const found = await scanNativeSessions({ roots });
-        return found.map(({ path: _path, ...s }) => {
+        const found = await scanNativeSessions({ roots, exact, ...(env ? { env } : {}) });
+        return found.map(({ path: _path, source, ...s }) => {
           const runId = linked.get(s.sessionId);
-          return runId ? { ...s, runId: asAgentRunId(runId) } : s;
+          const info = { ...s, sourceLabel: sourceLabel(s.provider, source) };
+          return runId ? { ...info, runId: asAgentRunId(runId) } : info;
         });
       },
 
       "agents.importSession": async ({ spaceId, provider, sessionId }) => {
         const space = await ctx.requireSpace(spaceId);
         for (const [runId, prov] of providerSessions) if (prov === sessionId) return { runId: asAgentRunId(runId) };
-        const native = (await scanNativeSessions({ roots: await spaceRoots(ctx.spaceRoot(space)), providers: [provider], sinceMs: 3650 * 24 * 3600_000 })).find(
+        const native = (await scanNativeSessions({ ...(await sessionScope(space)), providers: [provider], sinceMs: 3650 * 24 * 3600_000 })).find(
           (s) => s.sessionId === sessionId,
         );
         if (!native) throw new Error("That session isn't in this Space's folder any more.");
@@ -507,6 +542,27 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         instances.get(runId)?.interrupt();
       },
 
+      "agents.compact": async ({ runId }) => {
+        const run = runs.get(runId);
+        const instance = instances.get(runId);
+        if (!run) throw new Error("Unknown run");
+        if (BUSY.has(run.state)) throw new Error("Wait for the agent to finish this turn first.");
+        if (instance?.compact) {
+          publish(runId, { t: "message", role: "system", text: "Compacting the conversation…" });
+          run.state = "running";
+          run.turnStartedAt = Date.now();
+          update(run);
+          instance.compact();
+          return;
+        }
+        // No live session: Claude Code resumes and runs its own /compact; Codex needs its session running first.
+        if (run.adapter === "claude") {
+          await (self.handlers["agents.sendMessage"] as (p: { runId: string; text: string }) => Promise<void>)({ runId, text: "/compact" });
+          return;
+        }
+        publish(runId, { t: "message", role: "system", text: "Send a message to reopen this session, then compact it." });
+      },
+
       "agents.queued": ({ runId, id, action }) => {
         const run = runs.get(runId);
         const item = run?.queued?.find((q) => q.id === id);
@@ -543,6 +599,11 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           } catch (e) {
             publish(runId, { t: "message", role: "system", text: (e as Error).message });
             return;
+          }
+          const prior = retiring.get(runId);
+          if (prior) {
+            await Promise.race([prior, new Promise((r) => setTimeout(r, 5000))]);
+            retiring.delete(runId);
           }
           instances.set(runId, resumed);
           if (run.transcriptPath) transcripts.set(runId, createWriteStream(run.transcriptPath, { flags: "a" }));
@@ -651,4 +712,5 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       },
     },
   };
+  return self;
 };
