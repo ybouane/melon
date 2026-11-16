@@ -2111,11 +2111,26 @@ final class BrowserModel: ObservableObject {
            scheme == "data" || scheme == "view-source" || scheme == "chrome" || scheme == "about" {
             return u
         }
+        // localhost, a .localhost name, an IP address, or any host with a port ("localhost:8931", "nas:5000/x") → a URL.
+        // Local addresses use http, as Chrome does (dev servers rarely have TLS).
+        if !q.contains(" "), let (host, hasPort) = Self.hostAndPort(q.lowercased()) {
+            let local = host == "localhost" || host.hasSuffix(".localhost") || host.hasPrefix("[")
+                || host.range(of: #"^\d{1,3}(\.\d{1,3}){3}$"#, options: .regularExpression) != nil
+            if local || hasPort, let u = URL(string: (local ? "http://" : "https://") + q) { return u }
+        }
         // host.tld or host.tld/path with no spaces → treat as a URL.
         if !q.contains(" "), q.contains("."), let u = URL(string: "https://\(q)") {
             return u
         }
         return Prefs.shared.searchURL(q)
+    }
+
+    /// "host", "host:port", "[ipv6]:port", each optionally followed by a path, query or fragment.
+    private static func hostAndPort(_ q: String) -> (String, Bool)? {
+        let re = try? NSRegularExpression(pattern: #"^(\[[0-9a-f:]+\]|[a-z0-9.-]+)(:\d{1,5})?(?:[/?#].*)?$"#)
+        guard let m = re?.firstMatch(in: q, range: NSRange(q.startIndex..., in: q)),
+              let h = Range(m.range(at: 1), in: q) else { return nil }
+        return (String(q[h]), m.range(at: 2).location != NSNotFound)
     }
 }
 
