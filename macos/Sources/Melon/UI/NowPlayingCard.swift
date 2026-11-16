@@ -53,11 +53,7 @@ struct NowPlayingCard: View {
                 }
             }
             .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 4)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.white.opacity(light ? 0.55 : 0.09))
-                    .shadow(color: .black.opacity(light ? 0.06 : 0.18), radius: 6, y: 2)
-            )
+            .sidebarGlass(RoundedRectangle(cornerRadius: 12, style: .continuous), light: light)
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(LinearGradient(colors: [.white.opacity(light ? 0.8 : 0.16), .white.opacity(light ? 0.2 : 0.03)],

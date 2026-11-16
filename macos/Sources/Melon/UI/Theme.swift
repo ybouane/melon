@@ -196,6 +196,27 @@ extension View {
         }
     }
 
+    /// Something that floats on the sidebar (a card, a round button) on Liquid Glass, tinted lightly toward the sidebar so
+    /// it reads as part of it. Before macOS 26 it is the frosted card the sidebar always had. `interactive` makes the glass
+    /// react to the pointer, for buttons.
+    @ViewBuilder
+    func sidebarGlass<S: InsettableShape>(_ shape: S, light: Bool, interactive: Bool = false, shadow: Bool = true) -> some View {
+        if #available(macOS 26, *) {
+            let glass = Glass.regular.tint(Color.white.opacity(light ? 0.22 : 0.05))
+            // Glass over a sidebar of nearly its own color all but vanishes, so it gets a little body and, on a light
+            // sidebar, an edge of its own; a button more than a card.
+            self.background(shape.fill(Color.white.opacity(interactive ? (light ? 0.72 : 0.14) : (light ? 0.4 : 0.06))))
+                .overlay(shape.strokeBorder(Color.black.opacity(light ? 0.07 : 0), lineWidth: 0.5))
+                .glassEffect(interactive ? glass.interactive() : glass, in: shape)
+                .environment(\.colorScheme, light ? .light : .dark)
+        } else {
+            self.background(
+                shape.fill(Color.white.opacity(light ? 0.6 : 0.09))
+                    .shadow(color: .black.opacity(shadow ? (light ? 0.06 : 0.18) : 0), radius: 6, y: 2)
+            )
+        }
+    }
+
     /// A round control on Liquid Glass (the peek's action rail), or the raised circle before macOS 26.
     @ViewBuilder
     func glassCircle(hover: Bool) -> some View {

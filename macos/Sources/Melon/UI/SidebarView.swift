@@ -744,11 +744,11 @@ struct SidebarView: View {
                 } label: {
                     Image(systemName: edge == .top ? "arrow.up" : "arrow.down")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color.black.opacity(0.78))
+                        .foregroundStyle(Theme.frameText(spaceAccent))
                         .frame(width: 30, height: 30)
-                        .background(Circle().fill(Color.white.opacity(0.96)))
-                        .shadow(color: Color.black.opacity(0.22), radius: 6, y: 2)
                         .contentShape(Circle())
+                        .sidebarGlass(Circle(), light: Theme.frameIsLight(spaceAccent), interactive: true)
+                        .shadow(color: Color.black.opacity(0.22), radius: 7, y: 2)
                 }
                 .buttonStyle(.plain)
                 .help("Show Current Tab")
@@ -1412,10 +1412,23 @@ private struct SpaceNameBubble: View {
         .foregroundStyle(.white)
         .padding(.horizontal, 9)
         .frame(height: 24)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color(white: 0.12).opacity(0.94)))
-        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
+        .modifier(BubbleSurface())
         .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
         .fixedSize()
+    }
+}
+
+/// The Space name bubble's surface: dark Liquid Glass, or the dark rounded label before macOS 26.
+private struct BubbleSurface: ViewModifier {
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        if #available(macOS 26, *) {
+            content.background(shape.fill(Color.black.opacity(0.62)))
+                .glassEffect(.regular.tint(Color.black.opacity(0.4)), in: shape).environment(\.colorScheme, .dark)
+        } else {
+            content.background(shape.fill(Color(white: 0.12).opacity(0.94)))
+                .overlay(shape.strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
+        }
     }
 }
 
@@ -2778,7 +2791,7 @@ struct CoreStatusBanner: View {
         .padding(.horizontal, 10).padding(.vertical, 6)
         .accessibilityElement(children: .combine)
         .onAppear { A11y.announce(text, urgent: failed) }
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.18)))
+        .sidebarGlass(RoundedRectangle(cornerRadius: 10, style: .continuous), light: Theme.isLight, shadow: false)
         .padding(.horizontal, 10).padding(.bottom, 4)
     }
 }

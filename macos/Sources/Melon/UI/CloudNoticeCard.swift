@@ -75,11 +75,7 @@ struct CloudNoticeCard: View {
             }
         }
         .padding(10)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(light ? 0.6 : 0.09))
-                .shadow(color: .black.opacity(light ? 0.06 : 0.18), radius: 6, y: 2)
-        )
+        .sidebarGlass(RoundedRectangle(cornerRadius: 12, style: .continuous), light: light)
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(alarming ? AnyShapeStyle(accent.opacity(0.7))
