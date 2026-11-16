@@ -355,6 +355,8 @@ final class BrowserModel: ObservableObject {
     var isPrivateWindow = false
     /// Called when a private window's last tab closes; a private window has no Space to fall back to, so it closes too.
     var onPrivateWindowEmptied: (() -> Void)?
+    /// Selecting a tab of another Space switches the window to that Space (the app model owns which Space is current).
+    var onSwitchSpaceForTab: ((String) -> Void)?
     /// Whether the Core socket is up. Tool tabs (`melon://<tool>`) can only load once it is; ones navigated
     /// before then are remembered in `pendingCoreTabs` and reloaded by `notifyCoreReady`.
     private(set) var coreReady = false
@@ -706,6 +708,14 @@ final class BrowserModel: ObservableObject {
     }
 
     func select(_ id: UUID) {
+        // Show where the tab lives: its Space, and the folders it sits in opened.
+        if let t = info(id) {
+            if let sid = t.spaceId, sid != currentSpaceId, !isPrivateWindow, let switchSpace = onSwitchSpaceForTab {
+                lastActiveTabBySpace[sid] = id      // the Space opens on this tab, not the one it last had
+                switchSpace(sid)
+            }
+            openFolders(containing: t.folderId)
+        }
         wakeIfNeeded(id)
         guard hosts[id] != nil else { return }
         let prev = activeTabId
@@ -1100,6 +1110,17 @@ final class BrowserModel: ObservableObject {
         guard info(id) != nil else { return }
         setListPinned(id, false)
         pullPaneOut(id, before: target)
+    }
+
+    /// Open a folder and every folder above it, so a tab inside can be seen.
+    func openFolders(containing folderId: UUID?) {
+        var next = folderId, guardCount = 0
+        var changed = false
+        while let fid = next, let i = folders.firstIndex(where: { $0.id == fid }), guardCount < 32 {
+            if folders[i].collapsed { folders[i].collapsed = false; changed = true }
+            next = folders[i].parentId; guardCount += 1
+        }
+        if changed { persistSession() }
     }
 
     func toggleFolder(_ id: UUID) {

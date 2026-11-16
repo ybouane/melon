@@ -84,6 +84,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         browser.history = isPrivate ? nil : history
         browser.session = role == .primary ? session : nil
         browser.onPrivateWindowEmptied = { [weak self] in self?.window?.performClose(nil) }
+        browser.onSwitchSpaceForTab = { [weak self] sid in
+            guard let self, self.model.spaces.contains(where: { $0.id == sid }) else { return }
+            self.model.activeSpaceId = sid
+            self.browser.currentSpaceId = sid
+        }
         if role == .primary { ImportSheetController.shared.attach(history: history, model: model, browser: browser) }
         if !isPrivate { model.loadCachedSpaces() }
         buildUI()
@@ -319,6 +324,44 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // stuck in beforeunload, a page that keeps opening alerts, a hung page, the Shortcuts web priorities, and
         // finally quitting (Stay keeps Melon open, Leave quits). Dialogs are answered by the test; with
         // MELON_TEST_SHOTS=<dir> each one is captured first. Results go to the log as "close-test:" lines.
+        // Dev: --melon-test-reveal selects tabs off screen, in a closed folder and in another Space; MELON_SHOT_PATH gets
+        // a shot after each (…-1.png, -2.png, -3.png) and the log says where each one ended up.
+        if CommandLine.arguments.contains("--melon-test-reveal") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self, self.model.spaces.count >= 2 else { NSLog("[Melon] reveal-test: needs two Spaces"); return }
+                let page = { (n: String) in self.pageTab("<title>\(n)</title><h1>\(n)</h1>") }
+                var ids: [UUID] = []
+                for i in 1...30 { ids.append(page("Tab \(i)")) }
+                let inFolder = page("Tab in a folder")
+                let folder = self.browser.newFolder(named: "Closed folder", containing: inFolder, edit: false)
+                self.browser.toggleFolder(folder)   // closed
+                self.browser.select(ids[0])
+                let other = self.model.spaces.first { $0.id != self.model.activeSpaceId }!
+                let here = self.model.activeSpaceId
+                self.model.activeSpaceId = other.id; self.browser.currentSpaceId = other.id
+                let away = page("Tab in \(other.name)")
+                self.model.activeSpaceId = here; self.browser.currentSpaceId = here
+                self.browser.select(ids[0])
+                let shot = { (n: Int) in
+                    if let p = ProcessInfo.processInfo.environment["MELON_SHOT_PATH"] {
+                        WindowCapture.capture(to: p.replacingOccurrences(of: ".png", with: "-\(n).png"))
+                    }
+                }
+                let steps: [(Double, () -> Void)] = [
+                    (2, { self.browser.select(ids[29]) }),
+                    (1.5, { shot(1); self.browser.select(inFolder) }),
+                    (1.5, { shot(2)
+                            let open = !(self.browser.folders.first { $0.id == folder }?.collapsed ?? true)
+                            NSLog("[Melon] reveal-test: folder opened=%@", open ? "yes" : "no")
+                            self.browser.select(away) }),
+                    (1.5, { shot(3)
+                            NSLog("[Melon] reveal-test: space switched=%@ active=%@", self.model.activeSpaceId == other.id ? "yes" : "no",
+                                  self.browser.activeTabId == away ? "away tab" : "other") }),
+                ]
+                var t = 0.0
+                for (d, f) in steps { t += d; DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
+            }
+        }
         // Dev: --melon-test-close-asleep closes the active tab when the tab that takes its place is asleep (not loaded).
         if CommandLine.arguments.contains("--melon-test-close-asleep") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in

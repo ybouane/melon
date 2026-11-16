@@ -607,8 +607,19 @@ struct SidebarView: View {
     @State private var scrollerShown = false
     @State private var scrollerHide: DispatchWorkItem?
 
+    /// Scroll ids for the rows, so the list can bring the active tab into view.
+    static func rowID(tab: UUID) -> String { "tab-\(tab.uuidString)" }
+    static func rowID(split: UUID) -> String { "split-\(split.uuidString)" }
+
+    /// The row showing `id`: its split's pill when it's in one, else its own row.
+    private func revealRowID(_ id: UUID) -> String {
+        if let gid = browser.info(id)?.splitId, browser.splitGroupTabs(gid).count >= 2 { return Self.rowID(split: gid) }
+        return Self.rowID(tab: id)
+    }
+
     private var tabList: some View {
         GeometryReader { geo in
+          ScrollViewReader { proxy in
             // The system scroller is thick when macOS always shows scroll bars; Arc draws a thin one only while scrolling.
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 0) {
@@ -621,12 +632,13 @@ struct SidebarView: View {
                             Group {
                                 switch line {
                                 case .folder(let f, let depth): folderRow(f, depth: depth, counts: counts)
-                                case .tab(let t, let depth): tabRow(t, depth: depth)
+                                case .tab(let t, let depth): tabRow(t, depth: depth).id(Self.rowID(tab: t.id))
                                 case .split(let gid, let members, let depth):
                                     let lead = browser.splitGroupTabs(gid).first { id in members.contains { $0.id == id } } ?? members[0].id
                                     splitGroupPill(members, gid: gid, depth: depth, inPinned: true,
                                                    drop: pinnedDrop(lead, in: members[0].folderId, depth: depth, isFolder: false,
                                                                     expanded: false, isSplit: true))
+                                        .id(Self.rowID(split: gid))
                                 }
                             }
                             .transition(line.depth > 0 ? .opacity.combined(with: .move(edge: .top)) : .identity)
@@ -640,9 +652,11 @@ struct SidebarView: View {
                         ForEach(ungrouped) { tab in
                             if let gid = tab.splitId, let members = splitGroups[gid] {
                                 // Render the group's combined pill once, at its first member's position.
-                                if tab.id == members.first?.id { splitGroupPill(members, gid: gid, drop: todayDrop(tab.id, splits: false)) }
+                                if tab.id == members.first?.id {
+                                    splitGroupPill(members, gid: gid, drop: todayDrop(tab.id, splits: false)).id(Self.rowID(split: gid))
+                                }
                             } else {
-                                tabRow(tab, depth: 0)
+                                tabRow(tab, depth: 0).id(Self.rowID(tab: tab.id))
                             }
                         }
                     }
@@ -679,6 +693,16 @@ struct SidebarView: View {
                 })
             }
             .overlay(alignment: .topTrailing) { thinScroller(viewport: geo.size.height) }
+            // Switching to a tab (⌃Tab, the command bar, ⌘1…9, another Space) scrolls its row into view; a row
+            // already on screen doesn't move. After a Space switch or a folder opening, the row appears a beat later.
+            .onChange(of: browser.activeTabId) { id in
+                guard let id else { return }
+                let row = revealRowID(id)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    Motion.with(.easeInOut(duration: 0.25)) { proxy.scrollTo(row) }
+                }
+            }
+          }
         }
     }
 
