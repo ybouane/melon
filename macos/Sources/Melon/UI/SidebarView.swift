@@ -608,6 +608,8 @@ struct SidebarView: View {
     /// The tab list's content: its top (relative to the visible area) and height, for the thin scroller.
     @State private var listMetrics = TabListMetrics.Value()
     @State private var scrollerShown = false
+    /// Where the active tab's row last was, in the list's content coordinates (nil until it reports).
+    @State private var activeRowFrame: CGRect?
     @State private var scrollerHide: DispatchWorkItem?
 
     /// Scroll ids for the rows, so the list can bring the active tab into view.
@@ -635,13 +637,14 @@ struct SidebarView: View {
                             Group {
                                 switch line {
                                 case .folder(let f, let depth): folderRow(f, depth: depth, counts: counts)
-                                case .tab(let t, let depth): tabRow(t, depth: depth).id(Self.rowID(tab: t.id))
+                                case .tab(let t, let depth): tabRow(t, depth: depth).id(Self.rowID(tab: t.id)).activeRowProbe(activeRow == Self.rowID(tab: t.id), report: reportActiveRow)
                                 case .split(let gid, let members, let depth):
                                     let lead = browser.splitGroupTabs(gid).first { id in members.contains { $0.id == id } } ?? members[0].id
                                     splitGroupPill(members, gid: gid, depth: depth, inPinned: true,
                                                    drop: pinnedDrop(lead, in: members[0].folderId, depth: depth, isFolder: false,
                                                                     expanded: false, isSplit: true))
                                         .id(Self.rowID(split: gid))
+                                        .activeRowProbe(activeRow == Self.rowID(split: gid), report: reportActiveRow)
                                 }
                             }
                             .transition(line.depth > 0 ? .opacity.combined(with: .move(edge: .top)) : .identity)
@@ -657,9 +660,10 @@ struct SidebarView: View {
                                 // Render the group's combined pill once, at its first member's position.
                                 if tab.id == members.first?.id {
                                     splitGroupPill(members, gid: gid, drop: todayDrop(tab.id, splits: false)).id(Self.rowID(split: gid))
+                                        .activeRowProbe(activeRow == Self.rowID(split: gid), report: reportActiveRow)
                                 }
                             } else {
-                                tabRow(tab, depth: 0).id(Self.rowID(tab: tab.id))
+                                tabRow(tab, depth: 0).id(Self.rowID(tab: tab.id)).activeRowProbe(activeRow == Self.rowID(tab: tab.id), report: reportActiveRow)
                             }
                         }
                     }
@@ -687,6 +691,7 @@ struct SidebarView: View {
                         }
                 }
                 .frame(minHeight: geo.size.height, alignment: .top)
+                .coordinateSpace(name: activeRowSpace)
                 .animation(Motion.anim(.spring(response: 0.32, dampingFraction: 0.82)), value: open.map(\.id))  // smooth reorder
                 .padding(.horizontal, 8)
                 .background(ScrollObserver { m in
@@ -696,9 +701,11 @@ struct SidebarView: View {
                 })
             }
             .overlay(alignment: .topTrailing) { thinScroller(viewport: geo.size.height) }
+            .overlay { activeRowArrow(viewport: geo.size.height, proxy: proxy) }
             // Switching to a tab (⌃Tab, the command bar, ⌘1…9, another Space) scrolls its row into view; a row
             // already on screen doesn't move. After a Space switch or a folder opening, the row appears a beat later.
             .onChange(of: browser.activeTabId) { id in
+                activeRowFrame = nil
                 guard let id else { return }
                 let row = revealRowID(id)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
@@ -707,6 +714,52 @@ struct SidebarView: View {
             }
           }
         }
+    }
+
+    /// The scroll id of the row showing the active tab.
+    private var activeRow: String? { browser.activeTabId.map(revealRowID) }
+
+    /// A row scrolled far away leaves the lazy stack and stops reporting; it keeps its last place in the list.
+    private func reportActiveRow(_ f: CGRect) { if f != activeRowFrame { activeRowFrame = f } }
+
+    /// Which edge the active tab's row has been scrolled past, if any. The row's frame is in the list's content, so it
+    /// only changes with layout; the scroll position comes from the NSScrollView (a geometry preference doesn't
+    /// reliably leave a scroll view).
+    private func activeRowEdge(viewport: CGFloat) -> VerticalEdge? {
+        guard let f = activeRowFrame, viewport > 0 else { return nil }
+        let minY = f.minY + listMetrics.top, maxY = f.maxY + listMetrics.top
+        if maxY < 6 { return .top }
+        if minY > viewport - 6 { return .bottom }
+        return nil
+    }
+
+    /// Arc's arrow: when the current tab is scrolled out of view, a round button at that edge brings it back.
+    @ViewBuilder private func activeRowArrow(viewport: CGFloat, proxy: ScrollViewProxy) -> some View {
+        let edge = activeRowEdge(viewport: viewport)
+        VStack {
+            if edge == .bottom { Spacer(minLength: 0) }
+            if let edge, let row = activeRow {
+                Button {
+                    Motion.with(.easeInOut(duration: 0.3)) { proxy.scrollTo(row, anchor: .center) }
+                } label: {
+                    Image(systemName: edge == .top ? "arrow.up" : "arrow.down")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.black.opacity(0.78))
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Color.white.opacity(0.96)))
+                        .shadow(color: Color.black.opacity(0.22), radius: 6, y: 2)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Show Current Tab")
+                .accessibilityLabel("Scroll to current tab")
+                .padding(.vertical, 8)
+                .transition(.opacity.combined(with: .scale(scale: 0.8)))
+            }
+            if edge == .top { Spacer(minLength: 0) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(Motion.anim(.easeOut(duration: 0.18)), value: edge)
     }
 
     /// A 3-point capsule at the right edge: where the visible part sits in the list, shown while it scrolls.
@@ -2830,9 +2883,29 @@ enum TabListMetrics {
     struct Value: Equatable { var top: CGFloat = 0; var height: CGFloat = 0 }
 }
 
+/// The tab list's content coordinate space, where the active tab's row reports its frame.
+private let activeRowSpace = "sidebarTabContent"
+
+private extension View {
+    /// Reports this row's frame in the list's content when it is the active tab's row.
+    @ViewBuilder func activeRowProbe(_ active: Bool, report: @escaping (CGRect) -> Void) -> some View {
+        if active {
+            background(GeometryReader { g in
+                let f = g.frame(in: .named(activeRowSpace))
+                Color.clear
+                    .onAppear { report(f) }
+                    .onChange(of: f) { report($0) }
+            })
+        } else {
+            self
+        }
+    }
+}
+
 /// Reads the scroll position and content height straight from the NSScrollView a SwiftUI ScrollView is built on (a
 /// geometry preference doesn't reliably leave the scroll view): placed inside the content, it finds the enclosing
 /// scroll view and reports whenever the visible area or the content size changes.
+
 private struct ScrollObserver: NSViewRepresentable {
     var onChange: (TabListMetrics.Value) -> Void
 
