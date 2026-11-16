@@ -331,6 +331,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // relaunched without it, it switches Spaces and tabs quickly from the first moment, then makes a new Space and
         // opens a page in it. Results go to the log as "spaces-test:" lines.
         if CommandLine.arguments.contains("--melon-test-spaces") { runSpacesTest() }
+        // Dev: --melon-test-split-dnd drives splits into/out of the Pinned section and folders through the sidebar's drop
+        // code, plus the split view menu's actions (see SplitSidebarTest.swift).
+        if CommandLine.arguments.contains("--melon-test-split-dnd") { runSplitDnDTest() }
         // Dev: --melon-test-vsplit stacks two tabs (A over B) to inspect the vertical gap + top spacing.
         if CommandLine.arguments.contains("--melon-test-vsplit") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
