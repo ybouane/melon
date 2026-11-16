@@ -7,7 +7,7 @@ import XCTest
 ///       xcodebuild test -project MelonMobile.xcodeproj -scheme MelonMobile -destination … -only-testing:MelonMobileUITests
 ///
 /// One step per line: `launch [KEY=VALUE…]`, `tap <label or identifier>`, `tapat <x> <y>` (fractions of the window),
-/// `type <text>`, `swipe up|down|left|right`, `wait <seconds>`, `shot <name>` (PNG), `tree <name>` (accessibility
+/// `type <text>`, `swipe up|down|left|right`, `rotate portrait|left|right`, `wait <seconds>`, `shot <name>` (PNG), `tree <name>` (accessibility
 /// hierarchy). `#` starts a comment. A step that can't find its element is logged and the tour goes on.
 @MainActor
 final class ScriptedTour: XCTestCase {
@@ -61,6 +61,8 @@ final class ScriptedTour: XCTestCase {
                 case "left": app.swipeLeft()
                 default: app.swipeRight()
                 }
+            case "rotate":
+                XCUIDevice.shared.orientation = arg == "left" ? .landscapeLeft : arg == "right" ? .landscapeRight : .portrait
             case "wait":
                 Thread.sleep(forTimeInterval: Double(arg) ?? 1)
             case "shot":

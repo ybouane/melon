@@ -39,8 +39,8 @@ nonisolated final class DemoSession: RemoteSession, @unchecked Sendable {
         case "fs.stat":
             return ["exists": true, "kind": "file", "size": 1200, "mtime": 1_700_000_000_000, "writable": true]
         case "notes.list":
-            return [["id": "/n/Ideas.md", "path": "/n/Ideas.md", "title": "Ideas", "links": [], "mtime": 1_700_000_000_000],
-                    ["id": "/n/Mobile.md", "path": "/n/Mobile.md", "title": "Mobile", "links": ["Ideas"], "mtime": 1_700_000_000_000]]
+            return [["id": "/Notes/Ideas.md", "path": "/Notes/Ideas.md", "title": "Ideas", "links": [], "mtime": 1_700_000_000_000],
+                    ["id": "/Notes/Mobile.md", "path": "/Notes/Mobile.md", "title": "Mobile", "links": ["Ideas"], "mtime": 1_700_000_000_000]]
         case "notes.read":
             return ["content": "# Mobile\n\nShip the drawer. See [[Ideas]].\n"]
         case "agents.list":
