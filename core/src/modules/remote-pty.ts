@@ -176,7 +176,7 @@ export function remoteShellCommand(remotePath: string, sid: string | undefined, 
   const name = sid ? "melon-" + sid.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 48) : "";
   if (!persist || !name || name === "melon-") return `${cd}${shell}`;
   return (
-    `${cd}if command -v tmux >/dev/null 2>&1; then exec tmux new-session -A -s ${name} \; set-option status off; ` +
+    `${cd}if command -v tmux >/dev/null 2>&1; then exec tmux new-session -A -s ${name} \\; set-option status off; ` +
     `elif command -v screen >/dev/null 2>&1; then exec screen -dRR ${name}; ` +
     `else ${shell}; fi`
   );

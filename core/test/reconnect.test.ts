@@ -143,6 +143,8 @@ test("remoteShellCommand: tmux/screen persistence, quoting, fallbacks", () => {
   const c = remoteShellCommand("/srv/it's", "ab-12_X!", true);
   assert.match(c, /^cd '\/srv\/it'\\''s' 2>\/dev\/null; if command -v tmux/);
   assert.match(c, /tmux new-session -A -s melon-ab-12_X /);
+  // tmux's own command separator must reach tmux escaped, or the shell splits it off and the status bar stays on.
+  assert.ok(c.includes("-s melon-ab-12_X \\; set-option status off"), c);
   assert.match(c, /screen -dRR melon-ab-12_X;/);
   assert.match(c, /else exec "\$\{SHELL:-\/bin\/bash\}" -l; fi$/);
   assert.equal(remoteShellCommand("~", undefined), 'exec "${SHELL:-/bin/bash}" -l');
