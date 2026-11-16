@@ -102,7 +102,10 @@ enum OmniRanking {
             top = .ask(q)
         } else if let site = siteHit(lc, tabs: tabs, history: input.history, now: input.now) {
             top = .item(site)
-        } else if q.count >= 3, let t = tabs.filter({ ($0.mruRank ?? .max) < recentTabWindow && $0.title.lowercased().hasPrefix(lc) })
+        } else if q.count >= 3, let t = tabs.filter({ ($0.mruRank ?? .max) < recentTabWindow && $0.title.lowercased().hasPrefix(lc)
+                                                     // A matching command beats jumping to another Space ("terminal" in a
+                                                     // new Space makes a terminal here, not a trip to an old one).
+                                                     && !($0.spaceName != nil && !commandHits.isEmpty) })
                     .min(by: { $0.mruRank! < $1.mruRank! }) {
             top = .item(t)
         } else if q.count >= 3, let c = commandHits.first {
@@ -148,7 +151,8 @@ enum OmniRanking {
     /// history page of the best host (visits, then recency), preferring its shortest URL (usually the home page).
     static func siteHit(_ lc: String, tabs: [CommandCandidate], history: [CommandCandidate], now: Double) -> CommandCandidate? {
         guard !lc.contains(where: { $0.isWhitespace }), !lc.contains(".") else { return nil }
-        let tabHits = tabs.filter { host($0.url).hasPrefix(lc) }
+        // Sites only: a tool tab's melon://terminal/… isn't a site the word "terminal" names.
+        let tabHits = tabs.filter { !($0.url ?? "").hasPrefix("melon:") && host($0.url).hasPrefix(lc) }
         if let t = tabHits.min(by: { ($0.mruRank ?? .max) < ($1.mruRank ?? .max) }) { return t }
         let pages = history.filter { host($0.url).hasPrefix(lc) }
         guard !pages.isEmpty else { return nil }

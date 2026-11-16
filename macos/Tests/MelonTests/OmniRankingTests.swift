@@ -51,6 +51,14 @@ final class OmniRankingTests: XCTestCase {
         rank(q, suggestions: suggestions, canAsk: canAsk).map(describe)
     }
 
+    func testCommandBeatsATerminalTabInAnotherSpace() {
+        var other = tab("Terminal", "melon://terminal/?sid=1&spaceId=old", mru: 1)
+        other.spaceName = "Old Space"
+        tabs.append(other)
+        XCTAssertEqual(titles("terminal").first, "command:New Terminal")
+        XCTAssertEqual(titles("term").first, "command:New Terminal")
+    }
+
     func testEmptyQueryShowsRecentTabsThenCommands() {
         XCTAssertEqual(titles(""), ["tab:Hacker News", "tab:GitHub", "tab:Melon - Wikipedia", "tab:Example Domain",
                                     "command:New Terminal", "command:New Agent", "command:Notes", "command:New Split View"])
