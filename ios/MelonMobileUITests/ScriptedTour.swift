@@ -1,0 +1,77 @@
+import XCTest
+
+/// Drives the app from a step file so a person (or a script) can walk any flow on a simulator without writing a test per
+/// flow. Run with the step file and an output folder in the environment:
+///
+///     TEST_RUNNER_MELON_STEPS=/path/steps.txt TEST_RUNNER_MELON_OUT=/path/out \
+///       xcodebuild test -project MelonMobile.xcodeproj -scheme MelonMobile -destination … -only-testing:MelonMobileUITests
+///
+/// One step per line: `launch [KEY=VALUE…]`, `tap <label or identifier>`, `tapat <x> <y>` (fractions of the window),
+/// `type <text>`, `swipe up|down|left|right`, `wait <seconds>`, `shot <name>` (PNG), `tree <name>` (accessibility
+/// hierarchy). `#` starts a comment. A step that can't find its element is logged and the tour goes on.
+@MainActor
+final class ScriptedTour: XCTestCase {
+    func testTour() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let stepsPath = env["MELON_STEPS"], let steps = try? String(contentsOfFile: stepsPath, encoding: .utf8) else {
+            throw XCTSkip("no MELON_STEPS")
+        }
+        let out = URL(fileURLWithPath: env["MELON_OUT"] ?? NSTemporaryDirectory())
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        var log: [String] = []
+        let app = XCUIApplication()
+
+        func element(_ q: String) -> XCUIElement? {
+            let any = app.descendants(matching: .any)
+            let byId = any.matching(identifier: q).firstMatch
+            if byId.waitForExistence(timeout: 3) { return byId }
+            let byLabel = any.matching(NSPredicate(format: "label == %@", q)).firstMatch
+            if byLabel.exists { return byLabel }
+            let contains = any.matching(NSPredicate(format: "label CONTAINS[c] %@", q)).firstMatch
+            return contains.exists ? contains : nil
+        }
+
+        for raw in steps.split(separator: "\n") {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
+            let cmd = parts[0], arg = parts.count > 1 ? parts[1] : ""
+            log.append("> \(line)")
+            switch cmd {
+            case "launch":
+                app.launchEnvironment = [:]
+                for kv in arg.split(separator: " ") {
+                    let p = kv.split(separator: "=", maxSplits: 1).map(String.init)
+                    if p.count == 2 { app.launchEnvironment[p[0]] = p[1] }
+                }
+                app.launch()
+            case "tap":
+                if let e = element(arg) {
+                    if e.isHittable { e.tap() } else { e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+                } else { log.append("  !! not found: \(arg)") }
+            case "tapat":
+                let n = arg.split(separator: " ").compactMap { Double($0) }
+                if n.count == 2 { app.coordinate(withNormalizedOffset: CGVector(dx: n[0], dy: n[1])).tap() }
+            case "type":
+                app.typeText(arg.replacingOccurrences(of: "\\n", with: "\n"))
+            case "swipe":
+                switch arg {
+                case "up": app.swipeUp()
+                case "down": app.swipeDown()
+                case "left": app.swipeLeft()
+                default: app.swipeRight()
+                }
+            case "wait":
+                Thread.sleep(forTimeInterval: Double(arg) ?? 1)
+            case "shot":
+                let png = XCUIScreen.main.screenshot().pngRepresentation
+                try? png.write(to: out.appendingPathComponent("\(arg).png"))
+            case "tree":
+                try? app.debugDescription.write(to: out.appendingPathComponent("\(arg).txt"), atomically: true, encoding: .utf8)
+            default:
+                log.append("  !! unknown step")
+            }
+        }
+        try? log.joined(separator: "\n").write(to: out.appendingPathComponent("log.txt"), atomically: true, encoding: .utf8)
+    }
+}

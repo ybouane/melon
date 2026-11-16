@@ -12,7 +12,30 @@
 			path = MelonMobile;
 			sourceTree = "<group>";
 		};
+		A10000000000000000000070 /* MelonMobileUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = MelonMobileUITests;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXContainerItemProxy section */
+		A10000000000000000000071 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A10000000000000000000030 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A10000000000000000000010;
+			remoteInfo = MelonMobile;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXTargetDependency section */
+		A10000000000000000000072 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A10000000000000000000010 /* MelonMobile */;
+			targetProxy = A10000000000000000000071 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin PBXBuildFile section */
 		A10000000000000000000052 /* MelonKit in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000051 /* MelonKit */; };
@@ -20,6 +43,7 @@
 
 /* Begin PBXFileReference section */
 		A10000000000000000000004 /* Melon.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Melon.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000073 /* MelonMobileUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MelonMobileUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000060 /* Cloud.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Cloud.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -32,6 +56,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A10000000000000000000074 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -39,6 +70,7 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000003 /* MelonMobile */,
+				A10000000000000000000070 /* MelonMobileUITests */,
 				A10000000000000000000060 /* Cloud.xcconfig */,
 				A10000000000000000000002 /* Products */,
 			);
@@ -48,6 +80,7 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000004 /* Melon.app */,
+				A10000000000000000000073 /* MelonMobileUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -78,6 +111,27 @@
 			productReference = A10000000000000000000004 /* Melon.app */;
 			productType = "com.apple.product-type.application";
 		};
+		A10000000000000000000075 /* MelonMobileUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A10000000000000000000078 /* Build configuration list for PBXNativeTarget "MelonMobileUITests" */;
+			buildPhases = (
+				A10000000000000000000076 /* Sources */,
+				A10000000000000000000074 /* Frameworks */,
+				A10000000000000000000077 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A10000000000000000000072 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				A10000000000000000000070 /* MelonMobileUITests */,
+			);
+			name = MelonMobileUITests;
+			productName = MelonMobileUITests;
+			productReference = A10000000000000000000073 /* MelonMobileUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -106,6 +160,7 @@
 			projectRoot = "";
 			targets = (
 				A10000000000000000000010 /* MelonMobile */,
+				A10000000000000000000075 /* MelonMobileUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -118,10 +173,24 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A10000000000000000000077 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		A10000000000000000000006 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A10000000000000000000076 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -246,6 +315,38 @@
 			};
 			name = Release;
 		};
+		A10000000000000000000079 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = XVSWBMK947;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = surf.melon.mobile.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = MelonMobile;
+			};
+			name = Debug;
+		};
+		A1000000000000000000007A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = XVSWBMK947;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = surf.melon.mobile.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = MelonMobile;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -263,6 +364,15 @@
 			buildConfigurations = (
 				A10000000000000000000040 /* Debug */,
 				A10000000000000000000041 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A10000000000000000000078 /* Build configuration list for PBXNativeTarget "MelonMobileUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A10000000000000000000079 /* Debug */,
+				A1000000000000000000007A /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
