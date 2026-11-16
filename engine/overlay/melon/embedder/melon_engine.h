@@ -301,6 +301,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setAudioMuted:(BOOL)muted forView:(NSView*)view;
 - (BOOL)isAudioMutedForView:(NSView*)view;
 - (void)reloadIn:(NSView*)view;
+- (void)reloadBypassingCacheIn:(NSView*)view;
 - (void)stopIn:(NSView*)view;
 - (void)setZoom:(double)z in:(NSView*)view;
 // Zoom only this tab, without touching the per-site zoom Chrome remembers (Quick Ask's compact chat). z <= 0

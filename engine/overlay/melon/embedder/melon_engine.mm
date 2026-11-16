@@ -7136,6 +7136,13 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   }
 }
 
+- (void)reloadBypassingCacheIn:(NSView*)view {
+  content::WebContents* wc = [self contentsForView:view];
+  if (wc) {
+    wc->GetController().Reload(content::ReloadType::BYPASSING_CACHE, /*check_for_repost=*/true);
+  }
+}
+
 - (void)stopIn:(NSView*)view {
   content::WebContents* wc = [self contentsForView:view];
   if (wc) {
