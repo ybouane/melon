@@ -509,6 +509,25 @@ inline void MelonFireContextAction(NSString* action, NSString* url) {
   }
 }
 
+// Speech ▸ Start / Stop Speaking from a page's context menu (the system voice, as in any macOS text menu).
+// `nil` stops. NSSpeechSynthesizer is deprecated but is what AppKit's own Speech menu still uses.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+inline NSSpeechSynthesizer* g_speech = nil;
+inline void MelonSpeak(NSString* text) {
+  if (!g_speech) {
+    g_speech = [[NSSpeechSynthesizer alloc] initWithVoice:nil];
+  }
+  [g_speech stopSpeaking];
+  if (text.length) {
+    [g_speech startSpeakingString:text];
+  }
+}
+inline bool MelonSpeaking() {
+  return g_speech && g_speech.isSpeaking;
+}
+#pragma clang diagnostic pop
+
 // EXTENSION-initiated tab sync. chrome.tabs.create inserts into the host Browser's TabStripModel
 // DIRECTLY (it never passes through MelonWebContentsDelegate, unlike window.open / target=_blank /
 // context-menu opens), so without this the shell would never learn of it. The engine observes each host
@@ -950,11 +969,21 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
   kMelonCtxViewSource,
   kMelonCtxInspectElement,
   kMelonCtxEmoji,           // macOS Emoji & Symbols palette ([NSApp orderFrontCharacterPalette:])
+  // Arc-style additions: link destinations the shell owns, Undo/Redo, Look Up, Speech, Translate, Copy Link Text.
+  kMelonCtxOpenLinkInSplit,
+  kMelonCtxOpenLinkInLittle,
+  kMelonCtxOpenLinkInPrivate,
+  kMelonCtxCopyLinkText,
+  kMelonCtxUndo,
+  kMelonCtxRedo,
+  kMelonCtxLookUp,
+  kMelonCtxStartSpeaking,
+  kMelonCtxStopSpeaking,
+  kMelonCtxTranslate,
   // AutoFill ▸ … on a web page's text field: the shell fills it from macOS (Contacts' Me card, and the system's
-  // own password / verification-code / card AutoFill through native fields it shows over the page's field).
+  // own Contact / Passwords / Credit Card pickers through AppKit's AutoFill commands).
   kMelonCtxAutoFillContact,
   kMelonCtxAutoFillPassword,
-  kMelonCtxAutoFillCode,
   kMelonCtxAutoFillCard,
   // Workspace-tool (melon://terminal/…) items routed back into the tool's JS via window.__melonTerm.
   kMelonCtxTermCopy,
@@ -985,6 +1014,7 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
   std::string _srcURL;                 // media (image/video/...) source url, for image actions.
   std::string _pageURL;                // the top-level page url, for View Source.
   std::u16string _selectionText;       // selected text, for Copy / Search the web.
+  std::u16string _linkText;            // the link's text, for Copy Link Text.
   std::u16string _suggestedFilename;   // suggested download filename for Save Link/Image As.
   bool _hasImage;                      // params.has_image_contents (a fetchable image was clicked).
   bool _isEditable;                    // params.is_editable (an input/textarea was clicked).
@@ -1177,6 +1207,7 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
   _srcURL = params.src_url.is_valid() ? params.src_url.spec() : std::string();
   _pageURL = params.page_url.is_valid() ? params.page_url.spec() : std::string();
   _selectionText = params.selection_text;
+  _linkText = params.link_text;
   _suggestedFilename = params.suggested_filename;
   _hasImage = params.has_image_contents ||
               params.media_type == blink::mojom::ContextMenuDataMediaType::kImage;
@@ -1231,24 +1262,40 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
     }
   } else {
   content::NavigationController& nav = wc->GetController();
-  [menu addItem:[self itemWithTitle:@"Back" tag:kMelonCtxBack enabled:nav.CanGoBack()]];
-  [menu addItem:[self itemWithTitle:@"Forward" tag:kMelonCtxForward enabled:nav.CanGoForward()]];
-  [menu addItem:[self itemWithTitle:@"Reload" tag:kMelonCtxReload enabled:YES]];
-  [menu addItem:[NSMenuItem separatorItem]];
+  // Back / Forward / Reload on the page itself only (as in Arc and Chrome), not on a link, image, selection or field.
+  if (plainPage) {
+    [menu addItem:[self itemWithTitle:@"Back" tag:kMelonCtxBack enabled:nav.CanGoBack()]];
+    [menu addItem:[self itemWithTitle:@"Forward" tag:kMelonCtxForward enabled:nav.CanGoForward()]];
+    [menu addItem:[self itemWithTitle:@"Reload" tag:kMelonCtxReload enabled:YES]];
+    [menu addItem:[NSMenuItem separatorItem]];
+  }
 
   if (hasLink) {
     [menu addItem:[self itemWithTitle:@"Open Link in New Tab"
                                   tag:kMelonCtxOpenLinkInNewTab
                               enabled:YES]];
+    // Arc's link destinations: beside this page, a Little Melon window, a new or a private window.
+    const bool shell = melon::g_contextMenuObserver != nullptr;
+    if (shell) {
+      [menu addItem:[self itemWithTitle:@"Open Link in Split View" tag:kMelonCtxOpenLinkInSplit enabled:YES]];
+      [menu addItem:[self itemWithTitle:@"Open Link in Little Melon" tag:kMelonCtxOpenLinkInLittle enabled:YES]];
+    }
     [menu addItem:[self itemWithTitle:@"Open Link in New Window"
                                   tag:kMelonCtxOpenLinkInNewWindow
                               enabled:YES]];
-    [menu addItem:[self itemWithTitle:@"Download Linked File…"
+    if (shell) {
+      [menu addItem:[self itemWithTitle:@"Open Link in Private Window" tag:kMelonCtxOpenLinkInPrivate enabled:YES]];
+    }
+    [menu addItem:[NSMenuItem separatorItem]];
+    [menu addItem:[self itemWithTitle:@"Save Link As…"
                                   tag:kMelonCtxDownloadLink
                               enabled:YES]];
     [menu addItem:[self itemWithTitle:@"Copy Link Address"
                                   tag:kMelonCtxCopyLinkAddress
                               enabled:YES]];
+    if (!_linkText.empty()) {
+      [menu addItem:[self itemWithTitle:@"Copy Link Text" tag:kMelonCtxCopyLinkText enabled:YES]];
+    }
     [menu addItem:[NSMenuItem separatorItem]];
   }
 
@@ -1268,11 +1315,16 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
   }
 
   if (hasSelection) {
-    [menu addItem:[self itemWithTitle:@"Copy" tag:kMelonCtxCopy enabled:canCopy]];
+    if (!_isEditable) {
+      [menu addItem:[self itemWithTitle:@"Copy" tag:kMelonCtxCopy enabled:canCopy]];
+    }
     NSString* term = [self truncatedSelectionForMenu];
     [menu addItem:[self itemWithTitle:[NSString stringWithFormat:@"Search the web for “%@”",
                                                                  term]
                                   tag:kMelonCtxSearchWeb
+                              enabled:YES]];
+    [menu addItem:[self itemWithTitle:[NSString stringWithFormat:@"Look Up “%@”", term]
+                                  tag:kMelonCtxLookUp
                               enabled:YES]];
     [menu addItem:[NSMenuItem separatorItem]];
   }
@@ -1303,6 +1355,9 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
   }
 
   if (_isEditable) {
+    [menu addItem:[self itemWithTitle:@"Undo" tag:kMelonCtxUndo enabled:(edit & blink::kCanUndo) != 0]];
+    [menu addItem:[self itemWithTitle:@"Redo" tag:kMelonCtxRedo enabled:(edit & blink::kCanRedo) != 0]];
+    [menu addItem:[NSMenuItem separatorItem]];
     [menu addItem:[self itemWithTitle:@"Cut" tag:kMelonCtxCut enabled:canCut]];
     [menu addItem:[self itemWithTitle:@"Copy" tag:kMelonCtxCopy enabled:canCopy]];
     [menu addItem:[self itemWithTitle:@"Paste" tag:kMelonCtxPaste enabled:canPaste]];
@@ -1311,14 +1366,14 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
                               enabled:canPaste]];
     [menu addItem:[self itemWithTitle:@"Select All" tag:kMelonCtxSelectAll enabled:canSelectAll]];
     [menu addItem:[NSMenuItem separatorItem]];
-    // AutoFill from macOS, as Safari offers it, on web pages only (not Melon's own tools or chrome:// pages).
+    // AutoFill from macOS, as Arc and Safari offer it, on web pages only (not Melon's own tools or chrome:// pages).
+    // Each opens macOS's own picker on the field (the shell sends AppKit's AutoFill command).
     const GURL page(_pageURL);
     if (page.SchemeIsHTTPOrHTTPS() || page.SchemeIsFile()) {
       NSMenuItem* autofill = [[NSMenuItem alloc] initWithTitle:@"AutoFill" action:nil keyEquivalent:@""];
       NSMenu* sub = [[NSMenu alloc] initWithTitle:@"AutoFill"];
-      [sub addItem:[self itemWithTitle:@"Contact" tag:kMelonCtxAutoFillContact enabled:YES]];
+      [sub addItem:[self itemWithTitle:@"Contact…" tag:kMelonCtxAutoFillContact enabled:YES]];
       [sub addItem:[self itemWithTitle:@"Passwords…" tag:kMelonCtxAutoFillPassword enabled:YES]];
-      [sub addItem:[self itemWithTitle:@"Verification Code…" tag:kMelonCtxAutoFillCode enabled:YES]];
       [sub addItem:[self itemWithTitle:@"Credit Card…" tag:kMelonCtxAutoFillCard enabled:YES]];
       autofill.submenu = sub;
       [menu addItem:autofill];
@@ -1327,21 +1382,28 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
     // into the focused web input via the standard insertText: path.
     [menu addItem:[self itemWithTitle:@"Emoji & Symbols" tag:kMelonCtxEmoji enabled:YES]];
     [menu addItem:[NSMenuItem separatorItem]];
-  } else if (!hasSelection) {
-    // Non-editable, no selection: still offer Copy/Select All (e.g. for selecting page text later).
-    [menu addItem:[self itemWithTitle:@"Copy" tag:kMelonCtxCopy enabled:canCopy]];
-    [menu addItem:[self itemWithTitle:@"Select All" tag:kMelonCtxSelectAll enabled:canSelectAll]];
+  }
+  // Speech ▸ Start / Stop Speaking, as in every macOS text menu: reads the selection aloud.
+  if (hasSelection || melon::MelonSpeaking()) {
+    NSMenuItem* speech = [[NSMenuItem alloc] initWithTitle:@"Speech" action:nil keyEquivalent:@""];
+    NSMenu* sub = [[NSMenu alloc] initWithTitle:@"Speech"];
+    [sub addItem:[self itemWithTitle:@"Start Speaking" tag:kMelonCtxStartSpeaking enabled:hasSelection]];
+    [sub addItem:[self itemWithTitle:@"Stop Speaking" tag:kMelonCtxStopSpeaking enabled:melon::MelonSpeaking()]];
+    speech.submenu = sub;
+    [menu addItem:speech];
     [menu addItem:[NSMenuItem separatorItem]];
   }
 
-  // Page-level items. Always offer Print / Save Page As / View Source for the page itself; most
-  // useful on a plain-page right-click, but harmless elsewhere.
-  if (plainPage || hasSelection) {
+  // Page-level items, as in Arc and Chrome: Save As / Print / Translate on the page itself, Print on selected page text.
+  if (plainPage) {
+    [menu addItem:[self itemWithTitle:@"Save As…" tag:kMelonCtxSavePageAs enabled:YES]];
     [menu addItem:[self itemWithTitle:@"Print…" tag:kMelonCtxPrint enabled:YES]];
-    [menu addItem:[self itemWithTitle:@"Save Page As…" tag:kMelonCtxSavePageAs enabled:YES]];
-    [menu addItem:[self itemWithTitle:@"View Page Source"
-                                  tag:kMelonCtxViewSource
-                              enabled:nav.CanViewSource()]];
+    if (melon::g_contextMenuObserver) {
+      [menu addItem:[self itemWithTitle:@"Translate Page…" tag:kMelonCtxTranslate enabled:YES]];
+    }
+    [menu addItem:[NSMenuItem separatorItem]];
+  } else if (hasSelection && !_isEditable) {
+    [menu addItem:[self itemWithTitle:@"Print…" tag:kMelonCtxPrint enabled:YES]];
     [menu addItem:[NSMenuItem separatorItem]];
   }
 
@@ -1353,10 +1415,28 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
                       hasSelection:hasSelection
                         isEditable:_isEditable];
 
-  [menu addItem:[self itemWithTitle:@"Inspect Element"
+  if (plainPage) {
+    [menu addItem:[self itemWithTitle:@"View Page Source"
+                                  tag:kMelonCtxViewSource
+                              enabled:nav.CanViewSource()]];
+  }
+  [menu addItem:[self itemWithTitle:@"Inspect"
                                 tag:kMelonCtxInspectElement
                             enabled:YES]];
   }  // end page-menu (non-tool) branch
+
+  // No leading, trailing or doubled separators (sections above are optional).
+  for (NSInteger i = menu.numberOfItems - 1; i >= 0; --i) {
+    NSMenuItem* it = [menu itemAtIndex:i];
+    if (!it.isSeparatorItem) {
+      continue;
+    }
+    const bool edge = i == 0 || i == menu.numberOfItems - 1;
+    const bool doubled = i + 1 < menu.numberOfItems && [menu itemAtIndex:i + 1].isSeparatorItem;
+    if (edge || doubled) {
+      [menu removeItemAtIndex:i];
+    }
+  }
 
   // params.x/params.y are in the frame-view's coordinate space, origin top-left (web coords). Convert
   // to the NSView's (origin bottom-left) and pop up there. If conversion is unavailable, fall back to
@@ -1552,11 +1632,9 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
     }
     case kMelonCtxAutoFillContact:
     case kMelonCtxAutoFillPassword:
-    case kMelonCtxAutoFillCode:
     case kMelonCtxAutoFillCard: {
       NSString* kind = tag == kMelonCtxAutoFillContact    ? @"contact"
                        : tag == kMelonCtxAutoFillPassword ? @"password"
-                       : tag == kMelonCtxAutoFillCode     ? @"code"
                                                           : @"card";
       // The shell finds the field through the page's focused element (a right-click focuses it); the click
       // point says where to show its native fields.
@@ -1595,6 +1673,41 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
             disposition:WindowOpenDisposition::NEW_WINDOW
              transition:ui::PAGE_TRANSITION_LINK];
       break;
+    case kMelonCtxOpenLinkInSplit:
+      melon::MelonFireContextAction(@"opensplit", base::SysUTF8ToNSString(_linkURL));
+      break;
+    case kMelonCtxOpenLinkInLittle:
+      melon::MelonFireContextAction(@"open-peek", base::SysUTF8ToNSString(_linkURL));
+      break;
+    case kMelonCtxOpenLinkInPrivate:
+      melon::MelonFireContextAction(@"open-private", base::SysUTF8ToNSString(_linkURL));
+      break;
+    case kMelonCtxCopyLinkText: {
+      NSPasteboard* pb = [NSPasteboard generalPasteboard];
+      [pb clearContents];
+      [pb setString:base::SysUTF16ToNSString(_linkText) forType:NSPasteboardTypeString];
+      break;
+    }
+    case kMelonCtxUndo:
+      wc->Undo();
+      break;
+    case kMelonCtxRedo:
+      wc->Redo();
+      break;
+    case kMelonCtxLookUp:
+      if (content::RenderWidgetHostView* v = wc->GetRenderWidgetHostView()) {
+        v->ShowDefinitionForSelection();
+      }
+      break;
+    case kMelonCtxStartSpeaking:
+      melon::MelonSpeak(base::SysUTF16ToNSString(_selectionText));
+      break;
+    case kMelonCtxStopSpeaking:
+      melon::MelonSpeak(nil);
+      break;
+    case kMelonCtxTranslate:
+      melon::MelonFireContextAction(@"translate", @"");
+      break;
     case kMelonCtxDownloadLink:
       NSLog(@"[MelonEngine] context menu: Download Linked File");
       [self downloadURLSpec:_linkURL prompt:YES];
@@ -1623,6 +1736,11 @@ typedef NS_ENUM(NSInteger, MelonContextMenuTag) {
       NSLog(@"[MelonEngine] context menu: Search the web");
       // Use a Google search URL directly (defensive — does not depend on TemplateURLService being
       // populated for the bare embedded profile). Opens in a new foreground tab via the same seam.
+      // The shell searches with the engine chosen in Settings; without a shell, Google.
+      if (melon::g_contextMenuObserver) {
+        melon::MelonFireContextAction(@"search", base::SysUTF16ToNSString(_selectionText));
+        break;
+      }
       std::string q = base::EscapeQueryParamValue(base::UTF16ToUTF8(_selectionText),
                                                   /*use_plus=*/true);
       [self openURLSpec:"https://www.google.com/search?q=" + q
