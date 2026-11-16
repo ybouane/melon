@@ -2,6 +2,7 @@ import Foundation
 import SQLite3
 import Security
 import CommonCrypto
+import CryptoKit
 
 // Profile import (bookmarks / history / passwords) from Chrome, Arc, Brave, Edge (Chromium on-disk format)
 // and Safari. Mirrors chrome/browser/importer semantics: bookmark-bar / other folder structure, visit
@@ -88,7 +89,7 @@ enum ImportSource: String, CaseIterable, Identifiable {
     func supports(_ kind: ImportKind) -> Bool {
         switch kind {
         case .bookmarks, .history: return true
-        case .passwords, .extensions: return isChromium
+        case .passwords, .cookies, .extensions: return isChromium
         case .tabs: return isChromium && self != .arc   // Arc's tabs come with its Spaces
         case .spaces: return self == .arc
         }
@@ -108,12 +109,13 @@ enum ImportSource: String, CaseIterable, Identifiable {
 }
 
 enum ImportKind: String, CaseIterable, Identifiable {
-    case tabs, spaces, bookmarks, history, passwords, extensions
+    case tabs, spaces, bookmarks, history, passwords, cookies, extensions
     var id: String { rawValue }
     var title: String {
         switch self {
         case .tabs: return "Open Tabs"
         case .spaces: return "Spaces & Tabs"
+        case .cookies: return "Sign-ins"
         default: return rawValue.capitalized
         }
     }
@@ -123,6 +125,7 @@ enum ImportKind: String, CaseIterable, Identifiable {
         case .bookmarks: return "bookmark.fill"
         case .history: return "clock.fill"
         case .passwords: return "key.fill"
+        case .cookies: return "person.crop.circle.badge.checkmark"
         case .extensions: return "puzzlepiece.extension.fill"
         case .spaces: return "square.stack.3d.up.fill"
         }
@@ -167,6 +170,40 @@ struct ImportedLogin: CustomStringConvertible, CustomDebugStringConvertible {
     }
 }
 
+/// A cookie from a Chromium `Cookies` database, decrypted, as its row stores it (times in microseconds since 1601).
+/// Like `ImportedLogin`, its description never shows the value.
+struct ImportedCookie: Equatable, CustomStringConvertible, CustomDebugStringConvertible {
+    var name: String
+    var value: String
+    var domain: String
+    var path: String
+    var creation: Int64
+    var expires: Int64
+    var lastAccess: Int64
+    var lastUpdate: Int64
+    var secure: Bool
+    var httpOnly: Bool
+    var sameSite: Int
+    var priority: Int
+    var sourceScheme: Int
+    var sourcePort: Int
+    var sourceType: Int
+    var topFrameSiteKey: String = ""
+    var hasCrossSiteAncestor: Bool = false
+    var description: String { "ImportedCookie(\(domain) \(name), <redacted>)" }
+    var debugDescription: String { description }
+
+    /// The dictionary shape the engine's `importCookies` expects.
+    var engineEntry: [String: Any] {
+        ["name": name, "value": value, "domain": domain, "path": path,
+         "creation": NSNumber(value: creation), "expires": NSNumber(value: expires),
+         "lastAccess": NSNumber(value: lastAccess), "lastUpdate": NSNumber(value: lastUpdate),
+         "secure": secure ? 1 : 0, "httpOnly": httpOnly ? 1 : 0, "sameSite": sameSite, "priority": priority,
+         "sourceScheme": sourceScheme, "sourcePort": sourcePort, "sourceType": sourceType,
+         "topFrameSiteKey": topFrameSiteKey, "hasCrossSiteAncestor": hasCrossSiteAncestor ? 1 : 0]
+    }
+}
+
 enum ImportError: LocalizedError, Equatable {
     case notFound(String)
     case permissionDenied(String)    // macOS TCC (Safari needs Full Disk Access)
@@ -188,11 +225,21 @@ enum ImportError: LocalizedError, Equatable {
 }
 
 struct ImportPayload {
+    /// What belongs to one profile of the source browser: kept apart so each can go into its own Melon profile
+    /// (Arc's Spaces are tied to its profiles).
+    struct ProfileData {
+        var logins: [ImportedLogin] = []
+        var cookies: [ImportedCookie] = []
+        var extensions: [ImportedExtension] = []
+    }
     var bookmarks: [ImportedBookmark] = []
     var tabs: [ImportedTab] = []
     var history: [ImportedHistory] = []
     var logins: [ImportedLogin] = []
+    var cookies: [ImportedCookie] = []
     var extensions: [ImportedExtension] = []
+    /// The same logins, cookies and extensions by source profile directory ("Default", "Profile 1").
+    var perProfile: [String: ProfileData] = [:]
     var arc: ArcSidebar?
     var errors: [ImportKind: ImportError] = [:]
     var requested: Set<ImportKind> = []
@@ -308,8 +355,13 @@ enum ProfileImport {
 
     /// AES-128-CBC, IV = 16 spaces, "v10" prefix, PKCS7. A value with no "v10" prefix is treated as plaintext.
     static func decryptChromiumValue(_ blob: Data, key: Data) -> String? {
-        if blob.isEmpty { return "" }
-        guard blob.starts(with: Array("v10".utf8)) else { return String(data: blob, encoding: .utf8) }
+        decryptChromiumBytes(blob, key: key).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    /// The decrypted bytes of a "v10" value (plaintext returned as is).
+    static func decryptChromiumBytes(_ blob: Data, key: Data) -> Data? {
+        if blob.isEmpty { return Data() }
+        guard blob.starts(with: Array("v10".utf8)) else { return blob }
         let body = blob.dropFirst(3)
         var out = [UInt8](repeating: 0, count: body.count + kCCBlockSizeAES128)
         var moved = 0
@@ -321,7 +373,7 @@ enum ProfileImport {
             }
         }
         guard status == kCCSuccess else { return nil }
-        return String(data: Data(out.prefix(moved)), encoding: .utf8)
+        return Data(out.prefix(moved))
     }
 
     /// scheme://host[:port] of an http(s) URL, else nil (android:// and friends can't be imported).
@@ -346,6 +398,60 @@ enum ProfileImport {
             out.append(ImportedLogin(origin: origin, username: r.text(1) ?? "", password: pw))
         }
         return (out, bad)
+    }
+
+    // MARK: Chromium cookies
+
+    /// Read + decrypt a Chromium `Cookies` file, leaving out expired cookies. From database version 24 on, Chromium
+    /// encrypts SHA-256 of the cookie's domain ahead of its value; that prefix is checked and dropped.
+    static func parseChromiumCookies(db: URL, key: Data, now: Date = Date()) throws -> (cookies: [ImportedCookie], undecryptable: Int) {
+        var version = 0
+        try? SQLiteReader.query(db, "SELECT value FROM meta WHERE key = 'version'") { version = Int($0.text(0) ?? "") ?? 0 }
+        var cols = Set<String>()
+        try SQLiteReader.query(db, "PRAGMA table_info(cookies)") { cols.insert($0.text(1) ?? "") }
+        guard cols.contains("host_key"), cols.contains("encrypted_value") else { throw ImportError.unreadable("The cookies file has an unexpected format.") }
+        func col(_ name: String, _ fallback: String) -> String { cols.contains(name) ? name : fallback }
+        let sql = "SELECT host_key, name, value, encrypted_value, path, creation_utc, expires_utc, "
+            + [col("last_access_utc", "0"), col("last_update_utc", "0"), col("is_secure", "0"), col("is_httponly", "0"),
+               col("samesite", "-1"), col("priority", "1"), col("source_scheme", "0"), col("source_port", "-1"),
+               col("source_type", "0"), col("top_frame_site_key", "''"), col("has_cross_site_ancestor", "0"),
+               col("has_expires", "1")].joined(separator: ", ")
+            + " FROM cookies"
+        let nowMicros = Int64((now.timeIntervalSince1970 + epochDeltaWebKit) * 1_000_000)
+        var out: [ImportedCookie] = []
+        var bad = 0
+        try SQLiteReader.query(db, sql) { r in
+            guard let host = r.text(0), !host.isEmpty, let name = r.text(1) else { return }
+            let expires = r.int(6)
+            if r.int(18) != 0, expires > 0, expires < nowMicros { return }   // expired
+            var value = r.text(2) ?? ""
+            let enc = r.blob(3)
+            if !enc.isEmpty {
+                guard var plain = decryptChromiumBytes(enc, key: key) else { bad += 1; return }
+                if version >= 24, plain.count >= 32, plain.prefix(32) == Data(SHA256.hash(data: Data(host.utf8))) {
+                    plain = plain.dropFirst(32)
+                }
+                guard let v = String(data: plain, encoding: .utf8) else { bad += 1; return }
+                value = v
+            }
+            out.append(ImportedCookie(name: name, value: value, domain: host, path: r.text(4) ?? "/",
+                                      creation: r.int(5), expires: expires, lastAccess: r.int(7), lastUpdate: r.int(8),
+                                      secure: r.int(9) != 0, httpOnly: r.int(10) != 0, sameSite: Int(r.int(11)),
+                                      priority: Int(r.int(12)), sourceScheme: Int(r.int(13)), sourcePort: Int(r.int(14)),
+                                      sourceType: Int(r.int(15)), topFrameSiteKey: r.text(16) ?? "",
+                                      hasCrossSiteAncestor: r.int(17) != 0))
+        }
+        return (out, bad)
+    }
+
+    /// The Safe Storage secret: from the Keychain, or, for an import from a fake home (tests), from
+    /// MELON_IMPORT_SAFE_STORAGE so no Keychain is touched.
+    static func safeStorageSecret(_ ss: (service: String, account: String)) throws -> Data {
+        let env = ProcessInfo.processInfo.environment
+        if env["MELON_IMPORT_HOME"]?.isEmpty == false, let fake = env["MELON_IMPORT_SAFE_STORAGE"], !fake.isEmpty {
+            return Data(fake.utf8)
+        }
+        return try safeStoragePassword(service: ss.service, account: ss.account)
     }
 
     /// Reads the browser's Safe Storage secret. macOS shows its OWN approval prompt to the user the first time;
@@ -423,7 +529,7 @@ enum ProfileImport {
     // MARK: Orchestration (blocking — call off the main thread)
 
     /// The browser's Keychain-unlocked password key, asked for once per import however many profiles it reads.
-    final class KeyCache { var key: Data? }
+    final class KeyCache { var key: Data?; var error: ImportError? }
 
     /// Several profiles of one browser in one pass. Bookmarks keep each profile's folders under the profile's name;
     /// open tabs follow one another, profile by profile; history, passwords and extensions are merged (the stores dedupe by URL, logins and extensions here). A kind
@@ -437,7 +543,7 @@ enum ProfileImport {
         }
         var out = ImportPayload(requested: kinds)
         let cache = KeyCache()
-        var seenLogins = Set<String>(), seenExtensions = Set<String>()
+        var seenLogins = Set<String>(), seenExtensions = Set<String>(), seenCookies = Set<String>()
         var read = Set<ImportKind>()
         var firstError: [ImportKind: ImportError] = [:]
         for (i, profile) in profiles.enumerated() {
@@ -450,7 +556,9 @@ enum ProfileImport {
             out.tabs += p.tabs
             out.history += p.history
             for l in p.logins where seenLogins.insert("\(l.origin)\u{0}\(l.username)\u{0}\(l.blocked)").inserted { out.logins.append(l) }
+            for c in p.cookies where seenCookies.insert("\(c.domain)\u{0}\(c.name)\u{0}\(c.path)\u{0}\(c.topFrameSiteKey)").inserted { out.cookies.append(c) }
             for e in p.extensions where seenExtensions.insert(e.id).inserted { out.extensions.append(e) }
+            out.perProfile.merge(p.perProfile) { a, _ in a }
             if let arc = p.arc { out.arc = arc }
             for k in p.requested {
                 if let e = p.errors[k] { if firstError[k] == nil { firstError[k] = e } } else { read.insert(k) }
@@ -514,15 +622,24 @@ enum ProfileImport {
             catch let e as ImportError { p.errors[.history] = e }
             catch { p.errors[.history] = .unreadable(error.localizedDescription) }
         }
+        /// The browser's decryption key: asked of the Keychain once, then shared by passwords and cookies.
+        func key(_ ss: (service: String, account: String)) throws -> Data {
+            if let k = keyCache.key { return k }
+            if let e = keyCache.error { throw e }
+            progress("Waiting for Keychain access to \"\(ss.service)\"…")
+            do {
+                let secret = try safeStorageSecret(ss)
+                guard let k = chromiumKey(fromSafeStoragePassword: secret) else { throw ImportError.unreadable("Couldn't derive the decryption key.") }
+                keyCache.key = k
+                return k
+            } catch let e as ImportError {
+                keyCache.error = e   // declined once: don't ask again for the next profile or kind
+                throw e
+            }
+        }
         if kinds.contains(.passwords), let ss = source.safeStorage {
             do {
-                let key: Data
-                if let k = keyCache.key { key = k } else {
-                    progress("Waiting for Keychain access to \"\(ss.service)\"…")
-                    let secret = try safeStoragePassword(service: ss.service, account: ss.account)
-                    guard let k = chromiumKey(fromSafeStoragePassword: secret) else { throw ImportError.unreadable("Couldn't derive the decryption key.") }
-                    keyCache.key = k; key = k
-                }
+                let key = try key(ss)
                 progress("Decrypting passwords…")
                 var bad = 0
                 var seen = Set<String>()
@@ -537,13 +654,27 @@ enum ProfileImport {
             } catch let e as ImportError { p.errors[.passwords] = e }
             catch { p.errors[.passwords] = .unreadable(error.localizedDescription) }
         }
+        if kinds.contains(.cookies), let ss = source.safeStorage {
+            do {
+                let fm = FileManager.default
+                guard let file = ["Cookies", "Network/Cookies"].map({ base.appendingPathComponent($0) })
+                    .first(where: { fm.fileExists(atPath: $0.path) }) else { throw ImportError.notFound("Cookies") }
+                let key = try key(ss)
+                progress("Decrypting cookies…")
+                let r = try withSnapshot(of: file, what: "Cookies") { try parseChromiumCookies(db: $0, key: key) }
+                p.cookies = r.cookies
+                if r.undecryptable > 0 && r.cookies.isEmpty { p.errors[.cookies] = .unreadable("\(r.undecryptable) cookie(s) couldn't be decrypted.") }
+            } catch let e as ImportError { p.errors[.cookies] = e }
+            catch { p.errors[.cookies] = .unreadable(error.localizedDescription) }
+        }
         if kinds.contains(.extensions) {
             progress("Reading extensions…")
             p.extensions = chromiumExtensions(profileDir: base)
         }
+        p.perProfile[profile.id] = ImportPayload.ProfileData(logins: p.logins, cookies: p.cookies, extensions: p.extensions)
         if kinds.contains(.spaces), source == .arc {
             progress("Reading Arc Spaces…")
-            do { p.arc = try parseArcSidebar(readFile(userData.deletingLastPathComponent().appendingPathComponent("StorableSidebar.json"), what: "Arc's sidebar")) }
+            do { p.arc = try parseArcSidebar(readFile(userData.deletingLastPathComponent().appendingPathComponent("StorableSidebar.json"), what: "Arc's sidebar"), dark: systemIsDark) }
             catch let e as ImportError { p.errors[.spaces] = e }
             catch { p.errors[.spaces] = .unreadable(error.localizedDescription) }
         }

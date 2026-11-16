@@ -230,6 +230,9 @@ final class EngineBridge {
     /// One-time import of legacy Keychain-store logins into a Space's Chrome login DB. Entries are
     /// `{origin, username, password}` (or `{origin, blocked:"1"}` for a "never save" site). Returns #queued.
     @objc optional func importPasswords(_ entries: [[String: String]], intoProfileId profileId: String) -> Int
+    /// Cookies from another browser (`ImportedCookie.engineEntry`) into a Space's profile, so its sites stay signed in.
+    /// `completion` gets how many the cookie store accepted.
+    @objc optional func importCookies(_ entries: [[String: Any]], intoProfileId profileId: String, completion: ((Int) -> Void)?)
     /// Resolve a pending permission request. Chrome persists the decision per Profile (= per Space).
     /// ObjC selector `respondToPermission:allow:`.
     @objc optional func respondToPermission(_ requestId: String, allow: Bool)
