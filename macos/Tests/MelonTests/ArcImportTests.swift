@@ -107,10 +107,13 @@ final class ArcImportTests: XCTestCase {
         XCTAssertEqual(ProfileImport.arcSpaces(arc, chosen: [def], all: [def, rec]).map(\.title), ["Work", "Empty", "Elsewhere"])
     }
 
-    @MainActor func testArcIconEmojiFallback() {
+    func testArcIconEmojiFallback() {
         XCTAssertEqual(ArcSpaceIcons.emoji(for: "flash"), "⚡️")
         XCTAssertEqual(ArcSpaceIcons.emoji(for: "planet-outline"), "🪐")
         XCTAssertEqual(ArcSpaceIcons.emoji(for: "airplane-sharp"), "✈️")
+        XCTAssertEqual(ArcSpaceIcons.emoji(for: "cloud-done-outline"), "☁️")
+        XCTAssertEqual(ArcSpaceIcons.emoji(for: "people-circle"), "👥")
+        XCTAssertEqual(ArcSpaceIcons.emoji(for: "logo-github"), "🐙")
         XCTAssertNil(ArcSpaceIcons.emoji(for: "no-such-icon"))
     }
 
