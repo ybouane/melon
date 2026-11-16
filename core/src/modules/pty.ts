@@ -61,6 +61,7 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   }
   let unsubscribe: (() => void) | null = null;
   let nodePty: NodePty | null = null;
+  let loadError: string | null = null;
   let loadAttempted = false;
 
   // ── Scrollback persistence (PLAN.md §9.2): the Core's PTY dies with the app, so we persist each
@@ -108,11 +109,14 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       loadAttempted = true;
       try {
         nodePty = (await import("node-pty")) as unknown as NodePty;
-      } catch {
+      } catch (e) {
         nodePty = null;
+        loadError = e instanceof Error ? e.message : String(e);
+        loadAttempted = false; // a later "Try again" loads it afresh instead of repeating this failure
+        console.error(`[melon-core:pty] node-pty failed to load: ${loadError}`);
       }
     }
-    if (!nodePty) throw new Error("node-pty is not available (native addon not built)");
+    if (!nodePty) throw new Error(`node-pty is not available (${loadError ?? "native addon not built"})`);
     return nodePty;
   }
 
