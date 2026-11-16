@@ -82,14 +82,14 @@ export class Router {
   }
 
   has(method: string): boolean {
-    return method in this.handlers;
+    return Object.hasOwn(this.handlers, method);
   }
 
   async dispatch<M extends RpcMethodName>(
     method: M,
     params: RpcMethods[M]["params"],
   ): Promise<RpcMethods[M]["result"]> {
-    const handler = this.handlers[method];
+    const handler = Object.hasOwn(this.handlers, method) ? this.handlers[method] : undefined;
     if (!handler) throw new Error(`no handler for method: ${method}`);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const local = async (): Promise<any> => (handler as any)(params);

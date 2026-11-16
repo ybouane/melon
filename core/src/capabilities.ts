@@ -41,6 +41,9 @@ const TOOL_CAPS: Record<string, Cap[]> = {
   docs: [/^fs\./, /^search\./],
   logs: [/^fs\./, "activity.snapshot"],
   preview: [/^fs\./, "pty.create"],
+  // The studios edit pixels the shell hands them; they need nothing beyond the common Space context.
+  screenshot: [],
+  videostudio: [],
 };
 
 /**
@@ -77,7 +80,7 @@ export function toolFromReferer(referer?: string): string | null {
 /** Is `method` permitted for the calling `tool`? (null tool = trusted → always true.) */
 export function isAllowed(tool: string | null, method: string): boolean {
   if (!tool) return true; // native shell / full chrome UI — trusted
-  const caps = TOOL_CAPS[tool];
+  const caps = Object.hasOwn(TOOL_CAPS, tool) ? TOOL_CAPS[tool] : undefined;
   if (!caps) return true; // unknown tool → don't break it
   if (COMMON.some((c) => match(c, method))) return true;
   return caps.some((c) => match(c, method));
