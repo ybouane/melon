@@ -142,6 +142,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 WebAutoFill.shared.run(kind, in: host, at: NSPoint(x: 160, y: 120))
             }
         }
+        // Dev: --melon-test-ctxmenu <out> --melon-test-ctxmenu-points "x,y;x,y" right-clicks each point of the active
+        // page (its own top-left points) after --melon-eval-delay + 1 s, writes each context menu's items (submenus
+        // indented) to <out>, and closes it. Events go to this window only.
+        if let out = Self.argValue("--melon-test-ctxmenu") {
+            let points = (Self.argValue("--melon-test-ctxmenu-points") ?? "100,100").split(separator: ";").map {
+                let v = $0.split(separator: ",").compactMap { Double($0) }
+                return NSPoint(x: v.first ?? 100, y: v.count > 1 ? v[1] : 100)
+            }
+            let delay = (Self.argValue("--melon-eval-delay").flatMap { Double($0) } ?? 5.5) + 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                self?.dumpContextMenus(at: points, to: out)
+            }
+        }
         // Dev: --melon-clearexts removes loaded extensions (cleans up test installs).
         if CommandLine.arguments.contains("--melon-clearexts"), #available(macOS 15.4, *) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
@@ -792,10 +805,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         case "hover-url":        browser.hoveredLink = url   // engine UpdateTargetURL → bottom-left link pill
         case "inspect":       if let id = browser.activeTabId { browser.hostView?.openDevTools(for: id) }
         case "opensplit":     if let u = URL(string: url) { browser.openInSplitWithCurrent(u) }
+        case "open-private":  if let u = URL(string: url) { openInPrivateWindow(u) }
+        // Search the web for “…” (url = the selected text), with the engine chosen in Settings.
+        case "search":        if !url.isEmpty { browser.newTab(url: Prefs.shared.searchURL(url)) }
+        case "translate":     translatePageCommand(nil)
         case "print":         printCommand(nil)
         // AutoFill ▸ … on a page's text field (url = "x,y", the click in the web view), and a text field taking focus
         // (the engine's focus tracking; Melon then checks for a verification-code field). Both act on the tab in front.
-        case "autofill-contact", "autofill-password", "autofill-code", "autofill-card":
+        case "autofill-contact", "autofill-password", "autofill-card":
             guard let id = browser.activeTabId, let host = browser.host(for: id),
                   let kind = WebAutoFill.Kind(rawValue: String(action.dropFirst("autofill-".count))) else { break }
             let xy = url.split(separator: ",").compactMap { Double($0) }
@@ -1484,6 +1501,49 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         wc.showWindow(nil); wc.window?.makeKeyAndOrderFront(nil)
         wc.applyWindowLayout()
         DispatchQueue.main.async { wc.showCommandBar(.editURL) }
+    }
+
+    /// Dev (--melon-test-ctxmenu): right-click each point of the active page and record the menu that opens.
+    private func dumpContextMenus(at points: [NSPoint], to out: String) {
+        guard let window, let id = browser.activeTabId, let host = browser.host(for: id) else { return }
+        var text = ""
+        func dump(_ m: NSMenu, _ depth: Int) {
+            for item in m.items {
+                text += String(repeating: "    ", count: depth) + (item.isSeparatorItem ? "---" : item.title + (item.isEnabled ? "" : "  (disabled)")) + "\n"
+                if let sub = item.submenu { dump(sub, depth + 1) }
+            }
+        }
+        let token = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
+            guard let m = note.object as? NSMenu, m.supermenu == nil else { return }
+            MainActor.assumeIsolated { dump(m, 0) }
+            let t = Timer(timeInterval: 0.2, repeats: false) { _ in m.cancelTracking() }
+            RunLoop.current.add(t, forMode: .eventTracking)
+        }
+        let view = host.view
+        for p in points {
+            text += "== \(Int(p.x)),\(Int(p.y))\n"
+            let inView = NSPoint(x: p.x, y: view.isFlipped ? p.y : view.bounds.height - p.y)
+            let at = view.convert(inView, to: nil)
+            for type in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
+                if let e = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                    window.sendEvent(e)
+                }
+            }
+            // The renderer answers asynchronously; give the menu time to open and close before the next point.
+            RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        }
+        NotificationCenter.default.removeObserver(token)
+        try? text.write(toFile: out, atomically: true, encoding: .utf8)
+    }
+
+    /// Open Link in Private Window (a page's context menu): a new private window showing that link.
+    func openInPrivateWindow(_ url: URL) {
+        let wc = MainWindowController(role: .privateBrowsing)
+        AppDelegate.extraWindows.append(wc)
+        wc.showWindow(nil); wc.window?.makeKeyAndOrderFront(nil)
+        wc.applyWindowLayout()
+        DispatchQueue.main.async { wc.browser.newTab(url: url) }
     }
 
     /// File ▸ Open File… — pick a local file and open it in a new tab (file:// — works on both the
