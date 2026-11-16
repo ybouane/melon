@@ -328,8 +328,17 @@ final class ImportViewModel: ObservableObject {
         profileMap = [:]
         importedSpaces = []
         if let model {
+            await model.refresh()
             starterSpaces = model.spaces.map(\.id)
             starterProfiles = await model.client.tryCall("profiles.list", params: [:], as: [ProfileInfo].self) ?? []
+            // A new install has no Space yet (the sidebar only shows "Melon" in its place). What goes into a Space comes
+            // into a first one, made now, unless Arc's own Spaces are coming.
+            let needsSpace: Set<ImportKind> = [.tabs, .bookmarks, .passwords, .cookies, .extensions]
+            if model.spaces.isEmpty, !p.requested.isDisjoint(with: needsSpace), !(source == .arc && p.requested.contains(.spaces)) {
+                let id = UUID().uuidString.lowercased()
+                model.createSpace(id: id, name: "Melon", folder: nil, icon: "🍉")
+                if await waitForSpaces([id]) { spaceId = id }
+            }
         }
         for k in orderedKinds where p.requested.contains(k) {
             steps[k] = .working
@@ -374,6 +383,8 @@ final class ImportViewModel: ObservableObject {
             case .spaces:
                 guard let arc = p.arc else { steps[k] = .failed("Arc's sidebar wasn't found."); continue }
                 let r = await importArc(arc, profiles: chosen)
+                // Bookmarks and the rest go into these Spaces next: wait for the Core to have them.
+                _ = await waitForSpaces(importedSpaces)
                 imported[k] = r.spaces
                 steps[k] = .done("\(r.spaces) \(r.spaces == 1 ? "Space" : "Spaces")" + (r.updated > 0 ? ", \(r.updated) refreshed" : "")
                                  + ", \(r.tabs.formatted()) tabs" + (r.moved > 0 ? ", \(r.moved.formatted()) moved out of Favorites" : ""))
@@ -624,14 +635,18 @@ final class ImportViewModel: ObservableObject {
     /// From the first-run guide, once Arc's Spaces are in: Melon's starter Spaces and the profiles nothing uses any more
     /// go, so only what was brought over is left. Nothing goes when no Space came over (the import failed, or the
     /// browser has none), and a profile still in use stays.
-    private func dropStarter(spacesOK: Bool) async {
-        guard let model, spacesOK, !importedSpaces.isEmpty else { return }
-        // The new Spaces reach the Core a moment after they're asked for.
-        for _ in 0..<50 where !Set(importedSpaces).isSubset(of: Set(model.spaces.map(\.id))) {
+    /// Waits (up to 5 s) for Spaces asked of the Core to be in the model; whether they all are.
+    private func waitForSpaces(_ ids: [String]) async -> Bool {
+        guard let model else { return false }
+        for _ in 0..<50 where !Set(ids).isSubset(of: Set(model.spaces.map(\.id))) {
             try? await Task.sleep(nanoseconds: 100_000_000)
             await model.refresh()
         }
-        guard Set(importedSpaces).isSubset(of: Set(model.spaces.map(\.id))) else { return }
+        return Set(ids).isSubset(of: Set(model.spaces.map(\.id)))
+    }
+
+    private func dropStarter(spacesOK: Bool) async {
+        guard let model, spacesOK, !importedSpaces.isEmpty, await waitForSpaces(importedSpaces) else { return }
         let imported = Set(importedSpaces)
         if let first = importedSpaces.first, !imported.contains(model.activeSpaceId ?? "") { model.activeSpaceId = first }
         for id in starterSpaces where !imported.contains(id) {
