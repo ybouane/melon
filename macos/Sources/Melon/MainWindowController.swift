@@ -319,6 +319,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // stuck in beforeunload, a page that keeps opening alerts, a hung page, the Shortcuts web priorities, and
         // finally quitting (Stay keeps Melon open, Leave quits). Dialogs are answered by the test; with
         // MELON_TEST_SHOTS=<dir> each one is captured first. Results go to the log as "close-test:" lines.
+        // Dev: --melon-test-close-asleep closes the active tab when the tab that takes its place is asleep (not loaded).
+        if CommandLine.arguments.contains("--melon-test-close-asleep") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self else { return }
+                let a = self.pageTab("<title>Sleeping tab</title><h1 style='font:80px sans-serif'>AAA sleeping tab</h1>")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    let b = self.pageTab("<title>Closing tab</title><h1 style='font:80px sans-serif'>BBB closing tab</h1>")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                        self.browser.hibernate(a)
+                        NSLog("[Melon] close-asleep: a asleep=%@ active is b=%@", self.browser.isAsleep(a) ? "yes" : "no", self.browser.activeTabId == b ? "yes" : "no")
+                        self.browser.requestCloseTab(b)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                            NSLog("[Melon] close-asleep: active is a=%@ a loaded=%@", self.browser.activeTabId == a ? "yes" : "no", self.browser.isAsleep(a) ? "no" : "yes")
+                        }
+                    }
+                }
+            }
+        }
         if CommandLine.arguments.contains("--melon-test-close") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.runCloseTest() }
         }

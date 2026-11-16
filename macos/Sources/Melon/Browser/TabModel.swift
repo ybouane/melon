@@ -807,6 +807,7 @@ final class BrowserModel: ObservableObject {
             if activeTabId == id {
                 let pool = visibleTabs.filter { $0.id != id }
                 if let next = paneOrder.first ?? pool.last?.id {
+                    wakeIfNeeded(next)            // the tab taking over may be asleep (restored, not opened yet)
                     activeTabId = next
                 } else {
                     paneOrder = []; activeTabId = nil; refreshContent(); persistSession(); return
@@ -836,6 +837,7 @@ final class BrowserModel: ObservableObject {
             // start-state in the content area rather than auto-creating a melon://start tab.
             let pool = visibleTabs
             if let next = paneOrder.first ?? pool.last?.id {
+                wakeIfNeeded(next)                // the tab taking over may be asleep (restored, not opened yet)
                 activeTabId = next
             } else {
                 paneOrder = []; activeTabId = nil; refreshContent(); persistSession()
@@ -1318,6 +1320,7 @@ final class BrowserModel: ObservableObject {
         guard panes.count < PaneNode.maxPanesPerAxis else { NSSound.beep(); return }   // ≤4 panes per row
         let at = max(0, min(index ?? panes.count, panes.count))
         panes.insert(id, at: at)
+        for p in panes { wakeIfNeeded(p) }   // a pane can't show a tab that's asleep
         paneOrder = panes
         bindSplitGroup(paneOrder)
         splitFractions = []
