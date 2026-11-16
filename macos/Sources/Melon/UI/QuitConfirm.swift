@@ -37,6 +37,14 @@ enum QuitConfirm {
         }
         hud.dismiss(after: 1.2)
     }
+
+    /// Dev: `--melon-test-quithud` shows the notice for a few seconds without quitting (screenshots).
+    static func showTestHUD(for seconds: TimeInterval = 6) {
+        let hud = QuitHUD()
+        hud.present()
+        hud.dismiss(after: seconds)
+        NSLog("[Melon] test quit HUD shown, window %d", hud.windowNumber)
+    }
 }
 
 /// The notice in the middle of the screen while ⌘Q is held.
@@ -61,14 +69,27 @@ private final class QuitHUD {
         blur.material = .hudWindow
         blur.blendingMode = .behindWindow
         blur.state = .active
-        blur.wantsLayer = true
-        blur.layer?.cornerRadius = 14
-        blur.layer?.cornerCurve = .continuous
-        blur.layer?.masksToBounds = true
+        // The rounded shape goes in the effect view's mask image, not a layer corner radius: the window server
+        // draws a behind-window blur (and the window's shadow) from the mask, so with a layer radius the glass was
+        // clipped but its shadow stayed a square.
+        blur.maskImage = Self.roundedMask(radius: 14)
         label.frame.origin = NSPoint(x: (size.width - label.frame.width) / 2, y: (size.height - label.frame.height) / 2)
         blur.addSubview(label)
         panel.contentView = blur
         panel.setAccessibilityLabel("Hold Command Q to quit")
+    }
+
+    /// A stretchable rounded rectangle (continuous corners) for an effect view's mask.
+    private static func roundedMask(radius r: CGFloat) -> NSImage {
+        let edge = r * 2 + 1
+        let image = NSImage(size: NSSize(width: edge, height: edge), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: r, left: r, bottom: r, right: r)
+        image.resizingMode = .stretch
+        return image
     }
 
     func present() {
@@ -78,11 +99,14 @@ private final class QuitHUD {
         }
         panel.alphaValue = 1
         panel.orderFrontRegardless()
+        panel.invalidateShadow()
         NSAccessibility.post(element: panel, notification: .announcementRequested,
                              userInfo: [.announcement: "Hold Command Q to quit", .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
     func close() { panel.orderOut(nil) }
+
+    var windowNumber: Int { panel.windowNumber }
 
     func dismiss(after delay: TimeInterval) {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [panel] in
