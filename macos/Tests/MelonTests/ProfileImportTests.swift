@@ -289,6 +289,45 @@ final class ProfileImportTests: XCTestCase {
         XCTAssertNotEqual(ProfileImport.stableUUID("arc", "s1"), ProfileImport.stableUUID("arc", "s2"))
     }
 
+    /// Arc's real layout: Favorites live in the top-apps containers (one per profile), each Space's pinned container holds
+    /// its pinned tabs, folders and splits, and the unpinned one Today. Only the top-apps tabs are Favorites.
+    func testArcFavoritesPinnedAndTodayAcrossSpaces() throws {
+        func tab(_ id: String, _ parent: String) -> String {
+            #""\#(id)",{"id":"\#(id)","parentID":"\#(parent)","childrenIds":[],"data":{"tab":{"savedURL":"https://\#(id.lowercased()).test/","savedTitle":"\#(id)"}}}"#
+        }
+        func box(_ id: String, _ kids: [String], _ data: String = #"{"itemContainer":{}}"#) -> String {
+            #""\#(id)",{"id":"\#(id)","title":"\#(id)","childrenIds":[\#(kids.map { "\"\($0)\"" }.joined(separator: ","))],"data":\#(data)}"#
+        }
+        let custom = #"{"custom":{"_0":{"directoryBasename":"Profile 1","machineID":"M"}}}"#
+        let items = [
+            box("TOPD", ["F1", "F2"]), tab("F1", "TOPD"), tab("F2", "TOPD"),
+            box("TOPC", ["F3"]), tab("F3", "TOPC"),
+            box("PA", ["P1", "P2", "L1", "SP1"]), tab("P1", "PA"), tab("P2", "PA"),
+            box("L1", ["P3"], #"{"list":{}}"#), tab("P3", "L1"),
+            box("SP1", ["P4", "P5"], #"{"splitView":{}}"#), tab("P4", "SP1"), tab("P5", "SP1"),
+            box("UA", ["T1", "T2", "SP2"]), tab("T1", "UA"), tab("T2", "UA"),
+            box("SP2", ["T3"], #"{"splitView":{}}"#), tab("T3", "SP2"),
+            box("PB", ["P6"]), tab("P6", "PB"), box("UB", ["T4"]), tab("T4", "UB"),
+        ].joined(separator: ",")
+        let json = #"""
+        {"sidebar":{"containers":[{"global":{}},{"topAppsContainerIDs":[{"default":{}},"TOPD",\#(custom),"TOPC"],
+          "spaces":["SA",{"id":"SA","title":"Alpha","profile":{"default":{}},"containerIDs":["pinned","PA","unpinned","UA"]},
+                    "SB",{"id":"SB","title":"Beta","profile":\#(custom),"containerIDs":["pinned","PB","unpinned","UB"]}],
+          "items":[\#(items)]}]}}
+        """#
+        let arc = try ProfileImport.parseArcSidebar(Data(json.utf8))
+        XCTAssertEqual(arc.spaces.map(\.title), ["Alpha", "Beta"])
+        let (a, b) = (arc.spaces[0], arc.spaces[1])
+        XCTAssertEqual(arc.favorites(for: a).map(\.id), ["F1", "F2"])
+        XCTAssertEqual(arc.favorites(for: b).map(\.id), ["F3"])
+        XCTAssertEqual(a.pinnedTabs.map(\.id), ["P1", "P2", "P3", "P4", "P5"])
+        XCTAssertEqual(a.open.map(\.id), ["T1", "T2", "T3"])
+        XCTAssertEqual(b.pinnedTabs.map(\.id), ["P6"])
+        XCTAssertEqual(b.open.map(\.id), ["T4"])
+        let favorites = Set(arc.allFavorites.map(\.id)), pinned = Set(arc.spaces.flatMap(\.pinnedTabs).map(\.id))
+        XCTAssertTrue(favorites.isDisjoint(with: pinned))
+    }
+
     func testAllProfilesInOnePass() throws {
         let userData = tmp.appendingPathComponent("Library/Application Support/Google/Chrome")
         func bookmarks(_ url: String) -> Data {
