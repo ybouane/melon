@@ -40,11 +40,12 @@ enum OmniRow {
 ///   • three or more letters that start a command's name or one of its words ("term" → New Terminal) — the command.
 ///   • anything else — search the web for the query.
 ///
-/// After the top hit, in this order:
-///   1. matching open tabs, up to 3 — the 10 most recently used tabs outrank the rest; the current tab is left out;
-///   2. search: the typed query (unless it is the top hit), then the engine's suggestions (up to 4, 2 for questions);
-///   3. Quick Ask, when the query is two or more words and not already asked at the top;
-///   4. matching history pages not open in a tab, up to 4, by match strength then visits and recency;
+/// After the top hit, in this order (measured against Arc, 2026-11):
+///   1. the typed search, unless it is the top hit (Arc keeps it second too);
+///   2. matching open tabs, up to 3 — the 10 most recently used tabs outrank the rest; the current tab is left out;
+///   3. for one word: matching history pages (up to 4, by match strength then visits and recency), then the engine's
+///      suggestions (up to 4); for several words the other way round (2 suggestions for a question);
+///   4. Quick Ask, when the query is two or more words and not already asked at the top;
 ///   5. matching commands (up to 3) and project files (up to 4).
 ///
 /// Matching: a one- or two-letter query only matches the start of a host or of a word (so "g" doesn't pull in every
@@ -114,20 +115,28 @@ enum OmniRanking {
         var rows: [OmniRow] = [top]
         @discardableResult func add(_ r: OmniRow) -> Bool { if used.insert(r.key).inserted { rows.append(r); return true }; return false }
         if isURL { add(.peek(q)) }
+        // As in Arc: the typed search is always right under the top hit, so "search for exactly this" is one ↓ away.
+        add(.search(q, suggested: false))
         var n = 0
         for t in tabHits where n < maxTabs { if add(.item(t)) { n += 1 } }
-        add(.search(q, suggested: false))
-        if !isURL {
-            n = 0
+        func history() {
+            var n = 0
+            for h in historyHits where n < maxHistory { if add(.item(h)) { n += 1 } }
+        }
+        func suggestions() {
+            guard !isURL else { return }
+            var n = 0
             // A suggestion that only differs from the query by case, spacing or punctuation is the same search.
             for s in input.suggestions where n < (asks ? 2 : maxSuggestions) && same(s) != same(q) {
                 if add(.search(s, suggested: true)) { n += 1 }
             }
-            // A single word is rarely a question: an Ask row under it is noise.
-            if input.canAsk, q.contains(where: { $0.isWhitespace }) { add(.ask(q)) }
         }
-        n = 0
-        for h in historyHits where n < maxHistory { if add(.item(h)) { n += 1 } }
+        // One word is usually a place you've been (Arc lists the pages before the suggestions); several words are
+        // usually a search, where the engine's suggestions are worth more than pages that merely contain the words.
+        let multiWord = q.contains(where: { $0.isWhitespace })
+        if multiWord { suggestions(); history() } else { history(); suggestions() }
+        // A single word is rarely a question: an Ask row under it is noise.
+        if input.canAsk, !isURL, multiWord { add(.ask(q)) }
         for c in commandHits.prefix(maxCommands) { add(.item(c)) }
         for f in input.files.prefix(maxFiles) { add(.item(f)) }
         return rows

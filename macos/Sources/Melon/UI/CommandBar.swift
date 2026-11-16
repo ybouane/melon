@@ -231,7 +231,8 @@ private struct CommandBarView: View {
         commands = candidates.filter { $0.kind == .command }
     }
 
-    static let width: CGFloat = 680
+    /// Arc's command bar, measured: 764 points wide, a 63-point input row with 20-point text, 45-point rows 5 apart.
+    static let width: CGFloat = 760
     static let maxVisibleRows = 9
 
     var body: some View {
@@ -309,12 +310,12 @@ private struct CommandBarView: View {
                 Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.textMuted)
                     .frame(width: 22)
                 TextField("Search or enter address…", text: $text)   // only shown while empty, i.e. when typing a new address
-                    .textFieldStyle(.plain).font(.system(size: 19)).foregroundStyle(Theme.text)
+                    .textFieldStyle(.plain).font(.system(size: 20)).foregroundStyle(Theme.text)
                     .focused($focused).onSubmit(runSelected)
                     .accessibilityLabel(mode == .newTab ? "Search or enter address" : "Edit address")
                     .accessibilityHint("Type, then use Up and Down to choose a suggestion and Return to open it. Escape closes.")
             }
-            .padding(.horizontal, 20).frame(height: 58)
+            .padding(.horizontal, 20).frame(height: 62)
 
             let rows = allRows
             if !rows.isEmpty {
@@ -448,8 +449,8 @@ private struct SectionHeader: View {
 }
 
 private struct Row: View {
-    static let height: CGFloat = 40
-    static let gap: CGFloat = 2
+    static let height: CGFloat = 44
+    static let gap: CGFloat = 4
     static let inset: CGFloat = 8
     let row: BarRow
     let highlighted: Bool
@@ -481,7 +482,7 @@ private struct Row: View {
                     HStack(spacing: 8) {
                         title
                         if let u = shownURL, u != c.title {
-                            Text(u).font(.system(size: 13)).foregroundStyle(subColor).lineLimit(1)
+                            Text("— " + u).font(.system(size: 13)).foregroundStyle(subColor).lineLimit(1)
                         }
                     }
                     title
@@ -499,7 +500,7 @@ private struct Row: View {
     }
 
     private var title: some View {
-        Text(c.title).font(.system(size: 14, weight: highlighted ? .medium : .regular))
+        Text(c.title).font(.system(size: 14, weight: highlighted ? .semibold : .medium))
             .foregroundStyle(titleColor).lineLimit(1)
     }
 

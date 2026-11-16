@@ -59,8 +59,8 @@ final class OmniRankingTests: XCTestCase {
     func testOneLetterGoesToTheMatchingSiteAndKeepsSearchHigh() {
         let r = titles("g")
         XCTAssertEqual(r.first, "tab:GitHub")           // github.com is open: switch to it
-        XCTAssertEqual(r[1], "tab:Old tab about gardening")   // its host starts with g too (not recent: after GitHub)
-        XCTAssertEqual(r[2], "search:g")
+        XCTAssertEqual(r[1], "search:g")                 // the typed search right under the top hit, as in Arc
+        XCTAssertEqual(r[2], "tab:Old tab about gardening")   // its host starts with g too (not recent: after GitHub)
         XCTAssertFalse(r.contains("tab:Hacker News"))   // "https" doesn't make every page match
     }
 
@@ -82,12 +82,13 @@ final class OmniRankingTests: XCTestCase {
 
     func testRecentTabsComeBeforeSearchAndHistoryAfter() {
         let r = titles("news", suggestions: ["news today", "news"])
-        XCTAssertEqual(r.first, "tab:Hacker News")       // a recent tab whose host starts with the word
-        let search = r.firstIndex(of: "search:news")!
-        XCTAssertEqual(r[search + 1], "suggest:news today")
+        XCTAssertEqual(Array(r.prefix(3)), ["tab:Hacker News", "search:news", "suggest:news today"])
         XCTAssertFalse(r.contains("suggest:news"))       // the typed query isn't repeated as a suggestion
         XCTAssertFalse(r.contains("ask:news"))           // one word: no Ask row
         XCTAssertTrue(titles("swift ui").contains("ask:swift ui"))
+        // Several words: suggestions before pages.
+        let sw = titles("swift ui", suggestions: ["swift ui tutorial"])
+        XCTAssertLessThan(sw.firstIndex(of: "suggest:swift ui tutorial")!, sw.firstIndex(of: "history:SwiftUI | Apple Developer Documentation")!)
     }
 
     func testPlainWordsSearchFirst() {
@@ -111,7 +112,7 @@ final class OmniRankingTests: XCTestCase {
         XCTAssertEqual(titles("localhost:3000").first, "go:localhost:3000")
         XCTAssertEqual(titles("chrome://flags").first, "go:chrome://flags")
         // An open page typed as an address still offers its tab right after.
-        XCTAssertEqual(Array(titles("github.com").prefix(3)), ["go:github.com", "peek:github.com", "tab:GitHub"])
+        XCTAssertEqual(Array(titles("github.com").prefix(4)), ["go:github.com", "peek:github.com", "search:github.com", "tab:GitHub"])
     }
 
     func testCommandsByName() {
@@ -140,7 +141,9 @@ final class OmniRankingTests: XCTestCase {
         XCTAssertEqual(r.filter { $0.hasPrefix("tab:") }.count, 4)   // the top hit + 3
         XCTAssertEqual(r.filter { $0.hasPrefix("suggest:") }.count, OmniRanking.maxSuggestions)
         XCTAssertEqual(r.filter { $0.hasPrefix("history:") }.count, OmniRanking.maxHistory)
-        XCTAssertEqual(Array(r.prefix(4)), ["tab:Docs 0", "tab:Docs 1", "tab:Docs 2", "tab:Docs 3"])
+        XCTAssertEqual(Array(r.prefix(5)), ["tab:Docs 0", "search:docs", "tab:Docs 1", "tab:Docs 2", "tab:Docs 3"])
+        // One word: the pages come before the suggestions.
+        XCTAssertLessThan(r.firstIndex { $0.hasPrefix("history:") }!, r.firstIndex { $0.hasPrefix("suggest:") }!)
     }
 
     func testKeysAreStableAndUnique() {
