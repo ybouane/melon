@@ -231,3 +231,13 @@ test("git.checkout rejects option-like branch names over RPC", async () => {
   assert.equal(r.ok, false);
   assert.match(r.error.message, /invalid branch/);
 });
+
+test("capabilities: an unknown tool origin gets only the common Space context", async () => {
+  const { isAllowed } = await import("../src/capabilities.js");
+  assert.equal(isAllowed("not-a-tool", "spaces.list"), true);
+  assert.equal(isAllowed("not-a-tool", "fs.read"), false);
+  assert.equal(isAllowed("not-a-tool", "secrets.get"), false);
+  assert.equal(isAllowed("not-a-tool", "pty.create"), false);
+  assert.equal(isAllowed("editor", "fs.read"), true);
+  assert.equal(isAllowed(null, "secrets.get"), true);
+});

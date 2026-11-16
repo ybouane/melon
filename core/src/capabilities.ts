@@ -8,8 +8,8 @@
  *
  * Trust model: requests with NO tool identity (the native Swift shell, or the full first-party chrome UI
  * at `melon://app/`) are TRUSTED and get full access. A request that DOES carry a tool identity is
- * restricted to that tool's allowlist. Unknown tools fail OPEN (forward-compat — a new tool is never broken
- * by an out-of-date allowlist here); only KNOWN tools are enforced.
+ * restricted to that tool's allowlist. An unknown tool gets only the COMMON read-only context: a new tool must be
+ * added below before it can reach files, terminals or secrets.
  */
 import type { RpcMethodName } from "@melon/rpc-protocol";
 
@@ -41,6 +41,7 @@ const TOOL_CAPS: Record<string, Cap[]> = {
   docs: [/^fs\./, /^search\./],
   logs: [/^fs\./, "activity.snapshot"],
   preview: [/^fs\./, "pty.create"],
+  browser: [],
   // The studios edit pixels the shell hands them; they need nothing beyond the common Space context.
   screenshot: [],
   videostudio: [],
@@ -81,9 +82,8 @@ export function toolFromReferer(referer?: string): string | null {
 export function isAllowed(tool: string | null, method: string): boolean {
   if (!tool) return true; // native shell / full chrome UI — trusted
   const caps = Object.hasOwn(TOOL_CAPS, tool) ? TOOL_CAPS[tool] : undefined;
-  if (!caps) return true; // unknown tool → don't break it
   if (COMMON.some((c) => match(c, method))) return true;
-  return caps.some((c) => match(c, method));
+  return caps ? caps.some((c) => match(c, method)) : false; // unknown tool → common context only
 }
 
 function match(c: Cap, method: string): boolean {
