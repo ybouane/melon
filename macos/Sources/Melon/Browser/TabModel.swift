@@ -806,6 +806,13 @@ final class BrowserModel: ObservableObject {
         }
     }
 
+    /// The tab that takes over when the active one closes: the most recently used tab left among `pool` (Arc and
+    /// Chrome go back to where you were), else the last one in the list.
+    private func successor(closing id: UUID, among pool: [TabInfo]) -> UUID? {
+        let ids = Set(pool.map(\.id)).subtracting([id])
+        return mru.first(where: ids.contains) ?? pool.last(where: { $0.id != id })?.id
+    }
+
     /// removing them. Pass `force: true` (right-click ▸ Remove) to actually delete a pinned favorite.
     func closeTab(_ id: UUID, force: Bool = false) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
@@ -816,7 +823,7 @@ final class BrowserModel: ObservableObject {
             paneOrder.removeAll { $0 == id }
             if activeTabId == id {
                 let pool = visibleTabs.filter { $0.id != id }
-                if let next = paneOrder.first ?? pool.last?.id {
+                if let next = paneOrder.first ?? successor(closing: id, among: pool) {
                     wakeIfNeeded(next)            // the tab taking over may be asleep (restored, not opened yet)
                     activeTabId = next
                 } else {
@@ -839,6 +846,7 @@ final class BrowserModel: ObservableObject {
         hosts[id] = nil
         recordedURL[id] = nil; waking.remove(id)
         tabThumbnails[id] = nil
+        mru.removeAll { $0 == id }
         extClosed(id)
         paneOrder.removeAll { $0 == id }
         if activeTabId == id {
@@ -846,7 +854,7 @@ final class BrowserModel: ObservableObject {
             // back to tabs from other Spaces (strict scoping) — if the Space is now empty, show the
             // start-state in the content area rather than auto-creating a melon://start tab.
             let pool = visibleTabs
-            if let next = paneOrder.first ?? pool.last?.id {
+            if let next = paneOrder.first ?? successor(closing: id, among: pool) {
                 wakeIfNeeded(next)                // the tab taking over may be asleep (restored, not opened yet)
                 activeTabId = next
             } else {
@@ -901,7 +909,7 @@ final class BrowserModel: ObservableObject {
         paneOrder.removeAll { $0 == id }
         if activeTabId == id {
             let pool = visibleTabs.filter { $0.id != id && hosts[$0.id] != nil }
-            if let next = paneOrder.first ?? pool.last?.id {
+            if let next = paneOrder.first ?? successor(closing: id, among: pool) {
                 activeTabId = next
             } else {
                 paneOrder = []; activeTabId = nil; refreshContent(); return
