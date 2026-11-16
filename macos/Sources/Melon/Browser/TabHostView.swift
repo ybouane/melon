@@ -170,6 +170,11 @@ final class TabHostView: NSView {
 
     func show(panes newPanes: [(UUID, NSView)], focused: UUID?, tree: PaneNode?) {
         guard let browser else { return }
+        // Swap tabs in one frame. Hiding and showing the panes would otherwise run Core Animation's implicit fade on the
+        // web content's layers: both tabs half-transparent mid-switch, with the windows behind showing through the glass.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         let ids = newPanes.map { $0.0 }
         let live = Set(browser.tabs.map { $0.id })
         // A pane that's no longer the active one is KEPT MOUNTED BUT HIDDEN if its tab still exists —
