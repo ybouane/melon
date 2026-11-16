@@ -163,6 +163,8 @@ export interface ConnectOptions {
   heartbeatMs?: number;
   connectTimeoutMs?: number;
   clientName?: string;
+  /** A session just issued by pairing: used instead of a fresh key challenge. */
+  session?: SessionInfo;
 }
 
 export class EnvironmentClient extends EventEmitter<ClientEvents> {
@@ -208,7 +210,10 @@ export class EnvironmentClient extends EventEmitter<ClientEvents> {
     if (t.tlsFingerprint && this.identity.tlsFingerprint && this.identity.tlsFingerprint !== t.tlsFingerprint) {
       throw new RpcError("environment_mismatch", "TLS certificate differs from the one announced by the environment");
     }
-    this.session = await openSession(t, this.o.deviceId, this.identity.environmentId, this.o.device);
+    this.session =
+      this.o.session && this.o.session.expiresAt > Date.now()
+        ? this.o.session
+        : await openSession(t, this.o.deviceId, this.identity.environmentId, this.o.device);
     await this.openSocket();
     this.scheduleRenew();
   }

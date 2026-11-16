@@ -387,28 +387,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       }
       // SSH-authenticated pairing: ask the host to mint a one-time token BOUND to this device's public key. SSH proves
       // the user may administer the host; the application session is still established by the device-key protocol.
-      const out = await l.remote([
-        "pair",
-        "--json",
-        "--ttl",
-        "120",
-        "--bind",
-        this.device.publicKey,
-        "--label",
-        `ssh:${this.device.name}`,
-      ]);
-      if (out.code !== 0)
-        throw new RpcError(
-          "unavailable",
-          `could not create a pairing token on ${host}: ${out.stderr.trim().slice(-200)}`,
-        );
-      const info = JSON.parse(
-        out.stdout
-          .trim()
-          .split("\n")
-          .filter((x) => x.startsWith("{"))
-          .pop() ?? "{}",
-      ) as { environmentId: string; fingerprint: string; token: string; name?: string };
+      const info = await l.sshPairingToken();
       const paired = await pairDevice(
         target,
         { environmentId: info.environmentId, fingerprint: info.fingerprint },
@@ -421,6 +400,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         name: o.name ?? info.name ?? host,
         fingerprint: paired.identity.fingerprint,
         deviceId: paired.deviceId,
+        devicePublicKey: this.device.publicKey,
         coreVersion: paired.identity.coreVersion,
         managedBy: paired.identity.managedBy,
       };
@@ -466,6 +446,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       ? {
           ...prev,
           deviceId: paired.deviceId,
+          devicePublicKey: this.device.publicKey,
           fingerprint: paired.identity.fingerprint,
           routes: [...prev.routes.filter((r) => r.url !== base), route],
         }
@@ -474,6 +455,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
           name: name ?? u.searchParams.get("n") ?? u.host,
           fingerprint: paired.identity.fingerprint,
           deviceId: paired.deviceId,
+          devicePublicKey: this.device.publicKey,
           routes: [route],
           createdAt: Date.now(),
           coreVersion: paired.identity.coreVersion,
@@ -515,6 +497,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       ? {
           ...prev,
           deviceId: paired.deviceId,
+          devicePublicKey: this.device.publicKey,
           fingerprint: paired.identity.fingerprint,
           routes: [...prev.routes.filter((r) => r.kind !== "relay"), route],
         }
@@ -523,6 +506,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
           name: o.name ?? o.url,
           fingerprint: paired.identity.fingerprint,
           deviceId: paired.deviceId,
+          devicePublicKey: this.device.publicKey,
           routes: [route],
           createdAt: Date.now(),
           coreVersion: paired.identity.coreVersion,
@@ -582,6 +566,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       ? {
           ...prev,
           deviceId: paired.deviceId,
+          devicePublicKey: this.device.publicKey,
           fingerprint: paired.identity.fingerprint,
           routes: [...prev.routes.filter((r) => r.id !== route.id), route],
         }
@@ -590,6 +575,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
           name: name ?? u.searchParams.get("n") ?? envId,
           fingerprint: paired.identity.fingerprint,
           deviceId: paired.deviceId,
+          devicePublicKey: this.device.publicKey,
           routes: [route],
           createdAt: Date.now(),
           coreVersion: paired.identity.coreVersion,

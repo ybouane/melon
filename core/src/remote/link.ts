@@ -13,7 +13,8 @@ import {
   type StreamFrame,
 } from "@melon/rpc-protocol";
 import type { DeviceIdentity } from "./device.js";
-import { EnvironmentClient, checkIdentity, fetchIdentity, type LinkTarget } from "./connection.js";
+import { EnvironmentClient, checkIdentity, fetchIdentity, pairDevice, type LinkTarget } from "./connection.js";
+import type { SessionInfo } from "@melon/rpc-protocol";
 import { NetworkWatcher, sortRoutes } from "./routes.js";
 import { RelayDialer, isRelayDialUrl } from "./relay.js";
 import {
@@ -38,6 +39,8 @@ export interface EnvRecord {
   name: string;
   fingerprint: string;
   deviceId: string;
+  /** The device key `deviceId` was paired with; a different current key means this Mac must pair again. */
+  devicePublicKey?: string;
   routes: RouteConfig[];
   sshHost?: string;
   remoteHome?: string;
@@ -235,8 +238,29 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     }
   }
 
-  private async connectVia(route: RouteConfig, target: LinkTarget): Promise<EnvironmentClient> {
-    const c = new EnvironmentClient({
+  private async connectVia(route: RouteConfig, target: LinkTarget, paired?: SessionInfo): Promise<EnvironmentClient> {
+    // This Mac's device key changed since it paired (its private key could not be read back, so a new one was made):
+    // the host would refuse every session. Over SSH, pair again right away instead of failing forever.
+    let session = paired;
+    const keyChanged = !!this.rec.devicePublicKey && this.rec.devicePublicKey !== this.lc.device.publicKey;
+    if (!session && keyChanged && this.canRepairOverSsh(route))
+      session = await this.repairOverSsh(target, "this Mac's device key changed");
+    const c = this.newClient(target, session);
+    let gap = false;
+    c.on("gap", () => (gap = true));
+    try {
+      await c.connect();
+    } catch (e) {
+      // Older records don't know their key: a refused session over SSH is the same situation. Re-pair once, retry.
+      if (session || (e as RpcError).code !== "unauthenticated" || !this.canRepairOverSsh(route)) throw e;
+      c.close();
+      return this.connectVia(route, target, await this.repairOverSsh(target, "the host refused this Mac's session"));
+    }
+    return this.adopt(c, route, () => gap);
+  }
+
+  private newClient(target: LinkTarget, session?: SessionInfo): EnvironmentClient {
+    return new EnvironmentClient({
       target,
       pin: { environmentId: this.rec.environmentId, fingerprint: this.rec.fingerprint },
       deviceId: this.rec.deviceId,
@@ -244,10 +268,60 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
       resumeFromSeq: this.rec.lastSeq,
       epoch: this.rec.epoch,
       clientName: "melon-core",
+      session,
     });
-    let gap = false;
-    c.on("gap", () => (gap = true));
-    await c.connect();
+  }
+
+  private canRepairOverSsh(route: RouteConfig): boolean {
+    return route.kind === "ssh" && !!this.rec.sshHost && !this.rec.environmentId.startsWith("pending:");
+  }
+
+  /** Mint a pairing token on the host over SSH, bound to this Mac's current device key (SSH proves the user may
+   *  administer the host, exactly as when the environment was first added). */
+  async sshPairingToken(): Promise<{ environmentId: string; fingerprint: string; token: string; name?: string }> {
+    const out = await this.remote([
+      "pair",
+      "--json",
+      "--ttl",
+      "120",
+      "--bind",
+      this.lc.device.publicKey,
+      "--label",
+      `ssh:${this.lc.device.name}`,
+    ]);
+    if (out.code !== 0)
+      throw new RpcError(
+        "unavailable",
+        `could not create a pairing token on ${this.rec.sshHost}: ${out.stderr.trim().slice(-200)}`,
+      );
+    return JSON.parse(
+      out.stdout
+        .trim()
+        .split("\n")
+        .filter((x) => x.startsWith("{"))
+        .pop() ?? "{}",
+    ) as { environmentId: string; fingerprint: string; token: string; name?: string };
+  }
+
+  private async repairOverSsh(target: LinkTarget, why: string): Promise<SessionInfo> {
+    this.log("warn", `${why}; pairing again over SSH`);
+    const info = await this.sshPairingToken();
+    if (info.environmentId !== this.rec.environmentId)
+      throw new RpcError("environment_mismatch", `${this.rec.sshHost} is now a different environment`);
+    const paired = await pairDevice(
+      target,
+      { environmentId: this.rec.environmentId, fingerprint: this.rec.fingerprint },
+      info.token,
+      this.lc.device,
+    );
+    this.rec.deviceId = paired.deviceId;
+    this.rec.devicePublicKey = this.lc.device.publicKey;
+    this.emit("persist");
+    this.log("info", `paired again as device ${paired.deviceId.slice(0, 8)}`);
+    return paired.session;
+  }
+
+  private adopt(c: EnvironmentClient, route: RouteConfig, gapped: () => boolean): EnvironmentClient {
     // A legitimately rotated environment key is adopted (the new key was signed by the pinned one).
     if (c.fingerprint !== this.rec.fingerprint) {
       this.rec.fingerprint = c.fingerprint;
@@ -263,8 +337,9 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     });
     c.on("stream", (f) => this.emit("stream", f));
     this.rec.epoch = c.epoch;
+    this.rec.devicePublicKey ??= this.lc.device.publicKey;
     this.emit("persist");
-    this.emit("connected", c, gap);
+    this.emit("connected", c, gapped());
     void route;
     return c;
   }
