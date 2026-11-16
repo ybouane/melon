@@ -24,7 +24,7 @@ struct NotesToolView: View {
                 NavigationLink(value: n) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(n.title).lineLimit(1)
-                        Text(((n.path as NSString).deletingLastPathComponent as NSString).lastPathComponent)
+                        Text(subtitle(n))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
@@ -58,6 +58,14 @@ struct NotesToolView: View {
                 await load()
             }
         }
+    }
+
+    /// When it was last edited, and the folder it's in.
+    private func subtitle(_ n: NoteSummary) -> String {
+        let folder = ((n.path as NSString).deletingLastPathComponent as NSString).lastPathComponent
+        guard let ms = n.mtime else { return folder }
+        let edited = Date(timeIntervalSince1970: ms / 1000).formatted(.relative(presentation: .named))
+        return folder.isEmpty ? edited : "\(edited) · \(folder)"
     }
 
     private var filtered: [NoteSummary] {

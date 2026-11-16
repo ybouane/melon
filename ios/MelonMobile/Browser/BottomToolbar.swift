@@ -37,10 +37,14 @@ struct BottomToolbar: View {
 
     // MARK: Parts
 
+    private var tabCountLabel: String {
+        let n = model.tabCount(spaceId: model.spaceId(of: page.ref))
+        return "Spaces and tabs, \(n) \(n == 1 ? "tab" : "tabs")"
+    }
+
     private var tabsButton: some View {
         Button {
-            model.selectedSpaceId = model.spaceId(of: page.ref)
-            model.isDrawerPresented = true
+            model.showDrawer()
         } label: {
             let n = model.tabCount(spaceId: model.spaceId(of: page.ref))
             Text(n > 99 ? "∞" : "\(n)")
@@ -54,7 +58,7 @@ struct BottomToolbar: View {
         .buttonStyle(.plain)
         .glassEffect(.regular.tint(tint).interactive(), in: .circle)
         .glassEffectID("tabs", in: glass)
-        .accessibilityLabel("Spaces and tabs, \(model.tabCount(spaceId: model.spaceId(of: page.ref))) tabs")
+        .accessibilityLabel(tabCountLabel)
         .keyboardShortcut("\\", modifiers: [.command, .shift])
     }
 

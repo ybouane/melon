@@ -12,7 +12,7 @@ struct ToolScreen: View {
                 ToolShell(tab: tab, kind: kind)
             } else {
                 StateView(symbol: "xmark.square", title: "Tab Closed", message: "This tab was closed on your computer.",
-                          actionTitle: "Open Spaces") { model.isDrawerPresented = true }
+                          actionTitle: "Open Spaces") { model.showDrawer() }
                     .toolbar { SpacesToolbarButton() }
             }
         }
@@ -25,11 +25,11 @@ struct SpacesToolbarButton: ToolbarContent {
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
             Button {
-                model.isDrawerPresented = true
+                model.showDrawer()
             } label: {
-                Image(systemName: "square.grid.2x2")
+                Image(systemName: "square.on.square")
             }
-            .accessibilityLabel("Spaces")
+            .accessibilityLabel("Spaces and tabs")
         }
     }
 }

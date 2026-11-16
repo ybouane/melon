@@ -58,7 +58,7 @@ private struct KeyboardShortcuts: View {
                 .keyboardShortcut("]", modifiers: [.command, .shift])
             Button("Previous Tab") { model.switchTab(by: -1) }
                 .keyboardShortcut("[", modifiers: [.command, .shift])
-            Button("Spaces") { model.isDrawerPresented.toggle() }
+            Button("Spaces") { if model.isDrawerPresented { model.isDrawerPresented = false } else { model.showDrawer() } }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
             Button("Open Location") { model.showSearch(newTab: false) }
                 .keyboardShortcut("l", modifiers: .command)

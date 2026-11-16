@@ -253,10 +253,17 @@ private struct StartContent: View {
             VStack(spacing: 26) {
                 Spacer(minLength: 40)
                 VStack(spacing: 6) {
-                    Image(systemName: model.isPrivateSelected ? "eye.slash.circle.fill" : "circle.hexagongrid.circle.fill")
-                        .font(.system(size: 44))
-                        .foregroundStyle(model.isPrivateSelected ? SpaceTheme.privateBrowsing.accent : theme.accent)
-                        .symbolRenderingMode(.hierarchical)
+                    if model.isPhoneSelected && !model.isPrivateSelected {
+                        Image("MelonLogo")
+                            .resizable()
+                            .frame(width: 60, height: 60)
+                            .accessibilityHidden(true)
+                    } else {
+                        Image(systemName: model.isPrivateSelected ? "eye.slash.circle.fill" : "circle.hexagongrid.circle.fill")
+                            .font(.system(size: 44))
+                            .foregroundStyle(model.isPrivateSelected ? SpaceTheme.privateBrowsing.accent : theme.accent)
+                            .symbolRenderingMode(.hierarchical)
+                    }
                     Text(model.isPrivateSelected ? "Private" : (model.isPhoneSelected ? "Melon" : model.name(for: model.selectedSpaceId)))
                         .font(.title.bold())
                 }

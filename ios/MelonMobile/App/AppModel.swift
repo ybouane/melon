@@ -117,6 +117,12 @@ final class AppModel {
 
     var activeTheme: SpaceTheme { theme(for: activeSpaceId) }
 
+    /// Opens the drawer on the Space of what's on screen (it may have been left on another one).
+    func showDrawer() {
+        selectedSpaceId = activeSpaceId
+        isDrawerPresented = true
+    }
+
     // MARK: - Tabs of a Space
 
     /// Web tabs a horizontal swipe on the address bar steps through, in drawer order.
