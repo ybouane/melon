@@ -202,7 +202,7 @@ private struct CommandBarView: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.textMuted)
-                TextField(mode == .newTab ? "Search or enter address…" : "Edit address…", text: $text)
+                TextField("Search or enter address…", text: $text)   // only shown while empty, i.e. when typing a new address
                     .textFieldStyle(.plain).font(.system(size: 16)).foregroundStyle(Theme.text)
                     .focused($focused).onSubmit(runSelected)
                     .accessibilityLabel(mode == .newTab ? "Search or enter address" : "Edit address")
