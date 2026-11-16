@@ -77,6 +77,7 @@ export interface RpcMethods {
   // ── profiles ──────────────────────────────────────────────────────────────
   "profiles.list": { params: Record<string, never>; result: Profile[] };
   "profiles.create": { params: { name: string }; result: Profile };
+  "profiles.delete": { params: { id: string }; result: boolean };
 
   // ── fs ────────────────────────────────────────────────────────────────────
   "fs.tree": { params: { spaceId: SpaceId; dir: string }; result: FsEntry[] };

@@ -50,5 +50,6 @@ export const profilesModule: ModuleFactory = (ctx: CoreContext): CoreModule => (
   handlers: {
     "profiles.list": () => ctx.store.listProfiles(),
     "profiles.create": ({ name }) => ctx.store.createProfile(name),
+    "profiles.delete": ({ id }) => ctx.store.deleteProfile(id),
   },
 });

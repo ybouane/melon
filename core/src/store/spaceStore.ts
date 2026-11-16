@@ -209,6 +209,16 @@ export class SpaceStore {
     }
   }
 
+  /** Remove a named profile from the list (its web data stays on disk). Refused while a Space still uses it. */
+  async deleteProfile(id: string): Promise<boolean> {
+    if ((await this.listSpaces()).some((s) => (s.profileId as string) === id)) return false;
+    const all = await this.listProfiles();
+    const rest = all.filter((p) => (p.id as string) !== id);
+    if (rest.length === all.length) return false;
+    await writeFile(this.profilesIndex(), JSON.stringify(rest, null, 2));
+    return true;
+  }
+
   async createProfile(name: string): Promise<Profile> {
     const id = randomUUID();
     const profile: Profile = {
