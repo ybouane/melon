@@ -352,6 +352,11 @@ final class AppModel {
         }
         selectedSpaceId = Self.privateSpaceId
         if let last = privateTabs.last { open(.privateTab(last.id)) } else { goHome() }
+        // The drawer's paged TabView gains the Private page in this same update and writes its old selection back
+        // through its binding; select Private again once it exists.
+        Task { @MainActor in
+            if self.isPrivateActive, self.currentRef?.isPrivate != false { self.selectedSpaceId = Self.privateSpaceId }
+        }
     }
 
     /// Closes every private tab and drops its website data.
