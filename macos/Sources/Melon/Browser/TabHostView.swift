@@ -468,7 +468,7 @@ final class TabHostView: NSView {
                 undockedTabId = tid
             }
         default:
-            NSLog("[Melon] applyDevToolsDockAction: unknown action '\(action)'")
+            NSLog("%@", "[Melon] applyDevToolsDockAction: unknown action '\(action)'")
         }
     }
 

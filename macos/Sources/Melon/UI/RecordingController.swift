@@ -62,7 +62,7 @@ final class RecordingController {
             NSWorkspace.shared.activateFileViewerSelecting([url]); return
         }
         let spaceId = browser.currentSpaceId
-        NSLog("[Melon] stopAndSave: POST /clip (\(data.count) bytes)")
+        NSLog("%@", "[Melon] stopAndSave: POST /clip (\(data.count) bytes)")
         let window = parentWindow
         // Stash the MP4 in the Core over its unix socket (portless). Completion runs on the main thread.
         CoreSocket.request(method: "POST", path: "/clip", contentType: "video/mp4", body: data) { resp in
@@ -73,7 +73,7 @@ final class RecordingController {
                 NSWorkspace.shared.activateFileViewerSelecting([url])
                 return
             }
-            NSLog("[Melon] stopAndSave: opening video studio clip=\(id)")
+            NSLog("%@", "[Melon] stopAndSave: opening video studio clip=\(id)")
             ScreenshotStudio.shared.presentVideo(clipId: id, spaceId: spaceId, over: window)
         }
     }

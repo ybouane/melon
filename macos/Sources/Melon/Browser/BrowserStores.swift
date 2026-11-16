@@ -62,7 +62,7 @@ enum BookmarksMigration {
         }
         try? FileManager.default.removeItem(at: done)
         try? FileManager.default.moveItem(at: file, to: done)
-        NSLog("[Melon] moved \(items.count) bookmarks into a pinned Bookmarks folder")
+        NSLog("%@", "[Melon] moved \(items.count) bookmarks into a pinned Bookmarks folder")
     }
 }
 

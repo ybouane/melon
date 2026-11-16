@@ -49,7 +49,7 @@ final class ImportSheetController {
                 }
                 vm.kinds = vm.kinds.intersection(allowed)
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
-                NSLog("[Melon] test import from \(source.rawValue): \(vm.chosenProfiles.count) profiles, \(vm.kinds.map(\.rawValue).sorted())")
+                NSLog("%@", "[Melon] test import from \(source.rawValue): \(vm.chosenProfiles.count) profiles, \(vm.kinds.map(\.rawValue).sorted())")
                 vm.run()
                 while vm.phase != .done { try? await Task.sleep(nanoseconds: 100_000_000) }
                 NSLog("%@", "[Melon] test import done: \(vm.imported.map { "\($0.key.rawValue)=\($0.value)" }.sorted()) steps=\(vm.steps.map { "\($0.key.rawValue): \($0.value)" }.sorted())")

@@ -17,6 +17,6 @@ enum BundleIDMigration {
         var merged = old
         merged.merge(d.persistentDomain(forName: id) ?? [:]) { _, new in new }   // anything already set here wins
         d.setPersistentDomain(merged, forName: id)
-        NSLog("Melon: settings carried over from \(oldDomain) (\(old.count) keys)")
+        NSLog("%@", "Melon: settings carried over from \(oldDomain) (\(old.count) keys)")
     }
 }

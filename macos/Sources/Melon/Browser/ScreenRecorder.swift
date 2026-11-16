@@ -133,7 +133,7 @@ final class ScreenRecorder: NSObject, ObservableObject {
         let url = outputURL
         stream = nil; output = nil; sink = nil; outputURL = nil
         let size = url.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.size] as? Int } ?? 0
-        NSLog("[Melon] recorder.stop: ok=\(ok) url=\(url?.lastPathComponent ?? "nil") size=\(size ?? 0)")
+        NSLog("%@", "[Melon] recorder.stop: ok=\(ok) url=\(url?.lastPathComponent ?? "nil") size=\(size ?? 0)")
         return ok ? url : nil
     }
 

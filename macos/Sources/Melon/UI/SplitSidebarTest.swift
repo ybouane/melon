@@ -16,7 +16,7 @@ extension MainWindowController {
         @MainActor func log(_ s: String) {
             text += s + "\n"
             try? text.write(toFile: out, atomically: true, encoding: .utf8)
-            NSLog("[Melon] split-dnd: \(s)")
+            NSLog("%@", "[Melon] split-dnd: \(s)")
         }
         @MainActor func dump(_ step: String) {
             log("== \(step)\n" + sidebar.testDescribe { $0.displayTitle }.split(separator: "\n").map { "   " + $0 }.joined(separator: "\n"))

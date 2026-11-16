@@ -42,7 +42,7 @@ extension AppModel {
             activeRunId = id
             return id
         } catch {
-            NSLog("[Melon] agents.start failed: \(error.localizedDescription)")
+            NSLog("%@", "[Melon] agents.start failed: \(error.localizedDescription)")
             return nil
         }
     }

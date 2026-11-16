@@ -9,8 +9,8 @@ enum WindowCapture {
     static func capture(to path: String) {
         png { data in
             guard let data else { return }
-            do { try data.write(to: URL(fileURLWithPath: path)); NSLog("[Melon] captured \(path) (\(data.count) bytes)") }
-            catch { NSLog("[Melon] capture write failed: \(error.localizedDescription)") }
+            do { try data.write(to: URL(fileURLWithPath: path)); NSLog("%@", "[Melon] captured \(path) (\(data.count) bytes)") }
+            catch { NSLog("%@", "[Melon] capture write failed: \(error.localizedDescription)") }
         }
     }
 
@@ -66,7 +66,7 @@ enum WindowCapture {
             cfg.rect = webTab.bounds
             cfg.afterScreenUpdates = true
             webTab.takeSnapshot(with: cfg) { snap, err in
-                if let err { NSLog("[Melon] snapshot error: \(err.localizedDescription)") }
+                if let err { NSLog("%@", "[Melon] snapshot error: \(err.localizedDescription)") }
                 finish(snap, frame)
             }
             // Guarantee a write even if the snapshot never completes.

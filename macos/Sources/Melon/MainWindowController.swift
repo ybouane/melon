@@ -134,7 +134,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 self?.browser.evalActive(js) { result in
                     try? (result ?? "<nil>").write(toFile: out, atomically: true, encoding: .utf8)
-                    NSLog("[Melon] eval → \(out): \(result ?? "nil")")
+                    NSLog("%@", "[Melon] eval → \(out): \(result ?? "nil")")
                 }
             }
         }
@@ -182,10 +182,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
                     guard let self else { return }
                     let before = self.browser.visibleTabs.filter { !$0.pinned }
-                    NSLog("[Melon] reorder-test BEFORE: \(before.map { $0.title.prefix(16) })")
+                    NSLog("%@", "[Melon] reorder-test BEFORE: \(before.map { $0.title.prefix(16) })")
                     if before.count >= 2 { self.browser.moveTab(before.last!.id, before: before.first!.id) }
                     let after = self.browser.visibleTabs.filter { !$0.pinned }
-                    NSLog("[Melon] reorder-test AFTER:  \(after.map { $0.title.prefix(16) })")
+                    NSLog("%@", "[Melon] reorder-test AFTER:  \(after.map { $0.title.prefix(16) })")
                 }
             }
         }
@@ -200,7 +200,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     let open = self.browser.visibleTabs.filter { !$0.pinned }
                     if let last = open.last {
                         self.browser.newFolder(named: "Work Stuff", containing: last.id, edit: false)
-                        NSLog("[Melon] folder-test: created 'Work Stuff' with \(last.title.prefix(16)); folders=\(self.browser.visibleFolders.count)")
+                        NSLog("%@", "[Melon] folder-test: created 'Work Stuff' with \(last.title.prefix(16)); folders=\(self.browser.visibleFolders.count)")
                     }
                 }
             }
@@ -209,7 +209,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if CommandLine.arguments.contains("--melon-test-pwbanner") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
                 self?.browser.hostView?.showPasswordSavePrompt(promptId: "test", host: "example.com",
-                    username: "alice@example.com", isUpdate: false) { NSLog("[Melon] pwbanner choice: \($0)") }
+                    username: "alice@example.com", isUpdate: false) { NSLog("%@", "[Melon] pwbanner choice: \($0)") }
             }
         }
         // Dev: --melon-test-grid builds a 2-D grid `A B / C B` via the edge-split API (verifies the
@@ -234,13 +234,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 let e = self.browser.newTab(url: URL(string: "https://iana.org/"), activate: false)
                 self.browser.splitWithTab(e, onEdgeOf: c, edge: .right)              // (A/(C|E)) | (B/D)
                 let nm: [UUID: String] = [a: "A", b: "B", c: "C", d: "D", e: "E"]
-                NSLog("[Melon] grid-test: BUILT leaves=\(self.browser.paneTree?.leaves.count ?? -1) tree=\(self.browser.paneTree?.describe { nm[$0] ?? "?" } ?? "nil")")
+                NSLog("%@", "[Melon] grid-test: BUILT leaves=\(self.browser.paneTree?.leaves.count ?? -1) tree=\(self.browser.paneTree?.describe { nm[$0] ?? "?" } ?? "nil")")
                 // Limit probes — the layout already sits at depth 3, so a deeper split must be REFUSED and
                 // canPlacePane must agree. Splitting E vertically would nest a 4th level under split(h,[C,E]).
                 let f = self.browser.newTab(activate: false)
                 let canDeeper = self.browser.canPlacePane(f, onEdgeOf: e, edge: .bottom)
                 self.browser.splitWithTab(f, onEdgeOf: e, edge: .bottom)
-                NSLog("[Melon] grid-test: LIMIT depth>3 canPlace=\(canDeeper) leavesAfter=\(self.browser.paneTree?.leaves.count ?? -1) (expect canPlace=false leavesAfter=5)")
+                NSLog("%@", "[Melon] grid-test: LIMIT depth>3 canPlace=\(canDeeper) leavesAfter=\(self.browser.paneTree?.leaves.count ?? -1) (expect canPlace=false leavesAfter=5)")
                 // Breadth probe: nested same-axis splits must FLATTEN so the per-axis count is real, and a
                 // 5-wide row must exceed the limit (the "columns max isn't applying" bug — too many nested
                 // same-axis splits each had ≤4 children yet showed >4 columns).
@@ -248,7 +248,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 let nested = PaneNode(axis: .horizontal, children: [
                     PaneNode(axis: .horizontal, children: [PaneNode(leaf: UUID()), PaneNode(leaf: UUID())], fractions: []),
                     PaneNode(leaf: UUID())], fractions: [])
-                NSLog("[Melon] grid-test: LIMIT breadth row5.within=\(row5.withinLimits) nestedFlat.widest=\(nested.flattened().widestSplit) (expect within=false widest=3)")
+                NSLog("%@", "[Melon] grid-test: LIMIT breadth row5.within=\(row5.withinLimits) nestedFlat.widest=\(nested.flattened().widestSplit) (expect within=false widest=3)")
             }
         }
         // Dev: --melon-test-switcher builds a few tabs, visits them (populating MRU + thumbnails), then
@@ -264,7 +264,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 for (t, id) in visits { DispatchQueue.main.asyncAfter(deadline: .now() + t) { self.browser.select(id) } }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 7.6) {
                     TabSwitcher.shared.step(1, browser: self.browser)   // open onto the previous tab (b)
-                    NSLog("[Melon] switcher-test: OPEN mru=\(self.browser.mruVisibleTabs().map { $0.displayTitle })")
+                    NSLog("%@", "[Melon] switcher-test: OPEN mru=\(self.browser.mruVisibleTabs().map { $0.displayTitle })")
                 }
                 // Then what releasing ⌃ does: the highlighted tab (the previous one) must become active.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 9.1) {
@@ -553,10 +553,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             at(3.5) { NSLog("[Melon] tabcycle: open chrome://settings"); opened.append(self.browser.newTab(url: URL(string: "chrome://settings"))) }
             at(5.5) { NSLog("[Melon] tabcycle: open github.com");      opened.append(self.browser.newTab(url: URL(string: "https://github.com"))) }
             at(7.5) { NSLog("[Melon] tabcycle: open wikipedia.org");   opened.append(self.browser.newTab(url: URL(string: "https://en.wikipedia.org"))) }
-            at(10.0) { NSLog("[Melon] tabcycle: CLOSE #1 (\(opened.count) open)"); if let id = opened.popLast() { self.browser.closeTab(id) } }
-            at(11.5) { NSLog("[Melon] tabcycle: CLOSE #2 (\(opened.count) open)"); if let id = opened.popLast() { self.browser.closeTab(id) } }
-            at(13.0) { NSLog("[Melon] tabcycle: CLOSE #3 (\(opened.count) open)"); if let id = opened.popLast() { self.browser.closeTab(id) } }
-            at(14.5) { NSLog("[Melon] tabcycle: CLOSE #4 (\(opened.count) open)"); if let id = opened.popLast() { self.browser.closeTab(id) } }
+            at(10.0) { NSLog("%@", "[Melon] tabcycle: CLOSE #1 (\(opened.count) open)"); if let id = opened.popLast() { self.browser.closeTab(id) } }
+            at(11.5) { NSLog("%@", "[Melon] tabcycle: CLOSE #2 (\(opened.count) open)"); if let id = opened.popLast() { self.browser.closeTab(id) } }
+            at(13.0) { NSLog("%@", "[Melon] tabcycle: CLOSE #3 (\(opened.count) open)"); if let id = opened.popLast() { self.browser.closeTab(id) } }
+            at(14.5) { NSLog("%@", "[Melon] tabcycle: CLOSE #4 (\(opened.count) open)"); if let id = opened.popLast() { self.browser.closeTab(id) } }
             at(16.0) { NSLog("[Melon] tabcycle: re-open after closes"); _ = self.browser.newTab(url: URL(string: "https://example.org")) }
             at(18.0) { NSLog("[Melon] tabcycle: COMPLETE — survived open+close cycle") }
         }
@@ -593,23 +593,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         first.browser.go(url.absoluteString)
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
             eval(first.browser, "document.cookie='melonPrivate=1;path=/';({cookie:document.cookie})") { set in
-                NSLog("[Melon] private-test: set in private window → \(set); incognito=\(first.browser.activeTab?.incognito == true)")
+                NSLog("%@", "[Melon] private-test: set in private window → \(set); incognito=\(first.browser.activeTab?.incognito == true)")
                 // Close it first: a page in a window that isn't frontmost may not answer script calls.
                 first.window?.performClose(nil)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
                     if let id = self.browser.activeTabId { self.browser.load(id, url) } else { self.browser.newTab(url: url) }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
                         eval(self.browser, "({cookie:document.cookie})") { normal in
-                            NSLog("[Melon] private-test: seen from normal window → \(normal)")
+                            NSLog("%@", "[Melon] private-test: seen from normal window → \(normal)")
                             self.newPrivateWindowCommand(nil)
                             guard let second = Self.frontmost, second.isPrivate else { return }
                             second.commandBar.dismiss()
                             second.browser.go(url.absoluteString)
                             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
                                 eval(second.browser, "({cookie:document.cookie})") { after in
-                                    NSLog("[Melon] private-test: new private window after closing the last → \(after)")
+                                    NSLog("%@", "[Melon] private-test: new private window after closing the last → \(after)")
                                     let leaked = self.history.recent(100).filter { $0.url.contains("cookie.localhost") }.count
-                                    NSLog("[Melon] private-test: DONE windows=\(Self.all.count) private-history-entries=\(leaked == 1 ? "only the normal visit" : String(leaked))")
+                                    NSLog("%@", "[Melon] private-test: DONE windows=\(Self.all.count) private-history-entries=\(leaked == 1 ? "only the normal visit" : String(leaked))")
                                 }
                             }
                         }

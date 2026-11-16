@@ -16,7 +16,7 @@ enum Notifier {
 
     static func post(title: String, body: String) {
         guard available else {
-            NSLog("[Melon] notify: \(title) — \(body)")
+            NSLog("%@", "[Melon] notify: \(title) — \(body)")
             return
         }
         let content = UNMutableNotificationContent()

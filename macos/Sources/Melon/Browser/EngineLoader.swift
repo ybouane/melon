@@ -71,17 +71,17 @@ enum EngineLoader {
             if let handle = dlopen(path, RTLD_NOW | RTLD_GLOBAL) {
                 _ = handle  // kept open for the process lifetime (never dlclose the engine).
                 loaded = NSClassFromString("MelonEngine") != nil
-                NSLog("[Melon] dlopen engine OK: \(path) — MelonEngine resolved: \(loaded)")
+                NSLog("%@", "[Melon] dlopen engine OK: \(path) — MelonEngine resolved: \(loaded)")
                 if loaded { return }
             } else {
                 let err = dlerror().map { String(cString: $0) } ?? "unknown error"
-                NSLog("[Melon] dlopen engine failed (\(path)): \(err)")
+                NSLog("%@", "[Melon] dlopen engine failed (\(path)): \(err)")
             }
         }
 
         if !loaded {
             let forced = ProcessInfo.processInfo.environment["MELON_FORCE_ENGINE"] == "1"
-            NSLog("[Melon] engine framework not loaded — using WKWebView fallback.\(forced ? " (MELON_FORCE_ENGINE=1 set!)" : "")")
+            NSLog("%@", "[Melon] engine framework not loaded — using WKWebView fallback.\(forced ? " (MELON_FORCE_ENGINE=1 set!)" : "")")
         }
     }
 

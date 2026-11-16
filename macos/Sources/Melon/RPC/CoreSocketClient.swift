@@ -153,7 +153,7 @@ enum CoreSocket {
             let r = await requestResult(method: method, path: path, contentType: contentType, body: body, timeout: timeout)
             await MainActor.run {
                 if case .success(let resp) = r { completion(resp) } else {
-                    NSLog("[Melon] CoreSocket \(method) \(path) failed: \(r)")
+                    NSLog("%@", "[Melon] CoreSocket \(method) \(path) failed: \(r)")
                     completion(nil)
                 }
             }

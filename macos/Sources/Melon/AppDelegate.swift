@@ -91,7 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         AXDump.install(for: wc)   // --melon-dump-ax / SIGUSR2 → accessibility tree on stderr
         // Dev: --melon-shot <path> captures the window a few seconds after launch (deterministic).
         let shotArg = MainWindowController.argValue("--melon-shot")
-        NSLog("[Melon] --melon-shot = \(shotArg ?? "nil")")
+        NSLog("%@", "[Melon] --melon-shot = \(shotArg ?? "nil")")
         if let shot = shotArg {
             // Force a consistent large frame for dev screenshots (ignore the autosaved size).
             wc.window?.setContentSize(NSSize(width: 1440, height: 900))

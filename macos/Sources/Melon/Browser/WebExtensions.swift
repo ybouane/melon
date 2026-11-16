@@ -163,7 +163,7 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
     /// strip the CRX header to a .zip, and load it (WKWebExtension accepts a ZIP resourceBaseURL).
     func installFromWebStore(_ idOrURL: String) {
         guard let id = Self.extensionID(from: idOrURL) else {
-            NSLog("[Melon] web store install: couldn't find an extension id in '\(idOrURL)'"); return
+            NSLog("%@", "[Melon] web store install: couldn't find an extension id in '\(idOrURL)'"); return
         }
         if onEngine {
             // The engine downloads the CRX and installs via CrxInstaller into its Profile, then fires
@@ -193,7 +193,7 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
                 try zip.write(to: zipURL)
                 await load(path: zipURL.path, persist: true)
             } catch {
-                NSLog("[Melon] web store install failed: \(error.localizedDescription)")
+                NSLog("%@", "[Melon] web store install failed: \(error.localizedDescription)")
             }
         }
     }
@@ -239,9 +239,9 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
             if persist { persistPaths() }
             refresh()
             browser?.reloadAllTabs()
-            NSLog("[Melon] extension loaded: \(ext.displayName ?? path)")
+            NSLog("%@", "[Melon] extension loaded: \(ext.displayName ?? path)")
         } catch {
-            NSLog("[Melon] extension load failed (\(path)): \(error.localizedDescription)")
+            NSLog("%@", "[Melon] extension load failed (\(path)): \(error.localizedDescription)")
         }
     }
 

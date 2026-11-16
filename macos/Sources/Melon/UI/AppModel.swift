@@ -127,7 +127,7 @@ final class AppModel: ObservableObject {
             // A Space chosen before the Core was up (the one from the cache) couldn't be brought online then.
             if connectWhenUp, let id = activeSpaceId { connectWhenUp = false; connectIfRemote(id) }
         } catch {
-            NSLog("[Melon] spaces.list failed: \(error.localizedDescription)")
+            NSLog("%@", "[Melon] spaces.list failed: \(error.localizedDescription)")
         }
         // Seed the Activity panel with the current snapshot (events keep it live afterward).
         if let data = await client.tryRaw("activity.snapshot"),

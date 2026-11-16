@@ -175,7 +175,7 @@ final class Updater: ObservableObject {
             } catch is CancellationError {
                 self.phase = .idle
             } catch {
-                NSLog("[Melon] update: \(error.localizedDescription)")
+                NSLog("%@", "[Melon] update: \(error.localizedDescription)")
                 self.phase = .failed(error.localizedDescription)
             }
         }
@@ -210,7 +210,7 @@ final class Updater: ObservableObject {
         p.standardInput = FileHandle.nullDevice
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { NSLog("[Melon] update: could not start the installer: \(error)") }
+        do { try p.run() } catch { NSLog("%@", "[Melon] update: could not start the installer: \(error)") }
     }
 
     // MARK: network
@@ -296,7 +296,7 @@ final class Updater: ObservableObject {
         }.value
         staged = app
         phase = .ready
-        NSLog("[Melon] update: Melon \(r.version) is ready; it installs when Melon restarts")
+        NSLog("%@", "[Melon] update: Melon \(r.version) is ready; it installs when Melon restarts")
         // Test hook: quit as soon as an update is staged, installing it without reopening (the test relaunches it).
         if CommandLine.arguments.contains("--melon-test-update-quit") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { NSApp.terminate(nil) }
@@ -359,7 +359,7 @@ final class Updater: ObservableObject {
               let to = rec["to"] else { return }
         if to != currentVersion {
             notApplied = to
-            NSLog("[Melon] update: Melon \(to) was downloaded but didn't install; still on \(currentVersion)")
+            NSLog("%@", "[Melon] update: Melon \(to) was downloaded but didn't install; still on \(currentVersion)")
         }
     }
 }

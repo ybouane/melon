@@ -92,7 +92,7 @@ final class ScreenshotCapture: NSObject {
                         guard let png = rep.representation(using: .png, properties: [:]) else { return }
                         ScreenshotRelay.shared.open(pngData: png, browser: browser)
                     } catch {
-                        NSLog("[Melon] SCScreenshotManager window capture failed: \(error.localizedDescription)")
+                        NSLog("%@", "[Melon] SCScreenshotManager window capture failed: \(error.localizedDescription)")
                         Self.fallbackWindowCapture(winID: winID, browser: browser)
                     }
                 }

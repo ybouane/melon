@@ -183,9 +183,9 @@ final class CoreProcess {
             try proc.run()
             process = proc
             launchedAt = Date()
-            NSLog("[Melon] Core launched: node \(entry)")
+            NSLog("%@", "[Melon] Core launched: node \(entry)")
         } catch {
-            NSLog("[Melon] Failed to launch Core: \(error.localizedDescription)")
+            NSLog("%@", "[Melon] Failed to launch Core: \(error.localizedDescription)")
             status = .failed("Could not launch Core: \(error.localizedDescription)")
         }
     }
@@ -205,7 +205,7 @@ final class CoreProcess {
                   (o["melon-core"] as? String) == "ready" else { continue }
             let proto = (o["protocol"] as? Int) ?? 0
             guard proto == Self.protocolVersion else {
-                NSLog("[Melon] Core protocol mismatch: shell=\(Self.protocolVersion) core=\(proto) version=\(o["version"] ?? "?")")
+                NSLog("%@", "[Melon] Core protocol mismatch: shell=\(Self.protocolVersion) core=\(proto) version=\(o["version"] ?? "?")")
                 stopping = true
                 process?.terminate()
                 process = nil
@@ -213,7 +213,7 @@ final class CoreProcess {
                 return
             }
             readyFired = true
-            NSLog("[Melon] Core ready: version \(o["version"] ?? "?") protocol \(proto)")
+            NSLog("%@", "[Melon] Core ready: version \(o["version"] ?? "?") protocol \(proto)")
             status = .ready
             onReady?()
         }
@@ -226,7 +226,7 @@ final class CoreProcess {
         let lived = Date().timeIntervalSince(launchedAt)
         if lived >= Self.stableAfter { rapidCrashes = 0 }
         rapidCrashes += 1
-        NSLog("[Melon] Core exited unexpectedly (status \(p.terminationStatus), ran \(Int(lived))s, crash #\(rapidCrashes))")
+        NSLog("%@", "[Melon] Core exited unexpectedly (status \(p.terminationStatus), ran \(Int(lived))s, crash #\(rapidCrashes))")
         // Its last lines usually hold the uncaught error and its stack.
         let message = "Core exited unexpectedly (status \(p.terminationStatus), after \(Int(lived))s)"
         let stack = recent.suffix(40).joined(separator: "\n")
