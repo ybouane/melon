@@ -46,6 +46,7 @@ final class WebPage: NSObject {
     /// The toolbar shrinks to a URL pill while the page scrolls down.
     var chromeCollapsed = false
     var lastError: String?
+    @ObservationIgnored private var recentCrashes: [Date] = []
 
     @ObservationIgnored weak var host: WebPageHost?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
@@ -224,7 +225,16 @@ extension WebPage: WKNavigationDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        webView.reload()
+        // Reload after a crash, but a page that keeps crashing stops on an error with Reload instead of looping.
+        let now = Date()
+        recentCrashes = recentCrashes.filter { now.timeIntervalSince($0) < 30 } + [now]
+        if recentCrashes.count >= 3 {
+            recentCrashes = []
+            isLoading = false
+            lastError = "This page keeps crashing."
+        } else {
+            webView.reload()
+        }
     }
 }
 
