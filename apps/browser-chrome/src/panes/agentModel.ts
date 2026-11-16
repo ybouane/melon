@@ -71,12 +71,18 @@ export function parseUnifiedDiff(diff: string): FileChange[] {
 }
 
 export interface Usage {
+  /** Session totals: input (cached included), output, and the cached / reasoning parts when the provider says. */
   i: number;
   o: number;
+  cached?: number;
+  reasoning?: number;
+  /** Claude's API-price figure for the session (only meaningful when paying by API key). */
   cost?: number;
   /** Tokens the context window holds right now (the latest call's prompt), and its size when the provider says. */
   ctx?: number;
   win?: number;
+  /** The plan's usage windows the provider reported, by window ("five_hour", "seven_day", …): 0–1 used. */
+  limits?: Record<string, { used?: number; resetsAt?: number; status: string }>;
 }
 
 export function buildItems(events: AgentEvent[], resolvedPerms: Set<string>): { items: Item[]; usage?: Usage } {
@@ -190,8 +196,28 @@ export function buildItems(events: AgentEvent[], resolvedPerms: Set<string>): { 
         else items.push({ kind: "diff", diff: e.diff, checkpoint: e.checkpoint });
         break;
       }
-      case "usage":
-        usage = { i: e.inputTokens, o: e.outputTokens, cost: e.costUsd, ctx: e.contextTokens ?? usage?.ctx, win: e.contextWindow ?? usage?.win };
+      case "usage": {
+        // Claude reports each turn (add them up); Codex reports the thread's totals (replace).
+        const add = e.scope === "turn" && usage;
+        usage = {
+          ...usage,
+          i: (add ? usage!.i : 0) + e.inputTokens,
+          o: (add ? usage!.o : 0) + e.outputTokens,
+          cached: e.cachedInputTokens === undefined ? usage?.cached : (add ? (usage!.cached ?? 0) : 0) + e.cachedInputTokens,
+          reasoning: e.reasoningTokens ?? usage?.reasoning,
+          cost: e.costUsd ?? usage?.cost,
+          ctx: e.contextTokens ?? usage?.ctx,
+          win: e.contextWindow ?? usage?.win,
+        };
+        break;
+      }
+      case "rate_limit":
+        usage = {
+          i: 0,
+          o: 0,
+          ...usage,
+          limits: { ...usage?.limits, [e.window ?? "limit"]: { used: e.utilization, resetsAt: e.resetsAt, status: e.status } },
+        };
         break;
       default:
         break;

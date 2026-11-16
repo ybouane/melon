@@ -53,6 +53,7 @@ import {
   type ThoughtItem,
   type ToolItem,
   type Turn,
+  type Usage,
 } from "./agentModel.js";
 
 const lsGet = (k: string): string | null => {
@@ -69,7 +70,8 @@ const lsSet = (k: string, v: string): void => {
     /* ignore */
   }
 };
-const kfmt = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n));
+const kfmt = (n: number): string =>
+  n >= 1_000_000 ? `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)}M` : n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n);
 
 marked.setOptions({ gfm: true, breaks: true });
 
@@ -163,11 +165,12 @@ const PLATFORM_LOGOS: Record<string, { d: string; color: string }> = {
     d: "m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z",
   },
   codex: {
-    color: "#e6e7ea",
+    // OpenAI's and Cursor's marks are monochrome: drawn in the text color so they read on light and dark.
+    color: "currentColor",
     d: "M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z",
   },
   cursor: {
-    color: "#cfd2d6",
+    color: "currentColor",
     d: "M11.503.131 1.891 5.678a.84.84 0 0 0-.42.726v11.188c0 .3.162.575.42.724l9.609 5.55a1 1 0 0 0 .998 0l9.61-5.55a.84.84 0 0 0 .42-.724V6.404a.84.84 0 0 0-.42-.726L12.497.131a1.01 1.01 0 0 0-.996 0M2.657 6.338h18.55c.263 0 .43.287.297.515L12.23 22.918c-.062.107-.229.064-.229-.06V12.335a.59.59 0 0 0-.295-.51l-9.11-5.257c-.109-.063-.064-.23.061-.23",
   },
   opencode: {
@@ -184,13 +187,69 @@ function PlatformLogo({ id, size = 20 }: { id: string; size?: number }): ReactNo
       : `fill="${l.color}"`;
   return (
     <span
-      className="agent-logo"
+      className={`agent-logo agent-logo--${id}`}
       dangerouslySetInnerHTML={{
         __html: `<svg viewBox="0 0 24 24" width="${size}" height="${size}"><path ${fillMode} d="${l.d}"/></svg>`,
       }}
     />
   );
 }
+
+/**
+ * A menu anchored to its `.ag-menuwrap`, kept inside the window: it opens on the side with more room (above the
+ * composer unless that's short), its height is capped to that room (the list scrolls inside), and it's fixed-positioned
+ * so no scrolling ancestor clips it. `align` picks the edge it lines up with.
+ */
+function FitPop(props: { className?: string; align?: "start" | "end"; prefer?: "up" | "down"; children: ReactNode; label?: string }): ReactNode {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<React.CSSProperties>({ visibility: "hidden" });
+  useLayoutEffect(() => {
+    const place = () => {
+      const el = ref.current;
+      const anchor = el?.parentElement;
+      if (!el || !anchor) return;
+      const a = anchor.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const M = 8; // margin to the window edge
+      const GAP = 6;
+      const natural = el.scrollHeight;
+      const above = a.top - GAP - M;
+      const below = vh - a.bottom - GAP - M;
+      // The preferred side when the whole menu fits there, else the other side if it fits, else the roomier one.
+      const first = props.prefer === "down" ? below : above;
+      const second = props.prefer === "down" ? above : below;
+      const keep = first >= natural || (second < natural && first >= second);
+      const up = props.prefer === "down" ? !keep : keep;
+      const room = Math.max(120, up ? above : below);
+      const w = el.offsetWidth;
+      let left = props.align === "end" ? a.right - w : a.left;
+      left = Math.max(M, Math.min(left, vw - w - M));
+      setPos({
+        position: "fixed",
+        left,
+        maxHeight: room,
+        ...(up ? { bottom: vh - a.top + GAP } : { top: a.bottom + GAP }),
+      });
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [props.align, props.prefer]);
+  return (
+    <div ref={ref} className={`ag-pop mln-pop ${props.className ?? ""}`} style={pos} role="menu" aria-label={props.label} onClick={(e) => e.stopPropagation()}>
+      {props.children}
+    </div>
+  );
+}
+
+/** A provider's product name as people know it. */
+const PLATFORM_NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", opencode: "OpenCode" };
+const platformName = (id: string): string => PLATFORM_NAMES[id] ?? id;
 
 /** Premium animated indicator — a dual-arc conic ring with a soft glow (not the overused spinner glyph). */
 function Spinner({ size = 14, color }: { size?: number; color?: string }): ReactNode {
@@ -210,7 +269,6 @@ const STATE_META: Record<AgentState, { label: string; color: string }> = {
 const SLASH_COMMANDS = [
   { cmd: "/compact", desc: "Summarise to free up context" },
   { cmd: "/clear", desc: "Start fresh (clears history)" },
-  { cmd: "/cost", desc: "Token usage & cost this session" },
   { cmd: "/model", desc: "Switch the model" },
   { cmd: "/init", desc: "Generate an AGENTS/CLAUDE.md" },
   { cmd: "/review", desc: "Review the recent changes" },
@@ -224,14 +282,49 @@ const SLASH_COMMANDS = [
 // Project-local custom slash commands (e.g. /goal) live in .claude/commands and aren't enumerable here,
 // but typing any "/name" still sends it through — the inline menu just autocompletes the known ones.
 // Composer control icons (premium footer).
-const PERM_MODES = [
-  { id: "plan", label: "Plan", desc: "Reads and proposes a plan before changing anything" },
-  { id: "default", label: "Ask", desc: "Asks before edits and commands" },
-  { id: "auto", label: "Auto", desc: "Goes ahead with safe steps and asks before risky ones" },
-  { id: "acceptEdits", label: "Accept edits", desc: "Edits files freely, asks before commands" },
-  { id: "bypassPermissions", label: "Full access", desc: "Never asks. Use with care" },
-];
-const PERM_LABEL: Record<string, string> = Object.fromEntries(PERM_MODES.map((m) => [m.id, m.label]));
+/** Permission-mode icons (16px line set). */
+const PERM_ICON_PATHS: Record<string, string> = {
+  hand: "M5.5 8V3.75a1 1 0 0 1 2 0V7.5M7.5 7V2.75a1 1 0 0 1 2 0V7.5M9.5 7.25V3.75a1 1 0 0 1 2 0v5.5c0 2.6-1.7 4.5-4.25 4.5-1.6 0-2.6-.7-3.4-1.9L2.6 9.5a1 1 0 0 1 1.6-1.2L5.5 9.6",
+  lock: "M4.25 7.25h7.5v6h-7.5ZM5.75 7.25V5.5a2.25 2.25 0 0 1 4.5 0v1.75",
+  pen: "M3 13l.75-3L10.5 3.25l2.25 2.25L6 12.25ZM9.25 4.5l2.25 2.25M9 13h4",
+  shieldCheck: "M8 2 13 4v3.5c0 3-2 5.2-5 6.5-3-1.3-5-3.5-5-6.5V4ZM5.75 8l1.6 1.6L10.5 6.5",
+  shieldOff: "M8 2 13 4v3.5c0 3-2 5.2-5 6.5-3-1.3-5-3.5-5-6.5V4ZM3 3l10 10",
+  plan: "M4 3.25h8v9.5H4ZM6 6h4M6 8.25h4M6 10.5h2.5",
+};
+function PermIcon({ name, size = 14 }: { name: string; size?: number }): ReactNode {
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d={PERM_ICON_PATHS[name] ?? PERM_ICON_PATHS.shieldCheck} />
+    </svg>
+  );
+}
+type PermMode = { id: string; label: string; desc: string; icon: string };
+/**
+ * Each provider's own modes. Claude Code's are its permission modes (Agent SDK `permissionMode`); Codex's are its
+ * approval + sandbox presets, as T3 Code presents them (codexPolicyFor maps them). Ids are shared where they mean
+ * the same thing, so a choice carries across providers when it can.
+ */
+const PERM_MODES_BY: Record<string, PermMode[]> = {
+  claude: [
+    { id: "auto", label: "Auto", desc: "Claude's safety check approves routine steps and asks about risky ones", icon: "shieldCheck" },
+    { id: "default", label: "Manual", desc: "Asks before every edit and command", icon: "hand" },
+    { id: "acceptEdits", label: "Accept edits", desc: "Edits files without asking, asks before commands", icon: "pen" },
+    { id: "plan", label: "Plan", desc: "Reads and plans; changes nothing until you approve the plan", icon: "plan" },
+  ],
+  codex: [
+    { id: "default", label: "Supervised", desc: "Reads freely, asks before commands and file changes", icon: "lock" },
+    { id: "acceptEdits", label: "Auto-accept edits", desc: "Edits in the project without asking, asks before other actions", icon: "pen" },
+    { id: "auto", label: "Auto", desc: "Works in the project; Codex's reviewer approves routine requests, risky ones ask", icon: "shieldCheck" },
+    { id: "bypassPermissions", label: "Full access", desc: "Commands and edits anywhere, never asks. Use with care", icon: "shieldOff" },
+  ],
+};
+const PERM_DEFAULT_MODES = PERM_MODES_BY.claude!;
+const permModesFor = (platform?: string | null): PermMode[] => PERM_MODES_BY[platform ?? ""] ?? PERM_DEFAULT_MODES;
+/** A mode the run already has, even one its provider's menu no longer offers (a Claude run left on Full access). */
+const permInfo = (platform: string | null | undefined, id: string): PermMode =>
+  permModesFor(platform).find((m) => m.id === id) ??
+  Object.values(PERM_MODES_BY).flat().find((m) => m.id === id) ??
+  (id === "bypassPermissions" ? { id, label: "Full access", desc: "", icon: "shieldOff" } : { id, label: id, desc: "", icon: "shieldCheck" });
 
 /**
  * Per-harness reasoning capabilities, so the effort/thinking controls match the selected model:
@@ -393,7 +486,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const [thinking, setThinking] = useState(true);
   const [slashSel, setSlashSel] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState(false);
-  const [menuOpen, setMenuOpen] = useState<"perm" | "model" | "more" | null>(null);
+  const [menuOpen, setMenuOpen] = useState<"perm" | "model" | "more" | "usage" | null>(null);
   const [attachments, setAttachments] = useState<{ name: string; dataUrl: string }[]>([]);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ srcs: string[]; index: number } | null>(null);
@@ -666,7 +759,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     const run = await client.call("agents.start", {
       spaceId,
       model: draftModel,
-      request: { cwd: ".", prompt, extra: { permissionMode: permMode, effort, thinking, ...(forkFrom ? { forkFromRunId: forkFrom } : {}) } },
+      request: { cwd: ".", prompt, extra: { permissionMode: shownPerm, effort, thinking, ...(forkFrom ? { forkFromRunId: forkFrom } : {}) } },
     });
     setForkFrom(null);
     historyRef.current = [firstPrompt];
@@ -691,15 +784,26 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     histIdxRef.current = -1;
     stickToBottom.current = true;
     setComposer("");
+    if (text === "/compact" && !attachments.length && !busy) {
+      void client.call("agents.compact", { runId: activeRun }).catch((e: unknown) => setAttachError(e instanceof Error ? e.message : String(e)));
+      return;
+    }
     void withAttachments(text)
       .then((msg) => client.call("agents.sendMessage", { runId: activeRun, text: msg, mode }))
       .catch(() => {});
   };
 
+  // Claude Code runs its own slash commands; Codex's app-server doesn't, so only /compact (an RPC there) is offered.
+  const activePlatformId = current?.adapter ?? draftPlatform;
+  // The open session's own mode; for a new one the saved choice, or Auto where this provider doesn't have it.
+  const runPerm = !creating && current ? (current.permissionMode ?? "auto") : permMode;
+  const shownPerm = !creating && current ? runPerm : permModesFor(activePlatformId).some((m) => m.id === runPerm) ? runPerm : "auto";
   // Inline slash autocomplete: derived from the composer text when it starts with "/" and has no space yet.
   const slashMatch = /^\/(\S*)$/.exec(composer);
   const slashItems = slashMatch
-    ? SLASH_COMMANDS.filter((s) => s.cmd.slice(1).toLowerCase().startsWith(slashMatch[1]!.toLowerCase()))
+    ? (activePlatformId === "claude" ? SLASH_COMMANDS : SLASH_COMMANDS.filter((s) => s.cmd === "/compact")).filter((s) =>
+        s.cmd.slice(1).toLowerCase().startsWith(slashMatch[1]!.toLowerCase()),
+      )
     : [];
   const showSlash = slashItems.length > 0 && !slashDismissed;
   const slashIdx = Math.min(slashSel, Math.max(0, slashItems.length - 1));
@@ -1041,6 +1145,12 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     };
   }, [waitingOn, waitingInstalled, client, spaceId, recheck]);
   const changedCount = git?.files.length ?? 0;
+  const ctxWindow = usage?.win ?? activePlatform?.contextWindow ?? 200_000;
+  // Claude Code compacts with its own /compact; Codex with thread/compact/start. Others can't.
+  const canCompact = current?.adapter === "claude" || current?.adapter === "codex";
+  const compact = () => {
+    if (activeRun) void client.call("agents.compact", { runId: activeRun }).catch((e: unknown) => setAttachError(e instanceof Error ? e.message : String(e)));
+  };
   const runningFor = current && busy ? duration(now - (current.turnStartedAt ?? current.startedAt)) : null;
 
   const composerCard = (
@@ -1208,31 +1318,37 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         />
         <div className="ag-menuwrap">
           <button
-            className={`ag-chip ${permMode === "bypassPermissions" ? "is-warn" : ""} ${permMode === "plan" ? "is-plan" : ""}`}
+            className={`ag-chip ${shownPerm === "bypassPermissions" ? "is-warn" : ""} ${shownPerm === "plan" ? "is-plan" : ""}`}
+            title={`Permissions: ${permInfo(activePlatformId, shownPerm).label}. ${permInfo(activePlatformId, shownPerm).desc}`}
             aria-haspopup="menu"
             onClick={(e) => {
               e.stopPropagation();
               setMenuOpen(menuOpen === "perm" ? null : "perm");
             }}
           >
-            <span className="ag-chip__ic" dangerouslySetInnerHTML={{ __html: SHIELD_SVG }} />
-            <span className="ag-chip__label">{PERM_LABEL[permMode] ?? "Ask"}</span>
+            <span className="ag-chip__ic">
+              <PermIcon name={permInfo(activePlatformId, shownPerm).icon} size={13} />
+            </span>
+            <span className="ag-chip__label">{permInfo(activePlatformId, shownPerm).label}</span>
             <LineIcon name="down" size={11} />
           </button>
           {menuOpen === "perm" && (
-            <div className="ag-pop mln-pop" role="menu" onClick={(e) => e.stopPropagation()}>
+            <FitPop label="Permissions">
               <div className="mln-pop__label">Permissions</div>
-              {PERM_MODES.map((m) => (
+              {permModesFor(activePlatformId).map((m) => (
                 <button
                   key={m.id}
                   role="menuitemradio"
-                  aria-checked={permMode === m.id}
-                  className={`mln-pop__item ag-pop__row ${permMode === m.id ? "is-active" : ""}`}
+                  aria-checked={shownPerm === m.id}
+                  className={`mln-pop__item ag-pop__row ag-perm ${shownPerm === m.id ? "is-active" : ""} ${m.id === "bypassPermissions" ? "is-warn" : ""}`}
                   onClick={() => {
                     changePerm(m.id);
                     setMenuOpen(null);
                   }}
                 >
+                  <span className="ag-perm__ic">
+                    <PermIcon name={m.icon} size={15} />
+                  </span>
                   <span className="ag-pop__text">
                     <span className="ag-pop__title">{m.label}</span>
                     <span className="ag-pop__desc">{m.desc}</span>
@@ -1240,7 +1356,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                   {permMode === m.id && <LineIcon name="check" size={13} />}
                 </button>
               ))}
-            </div>
+            </FitPop>
           )}
         </div>
         <div className="ag-menuwrap">
@@ -1258,7 +1374,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             <LineIcon name="down" size={11} />
           </button>
           {menuOpen === "model" && (
-            <div className="ag-pop ag-pop--wide mln-pop" role="menu" onClick={(e) => e.stopPropagation()}>
+            <FitPop className="ag-pop--wide" label="Model">
               {creating && platforms.length > 1 && (
                 <div className="ag-tabs" role="tablist" aria-label="Provider">
                   {platforms.map((p) => (
@@ -1318,7 +1434,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                   <span className={`ag-switch ${thinking ? "is-on" : ""}`} aria-hidden />
                 </button>
               )}
-            </div>
+            </FitPop>
           )}
         </div>
         <span className="ag-spacer" />
@@ -1390,7 +1506,34 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
               {runningFor && <span className="ag-state__time">{runningFor}</span>}
             </span>
             <span className="mln-bar__spacer" />
-            <ContextMeter usage={usage} window={usage?.win ?? activePlatform?.contextWindow ?? 200_000} />
+            <div className="ag-menuwrap">
+              <button
+                className={`ag-headbtn ag-ctxbtn ${menuOpen === "usage" ? "is-on" : ""}`}
+                title="Usage: context window, tokens and plan limits"
+                aria-haspopup="dialog"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMenuOpen(menuOpen === "usage" ? null : "usage");
+                }}
+              >
+                <ContextMeter usage={usage} window={ctxWindow} />
+              </button>
+              {menuOpen === "usage" && (
+                <FitPop className="ag-pop--down ag-pop--usage" align="end" prefer="down" label="Usage">
+                  <UsagePanel
+                    usage={usage}
+                    window={ctxWindow}
+                    platform={current.adapter}
+                    apiKey={activePlatform?.auth === "apikey"}
+                    canCompact={canCompact && !busy}
+                    onCompact={() => {
+                      setMenuOpen(null);
+                      compact();
+                    }}
+                  />
+                </FitPop>
+              )}
+            </div>
             <button
               className={`ag-headbtn ${changesOpen ? "is-on" : ""}`}
               title="Changes in the project"
@@ -1416,14 +1559,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                 <LineIcon name="more" />
               </button>
               {menuOpen === "more" && (
-                <div className="ag-pop ag-pop--down mln-pop" role="menu" onClick={(e) => e.stopPropagation()}>
-                  {usage && (
-                    <div className="ag-usage">
-                      <span>In {usage.i.toLocaleString()}</span>
-                      <span>Out {usage.o.toLocaleString()}</span>
-                      {usage.cost != null && <span>${usage.cost.toFixed(2)}</span>}
-                    </div>
-                  )}
+                <FitPop className="ag-pop--down" align="end" prefer="down" label="More">
                   <button
                     className="mln-pop__item"
                     onClick={() => {
@@ -1447,26 +1583,26 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                   >
                     Fork this session
                   </button>
+                  {canCompact && (
+                    <button
+                      className="mln-pop__item"
+                      disabled={busy}
+                      onClick={() => {
+                        setMenuOpen(null);
+                        compact();
+                      }}
+                    >
+                      Compact the conversation
+                    </button>
+                  )}
                   <button
                     className="mln-pop__item"
-                    disabled={busy}
-                    onClick={() => {
-                      setMenuOpen(null);
-                      if (activeRun)
-                        void client.call("agents.sendMessage", { runId: activeRun, text: "/compact" }).catch(() => {});
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setMenuOpen("usage");
                     }}
                   >
-                    Compact the conversation
-                  </button>
-                  <button
-                    className="mln-pop__item"
-                    onClick={() => {
-                      setMenuOpen(null);
-                      if (activeRun)
-                        void client.call("agents.sendMessage", { runId: activeRun, text: "/cost" }).catch(() => {});
-                    }}
-                  >
-                    Show usage and cost
+                    Usage
                   </button>
                   <button
                     className="mln-pop__item"
@@ -1477,7 +1613,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                   >
                     Open Source Control
                   </button>
-                </div>
+                </FitPop>
               )}
             </div>
           </header>
@@ -1523,24 +1659,31 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                           requestAnimationFrame(() => taRef.current?.focus());
                         }}
                       >
-                        <PlatformLogo id={r.adapter} size={14} />
-                        <span className="ag-recent__title">{r.title || "Untitled session"}</span>
-                        <span className={`ag-state is-${r.state}`}>
-                          {r.state === "thinking" || r.state === "running" ? (
-                            <Spinner size={10} />
-                          ) : (
-                            <span className="ag-state__dot" />
-                          )}
-                          {STATE_META[r.state].label}
+                        <span className="ag-recent__logo">
+                          <PlatformLogo id={r.adapter} size={14} />
                         </span>
+                        <span className="ag-recent__title">{r.title || "Untitled session"}</span>
+                        {r.state !== "done" && (
+                          <span className={`ag-state is-${r.state}`}>
+                            {r.state === "thinking" || r.state === "running" ? (
+                              <Spinner size={10} />
+                            ) : (
+                              <span className="ag-state__dot" />
+                            )}
+                            {STATE_META[r.state].label}
+                          </span>
+                        )}
+                        <span className="ag-recent__meta">{platformName(r.adapter)}</span>
                         <span className="ag-recent__time">{relTime(r.endedAt ?? r.startedAt)}</span>
                       </button>
                     ))}
                 </section>
               )}
               {native.some((n) => !n.runId) && (
-                <section className="ag-recent" aria-label="Sessions from the terminal">
-                  <div className="ag-recent__label">Continue from the terminal</div>
+                <section className="ag-recent" aria-label="Earlier sessions in this folder">
+                  <div className="ag-recent__label" title="Claude Code and Codex sessions started in this Space's folder outside Melon. Pick one to carry on here.">
+                    Earlier sessions in this folder
+                  </div>
                   {native
                     .filter((n) => !n.runId)
                     .slice(0, nativeAll ? 50 : 5)
@@ -1549,7 +1692,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                         key={`${n.provider}:${n.sessionId}`}
                         className="mln-listrow ag-recent__row"
                         disabled={picking !== null}
-                        title={`${n.provider === "claude" ? "Claude Code" : "Codex"} session in ${n.cwd}`}
+                        title={`${n.sourceLabel ?? platformName(n.provider)} session in ${n.cwd}`}
                         onClick={() => {
                           setPicking(n.sessionId);
                           client
@@ -1566,10 +1709,23 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                             .finally(() => setPicking(null));
                         }}
                       >
-                        <PlatformLogo id={n.provider} size={14} />
+                        <span className="ag-recent__logo">
+                          <PlatformLogo id={n.provider} size={14} />
+                        </span>
                         <span className="ag-recent__title">{n.title}</span>
-                        <span className="ag-native__count">
-                          {picking === n.sessionId ? <Spinner size={10} /> : `${n.messageCount}${n.partial ? "+" : ""} messages`}
+                        <span className="ag-recent__meta">
+                          {picking === n.sessionId ? (
+                            <Spinner size={10} />
+                          ) : (
+                            <>
+                              {n.sourceLabel ?? platformName(n.provider)}
+                              <span className="ag-recent__sep" aria-hidden>
+                                ·
+                              </span>
+                              {n.messageCount}
+                              {n.partial ? "+" : ""} message{n.messageCount === 1 && !n.partial ? "" : "s"}
+                            </>
+                          )}
                         </span>
                         <span className="ag-recent__time">{relTime(n.updatedAt)}</span>
                       </button>
@@ -2659,15 +2815,14 @@ function SetupCard(props: {
 
 /** Latest-turn input tokens ≈ current context size, as a small ring that turns amber past 80%. */
 function ContextMeter({ usage, window: win }: { usage?: { i: number; o: number; ctx?: number }; window: number }): ReactNode {
-  const used = usage?.ctx ?? usage?.i ?? 0;
-  if (!usage || !used) return null;
+  const used = usage?.ctx ?? 0;
+  if (!usage || !used) return <span className="ag-ctx">Usage</span>;
   const pct = Math.min(100, Math.round((used / win) * 100));
   const r = 6.5;
   const c = 2 * Math.PI * r;
   return (
     <span
       className={`ag-ctx ${pct >= 80 ? "is-warn" : ""}`}
-      title={`About ${kfmt(used)} of ${kfmt(win)} context tokens used. Compact from the menu to free space.`}
     >
       <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden>
         <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeOpacity=".2" strokeWidth="2" />
@@ -2685,6 +2840,119 @@ function ContextMeter({ usage, window: win }: { usage?: { i: number; o: number; 
       </svg>
       {pct}%
     </span>
+  );
+}
+
+const LIMIT_NAMES: Record<string, string> = {
+  five_hour: "5-hour limit",
+  seven_day: "Weekly limit",
+  seven_day_opus: "Weekly · Opus",
+  seven_day_sonnet: "Weekly · Sonnet",
+  monthly: "Monthly limit",
+  primary: "Usage limit",
+  secondary: "Usage limit",
+};
+const resetIn = (at: number): string => {
+  const d = at - Date.now();
+  if (d <= 0) return "Resets now";
+  if (d < 3_600_000) return `Resets in ${Math.max(1, Math.round(d / 60_000))} min`;
+  if (d < 86_400_000) return `Resets at ${new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+  return `Resets ${new Date(at).toLocaleDateString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}`;
+};
+function UsageBar({ pct }: { pct: number }): ReactNode {
+  const tone = pct >= 90 ? "is-danger" : pct >= 80 ? "is-warn" : "";
+  return (
+    <span className={`ag-ubar ${tone}`} aria-hidden>
+      <span style={{ width: `${Math.max(2, Math.min(100, pct))}%` }} />
+    </span>
+  );
+}
+/**
+ * What this session has used, from the token counts the provider already reports (no slash command): the context
+ * window, the session's tokens, the plan's usage windows, and for Claude on an API key its own price estimate.
+ * Each provider shows only what it reports.
+ */
+function UsagePanel(props: {
+  usage?: Usage;
+  window: number;
+  platform: string;
+  apiKey: boolean;
+  canCompact: boolean;
+  onCompact: () => void;
+}): ReactNode {
+  const u = props.usage;
+  const ctxPct = u?.ctx ? Math.min(100, Math.round((u.ctx / props.window) * 100)) : null;
+  const limits = Object.entries(u?.limits ?? {}).filter(([, l]) => typeof l.used === "number");
+  return (
+    <div className="ag-usagep">
+      <div className="mln-pop__label">Context window</div>
+      {ctxPct == null ? (
+        <div className="ag-usagep__row ag-usagep__muted">Shows after the first reply.</div>
+      ) : (
+        <div className="ag-usagep__row" title={`${u!.ctx!.toLocaleString()} of ${props.window.toLocaleString()} tokens`}>
+          <span className="ag-usagep__main">
+            <span>
+              {kfmt(u!.ctx!)} / {kfmt(props.window)}
+            </span>
+            <span className="ag-usagep__dim">{ctxPct}% used</span>
+          </span>
+          <UsageBar pct={ctxPct} />
+        </div>
+      )}
+      {u && (u.i > 0 || u.o > 0) && (
+        <>
+          <div className="mln-pop__label">This session</div>
+          <div className="ag-usagep__grid">
+            <span>Input</span>
+            <span>{kfmt(u.i)}</span>
+            {u.cached ? (
+              <>
+                <span className="ag-usagep__dim">from cache</span>
+                <span className="ag-usagep__dim">{kfmt(u.cached)}</span>
+              </>
+            ) : null}
+            <span>Output</span>
+            <span>{kfmt(u.o)}</span>
+            {u.reasoning ? (
+              <>
+                <span className="ag-usagep__dim">reasoning</span>
+                <span className="ag-usagep__dim">{kfmt(u.reasoning)}</span>
+              </>
+            ) : null}
+            {props.platform === "claude" && props.apiKey && u.cost != null && (
+              <>
+                <span>Cost</span>
+                <span>${u.cost.toFixed(2)}</span>
+              </>
+            )}
+          </div>
+        </>
+      )}
+      {limits.length > 0 && (
+        <>
+          <div className="mln-pop__label">{props.platform === "codex" ? "ChatGPT plan" : "Claude plan"}</div>
+          {limits.map(([w, l]) => {
+            const pct = Math.round((l.used ?? 0) * 100);
+            return (
+              <div key={w} className="ag-usagep__row">
+                <span className="ag-usagep__main">
+                  <span>{LIMIT_NAMES[w] ?? w.replace(/_/g, " ")}</span>
+                  <span className="ag-usagep__dim">{pct}% used</span>
+                </span>
+                <UsageBar pct={pct} />
+                {l.resetsAt ? <span className="ag-usagep__dim ag-usagep__sub">{resetIn(l.resetsAt)}</span> : null}
+              </div>
+            );
+          })}
+        </>
+      )}
+      {props.canCompact && (
+        <button className="mln-pop__item ag-usagep__compact" onClick={props.onCompact}>
+          Compact the conversation
+          <span className="ag-pop__desc">Summarise it to free up context</span>
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -2834,7 +3102,21 @@ const CSS = `
 .ag-ctx{display:inline-flex;align-items:center;gap:5px;font:500 11.5px/1 var(--font-ui);color:var(--text-muted);font-variant-numeric:tabular-nums}
 .ag-ctx svg{color:var(--accent-text)}
 .ag-ctx.is-warn,.ag-ctx.is-warn svg{color:var(--warning)}
-.ag-usage{display:flex;gap:10px;padding:6px 9px 8px;color:var(--text-muted);font-size:12px;font-variant-numeric:tabular-nums;border-bottom:1px solid var(--border-subtle);margin-bottom:4px}
+.ag-ctxbtn{padding:0 8px}
+.ag-pop--usage{min-width:264px;padding-bottom:6px}
+.ag-usagep{display:flex;flex-direction:column;gap:2px}
+.ag-usagep__row{display:flex;flex-direction:column;gap:5px;padding:4px 9px 6px}
+.ag-usagep__main{display:flex;justify-content:space-between;gap:12px;font-variant-numeric:tabular-nums}
+.ag-usagep__dim{color:var(--text-faint)}
+.ag-usagep__muted{color:var(--text-faint);font-size:12px}
+.ag-usagep__sub{font-size:11.5px}
+.ag-usagep__grid{display:grid;grid-template-columns:1fr auto;gap:3px 12px;padding:2px 9px 6px;font-variant-numeric:tabular-nums}
+.ag-usagep__grid>span:nth-child(even){text-align:right}
+.ag-usagep__compact{flex-direction:column;align-items:flex-start;gap:2px;margin-top:4px;border-top:1px solid var(--border-subtle);border-radius:0 0 8px 8px;padding-top:8px}
+.ag-ubar{display:block;height:4px;border-radius:2px;background:var(--bg-active);overflow:hidden}
+.ag-ubar>span{display:block;height:100%;border-radius:2px;background:var(--accent);transition:width var(--dur) var(--ease)}
+.ag-ubar.is-warn>span{background:var(--warning)}
+.ag-ubar.is-danger>span{background:var(--danger)}
 
 /* conversation */
 .ag-log{flex:1;min-height:0;overflow-y:auto;padding:28px 0 12px;scroll-behavior:auto}
@@ -2902,7 +3184,8 @@ const CSS = `
 .ag-copy{position:absolute;top:-4px;right:-30px;width:24px;height:24px;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:var(--text-faint);opacity:0;cursor:default;transition:opacity var(--dur) var(--ease),background var(--dur) var(--ease)}
 .ag-copy:hover{background:var(--bg-hover);color:var(--text)}
 .ag-say:hover .ag-copy,.ag-user:hover .ag-copy,.ag-codewrap:hover .ag-copy,.ag-copy:focus-visible{opacity:1}
-.ag-copy--user{position:static;align-self:center;order:-1;margin-right:6px}
+/* Under the bubble at its right edge, like T3 and ChatGPT: space kept so nothing shifts when it appears. */
+.ag-copy--user{position:static;align-self:flex-end;width:22px;height:22px;margin:-2px 2px 0 0}
 .ag-copy--code{top:6px;right:6px;background:var(--bg-raised)}
 .ag-copied{font-size:10.5px;font-weight:600;color:var(--success)}
 
@@ -3009,10 +3292,16 @@ const CSS = `
 .ag-queue__text{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
 .ag-queue__x{flex:none;width:22px;height:22px;font-size:15px;line-height:1}
 .ag-send.is-stop{background:var(--text);color:var(--bg)}
-.ag-pop{position:absolute;bottom:calc(100% + 8px);left:0;z-index:30;min-width:240px;display:flex;flex-direction:column;gap:1px}
-.ag-pop--wide{min-width:280px;max-height:420px;overflow:auto}
-.ag-pop--down{bottom:auto;top:calc(100% + 6px);left:auto;right:0;min-width:220px}
+.ag-pop{position:fixed;z-index:30;min-width:240px;width:max-content;max-width:min(380px,calc(100vw - 16px));display:flex;flex-direction:column;gap:1px;overflow-y:auto;overscroll-behavior:contain}
+.ag-pop>*{flex:none}
+.ag-pop--wide{min-width:280px}
+.ag-pop--down{min-width:220px}
 .ag-pop__row{justify-content:space-between}
+.ag-perm{justify-content:flex-start;gap:10px}
+.ag-perm .ag-pop__text{flex:1;min-width:0}
+.ag-perm__ic{display:inline-grid;place-items:center;width:18px;color:var(--text-muted);flex:none;align-self:flex-start;margin-top:1px}
+.ag-perm.is-active .ag-perm__ic{color:var(--accent-text)}
+.ag-perm.is-warn .ag-perm__ic{color:var(--warning)}
 .ag-pop__text{display:flex;flex-direction:column;gap:2px}
 .ag-pop__title{font-weight:500}
 .ag-pop__desc{font-size:11.5px;color:var(--text-faint)}
@@ -3050,9 +3339,11 @@ const CSS = `
 .ag-recent__label{font:600 11.5px/1 var(--font-ui);color:var(--text-faint);padding:0 8px 8px}
 .ag-recent__row{gap:10px;min-height:34px}
 .ag-recent__title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ag-native__count{color:var(--text-faint);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.ag-native__more{color:var(--text-muted);justify-content:flex-start;padding-left:32px}
-.ag-recent__time{color:var(--text-faint);font-size:12px;font-variant-numeric:tabular-nums;width:64px;text-align:right}
+.ag-recent__logo{width:22px;height:22px;flex:none;display:grid;place-items:center;border-radius:6px;background:var(--bg-raised);box-shadow:inset 0 0 0 .5px var(--border)}
+.ag-recent__meta{display:inline-flex;align-items:center;gap:5px;color:var(--text-faint);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ag-recent__sep{opacity:.7}
+.ag-native__more{color:var(--text-muted);justify-content:flex-start;padding-left:40px}
+.ag-recent__time{color:var(--text-faint);font-size:12px;font-variant-numeric:tabular-nums;min-width:56px;text-align:right;white-space:nowrap}
 .ag-setup{display:flex;flex-direction:column;gap:12px;padding:14px 16px;border-radius:14px;background:var(--bg-raised);box-shadow:inset 0 0 0 1px var(--border-subtle)}
 .ag-setup__row{display:flex;align-items:center;gap:12px}
 .ag-setup__text{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
@@ -3102,6 +3393,7 @@ const CSS = `
 
 /* shared bits */
 .agent-logo,.agent-logo svg{display:inline-flex;flex:none}
+.agent-logo--codex,.agent-logo--cursor{color:var(--text)}
 .agent-logo-fallback{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:4px;background:var(--bg-active);font-size:10px;font-weight:700}
 .agent-spinner{display:inline-block;flex:none;border-radius:50%;background:conic-gradient(from 0deg,transparent 0 25%,currentColor 80% 100%);-webkit-mask:radial-gradient(closest-side,transparent 60%,#000 63%);mask:radial-gradient(closest-side,transparent 60%,#000 63%);animation:agsp .85s cubic-bezier(.5,.1,.5,.9) infinite}
 @keyframes agsp{to{transform:rotate(360deg)}}

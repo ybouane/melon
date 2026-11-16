@@ -181,3 +181,34 @@ describe("questions and thinking", () => {
     expect(thoughtPreview("**Inspecting the repo**\n\nLooking at files")).toBe("Inspecting the repo");
   });
 });
+
+describe("usage", () => {
+  it("Claude's per-turn counts add up, Codex's thread totals replace, plan windows are kept", () => {
+  const claude = buildItems(
+    [
+      { t: "usage", scope: "turn", inputTokens: 1000, cachedInputTokens: 800, outputTokens: 50, contextTokens: 1000, contextWindow: 200_000, costUsd: 0.01 },
+      { t: "usage", scope: "turn", inputTokens: 1500, cachedInputTokens: 1200, outputTokens: 70, contextTokens: 1500, costUsd: 0.02 },
+      { t: "rate_limit", status: "allowed", window: "five_hour", utilization: 0.4, resetsAt: 123 },
+    ],
+    new Set(),
+  ).usage!;
+  expect(claude.i).toEqual(2500);
+  expect(claude.o).toEqual(120);
+  expect(claude.cached).toEqual(2000);
+  expect(claude.ctx).toEqual(1500);
+  expect(claude.win).toEqual(200_000);
+  expect(claude.cost).toEqual(0.02);
+  expect(claude.limits).toEqual({ five_hour: { used: 0.4, resetsAt: 123, status: "allowed" } });
+  const codex = buildItems(
+    [
+      { t: "usage", scope: "session", inputTokens: 1000, outputTokens: 50, contextTokens: 900, contextWindow: 258_000 },
+      { t: "usage", scope: "session", inputTokens: 3000, outputTokens: 90, contextTokens: 1900 },
+    ],
+    new Set(),
+  ).usage!;
+  expect(codex.i).toEqual(3000);
+  expect(codex.o).toEqual(90);
+  expect(codex.ctx).toEqual(1900);
+  expect(codex.win).toEqual(258_000);
+});
+});
