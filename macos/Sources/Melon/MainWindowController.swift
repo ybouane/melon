@@ -635,6 +635,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 SpaceEditor.present(space: sp, model: self.model, over: w)
             }
         }
+        // Dev: --melon-test-fullscreen enters full screen, logs the title bar's windows and frames, then leaves it.
+        if CommandLine.arguments.contains("--melon-test-fullscreen") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { [weak self] in self?.runFullScreenTest() }
+        }
+        // Dev: --melon-test-quithud shows the "Hold ⌘Q to Quit" notice without quitting (screenshots).
+        if CommandLine.arguments.contains("--melon-test-quithud") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { QuitConfirm.showTestHUD() }
+        }
         if let src = Self.argValue("--melon-test-import").flatMap(ImportSource.init(rawValue:)) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
                 guard let w = self?.window else { return }
@@ -1004,10 +1012,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// Centers the traffic lights on the line the sidebar toggle and pane headers share. AppKit re-lays them out on
     /// resize and full screen, so this runs again from the window delegate.
+    ///
+    /// Full screen keeps the system's title bar: AppKit moves it into its own reveal window there, so it is left alone
+    /// in full screen, while going in or out (a resize mid-transition no longer reshapes it), and whenever it isn't in
+    /// this window.
     private func placeTrafficLights() {
-        guard let w = window, !w.styleMask.contains(.fullScreen),
+        guard let w = window, !w.styleMask.contains(.fullScreen), !fullScreenTransition,
               let close = w.standardWindowButton(.closeButton), let mini = w.standardWindowButton(.miniaturizeButton),
               let zoom = w.standardWindowButton(.zoomButton), let bar = close.superview?.superview else { return }
+        guard bar.window === w else {
+            NSLog("[Melon] title bar left alone: it is in %@", bar.window.map { "\(type(of: $0))" } ?? "no window")
+            return
+        }
         let barHeight = Theme.chromeCenterY * 2
         var f = bar.frame
         f.size.height = barHeight
@@ -1018,8 +1034,52 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             b.setFrameOrigin(NSPoint(x: Theme.chromeLeading + CGFloat(i) * step, y: (barHeight - b.frame.height) / 2))
         }
     }
-    func windowDidResize(_ notification: Notification) { placeTrafficLights() }
-    func windowDidExitFullScreen(_ notification: Notification) { placeTrafficLights() }
+    /// Dev (`--melon-test-fullscreen`): full screen in and out, logging where the title bar is at each step.
+    private func runFullScreenTest() {
+        func dump(_ when: String) {
+            guard let w = window else { return }
+            var lines = ["[Melon] fullscreen test \(when): window \(w.frame) fullScreen=\(w.styleMask.contains(.fullScreen)) "
+                         + "presentation=\(NSApp.currentSystemPresentationOptions.rawValue)"]
+            if let close = w.standardWindowButton(.closeButton) {
+                var v: NSView? = close
+                while let c = v { lines.append("  \(type(of: c)) \(c.frame) window=\(c.window.map { "\(type(of: $0))#\($0.windowNumber)" } ?? "nil")"); v = c.superview }
+            }
+            for x in NSApp.windows where x.isVisible {
+                lines.append("  win \(type(of: x))#\(x.windowNumber) \(x.frame) level=\(x.level.rawValue) alpha=\(x.alphaValue)")
+            }
+            NSLog("%@", lines.joined(separator: "\n"))
+        }
+        dump("before")
+        window?.toggleFullScreen(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            dump("in")
+            // A resize while in full screen (the sidebar toggling, a split), as happens in normal use.
+            self?.placeTrafficLights()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                dump("in, later")
+                self?.window?.toggleFullScreen(nil)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { dump("after") }
+            }
+        }
+    }
+
+    /// Between willEnter and didEnter, willExit and didExit (or a failed transition): the title bar is AppKit's.
+    private var fullScreenTransition = false
+
+    func windowWillEnterFullScreen(_ notification: Notification) { fullScreenTransition = true }
+    func windowDidEnterFullScreen(_ notification: Notification) { fullScreenTransition = false }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { fullScreenTransition = false; placeTrafficLights() }
+    func windowWillExitFullScreen(_ notification: Notification) { fullScreenTransition = true }
+    func windowDidFailToExitFullScreen(_ window: NSWindow) { fullScreenTransition = false }
+    func windowDidResize(_ notification: Notification) {
+        if fullScreenTransition, let w = window, !w.styleMask.contains(.fullScreen),
+           CommandLine.arguments.contains("--melon-test-fullscreen") {
+            let bar = w.standardWindowButton(.closeButton)?.superview?.superview
+            NSLog("[Melon] fullscreen test: resize while leaving full screen, title bar in %@", bar?.window.map { "\(type(of: $0))" } ?? "none")
+        }
+        placeTrafficLights()
+    }
+    func windowDidExitFullScreen(_ notification: Notification) { fullScreenTransition = false; placeTrafficLights() }
 
     /// Theme.look is shared, so the window coming forward puts its own look back.
     func windowDidBecomeKey(_ notification: Notification) {
