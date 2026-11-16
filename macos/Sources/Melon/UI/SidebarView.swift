@@ -1145,6 +1145,10 @@ private struct SpaceSwitcher: View {
     @State private var tipShown: String?
     @State private var tipHiddenAt = Date.distantPast
     @State private var tipWidth: CGFloat = 60
+    /// The scrolling row is at its start / end (no fade on that side).
+    @State private var atStart = true
+    @State private var atEnd = false
+    @State private var scrollWidth: CGFloat = 0
 
     private func spaceA11yLabel(_ space: Space) -> String {
         var l = space.name
@@ -1176,10 +1180,30 @@ private struct SpaceSwitcher: View {
                     if overflows {
                         ScrollViewReader { proxy in
                             ScrollView(.horizontal, showsIndicators: false) {
-                                row(spaces, gap: 1, size: size).padding(.horizontal, 6)
+                                row(spaces, gap: 1, size: size)
+                                    .padding(.horizontal, 6)
+                                    // Room above and below the tiles so their status dots aren't cut off by the scroll view.
+                                    .padding(.vertical, 6)
+                                    .background(GeometryReader { g in
+                                        Color.clear.preference(key: SwitcherScrollEdges.self,
+                                                               value: g.frame(in: .named("spaceSwitcherScroll")))
+                                    })
                             }
-                            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08),
-                                                         .init(color: .black, location: 0.92), .init(color: .clear, location: 1)],
+                            .coordinateSpace(name: "spaceSwitcherScroll")
+                            .padding(.vertical, -6)
+                            .onPreferenceChange(SwitcherScrollEdges.self) { f in
+                                let start = f.minX >= -1, end = f.maxX <= scrollWidth + 1
+                                if start != atStart || end != atEnd {
+                                    Motion.with(.easeOut(duration: 0.15)) { atStart = start; atEnd = end }
+                                }
+                            }
+                            .background(GeometryReader { g in Color.clear.onAppear { scrollWidth = g.size.width }
+                                .onChange(of: g.size.width) { scrollWidth = $0 } })
+                            // Fade only the side that has more Spaces to scroll to.
+                            .mask(LinearGradient(stops: [.init(color: atStart ? .black : .clear, location: 0),
+                                                         .init(color: .black, location: 0.08),
+                                                         .init(color: .black, location: 0.92),
+                                                         .init(color: atEnd ? .black : .clear, location: 1)],
                                                  startPoint: .leading, endPoint: .trailing))
                             .onAppear { proxy.scrollTo(model.activeSpaceId, anchor: .center) }
                             .onChange(of: model.activeSpaceId) { id in
@@ -1255,6 +1279,8 @@ private struct SpaceSwitcher: View {
                           accentHex: accentHex,
                           onHover: { hoverChanged(space.id, $0) })
                     .id(space.id)
+                    // A tile's badges stick out past its corner: keep them above the next tile.
+                    .zIndex(badges.status(space: space.id) != .idle || space.folder?.ssh != nil ? 1 : 0)
                     .anchorPreference(key: SpaceTileAnchors.self, value: .bounds) { [space.id: $0] }
                     .contentShape(Rectangle())
                     .onTapGesture { hideTip(); select(space.id) }
@@ -1301,6 +1327,12 @@ private struct SpaceSwitcher: View {
     private func showArchive() {
         ArchivePopover.toggle(from: archiveAnchor, store: ArchiveStore.shared, spaceId: browser.currentSpaceId) { browser.restoreArchived($0) }
     }
+}
+
+/// The scrolling Space row's content frame in its scroll view, to tell when it's at either end.
+private struct SwitcherScrollEdges: PreferenceKey {
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
 }
 
 /// Where each Space tile sits, for placing the name bubble over the right one.
