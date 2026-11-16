@@ -663,6 +663,7 @@ enum ProfileImport {
                 progress("Decrypting cookies…")
                 let r = try withSnapshot(of: file, what: "Cookies") { try parseChromiumCookies(db: $0, key: key) }
                 p.cookies = r.cookies
+                NSLog("%@", "[Melon] import: \(r.cookies.count) cookie(s) read from \(source.rawValue) profile \(profile.id), \(r.undecryptable) undecryptable")
                 if r.undecryptable > 0 && r.cookies.isEmpty { p.errors[.cookies] = .unreadable("\(r.undecryptable) cookie(s) couldn't be decrypted.") }
             } catch let e as ImportError { p.errors[.cookies] = e }
             catch { p.errors[.cookies] = .unreadable(error.localizedDescription) }
