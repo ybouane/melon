@@ -38,9 +38,15 @@ struct ArcSidebar: Equatable {
         var id: String
         var title: String
         var emoji: String?
+        /// One of Arc's own icons instead of an emoji: an Ionicons name ("flash", "planet-outline").
+        var iconName: String?
         var colorHex: String?
+        /// The Space's theme as a Melon background: its colors, tone, grain and translucency.
+        var theme: ArcTheme?
         /// Which Arc profile the Space uses ("default", or the profile's directory), whose Favorites it shows.
         var profile = "default"
+        /// The profile's directory under Arc's User Data ("Default", "Profile 1").
+        var profileDir: String { profile == "default" ? "Default" : String(profile.split(separator: "@").first ?? "Default") }
         var pinned: [Item] = []
         var open: [Tab] = []
         var isEmpty: Bool { pinned.isEmpty && open.isEmpty }
@@ -75,6 +81,13 @@ struct ArcSidebar: Equatable {
             for i in spaces[s].open.indices { f(&spaces[s].open[i]) }
         }
     }
+}
+
+/// An Arc Space theme in Melon's terms: the Space's color (and gradient's second color) and its background.
+struct ArcTheme: Equatable {
+    var accent: String?
+    var accent2: String?
+    var background: SpaceBackground
 }
 
 /// What a browser profile holds, for the import screen. nil = not counted (unsupported, or unreadable without access).
@@ -241,7 +254,7 @@ extension ProfileImport {
 
     /// Arc's StorableSidebar.json: spaces list their pinned and unpinned containers; items form a tree of tabs,
     /// folders ("list") and splits. Folders keep their nesting; a split's tabs take its place in order.
-    static func parseArcSidebar(_ data: Data) throws -> ArcSidebar {
+    static func parseArcSidebar(_ data: Data, dark: Bool = true) throws -> ArcSidebar {
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let containers = (json["sidebar"] as? [String: Any])?["containers"] as? [Any],
               let main = containers.compactMap({ $0 as? [String: Any] }).first(where: { $0["spaces"] != nil }) else {
@@ -284,11 +297,13 @@ extension ProfileImport {
             let info = s["customInfo"] as? [String: Any]
             let icon = info?["iconType"] as? [String: Any]
             if let e = icon?["emoji_v2"] as? String, !e.isEmpty { space.emoji = e }
-            else if let n = icon?["emoji"] as? Int, let u = Unicode.Scalar(n) { space.emoji = String(Character(u)) }
-            if let c = ((info?["windowTheme"] as? [String: Any])?["primaryColorPalette"] as? [String: Any])?["midTone"] as? [String: Any] {
-                func ch(_ k: String) -> Int { Int((min(max((c[k] as? Double) ?? 0, 0), 1) * 255).rounded()) }
-                space.colorHex = String(format: "%02X%02X%02X", ch("red"), ch("green"), ch("blue"))
+            else if let n = icon?["icon"] as? String, !n.isEmpty { space.iconName = n }
+            else if let n = icon?["emoji"] as? Int, let u = Unicode.Scalar(n), u.properties.isEmoji, n > 0xFF { space.emoji = String(Character(u)) }
+            let windowTheme = info?["windowTheme"] as? [String: Any]
+            if let c = (windowTheme?["primaryColorPalette"] as? [String: Any])?["midTone"] as? [String: Any] {
+                space.colorHex = arcHex(c)
             }
+            space.theme = arcTheme(windowTheme, dark: dark)
             // containerIDs alternates a kind and an id: ["unpinned", id, "pinned", id].
             let ids = (s["containerIDs"] as? [Any]) ?? []
             var byKind: [String: String] = [:]
@@ -316,6 +331,53 @@ extension ProfileImport {
         return out
     }
 
+    /// "RRGGBB" for one of Arc's colors ({red, green, blue} in extended sRGB, so a channel can leave 0…1).
+    static func arcHex(_ c: [String: Any]) -> String {
+        func ch(_ k: String) -> Int { Int((min(max((c[k] as? Double) ?? 0, 0), 1) * 255).rounded()) }
+        return String(format: "%02X%02X%02X", ch("red"), ch("green"), ch("blue"))
+    }
+
+    /// A Space's look from Arc's `windowTheme.background`: either one theme (`single`) or one for each system appearance
+    /// (`appearanceBased`, where `dark` picks which), holding a single color or a gradient of up to three, plus:
+    /// `contentOverBackgroundAppearance` (light or dark text, so Melon's tone), `modifiers.noiseFactor` (the grain),
+    /// and, with `isVibrant`, `modifiers.intensityFactor`, how much of the color covers the see-through window (Arc
+    /// shows the desktop through a low-intensity theme). nil when there's no background to read.
+    static func arcTheme(_ windowTheme: [String: Any]?, dark: Bool) -> ArcTheme? {
+        guard let bg = windowTheme?["background"] as? [String: Any] else { return nil }
+        var variant: [String: Any]?
+        if let single = (bg["single"] as? [String: Any])?["_0"] as? [String: Any] {
+            variant = single
+        } else if let both = bg["appearanceBased"] as? [String: Any] {
+            variant = (both[dark ? "dark" : "light"] ?? both[dark ? "light" : "dark"]) as? [String: Any]
+        }
+        guard let variant, let color = ((variant["style"] as? [String: Any])?["color"] as? [String: Any])?["_0"] as? [String: Any] else { return nil }
+        let blend: [String: Any]
+        var colors: [[String: Any]] = []
+        if let one = (color["blendedSingleColor"] as? [String: Any])?["_0"] as? [String: Any] {
+            blend = one
+            if let c = one["color"] as? [String: Any] { colors = [c] }
+        } else if let grad = (color["blendedGradient"] as? [String: Any])?["_0"] as? [String: Any] {
+            blend = grad
+            colors = (grad["baseColors"] as? [Any])?.compactMap { $0 as? [String: Any] } ?? []
+        } else {
+            return nil
+        }
+        guard let first = colors.first else { return nil }
+        let mods = blend["modifiers"] as? [String: Any]
+        func unit(_ v: Any?, _ fallback: Double) -> Double { min(1, max(0, (v as? Double) ?? (v as? Int).map(Double.init) ?? fallback)) }
+        let noise = unit(mods?["noiseFactor"], 0)
+        let intensity = unit(mods?["intensityFactor"], 1)
+        let appearance = variant["contentOverBackgroundAppearance"] as? String
+        let tone: BackgroundTone = appearance == "light" ? .light : appearance == "dark" ? .dark : (dark ? .dark : .light)
+        let vibrant = variant["isVibrant"] as? Bool ?? false
+        // A vibrant theme is see-through as far as its intensity leaves it; nearly full intensity reads as solid.
+        let see = vibrant ? 1 - intensity : 0
+        let background = see >= 0.1
+            ? SpaceBackground(style: .glass, tone: tone, noise: noise, seeThrough: see)
+            : SpaceBackground(style: .flat, tone: tone, noise: noise, seeThrough: 0.5)
+        return ArcTheme(accent: arcHex(first), accent2: colors.count > 1 ? arcHex(colors[1]) : nil, background: background)
+    }
+
     /// A stable UUID for an id from another browser, so importing twice finds what the first import made.
     static func stableUUID(_ source: String, _ id: String) -> UUID {
         var b = Array(SHA256.hash(data: Data("\(source):\(id)".utf8)).prefix(16))
@@ -326,16 +388,24 @@ extension ProfileImport {
 
     // MARK: Preview
 
-    /// Counts across several profiles: added up, except Arc's Spaces (one set for the app) and extensions (by name).
+    /// The Spaces of an Arc sidebar that belong to the chosen profiles. A Space whose profile isn't on this Mac (Arc
+    /// syncs the sidebar across Macs) goes with the Default profile.
+    static func arcSpaces(_ arc: ArcSidebar, chosen: [ImportProfile], all: [ImportProfile]) -> [ArcSidebar.Space] {
+        let picked = Set(chosen.map(\.id)), known = Set(all.map(\.id))
+        return arc.spaces.filter { picked.contains(known.contains($0.profileDir) ? $0.profileDir : "Default") }
+    }
+
+    /// Whether the person's Mac is in dark mode (readable off the main thread), for Arc themes that differ by appearance.
+    static var systemIsDark: Bool { UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark" }
+
+    /// Counts across several profiles: added up, except extensions (by name).
     static func preview(source: ImportSource, profiles: [ImportProfile], home: URL = ProfileImport.userHome) -> ImportPreview {
         if profiles.count == 1 { return preview(source: source, profile: profiles[0], home: home) }
         var out = ImportPreview()
         var names: [String] = []
         for profile in profiles {
             let p = preview(source: source, profile: profile, home: home)
-            for (k, n) in p.counts where k != .extensions {
-                out.counts[k] = k == .spaces ? n : (out.counts[k] ?? 0) + n
-            }
+            for (k, n) in p.counts where k != .extensions { out.counts[k] = (out.counts[k] ?? 0) + n }
             for n in p.extensionNames where !names.contains(n) { names.append(n) }
             if p.counts[.extensions] != nil, out.counts[.extensions] == nil { out.counts[.extensions] = 0 }
         }
@@ -367,12 +437,15 @@ extension ProfileImport {
             count(base.appendingPathComponent($0), "SELECT COUNT(*) FROM logins WHERE password_value IS NOT NULL AND length(password_value) > 0")
         }
         if !logins.isEmpty { out.counts[.passwords] = logins.max() }
+        let now = Int64((Date().timeIntervalSince1970 + epochDeltaWebKit) * 1_000_000)
+        out.counts[.cookies] = ["Cookies", "Network/Cookies"].lazy
+            .compactMap { count(base.appendingPathComponent($0), "SELECT COUNT(*) FROM cookies WHERE has_expires = 0 OR expires_utc > \(now)") }.first
         let exts = chromiumExtensions(profileDir: base)
         out.counts[.extensions] = exts.count
         out.extensionNames = exts.map(\.name)
         if source == .arc, let d = try? Data(contentsOf: dir.deletingLastPathComponent().appendingPathComponent("StorableSidebar.json")),
            let arc = try? parseArcSidebar(d) {
-            out.counts[.spaces] = arc.spaces.filter { !$0.isEmpty }.count
+            out.counts[.spaces] = arcSpaces(arc, chosen: [profile], all: profiles(for: source, home: home)).count
         }
         return out
     }
