@@ -111,27 +111,47 @@ cp -R "$ROOT/assets/fonts" "$APP/Contents/Resources/Fonts"
 # and its helpers resolvable. (install_name_tool may warn if it already exists — harmless.)
 install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/Melon" 2>/dev/null || true
 
-# App icon: generate AppIcon.icns from the brand logo (the soft-3D transparent mark) so the Dock/Finder
-# show the watermelon. Uses sips + iconutil (always present on macOS); best-effort — a missing logo skips.
-# Official builds wear the watermelon; a self-build wears the titanium melon, so the two are easy to tell apart.
+# App icon. Official builds wear the watermelon; a self-build wears the titanium melon, so the two are easy to tell apart.
+# macOS 26+ shrinks any icon that isn't a full rounded square onto a grey plate, so the mark is laid on a background as an
+# Icon Composer icon and compiled by actool into Assets.car (CFBundleIconName, used by macOS 26+) plus AppIcon.icns (the
+# same composition, for macOS 13-15). Without actool it falls back to a plain .icns made from the mark with sips.
 if [ "${MELON_OFFICIAL:-0}" = "1" ]; then
   LOGO="$ROOT/assets/melon-logo-soft3d-transparent.png"
-  [ -f "$LOGO" ] || LOGO="$ROOT/assets/melon-logo.png"
+  ICON_FILL='{"linear-gradient":["srgb:1.00000,1.00000,1.00000,1.00000","srgb:0.92000,0.94000,0.92000,1.00000"]}'
+  ICON_SCALE=0.88; ICON_Y=-10
 else
   LOGO="$ROOT/assets/melon-logo-titanium.png"
+  ICON_FILL='{"solid":"srgb:0.85500,0.85400,0.86000,1.00000"}'   # the titanium artwork's own backdrop
+  ICON_SCALE=0.90; ICON_Y=0
 fi
 if [ -f "$LOGO" ]; then
-  ICONSET="$(mktemp -d)/AppIcon.iconset"; mkdir -p "$ICONSET"
-  for s in 16 32 128 256 512; do
-    sips -z "$s" "$s"             "$LOGO" --out "$ICONSET/icon_${s}x${s}.png"     >/dev/null 2>&1
-    sips -z "$((s*2))" "$((s*2))" "$LOGO" --out "$ICONSET/icon_${s}x${s}@2x.png"  >/dev/null 2>&1
-  done
-  if iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns" 2>/dev/null; then
-    echo "==> app icon: AppIcon.icns generated from ${LOGO#$ROOT/}"
+  ICONTMP="$(mktemp -d)"
+  mkdir -p "$ICONTMP/AppIcon.icon/Assets" "$ICONTMP/out"
+  cp "$LOGO" "$ICONTMP/AppIcon.icon/Assets/mark.png"
+  cat > "$ICONTMP/AppIcon.icon/icon.json" <<ICONJSON
+{"fill":$ICON_FILL,
+ "groups":[{"layers":[{"glass":false,"image-name":"mark.png","name":"mark","position":{"scale":$ICON_SCALE,"translation-in-points":[0,$ICON_Y]}}],
+   "shadow":{"kind":"neutral","opacity":0.5},"translucency":{"enabled":false,"value":0.5},"specular":false,"lighting":"individual"}],
+ "supported-platforms":{"squares":["macOS"]}}
+ICONJSON
+  if xcrun actool --compile "$ICONTMP/out" --platform macosx --minimum-deployment-target 13.0 --app-icon AppIcon \
+       --output-partial-info-plist "$ICONTMP/partial.plist" "$ICONTMP/AppIcon.icon" >/dev/null 2>&1 \
+     && [ -f "$ICONTMP/out/Assets.car" ] && [ -f "$ICONTMP/out/AppIcon.icns" ]; then
+    cp "$ICONTMP/out/Assets.car" "$ICONTMP/out/AppIcon.icns" "$APP/Contents/Resources/"
+    echo "==> app icon: Assets.car + AppIcon.icns compiled from ${LOGO#$ROOT/}"
   else
-    echo "==> app icon: iconutil failed (skipping)"
+    ICONSET="$ICONTMP/AppIcon.iconset"; mkdir -p "$ICONSET"
+    for s in 16 32 128 256 512; do
+      sips -z "$s" "$s"             "$LOGO" --out "$ICONSET/icon_${s}x${s}.png"     >/dev/null 2>&1
+      sips -z "$((s*2))" "$((s*2))" "$LOGO" --out "$ICONSET/icon_${s}x${s}@2x.png"  >/dev/null 2>&1
+    done
+    if iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns" 2>/dev/null; then
+      echo "==> app icon: actool unavailable; plain AppIcon.icns from ${LOGO#$ROOT/}"
+    else
+      echo "==> app icon: iconutil failed (skipping)"
+    fi
   fi
-  rm -rf "$(dirname "$ICONSET")"
+  rm -rf "$ICONTMP"
   # The same mark for everything drawn inside the app (chrome:// page logos, About, Melon's own pages), so a build
   # never shows the other build's logo.
   sips -z 192 192 "$LOGO" --out "$APP/Contents/Resources/BrandLogo.png" >/dev/null 2>&1 \
@@ -148,6 +168,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
   <key>CFBundleExecutable</key><string>Melon</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleIconName</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${APP_VERSION}</string>
   <key>CFBundleVersion</key><string>${BUNDLE_VERSION}</string>
@@ -238,9 +259,11 @@ if [ -d "$ENGINE_FW" ] && [ "${MELON_NO_ENGINE:-0}" != "1" ]; then
         -c "Set :CFBundleIdentifier surf.melon.browser.framework.AlertNotificationService" \
         -c "Set :CFBundleName Melon" -c "Set :CFBundleDisplayName Melon" \
         -c "Add :NSUserNotificationAlertStyle string alert" \
-        -c "Add :CFBundleIconFile string AppIcon" "$ALERTS/Contents/Info.plist"
+        -c "Add :CFBundleIconFile string AppIcon" -c "Add :CFBundleIconName string AppIcon" "$ALERTS/Contents/Info.plist"
     mkdir -p "$ALERTS/Contents/Resources"
-    [ -f "$APP/Contents/Resources/AppIcon.icns" ] && cp "$APP/Contents/Resources/AppIcon.icns" "$ALERTS/Contents/Resources/"
+    for f in AppIcon.icns Assets.car; do
+      [ -f "$APP/Contents/Resources/$f" ] && cp "$APP/Contents/Resources/$f" "$ALERTS/Contents/Resources/"
+    done
   fi
 else
   echo "==> engine framework not embedded (missing $ENGINE_FW or MELON_NO_ENGINE=1) — WKWebView fallback."
