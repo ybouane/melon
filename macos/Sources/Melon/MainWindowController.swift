@@ -1804,7 +1804,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     @objc func clearHistoryCommand(_ sender: Any?) {
         let a = NSAlert(); a.messageText = "Clear all browsing history?"
-        a.addButton(withTitle: "Clear"); a.addButton(withTitle: "Cancel")
+        a.informativeText = "The pages you've visited are removed from History. This can't be undone."
+        a.addButton(withTitle: "Clear History"); a.addButton(withTitle: "Cancel")
+        a.buttons.first?.hasDestructiveAction = true
         if let window { a.beginSheetModal(for: window) { [weak self] r in if r == .alertFirstButtonReturn { self?.history.clear() } } }
     }
     @objc func showChromeSettingsCommand(_ sender: Any?) { browser.go("chrome://settings") }
