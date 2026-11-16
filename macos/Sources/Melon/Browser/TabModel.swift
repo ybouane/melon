@@ -1898,7 +1898,9 @@ final class BrowserModel: ObservableObject {
                 var t = TabInfo(id: savedId)
                 t.kind = .tool; t.toolKind = tk
                 t.url = Self.toolURL(tk, params: params).absoluteString
-                t.title = s.title ?? PaneHeader.toolName(for: t.url) ?? tk.capitalized
+                // A tool that never loaded was saved with the "New Tab" placeholder; name it after the tool instead.
+                let saved = s.title.flatMap { $0.isEmpty || $0 == "New Tab" ? nil : $0 }
+                t.title = saved ?? PaneHeader.toolName(for: t.url) ?? tk.capitalized
                 tabs.append(t)
                 id = savedId
             } else if u.scheme == "http" || u.scheme == "https" {
