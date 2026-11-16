@@ -1826,22 +1826,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         SettingsDialog.present(over: window, pane: pane)
     }
 
-    @objc func helpCommand(_ sender: Any?) {
-        let a = NSAlert()
-        a.messageText = "Melon — Keyboard Shortcuts"
-        a.informativeText = """
-        ⌘T  New tab / go        ⌘L  Edit address
-        ⌘R  Reload              ⇧⌘R  Force reload
-        ⌘[ / ⌘]  Back / Forward  ⌘.  Stop
-        ⌘F  Find on page        ⌘G / ⇧⌘G  Next / Previous
-        ⌘+ / ⌘- / ⌘0  Zoom       ⌘D  Pin / unpin tab
-        ⌃Tab / ⌃⇧Tab  Next / Previous tab
-        ⇧⌘T  Reopen closed tab   ⌘W  Close tab
-        ⌘S  Toggle sidebar      ⌘\\  Split view
-        ⌘Y  History
-        """
-        a.runModal()
-    }
+    /// Help ▸ Keyboard Shortcuts (⌘?) — the Shortcuts pane lists the keys as they are now, including the ones changed there.
+    @objc func helpCommand(_ sender: Any?) { showSettings(pane: .shortcuts) }
 
     // MARK: - New Space
 

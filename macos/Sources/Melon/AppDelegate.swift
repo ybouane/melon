@@ -302,7 +302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // Help
         let help = sub(main, "Help")
-        add(help, "Melon Help", #selector(MainWindowController.helpCommand(_:)), "?", target: wc)
+        add(help, "Keyboard Shortcuts", #selector(MainWindowController.helpCommand(_:)), "?", target: wc)
         help.addItem(.separator())
         if Diagnostics.shared.canSend {
             add(help, "Report a Problem…", #selector(AppDelegate.reportProblemCommand(_:)), target: self)
