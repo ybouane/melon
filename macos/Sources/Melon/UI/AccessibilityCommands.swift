@@ -14,7 +14,7 @@ enum AccessibilityMenu {
         let goItem = NSMenuItem(title: "Go to Tab", action: nil, keyEquivalent: "")
         let go = NSMenu(title: "Go to Tab"); goItem.submenu = go
         for n in 1...9 {
-            let it = NSMenuItem(title: "Tab \(n)", action: #selector(MainWindowController.goToTabNumberCommand(_:)), keyEquivalent: "\(n)")
+            let it = NSMenuItem(title: n == 9 ? "Last Tab" : "Tab \(n)", action: #selector(MainWindowController.goToTabNumberCommand(_:)), keyEquivalent: "\(n)")
             it.keyEquivalentModifierMask = [.command]; it.tag = n; it.target = wc
             go.addItem(it)
         }

@@ -167,7 +167,7 @@ final class Shortcuts: ObservableObject {
             c("translatePage", "Translate Page", "Page", "t", co, .melon, #selector(W.translatePageCommand(_:))),
             c("toggleSidebar", "Toggle Sidebar", "View", "/", cmd, .both, #selector(W.toggleSidebarCommand(_:))),
             c("toggleSplit", "Toggle Split View", "View", "\\", cmd, .website, #selector(W.toggleSplitCommand(_:))),
-            c("screenshot", "Capture Screenshot", "View", "s", cs, .melon, #selector(W.screenshotCommand(_:))),
+            c("screenshot", "Take Screenshot", "View", "s", cs, .melon, #selector(W.screenshotCommand(_:))),
             c("settings", "Settings…", "Melon", ",", cmd, .melon, #selector(W.showSettingsCommand(_:))),
             c("quit", "Quit Melon", "Melon", "q", cmd, .melon, #selector(AppDelegate.quitCommand(_:))),
             c("home", "Home", "History", "h", cs, .melon, #selector(W.homeCommand(_:))),
@@ -265,8 +265,13 @@ final class Shortcuts: ObservableObject {
         func walk(_ menu: NSMenu) {
             for item in menu.items {
                 if let sub = item.submenu { walk(sub) }
-                guard let action = item.action, let c = bySelector[action] else { continue }
-                let combo = self.combo(for: c.id)
+                guard let action = item.action else { continue }
+                // Window ▸ Go to Tab ▸ 1…9 share one action; the tag says which "tab<n>" shortcut each one shows.
+                let id: String
+                if action == #selector(MainWindowController.goToTabNumberCommand(_:)) { id = "tab\(item.tag)" }
+                else if let c = bySelector[action] { id = c.id }
+                else { continue }
+                let combo = self.combo(for: id)
                 item.keyEquivalent = combo?.menuEquivalent ?? ""
                 item.keyEquivalentModifierMask = combo?.flags ?? []
             }
