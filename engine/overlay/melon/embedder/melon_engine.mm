@@ -4828,10 +4828,16 @@ class MelonCookieImport {
   static void OnSet(MelonCookieImport* self, net::CookieAccessResult result) {
     if (result.status.IsInclude()) {
       self->accepted_++;
+    } else {
+      self->refused_[result.status.GetDebugString()]++;
     }
     if (--self->pending_ == 0) {
       void (^done)(NSInteger) = self->done_;
       NSInteger n = self->accepted_;
+      // Why the store turned cookies down, counted by reason (never which cookie or its value).
+      for (const auto& [reason, count] : self->refused_) {
+        NSLog(@"[MelonEngine] COOKIE_IMPORT refused %d: %s", count, reason.c_str());
+      }
       delete self;
       if (done) {
         done(n);
@@ -4843,6 +4849,7 @@ class MelonCookieImport {
   void (^done_)(NSInteger);
   int pending_;
   NSInteger accepted_ = 0;
+  std::map<std::string, int> refused_;
 };
 
 // One stored cookie, as the shell sends it: the database row's columns with times in microseconds since 1601.
@@ -4893,12 +4900,25 @@ inline std::unique_ptr<net::CanonicalCookie> MelonCookieFromEntry(NSDictionary* 
       net::CanonicalCookieFromStorageCallSite::kCookieManager);
 }
 
+// Melon always reopens where you left off (like Arc), so each profile says so to Chromium: with "Continue where you
+// left off" the cookie store keeps session cookies across launches instead of deleting them at startup, which would sign
+// you out of every site whose login is a session cookie (and of those imported from another browser). Melon launches
+// with no startup window, so this restores no Chrome windows.
+inline void MelonEnsureSessionRestorePref(Profile* profile) {
+  constexpr int kRestoreLastSession = 1;   // SessionStartupPref::kPrefValueLast
+  PrefService* prefs = profile ? profile->GetPrefs() : nullptr;
+  if (prefs && prefs->GetInteger(prefs::kRestoreOnStartup) != kRestoreLastSession) {
+    prefs->SetInteger(prefs::kRestoreOnStartup, kRestoreLastSession);
+  }
+}
+
 // Per-profile defaults Melon wants on every profile it resolves.
 inline void MelonEnsureProfileDefaults(Profile* profile) {
   // profileForId runs for every tab and lookup; a profile gets its defaults the first time only.
   if (!profile || !KnownProfiles().insert(profile).second) {
     return;
   }
+  MelonEnsureSessionRestorePref(profile);
   MelonEnsureDownloadPrefs(profile);
   ApplyContentBlocker(profile);
 }
@@ -6212,6 +6232,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   network::mojom::CookieManager* manager =
       profile ? profile->GetDefaultStoragePartition()->GetCookieManagerForBrowserProcess() : nullptr;
   std::vector<std::unique_ptr<net::CanonicalCookie>> cookies;
+  int skipped = 0;
   if (manager) {
     for (NSDictionary* e in entries) {
       if (![e isKindOfClass:[NSDictionary class]]) {
@@ -6220,11 +6241,13 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
       std::unique_ptr<net::CanonicalCookie> c = melon::MelonCookieFromEntry(e);
       if (c) {   // FromStorage returns nothing for a cookie that isn't canonical
         cookies.push_back(std::move(c));
+      } else {
+        skipped++;
       }
     }
   }
-  NSLog(@"[MelonEngine] COOKIE_IMPORT %zu of %lu cookie(s) -> profile '%@'", cookies.size(),
-        (unsigned long)entries.count, profileId);
+  NSLog(@"[MelonEngine] COOKIE_IMPORT %zu of %lu cookie(s) -> profile '%@' (%d not canonical)", cookies.size(),
+        (unsigned long)entries.count, profileId, skipped);
   if (cookies.empty()) {
     if (completion) {
       completion(0);
