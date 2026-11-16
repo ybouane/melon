@@ -92,6 +92,11 @@ struct AddressEntryView: View {
     @FocusState private var focused: Bool
     @State private var text = ""
     @State private var highlighted = 0
+    @State private var hero = MelonHeroField()
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// The home screen's animation rests while something covers it or the app is in the background.
+    private var heroPaused: Bool { model.isDrawerPresented || model.sheet != nil || scenePhase != .active }
 
     var body: some View {
         let suggestions = SuggestionEngine.suggestions(for: text, model: model)
@@ -100,7 +105,7 @@ struct AddressEntryView: View {
             background(theme)
             VStack(spacing: 0) {
                 if text.isEmpty {
-                    StartContent(theme: theme) { focused = false }
+                    StartContent(theme: theme, hero: hero, heroPaused: heroPaused) { focused = false }
                 } else {
                     suggestionList(suggestions)
                 }
@@ -131,7 +136,7 @@ struct AddressEntryView: View {
         } else if model.isPrivateSelected || !model.isPhoneSelected {
             SpaceBackgroundView(theme: theme)
         } else {
-            Color(uiColor: .systemBackground).ignoresSafeArea()
+            MelonHeroBackdrop(field: hero, paused: heroPaused)
         }
     }
 
@@ -246,19 +251,20 @@ struct AddressEntryView: View {
 /// The empty state of the fresh search screen: the wordmark, favorites and a few recent tabs.
 private struct StartContent: View {
     var theme: SpaceTheme
+    let hero: MelonHeroField
+    var heroPaused: Bool
     var dismissKeyboard: () -> Void
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        GeometryReader { geo in
         ScrollView {
             VStack(spacing: 26) {
                 Spacer(minLength: 40)
                 VStack(spacing: 6) {
                     if model.isPhoneSelected && !model.isPrivateSelected {
-                        Image("MelonLogo")
-                            .resizable()
-                            .frame(width: 60, height: 60)
-                            .accessibilityHidden(true)
+                        MelonHeroLogo(field: hero, size: 116, paused: heroPaused)
+                            .padding(.bottom, -10)
                     } else {
                         Image(systemName: model.isPrivateSelected ? "eye.slash.circle.fill" : "circle.hexagongrid.circle.fill")
                             .font(.system(size: 44))
@@ -266,9 +272,8 @@ private struct StartContent: View {
                             .symbolRenderingMode(.hierarchical)
                     }
                     Text(model.isPrivateSelected ? "Private" : (model.isPhoneSelected ? "Melon" : model.name(for: model.selectedSpaceId)))
-                        .font(.title.bold())
+                        .font(.system(.title, design: .rounded, weight: .bold))
                 }
-                .accessibilityElement(children: .combine)
                 if !model.isPrivateSelected, !model.phone.favorites.isEmpty {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 16) {
                         ForEach(model.phone.favorites.prefix(8)) { fav in
@@ -307,11 +312,15 @@ private struct StartContent: View {
                     }
                     .padding(.horizontal, 10)
                 }
+                // With room to spare (keyboard down) the wordmark sits mid-screen rather than on the lists.
+                Spacer(minLength: 0)
+                    .frame(maxHeight: geo.size.height * 0.18)
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, minHeight: geo.size.height)
         }
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.interactively)
         .onTapGesture(perform: dismissKeyboard)
+        }
     }
 }
