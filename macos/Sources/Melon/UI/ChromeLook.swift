@@ -371,6 +371,12 @@ final class ChromeBackgroundView: NSView {
     override init(frame f: NSRect) { super.init(frame: f); setup() }
     required init?(coder: NSCoder) { super.init(coder: coder); setup() }
 
+    /// For a panel floating over the page (the peeking sidebar): before macOS 26 the blur takes what's behind it in
+    /// the window, not the desktop behind the window.
+    func blurWithinWindow() {
+        (glass as? NSVisualEffectView)?.blendingMode = .withinWindow
+    }
+
     private func setup() {
         wantsLayer = true
         glass.appearance = NSAppearance(named: .darkAqua)   // stable dark glass under light text, however light the desktop is

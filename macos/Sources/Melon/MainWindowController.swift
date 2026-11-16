@@ -646,6 +646,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             }
             open(20)
         }
+        // Dev: --melon-test-peek hides the sidebar and reveals it floating, as a hover at the left edge does (screenshots).
+        if CommandLine.arguments.contains("--melon-test-peek") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { [weak self] in
+                self?.hideSidebarToFloat()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.revealFloatingSidebar() }
+            }
+        }
         // Dev: --melon-test-fullscreen enters full screen, logs the title bar's windows and frames, then leaves it.
         if CommandLine.arguments.contains("--melon-test-fullscreen") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { [weak self] in self?.runFullScreenTest() }
@@ -971,18 +978,33 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let container = FloatHoverView(frame: NSRect(x: -width, y: 0, width: width, height: cv.bounds.height))
         container.autoresizingMask = [.height]
         container.wantsLayer = true
-        // Opaque background = the Space frame color (same as the docked sidebar) so the floating sidebar
-        // doesn't show the web page bleeding through behind it.
-        container.layer?.backgroundColor = Theme.nsFrame(lastAccentHex.flatMap { $0 }).cgColor
-        container.layer?.cornerRadius = 12
-        container.layer?.borderWidth = 0.5
-        container.layer?.borderColor = NSColor.white.withAlphaComponent(0.12).cgColor
+        // The shadow lives on the container; the clip inside it shapes the surface. Only the right corners are
+        // rounded: the left edge sits on the window's edge, whose own corners round it in a window and which is
+        // the screen's straight edge in full screen.
+        let light = Theme.look.background.isLight
         container.layer?.shadowColor = NSColor.black.cgColor
-        container.layer?.shadowOpacity = 0.45; container.layer?.shadowRadius = 18
+        container.layer?.shadowOpacity = light ? 0.18 : 0.45; container.layer?.shadowRadius = 18
         container.layer?.shadowOffset = NSSize(width: 6, height: 0)
+        let clip = NSView(frame: container.bounds)
+        clip.autoresizingMask = [.width, .height]
+        clip.wantsLayer = true
+        clip.layer?.cornerRadius = 12
+        clip.layer?.cornerCurve = .continuous
+        clip.layer?.maskedCorners = [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+        clip.layer?.masksToBounds = true
+        clip.layer?.borderWidth = 0.5
+        clip.layer?.borderColor = (light ? NSColor.black.withAlphaComponent(0.08) : NSColor.white.withAlphaComponent(0.12)).cgColor
+        container.addSubview(clip)
+        // The Space's own surface, as behind the docked sidebar: its flat color and grain, or glass. A see-through
+        // window's glass would show the page through, so the float always stays readable over it.
+        let surface = ChromeBackgroundView(frame: clip.bounds)
+        surface.autoresizingMask = [.width, .height]
+        surface.blurWithinWindow()
+        surface.apply(hex: Theme.look.accentHex, hex2: Theme.look.accent2Hex, background: Theme.look.background, animated: false)
+        clip.addSubview(surface)
         let host = NSHostingView(rootView: makeSidebarRoot())
-        host.frame = container.bounds; host.autoresizingMask = [.width, .height]
-        container.addSubview(host)
+        host.frame = clip.bounds; host.autoresizingMask = [.width, .height]
+        clip.addSubview(host)
         container.onExit = { [weak self] in self?.hideFloatingSidebar() }
         cv.addSubview(container, positioned: .above, relativeTo: edgeReveal)
         floatOverlay = container
@@ -1087,7 +1109,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 dump("in, later")
                 // The sidebar hidden in full screen: its Show Sidebar button sits at the left edge.
                 self?.hideSidebarToFloat()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.revealFloatingSidebar() }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                    self?.hideFloatingSidebar()
                     NSLog("[Melon] fullscreen test: sidebar hidden, show button x=%.0f", self?.showSidebarBtn?.frame.minX ?? -1)
                     self?.showSidebarPinned()
                     self?.window?.toggleFullScreen(nil)
