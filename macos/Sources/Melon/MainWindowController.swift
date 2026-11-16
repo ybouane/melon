@@ -61,7 +61,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         window.isMovableByWindowBackground = false
         window.isMovable = true
         window.backgroundColor = NSColor(srgbRed: 0x17/255, green: 0x17/255, blue: 0x19/255, alpha: 1)
-        window.minSize = NSSize(width: 960, height: 640)
+        window.minSize = NSSize(width: 740, height: 500)   // fits half of a 13" screen (macOS tiling)
         window.isRestorable = false   // Melon restores its own session; macOS must never reopen a private window's state
         // An isolated run (tests, audits: MELON_APP_SUPPORT set) must not overwrite the user's saved window frame.
         let isolated = ProcessInfo.processInfo.environment["MELON_APP_SUPPORT"] != nil
