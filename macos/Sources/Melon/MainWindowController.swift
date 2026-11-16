@@ -1509,7 +1509,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         var text = ""
         func dump(_ m: NSMenu, _ depth: Int) {
             for item in m.items {
-                text += String(repeating: "    ", count: depth) + (item.isSeparatorItem ? "---" : item.title + (item.isEnabled ? "" : "  (disabled)")) + "\n"
+                text += String(repeating: "    ", count: depth) + (item.isSeparatorItem ? "---" : item.title + (item.isEnabled ? "" : "  (disabled)") + (item.image == nil ? "  [no icon]" : "")) + "\n"
                 if let sub = item.submenu { dump(sub, depth + 1) }
             }
         }
