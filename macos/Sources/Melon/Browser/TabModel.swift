@@ -359,6 +359,7 @@ final class BrowserModel: ObservableObject {
 
     /// Recently closed tabs (url) for reopen (⇧⌘T), most-recent last.
     private var closed: [URL] = []
+    var canReopenClosedTab: Bool { !closed.isEmpty }
     private var recordedURL: [UUID: String] = [:]
     /// Tabs whose page is loading again after sleeping: their row keeps its saved title and icon until the page has its own.
     private var waking: Set<UUID> = []

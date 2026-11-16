@@ -285,7 +285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         history.addItem(.separator())
         add(history, "Show All History", #selector(MainWindowController.showAllHistoryCommand(_:)), "y", target: wc)
         add(history, "Archived Tabs…", #selector(MainWindowController.showArchiveCommand(_:)), target: wc)
-        add(history, "Clear History…", #selector(MainWindowController.clearHistoryCommand(_:)))
+        add(history, "Clear History…", #selector(MainWindowController.clearHistoryCommand(_:)), target: wc)
         history.addItem(.separator())  // dynamic items appended below this
 
         // Window
