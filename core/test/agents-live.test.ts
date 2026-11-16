@@ -12,6 +12,9 @@ import { buildModules, Router } from "../src/router.js";
 import { SpaceStore } from "../src/store/spaceStore.js";
 
 const live = process.env.MELON_LIVE_AGENTS === "1";
+// Cheap models by default; override to test others.
+const CLAUDE_MODEL = process.env.MELON_LIVE_CLAUDE_MODEL ?? "haiku";
+const CODEX_MODEL = process.env.MELON_LIVE_CODEX_MODEL ?? "gpt-5.6-luna";
 const until = async (cond: () => boolean, ms: number): Promise<void> => {
   const t = Date.now();
   while (!cond()) {
@@ -44,8 +47,8 @@ test("agents.platforms detects Claude and Codex with account + live models", { s
 });
 
 for (const [harness, model] of [
-  ["claude", "haiku"],
-  ["codex", "gpt-6.1-sol"],
+  ["claude", CLAUDE_MODEL],
+  ["codex", CODEX_MODEL],
 ] as const) {
   test(`${harness}: supervised write needs approval, runs after Allow, survives sendMessage`, { skip: !live, timeout: 180_000 }, async () => {
     const { ctx, router } = await startCore();
@@ -89,7 +92,10 @@ for (const [harness, model] of [
     const reply = seen.slice(before).filter((e) => e.t === "message" && e.role === "assistant").map((e) => (e as { text: string }).text).join(" ");
     assert.match(reply, /pineapple/i);
     // revert the first turn: the file the agent created goes away
-    const ck = seen.find((e) => e.t === "diff") as Extract<AgentEvent, { t: "diff" }> | undefined;
+    // The first turn's checkpointed diff (Codex also streams its own diffs mid-turn, without one).
+    const ck = seen.slice(0, before).filter((e) => e.t === "diff" && (e as { checkpoint?: string }).checkpoint).pop() as
+      | Extract<AgentEvent, { t: "diff" }>
+      | undefined;
     assert.ok(ck?.checkpoint, "the turn's diff carries a checkpoint");
     const res = (await router.dispatch("agents.revert", { runId: run.id, checkpoint: ck.checkpoint! })) as { paths: string[] };
     assert.ok(res.paths.includes("out.txt"));
@@ -109,7 +115,7 @@ test("claude: AskUserQuestion surfaces a question and the answer steers the turn
   });
   const run = (await router.dispatch("agents.start", {
     spaceId: space.id,
-    model: "haiku",
+    model: CLAUDE_MODEL,
     request: {
       cwd: repo,
       prompt: "Use the AskUserQuestion tool to ask which color I prefer, with exactly two options: Teal and Orange. After I answer, reply with 'You chose <color>' and nothing else. Do not use any other tool.",
@@ -141,7 +147,7 @@ test("claude: plan mode ends in a plan review, and approving it lets the build r
   });
   const run = (await router.dispatch("agents.start", {
     spaceId: space.id,
-    model: "haiku",
+    model: CLAUDE_MODEL,
     request: {
       cwd: repo,
       prompt: "Plan, then (once approved) create plan.txt containing exactly the word APPROVED. Keep the plan to two lines.",
@@ -167,8 +173,8 @@ test("claude: plan mode ends in a plan review, and approving it lets the build r
 });
 
 for (const [harness, model] of [
-  ["claude", "haiku"],
-  ["codex", "gpt-6.1-sol"],
+  ["claude", CLAUDE_MODEL],
+  ["codex", CODEX_MODEL],
 ] as const) {
   test(`${harness}: a fork carries the conversation into a new session`, { skip: !live, timeout: 240_000 }, async () => {
     const { ctx, router } = await startCore();
