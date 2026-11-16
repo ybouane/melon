@@ -427,6 +427,29 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-peek-keep opens a page in Little Melon, types into it, scrolls it and marks it, presses Open as
+        // Tab, then logs whether the tab in front is the same live page (marker, typed text and scroll kept, no reload).
+        if CommandLine.arguments.contains("--melon-test-peek-keep") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self else { return }
+                let html = "<title>Peek page</title><input id=i><div style='height:5000px;background:linear-gradient(#e33,#33e)'>tall</div>"
+                self.openLittleArc(URL(string: "data:text/html;charset=utf-8," + html.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)!)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                    let peekId = self.littleArc.presentedHost?.info.id
+                    self.littleArc.presentedHost?.evaluateJS("window.__lm='kept';document.getElementById('i').value='typed';scrollTo(0,1500);({ok:scrollY})") { r in
+                        NSLog("%@", "[Melon] peek-keep: marked \(r ?? "nil")")
+                        let before = self.browser.tabs.count
+                        self.littleArc.promoteTapped()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                            guard let id = self.browser.activeTabId, let host = self.browser.host(for: id) else { NSLog("[Melon] peek-keep: no active tab"); return }
+                            host.evaluateJS("({m:window.__lm||null,v:document.getElementById('i')&&document.getElementById('i').value,y:scrollY})") { r in
+                                NSLog("%@", "[Melon] peek-keep: tabs \(before)->\(self.browser.tabs.count) sameId=\(id == peekId) title=\(self.browser.info(id)?.title ?? "") page=\(r ?? "nil")")
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if CommandLine.arguments.contains("--melon-test-close") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.runCloseTest() }
         }
@@ -874,9 +897,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard let window = self.window else { return }
         let host = TabFactory.makeAdopting(view: view, spaceId: browser.currentSpaceId, url: url)
         littleArc.present(adopting: host, url: URL(string: url) ?? BrowserModel.startPage, over: window,
-                          onSplit: { [weak self] u in self?.browser.openInSplitWithCurrent(u) }) { [weak self] u in
-            self?.browser.newTab(url: u)
+                          onSplit: { [weak self] u, h in self?.keepPeek(h, u, split: true) }) { [weak self] u, h in
+            self?.keepPeek(h, u, split: false)
         }
+    }
+
+    /// A Little Melon page kept as a tab or put in a split: its live page moves into the tab strip as is (same
+    /// WebContents, so scroll, form input, history and playing media survive, nothing reloads). Only a page that's
+    /// gone falls back to opening the URL fresh.
+    private func keepPeek(_ host: WebTabHosting?, _ url: URL, split: Bool) {
+        guard let host else {
+            if split { browser.openInSplitWithCurrent(url) } else { browser.newTab(url: url) }
+            return
+        }
+        let id = host.info.id
+        if split { browser.splitWithTab(browser.adoptHost(host, id: id, activate: false)) }
+        else { browser.adoptHost(host, id: id) }
     }
 
     /// The engine asked to close the UI hosting `view` — a tab's WebContents requested close (an extension
@@ -1711,8 +1747,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             case .split: self.browser.splitWithTab(self.browser.adoptHost(host, id: id, activate: false))
             case .peek:
                 self.littleArc.present(adopting: host, url: pageURL, over: window,
-                                       onSplit: { [weak self] u in self?.browser.openInSplitWithCurrent(u) }) { [weak self] u in
-                    self?.browser.newTab(url: u)
+                                       onSplit: { [weak self] u, h in self?.keepPeek(h, u, split: true) }) { [weak self] u, h in
+                    self?.keepPeek(h, u, split: false)
                 }
             }
         }
@@ -1731,14 +1767,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // A tool (melon://<tool>) peeks as a tool view, and Open as Tab / Split make it a tool tab, never a web page.
         let isTool = BrowserModel.toolKind(for: url.absoluteString).map { !$0.isEmpty } ?? false
         littleArc.present(url: url, over: window, spaceId: browser.currentSpaceId, kind: isTool ? .tool : .web, incognito: isPrivate,
-                          onSplit: { [weak self] u in
+                          onSplit: { [weak self] u, h in
                               guard let self else { return }
                               if isTool, let kind = BrowserModel.toolKind(for: u.absoluteString) {
                                   self.browser.splitWithTab(self.browser.newToolTab(kind, params: Self.queryParams(u), activate: false))
-                              } else { self.browser.openInSplitWithCurrent(u) }
-                          }) { [weak self] u in
+                              } else { self.keepPeek(h, u, split: true) }
+                          }) { [weak self] u, h in
             guard let self else { return }
-            if !self.openToolURL(u) { self.browser.newTab(url: u) }
+            // A tool becomes a proper tool tab (its own header and wiring); a web page moves in live.
+            if isTool { self.openToolURL(u) } else { self.keepPeek(h, u, split: false) }
         }
     }
 
@@ -2008,7 +2045,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private func promptNewSpace() {
         guard let window else { return }
-        SpaceEditor.present(space: nil, model: model, over: window)
+        SpaceEditor.present(space: nil, model: model, over: window) { [weak self] made in
+            guard let self, self.model.spaces.contains(where: { $0.id == made.id }) else { return }
+            self.model.activeSpaceId = made.id
+            self.browser.currentSpaceId = made.id
+        }
     }
 }
 

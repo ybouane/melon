@@ -11,8 +11,10 @@ final class LittleArcController: NSObject, NSWindowDelegate {
     private var dim: WindowScrim?
     private var host: WebTabHosting?
     private var url: URL = URL(string: "about:blank")!
-    private var onPromote: ((URL) -> Void)?
-    private var onSplit: ((URL) -> Void)?
+    /// Keep as a tab / put in a split. They get the peek's LIVE page (same WebContents: scroll, form state, history,
+    /// media all carry over, nothing reloads); `nil` only if the page is somehow gone, so they fall back to the URL.
+    private var onPromote: ((URL, WebTabHosting?) -> Void)?
+    private var onSplit: ((URL, WebTabHosting?) -> Void)?
     private let titleLabel = NSTextField(labelWithString: "")
     /// Shown when the peeked content is a DIRTY editor (window.__melonDirty) — a quick-view edit can be
     /// saved without promoting it to a full tab. Polled while the peek is open.
@@ -27,9 +29,11 @@ final class LittleArcController: NSObject, NSWindowDelegate {
     private let railW: CGFloat = 54
     /// The page the peek shows, while it's open.
     var presentedURL: URL? { panel?.isVisible == true ? url : nil }
+    /// The peek's live page (test hooks).
+    var presentedHost: WebTabHosting? { panel == nil ? nil : host }
 
     func present(url: URL, over parent: NSWindow, spaceId: String?, kind: TabKind = .web, incognito: Bool = false,
-                 onSplit: @escaping (URL) -> Void, onPromote: @escaping (URL) -> Void) {
+                 onSplit: @escaping (URL, WebTabHosting?) -> Void, onPromote: @escaping (URL, WebTabHosting?) -> Void) {
         // Its own WebContents (same backend as a tab) — not added to the BrowserModel tab strip. A tool (melon://<tool>)
         // peeks as a tool web view, never as a regular page.
         let host = TabFactory.make(spaceId: spaceId, kind: kind, incognito: incognito)
@@ -41,7 +45,7 @@ final class LittleArcController: NSObject, NSWindowDelegate {
     /// (chrome.tabs.create) so its underlying tab + chrome.tabs id are preserved while it shows as a peek.
     /// It does NOT auto-close on blur (it's a real tab — only ✕/⎋/promote/extension-remove close it).
     func present(adopting host: WebTabHosting, url: URL, over parent: NSWindow,
-                 onSplit: @escaping (URL) -> Void, onPromote: @escaping (URL) -> Void) {
+                 onSplit: @escaping (URL, WebTabHosting?) -> Void, onPromote: @escaping (URL, WebTabHosting?) -> Void) {
         presentHost(host, url: url, over: parent, autoCloseOnBlur: false, onSplit: onSplit, onPromote: onPromote)
     }
 
@@ -55,7 +59,7 @@ final class LittleArcController: NSObject, NSWindowDelegate {
     }
 
     private func presentHost(_ host: WebTabHosting, url: URL, over parent: NSWindow, autoCloseOnBlur: Bool,
-                             onSplit: @escaping (URL) -> Void, onPromote: @escaping (URL) -> Void) {
+                             onSplit: @escaping (URL, WebTabHosting?) -> Void, onPromote: @escaping (URL, WebTabHosting?) -> Void) {
         dismiss()
         self.autoCloseOnBlur = autoCloseOnBlur
         self.url = url
@@ -156,8 +160,17 @@ final class LittleArcController: NSObject, NSWindowDelegate {
         return PeekToolbar(title: titleLabel, save: saveButton)
     }
 
-    private func promoteTapped() { let u = url; dismiss(); onPromote?(u) }
-    private func splitTapped() { let u = url; dismiss(); onSplit?(u) }
+    func promoteTapped() { let u = url; let h = takeHost(); dismiss(); onPromote?(u, h) }
+    private func splitTapped() { let u = url; let h = takeHost(); dismiss(); onSplit?(u, h) }
+
+    /// Hand the live page over (detached from the peek card) instead of letting `dismiss` release it.
+    private func takeHost() -> WebTabHosting? {
+        guard let h = host else { return nil }
+        h.onChange = nil
+        h.view.removeFromSuperview()
+        host = nil
+        return h
+    }
     @objc private func closeTapped() { dismiss() }
 
     func dismiss() {
