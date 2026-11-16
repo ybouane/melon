@@ -115,6 +115,8 @@ final class EngineBridge {
     @objc optional func setAudioMuted(_ muted: Bool, forView view: NSView)
     @objc optional func isAudioMuted(forView view: NSView) -> Bool
     func reload(in view: NSView)
+    /// Reload without the HTTP cache (⇧⌘R). Selector `reloadBypassingCacheIn:`.
+    @objc optional func reloadBypassingCache(in view: NSView)
     func stop(in view: NSView)
     func setZoom(_ z: Double, in view: NSView)
     /// Zoom only this tab, leaving the per-site zoom alone; 0 hands it back (selector `setIsolatedZoom:in:`).

@@ -73,6 +73,11 @@ final class EngineWebTab: NSObject, WebTabHosting {
     func goBack()           { if let v = webUIView { engine.webUIGoBack?(v) } else { engine.goBack(in: contentsView) } }
     func goForward()        { if let v = webUIView { engine.webUIGoForward?(v) } else { engine.goForward(in: contentsView) } }
     func reload()           { if let v = webUIView { engine.webUIReload?(v) } else { engine.reload(in: contentsView) } }
+    func reloadBypassingCache() {
+        if let v = webUIView { engine.webUIReload?(v) }
+        else if let hard = engine.reloadBypassingCache { hard(contentsView) }
+        else { engine.reload(in: contentsView) }
+    }
     func stop()             { if webUIView == nil { engine.stop(in: contentsView) } }
 
     /// Render a Browser-dependent chrome:// page IN this tab. The engine hosts its WebContents in the host

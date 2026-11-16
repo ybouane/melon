@@ -135,6 +135,7 @@ protocol WebTabHosting: AnyObject {
     func goBack()
     func goForward()
     func reload()
+    func reloadBypassingCache()
     func stop()
     /// The tab's back/forward session history (oldest→newest), for the long-press history menu.
     func historyEntries() -> [HistoryNavEntry]
@@ -160,6 +161,8 @@ protocol WebTabHosting: AnyObject {
 }
 
 extension WebTabHosting {
+    /// Reload skipping the cache; a backend without one reloads normally.
+    func reloadBypassingCache() { reload() }
     func evaluateJSWithGesture(_ js: String, _ completion: @escaping (String?) -> Void) { evaluateJS(js, completion) }
     /// Zoom just this page, not every page on its site; 0 hands it back to the site's zoom. Engine tabs only.
     func setIsolatedZoom(_ z: Double) {}
@@ -744,6 +747,10 @@ final class BrowserModel: ObservableObject {
     // Internal tool tabs (terminal/files/agent/…) are native surfaces, NOT web pages — never reload them
     // (⌘R / the reload button would blow away terminal/editor/agent state).
     func reload(_ id: UUID)  { guard info(id)?.kind != .tool else { return }; hosts[id]?.reload() }
+    func reloadBypassingCache() {
+        guard let id = activeTabId, info(id)?.kind != .tool else { return }
+        hosts[id]?.reloadBypassingCache()
+    }
     func stop(_ id: UUID)    { hosts[id]?.stop() }
     func load(_ id: UUID, _ url: URL) { if let h = hosts[id] { navigate(h, to: url) } }
     /// A pane's back/forward history (for its header's long-press history menu).

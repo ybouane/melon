@@ -1706,7 +1706,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         return true
     }
 
-    @objc func forceReloadCommand(_ sender: Any?) { browser.reload() }
+    @objc func forceReloadCommand(_ sender: Any?) { browser.reloadBypassingCache() }
     @objc func stopLoadingCommand(_ sender: Any?) { browser.stop() }
     @objc func reopenClosedTabCommand(_ sender: Any?) { browser.reopenClosedTab() }
     @objc func selectNextTabCommand(_ sender: Any?) { browser.selectNextTab() }

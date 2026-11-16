@@ -96,6 +96,7 @@ final class WKWebTab: NSObject, WebTabHosting, WKNavigationDelegate, WKUIDelegat
     func goBack()    { webView.goBack() }
     func goForward() { webView.goForward() }
     func reload()    { webView.reload() }
+    func reloadBypassingCache() { webView.reloadFromOrigin() }
     func stop()      { webView.stopLoading() }
 
     func historyEntries() -> [HistoryNavEntry] {
