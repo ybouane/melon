@@ -141,12 +141,15 @@ enum SpaceEditor {
         }
     }
 
-    /// Keys the open editor lets through: typing and text editing in its own fields; not the browser's shortcuts
-    /// (new tab, switch Space or tab, close…), which would act on the window behind it.
+    /// Keys the open editor lets through: typing and text editing in its own fields (⌘←/→ and ⇧⌘←/→ to the line's ends,
+    /// ⌘⌫, select all, copy, paste, undo…); not the browser's shortcuts (new tab, switch Space or tab, close…), which
+    /// would act on the window behind it.
     private static func allowsKey(_ ev: NSEvent) -> Bool {
         let mods = ev.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if mods.contains(.control), ev.keyCode == 48 { return false }   // ⌃Tab, the tab switcher
         guard mods.contains(.command) else { return true }
+        // Arrows, ⌫, ⌦, Home and End: moving and deleting by line or document.
+        if [123, 124, 125, 126, 51, 117, 115, 119].contains(ev.keyCode) { return true }
         return ["a", "c", "v", "x", "z"].contains(ev.charactersIgnoringModifiers?.lowercased() ?? "")
     }
 
@@ -200,6 +203,7 @@ private struct SpaceEditorView: View {
     @State private var stopMode: CloudSync.StopMode?
     @State private var confirmingStop = false
     @ObservedObject private var account = CloudAccount.shared
+    @FocusState private var nameFocused: Bool
 
     @State private var name: String
     @State private var icon: String
@@ -282,6 +286,7 @@ private struct SpaceEditorView: View {
                 TextField("", text: $name, prompt: Text(space == nil ? "Name your space" : "Space name").foregroundColor(.white.opacity(0.3)))
                     .textFieldStyle(.plain).multilineTextAlignment(.center)
                     .font(.system(size: 19, weight: .semibold)).foregroundStyle(DialogTheme.text)
+                    .focused($nameFocused)
                     .frame(maxWidth: 320)
             }
             .padding(.top, 30).padding(.bottom, 22)
@@ -352,6 +357,13 @@ private struct SpaceEditorView: View {
         .onAppear {
             model.loadSshHosts(); model.loadProfiles()
             if space == nil { livePreview() }   // show the new Space's starting look
+            // Ready to type: a new Space's name, or an existing name selected so typing replaces it.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                nameFocused = true
+                if space != nil {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil) }
+                }
+            }
             let args = CommandLine.arguments
             if let i = args.firstIndex(of: "--melon-edit-space-icon"), i + 1 < args.count {
                 let pick = args[i + 1]
