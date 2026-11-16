@@ -193,6 +193,27 @@ test("pty: deleting a Space ends its terminals", async () => {
   c.close();
 });
 
+test("agents: deleting a Space stops its running agents", async () => {
+  const c = new TestClient();
+  await c.connect(PORT);
+  const space = await c.call<Space>("spaces.create", { name: "AgentGone", folder: { path: repoDir } });
+  const run = await c.call<AgentRun>("agents.start", { spaceId: space.id, model: "mock", request: { cwd: repoDir, prompt: "long job" } });
+  await c.call("spaces.delete", { id: space.id });
+  const states = (): string[] =>
+    c.events
+      .filter((e) => e.event === "agent.event" && (e.payload as { runId: string }).runId === run.id)
+      .map((e) => (e.payload as { event: { t: string; state?: string } }).event)
+      .filter((ev) => ev.t === "status")
+      .map((ev) => ev.state ?? "");
+  const deadline = Date.now() + 3000;
+  while (!states().some((s) => s === "error" || s === "done")) {
+    assert.ok(Date.now() < deadline, "the agent never stopped");
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  assert.ok(!states().includes("done"), "the agent ran to completion after its Space was deleted");
+  c.close();
+});
+
 test("fs: an absolute path that climbs out of the Space folder is refused", async () => {
   const c = new TestClient();
   await c.connect(PORT);

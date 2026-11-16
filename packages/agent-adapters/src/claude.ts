@@ -385,4 +385,10 @@ export class ClaudeAdapter implements AgentAdapter {
     if (this.query) void this.query.interrupt();
     else this.abort.abort();
   }
+
+  /** No more turns, and the Claude Code process is stopped. */
+  close(): void {
+    this.input.close();
+    this.abort.abort();
+  }
 }

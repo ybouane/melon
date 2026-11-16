@@ -184,6 +184,8 @@ export interface AgentAdapter {
   setPermissionMode?(mode: string): void;
   respondToPermission(id: string, decision: PermissionDecision): void;
   interrupt(): void;
+  /** End the session for good and stop its provider process (its Space was deleted). */
+  close?(): void;
   /** Free up context in the live session (Claude's /compact, Codex's thread/compact/start). Absent = not supported. */
   compact?(): void;
   /** Resolves once the provider process has exited (so another may safely take over the same session). */

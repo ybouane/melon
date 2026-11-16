@@ -339,9 +339,20 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     })();
   }
 
+  let unsubscribe: (() => void) | null = null;
   const self: CoreModule = {
     name: "agents",
     init() {
+      // A deleted Space's agents would otherwise keep working (and holding their provider processes) with no tab left.
+      unsubscribe = ctx.bus.subscribe((event, payload) => {
+        if (event !== "space.removed") return;
+        const spaceId = (payload as { id: string }).id;
+        for (const [runId, instance] of instances) {
+          if (runs.get(runId)?.spaceId !== spaceId) continue;
+          if (instance.close) instance.close();
+          else instance.interrupt();
+        }
+      });
       if (!store) return;
       // Rehydrate durable sessions: a restarted Core still lists them; ones that were mid-flight are marked
       // interrupted (never auto-re-run — a half-finished tool call may have had side effects).
@@ -710,6 +721,10 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           return [];
         }
       },
+    },
+    dispose() {
+      unsubscribe?.();
+      unsubscribe = null;
     },
   };
   return self;

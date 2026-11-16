@@ -494,6 +494,11 @@ export class CodexAdapter implements AgentAdapter {
       });
   }
 
+  /** Ends the thread's app-server, as when the session finishes. */
+  close(): void {
+    this.finish();
+  }
+
   exited(): Promise<void> {
     return (this.client ?? this.lastClient)?.exited ?? Promise.resolve();
   }
