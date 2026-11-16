@@ -75,6 +75,7 @@ enum SpaceEditor {
                         patch["folder"] = NSNull()    // cleared → folder-less (browse) space
                     }
                     model.updateSpace(space.id, patch)
+                    model.showSavedIcon(space.id, icon)
                     switch sync {
                     case .enable: CloudSync.shared.enableSync(space.id)
                     case .stop(let mode): CloudSync.shared.stopSync(space.id, mode: mode)
@@ -338,9 +339,15 @@ private struct SpaceEditorView: View {
         .onChange(of: accentHex) { _ in livePreview() }
         .onChange(of: hex2) { _ in livePreview() }
         .onChange(of: bg) { _ in livePreview() }
+        .onChange(of: icon) { new in if let space { model.previewIcon(space.id, new) } }
         .onAppear {
             model.loadSshHosts(); model.loadProfiles()
             if space == nil { livePreview() }   // show the new Space's starting look
+            let args = CommandLine.arguments
+            if let i = args.firstIndex(of: "--melon-edit-space-icon"), i + 1 < args.count {
+                let pick = args[i + 1]
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { icon = pick }
+            }
         }
     }
 

@@ -376,6 +376,10 @@ final class AppModel: ObservableObject {
     func renameSpace(_ id: String, to name: String) { guard !name.isEmpty else { return }; updateSpace(id, ["name": name]) }
     func setSpaceAccent(_ id: String, _ hex: String) { updateSpace(id, ["accent": hex]) }
     func setSpaceIcon(_ id: String, _ icon: String) { updateSpace(id, ["icon": icon]) }
+    /// Show a saved icon right away, so the editor's preview doesn't flick back to the old one until the Core answers.
+    func showSavedIcon(_ id: String, _ icon: String) {
+        if let i = spaces.firstIndex(where: { $0.id == id }), spaces[i].icon != icon { spaces[i].icon = icon }
+    }
 
     /// Live, UNSAVED accent preview for the space being edited. Published separately (not by mutating
     /// `spaces`, which would animate the frame and lag behind a drag) so the window can repaint INSTANTLY
@@ -387,7 +391,16 @@ final class AppModel: ObservableObject {
     }
     /// Which way the sidebar's contents slide on a Space switch: toward the switcher's direction of travel.
     private(set) var spaceSlideForward = true
-    func endLivePreview() { livePreviewAccent = nil }
+    func endLivePreview() { livePreviewAccent = nil; livePreviewIcon = nil }
+
+    /// The icon picked in the Space editor, shown on the switcher and the sidebar header before it's saved.
+    @Published var livePreviewIcon: (id: String, icon: String)? = nil
+    func previewIcon(_ id: String, _ icon: String) { livePreviewIcon = (id, icon) }
+    /// The icon to draw for a Space: the editor's unsaved pick while it's being edited, else the saved one.
+    func shownIcon(_ space: Space) -> String? {
+        if let p = livePreviewIcon, p.id == space.id { return p.icon }
+        return space.icon
+    }
 
     /// Reorder the spaces IN MEMORY only (live drag feedback) — no Core round-trip.
     func reorderSpacesLocal(_ orderedIds: [String]) {

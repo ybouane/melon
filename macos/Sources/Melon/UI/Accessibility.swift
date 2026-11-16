@@ -155,3 +155,14 @@ extension Prefs {
     @Published private(set) var epoch = 0
     func refresh() { epoch += 1 }
 }
+
+/// An AppKit tooltip over a SwiftUI view, for views whose `.help` doesn't show (it sits under drag or menu
+/// modifiers). It never takes clicks, drags or hovers: only the tooltip's own tracking sees the cursor.
+struct NativeToolTip: NSViewRepresentable {
+    let text: String
+    func makeNSView(context: Context) -> NSView { TipView() }
+    func updateNSView(_ v: NSView, context: Context) { if v.toolTip != text { v.toolTip = text } }
+    private final class TipView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}

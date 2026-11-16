@@ -320,7 +320,7 @@ struct SidebarView: View {
 
     private var spaceHeader: some View {
         HStack(spacing: TabDensity.iconGap) {
-            SpaceIconView(icon: activeSpace?.icon, size: 12).frame(width: 16)
+            SpaceIconView(icon: activeSpace.flatMap(model.shownIcon), size: 12).frame(width: 16)
             if renamingSpace {
                 TextField("Space name", text: $spaceDraft)
                     .textFieldStyle(.plain).font(.system(size: 12, weight: .semibold))
@@ -1167,7 +1167,7 @@ private struct SpaceSwitcher: View {
         HStack(spacing: gap) {
             ForEach(spaces) { space in
                 let isActive = space.id == model.activeSpaceId
-                SpaceTile(space: space, active: isActive, size: slot,
+                SpaceTile(space: { var s = space; s.icon = model.shownIcon(space); return s }(), active: isActive, size: slot,
                           status: badges.status(space: space.id),
                           remote: space.folder?.ssh != nil,
                           conn: model.remoteConn[space.id]?.state,
@@ -1197,6 +1197,8 @@ private struct SpaceSwitcher: View {
                     }
                     .onDrag { SpaceDragState.dragged = space.id; return NSItemProvider(object: space.id as NSString) }
                     .onDrop(of: [.melonSpace], delegate: SpaceDropDelegate(targetId: space.id, model: model))
+                    // SwiftUI's .help is lost under the drag/menu/accessibility modifiers above; AppKit's tooltip isn't.
+                    .overlay(NativeToolTip(text: space.name))
             }
         }
         .animation(Motion.anim(.spring(response: 0.32, dampingFraction: 0.85)), value: model.spaces.map(\.id))

@@ -631,12 +631,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if let state = Self.argValue("--melon-open-feedback") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { FeedbackWindowController.presentForScreenshot(state: state) }
         }
-        // Dev: --melon-edit-space opens the Space editor on the current Space (screenshots).
+        // Dev: --melon-edit-space opens the Space editor on the current Space once Spaces have loaded (screenshots);
+        // --melon-edit-space-icon <emoji> then picks that icon in it, unsaved.
         if CommandLine.arguments.contains("--melon-edit-space") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
-                guard let self, let w = self.window, let sp = self.model.spaces.first(where: { $0.id == self.model.activeSpaceId }) ?? self.model.spaces.first else { return }
-                SpaceEditor.present(space: sp, model: self.model, over: w)
+            func open(_ tries: Int) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                    guard let self, let w = self.window else { return }
+                    guard let sp = self.model.spaces.first(where: { $0.id == self.model.activeSpaceId }) ?? self.model.spaces.first else {
+                        if tries > 0 { open(tries - 1) }
+                        return
+                    }
+                    SpaceEditor.present(space: sp, model: self.model, over: w)
+                }
             }
+            open(20)
         }
         // Dev: --melon-test-fullscreen enters full screen, logs the title bar's windows and frames, then leaves it.
         if CommandLine.arguments.contains("--melon-test-fullscreen") {
