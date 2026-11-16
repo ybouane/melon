@@ -705,7 +705,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // Keys a page didn't use come back from the engine: Prefer Websites / Use Both shortcuts run then.
         EngineBridge.shared.engine?.setUnhandledKeyObserver? { event in
             let target = (event.window?.windowController as? MainWindowController) ?? Self.frontmost
-            return target?.handleUnhandledKey(event) ?? false
+            if target?.handleUnhandledKey(event) == true { return true }
+            return Self.runEditCommand(for: event)
         }
         // A page asked to come forward (window.focus(), or client.focus() after its notification was clicked).
         EngineBridge.shared.engine?.setActivateContentsObserver? { view in
@@ -1329,6 +1330,31 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard !Shortcuts.shared.isRecording, let combo = KeyCombo(event: event), combo.isAssignable,
               let command = Shortcuts.shared.command(for: combo) else { return false }
         return runShortcut(command.id)
+    }
+
+    /// ⌘A/⌘C/⌘V/⌘X/⌘Z/⇧⌘Z (and ⌥⇧⌘V) the page let through: run the edit command on the focused web view. Chrome
+    /// does this by redispatching the key to its Edit menu; Blink doesn't select, copy or paste on these keys itself,
+    /// and Melon's Edit menu stands aside for web views (WebAwareEditMenu), so without this a mini app's text field
+    /// (the agent composer, a search box) ignored them. A page that handles the key itself (Monaco, xterm) never
+    /// gets here.
+    static func runEditCommand(for event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        let key = (event.charactersIgnoringModifiers ?? "").lowercased()
+        let sel: Selector?
+        switch (mods, key) {
+        case ([.command], "a"): sel = #selector(NSText.selectAll(_:))
+        case ([.command], "c"): sel = #selector(NSText.copy(_:))
+        case ([.command], "v"): sel = #selector(NSText.paste(_:))
+        case ([.command], "x"): sel = #selector(NSText.cut(_:))
+        case ([.command], "z"): sel = Selector(("undo:"))
+        case ([.command, .shift], "z"): sel = Selector(("redo:"))
+        case ([.command, .shift, .option], "v"): sel = Selector(("pasteAndMatchStyle:"))
+        default: sel = nil
+        }
+        guard let sel, let responder = (event.window ?? NSApp.keyWindow)?.firstResponder,
+              NSStringFromClass(type(of: responder)).contains("RenderWidgetHostView"),
+              responder.responds(to: sel) else { return false }
+        return NSApp.sendAction(sel, to: responder, from: nil)
     }
 
     /// Run a Shortcuts command. False when it didn't apply (Save outside the editor), so the key goes on to the page.
