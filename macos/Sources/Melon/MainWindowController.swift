@@ -450,6 +450,40 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-line-select opens the New Space editor, types into its name field, then sends ⌘→ and ⇧⌘← through
+        // NSApp.sendEvent (the real keyboard path), then logs the selection ({0, 11} = ⇧⌘← selected back to the line start).
+        if CommandLine.arguments.contains("--melon-test-line-select") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self else { return }
+                self.promptNewSpace()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    func key(_ code: UInt16, _ chars: String, _ mods: NSEvent.ModifierFlags) {
+                        guard let w = NSApp.keyWindow else { return }
+                        for type in [NSEvent.EventType.keyDown, .keyUp] {
+                            if let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: mods.union([.function, .numericPad]),
+                                                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                                        context: nil, characters: chars, charactersIgnoringModifiers: chars,
+                                                        isARepeat: false, keyCode: code) { NSApp.sendEvent(e) }
+                        }
+                    }
+                    func field(_ v: NSView?) -> NSTextField? {
+                        guard let v else { return nil }
+                        if let f = v as? NSTextField, f.isEditable { return f }
+                        for s in v.subviews { if let f = field(s) { return f } }
+                        return nil
+                    }
+                    if let f = field(NSApp.keyWindow?.contentView) { NSApp.keyWindow?.makeFirstResponder(f) }
+                    let fr = NSApp.keyWindow?.firstResponder
+                    (fr as? NSTextView)?.insertText("hello world", replacementRange: NSRange(location: NSNotFound, length: 0))
+                    key(124, String(UnicodeScalar(NSRightArrowFunctionKey)!), [.command])
+                    key(123, String(UnicodeScalar(NSLeftArrowFunctionKey)!), [.command, .shift])
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        let tv = NSApp.keyWindow?.firstResponder as? NSTextView
+                        NSLog("%@", "[Melon] line-select: key=\(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "none") fr=\(fr.map { String(describing: type(of: $0)) } ?? "nil") selected=\(tv.map { NSStringFromRange($0.selectedRange()) } ?? "-") text=\(tv?.string ?? "-")")
+                    }
+                }
+            }
+        }
         if CommandLine.arguments.contains("--melon-test-close") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.runCloseTest() }
         }
