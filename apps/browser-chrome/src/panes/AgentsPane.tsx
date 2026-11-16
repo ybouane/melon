@@ -755,12 +755,19 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
 
   const startSession = async (firstPrompt: string) => {
     if (!spaceId || !draftPlatform || !draftModel || (!firstPrompt.trim() && !attachments.length)) return;
-    const prompt = await withAttachments(firstPrompt || "(see attached image)");
-    const run = await client.call("agents.start", {
-      spaceId,
-      model: draftModel,
-      request: { cwd: ".", prompt, extra: { permissionMode: shownPerm, effort, thinking, ...(forkFrom ? { forkFromRunId: forkFrom } : {}) } },
-    });
+    let run: AgentRun;
+    try {
+      const prompt = await withAttachments(firstPrompt || "(see attached image)");
+      run = await client.call("agents.start", {
+        spaceId,
+        model: draftModel,
+        request: { cwd: ".", prompt, extra: { permissionMode: shownPerm, effort, thinking, ...(forkFrom ? { forkFromRunId: forkFrom } : {}) } },
+      });
+    } catch (e) {
+      // Keep the draft so nothing typed is lost; say why the session didn't start.
+      setAttachError(`Couldn't start the session: ${e instanceof Error ? e.message : String(e)}`);
+      return;
+    }
     setForkFrom(null);
     historyRef.current = [firstPrompt];
     histIdxRef.current = -1;
@@ -2984,6 +2991,7 @@ function SecretField({
   const [value, setValue] = useState("");
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     client
       .call("secrets.list", {})
@@ -2993,22 +3001,28 @@ function SecretField({
   const save = async () => {
     if (!value.trim()) return;
     setBusy(true);
+    setError(null);
     // Saving a key authenticates the platform → re-detect its real models.
     try {
       await client.call("secrets.set", { name: envName, value: value.trim() });
       setSaved(true);
       setValue("");
       onChanged?.();
+    } catch (e) {
+      setError(`Couldn't save the key: ${(e as Error).message}`);
     } finally {
       setBusy(false);
     }
   };
   const remove = async () => {
     setBusy(true);
+    setError(null);
     try {
       await client.call("secrets.delete", { name: envName });
       setSaved(false);
       onChanged?.();
+    } catch (e) {
+      setError(`Couldn't remove the key: ${(e as Error).message}`);
     } finally {
       setBusy(false);
     }
@@ -3022,7 +3036,7 @@ function SecretField({
             {" "}
             ·{" "}
             <a href={keyHelpURL(envName)!} target="_blank" rel="noreferrer">
-              Get your key ↗
+              Get your key
             </a>
           </>
         )}
@@ -3032,7 +3046,7 @@ function SecretField({
         type="password"
         autoComplete="off"
         spellCheck={false}
-        placeholder={saved ? "•••••••• (saved — type to replace)" : "Paste API key"}
+        placeholder={saved ? "Saved. Paste a new key to replace it" : "Paste API key"}
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => {
@@ -3047,15 +3061,19 @@ function SecretField({
           Remove
         </button>
       )}
-      {saved && !value && <span className="agent-secret-ok">Stored ✓</span>}
+      {error ? (
+        <span className="agent-secret-err" role="alert">
+          {error}
+        </span>
+      ) : (
+        saved && !value && <span className="agent-secret-ok">Saved</span>
+      )}
     </div>
   );
 }
 
 const COPY_SVG =
   '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>';
-const ARROWS_OUT_SVG =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M21 3l-7 7M9 21H3v-6M3 21l7-7"/></svg>';
 function CopyButton({ text, className = "ag-copy" }: { text: string; className?: string }): ReactNode {
   const [done, setDone] = useState(false);
   return (
@@ -3231,14 +3249,14 @@ const CSS = `
 .ag-planreview__body{max-height:46vh;overflow:auto}
 .ag-ask{display:flex;flex-direction:column;gap:12px;padding:12px 14px;border-radius:12px;background:color-mix(in srgb,var(--accent) 7%,var(--bg-raised));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 30%,transparent);animation:ag-in .18s var(--ease)}
 .ag-ask__q{display:flex;flex-direction:column;gap:6px}
-.ag-ask__h{font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--fg-muted)}
+.ag-ask__h{font-size:12px;font-weight:600;color:var(--text-muted)}
 .ag-ask__t{font-weight:600}
 .ag-ask__opts{display:flex;flex-direction:column;gap:6px}
-.ag-ask__opt{display:flex;flex-direction:column;gap:2px;text-align:left;padding:8px 10px;border-radius:9px;border:0;background:var(--bg-sunken);color:var(--fg);box-shadow:inset 0 0 0 1px var(--border);cursor:pointer}
+.ag-ask__opt{display:flex;flex-direction:column;gap:2px;text-align:left;padding:8px 10px;border-radius:9px;border:0;background:var(--bg-sunken);color:var(--text);box-shadow:inset 0 0 0 1px var(--border);cursor:pointer}
 .ag-ask__opt:hover{background:color-mix(in srgb,var(--accent) 8%,var(--bg-sunken))}
 .ag-ask__opt.is-on{box-shadow:inset 0 0 0 1.5px var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--bg-sunken))}
-.ag-ask__d{font-size:12px;color:var(--fg-muted)}
-.ag-ask__other{padding:7px 10px;border-radius:9px;border:0;background:var(--bg-sunken);color:var(--fg);box-shadow:inset 0 0 0 1px var(--border);font:inherit}
+.ag-ask__d{font-size:12px;color:var(--text-muted)}
+.ag-ask__other{padding:7px 10px;border-radius:9px;border:0;background:var(--bg-sunken);color:var(--text);box-shadow:inset 0 0 0 1px var(--border);font:inherit}
 .ag-ask__other:focus{outline:none;box-shadow:inset 0 0 0 1.5px var(--accent)}
 .ag-thoughtstep .ag-step__ic{color:var(--text-faint)}
 .ag-thoughtstep__preview{font-style:italic}
@@ -3288,7 +3306,7 @@ const CSS = `
 .ag-send--queue{margin-right:6px}
 .ag-queue{list-style:none;margin:0 0 6px;padding:0;display:flex;flex-direction:column;gap:4px}
 .ag-queue__item{display:flex;align-items:center;gap:8px;padding:5px 6px 5px 10px;border-radius:8px;background:var(--bg-hover);font-size:12.5px;min-width:0}
-.ag-queue__label{font-size:10.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--text-faint);flex:none}
+.ag-queue__label{font-size:11.5px;font-weight:600;color:var(--text-faint);flex:none}
 .ag-queue__text{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
 .ag-queue__x{flex:none;width:22px;height:22px;font-size:15px;line-height:1}
 .ag-send.is-stop{background:var(--text);color:var(--bg)}
@@ -3350,13 +3368,13 @@ const CSS = `
 .ag-setup__title{font-weight:600}
 .ag-setup__hint{color:var(--text-muted);font-size:12.5px}
 .ag-setup__cmd{align-self:flex-start;font:11.5px var(--font-mono);background:var(--bg-sunken);border-radius:6px;padding:4px 8px}
-.ag-diff{margin:4px 4px 6px;padding:8px 0;max-height:360px;overflow:auto;border-radius:8px;background:var(--surface-sunken,rgba(0,0,0,.18));font:11.5px/1.5 var(--font-mono)}
+.ag-diff{margin:4px 4px 6px;padding:8px 0;max-height:360px;overflow:auto;border-radius:8px;background:var(--bg-sunken);font:11.5px/1.5 var(--font-mono)}
 .ag-diff div{padding:0 10px;white-space:pre;min-width:max-content}
-.ag-diff .is-add{background:rgba(70,180,100,.16);color:var(--text)}
-.ag-diff .is-del{background:rgba(230,80,80,.16);color:var(--text)}
+.ag-diff .is-add{background:var(--diff-add-bg);color:var(--text)}
+.ag-diff .is-del{background:var(--diff-del-bg);color:var(--text)}
 .ag-diff .is-hunk{color:var(--accent-text);opacity:.9}
 .ag-diff .is-meta{color:var(--text-muted)}
-.ag-plan{margin:8px 0;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2,transparent)}
+.ag-plan{margin:8px 0;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:transparent}
 .ag-plan__head{font:600 12px var(--font-ui);color:var(--text-muted);display:flex;gap:8px;margin-bottom:6px}
 .ag-plan__count{font-weight:500;opacity:.8}
 .ag-plan__why{font-size:12.5px;color:var(--text-muted);margin-bottom:6px}
@@ -3377,6 +3395,7 @@ const CSS = `
 .agent-onboard-btn.ghost{background:transparent;color:var(--text-muted)}
 .agent-onboard-btn:disabled{opacity:.45}
 .agent-secret-ok{font-size:12px;color:var(--success);font-weight:500}
+.agent-secret-err{font-size:12px;color:var(--danger)}
 
 /* changes panel */
 .ag-changes{flex:0 0 min(46%,620px);min-width:340px;display:flex;flex-direction:column;border-left:1px solid var(--border-subtle);background:var(--bg);animation:ag-slide .2s var(--ease)}
