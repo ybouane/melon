@@ -409,6 +409,32 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-sidebar-arrow scrolls the sidebar's tab list to the bottom (the current tab is near the top),
+        // then after 4 s selects the second-to-last tab and scrolls the list back to the top, so screenshots show the
+        // up arrow and then the down arrow. Logs "sidebar-arrow: <step>".
+        if CommandLine.arguments.contains("--melon-test-sidebar-arrow") {
+            func list() -> NSScrollView? {
+                func walk(_ v: NSView) -> [NSScrollView] { (v as? NSScrollView).map { [$0] } ?? [] + v.subviews.flatMap(walk) }
+                guard let root = window.contentView else { return nil }
+                return walk(root).filter { $0.frame.width < 400 && ($0.documentView?.frame.height ?? 0) > $0.contentView.bounds.height + 40 }
+                    .max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }
+            }
+            func scroll(toBottom: Bool) {
+                guard let sv = list(), let doc = sv.documentView else { NSLog("[Melon] sidebar-arrow: no list"); return }
+                let flipped = doc.isFlipped
+                let maxY = doc.frame.height - sv.contentView.bounds.height
+                let y = toBottom == flipped ? maxY : 0
+                sv.contentView.scroll(to: NSPoint(x: 0, y: y)); sv.reflectScrolledClipView(sv.contentView)
+                NSLog("[Melon] sidebar-arrow: scrolled \(toBottom ? "bottom" : "top")")
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { scroll(toBottom: true) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+                guard let self else { return }
+                let open = self.browser.tabs.filter { !$0.pinned && $0.spaceId == self.browser.currentSpaceId }
+                if open.count > 2 { self.browser.select(open[open.count - 2].id) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { scroll(toBottom: false) }
+            }
+        }
         // Dev: --melon-test-close-mru opens A, B, C, visits C then B then A, closes A and logs which tab took over (B, the
         // previous one, not C, the last in the list).
         if CommandLine.arguments.contains("--melon-test-close-mru") {
