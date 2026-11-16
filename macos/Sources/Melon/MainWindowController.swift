@@ -409,6 +409,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-close-mru opens A, B, C, visits C then B then A, closes A and logs which tab took over (B, the
+        // previous one, not C, the last in the list).
+        if CommandLine.arguments.contains("--melon-test-close-mru") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self else { return }
+                let a = self.pageTab("<title>AAA</title><h1>AAA</h1>")
+                let b = self.pageTab("<title>BBB</title><h1>BBB</h1>")
+                let c = self.pageTab("<title>CCC</title><h1>CCC</h1>")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    self.browser.select(c); self.browser.select(b); self.browser.select(a)
+                    self.browser.requestCloseTab(a)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                        let name = self.browser.activeTabId == b ? "B" : self.browser.activeTabId == c ? "C" : "other"
+                        NSLog("%@", "[Melon] close-mru: took over=\(name) (expect B)")
+                    }
+                }
+            }
+        }
         if CommandLine.arguments.contains("--melon-test-close") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.runCloseTest() }
         }
