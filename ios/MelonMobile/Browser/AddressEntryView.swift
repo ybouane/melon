@@ -118,8 +118,9 @@ struct AddressEntryView: View {
             focused = true
         }
         .onChange(of: model.isDrawerPresented) { _, open in
-            // Back from the drawer onto the fresh search screen: ready to type again.
-            if !open, model.route == nil { focused = true }
+            // Let go of the keyboard while the drawer is up (otherwise UIKit hands focus back to this field under the
+            // drawer when one of its menus opens); back on the fresh search screen, ready to type again.
+            if open { focused = false } else if model.route == nil { focused = true }
         }
     }
 
