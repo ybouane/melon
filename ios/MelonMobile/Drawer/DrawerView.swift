@@ -46,12 +46,19 @@ private struct SpacePage: View {
     @State private var splitPicker: String?
 
     var body: some View {
+        if spaceId == AppModel.phoneSpaceId {
+            phonePage
+        } else {
+            listPage
+        }
+    }
+
+    private var listPage: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 SpaceHeader(spaceId: spaceId)
                     .padding(.top, 22)
                 switch spaceId {
-                case AppModel.phoneSpaceId: phoneContent
                 case AppModel.privateSpaceId: privateContent
                 default: syncedContent
                 }
@@ -65,31 +72,58 @@ private struct SpacePage: View {
 
     // MARK: This Phone
 
-    @ViewBuilder private var phoneContent: some View {
+    /// This Phone: favorites and pinned tabs up top, then every other tab as a vertical carousel, newest first.
+    private var phonePage: some View {
         let tabs = model.phone.sortedTabs
         let pinned = tabs.filter(\.pinned)
-        let loose = tabs.filter { !$0.pinned }
-        if !model.phone.favorites.isEmpty {
-            FavoritesStrip(favorites: model.phone.favorites)
-        }
-        if !pinned.isEmpty {
-            DrawerSection(title: "Pinned") {
-                ForEach(pinned) { PhoneTabRow(tab: $0) }
+        let recent = tabs.filter { !$0.pinned }.sorted { $0.lastOpened > $1.lastOpened }
+        return VStack(alignment: .leading, spacing: 14) {
+            SpaceHeader(spaceId: spaceId)
+                .padding(.top, 22)
+            if !model.phone.favorites.isEmpty {
+                FavoritesStrip(favorites: model.phone.favorites)
             }
-        }
-        DrawerSection(title: "Tabs") {
-            ForEach(loose) { PhoneTabRow(tab: $0) }
-            NewTabRow(spaceId: spaceId)
-        }
-        if !model.phone.archive.isEmpty {
-            Button { model.sheet = .archive } label: {
-                Label("Archive · \(model.phone.archive.count)", systemImage: "archivebox")
-                    .font(.subheadline)
+            if !pinned.isEmpty {
+                PinnedChips(tabs: pinned)
+            }
+            HStack(spacing: 10) {
+                Text(recent.isEmpty ? "TABS" : "TABS · \(recent.count)")
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
+                    .tracking(0.6)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                if !model.phone.archive.isEmpty {
+                    Button { model.sheet = .archive } label: {
+                        Label("Archive", systemImage: "archivebox").font(.subheadline)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                }
+                Button {
+                    model.selectedSpaceId = spaceId
+                    model.isDrawerPresented = false
+                    model.goHome()
+                } label: {
+                    Label("New Tab", systemImage: "plus")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 34)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .capsule)
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 6)
+            if recent.isEmpty {
+                ContentUnavailableView("No Open Tabs", systemImage: "square.on.square",
+                                       description: Text("Pages you open on this phone show up here, newest first."))
+                    .frame(maxHeight: .infinity)
+            } else {
+                PhoneTabCarousel(tabs: recent)
+            }
         }
+        .padding(.horizontal, 16)
+        .onAppear { model.snapshots.prune(keeping: Set(model.phone.tabs.map(\.id))) }
     }
 
     // MARK: Private
@@ -346,40 +380,6 @@ private struct RowChrome<Leading: View, Trailing: View>: View {
     }
 }
 
-private struct PhoneTabRow: View {
-    var tab: LocalTab
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let ref = TabRef.phone(tab.id)
-        Button {
-            model.open(ref)
-            model.isDrawerPresented = false
-        } label: {
-            RowChrome(title: model.title(for: ref).isEmpty ? URLInput.display(URL(string: tab.url)) : model.title(for: ref),
-                      selected: model.currentRef == ref) {
-                Favicon(url: URL(string: tab.url))
-            } trailing: {
-                closeButton { model.close(ref) }
-            }
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button(tab.pinned ? "Unpin" : "Pin", systemImage: tab.pinned ? "pin.slash" : "pin") { model.phone.setPinned(!tab.pinned, id: tab.id) }
-            if let url = URL(string: tab.url) {
-                ShareLink(item: url)
-                Button("Copy Link", systemImage: "doc.on.doc") { UIPasteboard.general.url = url }
-            }
-            Button("Archive", systemImage: "archivebox") {
-                if model.currentRef == ref { model.close(ref) }
-                model.phone.archiveTab(id: tab.id)
-            }
-            Button("Close Tab", systemImage: "xmark", role: .destructive) { model.close(ref) }
-        }
-        .accessibilityHint("Opens the tab")
-    }
-}
-
 private struct PrivateTabRow: View {
     var tab: LocalTab
     @Environment(AppModel.self) private var model
@@ -585,6 +585,45 @@ private struct FavoritesStrip: View {
                 .accessibilityLabel(fav.title)
             }
         }
+    }
+}
+
+/// Pinned phone tabs as one row of glass chips above the carousel.
+private struct PinnedChips: View {
+    var tabs: [LocalTab]
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(tabs) { tab in
+                    let ref = TabRef.phone(tab.id)
+                    let title = model.title(for: ref)
+                    Button {
+                        model.open(ref)
+                        model.isDrawerPresented = false
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary)
+                            Favicon(url: URL(string: tab.url), size: 18)
+                            Text(title.isEmpty ? URLInput.display(URL(string: tab.url)) : title)
+                                .font(.subheadline)
+                                .lineLimit(1)
+                                .frame(maxWidth: 160, alignment: .leading)
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 40)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.tint(model.currentRef == ref ? model.theme(for: AppModel.phoneSpaceId).accent.opacity(0.4) : nil).interactive(),
+                                 in: .capsule)
+                    .contextMenu { PhoneTabMenu(tab: tab) }
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .scrollIndicators(.hidden)
+        .scrollClipDisabled()
     }
 }
 

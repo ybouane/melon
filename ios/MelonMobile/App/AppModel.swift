@@ -39,12 +39,17 @@ final class AppModel {
     let directory: any SpaceDirectory
     let phone: PhoneStore
     let downloads = DownloadManager()
+    let snapshots = TabSnapshots()
     let isDemo: Bool
 
     /// The Space the drawer opens on and new tabs go to.
     var selectedSpaceId: String = AppModel.phoneSpaceId
-    private(set) var route: Route?
-    var isDrawerPresented = false
+    private(set) var route: Route? {
+        willSet { if route != newValue { snapshotCurrentPage() } }
+    }
+    var isDrawerPresented = false {
+        willSet { if newValue && !isDrawerPresented { snapshotCurrentPage() } }
+    }
     var isAddressEntryActive = true
     /// The address field edits the current page (`false`) or opens a new tab (`true`).
     var addressOpensNewTab = true
@@ -193,6 +198,12 @@ final class AppModel {
 
     func livePage(_ ref: TabRef) -> WebPage? { pages[ref] }
 
+    /// Photographs the This Phone page on screen for the tab carousel.
+    func snapshotCurrentPage() {
+        guard case .web(let ref) = route, case .phone = ref, let page = pages[ref] else { return }
+        snapshots.capture(page)
+    }
+
     private func touchLRU(_ ref: TabRef) {
         lru.removeAll { $0 == ref }
         lru.append(ref)
@@ -295,7 +306,7 @@ final class AppModel {
     func close(_ ref: TabRef) {
         let order = swipeOrder(spaceId: spaceId(of: ref))
         switch ref {
-        case .phone(let id): phone.closeTab(id: id)
+        case .phone(let id): phone.closeTab(id: id); snapshots.remove(id)
         case .privateTab(let id): privateTabs.removeAll { $0.id == id }
         case .synced(let id): directory.closeTab(id: id)
         }
@@ -421,6 +432,12 @@ extension AppModel: WebPageHost {
         case .phone(let id):
             phone.updateTab(id: id, url: url.absoluteString, title: title)
             phone.updateHistoryTitle(url: url, title: title)
+            // Give the page a moment to paint (web fonts, first images) before it's photographed.
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(700))
+                guard let self, self.currentRef == .phone(id), !self.isDrawerPresented else { return }
+                self.snapshots.capture(page)
+            }
         case .synced(let id):
             phone.updateHistoryTitle(url: url, title: title)
             let s = url.absoluteString
