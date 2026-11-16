@@ -385,7 +385,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
           liveTimer = setTimeout(markLive, remote ? 15000 : 3000);
           // Ensure the PTY winsize matches the grid we actually rendered at (belt-and-suspenders after a
           // recovery/reconnect) so the shell wraps at the right column.
-          if (termId) void client.call("pty.resize", { id: termId, cols: term.cols, rows: term.rows });
+          if (termId) void client.call("pty.resize", { id: termId, cols: term.cols, rows: term.rows }).catch(() => {});
         })
         .catch((e) => {
           if (disposed) return;
@@ -411,7 +411,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       if (!next || !Number.isFinite(next.cols) || !Number.isFinite(next.rows)) return;
       if (next.cols === term.cols && next.rows === term.rows) return;
       fit.fit();
-      if (termId) void client.call("pty.resize", { id: termId, cols: term.cols, rows: term.rows });
+      if (termId) void client.call("pty.resize", { id: termId, cols: term.cols, rows: term.rows }).catch(() => {});
     };
     // Reflow only once the size SETTLES (a short debounce): during a drag the grid stays put and is simply clipped or
     // backed by the surface color, then snaps once to the final size, instead of re-wrapping every frame.
