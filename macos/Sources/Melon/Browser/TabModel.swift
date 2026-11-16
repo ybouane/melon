@@ -1749,6 +1749,15 @@ final class BrowserModel: ObservableObject {
         // stuck on the placeholder "New Tab"). history.record upserts by URL.
         let key = info.url + "\u{1}" + info.title
         if !info.incognito, !info.isLoading, !info.url.isEmpty, !info.url.hasPrefix("melon://"), recordedURL[info.id] != key {
+            // A tab briefly reports the typed URL with the placeholder title before it settles on the real one
+            // (example.com → example.com/); drop that placeholder visit so History doesn't keep a stray "New Tab".
+            if let prev = recordedURL[info.id], let sep = prev.firstIndex(of: "\u{1}") {
+                let prevURL = String(prev[..<sep]), prevTitle = String(prev[prev.index(after: sep)...])
+                if prevURL != info.url, prevTitle.isEmpty || prevTitle == "New Tab",
+                   let e = history?.items.first(where: { $0.url == prevURL }), now - e.date < 10 {
+                    history?.remove(e)
+                }
+            }
             recordedURL[info.id] = key
             history?.record(url: info.url, title: info.title, favicon: info.faviconURL, now: now)
             FaviconCache.shared.warm(for: info.url)   // so the back/forward history menu has its favicon
