@@ -219,6 +219,16 @@ struct SidebarView: View {
     }
     /// Tabs that live inside a split pill (excluded from rendering as their own row).
     private var paneIds: Set<UUID> { Set(splitGroups.values.flatMap { $0 }.map { $0.id }) }
+    /// Splits in the Pinned section, keyed by splitId: 2+ tabs of one split in the same container (the top of the section
+    /// or one folder). Each shows as one pill there, like a split in Today.
+    private var pinnedSplitGroups: [UUID: [TabInfo]] {
+        var m: [UUID: [TabInfo]] = [:]
+        for t in open where t.listPinned || t.folderId != nil { if let s = t.splitId { m[s, default: []].append(t) } }
+        return m.compactMapValues { ts in
+            let here = ts.filter { $0.folderId == ts[0].folderId }
+            return here.count >= 2 ? here : nil
+        }
+    }
 
     private var pinned: [TabInfo] { browser.visibleTabs.filter { $0.pinned } }
     // Open tabs INCLUDE split-pane tabs (so the split pill renders IN PLACE where those tabs sit, not
@@ -386,8 +396,12 @@ struct SidebarView: View {
     private enum PinnedLine: Identifiable {
         case folder(TabFolder, depth: Int)
         case tab(TabInfo, depth: Int)
-        var id: UUID { switch self { case .folder(let f, _): return f.id; case .tab(let t, _): return t.id } }
-        var depth: Int { switch self { case .folder(_, let d), .tab(_, let d): return d } }
+        /// A split, at its first tab's place.
+        case split(UUID, [TabInfo], depth: Int)
+        var id: UUID {
+            switch self { case .folder(let f, _): return f.id; case .tab(let t, _): return t.id; case .split(let g, _, _): return g }
+        }
+        var depth: Int { switch self { case .folder(_, let d), .tab(_, let d), .split(_, _, let d): return d } }
     }
 
     /// The Pinned section as one flat list, so the lazy tab list only builds the lines on screen (a nested stack per
@@ -397,6 +411,8 @@ struct SidebarView: View {
         let rank = PinnedOrder.rank(browser.pinnedOrder)
         let tabsById = Dictionary(open.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let foldersById = Dictionary(browser.visibleFolders.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let splits = pinnedSplitGroups
+        var shownSplits = Set<UUID>()
         var lines: [PinnedLine] = []
         func add(_ parent: UUID?, _ depth: Int) {
             for item in browser.pinnedChildren(of: parent, rank: rank) {
@@ -406,7 +422,12 @@ struct SidebarView: View {
                     lines.append(.folder(f, depth: depth))
                     if !f.collapsed && depth < 24 { add(id, depth + 1) }
                 case .tab(let id):
-                    if let t = tabsById[id] { lines.append(.tab(t, depth: depth)) }
+                    guard let t = tabsById[id] else { continue }
+                    if let gid = t.splitId, let members = splits[gid], members.contains(where: { $0.id == id }) {
+                        if shownSplits.insert(gid).inserted { lines.append(.split(gid, members, depth: depth)) }
+                    } else {
+                        lines.append(.tab(t, depth: depth))
+                    }
                 }
             }
         }
@@ -425,48 +446,60 @@ struct SidebarView: View {
     /// The level a drop just after `line` moves out to, when the pointer is left of the row's indent and `line` ends its
     /// folder (so the dragged item can land after the folder instead of inside it).
     private func outdent(_ line: UUID, in container: UUID?, depth: Int, x: CGFloat) -> Int? {
-        guard container != nil, depth > 0, browser.pinnedChildren(of: container).last?.id == line else { return nil }
+        // A split is one line: it ends its folder when its last tab does.
+        guard container != nil, depth > 0, let last = browser.pinnedChildren(of: container).last?.id,
+              last == line || browser.info(line)?.splitId.map({ $0 == browser.info(last)?.splitId }) == true else { return nil }
         let level = max(0, Int((x - 4) / 14))
         return level < depth ? level : nil
     }
 
-    /// What a drop on a Pinned-section row does: a tab or a folder (`id`) in `container`, `depth` folders deep.
-    private func pinnedDrop(_ id: UUID, in container: UUID?, depth: Int, isFolder: Bool, expanded: Bool) -> RowDrop {
+    /// What a drop on a Pinned-section row does: a tab, a split (by its first tab) or a folder (`id`) in `container`,
+    /// `depth` folders deep. A split dragged by its pill lands as a whole and stays a split.
+    private func pinnedDrop(_ id: UUID, in container: UUID?, depth: Int, isFolder: Bool, expanded: Bool, isSplit: Bool = false) -> RowDrop {
         // An open folder's bottom edge leads into it (to its top), as the rows under it show.
-        func firstInside(except x: UUID) -> UUID? { browser.pinnedChildren(of: id).map(\.id).first { $0 != x } }
+        func firstInside(except x: Set<UUID>) -> UUID? { browser.pinnedChildren(of: id).map(\.id).first { !x.contains($0) } }
         let opensInto = isFolder && expanded && !browser.pinnedChildren(of: id).isEmpty
         return RowDrop(
             accepts: { d in
                 switch d {
-                case .group: return false
+                case .group(let g): return browser.info(id)?.splitId != g
                 case .tab: return true
                 // A folder can't go inside itself or anything in it.
                 case .folder(let f): return !browser.folder(container, isInside: f) && !(isFolder && browser.folder(id, isInside: f))
                 }
             },
             middle: { d in
-                if case .group = d { return nil }
                 if isFolder { return .into }
-                if case .tab = d { return .split }
+                if case .tab = d, !isSplit { return .split }
                 return nil
             },
             afterDepth: { x in opensInto ? depth + 1 : outdent(id, in: container, depth: depth, x: x) ?? depth },
             perform: { d, zone, x in
                 guard d.id != id else { return }
+                // The tabs that move: a split's all go together.
+                let moving: Set<UUID> = { if case .group(let g) = d { return Set(browser.splitGroupTabs(g)) }; return [d.id] }()
+                @MainActor func place(in parent: UUID?, before sibling: UUID?) {
+                    if case .group(let g) = d { browser.placeSplitGroupInPinned(g, in: parent, before: sibling) }
+                    else { browser.placeInPinned(d.id, in: parent, before: sibling) }
+                }
+                @MainActor func place(in parent: UUID?, after sibling: UUID) {
+                    if case .group(let g) = d { browser.placeSplitGroupInPinned(g, in: parent, after: sibling) }
+                    else { browser.placeInPinned(d.id, in: parent, after: sibling) }
+                }
                 Motion.with(.spring(response: 0.3, dampingFraction: 0.86)) {
                     if case .tab(let t) = d, zone == .middle, !isFolder { browser.splitTabs(t, with: id); return }
                     switch zone {
-                    case .before: browser.placeInPinned(d.id, in: container, before: id)
-                    case .middle: browser.placeInPinned(d.id, in: id, before: nil)
+                    case .before: place(in: container, before: id)
+                    case .middle: place(in: id, before: nil)
                     case .after:
                         if opensInto {
-                            browser.placeInPinned(d.id, in: id, before: firstInside(except: d.id))
+                            place(in: id, before: firstInside(except: moving))
                         } else if let level = outdent(id, in: container, depth: depth, x: x), var folder = container {
                             // After the folder `level` deep that holds this row.
                             for _ in 0..<max(0, depth - 1 - level) { folder = browser.pinnedParent(of: folder) ?? folder }
-                            browser.placeInPinned(d.id, in: browser.pinnedParent(of: folder), after: folder)
+                            place(in: browser.pinnedParent(of: folder), after: folder)
                         } else {
-                            browser.placeInPinned(d.id, in: container, after: id)
+                            place(in: container, after: id)
                         }
                     }
                 }
@@ -484,7 +517,7 @@ struct SidebarView: View {
                 let target = zone == .after ? next : id
                 switch d {
                 case .tab(let t): if zone == .middle { browser.splitTabs(t, with: id) } else { browser.placeInToday(t, before: target) }
-                case .group(let g): browser.moveSplitGroup(g, before: target)
+                case .group(let g): browser.placeSplitGroupInToday(g, before: target)
                 case .folder: break
                 }
             })
@@ -531,19 +564,37 @@ struct SidebarView: View {
         // Dropping on the line pins at the end of the Pinned section (the way in when it's empty).
         .overlay(alignment: .top) { if dividerDropTargeted { DropBar() } }
         .onDrop(of: TabDropDelegate.types, isTargeted: $dividerDropTargeted) { providers in
-            switch SidebarDragged.current(providers) {
-            case .tab(let id)?, .folder(let id)?:
-                SidebarDragged.finish()
-                Motion.with(.spring(response: 0.3, dampingFraction: 0.86)) { browser.placeInPinned(id, in: nil, before: nil) }
-                return true
-            default:
+            guard let d = SidebarDragged.current(providers) else {
                 return TabRow.loadDraggedID(providers) { browser.placeInPinned($0, in: nil, before: nil) }
             }
+            SidebarDragged.finish()
+            dropOnDivider(d)
+            return true
         }
         .onHover { h in withAnimation(Motion.anim(.easeOut(duration: 0.12))) { dividerHover = h } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Today")
         .accessibilityAction(named: "Clear Today") { for t in ungrouped { browser.archiveTab(t.id) } }
+    }
+
+    /// A drop on the line: last in the Pinned section's top level (a split stays a split).
+    private func dropOnDivider(_ d: SidebarDragged) {
+        Motion.with(.spring(response: 0.3, dampingFraction: 0.86)) {
+            if case .group(let g) = d { browser.placeSplitGroupInPinned(g, in: nil, before: nil) }
+            else { browser.placeInPinned(d.id, in: nil, before: nil) }
+        }
+    }
+
+    /// A drop under the list: into Today ⇒ out of the Favorites and the Pinned section, out of any split (a split dragged
+    /// by its pill stays one), at the end.
+    @discardableResult
+    private func dropAtEnd(_ d: SidebarDragged) -> Bool {
+        switch d {
+        case .tab(let id): browser.placeInToday(id, before: nil)
+        case .group(let g): browser.placeSplitGroupInToday(g, before: nil)
+        case .folder: return false
+        }
+        return true
     }
 
     @State private var endDropTargeted = false
@@ -567,6 +618,11 @@ struct SidebarView: View {
                                 switch line {
                                 case .folder(let f, let depth): folderRow(f, depth: depth, counts: counts)
                                 case .tab(let t, let depth): tabRow(t, depth: depth)
+                                case .split(let gid, let members, let depth):
+                                    let lead = browser.splitGroupTabs(gid).first { id in members.contains { $0.id == id } } ?? members[0].id
+                                    splitGroupPill(members, gid: gid, depth: depth, inPinned: true,
+                                                   drop: pinnedDrop(lead, in: members[0].folderId, depth: depth, isFolder: false,
+                                                                    expanded: false, isSplit: true))
                                 }
                             }
                             .transition(line.depth > 0 ? .opacity.combined(with: .move(edge: .top)) : .identity)
@@ -580,7 +636,7 @@ struct SidebarView: View {
                         ForEach(ungrouped) { tab in
                             if let gid = tab.splitId, let members = splitGroups[gid] {
                                 // Render the group's combined pill once, at its first member's position.
-                                if tab.id == members.first?.id { splitGroupPill(members, gid: gid) }
+                                if tab.id == members.first?.id { splitGroupPill(members, gid: gid, drop: todayDrop(tab.id, splits: false)) }
                             } else {
                                 tabRow(tab, depth: 0)
                             }
@@ -601,13 +657,12 @@ struct SidebarView: View {
                             }
                         }
                         .onDrop(of: TabDropDelegate.types, isTargeted: $endDropTargeted) { providers in
-                            // Drop into Today ⇒ out of the Favorites and the Pinned section, out of any split, at the end.
-                            switch SidebarDragged.current(providers) {
-                            case .tab(let id)?: SidebarDragged.finish(); browser.placeInToday(id, before: nil); return true
-                            case .group(let g)?: SidebarDragged.finish(); browser.moveSplitGroup(g, before: nil); return true
-                            case .folder?: return false
-                            case nil: return TabRow.loadDraggedID(providers) { browser.placeInToday($0, before: nil) }
+                            guard let d = SidebarDragged.current(providers) else {
+                                return TabRow.loadDraggedID(providers) { browser.placeInToday($0, before: nil) }
                             }
+                            if case .folder = d { return false }
+                            SidebarDragged.finish()
+                            return dropAtEnd(d)
                         }
                 }
                 .frame(minHeight: geo.size.height, alignment: .top)
@@ -653,19 +708,34 @@ struct SidebarView: View {
     /// Tapping a pane selects it (restoring the split + focusing that pane). Shown whether or not the split is the active
     /// view, so switching tabs never flattens the group. The focused pane is highlighted; the whole pill is tinted when
     /// this split is the active content.
-    @ViewBuilder private func splitGroupPill(_ members: [TabInfo], gid: UUID) -> some View {
+    @ViewBuilder private func splitGroupPill(_ members: [TabInfo], gid: UUID, depth: Int = 0, inPinned: Bool = false,
+                                             drop: RowDrop) -> some View {
         let isActiveSplit = browser.isSplit && members.contains { $0.id == browser.activeTabId }
         let tree = browser.paneTreeForGroup(gid, members: members.map { $0.id })
             ?? PaneNode.flat(members.map(\.id), axis: .horizontal)
         // The pane the group reopens on: the active one, else the member used most recently.
         let ids = Set(members.map(\.id))
         let focused = browser.mru.first(where: ids.contains) ?? tree?.readingOrder.first ?? members[0].id
-        Group {
+        let name = browser.splitGroupName(gid), icon = browser.splitGroupIcon(gid)
+        VStack(alignment: .leading, spacing: 2) {
+            // A split the user named or gave an icon shows them above its panes.
+            if name != nil || icon != nil {
+                HStack(spacing: TabDensity.iconGap) {
+                    if let icon { Text(icon).font(.system(size: 12)).frame(width: 16) }
+                    else { Image(systemName: "rectangle.split.2x1").font(.system(size: 11)).frame(width: 16) }
+                    Text(name ?? "Split View").font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.tail)
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(Theme.frameTextMuted(spaceAccent))
+                .padding(.leading, TabDensity.rowInset - 3).frame(height: 20)
+            }
             if let tree { SplitGroupBody(tree: tree, focused: focused, browser: browser) }
         }
         .padding(3)
         .background(RoundedRectangle(cornerRadius: 11).fill(Theme.framePill(spaceAccent, active: isActiveSplit)))
         .contentShape(Rectangle())
+        // Nested under its folders, like a tab row.
+        .padding(.leading, CGFloat(depth) * 14)
         // Clicking the pill WRAPPER (anywhere not on a chip) switches to this split — restoring it + focusing
         // a member. Chips keep their own tap (the inner gesture wins), so a chip still focuses just that pane.
         .onTapGesture {
@@ -674,35 +744,140 @@ struct SidebarView: View {
         // Dropping a tab or another split here puts it just above this split.
         .overlay(alignment: .top) {
             if dropIndicator.mode(for: gid) == .reorder {
-                Capsule().fill(Color.white.opacity(0.85)).frame(height: 2.5)
-                    .padding(.horizontal, 6).offset(y: -2).shadow(color: Color.black.opacity(0.25), radius: 2)
+                DropBar(depth: depth).offset(y: -2)
             }
         }
-        // Dragging the pill moves the whole split up or down the list; dragging a pane's icon (in the pill) takes just that tab.
+        // Dragging the pill moves the whole split up or down the list, into the Pinned section or a folder; dragging a
+        // pane's icon (in the pill) takes just that tab.
         .onDrag {
             TabDragState.dragged = nil; TabDragState.group = gid
             return Self.groupDragProvider(gid)
         } preview: {
             if let tab = browser.info(focused) { TabEntryDragView(tab: tab, accentHex: spaceAccent, extra: members.count - 1) }
         }
-        .onDrop(of: TabDropDelegate.types, delegate: TabDropDelegate(rowHeight: 0, targetId: gid, drop: todayDrop(members[0].id, splits: false)))
+        .onDrop(of: TabDropDelegate.types, delegate: TabDropDelegate(rowHeight: 0, targetId: gid, drop: drop))
         .padding(.vertical, 3)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Split view with \(members.count) tabs")
-        .contextMenu {
-            // Per-pane focus (works for any group, active or not) …
-            ForEach(members, id: \.id) { t in
-                Button { browser.select(t.id) } label: {
-                    Label(t.shownTitle.isEmpty ? (t.url.isEmpty ? "Tab" : t.url) : t.shownTitle, systemImage: "rectangle.righthalf.inset.filled")
+        .accessibilityLabel(name.map { "Split view \($0) with \(members.count) tabs" } ?? "Split view with \(members.count) tabs")
+        .contextMenu { splitMenu(gid: gid, tree: tree, members: members, inPinned: inPinned) }
+    }
+
+    /// A split's right-click menu, as in Arc: the split as a whole, then each of its tabs in a submenu.
+    @ViewBuilder private func splitMenu(gid: UUID, tree: PaneNode?, members: [TabInfo], inPinned: Bool) -> some View {
+        let order = (tree?.readingOrder ?? members.map(\.id)).compactMap { browser.info($0) }
+        // Melon's "horizontal" axis puts panes side by side: Arc calls that a vertical split view.
+        let sideBySide = (tree.map { !$0.isLeaf && $0.axis == .horizontal }) ?? true
+        Button { browser.separateSplitGroup(gid) } label: { Label("Separate All Tabs", systemImage: "rectangle.split.2x1.slash") }
+        Button {
+            if browser.addTabToSplitGroup(gid) != nil { openCommandBar(.editURL) }
+        } label: { Label("Add Tab…", systemImage: "plus.rectangle.on.rectangle") }
+        .disabled(!browser.canAddTabToSplitGroup(gid))
+        Button { browser.transposeSplitGroup(gid) } label: {
+            Label(sideBySide ? "Convert to Horizontal Split View" : "Convert to Vertical Split View",
+                  systemImage: sideBySide ? "rectangle.split.1x2" : "rectangle.split.2x1")
+        }
+        Divider()
+        Button("Tab Options") {}.disabled(true)
+        ForEach(order, id: \.id) { t in
+            Menu {
+                splitTabMenu(t)
+            } label: {
+                Label { Text(t.displayTitle) } icon: { Image(nsImage: Self.menuIcon(for: t)) }
+            }
+        }
+        Divider()
+        Button { promptSplitIcon(gid) } label: { Label("Change Icon…", systemImage: "face.smiling") }
+        Button { promptRenameSplit(gid, members: order) } label: { Label("Rename…", systemImage: "pencil") }
+        Divider()
+        Button { browser.duplicateSplitGroup(gid) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
+        let others = model.spaces.filter { $0.id != members.first?.spaceId }
+        if others.isEmpty {
+            Button {} label: { Label("Move to", systemImage: "arrow.right.square") }.disabled(true)
+        } else {
+            Menu {
+                ForEach(others, id: \.id) { sp in
+                    Button(sp.name) { browser.moveSplitGroup(gid, toSpace: sp.id) }
                 }
-            }
-            Divider()
-            // … and close, individually or the whole split.
-            ForEach(members, id: \.id) { t in
-                Button("Close \(t.shownTitle.isEmpty ? "Tab" : t.shownTitle)", role: .destructive) { browser.requestCloseTab(t.id) }
-            }
-            Divider()
-            Button("Close Split", role: .destructive) { for m in members { browser.requestCloseTab(m.id) } }
+            } label: { Label("Move to", systemImage: "arrow.right.square") }
+        }
+        Divider()
+        Button { browser.archiveSplitGroup(gid) } label: { Label("Archive Item", systemImage: "archivebox") }
+        Button { browser.archiveTabs(belowSplit: gid) } label: { Label("Archive Tabs Below", systemImage: "arrow.down.to.line") }
+            .disabled(inPinned || browser.todayTabs(belowSplit: gid).isEmpty)
+    }
+
+    /// One tab of a split, in its submenu of the split's menu.
+    @ViewBuilder private func splitTabMenu(_ t: TabInfo) -> some View {
+        let url = t.url.hasPrefix("http") ? URL(string: t.url) : nil
+        Button { browser.separateTabFromSplitView(t.id) } label: {
+            Label("Separate from Split View", systemImage: "rectangle.badge.minus")
+        }
+        Divider()
+        // Share ▸ lists the Mac's sharing services for the page, as in Arc.
+        let services = url.map { NSSharingService.sharingServices(forItems: [$0]) } ?? []
+        if let url, !services.isEmpty {
+            Menu {
+                ForEach(services, id: \.title) { svc in
+                    Button { svc.perform(withItems: [url]) } label: { Label { Text(svc.menuItemTitle) } icon: { Image(nsImage: svc.image) } }
+                }
+            } label: { Label("Share", systemImage: "square.and.arrow.up") }
+        } else {
+            Button {} label: { Label("Share", systemImage: "square.and.arrow.up") }.disabled(true)
+        }
+        Button { browser.toggleMute(t.id) } label: {
+            Label(t.muted ? "Unmute" : "Mute", systemImage: t.muted ? "speaker.wave.2" : "speaker.slash")
+        }
+        .disabled(!t.audible && !t.muted)
+        Button { browser.copyLink(t.id) } label: { Label("Copy Link", systemImage: "link") }.disabled(t.url.isEmpty)
+        Button { browser.copyLinkAsMarkdown(t.id) } label: { Label("Copy Link as Markdown", systemImage: "text.badge.plus") }
+            .disabled(t.url.isEmpty)
+        Divider()
+        Button { browser.archiveTab(t.id) } label: { Label("Archive Item", systemImage: "archivebox") }
+            .disabled(!(t.kind == .web && t.url.hasPrefix("http") && !t.incognito))
+    }
+
+    /// A tab's icon for a menu: its favicon (or its tool's symbol), menu-sized.
+    static func menuIcon(for tab: TabInfo) -> NSImage {
+        let size = NSSize(width: 16, height: 16)
+        if tab.kind != .tool, let n = FaviconStore.shared.native(pageURL: tab.url) {
+            let src = n.image
+            return NSImage(size: size, flipped: false) { r in src.draw(in: r); return true }
+        }
+        let symbol = tab.kind == .tool ? ToolHeader.icon(tab.toolKind ?? BrowserModel.toolKind(for: tab.url) ?? "") : "globe"
+        return NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage(size: size)
+    }
+
+    private func promptRenameSplit(_ gid: UUID, members: [TabInfo]) {
+        let start = browser.splitGroupName(gid) ?? ""
+        let alert = NSAlert(); alert.messageText = "Rename Split View"
+        alert.informativeText = "Leave it empty to show the tabs' titles."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 22)); field.stringValue = start
+        field.placeholderString = members.map(\.displayTitle).joined(separator: " | ")
+        alert.accessoryView = field
+        alert.addButton(withTitle: "OK"); alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        if alert.runModal() == .alertFirstButtonReturn { browser.renameSplitGroup(gid, to: field.stringValue) }
+    }
+
+    /// Change Icon…: an emoji for the split. The field opens with the Character Palette; Remove Icon clears it.
+    private func promptSplitIcon(_ gid: UUID) {
+        let alert = NSAlert(); alert.messageText = "Change Icon"
+        alert.informativeText = "Type or pick an emoji for this split view."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 80, height: 28))
+        field.stringValue = browser.splitGroupIcon(gid) ?? ""
+        field.font = .systemFont(ofSize: 18); field.alignment = .center
+        alert.accessoryView = field
+        alert.addButton(withTitle: "OK"); alert.addButton(withTitle: "Cancel")
+        if browser.splitGroupIcon(gid) != nil { alert.addButton(withTitle: "Remove Icon") }
+        alert.window.initialFirstResponder = field
+        DispatchQueue.main.async { NSApp.orderFrontCharacterPalette(field) }
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            // One emoji: the last character typed or picked wins.
+            let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            browser.setSplitGroupIcon(gid, text.last.map(String.init))
+        case .alertThirdButtonReturn: browser.setSplitGroupIcon(gid, nil)
+        default: break
         }
     }
 
@@ -820,7 +995,7 @@ struct SidebarView: View {
             let first = todayLine.first
             switch SidebarDragged.current(providers) {
             case .tab(let id)?: SidebarDragged.finish(); browser.placeInToday(id, before: first); return true
-            case .group(let g)?: SidebarDragged.finish(); browser.moveSplitGroup(g, before: first); return true
+            case .group(let g)?: SidebarDragged.finish(); browser.placeSplitGroupInToday(g, before: first); return true
             case .folder?: return false
             case nil: return TabRow.loadDraggedID(providers) { browser.placeInToday($0, before: first) }
             }
@@ -2544,3 +2719,68 @@ private struct ScrollObserver: NSViewRepresentable {
     }
 }
 
+
+// MARK: - Dev (--melon-test-split-dnd)
+
+extension SidebarView {
+    /// Dev: run what letting go of `dragged` over row `target` (a tab, a folder, or a split by its splitId) in `zone`
+    /// does: the same RowDrop the row's drop delegate runs, with its checks. Returns false when the row refuses it.
+    @discardableResult
+    func testDrop(_ dragged: SidebarDragged, on target: UUID, zone: SidebarDropZone, x: CGFloat = 60) -> Bool {
+        var drop: RowDrop?
+        for line in pinnedLines() where line.id == target {
+            switch line {
+            case .folder(let f, let depth):
+                drop = pinnedDrop(f.id, in: f.parentId.flatMap { p in browser.isFolder(p) ? p : nil }, depth: depth,
+                                  isFolder: true, expanded: !f.collapsed)
+            case .tab(let t, let depth):
+                drop = pinnedDrop(t.id, in: t.folderId, depth: depth, isFolder: false, expanded: false)
+            case .split(let gid, let members, let depth):
+                let lead = browser.splitGroupTabs(gid).first { id in members.contains { $0.id == id } } ?? members[0].id
+                drop = pinnedDrop(lead, in: members[0].folderId, depth: depth, isFolder: false, expanded: false, isSplit: true)
+            }
+        }
+        if drop == nil {
+            if let members = splitGroups[target] { drop = todayDrop(members[0].id, splits: false) }
+            else if ungrouped.contains(where: { $0.id == target }) { drop = todayDrop(target) }
+        }
+        // As TabDropDelegate: no middle band unless the row has one for this item; a split pill is all "before".
+        guard let drop, drop.accepts(dragged), dragged.id != target else { return false }
+        var z = zone
+        if z == .middle && drop.middle(dragged) == nil { z = .before }
+        if splitGroups[target] != nil || pinnedSplitGroups[target] != nil { z = .before }
+        drop.perform(dragged, z, x)
+        return true
+    }
+    func testDropOnDivider(_ d: SidebarDragged) { dropOnDivider(d) }
+    func testDropAtEnd(_ d: SidebarDragged) { dropAtEnd(d) }
+
+    /// Dev: the sidebar's lines as text — the Pinned section (indented by folder), then Today — labelling each tab by
+    /// `label`. A split prints as its grid.
+    func testDescribe(_ label: (TabInfo) -> String) -> String {
+        func lbl(_ id: UUID) -> String { browser.info(id).map(label) ?? "?" }
+        func split(_ gid: UUID, _ members: [TabInfo]) -> String {
+            let tree = browser.paneTreeForGroup(gid, members: members.map(\.id))
+            var s = "SPLIT " + (tree?.describe(lbl) ?? members.map(label).joined(separator: ","))
+            if let n = browser.splitGroupName(gid) { s += " name=\(n)" }
+            if let i = browser.splitGroupIcon(gid) { s += " icon=\(i)" }
+            return s
+        }
+        var out = ""
+        for line in pinnedLines() {
+            let pad = String(repeating: "  ", count: line.depth)
+            switch line {
+            case .folder(let f, _): out += pad + "FOLDER \(f.name)\n"
+            case .tab(let t, _): out += pad + "TAB \(label(t))\n"
+            case .split(let gid, let members, _): out += pad + split(gid, members) + "\n"
+            }
+        }
+        out += "-- Today --\n"
+        for tab in ungrouped {
+            if let gid = tab.splitId, let members = splitGroups[gid] {
+                if tab.id == members.first?.id { out += split(gid, members) + "\n" }
+            } else { out += "TAB \(label(tab))\n" }
+        }
+        return out
+    }
+}
