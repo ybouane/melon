@@ -16,7 +16,6 @@ import type {
   GitDiffHunk,
   GitDiffLine,
   GitFileState,
-  GitFileStatus,
   GitPullRequest,
   GitStatus,
   GitWorktree,

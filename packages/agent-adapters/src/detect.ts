@@ -107,6 +107,7 @@ async function claudeInit(binary: string, env: NodeJS.ProcessEnv, timeoutMs: num
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const mod: any = await import("@anthropic-ai/claude-agent-sdk");
   // A prompt that never yields means no request reaches the API: we only want the local init handshake.
+  // eslint-disable-next-line require-yield
   const prompt = (async function* () {
     await new Promise<void>((r) => abort.signal.addEventListener("abort", () => r(), { once: true }));
   })();

@@ -142,7 +142,7 @@ export function resolveLinkPath(link: string, cwd: string | null, root: string |
 
 // file or file:line[:col]. Needs either a slash OR a trailing :line, so plain words and versions (1.2.3) don't match.
 const FILE_RE =
-  /(?:\.{0,2}\/)?(?:[\w.\-]+\/)+[\w.\-]+\.[A-Za-z]\w{0,8}(?::\d+(?::\d+)?)?|[\w.\-]+\.[A-Za-z]\w{0,8}:\d+(?::\d+)?/g;
+  /(?:\.{0,2}\/)?(?:[\w.-]+\/)+[\w.-]+\.[A-Za-z]\w{0,8}(?::\d+(?::\d+)?)?|[\w.-]+\.[A-Za-z]\w{0,8}:\d+(?::\d+)?/g;
 const URL_RE = /\b[a-z][a-z0-9+.-]*:\/\/\S+/gi;
 
 export interface FileLink {

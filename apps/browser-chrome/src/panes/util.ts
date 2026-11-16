@@ -270,7 +270,7 @@ export function languageForContent(content: string): string | null {
   if (/^---\r?\n/.test(t) && /:\s/.test(head)) return "yaml"; // front-matter / YAML doc
   if (/^%(YAML|TAG)/.test(t)) return "yaml";
   // JSON: starts with { or [ and parses.
-  if (/^[\[{]/.test(t)) {
+  if (/^[[{]/.test(t)) {
     try {
       JSON.parse(content);
       return "json";

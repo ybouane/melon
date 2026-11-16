@@ -269,7 +269,6 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
     [padding, title, caption, titleFont, captionFont, titleSize, captionSize, gradient, preset],
   );
   const geo = useMemo(() => computeGeo(src.w || 1, src.h || 1, frameOpts), [src, frameOpts]);
-  const framed = geo.framed;
 
   // ── Painter (shared with the video studio) ──────────────────────────────────────────────────────────
   const paint = useCallback(
