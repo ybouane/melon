@@ -61,6 +61,21 @@ final class PaneNode {
         return PaneNode(axis: axis, children: children.map { $0.deepCopy() }, fractions: fractions)
     }
 
+    /// The same grid turned a quarter: every split's axis swapped (columns become rows and rows columns), sizes kept.
+    func transposed() -> PaneNode {
+        if let id = tabId { return PaneNode(leaf: id) }
+        return PaneNode(axis: axis == .horizontal ? .vertical : .horizontal, children: children.map { $0.transposed() },
+                        fractions: fractions)
+    }
+
+    /// The same grid with each pane's tab swapped for `map[tab]` (a duplicated split's new tabs); nil if one is missing.
+    func remapped(_ map: [UUID: UUID]) -> PaneNode? {
+        if let id = tabId { return map[id].map { PaneNode(leaf: $0) } }
+        let kids = children.compactMap { $0.remapped(map) }
+        guard kids.count == children.count else { return nil }
+        return PaneNode(axis: axis, children: kids, fractions: fractions)
+    }
+
     // MARK: Builders / structural edits (return the NEW root; trees are small so we rebuild freely)
 
     /// A flat 1-D split (or a single leaf) — the legacy "row/column of N panes" shape.

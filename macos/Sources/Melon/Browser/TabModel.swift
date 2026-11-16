@@ -81,6 +81,9 @@ struct SavedSplitLayout: Codable {
     /// The full layout tree (grids); when present it supersedes axisVertical/fractions on restore. Optional
     /// for backward-compat with layouts saved before grids existed.
     var tree: PaneNode.Saved?
+    /// A name and an icon (an emoji) the user gave the split in the sidebar (Rename… / Change Icon…).
+    var name: String? = nil
+    var icon: String? = nil
 }
 
 /// One entry in a tab's back/forward session history (PLAN.md §6) — drives the long-press history menu.
@@ -702,7 +705,8 @@ final class BrowserModel: ObservableObject {
         wakeIfNeeded(id)
         guard hosts[id] != nil else { return }
         let prev = activeTabId
-        if paneOrder.contains(id) {
+        // A split member left on screen alone (its partner closed meanwhile) brings its split back, like any other.
+        if paneOrder.contains(id) && (paneOrder.count >= 2 || splitGroupMembers(of: id).count < 2) {
             activeTabId = id                      // already in the split → just focus it
         } else {
             // A tab that belongs to a persisted split restores the WHOLE split; a solo tab shows full.
@@ -941,7 +945,7 @@ final class BrowserModel: ObservableObject {
         if isListPinned(id) {
             // Among its folders and tabs in the Pinned section.
             let parent = info(id)?.folderId
-            let line = pinnedChildren(of: parent).map(\.id)
+            let line = pinnedUnits(of: parent)
             guard let i = line.firstIndex(of: id), line.indices.contains(i + dir) else { return }
             if dir < 0 { placeInPinned(id, in: parent, before: line[i + dir]) } else { placeInPinned(id, in: parent, after: line[i + dir]) }
             return
@@ -961,7 +965,7 @@ final class BrowserModel: ObservableObject {
     /// Can this tab move up / down within its visible group? (for enabling the menu items)
     func canMoveTab(_ id: UUID, by dir: Int) -> Bool {
         if isListPinned(id) {
-            let line = pinnedChildren(of: info(id)?.folderId).map(\.id)
+            let line = pinnedUnits(of: info(id)?.folderId)
             return line.firstIndex(of: id).map { line.indices.contains($0 + dir) } ?? false
         }
         guard let p = visible.place[id] else { return false }
@@ -1036,6 +1040,15 @@ final class BrowserModel: ObservableObject {
         pinnedChildren(of: parent, space: currentSpaceId, pool: visibleTabs.filter { !$0.pinned }, rank: rank)
     }
 
+    /// A container's line in the Pinned section with each split once, by its first tab (how the sidebar shows it).
+    private func pinnedUnits(of parent: UUID?) -> [UUID] {
+        var seen = Set<UUID>()
+        return pinnedChildren(of: parent).map(\.id).filter { id in
+            guard let gid = info(id)?.splitId else { return true }
+            return seen.insert(gid).inserted
+        }
+    }
+
     func isFolder(_ id: UUID) -> Bool { folders.contains { $0.id == id } }
     /// The folder a folder or Pinned-section tab sits in (nil: the top of the section).
     func pinnedParent(of id: UUID) -> UUID? { folders.first { $0.id == id }?.parentId ?? info(id)?.folderId }
@@ -1062,9 +1075,15 @@ final class BrowserModel: ObservableObject {
     }
     /// The same, just after `sibling`.
     func placeInPinned(_ id: UUID, in parent: UUID?, after sibling: UUID) {
-        let line = pinnedChildren(of: parent).map(\.id).filter { $0 != id }
-        let next = line.firstIndex(of: sibling).flatMap { $0 + 1 < line.count ? line[$0 + 1] : nil }
-        placeInPinned(id, in: parent, before: next)
+        placeInPinned(id, in: parent, before: pinnedItem(after: sibling, in: parent, ignoring: [id]))
+    }
+    /// What follows `sibling` in `parent`'s line of the Pinned section, leaving out `moving`. A split there is one item:
+    /// after any of its tabs means after the whole split.
+    func pinnedItem(after sibling: UUID, in parent: UUID?, ignoring moving: Set<UUID>) -> UUID? {
+        let line = pinnedChildren(of: parent).map(\.id).filter { !moving.contains($0) }
+        guard var i = line.firstIndex(of: sibling) else { return nil }
+        if let gid = info(sibling)?.splitId, let last = line.lastIndex(where: { info($0)?.splitId == gid }) { i = max(i, last) }
+        return i + 1 < line.count ? line[i + 1] : nil
     }
     /// Put a tab into Today just before `target`, or last when that's nil.
     func placeInToday(_ id: UUID, before target: UUID?) {
@@ -1115,14 +1134,43 @@ final class BrowserModel: ObservableObject {
 
     /// Stamp exactly `ids` with a fresh shared split-group id (clearing whatever groups they were in),
     /// so focusing any of them later restores the whole split. Called whenever a split is (re)formed.
-    private func bindSplitGroup(_ ids: [UUID]) {
+    /// The split lives where `anchor` is in the sidebar (Today, the Pinned section or a folder): the tabs joining it move
+    /// there. By default that's the tab on screen, else one that was already split, else the first.
+    private func bindSplitGroup(_ ids: [UUID], anchor: UUID? = nil) {
         guard ids.count >= 2 else { return }
         let gid = UUID()
         let oldGids = Set(ids.compactMap { id in tabs.first { $0.id == id }?.splitId })
+        let anchor = anchor.flatMap { ids.contains($0) ? $0 : nil }
+            ?? activeTabId.flatMap { ids.contains($0) ? $0 : nil }
+            ?? ids.first { info($0)?.splitId != nil } ?? ids[0]
+        // A name or icon given to the split stays with it as it grows or shrinks.
+        if let kept = oldGids.compactMap({ splitLayouts[$0] }).first(where: { $0.name != nil || $0.icon != nil }) {
+            var l = splitLayouts[gid] ?? SavedSplitLayout(axisVertical: false, fractions: [], tree: nil)
+            l.name = kept.name; l.icon = kept.icon
+            splitLayouts[gid] = l
+        }
         for i in tabs.indices {
             if let s = tabs[i].splitId, oldGids.contains(s) { tabs[i].splitId = nil }
             if ids.contains(tabs[i].id) { tabs[i].splitId = gid }
         }
+        keepSplitTogether(gid, anchor: anchor)
+    }
+
+    /// Move the tabs of split `gid` to where `anchor` sits in the sidebar, so the split shows as one item there. Tabs
+    /// joining it in the Pinned section land right after the split's tabs already in that line. Favorites stay put.
+    private func keepSplitTogether(_ gid: UUID, anchor: UUID) {
+        guard let a = info(anchor), !a.pinned else { return }
+        var moved: [UUID] = []
+        for i in tabs.indices where tabs[i].splitId == gid && tabs[i].id != anchor && !tabs[i].pinned {
+            guard tabs[i].listPinned != a.listPinned || tabs[i].folderId != a.folderId else { continue }
+            tabs[i].listPinned = a.listPinned
+            tabs[i].folderId = a.folderId
+            moved.append(tabs[i].id)
+        }
+        guard a.listPinned || a.folderId != nil, !moved.isEmpty else { return }
+        let line = pinnedChildren(of: a.folderId).map(\.id)
+        pinnedOrder = PinnedOrder.placing(moved, among: line,
+                                          before: pinnedItem(after: anchor, in: a.folderId, ignoring: Set(moved)), in: pinnedOrder)
     }
 
     /// The ordered live pane members of `id`'s split group (sidebar order), or `[id]` if it has no group
@@ -1229,8 +1277,9 @@ final class BrowserModel: ObservableObject {
     private func saveSplitLayout() {
         guard let gid = currentSplitGid else { return }
         let fracs = splitFractions.count == paneOrder.count ? splitFractions.map(Double.init) : []
-        splitLayouts[gid] = SavedSplitLayout(axisVertical: splitAxis == .vertical, fractions: fracs,
-                                             tree: paneTree?.saved)
+        var l = splitLayouts[gid] ?? SavedSplitLayout(axisVertical: false, fractions: [], tree: nil)
+        l.axisVertical = splitAxis == .vertical; l.fractions = fracs; l.tree = paneTree?.saved
+        splitLayouts[gid] = l
         persistSession()
     }
 
@@ -1362,11 +1411,269 @@ final class BrowserModel: ObservableObject {
         guard dragged != target, info(dragged) != nil, info(target) != nil else { return }
         wakeIfNeeded(target); wakeIfNeeded(dragged)
         paneOrder = [target, dragged]
-        bindSplitGroup(paneOrder)
+        bindSplitGroup(paneOrder, anchor: target)
         splitFractions = []
         splitAxis = .horizontal
         activeTabId = dragged
         refreshContent()
+    }
+
+    // MARK: - A split as one sidebar item (Arc's split view menu; splits in the Pinned section and folders)
+
+    /// The tabs of split `gid`, in the order the sidebar lists them.
+    func splitGroupTabs(_ gid: UUID) -> [UUID] {
+        let members = tabs.filter { $0.splitId == gid }
+        guard let first = members.first, first.listPinned || first.folderId != nil else { return members.map(\.id) }
+        let rank = PinnedOrder.rank(pinnedOrder)
+        return members.enumerated().sorted { a, b in
+            switch (rank[a.element.id], rank[b.element.id]) {
+            case let (x?, y?): return x < y
+            case (.some, nil): return true
+            case (nil, .some): return false
+            case (nil, nil): return a.offset < b.offset
+            }
+        }.map(\.element.id)
+    }
+
+    /// The split's saved layout, made from what it shows now when it has none yet.
+    private func splitLayoutEntry(_ gid: UUID) -> SavedSplitLayout {
+        if let l = splitLayouts[gid] { return l }
+        let tree = paneTreeForGroup(gid, members: splitGroupTabs(gid))
+        return SavedSplitLayout(axisVertical: tree.map { !$0.isLeaf && $0.axis == .vertical } ?? false, fractions: [], tree: tree?.saved)
+    }
+
+    func splitGroupName(_ gid: UUID) -> String? { splitLayouts[gid]?.name }
+    func splitGroupIcon(_ gid: UUID) -> String? { splitLayouts[gid]?.icon }
+
+    /// Rename the split in the sidebar (an empty name gives it back its tabs' titles).
+    func renameSplitGroup(_ gid: UUID, to name: String) {
+        var l = splitLayoutEntry(gid)
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        l.name = trimmed.isEmpty ? nil : trimmed
+        splitLayouts[gid] = l
+        persistSession()
+    }
+
+    /// Give the split an icon (an emoji) in the sidebar, or take it away with nil.
+    func setSplitGroupIcon(_ gid: UUID, _ icon: String?) {
+        var l = splitLayoutEntry(gid)
+        let trimmed = icon?.trimmingCharacters(in: .whitespacesAndNewlines)
+        l.icon = trimmed?.isEmpty == false ? trimmed : nil
+        splitLayouts[gid] = l
+        persistSession()
+    }
+
+    /// Put a whole split into the Pinned section: inside `parent` (nil: its top level), just before `sibling`, or last.
+    /// The split stays a split.
+    func placeSplitGroupInPinned(_ gid: UUID, in parent: UUID?, before sibling: UUID?) {
+        let members = splitGroupTabs(gid)
+        guard members.count >= 2, sibling.map({ !members.contains($0) }) ?? true, parent.map(isFolder) ?? true else { return }
+        for i in tabs.indices where tabs[i].splitId == gid {
+            tabs[i].pinned = false
+            tabs[i].folderId = parent
+            tabs[i].listPinned = parent == nil
+        }
+        pinnedOrder = PinnedOrder.placing(members, among: pinnedChildren(of: parent).map(\.id), before: sibling, in: pinnedOrder)
+        persistSession()
+    }
+    /// The same, just after `sibling` (after the whole split when `sibling` is one of a split's tabs).
+    func placeSplitGroupInPinned(_ gid: UUID, in parent: UUID?, after sibling: UUID) {
+        let members = splitGroupTabs(gid)
+        guard !members.contains(sibling) else { return }
+        placeSplitGroupInPinned(gid, in: parent, before: pinnedItem(after: sibling, in: parent, ignoring: Set(members)))
+    }
+    /// Put a whole split into Today just before `target`, or last when that's nil.
+    func placeSplitGroupInToday(_ gid: UUID, before target: UUID?) {
+        guard splitGroupTabs(gid).count >= 2 else { return }
+        for i in tabs.indices where tabs[i].splitId == gid {
+            tabs[i].pinned = false; tabs[i].listPinned = false; tabs[i].folderId = nil
+        }
+        moveSplitGroup(gid, before: target)
+        persistSession()
+    }
+
+    /// Separate All Tabs: the split's tabs become separate tabs where the split was. On screen, the focused one stays.
+    func separateSplitGroup(_ gid: UUID) {
+        let members = splitGroupTabs(gid)
+        guard !members.isEmpty else { return }
+        unbindFromSplit(members)
+        splitLayouts[gid] = nil
+        if paneOrder.contains(where: members.contains) {
+            let keep = activeTabId.flatMap { members.contains($0) ? $0 : nil } ?? paneOrder.first(where: members.contains)!
+            paneOrder = [keep]; paneTree = nil; splitFractions = []
+            activeTabId = keep
+            refreshContent()
+        }
+        persistSession()
+    }
+
+    /// Separate from Split View: one tab leaves its split and sits just after it; the rest stay split (on screen too).
+    func separateTabFromSplitView(_ id: UUID) {
+        guard let gid = info(id)?.splitId else { return }
+        let rest = splitGroupTabs(gid).filter { $0 != id }
+        if paneOrder.contains(id) && paneOrder.count >= 2 { closePane(id) } else { unbindFromSplit([id]) }
+        // The saved grid of what's left loses the pane.
+        if rest.count >= 2, var l = splitLayouts[gid], let st = l.tree, let t = PaneNode.from(st, live: Set(rest)) {
+            l.tree = t.flattened().saved
+            splitLayouts[gid] = l
+        }
+        if let t = info(id), t.listPinned || t.folderId != nil {
+            if let last = rest.last { placeInPinned(id, in: t.folderId, after: last) }
+        } else if let lastIdx = tabs.lastIndex(where: { rest.contains($0.id) }) {
+            let next = tabs[(lastIdx + 1)...].first { $0.id != id && $0.spaceId == info(id)?.spaceId }?.id
+            moveTab(id, before: next)
+        }
+        persistSession()
+    }
+
+    /// Convert to Vertical / Horizontal Split View: the grid turned a quarter (columns become rows), sizes kept.
+    func transposeSplitGroup(_ gid: UUID) {
+        let members = splitGroupTabs(gid)
+        guard members.count >= 2, let tree = paneTreeForGroup(gid, members: members), !tree.isLeaf else { return }
+        let turned = tree.transposed()
+        if paneOrder.count >= 2, let a = activeTabId, info(a)?.splitId == gid {
+            paneTree = turned; splitAxis = turned.axis; splitFractions = []
+            refreshContent()
+            saveSplitLayout()
+        } else {
+            var l = splitLayoutEntry(gid)
+            l.tree = turned.saved; l.axisVertical = turned.axis == .vertical; l.fractions = []
+            splitLayouts[gid] = l
+            persistSession()
+        }
+    }
+
+    /// The axis the split's outer division runs along (nil: not a split).
+    func splitGroupAxis(_ gid: UUID) -> SplitAxis? {
+        guard let t = paneTreeForGroup(gid, members: splitGroupTabs(gid)), !t.isLeaf else { return nil }
+        return t.axis
+    }
+
+    /// The grid split `gid` would have with one more pane `id` at its end: along its outer axis, or, when that line is
+    /// full, under (or beside) everything. nil when neither stays within the grid's limits.
+    private func splitGroupTreeAdding(_ id: UUID, to tree: PaneNode) -> PaneNode? {
+        let n = tree.children.count
+        var fr = tree.fractions.map { $0 * CGFloat(n) / CGFloat(n + 1) }
+        fr.append(1 / CGFloat(n + 1))
+        let along = PaneNode(axis: tree.axis, children: tree.children.map { $0.deepCopy() } + [PaneNode(leaf: id)], fractions: fr)
+        if along.withinLimits { return along }
+        let across = PaneNode(axis: tree.axis == .horizontal ? .vertical : .horizontal,
+                              children: [tree.deepCopy(), PaneNode(leaf: id)], fractions: [0.75, 0.25])
+        return across.withinLimits ? across : nil
+    }
+
+    /// Whether Add Tab… has room in split `gid`.
+    func canAddTabToSplitGroup(_ gid: UUID) -> Bool {
+        guard let tree = paneTreeForGroup(gid, members: splitGroupTabs(gid)), !tree.isLeaf else { return false }
+        return splitGroupTreeAdding(UUID(), to: tree) != nil
+    }
+
+    /// Add Tab…: show split `gid` and give it a new blank pane at its end, focused (the caller opens the address bar on
+    /// it). Returns the new tab, or nil when the grid is full.
+    @discardableResult
+    func addTabToSplitGroup(_ gid: UUID) -> UUID? {
+        let members = splitGroupTabs(gid)
+        guard members.count >= 2 else { return nil }
+        if !(paneOrder.count >= 2 && activeTabId.map(members.contains) == true) {
+            select(mru.first(where: members.contains) ?? members[0])
+        }
+        guard let tree = effectivePaneTree(), !tree.isLeaf, splitGroupTreeAdding(UUID(), to: tree) != nil else { NSSound.beep(); return nil }
+        let id = newTab(activate: false)
+        guard let grown = splitGroupTreeAdding(id, to: tree) else { return nil }
+        applyPaneTree(grown, focus: id)
+        return id
+    }
+
+    /// Duplicate: a copy of the whole split (same pages, same grid, same name) right after it, shown.
+    func duplicateSplitGroup(_ gid: UUID) {
+        let members = splitGroupTabs(gid)
+        guard members.count >= 2, let first = info(members[0]),
+              let tree = paneTreeForGroup(gid, members: members) else { return }
+        var map: [UUID: UUID] = [:]
+        for m in members {
+            guard let t = info(m) else { continue }
+            map[m] = newTab(url: Self.duplicateURL(t), activate: false)
+        }
+        let copies = members.compactMap { map[$0] }
+        let ngid = UUID()
+        for i in tabs.indices {
+            guard let src = map.first(where: { $0.value == tabs[i].id })?.key, let s = info(src) else { continue }
+            tabs[i].splitId = ngid
+            tabs[i].listPinned = s.listPinned; tabs[i].folderId = s.folderId
+            tabs[i].customTitle = s.customTitle; tabs[i].hideHeader = s.hideHeader
+        }
+        if first.listPinned || first.folderId != nil {
+            pinnedOrder = PinnedOrder.placing(copies, among: pinnedChildren(of: first.folderId).map(\.id),
+                                              before: pinnedItem(after: members[0], in: first.folderId, ignoring: Set(copies)),
+                                              in: pinnedOrder)
+        } else if let lastIdx = tabs.lastIndex(where: { members.contains($0.id) }) {
+            let moved = tabs.filter { copies.contains($0.id) }
+            tabs.removeAll { copies.contains($0.id) }
+            tabs.insert(contentsOf: moved, at: min(lastIdx + 1, tabs.endIndex))
+        }
+        var l = splitLayoutEntry(gid)
+        l.tree = tree.remapped(map)?.saved
+        splitLayouts[ngid] = l
+        persistSession()
+        let focus = mru.first(where: members.contains).flatMap { map[$0] } ?? copies.first
+        if let focus { select(focus) }
+    }
+
+    /// The address a duplicate of `t` opens: the same page; a tool of the same kind without the live session it shows
+    /// (a terminal gets its own shell).
+    private static func duplicateURL(_ t: TabInfo) -> URL? {
+        guard !t.url.isEmpty, var c = URLComponents(string: t.url) else { return nil }
+        if t.kind == .tool { c.queryItems = c.queryItems?.filter { !["sid", "run", "theme"].contains($0.name) } }
+        return c.url
+    }
+
+    /// Move to ▸ Space: the whole split moves, still a split. It leaves a folder for the other Space's Today, as a tab does.
+    func moveSplitGroup(_ gid: UUID, toSpace spaceId: String) {
+        let members = splitGroupTabs(gid)
+        guard !members.isEmpty, members.contains(where: { info($0)?.spaceId != spaceId }) else { return }
+        let wasShown = members.contains { paneOrder.contains($0) || activeTabId == $0 }
+        for i in tabs.indices where tabs[i].splitId == gid {
+            tabs[i].spaceId = spaceId
+            tabs[i].folderId = nil
+        }
+        if wasShown {
+            paneOrder.removeAll(where: members.contains)
+            if let next = visibleTabs.first(where: { !members.contains($0.id) }) { select(next.id) }
+            else { activeTabId = nil; paneOrder = []; refreshContent(); newTab() }
+        }
+        persistSession()
+    }
+
+    /// Archive Item: the split's pages go to the archive (its tools close).
+    func archiveSplitGroup(_ gid: UUID) {
+        let members = splitGroupTabs(gid)
+        performBatch {
+            for id in members {
+                if let t = info(id), !t.incognito, t.kind == .web, t.url.hasPrefix("http") { archiveTab(id) } else { closeTab(id, force: true) }
+            }
+        }
+    }
+
+    /// The Today tabs listed under split `gid`.
+    func todayTabs(belowSplit gid: UUID) -> [TabInfo] {
+        let today = visibleTabs.filter { !$0.pinned && !$0.listPinned && $0.folderId == nil }
+        guard let i = today.firstIndex(where: { $0.splitId == gid }) else { return [] }
+        return today[(i + 1)...].filter { $0.splitId != gid }
+    }
+
+    /// Archive Tabs Below: every Today page under the split goes to the archive (tools stay, as with Clear).
+    func archiveTabs(belowSplit gid: UUID) {
+        let below = todayTabs(belowSplit: gid)
+        performBatch { for t in below { archiveTab(t.id) } }
+    }
+
+    /// Copy Link as Markdown: `[title](url)`.
+    func copyLinkAsMarkdown(_ id: UUID) {
+        guard let t = info(id), !t.url.isEmpty else { return }
+        let title = t.displayTitle.replacingOccurrences(of: "[", with: "\\[").replacingOccurrences(of: "]", with: "\\]")
+        let url = t.url.replacingOccurrences(of: "(", with: "%28").replacingOccurrences(of: ")", with: "%29")
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("[\(title)](\(url))", forType: .string)
     }
 
     // MARK: - Navigation (acts on the active tab)

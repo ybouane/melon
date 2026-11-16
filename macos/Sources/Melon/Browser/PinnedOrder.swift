@@ -33,8 +33,14 @@ enum PinnedOrder {
     /// `order` after putting `id` among `siblings` (the container's children in shown order) just before `before`, or
     /// last when `before` is nil or isn't one of them. Only the order inside this container changes.
     static func placing(_ id: UUID, among siblings: [UUID], before: UUID?, in order: [UUID]) -> [UUID] {
-        var line = siblings.filter { $0 != id }
-        line.insert(id, at: before.flatMap { b in line.firstIndex(of: b) } ?? line.endIndex)
+        placing([id], among: siblings, before: before, in: order)
+    }
+
+    /// The same for several ids that move together, in the order given (the tabs of a split).
+    static func placing(_ ids: [UUID], among siblings: [UUID], before: UUID?, in order: [UUID]) -> [UUID] {
+        let moving = Set(ids)
+        var line = siblings.filter { !moving.contains($0) }
+        line.insert(contentsOf: ids, at: before.flatMap { b in line.firstIndex(of: b) } ?? line.endIndex)
         let moved = Set(line)
         return order.filter { !moved.contains($0) } + line
     }
