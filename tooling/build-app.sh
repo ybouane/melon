@@ -176,7 +176,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>NSHumanReadableCopyright</key><string>Copyright © 2026 The Melon Authors. Apache License 2.0.</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
-  <key>NSSupportsAutomaticTermination</key><true/>
+  <key>NSSupportsAutomaticTermination</key><false/>
+  <key>NSSupportsSuddenTermination</key><false/>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 ${CLOUD_PLIST}  <!-- Declare Melon as a WEB BROWSER (handles http/https) so macOS lets it be the default browser AND so
        system services that gate on "is a real browser" recognize it — notably iCloud Passwords' native-
