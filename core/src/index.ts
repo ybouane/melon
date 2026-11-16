@@ -112,6 +112,10 @@ export async function boot(opts: BootOptions = {}): Promise<BootResult> {
 const isMain = import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith("index.ts");
 if (isMain) {
   pinSecretKeyFromEnv(); // keep the master key out of the env every spawned terminal/agent inherits
+  // One forgotten catch in any module must not take every terminal and agent down with the process.
+  process.on("unhandledRejection", (reason) => {
+    console.error("[melon-core] unhandled rejection:", reason instanceof Error ? (reason.stack ?? reason.message) : reason);
+  });
   boot()
     .then(({ port }) => {
       // eslint-disable-next-line no-console
