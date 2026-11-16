@@ -185,14 +185,26 @@ export class SpaceStore {
     }
   }
 
-  private async writeSpace(space: Space): Promise<void> {
+  /** Per-Space write chains, so saves of one Space land in the order they were made. */
+  private writes = new Map<string, Promise<void>>();
+
+  private writeSpace(space: Space): Promise<void> {
     const { layout, ...rest } = space;
     void layout;
-    // Write-then-rename: a concurrent reader never sees a half-written space.json.
+    const body = JSON.stringify(rest, null, 2);
+    // Write-then-rename: a concurrent reader never sees a half-written space.json. The temp name is unique, so two
+    // saves of the same Space in the same millisecond (a terminal and Files opening together) can't collide.
     const file = join(this.spaceDir(space.id), "space.json");
-    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-    await writeFile(tmp, JSON.stringify(rest, null, 2));
-    await rename(tmp, file);
+    const write = async () => {
+      const tmp = `${file}.${randomUUID()}.tmp`;
+      await writeFile(tmp, body);
+      await rename(tmp, file);
+    };
+    const prev = this.writes.get(space.id) ?? Promise.resolve();
+    const next = prev.then(write, write);
+    this.writes.set(space.id, next);
+    void next.finally(() => { if (this.writes.get(space.id) === next) this.writes.delete(space.id); }).catch(() => {});
+    return next;
   }
 
   // ── profiles ────────────────────────────────────────────────────────────────
