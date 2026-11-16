@@ -66,7 +66,9 @@ final class WebPage: NSObject {
         super.init()
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsLinkPreview = true
-        webView.isInspectable = true
+        #if DEBUG
+        webView.isInspectable = true  // Safari Web Inspector; release builds keep pages (private ones too) closed to it
+        #endif
         webView.scrollView.contentInsetAdjustmentBehavior = .always
         webView.scrollView.keyboardDismissMode = .interactive
         webView.navigationDelegate = self
