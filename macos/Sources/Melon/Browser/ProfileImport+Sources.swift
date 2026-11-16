@@ -327,7 +327,7 @@ extension ProfileImport {
     // MARK: Preview
 
     /// Counts across several profiles: added up, except Arc's Spaces (one set for the app) and extensions (by name).
-    static func preview(source: ImportSource, profiles: [ImportProfile], home: URL = FileManager.default.homeDirectoryForCurrentUser) -> ImportPreview {
+    static func preview(source: ImportSource, profiles: [ImportProfile], home: URL = ProfileImport.userHome) -> ImportPreview {
         if profiles.count == 1 { return preview(source: source, profile: profiles[0], home: home) }
         var out = ImportPreview()
         var names: [String] = []
@@ -345,7 +345,7 @@ extension ProfileImport {
     }
 
     /// Quick counts of what a profile holds. Reads databases in place (immutable), so it doesn't copy large files.
-    static func preview(source: ImportSource, profile: ImportProfile, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> ImportPreview {
+    static func preview(source: ImportSource, profile: ImportProfile, home: URL = ProfileImport.userHome) -> ImportPreview {
         var out = ImportPreview()
         guard let dir = source.dataDir(home: home) else { return out }
         if source == .firefox {

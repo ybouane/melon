@@ -37,13 +37,36 @@ final class ImportSheetController {
         Task { @MainActor in
             while vm.phase == .loading { try? await Task.sleep(nanoseconds: 100_000_000) }
             vm.source = source
-            while vm.preview == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
-            vm.kinds = vm.kinds.intersection([.tabs, .bookmarks, .history, .spaces])
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
-            NSLog("[Melon] test import from \(source.rawValue): \(vm.chosenProfiles.count) profiles, \(vm.kinds.map(\.rawValue).sorted())")
-            vm.run()
-            while vm.phase != .done { try? await Task.sleep(nanoseconds: 100_000_000) }
-            NSLog("[Melon] test import done: \(vm.imported.map { "\($0.key.rawValue)=\($0.value)" }.sorted()) steps=\(vm.steps.values.map { "\($0)" })")
+            @MainActor func importOnce() async {
+                while vm.preview == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+                vm.kinds = vm.kinds.intersection([.tabs, .bookmarks, .history, .spaces])
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                NSLog("[Melon] test import from \(source.rawValue): \(vm.chosenProfiles.count) profiles, \(vm.kinds.map(\.rawValue).sorted())")
+                vm.run()
+                while vm.phase != .done { try? await Task.sleep(nanoseconds: 100_000_000) }
+                NSLog("[Melon] test import done: \(vm.imported.map { "\($0.key.rawValue)=\($0.value)" }.sorted()) steps=\(vm.steps.values.map { "\($0)" })")
+                logPlacement("after import")
+            }
+            // Where each Space's tabs landed: Favorites, the Pinned section (loose or in folders) and Today.
+            @MainActor func logPlacement(_ when: String) {
+                guard let b = self.browser else { return }
+                for sid in Set(b.tabs.compactMap(\.spaceId)).sorted() {
+                    let ts = b.tabs.filter { $0.spaceId == sid }
+                    let fav = ts.filter(\.pinned), pin = ts.filter { !$0.pinned && ($0.listPinned || $0.folderId != nil) }
+                    let today = ts.filter { !$0.pinned && !$0.listPinned && $0.folderId == nil }
+                    NSLog("[Melon] test import \(when) space \(sid): favorites=\(fav.count) pinned=\(pin.count) today=\(today.count) "
+                          + "favoriteURLs=\(fav.map(\.url)) pinnedURLs=\(pin.map(\.url))")
+                }
+            }
+            await importOnce()
+            // `--melon-test-import-legacy`: then put the Pinned tabs in Favorites, as Melon's first Arc import did, and
+            // import again, which should move them back.
+            if CommandLine.arguments.contains("--melon-test-import-legacy"), let b = self.browser {
+                for t in b.tabs where t.listPinned || t.folderId != nil { b.setPinned(t.id, true) }
+                logPlacement("legacy state")
+                vm.startOver()
+                await importOnce()
+            }
         }
     }
 }
@@ -261,7 +284,7 @@ final class ImportViewModel: ObservableObject {
                 guard let arc = p.arc else { steps[k] = .failed("Arc's sidebar wasn't found."); continue }
                 let r = importArc(arc)
                 imported[k] = r.spaces
-                steps[k] = .done("\(r.spaces) Spaces, \(r.tabs.formatted()) tabs")
+                steps[k] = .done("\(r.spaces) Spaces, \(r.tabs.formatted()) tabs" + (r.moved > 0 ? ", \(r.moved.formatted()) moved out of Favorites" : ""))
             }
         }
         status = ""
@@ -355,9 +378,9 @@ final class ImportViewModel: ObservableObject {
     /// the Favorites grid of its first Space, the pinned tabs and folders (nested, in order, with their custom names) in
     /// the Pinned section, and Today's tabs as tabs, all asleep until opened. Ids come from Arc's, so importing again adds
     /// only what's new.
-    private func importArc(_ arc: ArcSidebar) -> (spaces: Int, tabs: Int) {
-        guard let model, let browser = ImportSheetController.shared.browser else { return (0, 0) }
-        var spaces = 0, tabs = 0
+    private func importArc(_ arc: ArcSidebar) -> (spaces: Int, tabs: Int, moved: Int) {
+        guard let model, let browser = ImportSheetController.shared.browser else { return (0, 0, 0) }
+        var spaces = 0, tabs = 0, moved = 0
         var favoritesPlaced = Set<String>()
         browser.performBatch {
             for s in arc.spaces {
@@ -370,7 +393,16 @@ final class ImportViewModel: ObservableObject {
                 }
                 @MainActor func add(_ t: ArcSidebar.Tab, favorite: Bool = false, pinned: Bool = false, folder: UUID? = nil) {
                     let id = ProfileImport.stableUUID("arc-tab", t.id)
-                    guard browser.info(id) == nil else { return }
+                    if let had = browser.info(id) {
+                        // Melon before 2026-11-11 brought Arc's pinned tabs in as Favorites. Importing again puts a
+                        // tab that is a Favorite here but not in Arc back where Arc has it; anything else the person
+                        // moved since stays where they put it.
+                        if had.pinned && !favorite && had.spaceId == sid {
+                            if let folder { browser.setFolder(id, folder) } else { browser.setListPinned(id, pinned) }
+                            moved += 1
+                        }
+                        return
+                    }
                     browser.insertSyncedTab(id: id, url: t.url, title: t.title, spaceId: sid, pinned: favorite, folderId: folder,
                                             listPinned: pinned, customTitle: t.customTitle)
                     tabs += 1
@@ -392,7 +424,7 @@ final class ImportViewModel: ObservableObject {
                 s.open.forEach { add($0) }
             }
         }
-        return (spaces, tabs)
+        return (spaces, tabs, moved)
     }
 
     func startOver() {

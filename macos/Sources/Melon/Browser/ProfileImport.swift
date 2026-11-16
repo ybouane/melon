@@ -94,11 +94,11 @@ enum ImportSource: String, CaseIterable, Identifiable {
         }
     }
 
-    func dataDir(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL? {
+    func dataDir(home: URL = ProfileImport.userHome) -> URL? {
         dataDirComponent.map { home.appendingPathComponent("Library/Application Support/\($0)", isDirectory: true) }
     }
 
-    func isInstalled(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
+    func isInstalled(home: URL = ProfileImport.userHome) -> Bool {
         if self == .safari { return true }   // can't probe ~/Library/Safari without Full Disk Access
         if self == .firefox {
             return dataDir(home: home).map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("profiles.ini").path) } ?? false
@@ -204,6 +204,12 @@ enum ProfileImport {
     static let epochDeltaWebKit: Double = 11_644_473_600   // 1601-01-01 -> 1970-01-01 (seconds)
     static let epochDeltaCocoa: Double = 978_307_200       // 2001-01-01 -> 1970-01-01
 
+    /// Where the other browsers' data is looked for: the person's home, or (tests) the fake home in MELON_IMPORT_HOME.
+    static var userHome: URL {
+        if let h = ProcessInfo.processInfo.environment["MELON_IMPORT_HOME"], !h.isEmpty { return URL(fileURLWithPath: h, isDirectory: true) }
+        return FileManager.default.homeDirectoryForCurrentUser
+    }
+
     // MARK: Discovery
 
     /// Profiles of a Chromium-format source (Local State's info_cache, falling back to scanning directories).
@@ -227,7 +233,7 @@ enum ProfileImport {
         return out.sorted { $0.id == "Default" ? true : ($1.id == "Default" ? false : $0.id.localizedStandardCompare($1.id) == .orderedAscending) }
     }
 
-    static func profiles(for source: ImportSource, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> [ImportProfile] {
+    static func profiles(for source: ImportSource, home: URL = ProfileImport.userHome) -> [ImportProfile] {
         if source == .safari { return [ImportProfile(id: "", name: "Safari")] }
         guard let dir = source.dataDir(home: home) else { return [] }
         if source == .firefox { return firefoxProfiles(dir) }
@@ -423,7 +429,7 @@ enum ProfileImport {
     /// open tabs follow one another, profile by profile; history, passwords and extensions are merged (the stores dedupe by URL, logins and extensions here). A kind
     /// only fails when no profile could be read for it.
     static func collect(source: ImportSource, profiles: [ImportProfile], kinds: Set<ImportKind>,
-                        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                        home: URL = ProfileImport.userHome,
                         progress: (String) -> Void = { _ in }) -> ImportPayload {
         guard profiles.count > 1 else {
             guard let only = profiles.first else { return ImportPayload(requested: kinds) }
@@ -464,7 +470,7 @@ enum ProfileImport {
     }
 
     static func collect(source: ImportSource, profile: ImportProfile, kinds: Set<ImportKind>,
-                        home: URL = FileManager.default.homeDirectoryForCurrentUser, keyCache: KeyCache = KeyCache(),
+                        home: URL = ProfileImport.userHome, keyCache: KeyCache = KeyCache(),
                         progress: (String) -> Void = { _ in }) -> ImportPayload {
         var p = ImportPayload(requested: kinds)
         if source == .safari {
