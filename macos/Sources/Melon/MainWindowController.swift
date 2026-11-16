@@ -362,6 +362,35 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 for (d, f) in steps { t += d; DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
             }
         }
+        // Dev: --melon-test-cmdbar opens MELON_TEST_TABS (comma-separated URLs) and visits them in order, so the last one
+        // is active and the first is the oldest in tab history, then opens the command bar once per query in
+        // MELON_TEST_QUERIES ("|"-separated, an empty one included) for 4 s each. The log gets "cmdbar-test: SHOW <n>
+        // <query>" when a query is up, so a script can screenshot it; with MELON_SHOT_PATH Melon also captures it itself.
+        if CommandLine.arguments.contains("--melon-test-cmdbar") {
+            let env = ProcessInfo.processInfo.environment
+            let urls = (env["MELON_TEST_TABS"] ?? "").split(separator: ",").compactMap { URL(string: String($0)) }
+            let queries = (env["MELON_TEST_QUERIES"] ?? "|g|gi|github").components(separatedBy: "|")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self else { return }
+                let ids = urls.map { self.browser.newTab(url: $0) }
+                for (i, id) in ids.enumerated() {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5 + Double(i) * 0.8) { self.browser.select(id) }
+                }
+                let start = 3.0 + Double(ids.count) * 0.8
+                for (n, q) in queries.enumerated() {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + start + Double(n) * 4) {
+                        self.showCommandBar(.newTab, query: q)
+                        NSLog("[Melon] cmdbar-test: SHOW %d %@", n, q)
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + start + Double(n) * 4 + 2.5) {
+                        if let p = env["MELON_SHOT_PATH"] { WindowCapture.capture(to: p.replacingOccurrences(of: ".png", with: "-\(n).png")) }
+                    }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + start + Double(queries.count) * 4) {
+                    self.commandBar.dismiss(); NSLog("[Melon] cmdbar-test: DONE")
+                }
+            }
+        }
         // Dev: --melon-test-close-asleep closes the active tab when the tab that takes its place is asleep (not loaded).
         if CommandLine.arguments.contains("--melon-test-close-asleep") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
@@ -1516,13 +1545,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    func showCommandBar(_ mode: CommandBarMode, target: UUID? = nil) {
+    func showCommandBar(_ mode: CommandBarMode, target: UUID? = nil, query: String? = nil) {
         guard let window else { return }
         let targetId = target ?? browser.activeTabId
-        let initial = mode == .editURL ? (targetId.flatMap { browser.info($0)?.url } ?? "") : ""
+        let initial = query ?? (mode == .editURL ? (targetId.flatMap { browser.info($0)?.url } ?? "") : "")
 
         // Candidates: open tabs (switch) + recent history (open) — Arc's ⌘T search.
         var cands: [CommandCandidate] = []
+        // Tab history across Spaces, most recent first: the ranking favours the tabs you were just on.
+        let mruRank = Dictionary(browser.mru.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         for t in browser.tabs where !t.url.isEmpty {
             let id = t.id
             // A tab in a DIFFERENT Space: selecting it must also switch the active Space, and we show that
@@ -1533,6 +1564,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 title: t.shownTitle.isEmpty ? t.url : t.shownTitle,
                 subtitle: crossSpace ? "Switch to tab in \(space?.name ?? "another space")" : "Switch to tab",
                 spaceName: space?.name, spaceIcon: space?.icon,
+                kind: .tab, url: t.url, mruRank: mruRank[id], isActive: id == browser.activeTabId,
                 run: { [weak self] in
                     guard let self else { return }
                     if let sid = t.spaceId, sid != self.browser.currentSpaceId {
@@ -1543,12 +1575,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }))
         }
         // A page that's already open offers "Switch to Tab" only, and http/https/www/trailing-slash variants count as one.
-        var seen = Set(browser.tabs.map { CommandCandidate.pageKey($0.url) })
-        for h in history.recent(40) where !seen.contains(CommandCandidate.pageKey(h.url)) {
+        // The current tab's page stays in history, so typing its site still offers it.
+        var seen = Set(browser.tabs.filter { $0.id != browser.activeTabId }.map { CommandCandidate.pageKey($0.url) })
+        // All of history (capped at 2000 by the store), not just the latest pages: the ranking needs a site's visits.
+        for h in history.items where !seen.contains(CommandCandidate.pageKey(h.url)) {
             seen.insert(CommandCandidate.pageKey(h.url))
             let u = h.url
             cands.append(CommandCandidate(icon: "clock", faviconURL: h.faviconURL,
                 title: h.title.isEmpty ? h.url : h.title, subtitle: h.url,
+                kind: .history, url: h.url, visits: h.visitCount ?? 1, lastVisit: h.date,
                 run: { [weak self] in
                     guard let self else { return }
                     // Editing a tab's address (⌘L / clicking the address bar) → a chosen suggestion REPLACES
@@ -1562,7 +1597,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // "private", "source", "print"). Only in ⌘T mode (not when editing the current URL).
         if mode == .newTab {
             func action(_ icon: String, _ title: String, _ run: @escaping () -> Void) {
-                cands.append(CommandCandidate(icon: icon, title: title, subtitle: "Command", run: run))
+                cands.append(CommandCandidate(icon: icon, title: title, subtitle: "Command", kind: .command, run: run))
             }
             // Quick-launch the workspace tools as native tabs (PLAN.md §1.3) — these are the omnibar's
             // "open a new terminal / agent / files" launchers. `openTool` honours ⌥⏎ (split) / ⌘⏎ (background),
@@ -1608,9 +1643,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 guard let data, let paths = try? JSONSerialization.jsonObject(with: data) as? [String] else { return [] }
                 return paths.map { path in
                     CommandCandidate(icon: "doc.text", title: (path as NSString).lastPathComponent, subtitle: path,
-                                     run: { [weak self] in self?.openTool("editor", params: ["path": path]) })
+                                     kind: .file, run: { [weak self] in self?.openTool("editor", params: ["path": path]) })
                 }
             }
+        }
+
+        // The search engine's suggestions, as you type. Never in a private window, and only while the setting is on.
+        if !isPrivate, Prefs.shared.searchSuggestions {
+            omni.suggest = { q in await SearchSuggestions.fetch(engine: Prefs.shared.searchEngine, query: q) }
         }
 
         commandBar.present(mode: mode, initialText: initial, candidates: cands, over: window, onRun: { [weak self] url in

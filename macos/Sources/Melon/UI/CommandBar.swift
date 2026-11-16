@@ -13,7 +13,19 @@ struct CommandCandidate: Identifiable {
     /// it's clear selecting it will also switch Spaces.
     var spaceName: String?
     var spaceIcon: String?
+    /// What the row is, and what the ranking (OmniRanking) reads about it.
+    var kind: Kind = .other
+    /// The page it opens (tabs, history).
+    var url: String? = nil
+    /// Open tabs: place in the tab history (0 = the active tab), nil when never shown.
+    var mruRank: Int? = nil
+    var isActive = false
+    /// History: visit count and the last visit (epoch seconds).
+    var visits = 1
+    var lastVisit: Double = 0
     var run: () -> Void
+
+    enum Kind: String { case tab, history, command, file, other }
 
     /// The identity of a page, ignoring differences that still land on the same page.
     static func pageKey(_ raw: String) -> String {
@@ -27,19 +39,35 @@ struct CommandCandidate: Identifiable {
     }
 }
 
-/// Live, debounced project-file search for the omnibar (PLAN.md §5 multi-modal search). The host wires
-/// `provider` to the Core's `search.files`; as the user types, matching files become candidates that
-/// open in an editor tool tab.
+/// Live, debounced results that arrive after the bar opens: project files (PLAN.md §5 multi-modal search) and the
+/// search engine's suggestions. The host wires `provider` to the Core's `search.files` (candidates whose `run` opens
+/// the file in an editor tab) and `suggest` to the engine's suggestion endpoint.
 @MainActor
 final class OmniSearch: ObservableObject {
     @Published var fileResults: [CommandCandidate] = []
+    @Published var suggestions: [String] = []
     /// Host-supplied file-name search (returns candidates whose `run` opens the file).
     var provider: ((String) async -> [CommandCandidate])?
+    /// Host-supplied search suggestions (nil when they are off, e.g. in a private window).
+    var suggest: ((String) async -> [String])?
     private var task: Task<Void, Never>?
+    private var suggestTask: Task<Void, Never>?
 
     func query(_ q: String) {
-        task?.cancel()
+        task?.cancel(); suggestTask?.cancel()
         let trimmed = q.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Late results never outlive the query they belong to: a row from the previous query would sit under the
+        // highlight for a moment and could be what Return opens.
+        suggestions = []
+        if let suggest, !trimmed.isEmpty, !OmniRanking.looksLikeURL(trimmed) {
+            suggestTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 90_000_000)
+                guard !Task.isCancelled else { return }
+                let r = await suggest(trimmed)
+                guard !Task.isCancelled else { return }
+                self?.suggestions = r
+            }
+        }
         guard trimmed.count >= 2, let provider else { fileResults = []; return }
         task = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 150_000_000)   // debounce keystrokes
@@ -48,6 +76,42 @@ final class OmniSearch: ObservableObject {
             guard !Task.isCancelled else { return }
             self?.fileResults = r
         }
+    }
+}
+
+/// The search engine's query suggestions (the OpenSearch JSON every engine serves: `["query", ["s1", "s2", …]]`).
+enum SearchSuggestions {
+    static func endpoint(engine: String, query q: String) -> URL? {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&+=?#")
+        let enc = q.addingPercentEncoding(withAllowedCharacters: allowed) ?? q
+        switch engine {
+        case "Bing": return URL(string: "https://api.bing.com/osjson.aspx?query=\(enc)")
+        case "DuckDuckGo": return URL(string: "https://duckduckgo.com/ac/?type=list&q=\(enc)")
+        case "Brave": return URL(string: "https://search.brave.com/api/suggest?q=\(enc)")
+        default: return URL(string: "https://suggestqueries.google.com/complete/search?client=firefox&q=\(enc)")
+        }
+    }
+
+    /// Cookie-less, cache-less, short timeout: a slow answer is worthless once the user has typed on.
+    private static let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 2
+        c.httpCookieAcceptPolicy = .never; c.httpShouldSetCookies = false
+        return URLSession(configuration: c)
+    }()
+
+    static func fetch(engine: String, query: String) async -> [String] {
+        guard let url = endpoint(engine: engine, query: query),
+              let (data, resp) = try? await session.data(from: url),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return [] }
+        return parse(data)
+    }
+
+    static func parse(_ data: Data) -> [String] {
+        guard let arr = try? JSONSerialization.jsonObject(with: data) as? [Any], arr.count >= 2,
+              let list = arr[1] as? [Any] else { return [] }
+        return list.compactMap { $0 as? String }.filter { !$0.isEmpty }
     }
 }
 
@@ -124,6 +188,17 @@ private final class KeyPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// A ranked row made ready to show: what it looks like, what Return says it does, and what it runs.
+private struct BarRow: Identifiable {
+    enum Role { case tab, history, command, file, search, suggestion, go, peek, ask }
+    let key: String
+    let role: Role
+    let candidate: CommandCandidate
+    /// The action label on the right ("Switch to Tab", "Search Google" …).
+    let hint: String
+    var id: String { key }
+}
+
 private struct CommandBarView: View {
     let mode: CommandBarMode
     let initialText: String
@@ -136,10 +211,14 @@ private struct CommandBarView: View {
     var onCancel: () -> Void
 
     @State private var text = ""
-    @State private var sel = 0
+    /// The highlighted row, by key (not index), so a row arriving late (a suggestion, a file) doesn't move the
+    /// highlight onto something else. nil = the first row.
+    @State private var selKey: String?
     @State private var keyMonitor: Any?
     @FocusState private var focused: Bool
     @ObservedObject private var searchObserver: OmniSearch
+
+    private let tabs: [CommandCandidate], history: [CommandCandidate], commands: [CommandCandidate]
 
     init(mode: CommandBarMode, initialText: String, candidates: [CommandCandidate], search: OmniSearch?,
          onRun: @escaping (URL) -> Void, onPeek: @escaping (URL) -> Void, onAsk: ((String) -> Void)?,
@@ -147,7 +226,13 @@ private struct CommandBarView: View {
         self.mode = mode; self.initialText = initialText; self.candidates = candidates; self.search = search
         self.onRun = onRun; self.onPeek = onPeek; self.onAsk = onAsk; self.onPick = onPick; self.onCancel = onCancel
         self.searchObserver = search ?? OmniSearch()
+        tabs = candidates.filter { $0.kind == .tab }
+        history = candidates.filter { $0.kind == .history }
+        commands = candidates.filter { $0.kind == .command }
     }
+
+    static let width: CGFloat = 680
+    static let maxVisibleRows = 9
 
     var body: some View {
         GeometryReader { geo in
@@ -157,14 +242,20 @@ private struct CommandBarView: View {
                     .contentShape(Rectangle())
                     .onTapGesture(perform: onCancel)
                 arrowKeys(commandBox)
-                    .frame(width: min(640, geo.size.width - 48))
+                    .frame(width: min(Self.width, geo.size.width - 48))
                     .padding(.top, max(80, geo.size.height * 0.16))
             }
         }
         .onAppear {
             text = initialText
+            search?.query(initialText)
             DispatchQueue.main.async { focused = true }
-            let t = $text, s = $sel
+            let t = $text, s = $selKey
+            if CommandLine.arguments.contains("--melon-test-cmdbar") {   // the rows as ranked, once late results are in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    NSLog("[Melon] cmdbar-rows: %@", self.rows(for: t.wrappedValue).map { "\($0.role):\($0.candidate.title)" }.joined(separator: " · "))
+                }
+            }
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
                 // ⌥⏎ / ⌘⏎ / ⇧⏎ are caught HERE rather than via onKeyPress/onSubmit: the focused text field (and,
                 // for ⌘, the menu key-equivalent path) swallow a modified Return before SwiftUI sees it —
@@ -174,64 +265,117 @@ private struct CommandBarView: View {
                 guard e.keyCode == 36, !e.modifierFlags.intersection([.option, .command, .shift]).isEmpty else { return e }
                 let live = self.rows(for: t.wrappedValue)
                 guard !live.isEmpty else { return e }
-                self.onPick(live[min(max(s.wrappedValue, 0), live.count - 1)].run)
+                self.onPick(live[Self.index(of: s.wrappedValue, in: live)].candidate.run)
                 return nil
             }
         }
         .onDisappear { if let m = keyMonitor { NSEvent.removeMonitor(m); keyMonitor = nil } }
-        .onChange(of: text) { _ in sel = 0; search?.query(text) }
+        .onChange(of: text) { _ in selKey = nil; search?.query(text) }
         // Combobox behaviour for VoiceOver: speak the suggestion that Up/Down highlights.
-        .onChange(of: sel) { _ in
+        .onChange(of: selKey) { _ in
             let r = allRows
-            if !r.isEmpty { let i = min(max(sel, 0), r.count - 1); A11y.announce("\(r[i].title), \(i + 1) of \(r.count)") }
+            if !r.isEmpty { let i = Self.index(of: selKey, in: r); A11y.announce("\(r[i].candidate.title), \(r[i].hint), \(i + 1) of \(r.count)") }
         }
         .onExitCommand(perform: onCancel)
     }
 
-    /// ↑/↓ to move the selection, ⏎ to activate it (macOS 14+); otherwise ⏎ runs the first row. ⌥⏎ / ⌘⏎
-    /// also activate (plain ⏎ flows through the TextField's onSubmit) — the modifier is read in `onRun` to
-    /// route the result into a split (⌥) or a background tab (⌘).
+    private static func index(of key: String?, in rows: [BarRow]) -> Int {
+        key.flatMap { k in rows.firstIndex { $0.key == k } } ?? 0
+    }
+
+    /// ↑/↓ (and ⌃P/⌃N, as in Arc and the shell) move the highlight, ⏎ runs it (macOS 14+); otherwise ⏎ runs the
+    /// first row. ⌥⏎ / ⌘⏎ / ⇧⏎ are read by the key monitor above.
     @ViewBuilder private func arrowKeys<V: View>(_ v: V) -> some View {
         if #available(macOS 14, *) {
-            v.onKeyPress(.downArrow) { sel = min(sel + 1, max(0, allRows.count - 1)); return .handled }
-             .onKeyPress(.upArrow) { sel = max(sel - 1, 0); return .handled }
+            v.onKeyPress(.downArrow) { move(1); return .handled }
+             .onKeyPress(.upArrow) { move(-1); return .handled }
+             .onKeyPress(keys: ["n", "p"]) { press in
+                 guard press.modifiers == .control else { return .ignored }
+                 move(press.key == "n" ? 1 : -1); return .handled
+             }
         } else { v }
+    }
+
+    private func move(_ d: Int) {
+        let r = allRows
+        guard !r.isEmpty else { return }
+        let i = min(max(Self.index(of: selKey, in: r) + d, 0), r.count - 1)
+        selKey = r[i].key
     }
 
     private var commandBox: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.textMuted)
+            HStack(spacing: 12) {
+                Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.textMuted)
+                    .frame(width: 22)
                 TextField("Search or enter address…", text: $text)   // only shown while empty, i.e. when typing a new address
-                    .textFieldStyle(.plain).font(.system(size: 16)).foregroundStyle(Theme.text)
+                    .textFieldStyle(.plain).font(.system(size: 19)).foregroundStyle(Theme.text)
                     .focused($focused).onSubmit(runSelected)
                     .accessibilityLabel(mode == .newTab ? "Search or enter address" : "Edit address")
                     .accessibilityHint("Type, then use Up and Down to choose a suggestion and Return to open it. Escape closes.")
             }
-            .padding(.horizontal, 16).padding(.vertical, 14)
+            .padding(.horizontal, 20).frame(height: 58)
 
             let rows = allRows
             if !rows.isEmpty {
-                Divider().overlay(Theme.separator)
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { idx, r in
-                            Row(candidate: r, highlighted: idx == min(sel, rows.count - 1)) { activate(r) }
-                        }
-                    }.padding(6)
+                Rectangle().fill(Theme.separator).frame(height: 0.5)
+                let sel = Self.index(of: selKey, in: rows)
+                let entries = sections(rows)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: Row.gap) {
+                            ForEach(entries, id: \.id) { e in
+                                if let title = e.header {
+                                    SectionHeader(title: title)
+                                } else if let i = e.index {
+                                    Row(row: rows[i], highlighted: i == sel) { activate(rows[i]) }.id(rows[i].key)
+                                }
+                            }
+                        }.padding(Row.inset)
+                    }
+                    // ScrollView takes all offered height, so it needs the content's own, or short lists leave a blank band.
+                    .frame(height: min(listHeight(entries, cap: Self.maxVisibleRows), listHeight(entries, cap: .max)))
+                    .onChange(of: selKey) { k in if let k { proxy.scrollTo(k) } else if let f = rows.first { proxy.scrollTo(f.key) } }
                 }
-                // ScrollView takes all offered height, so it needs the content's own, or short lists leave a blank band.
-                .frame(height: min(344, CGFloat(rows.count) * Row.height + 12))
-                keyHints
+                keyHints(rows, sel: sel)
             }
         }
         // Glass with a veil of the raised color, so the bar stays legible over light web pages.
         .glassSurface(cornerRadius: 18, veil: 0.5)
     }
 
-    private var keyHints: some View {
+    private struct Entry { let id: String; let header: String?; let index: Int? }
+
+    /// Section headers only for the launcher view (no query): "Recent Tabs" and "Commands". While typing, the list is one
+    /// ranked run — a header between the top hit and the rest would split what Return runs from what it ranked.
+    private func sections(_ rows: [BarRow]) -> [Entry] {
+        let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        var out: [Entry] = []
+        var last: BarRow.Role?
+        for (i, r) in rows.enumerated() {
+            if empty, r.role != last {
+                out.append(Entry(id: "h:\(i)", header: r.role == .tab ? "Recent Tabs" : "Commands", index: nil))
+            }
+            last = r.role
+            out.append(Entry(id: r.key, header: nil, index: i))
+        }
+        return out
+    }
+
+    private func listHeight(_ entries: [Entry], cap: Int) -> CGFloat {
+        var h: CGFloat = Row.inset * 2, rowsSeen = 0
+        for e in entries {
+            if rowsSeen >= cap { break }
+            h += (e.header != nil ? SectionHeader.height : Row.height) + Row.gap
+            if e.index != nil { rowsSeen += 1 }
+        }
+        if cap != .max, rowsSeen >= cap { h += Row.height * 0.5 }   // a half row peeks: there's more below
+        return h - Row.gap
+    }
+
+    private func keyHints(_ rows: [BarRow], sel: Int) -> some View {
         HStack(spacing: 14) {
-            hint("return", allRows.first?.subtitle == "Quick Ask" && sel == 0 ? "Ask" : "Open")
+            hint("return", rows.isEmpty ? "Open" : rows[sel].hint)
             hint("option", "Split"); hint("command", "New Tab"); hint("shift", "Little Melon")
             Spacer()
             Text("esc").font(.system(size: 10, weight: .medium)).padding(.horizontal, 4).padding(.vertical, 1)
@@ -239,143 +383,167 @@ private struct CommandBarView: View {
             Text("Close")
         }
         .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
-        .padding(.horizontal, 14).frame(height: 30)
+        .padding(.horizontal, 16).frame(height: 32)
         .overlay(alignment: .top) { Rectangle().fill(Theme.separator).frame(height: 0.5) }
     }
     private func hint(_ symbol: String, _ title: String) -> some View {
         HStack(spacing: 5) { Image(systemName: symbol).font(.system(size: 9, weight: .semibold)); Text(title) }
     }
 
-    /// Multi-modal results (PLAN.md §5): a literal URL first; then matching open-tabs · history · the
-    /// quick ACTIONS (new terminal / agent / open files …); then live PROJECT FILES (from the Core);
-    /// then a web-search fallback. Empty query surfaces just the quick actions so ⌘T is a launcher.
-    private var allRows: [CommandCandidate] { rows(for: text) }
-    /// Build the result rows for a query — taken as a parameter (not `self.text`) so the ⌥⏎/⌘⏎ key monitor
-    /// can recompute them with the LIVE text without a stale `self`.
-    private func rows(for query: String) -> [CommandCandidate] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let actions = candidates.filter { $0.subtitle == "Command" }
-        guard !q.isEmpty else { return Array(actions.prefix(8)) }   // launcher view
-        var rows: [CommandCandidate] = []
-        if looksLikeURL(q) {
-            let url = BrowserModel.resolve(q)
-            rows.append(CommandCandidate(icon: "arrow.up.right", title: "Go to \(q)", subtitle: url.host ?? "",
-                                         run: { onRun(url) }))
-            rows.append(CommandCandidate(icon: "macwindow.on.rectangle", title: "Peek “\(q)”",
-                                         subtitle: "Command", run: { onPeek(url) }))
+    private var allRows: [BarRow] { rows(for: text) }
+
+    /// The ranked rows for a query (OmniRanking has the rules), made into runnable rows. Takes the query as a parameter
+    /// (not `self.text`) so the ⌥⏎/⌘⏎ key monitor can recompute them with the LIVE text without a stale `self`.
+    private func rows(for query: String) -> [BarRow] {
+        let canAsk = onAsk != nil && Prefs.shared.askURL("q") != nil
+        let ranked = OmniRanking.rank(.init(query: query, tabs: tabs, history: history, commands: commands,
+                                            files: searchObserver.fileResults, suggestions: searchObserver.suggestions,
+                                            canAsk: canAsk))
+        let engine = Prefs.shared.searchEngine
+        return ranked.map { r in
+            switch r {
+            case .item(let c):
+                switch c.kind {
+                case .tab: return BarRow(key: r.key, role: .tab, candidate: c, hint: "Switch to Tab")
+                case .history: return BarRow(key: r.key, role: .history, candidate: c, hint: "Open")
+                case .command: return BarRow(key: r.key, role: .command, candidate: c, hint: "Run")
+                case .file, .other: return BarRow(key: r.key, role: .file, candidate: c, hint: "Open")
+                }
+            case .go(let q):
+                let url = BrowserModel.resolve(q)
+                return BarRow(key: r.key, role: .go, candidate: CommandCandidate(icon: "globe", title: q, subtitle: "",
+                              url: url.absoluteString, run: { onRun(url) }), hint: "Open")
+            case .peek(let q):
+                let url = BrowserModel.resolve(q)
+                return BarRow(key: r.key, role: .peek, candidate: CommandCandidate(icon: "macwindow.on.rectangle",
+                              title: "Peek \(q)", subtitle: "", run: { onPeek(url) }), hint: "Little Melon")
+            case .search(let q, let suggested):
+                return BarRow(key: r.key, role: suggested ? .suggestion : .search,
+                              candidate: CommandCandidate(icon: "magnifyingglass", title: q, subtitle: "",
+                                                          run: { onRun(Prefs.shared.searchURL(q)) }),
+                              hint: "Search \(engine)")
+            case .ask(let q):
+                return BarRow(key: r.key, role: .ask, candidate: CommandCandidate(icon: "sparkles", title: q, subtitle: "",
+                              run: { onAsk?(q) }), hint: "Ask \(Prefs.shared.askProvider)")
+            }
         }
-        let lc = q.lowercased()
-        let matches = candidates.filter { $0.title.lowercased().contains(lc) || $0.subtitle.lowercased().contains(lc) }
-        rows.append(contentsOf: matches.prefix(6))
-        rows.append(contentsOf: searchObserver.fileResults.prefix(6))   // live project files
-        let searchRow = CommandCandidate(icon: "magnifyingglass", title: "Search the web for “\(q)”", subtitle: "",
-                                         run: { onRun(Prefs.shared.searchURL(q)) })
-        // A question (4+ words, or ending in "?") goes to the AI chat first; a short query stays a search, with
-        // asking one row below it.
-        if let onAsk, !looksLikeURL(q), Prefs.shared.askURL(q) != nil {
-            let ask = CommandCandidate(icon: "sparkles", title: "Ask \(Prefs.shared.askProvider) “\(q)”",
-                                       subtitle: "Quick Ask", run: { onAsk(q) })
-            if Prefs.isQuestion(q) { rows.insert(ask, at: 0); rows.append(searchRow) }
-            else { rows.append(searchRow); rows.append(ask) }
-            return rows
-        }
-        rows.append(searchRow)
-        return rows
     }
 
     private func runSelected() {
         let rows = allRows
         guard !rows.isEmpty else { return }
-        activate(rows[min(max(sel, 0), rows.count - 1)])
+        activate(rows[Self.index(of: selKey, in: rows)])
     }
-    private func activate(_ r: CommandCandidate) { onPick(r.run) }
+    private func activate(_ r: BarRow) { onPick(r.candidate.run) }
+}
 
-    private func looksLikeURL(_ q: String) -> Bool {
-        // Recognize the same explicit schemes BrowserModel.resolve handles — notably chrome:// and
-        // about:// (the built-in WebUI pages: chrome://settings, chrome://flags, chrome://password-manager
-        // …) — so typing one navigates instead of becoming a web search.
-        if let s = URL(string: q)?.scheme,
-           ["http", "https", "melon", "chrome", "about", "view-source", "file", "data", "devtools"].contains(s) {
-            return true
-        }
-        return !q.contains(" ") && q.contains(".")
+private struct SectionHeader: View {
+    static let height: CGFloat = 26
+    let title: String
+    var body: some View {
+        Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textFaint)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.top, 4)
+            .frame(height: Self.height).accessibilityAddTraits(.isHeader)
     }
 }
 
 private struct Row: View {
-    static let height: CGFloat = 36
-    let candidate: CommandCandidate
+    static let height: CGFloat = 40
+    static let gap: CGFloat = 2
+    static let inset: CGFloat = 8
+    let row: BarRow
     let highlighted: Bool
     var run: () -> Void
     @State private var hover = false
 
-    private var isTabSwitch: Bool { candidate.subtitle.hasPrefix("Switch to tab") }
-    private var isCommand: Bool { candidate.subtitle == "Command" }
-    private var isAsk: Bool { candidate.subtitle == "Quick Ask" }
+    private var c: CommandCandidate { row.candidate }
     private var titleColor: Color { highlighted ? .white : Theme.text }
-    private var subColor: Color { highlighted ? Color.white.opacity(0.8) : Theme.textFaint }
+    private var subColor: Color { highlighted ? Color.white.opacity(0.78) : Theme.textFaint }
+
+    /// Where the row leads, shortened the way Arc shows it: no scheme, no "www.", no trailing slash.
+    private var shownURL: String? {
+        guard row.role == .tab || row.role == .history || row.role == .file, let raw = row.role == .file ? c.subtitle : c.url
+        else { return nil }
+        if row.role == .file { return raw }
+        guard var comps = URLComponents(string: raw), let host = comps.host else { return raw }
+        comps.scheme = nil; comps.fragment = nil; comps.query = nil
+        var s = (host.hasPrefix("www.") ? String(host.dropFirst(4)) : host) + comps.path
+        if s.hasSuffix("/") { s.removeLast() }
+        return s
+    }
 
     var body: some View {
         Button(action: run) {
-            HStack(spacing: 11) {
-                if let s = candidate.faviconURL, let url = URL(string: s) {
-                    AsyncImage(url: url) { $0.resizable().scaledToFit() } placeholder: { icon }
-                        .frame(width: 16, height: 16).clipShape(RoundedRectangle(cornerRadius: 3))
-                } else if let n = candidate.subtitle.isEmpty ? nil : FaviconStore.shared.native(pageURL: candidate.subtitle) {
-                    Image(nsImage: n.image).resizable().scaledToFit()
-                        .frame(width: 16, height: 16).clipShape(RoundedRectangle(cornerRadius: 3))
-                } else { icon.frame(width: 18) }
-                Text(candidate.title).font(.system(size: 13)).foregroundStyle(titleColor).lineLimit(1)
-                // Inline subtitle only for "— url" style rows (history / go-to), not action hints.
-                if !candidate.subtitle.isEmpty && !isTabSwitch && !isCommand && !isAsk {
-                    Text("— \(candidate.subtitle)").font(.system(size: 12)).foregroundStyle(subColor).lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                // Right-aligned action hint, Arc-style.
-                if isTabSwitch {
-                    HStack(spacing: 6) {
-                        // Cross-Space tab: a chip with the target Space's icon + name, so it's clear the
-                        // jump also switches Spaces.
-                        if let sn = candidate.spaceName {
-                            HStack(spacing: 3) {
-                                SpaceIconView(icon: candidate.spaceIcon, size: 11)
-                                Text(sn).font(.system(size: 10, weight: .medium)).lineLimit(1)
-                            }
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(highlighted ? Color.white.opacity(0.18) : Theme.elevated, in: Capsule())
+            HStack(spacing: 12) {
+                leading.frame(width: 20, height: 20)
+                // The address only when it fits beside the whole title; a long title keeps the room.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        title
+                        if let u = shownURL, u != c.title {
+                            Text(u).font(.system(size: 13)).foregroundStyle(subColor).lineLimit(1)
                         }
-                        HStack(spacing: 4) { Text("Switch to Tab"); Image(systemName: "arrow.right") }
-                            .font(.system(size: 11))
-                    }.foregroundStyle(subColor)
-                } else if isAsk {
-                    HStack(spacing: 4) {
-                        Text("Quick Ask")
-                        if highlighted { Image(systemName: "return").font(.system(size: 10, weight: .semibold)) }
                     }
-                    .font(.system(size: 11)).foregroundStyle(subColor)
-                } else if isCommand && highlighted {
-                    // Only on the row Return will run; on every row it read as a column of noise.
-                    Image(systemName: "return").font(.system(size: 10, weight: .semibold)).foregroundStyle(subColor)
+                    title
                 }
+                Spacer(minLength: 10)
+                trailing
             }
-            .padding(.horizontal, 10).frame(height: Self.height)
-            .background(highlightFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .padding(.horizontal, 12).frame(height: Self.height)
+            .background(highlightFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hover = $0 }
-        .accessibilityLabel(candidate.title + (candidate.subtitle.isEmpty || isCommand ? "" : ", " + candidate.subtitle))
+        .accessibilityLabel(c.title + (shownURL.map { ", " + $0 } ?? "") + ", " + row.hint)
         .accessibilityAddTraits(highlighted ? .isSelected : [])
     }
 
-    // Arc highlights the selected row with the Space accent (a translucent colored pill).
+    private var title: some View {
+        Text(c.title).font(.system(size: 14, weight: highlighted ? .medium : .regular))
+            .foregroundStyle(titleColor).lineLimit(1)
+    }
+
+    @ViewBuilder private var leading: some View {
+        if let s = c.faviconURL, let url = URL(string: s) {
+            AsyncImage(url: url) { $0.resizable().scaledToFit() } placeholder: { symbol }
+                .frame(width: 18, height: 18).clipShape(RoundedRectangle(cornerRadius: 4))
+        } else if let u = c.url, row.role == .tab || row.role == .history, let n = FaviconStore.shared.native(pageURL: u) {
+            Image(nsImage: n.image).resizable().scaledToFit()
+                .frame(width: 18, height: 18).clipShape(RoundedRectangle(cornerRadius: 4))
+        } else { symbol }
+    }
+
+    private var symbol: some View {
+        Image(systemName: c.icon).font(.system(size: 14, weight: .medium))
+            .foregroundStyle(highlighted ? Color.white : row.role == .ask ? Theme.accent(Theme.look.accentHex) : Theme.textMuted)
+    }
+
+    /// The action on the right. A tab always says "Switch to Tab" (it does something different from every other row);
+    /// Quick Ask and the typed search always name themselves (they'd otherwise read like a suggestion); the rest only
+    /// label the highlighted row, where it tells you what Return does.
+    @ViewBuilder private var trailing: some View {
+        HStack(spacing: 6) {
+            if row.role == .tab, let sn = c.spaceName {
+                // Cross-Space tab: a chip with the target Space's icon + name, so it's clear the jump also switches Spaces.
+                HStack(spacing: 3) {
+                    SpaceIconView(icon: c.spaceIcon, size: 11)
+                    Text(sn).font(.system(size: 10.5, weight: .medium)).lineLimit(1)
+                }
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(highlighted ? Color.white.opacity(0.18) : Theme.elevated, in: Capsule())
+            }
+            if row.role == .tab || row.role == .ask || row.role == .search || highlighted {
+                Text(row.hint).font(.system(size: 12))
+                Image(systemName: highlighted ? "return" : "arrow.right").font(.system(size: 10, weight: .semibold))
+            }
+        }
+        .foregroundStyle(subColor).fixedSize()
+    }
+
+    // Arc highlights the selected row with the Space accent (a solid colored pill).
     private var highlightFill: Color {
         if highlighted { return Theme.selectionFill(Theme.look.accentHex) }
         if hover { return Theme.elevatedHover }
         return .clear
-    }
-
-    private var icon: some View {
-        Image(systemName: candidate.icon).font(.system(size: 12))
-            .foregroundStyle(highlighted ? Color.white : Theme.textMuted)
     }
 }

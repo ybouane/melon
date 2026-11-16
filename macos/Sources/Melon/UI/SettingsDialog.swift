@@ -176,6 +176,11 @@ private struct GeneralPane: View {
                             ForEach(["Google", "Bing", "DuckDuckGo", "Brave"], id: \.self) { e in Button(e) { prefs.searchEngine = e } }
                         }
                     }
+                    DialogRow(icon: "text.magnifyingglass", title: "Search suggestions",
+                              detail: "Suggestions from \(prefs.searchEngine) as you type. Never in private windows.",
+                              reset: { prefs.searchSuggestions = true }) {
+                        Toggle("", isOn: $prefs.searchSuggestions).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    }
                     DialogRow(icon: "sparkles", title: "Ask questions with", reset: { prefs.askProvider = "ChatGPT" }) {
                         DialogMenu(title: prefs.askProvider == "Off" ? "Off (always search)" : prefs.askProvider) {
                             ForEach(["ChatGPT", "Claude", "Perplexity"], id: \.self) { e in Button(e) { prefs.askProvider = e } }

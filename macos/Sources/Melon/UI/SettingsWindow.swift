@@ -17,8 +17,11 @@ final class Prefs: ObservableObject {
 
     @Published var searchEngine: String { didSet { d.set(searchEngine, forKey: "searchEngine"); changed("search_engine", searchEngine) } }
     @Published var homepage: String { didSet { d.set(homepage, forKey: "homepage"); changed("homepage", homepage == "melon://start" ? "start" : "custom") } }
-    /// The AI chat the omnibar asks longer questions (4+ words, or ending in "?"). "Off" keeps every query a search.
+    /// The AI chat the omnibar asks longer questions (5+ words, or ending in "?"). "Off" keeps every query a search.
     @Published var askProvider: String { didSet { d.set(askProvider, forKey: "askProvider"); changed("ask_provider", askProvider) } }
+    /// The command bar shows the search engine's suggestions as you type (what you type goes to that engine). Never in
+    /// a private window.
+    @Published var searchSuggestions: Bool { didSet { d.set(searchSuggestions, forKey: "searchSuggestions"); changed("search_suggestions", String(searchSuggestions)) } }
     /// Hours before an untouched tab is archived (0 = never). Pinned and folder tabs are exempt.
     @Published var autoArchiveHours: Int { didSet { d.set(autoArchiveHours, forKey: "autoArchiveHours"); changed("auto_archive_hours", String(autoArchiveHours)) } }
 
@@ -61,6 +64,7 @@ final class Prefs: ObservableObject {
             ProcessInfo.processInfo.environment["MELON_UI_" + key].map { $0 == "1" || $0 == "true" }
                 ?? (UserDefaults.standard.object(forKey: key) as? Bool ?? def)
         }
+        searchSuggestions = flag("searchSuggestions", true)
         linksInLittleMelon = flag("linksInLittleMelon", true)
         autoPictureInPicture = flag("autoPictureInPicture", true)
         blockAds = flag("blockAds", true)
@@ -146,11 +150,7 @@ final class Prefs: ObservableObject {
 
     /// Whether an omnibar query reads as a question for the AI rather than a search: five or more words, or a
     /// question mark at the end. One to four words stay a web search.
-    static func isQuestion(_ q: String) -> Bool {
-        let t = q.trimmingCharacters(in: .whitespacesAndNewlines)
-        let words = t.split(whereSeparator: { $0.isWhitespace }).count
-        return words >= 5 || (t.hasSuffix("?") && t.count > 1)
-    }
+    nonisolated static func isQuestion(_ q: String) -> Bool { OmniRanking.isQuestion(q) }
 
     /// Build a search URL for the chosen engine.
     func searchURL(_ q: String) -> URL {
