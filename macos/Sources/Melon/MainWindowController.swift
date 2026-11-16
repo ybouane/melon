@@ -890,10 +890,25 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var floatOverlay: NSView?
     private var edgeReveal: NSView?
     private var showSidebarBtn: NSHostingView<ShowSidebarButton>?
-    /// Where the Show Sidebar button goes: 10pt past the zoom button, wherever AppKit put it.
+    /// Whether this window is (or is going) full screen, for the sidebar's toggle placement.
+    let chromeState = WindowChromeState()
+
+    /// Where the Show Sidebar button goes: 10pt past the zoom button, wherever AppKit put it. Full screen has no
+    /// traffic lights, so it goes where the sidebar's own toggle sits, at the left edge.
     private var showSidebarButtonX: CGFloat {
+        if chromeState.fullScreen { return 16 }
         let zoomEnd = window?.standardWindowButton(.zoomButton)?.frame.maxX ?? 70
         return zoomEnd + 10
+    }
+
+    /// Full screen hides the traffic lights: move the Show Sidebar button (and what clears it) to the left edge.
+    private func setFullScreenChrome(_ on: Bool) {
+        guard chromeState.fullScreen != on else { return }
+        chromeState.fullScreen = on
+        guard sidebarHidden else { return }
+        ChromeInset.shared.leading = showSidebarButtonX + 28 + 2 - Theme.cardInset - 8
+        NotificationCenter.default.post(name: .melonChromeLayoutChanged, object: nil)
+        if let btn = showSidebarBtn { btn.setFrameOrigin(NSPoint(x: showSidebarButtonX, y: btn.frame.minY)) }
     }
 
     private func makeSidebarRoot() -> SidebarView {
@@ -901,7 +916,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             browser: browser, model: model,
             openCommandBar: { [weak self] mode in self?.showCommandBar(mode) },
             onNewSpace: { [weak self] in self?.promptNewSpace() },
-            onToggleSidebar: { [weak self] in self?.toggleSidebarHidden() }
+            onToggleSidebar: { [weak self] in self?.toggleSidebarHidden() },
+            chrome: chromeState
         )
     }
 
@@ -1061,8 +1077,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             self?.placeTrafficLights()
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
                 dump("in, later")
-                self?.window?.toggleFullScreen(nil)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { dump("after") }
+                // The sidebar hidden in full screen: its Show Sidebar button sits at the left edge.
+                self?.hideSidebarToFloat()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                    NSLog("[Melon] fullscreen test: sidebar hidden, show button x=%.0f", self?.showSidebarBtn?.frame.minX ?? -1)
+                    self?.showSidebarPinned()
+                    self?.window?.toggleFullScreen(nil)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { dump("after") }
+                }
             }
         }
     }
@@ -1070,11 +1092,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Between willEnter and didEnter, willExit and didExit (or a failed transition): the title bar is AppKit's.
     private var fullScreenTransition = false
 
-    func windowWillEnterFullScreen(_ notification: Notification) { fullScreenTransition = true }
+    func windowWillEnterFullScreen(_ notification: Notification) { fullScreenTransition = true; setFullScreenChrome(true) }
     func windowDidEnterFullScreen(_ notification: Notification) { fullScreenTransition = false }
-    func windowDidFailToEnterFullScreen(_ window: NSWindow) { fullScreenTransition = false; placeTrafficLights() }
-    func windowWillExitFullScreen(_ notification: Notification) { fullScreenTransition = true }
-    func windowDidFailToExitFullScreen(_ window: NSWindow) { fullScreenTransition = false }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { fullScreenTransition = false; setFullScreenChrome(false); placeTrafficLights() }
+    func windowWillExitFullScreen(_ notification: Notification) { fullScreenTransition = true; setFullScreenChrome(false) }
+    func windowDidFailToExitFullScreen(_ window: NSWindow) { fullScreenTransition = false; setFullScreenChrome(true) }
     func windowDidResize(_ notification: Notification) {
         if fullScreenTransition, let w = window, !w.styleMask.contains(.fullScreen),
            CommandLine.arguments.contains("--melon-test-fullscreen") {
@@ -1874,6 +1896,12 @@ final class FloatHoverView: NSView {
             options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
     }
     override func mouseExited(with event: NSEvent) { onExit?() }
+}
+
+/// Per-window chrome facts the SwiftUI chrome lays out by.
+@MainActor
+final class WindowChromeState: ObservableObject {
+    @Published var fullScreen = false
 }
 
 /// The sidebar toggle shown in the title-bar line while the sidebar is hidden. It matches the sidebar's own toggle.

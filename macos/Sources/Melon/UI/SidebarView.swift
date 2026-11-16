@@ -99,6 +99,8 @@ struct SidebarView: View {
     var openCommandBar: (CommandBarMode) -> Void
     var onNewSpace: () -> Void
     var onToggleSidebar: () -> Void = {}
+    /// Full screen has no traffic lights, so the toggle moves to the left edge.
+    @ObservedObject var chrome = WindowChromeState()
 
     @Namespace private var tabPillNS
 
@@ -121,7 +123,8 @@ struct SidebarView: View {
             VStack(spacing: 0) {
                 // Traffic-light strip: everything here sits on the same line as the traffic lights and the pane headers.
                 HStack(spacing: 0) {
-                    if addressInSidebar { Spacer().frame(width: 72) } else { Spacer() }
+                    if chrome.fullScreen { Spacer().frame(width: 8) }
+                    else if addressInSidebar { Spacer().frame(width: 72) } else { Spacer() }
                     Button(action: onToggleSidebar) {
                         Image(systemName: "sidebar.left").font(.system(size: 13, weight: .medium))
                             .foregroundStyle(Theme.frameText(spaceAccent).opacity(0.75))
@@ -129,6 +132,7 @@ struct SidebarView: View {
                     }
                     .buttonStyle(ChromeButtonStyle(accentHex: spaceAccent))
                     .help("Hide Sidebar").accessibilityLabel("Hide Sidebar")
+                    if chrome.fullScreen && !addressInSidebar { Spacer() }
                     if addressInSidebar {
                         Spacer(minLength: 0)
                         // Back/forward/reload are buttons, not title bar: a press on one, enabled or not, never moves the window.
