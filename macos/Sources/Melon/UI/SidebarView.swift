@@ -739,18 +739,9 @@ struct SidebarView: View {
         VStack {
             if edge == .bottom { Spacer(minLength: 0) }
             if let edge, let row = activeRow {
-                Button {
+                ScrollToTabButton(up: edge == .top, light: Theme.frameIsLight(spaceAccent)) {
                     Motion.with(.easeInOut(duration: 0.3)) { proxy.scrollTo(row, anchor: .center) }
-                } label: {
-                    Image(systemName: edge == .top ? "arrow.up" : "arrow.down")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Theme.frameText(spaceAccent))
-                        .frame(width: 30, height: 30)
-                        .contentShape(Circle())
-                        .sidebarGlass(Circle(), light: Theme.frameIsLight(spaceAccent), interactive: true)
-                        .shadow(color: Color.black.opacity(0.22), radius: 7, y: 2)
                 }
-                .buttonStyle(.plain)
                 .help("Show Current Tab")
                 .accessibilityLabel("Scroll to current tab")
                 .padding(.vertical, 8)
@@ -1418,13 +1409,40 @@ private struct SpaceNameBubble: View {
     }
 }
 
+/// The round button that scrolls the sidebar back to the current tab: the system's glass button on macOS 26, a white
+/// disc before it.
+private struct ScrollToTabButton: View {
+    let up: Bool
+    let light: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let icon = Image(systemName: up ? "arrow.up" : "arrow.down").font(.system(size: 13, weight: .semibold))
+        if #available(macOS 26, *) {
+            Button(action: action) { icon.frame(width: 16, height: 16) }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .controlSize(.large)
+                .environment(\.colorScheme, light ? .light : .dark)
+        } else {
+            Button(action: action) {
+                icon.foregroundStyle(Color.black.opacity(0.78))
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(Color.white.opacity(0.96)))
+                    .shadow(color: Color.black.opacity(0.22), radius: 6, y: 2)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
 /// The Space name bubble's surface: dark Liquid Glass, or the dark rounded label before macOS 26.
 private struct BubbleSurface: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         if #available(macOS 26, *) {
-            content.background(shape.fill(Color.black.opacity(0.62)))
-                .glassEffect(.regular.tint(Color.black.opacity(0.4)), in: shape).environment(\.colorScheme, .dark)
+            content.glassEffect(.regular.tint(Color.black.opacity(0.6)), in: shape).environment(\.colorScheme, .dark)
         } else {
             content.background(shape.fill(Color(white: 0.12).opacity(0.94)))
                 .overlay(shape.strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))

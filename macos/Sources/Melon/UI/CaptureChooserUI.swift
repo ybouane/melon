@@ -28,7 +28,7 @@ struct CaptureChooserView: View {
         }
         .padding(16)
         .frame(width: 560)
-        .glassSurface(cornerRadius: 16, veil: 0.6)
+        .glassSurface(cornerRadius: 16, veil: 0)
     }
 
     private func card(_ icon: String, _ title: String, _ sub: String, _ mode: ScreenshotCapture.Mode) -> some View {
@@ -87,7 +87,7 @@ struct RecordChooserView: View {
         }
         .padding(16)
         .frame(width: 380)
-        .glassSurface(cornerRadius: 16, veil: 0.6)
+        .glassSurface(cornerRadius: 16, veil: 0)
     }
 }
 
