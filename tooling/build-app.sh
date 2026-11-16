@@ -203,6 +203,13 @@ ${CLOUD_PLIST}  <!-- Declare Melon as a WEB BROWSER (handles http/https) so macO
   <key>NSCameraUsageDescription</key><string>Melon needs camera access for video calls and sites you use it on.</string>
   <key>NSMicrophoneUsageDescription</key><string>Melon needs microphone access for calls, recording, and sites you use it on.</string>
   <key>NSContactsUsageDescription</key><string>Melon fills forms with your contact card when you choose AutoFill ▸ Contact.</string>
+  <key>NSLocationUsageDescription</key><string>Once Melon has access, websites can ask you for your location.</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>Once Melon has access, websites can ask you for your location.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key><string>Once Melon has access, websites can ask to connect to your Bluetooth devices.</string>
+  <key>NSBluetoothPeripheralUsageDescription</key><string>Once Melon has access, websites can ask to connect to your Bluetooth devices.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>Once Melon has access, websites can ask to share your computer's sound with a screen share.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Melon finds devices on your network to cast tabs to them and to reach your other computers.</string>
+  <key>NSWebBrowserPublicKeyCredentialUsageDescription</key><string>Once Melon has access, websites can ask you to sign in with your passkeys.</string>
   <!-- Declare the custom drag UTI so tab drag-and-drop (sidebar reorder) is recognized by the OS;
        an undeclared UTType(exportedAs:) makes SwiftUI drop type-matching silently fail. -->
   <key>UTExportedTypeDeclarations</key>
