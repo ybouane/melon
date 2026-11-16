@@ -24,7 +24,10 @@ private struct SheetRouter: ViewModifier {
                 case .downloads: DownloadsView()
                 case .archive: ArchiveView()
                 case .settings: SettingsView()
-                case .account: NavigationStack { AccountView() }
+                case .account:
+                    NavigationStack {
+                        AccountView().toolbar { ToolbarItem(placement: .confirmationAction) { SheetDoneButton() } }
+                    }
                 case .pair(let link): PairView(initialLink: link)
                 case .reader: ReaderView()
                 }
@@ -32,4 +35,10 @@ private struct SheetRouter: ViewModifier {
             .environment(model)
         }
     }
+}
+
+/// "Done" for a sheet whose content is also pushed elsewhere (and so doesn't carry its own close button).
+private struct SheetDoneButton: View {
+    @Environment(\.dismiss) private var dismiss
+    var body: some View { Button("Done") { dismiss() } }
 }
