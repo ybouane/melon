@@ -2,12 +2,13 @@ import SwiftUI
 
 /// Choosing where a remote Space lives, in three steps that each show their state:
 ///
-/// 1. **Host**: one field that searches the hosts Melon found (aliases in ~/.ssh/config, then machines from
-///    known_hosts) or takes `user@host:port`. Picking one shows what OpenSSH resolves it to (`ssh -G`).
+/// 1. **Server**: a button that opens a popover listing the hosts Melon found (aliases in ~/.ssh/config, then machines
+///    from known_hosts), searchable, with ↑/↓ and Return, or a typed `user@host:port`. The chosen host shows what OpenSSH
+///    resolves it to (`ssh -G`).
 /// 2. **Connection**: checked as soon as a host is chosen. A failure says what to do next: compare and trust a new
 ///    host key (a changed one is refused), sign in with the account password (kept in memory until Melon quits, as
 ///    T3 Code does, or remembered in the Keychain), optionally adding this Mac's key instead, or try again.
-/// 3. **Folder**: typed, or browsed on the host itself.
+/// 3. **Folder**: browsed on the host itself (a clickable path bar, the subfolders, Home and Root), or typed before connecting.
 ///
 /// Everything goes through the system `ssh` with your config, keys and agent; a password is saved (in the Keychain) only
 /// when the person asks, and ~/.ssh/config is one click away.
@@ -18,46 +19,40 @@ struct RemoteHostSetup: View {
     var accent: Color = DialogTheme.accent
 
     @State private var query = ""
-    @State private var searching = false
-    @FocusState private var hostFocused: Bool
     @State private var resolved: SshResolved?
     @State private var check: SshCheckResult?
     @State private var checking = false
     @State private var keys: [SshHostKey] = []
     @State private var password = ""
-    @State private var browsing = false
-    @State private var listing: RemoteDirListing?
-    @State private var listingError: String?
-    @State private var showHidden = false
     @State private var checkToken = 0
     @State private var setupError: String?
     @State private var addKey = false
     @State private var remember = false
     @State private var copiedKey = false
+    /// The host list popover, its search text and the highlighted row.
+    @State private var picking = false
+    @State private var highlighted = 0
+    @FocusState private var searchFocused: Bool
+    /// The host's home folder (absolute), once the browser has read "~".
+    @State private var remoteHome: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            step(1, "Host") { hostField }
+        VStack(alignment: .leading, spacing: 16) {
+            step("Server") { hostField }
             if !host.isEmpty {
-                step(2, "Connection") { statusCard }
+                step("Connection") { statusCard }
                     .transition(.opacity)
-                step(3, "Project folder") { folderField }
+                step("Project folder") { folderField }
                     .transition(.opacity)
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Melon uses your ~/.ssh/config, keys and ssh-agent. A password stays in memory unless you remember it in your Keychain. Terminals, files and agents run on the host.")
-                    .font(.system(size: 10.5)).foregroundStyle(DialogTheme.label).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
-                Button("Edit SSH Config…") { SshConfigFile.open() }
-                    .buttonStyle(.plain).font(.system(size: 10.5, weight: .medium)).foregroundStyle(accent)
-                    .help("Open ~/.ssh/config in your text editor. Hosts you add there show up here.")
+            } else {
+                Text("Melon uses your ~/.ssh/config, keys and ssh-agent, like Terminal. A password stays in memory unless you keep it in your Keychain.")
+                    .font(.system(size: 11)).foregroundStyle(DialogTheme.label).fixedSize(horizontal: false, vertical: true)
             }
         }
         .animation(Motion.anim(.easeOut(duration: 0.18)), value: host.isEmpty)
         .onAppear {
             model.loadSshHosts()
-            query = host
-            if !host.isEmpty { connect() }
+            if !host.isEmpty { connect() } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { picking = true } }
         }
         // Signed in some other way (the password dialog a connection asked for): check again so this card catches up.
         .onChange(of: hostReachable) { up in
@@ -69,9 +64,9 @@ struct RemoteHostSetup: View {
         }
     }
 
-    private func step<C: View>(_ n: Int, _ title: String, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("\(n)  \(title.uppercased())").font(.system(size: 10, weight: .bold)).tracking(0.6).foregroundStyle(DialogTheme.label)
+    private func step<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title.uppercased()).font(.system(size: 10, weight: .bold)).tracking(0.6).foregroundStyle(DialogTheme.label)
             content()
         }
     }
@@ -81,89 +76,138 @@ struct RemoteHostSetup: View {
     private var matches: [SshHost] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         let all = model.sshHosts
-        guard !q.isEmpty, q != host.lowercased() else { return Array(all.prefix(40)) }
+        guard !q.isEmpty else { return Array(all.prefix(60)) }
         return all.filter { h in
             [h.host, h.hostName ?? "", h.user ?? ""].contains { $0.lowercased().contains(q) }
-        }.prefix(40).map { $0 }
+        }.prefix(60).map { $0 }
     }
 
+    /// The typed text as an extra "Connect to …" row, when it isn't one of the listed hosts.
+    private var typedRow: String? {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty, !model.sshHosts.contains(where: { $0.host == q }) else { return nil }
+        return q
+    }
+
+    /// The chosen host as a button; the list of hosts opens in a popover under it.
     private var hostField: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "server.rack").font(.system(size: 12)).foregroundStyle(DialogTheme.secondary)
-                TextField("Search your hosts, or type user@host:port", text: $query)
-                    .textFieldStyle(.plain).font(.system(size: 12.5)).foregroundStyle(DialogTheme.text)
-                    .focused($hostFocused)
-                    .onSubmit { commitTyped() }
-                    .onChange(of: hostFocused) { f in if f { searching = true } }
-                    .onChange(of: query) { _ in if hostFocused { searching = true } }
-                if !host.isEmpty && query == host {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(accent)
-                }
-                Button { searching.toggle() } label: {
+        VStack(alignment: .leading, spacing: 5) {
+            Button { query = ""; highlighted = 0; picking = true } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "server.rack").font(.system(size: 12)).foregroundStyle(DialogTheme.secondary).frame(width: 16)
+                    if host.isEmpty {
+                        Text("Choose a server…").font(.system(size: 13)).foregroundStyle(DialogTheme.label)
+                    } else {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(displayHost).font(.system(size: 13, weight: .medium)).foregroundStyle(DialogTheme.text).lineLimit(1)
+                            if let r = resolved {
+                                Text(resolvedSummary(r)).font(.system(size: 10.5)).foregroundStyle(DialogTheme.label)
+                                    .lineLimit(1).truncationMode(.middle)
+                            }
+                        }
+                    }
+                    Spacer(minLength: 6)
                     Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(DialogTheme.label)
-                        .frame(width: 18, height: 18).contentShape(Rectangle())
-                }.buttonStyle(.plain).help("Show your hosts")
-            }
-            .padding(.horizontal, 10).frame(height: 32)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DialogTheme.cardHi))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(hostFocused ? accent.opacity(0.7) : DialogTheme.stroke))
-
-            if searching { suggestions.padding(.top, 4) }
-            if let r = resolved, !host.isEmpty, !searching {
-                HStack(spacing: 5) {
-                    Image(systemName: "arrow.turn.down.right").font(.system(size: 9))
-                    Text(resolvedSummary(r)).lineLimit(1).truncationMode(.middle)
                 }
-                .font(.system(size: 11)).foregroundStyle(DialogTheme.label).padding(.top, 5).padding(.leading, 2)
+                .padding(.horizontal, 11).frame(height: host.isEmpty || resolved == nil ? 36 : 44)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DialogTheme.cardHi))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(picking ? accent.opacity(0.7) : DialogTheme.stroke))
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .popover(isPresented: $picking, arrowEdge: .bottom) { hostPopover }
         }
     }
 
-    @ViewBuilder private var suggestions: some View {
+    private var hostPopover: some View {
         let list = matches
-        VStack(alignment: .leading, spacing: 0) {
-            if list.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(query.isEmpty ? "No hosts in ~/.ssh/config or known_hosts yet. Type user@host, or add one to your SSH config."
-                                       : "Press Return to use “\(query)”.")
-                        .font(.system(size: 11.5)).foregroundStyle(DialogTheme.label)
-                    if query.isEmpty {
-                        Button("Edit SSH Config…") { SshConfigFile.open() }.buttonStyle(SoftButton(prominent: false)).controlSize(.small)
-                    }
+        let extra = typedRow
+        let count = list.count + (extra == nil ? 0 : 1)
+        return VStack(spacing: 0) {
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(DialogTheme.label)
+                TextField("Search hosts, or type user@host:port", text: $query)
+                    .textFieldStyle(.plain).font(.system(size: 13)).foregroundStyle(DialogTheme.text)
+                    .focused($searchFocused)
+                    .onSubmit { choose(at: highlighted, list: list, extra: extra) }
+                    .onChange(of: query) { _ in highlighted = 0 }
+                    .modifier(ArrowKeys(up: { highlighted = max(0, highlighted - 1) },
+                                        down: { highlighted = min(max(0, count - 1), highlighted + 1) }))
+            }
+            .padding(.horizontal, 12).frame(height: 38)
+            Rectangle().fill(DialogTheme.stroke).frame(height: 1)
+            if count == 0 {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("No hosts in ~/.ssh/config or known_hosts yet. Type user@host, or add one to your SSH config.")
+                        .font(.system(size: 11.5)).foregroundStyle(DialogTheme.label).fixedSize(horizontal: false, vertical: true)
+                    Button("Edit SSH Config…") { SshConfigFile.open() }.buttonStyle(SoftButton(prominent: false)).controlSize(.small)
                 }
-                .padding(10)
+                .padding(12).frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 1) {
-                        ForEach(list) { h in suggestionRow(h) }
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 1) {
+                            if let extra {
+                                hostRow(index: 0, symbol: "arrow.right.circle", title: "Connect to “\(extra)”",
+                                        detail: "A host that isn't in your SSH config", selected: false) { commitTyped(extra) }
+                            }
+                            let configs = list.filter { $0.source != "known-hosts" }
+                            let known = list.filter { $0.source == "known-hosts" }
+                            if !configs.isEmpty { header("SSH Config") }
+                            ForEach(configs) { h in
+                                let i = (extra == nil ? 0 : 1) + (list.firstIndex(of: h) ?? 0)
+                                hostRow(index: i, symbol: "doc.text", title: h.host, detail: detail(h), selected: h.host == host) { pick(h.host) }
+                            }
+                            if !known.isEmpty { header("Connected Before") }
+                            ForEach(known) { h in
+                                let i = (extra == nil ? 0 : 1) + (list.firstIndex(of: h) ?? 0)
+                                hostRow(index: i, symbol: "clock.arrow.circlepath", title: h.hostName ?? h.host, detail: detail(h),
+                                        selected: h.host == host) { pick(h.host) }
+                            }
+                        }
+                        .padding(5)
                     }
-                    .padding(4)
+                    .onChange(of: highlighted) { i in proxy.scrollTo(i) }
                 }
-                .frame(maxHeight: min(CGFloat(list.count) * 40 + 8, 210))
+                .frame(height: min(CGFloat(count) * 40 + 40, 300))
             }
         }
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DialogTheme.card))
-        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(DialogTheme.stroke))
+        .frame(width: 400)
+        .background(DialogTheme.bg)
+        .environment(\.colorScheme, .dark)
+        .onAppear { DispatchQueue.main.async { searchFocused = true } }
     }
 
-    private func suggestionRow(_ h: SshHost) -> some View {
-        Button { pick(h.host) } label: {
+    /// Orders rows the way they are drawn (typed row, SSH config, then known hosts) so arrows and Return agree.
+    private func choose(at i: Int, list: [SshHost], extra: String?) {
+        if let extra, i == 0 { commitTyped(extra); return }
+        let ordered = list.filter { $0.source != "known-hosts" } + list.filter { $0.source == "known-hosts" }
+        let j = i - (extra == nil ? 0 : 1)
+        if ordered.indices.contains(j) { pick(ordered[j].host) } else if let extra { commitTyped(extra) }
+    }
+
+    private func header(_ t: String) -> some View {
+        Text(t.uppercased()).font(.system(size: 9.5, weight: .bold)).tracking(0.6).foregroundStyle(DialogTheme.label)
+            .padding(.horizontal, 9).padding(.top, 7).padding(.bottom, 3)
+    }
+
+    private func hostRow(index: Int, symbol: String, title: String, detail: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             HStack(spacing: 9) {
-                Image(systemName: h.source == "known-hosts" ? "clock.arrow.circlepath" : "doc.text")
-                    .font(.system(size: 11)).foregroundStyle(DialogTheme.secondary).frame(width: 16)
+                Image(systemName: symbol).font(.system(size: 11)).foregroundStyle(DialogTheme.secondary).frame(width: 16)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(h.source == "known-hosts" ? (h.hostName ?? h.host) : h.host)
-                        .font(.system(size: 12.5, weight: .medium)).foregroundStyle(DialogTheme.text)
-                    Text(detail(h)).font(.system(size: 10.5)).foregroundStyle(DialogTheme.label).lineLimit(1)
+                    Text(title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(DialogTheme.text).lineLimit(1)
+                    Text(detail).font(.system(size: 10.5)).foregroundStyle(DialogTheme.label).lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                if h.host == host { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(accent) }
+                if selected { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(accent) }
             }
-            .padding(.horizontal, 8).frame(height: 38)
+            .padding(.horizontal, 9).frame(height: 38)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(index == highlighted ? Color.white.opacity(0.09) : .clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(HoverRowStyle())
+        .id(index)
     }
 
     private func detail(_ h: SshHost) -> String {
@@ -182,13 +226,15 @@ struct RemoteHostSetup: View {
     }
 
     private func pick(_ h: String) {
-        host = h; query = h; searching = false; hostFocused = false
+        let changed = h != host
+        host = h; picking = false
+        if changed { path = ""; remoteHome = nil; resolved = nil }
         connect()
     }
 
     /// What was typed, as an ssh destination: `user@host:port` becomes `ssh://user@host:port`, which carries the port.
-    private func commitTyped() {
-        var t = query.trimmingCharacters(in: .whitespaces)
+    private func commitTyped(_ typed: String) {
+        var t = typed.trimmingCharacters(in: .whitespaces)
         guard !t.isEmpty else { return }
         if let exact = model.sshHosts.first(where: { $0.host == t || $0.hostName == t }) { pick(exact.host); return }
         if !t.hasPrefix("ssh://"), let colon = t.lastIndex(of: ":"), !t.contains("["),
@@ -223,7 +269,6 @@ struct RemoteHostSetup: View {
             check = r
             checking = false
             if r.kind == "host-key-unknown" { keys = await model.sshHostKeys(h) }
-            if r.ok && listing == nil && browsing { load(path.isEmpty ? "~" : path) }
         }
     }
 
@@ -385,90 +430,64 @@ struct RemoteHostSetup: View {
             check = r
             setupError = r.ok ? nil : r.error
             if r.ok { if keep { SshPasswordStore.save(h, pw) } else { SshPasswordStore.delete(h) } }
-            if r.ok && browsing && listing == nil { load(path.isEmpty ? "~" : path) }
         }
     }
 
     // MARK: 3. Folder
 
-    private var folderField: some View {
-        VStack(alignment: .leading, spacing: 6) {
+    @ViewBuilder private var folderField: some View {
+        if check?.ok == true {
+            FolderBrowser(places: [FolderPlace(title: "Home", symbol: "house", path: "~"),
+                                   FolderPlace(title: "Root", symbol: "internaldrive", path: "/")],
+                          recents: recentRemoteFolders,
+                          path: $path, home: remoteHome, list: { p in
+                              let h = host
+                              let l = await model.listRemoteDir(h, p)
+                              if p == "~", let l { remoteHome = l.path }
+                              return l
+                          }, accent: accent)
+                .frame(height: 250)
+                .id(host)
+                .task(id: host) {
+                    // The browser needs the home folder to show "Home" in its path bar.
+                    if remoteHome == nil, let l = await model.listRemoteDir(host, "~") { remoteHome = l.path }
+                }
+        } else {
             HStack(spacing: 8) {
-                TextField("~ (your home folder on the host)", text: $path)
+                TextField("~ (your home folder on the server)", text: $path)
                     .textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced))
-                Button(browsing ? "Done" : "Browse…") {
-                    browsing.toggle()
-                    if browsing { load(path.isEmpty ? "~" : path) }
-                }
-                .buttonStyle(SoftButton(prominent: false)).controlSize(.small)
-                .disabled(check?.ok != true)
+                Text("Connect to browse").font(.system(size: 11)).foregroundStyle(DialogTheme.label)
             }
-            if browsing { browser }
         }
     }
 
-    private func load(_ p: String) {
-        let h = host
-        listingError = nil
-        Task {
-            if let l = await model.listRemoteDir(h, p) { listing = l } else { listingError = "Couldn't list that folder on \(displayHost)." }
+    /// Folders other Spaces use on this host.
+    private var recentRemoteFolders: [FolderPlace] {
+        var seen = Set<String>()
+        return model.spaces.compactMap { sp -> FolderPlace? in
+            guard let f = sp.folder, f.ssh == host, let fp = f.path, !fp.isEmpty, seen.insert(fp).inserted else { return nil }
+            return FolderPlace(title: sp.name, symbol: "clock", path: fp)
         }
     }
+}
 
-    @ViewBuilder private var browser: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                Button { if let l = listing { load((l.path as NSString).deletingLastPathComponent) } } label: {
-                    Image(systemName: "chevron.left").font(.system(size: 10, weight: .semibold)).frame(width: 18, height: 18)
-                }.buttonStyle(.plain).disabled(listing == nil || listing?.path == "/").help("Enclosing folder")
-                Text(listing?.path ?? "Loading…").font(.system(size: 11, design: .monospaced)).foregroundStyle(DialogTheme.text)
-                    .lineLimit(1).truncationMode(.head)
-                Spacer()
-                Toggle("Hidden", isOn: $showHidden).toggleStyle(.checkbox).font(.system(size: 10.5)).controlSize(.small)
-                Button("Use This Folder") {
-                    if let l = listing { path = l.path; browsing = false }
-                }.buttonStyle(SoftButton(prominent: true)).controlSize(.small).disabled(listing == nil)
-            }
-            .padding(.horizontal, 8).frame(height: 32)
-            Rectangle().fill(DialogTheme.stroke).frame(height: 1)
-            if let e = listingError {
-                Text(e).font(.system(size: 11)).foregroundStyle(.orange).padding(10)
-            } else if let l = listing {
-                let dirs = l.dirs.filter { showHidden || !$0.hasPrefix(".") }
-                if dirs.isEmpty {
-                    Text("No folders here.").font(.system(size: 11)).foregroundStyle(DialogTheme.label).padding(10)
-                } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 1) {
-                            ForEach(dirs, id: \.self) { d in
-                                Button { load((l.path as NSString).appendingPathComponent(d)) } label: {
-                                    HStack(spacing: 7) {
-                                        Image(systemName: "folder.fill").font(.system(size: 11)).foregroundStyle(accent.opacity(0.85))
-                                        Text(d).font(.system(size: 12)).foregroundStyle(DialogTheme.text).lineLimit(1)
-                                        Spacer()
-                                        Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(DialogTheme.label)
-                                    }
-                                    .padding(.horizontal, 8).frame(height: 26).contentShape(Rectangle())
-                                }
-                                .buttonStyle(HoverRowStyle())
-                            }
-                        }
-                        .padding(4)
-                    }
-                    .frame(height: min(CGFloat(dirs.count) * 27 + 8, 180))
-                }
-            } else {
-                HStack { ProgressView().controlSize(.small); Text("Reading \(displayHost)…").font(.system(size: 11)).foregroundStyle(DialogTheme.label) }
-                    .padding(10)
-            }
+/// ↑/↓ in a field move a list's highlight (macOS 14+; Return still works everywhere).
+struct ArrowKeys: ViewModifier {
+    var up: () -> Void
+    var down: () -> Void
+    func body(content: Content) -> some View {
+        if #available(macOS 14.0, *) {
+            content
+                .onKeyPress(.upArrow) { up(); return .handled }
+                .onKeyPress(.downArrow) { down(); return .handled }
+        } else {
+            content
         }
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DialogTheme.card))
-        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(DialogTheme.stroke))
     }
 }
 
 /// A list row that lights up under the pointer.
-private struct HoverRowStyle: ButtonStyle {
+struct HoverRowStyle: ButtonStyle {
     @State private var hover = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label

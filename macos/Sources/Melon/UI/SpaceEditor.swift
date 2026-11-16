@@ -135,6 +135,11 @@ enum SpaceEditor {
             if ev.type == .keyDown {
                 return Self.allowsKey(ev) ? ev : nil
             }
+            // A location dialog over the editor: the editor waits for it (a click on the editor nudges the dialog).
+            if SpaceSubDialog.panel != nil, let p = panel, ev.window === p {
+                if ev.type == .leftMouseDown || ev.type == .rightMouseDown { SpaceSubDialog.nudge() }
+                return nil
+            }
             guard let parent, ev.window === parent else { return ev }
             if ev.type == .leftMouseDown || ev.type == .rightMouseDown { shake() }
             return nil
@@ -151,6 +156,12 @@ enum SpaceEditor {
         // Arrows, ⌫, ⌦, Home and End: moving and deleting by line or document.
         if [123, 124, 125, 126, 51, 117, 115, 119].contains(ev.keyCode) { return true }
         return ["a", "c", "v", "x", "z"].contains(ev.charactersIgnoringModifiers?.lowercased() ?? "")
+    }
+
+    /// Opens a location dialog (local folder or remote server) over the editor.
+    static func presentLocation<V: View>(_ content: V, size: NSSize) {
+        guard let p = panel else { return }
+        SpaceSubDialog.present(content, size: size, over: p) { SpaceSubDialog.dismiss() }
     }
 
     /// Centre the card in its parent window.
@@ -172,6 +183,7 @@ enum SpaceEditor {
     }
 
     static func dismiss() {
+        SpaceSubDialog.dismiss()
         if let m = clickMonitor { NSEvent.removeMonitor(m); clickMonitor = nil }
         if let o = resizeObserver { NotificationCenter.default.removeObserver(o); resizeObserver = nil }
         if let p = panel { p.parent?.removeChildWindow(p); p.orderOut(nil); panel = nil }
@@ -203,6 +215,7 @@ private struct SpaceEditorView: View {
     @State private var stopMode: CloudSync.StopMode?
     @State private var confirmingStop = false
     @ObservedObject private var account = CloudAccount.shared
+    @ObservedObject private var subDialog = SpaceSubDialogState.shared
     @FocusState private var nameFocused: Bool
 
     @State private var name: String
@@ -212,7 +225,6 @@ private struct SpaceEditorView: View {
     @State private var hue: Double = 0.55
     @State private var sat: Double = 0.35
     @State private var bri: Double = 0.91
-    @State private var folderOpen = false
     @State private var isRemote = false
     @State private var folder = ""
     @State private var sshHost = ""
@@ -250,10 +262,8 @@ private struct SpaceEditorView: View {
         _hue = State(initialValue: Double(c.hueComponent))
         _sat = State(initialValue: Double(c.saturationComponent))
         _bri = State(initialValue: Double(c.brightnessComponent))
-        // Prefill the Project Directory so editing shows the current local path / remote host (issue: the
-        // previous directory settings weren't visible). Open the disclosure when a folder exists.
+        // Prefill the Location so editing shows the current local path / remote host.
         let fb = space?.folder
-        _folderOpen = State(initialValue: fb != nil)
         _isRemote = State(initialValue: fb?.ssh != nil)
         _sshHost = State(initialValue: fb?.ssh ?? "")
         _remotePath = State(initialValue: fb?.ssh != nil ? (fb?.path ?? "") : "")
@@ -303,21 +313,21 @@ private struct SpaceEditorView: View {
                         section("See-through", reset: { bg.seeThrough = SpaceBackground().seeThrough }) { amountSlider($bg.seeThrough, "See-through") }
                     }
                     section("Icon") { iconPicker }
+                    section("Location") { locationCard }.id("folder")
                     section("Profile") { profilePicker }
-                    folderDisclosure.id("folder")
                     if CloudConfig.enabled { section("Synchronization") { syncSection } }
                 }
                 .padding(.horizontal, 24).padding(.bottom, 18)
             }
-            // Opening the Project Directory brings it into view; it's at the bottom and grows as a remote host is set up.
-            .onChange(of: folderOpen) { open in
-                if open { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { Motion.with(.easeInOut(duration: 0.3)) { proxy.scrollTo("folder", anchor: .top) } } }
-            }
             .onAppear {
-                // Dev: --melon-edit-space folder opens the editor scrolled to its Project Directory (screenshots).
-                if MainWindowController.argValue("--melon-edit-space") == "folder" {
+                // Dev: --melon-edit-space folder|local|remote opens the editor scrolled to its Location, and the local
+                // folder or remote server dialog over it (screenshots).
+                let arg = MainWindowController.argValue("--melon-edit-space")
+                if arg == "folder" || arg == "local" || arg == "remote" {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { proxy.scrollTo("folder", anchor: .top) }
                 }
+                if arg == "local" { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { openLocalDialog() } }
+                if arg == "remote" { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { openRemoteDialog() } }
             }
             }
 
@@ -347,6 +357,9 @@ private struct SpaceEditorView: View {
         .frame(width: 500, height: 640)
         .background(DialogTheme.bg)
         .overlay { if confirmingStop { stopConfirmation } }
+        // Dimmed while a location dialog is open over it.
+        .overlay { if subDialog.isOpen { Color.black.opacity(0.35).allowsHitTesting(false).transition(.opacity) } }
+        .animation(Motion.anim(.easeOut(duration: 0.15)), value: subDialog.isOpen)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
         // Reflect the colour LIVE on the window behind the floating card as the wheel/brightness changes.
@@ -717,60 +730,72 @@ private struct SpaceEditorView: View {
         }
     }
 
-    // MARK: Project Directory (Local / Remote SSH) — collapsed by default ("advanced")
+    // MARK: Location (a local folder or a remote server; set up in its own dialog)
 
-    private var folderDisclosure: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button { Motion.with(.easeInOut(duration: 0.18)) { folderOpen.toggle() } } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: isRemote && folderOpen ? "network" : "folder")
-                        .font(.system(size: 13)).foregroundStyle(DialogTheme.text).frame(width: 18)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Project Directory").font(.system(size: 13, weight: .medium)).foregroundStyle(DialogTheme.text)
-                        Text(folderSummary).font(.system(size: 11)).foregroundStyle(DialogTheme.label)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(DialogTheme.label).rotationEffect(.degrees(folderOpen ? 90 : 0))
+    private var locationCard: some View {
+        HStack(spacing: 12) {
+            Image(systemName: locationSymbol)
+                .font(.system(size: 14, weight: .medium)).foregroundStyle(DialogTheme.text)
+                .frame(width: 32, height: 32)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DialogTheme.cardHi))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(locationTitle).font(.system(size: 13, weight: .medium)).foregroundStyle(DialogTheme.text).lineLimit(1)
+                Text(locationDetail).font(.system(size: 11)).foregroundStyle(DialogTheme.label).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer(minLength: 6)
+            if hasLocation {
+                Button("Change…") { isRemote ? openRemoteDialog() : openLocalDialog() }
+                    .buttonStyle(SoftButton(prominent: false)).controlSize(.small)
+                Menu {
+                    Button(isRemote ? "Use a Folder on This Mac…" : "Use a Remote Server…") { isRemote ? openLocalDialog() : openRemoteDialog() }
+                    Divider()
+                    Button("Remove Location") { folder = ""; sshHost = ""; remotePath = ""; isRemote = false }
+                } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 11, weight: .semibold)).foregroundStyle(DialogTheme.secondary)
+                        .frame(width: 26, height: 26).contentShape(Rectangle())
                 }
-                .padding(13)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DialogTheme.card))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(DialogTheme.stroke))
-            }.buttonStyle(.plain)
-
-            if folderOpen {
-                VStack(alignment: .leading, spacing: 12) {
-                    Picker("", selection: $isRemote) { Text("Local").tag(false); Text("Remote (SSH)").tag(true) }
-                        .pickerStyle(.segmented).labelsHidden()
-                    if isRemote { remoteFields } else { localFields }
-                }
-                .padding(.top, 12).padding(.horizontal, 2)
-                .transition(.opacity)
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            } else {
+                Button("Folder…") { openLocalDialog() }.buttonStyle(SoftButton(prominent: false)).controlSize(.small)
+                Button("Server…") { openRemoteDialog() }.buttonStyle(SoftButton(prominent: false)).controlSize(.small)
             }
         }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DialogTheme.card))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(DialogTheme.stroke))
     }
 
-    private var folderSummary: String {
-        if !folderOpen { return space == nil ? "Optional — scope terminal/agents to a project" : "Local or remote (SSH)" }
-        if isRemote { return sshHost.isEmpty ? "Remote SSH host" : "ssh · \(sshHost.hasPrefix("ssh://") ? String(sshHost.dropFirst(6)) : sshHost)" }
-        return folder.isEmpty ? "Local folder" : folder
+    private var hasLocation: Bool { isRemote ? !sshHost.isEmpty : !folder.isEmpty }
+    private var locationSymbol: String { !hasLocation ? "square.dashed" : isRemote ? "server.rack" : "folder.fill" }
+    private var locationTitle: String {
+        if !hasLocation { return "No project folder" }
+        if isRemote { return sshHost.hasPrefix("ssh://") ? String(sshHost.dropFirst(6)) : sshHost }
+        return folder == NSHomeDirectory() ? "Home" : (folder as NSString).lastPathComponent
+    }
+    private var locationDetail: String {
+        if !hasLocation { return "Optional: terminals, agents and files open in a folder here or on a server" }
+        if isRemote { return "SSH · " + (remotePath.isEmpty ? "~" : remotePath) }
+        return (folder as NSString).abbreviatingWithTildeInPath
     }
 
-    private var localFields: some View {
-        HStack(spacing: 8) {
-            TextField("Local folder path", text: $folder).textFieldStyle(.roundedBorder)
-            Button("Choose…") { chooseFolder() }
-        }
+    private func openLocalDialog() {
+        var seen = Set<String>()
+        let recents = model.spaces.compactMap { sp -> String? in
+            guard let f = sp.folder, f.ssh == nil, let fp = f.path, !fp.isEmpty, fp != folder, seen.insert(fp).inserted,
+                  FileManager.default.fileExists(atPath: fp) else { return nil }
+            return fp
+        }.prefix(6)
+        SpaceEditor.presentLocation(LocalFolderDialog(initial: isRemote || folder.isEmpty ? NSHomeDirectory() : folder, recents: Array(recents),
+            onDone: { picked in folder = picked; isRemote = false; SpaceSubDialog.dismiss() },
+            onCancel: { SpaceSubDialog.dismiss() }), size: NSSize(width: 600, height: 470))
     }
 
-    private var remoteFields: some View {
-        RemoteHostSetup(model: model, host: $sshHost, path: $remotePath, accent: accent)
+    private func openRemoteDialog() {
+        SpaceEditor.presentLocation(RemoteServerDialog(model: model, host: isRemote ? sshHost : "", path: isRemote ? remotePath : "",
+            onDone: { h, p in sshHost = h; remotePath = p; isRemote = true; SpaceSubDialog.dismiss() },
+            onCancel: { SpaceSubDialog.dismiss() }), size: NSSize(width: 600, height: 600))
     }
 
-    private func chooseFolder() {
-        let p = NSOpenPanel(); p.canChooseDirectories = true; p.canChooseFiles = false; p.allowsMultipleSelection = false
-        if p.runModal() == .OK, let url = p.url { folder = url.path }
-    }
     private func uploadImage() {
         let p = NSOpenPanel(); p.canChooseFiles = true; p.allowedContentTypes = [.image]; p.allowsMultipleSelection = false
         if p.runModal() == .OK, let url = p.url, let img = NSImage(contentsOf: url), let token = SpaceIcons.store(img) { icon = token }
