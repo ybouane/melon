@@ -32,6 +32,8 @@ struct BottomToolbar: View {
         }
         .padding(.horizontal, 14)
         .padding(.bottom, page.chromeCollapsed ? 0 : 6)
+        // Like Safari's toolbar, the bar stops growing at the largest non-accessibility text size so the address stays readable.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.38, dampingFraction: 0.82), value: page.chromeCollapsed)
     }
 

@@ -298,13 +298,11 @@ private struct ApprovalCard: View {
             }
             if let reason { Text(reason).font(.caption).foregroundStyle(.secondary) }
             if pending {
-                HStack(spacing: 10) {
-                    Button("Deny", role: .destructive) { decide(false) }
+                AdaptiveStack(spacing: 10) {
+                    Button(role: .destructive) { decide(false) } label: { Text("Deny").frame(maxWidth: .infinity) }
                         .buttonStyle(.glass)
-                        .frame(maxWidth: .infinity)
-                    Button("Allow") { decide(true) }
+                    Button { decide(true) } label: { Text("Allow").frame(maxWidth: .infinity) }
                         .buttonStyle(.glassProminent)
-                        .frame(maxWidth: .infinity)
                 }
                 .controlSize(.large)
             } else {

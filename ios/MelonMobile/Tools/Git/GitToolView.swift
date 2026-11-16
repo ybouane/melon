@@ -85,10 +85,10 @@ struct GitToolView: View {
                     Button { showBranches = true } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "arrow.triangle.branch").foregroundStyle(.tint)
-                            Text(s.branch ?? "Detached HEAD").font(.headline)
+                            Text(s.branch ?? "Detached HEAD").font(.headline).lineLimit(2).truncationMode(.middle).layoutPriority(1)
                             Spacer()
-                            if s.ahead > 0 { Label("\(s.ahead)", systemImage: "arrow.up").labelStyle(.titleAndIcon).font(.caption.monospacedDigit()) }
-                            if s.behind > 0 { Label("\(s.behind)", systemImage: "arrow.down").labelStyle(.titleAndIcon).font(.caption.monospacedDigit()) }
+                            if s.ahead > 0 { Label("\(s.ahead)", systemImage: "arrow.up").labelStyle(.titleAndIcon).font(.caption.monospacedDigit()).fixedSize() }
+                            if s.behind > 0 { Label("\(s.behind)", systemImage: "arrow.down").labelStyle(.titleAndIcon).font(.caption.monospacedDigit()).fixedSize() }
                             Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundStyle(.tertiary)
                         }
                     }
@@ -107,7 +107,7 @@ struct GitToolView: View {
                                 }
                         }
                     } header: {
-                        HStack {
+                        AdaptiveStack {
                             Text("Staged · \(model.staged.count)")
                             Spacer()
                             Button("Unstage All") { Task { await model.unstage(model.staged.map(\.path)) } }.font(.caption)
@@ -125,7 +125,7 @@ struct GitToolView: View {
                             }
                     }
                 } header: {
-                    HStack {
+                    AdaptiveStack {
                         Text("Changes · \(model.unstaged.count)")
                         Spacer()
                         if !model.unstaged.isEmpty {

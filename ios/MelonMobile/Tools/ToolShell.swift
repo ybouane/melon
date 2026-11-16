@@ -152,7 +152,8 @@ private struct ConnectionBanner: View {
                     Text(text).font(.footnote.weight(.medium)).lineLimit(1)
                 }
                 .padding(.horizontal, 14)
-                .frame(height: 34)
+                .padding(.vertical, 6)
+                .frame(minHeight: 34)
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .capsule)

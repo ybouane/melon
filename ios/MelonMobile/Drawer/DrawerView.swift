@@ -171,12 +171,12 @@ private struct SpaceHeader: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(model.name(for: spaceId))
                     .font(.title2.bold())
-                    .lineLimit(1)
+                    .lineLimit(2)
                 if let subtitle {
                     Text(subtitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
                 }
             }
             .accessibilityElement(children: .combine)
@@ -317,10 +317,12 @@ private struct RowChrome<Leading: View, Trailing: View>: View {
     var selected: Bool
     @ViewBuilder var leading: Leading
     @ViewBuilder var trailing: Trailing
+    /// Grows with Dynamic Type so the row's symbol never spills over its title.
+    @ScaledMetric(relativeTo: .body) private var leadingWidth = 22.0
 
     var body: some View {
         HStack(spacing: 12) {
-            leading.frame(width: 22)
+            leading.frame(width: leadingWidth)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).lineLimit(1)
                 if let subtitle {
@@ -525,7 +527,7 @@ private struct FolderRow: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Folder \(folder.name), \(count) items")
+        .accessibilityLabel("Folder \(folder.name), \(count == 1 ? "1 item" : "\(count) items")")
         .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
     }
 }
@@ -631,6 +633,8 @@ private struct SpaceSelector: View {
             }
         }
         .padding(.bottom, 4)
+        // Fixed-height glass chips: past this size the names clip instead of growing.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
     private func item(_ id: String) -> some View {
