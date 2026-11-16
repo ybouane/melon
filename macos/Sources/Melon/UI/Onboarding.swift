@@ -152,6 +152,17 @@ final class OnboardingModel: ObservableObject {
     init() {
         // Dev: --melon-onboarding-step <step> opens the guide at that step (screenshots).
         if let s = MainWindowController.argValue("--melon-onboarding-step").flatMap(Step.init(rawValue:)), steps.contains(s) { step = s }
+        // Dev: --melon-test-onboarding-import presses Import on the import step once the default browser's counts are
+        // in, bringing over only its Spaces, bookmarks and history (never passwords or sign-ins).
+        if CommandLine.arguments.contains("--melon-test-onboarding-import") {
+            let importer = importer
+            Task { @MainActor in
+                while importer.preview == nil { try? await Task.sleep(nanoseconds: 200_000_000) }
+                importer.kinds = importer.kinds.intersection([.spaces, .bookmarks, .history, .tabs])
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                importer.run()
+            }
+        }
     }
 
     var index: Int { steps.firstIndex(of: step) ?? 0 }

@@ -1,5 +1,4 @@
 import AppKit
-import CoreText
 import SwiftUI
 
 /// Bringing a person's things over from another browser: File ▸ Import From Browser…, Settings ▸ Import, and the
@@ -38,6 +37,10 @@ final class ImportSheetController {
         Task { @MainActor in
             while vm.phase == .loading { try? await Task.sleep(nanoseconds: 100_000_000) }
             vm.source = source
+            // `--melon-test-import-profile "Profile 1"` reads that one profile instead of all of them.
+            if let only = MainWindowController.argValue("--melon-test-import-profile"), let p = vm.profiles.first(where: { $0.id == only }) {
+                vm.allProfiles = false; vm.profile = p
+            }
             @MainActor func importOnce() async {
                 while vm.preview == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
                 // Passwords and sign-ins only from a fake home (MELON_IMPORT_HOME), never the person's own Keychain.
@@ -174,7 +177,8 @@ final class ImportViewModel: ObservableObject {
             await MainActor.run {
                 self.browsers = list
                 self.phase = .choosing
-                self.source = list.first(where: { !$0.needsAccess })?.source ?? list.first?.source
+                // The default browser is listed first and chosen, even when macOS still has to let Melon in.
+                self.source = list.first(where: \.isDefault)?.source ?? list.first(where: { !$0.needsAccess })?.source ?? list.first?.source
                 if self.profile == nil { self.profile = self.profiles.first }
                 self.spaceId = self.model?.activeSpaceId ?? self.model?.spaces.first?.id
             }
@@ -207,8 +211,58 @@ final class ImportViewModel: ObservableObject {
     var arcSpacesChosen: Bool { source == .arc && kinds.contains(.spaces) }
     /// The kinds that go into the Space picked under the list.
     var targetKinds: Set<ImportKind> { arcSpacesChosen ? [.bookmarks] : [.tabs, .bookmarks, .passwords, .cookies] }
-    /// Each Arc profile directory's Melon profile, once the Spaces are in.
-    private var arcProfiles: [String: String] = [:]
+    /// Each source profile directory's Melon profile ("Profile 1" → a Melon profile id), once decided.
+    private var profileMap: [String: String] = [:]
+    /// From the first-run guide, Arc's Spaces and profiles replace Melon's starter ones (see `replaceStarter`).
+    private var replacesStarter: Bool { context == "onboarding" }
+    /// What Melon had before this import: its Spaces and named profiles.
+    private var starterSpaces: [String] = []
+    private var starterProfiles: [ProfileInfo] = []
+    /// The Arc Spaces this import made or found.
+    private var importedSpaces: [String] = []
+
+    /// The Melon profile of the Space things go into by default (the chosen one, else the current, else the first);
+    /// with no Space yet, the profile new Spaces join.
+    private func targetProfileId() async -> String? {
+        if let model, let sid = targetSpace, let sp = model.spaces.first(where: { $0.id == sid }) { return SpaceProfiles.map[sid] ?? sp.profileId }
+        return await model?.client.tryCall("profiles.list", params: [:], as: [ProfileInfo].self)?.first?.id
+    }
+
+    /// Which Melon profile each source profile goes into.
+    /// - From the first-run guide, each gets a new profile of its own name (Melon's starter one is dropped after).
+    /// - One profile merges into the profile the target Space already uses.
+    /// - Several are matched by name to Melon's profiles (case-insensitively; a browser's "Default" profile directory
+    ///   matches Melon's "Default"); one with no match gets a new profile of its name when `create`, else the target
+    ///   Space's profile.
+    private func melonProfiles(for dirs: [String], chosen: [ImportProfile], create: Bool) async -> [String: String] {
+        guard let model, !dirs.isEmpty else { return [:] }
+        let target = await targetProfileId()
+        func name(_ dir: String) -> String { profiles.first { $0.id == dir }?.name ?? dir }
+        var out: [String: String] = [:]
+        if replacesStarter && create {
+            for d in dirs.sorted() { if let made = await model.createProfile(name(d)) { out[d] = made.id } }
+            return out
+        }
+        if chosen.count <= 1 {
+            if let target { for d in dirs { out[d] = target } }
+            return out
+        }
+        var named = await model.client.tryCall("profiles.list", params: [:], as: [ProfileInfo].self) ?? []
+        // The first profile is the one new Spaces join by default, so Melon's Default is made before any other.
+        if named.isEmpty, create, let d = await model.createProfile("Default") { named = [d] }
+        for d in dirs.sorted() {
+            let n = name(d)
+            if let same = named.first(where: { $0.name.caseInsensitiveCompare(n) == .orderedSame })
+                ?? (d == "Default" ? named.first(where: { $0.name.caseInsensitiveCompare("Default") == .orderedSame }) : nil) {
+                out[d] = same.id
+            } else if create, let made = await model.createProfile(n) {
+                out[d] = made.id; named.append(made)
+            } else if let target {
+                out[d] = target
+            }
+        }
+        return out
+    }
 
     func toggle(_ k: ImportKind) { if kinds.contains(k) { kinds.remove(k) } else { kinds.insert(k) } }
 
@@ -271,7 +325,12 @@ final class ImportViewModel: ObservableObject {
     private func apply(_ p: ImportPayload, source: ImportSource, chosen: [ImportProfile]) async {
         let c = ImportSheetController.shared
         status = ""
-        arcProfiles = [:]
+        profileMap = [:]
+        importedSpaces = []
+        if let model {
+            starterSpaces = model.spaces.map(\.id)
+            starterProfiles = await model.client.tryCall("profiles.list", params: [:], as: [ProfileInfo].self) ?? []
+        }
         for k in orderedKinds where p.requested.contains(k) {
             steps[k] = .working
             try? await Task.sleep(nanoseconds: 140_000_000)
@@ -279,6 +338,9 @@ final class ImportViewModel: ObservableObject {
                 steps[k] = .failed(err.errorDescription ?? "Couldn't be read.")
                 if err.isPermissionDenied { needsFullDiskAccess = true }
                 continue
+            }
+            if [.passwords, .cookies, .extensions].contains(k), profileMap.isEmpty, chosen.count > 1 {
+                profileMap = await melonProfiles(for: Array(p.perProfile.keys), chosen: chosen, create: false)
             }
             switch k {
             case .tabs:
@@ -317,6 +379,7 @@ final class ImportViewModel: ObservableObject {
                                  + ", \(r.tabs.formatted()) tabs" + (r.moved > 0 ? ", \(r.moved.formatted()) moved out of Favorites" : ""))
             }
         }
+        if replacesStarter { await dropStarter(spacesOK: steps[.spaces].map { if case .done = $0 { return true }; return false } ?? false) }
         status = ""
         phase = .done
         var params: [String: Any] = ["source": source.rawValue, "context": context, "profiles": chosenProfiles.count]
@@ -330,13 +393,13 @@ final class ImportViewModel: ObservableObject {
     private func destinations(_ p: ImportPayload) -> [(profileId: String, data: ImportPayload.ProfileData)]? {
         guard let model, let space = model.spaces.first(where: { $0.id == spaceId }) ?? model.spaces.first else { return nil }
         let fallback = SpaceProfiles.map[space.id] ?? space.profileId
-        guard !arcProfiles.isEmpty else {
+        guard !profileMap.isEmpty else {
             return [(fallback, ImportPayload.ProfileData(logins: p.logins, cookies: p.cookies, extensions: p.extensions))]
         }
         var out: [(profileId: String, data: ImportPayload.ProfileData)] = []
         for dir in p.perProfile.keys.sorted() {
             guard let d = p.perProfile[dir] else { continue }
-            let pid = arcProfiles[dir] ?? arcProfiles["Default"] ?? fallback
+            let pid = profileMap[dir] ?? profileMap["Default"] ?? fallback
             if let i = out.firstIndex(where: { $0.profileId == pid }) {
                 out[i].data.logins += d.logins; out[i].data.cookies += d.cookies; out[i].data.extensions += d.extensions
             } else {
@@ -485,22 +548,15 @@ final class ImportViewModel: ObservableObject {
         func dir(_ s: ArcSidebar.Space) -> String { known.contains(s.profileDir) ? s.profileDir : "Default" }
         func arcSpaceId(_ s: ArcSidebar.Space) -> String { ProfileImport.stableUUID("arc-space", s.id).uuidString.lowercased() }
 
-        // The Melon profile for each Arc profile: the one its Spaces already have from an earlier import, else Melon's
-        // Default (Arc's Default) or a profile named like the Arc one.
+        // The Melon profile for each Arc profile: the one its Spaces already have from an earlier import, else as
+        // `melonProfiles` decides.
         var map: [String: String] = [:]
         for s in list {
             if map[dir(s)] == nil, let had = model.spaces.first(where: { $0.id == arcSpaceId(s) }) { map[dir(s)] = SpaceProfiles.map[had.id] ?? had.profileId }
         }
-        var named = await model.client.tryCall("profiles.list", params: [:], as: [ProfileInfo].self) ?? []
-        // The first profile is the one new Spaces join by default, so Melon's Default is made before any other.
-        if named.isEmpty, let d = await model.createProfile("Default") { named = [d] }
-        for d in Set(list.map(dir)).sorted() where map[d] == nil {
-            if d == "Default" { map[d] = named.first?.id; continue }
-            let name = profiles.first { $0.id == d }?.name ?? d
-            if let same = named.first(where: { $0.name == name }) { map[d] = same.id }
-            else if let made = await model.createProfile(name) { map[d] = made.id; named.append(made) }
-        }
-        arcProfiles = map
+        let rest = Set(list.map(dir)).subtracting(map.keys)
+        map.merge(await melonProfiles(for: Array(rest), chosen: chosen, create: true)) { a, _ in a }
+        profileMap.merge(map) { a, _ in a }
 
         var spaces = 0, updated = 0, tabs = 0, moved = 0
         var favoritesPlaced = Set<String>()
@@ -508,9 +564,10 @@ final class ImportViewModel: ObservableObject {
             for s in list {
                 let favorites = favoritesPlaced.contains(s.profile) ? [] : arc.favorites(for: s)
                 let sid = arcSpaceId(s)
+                importedSpaces.append(sid)
                 let look = s.theme
                 let accent = look?.accent ?? s.colorHex
-                let icon = s.emoji ?? s.iconName.flatMap { ArcSpaceIcons.icon(named: $0, light: look?.background.isLight ?? false) }
+                let icon = s.emoji ?? s.iconName.flatMap(ArcSpaceIcons.emoji(for:))
                 if let had = model.spaces.first(where: { $0.id == sid }) {
                     // An earlier import set only the color, and a globe for an Arc icon: bring the look over now, unless
                     // the person has picked a background since.
@@ -562,6 +619,32 @@ final class ImportViewModel: ObservableObject {
             }
         }
         return (spaces, updated, tabs, moved)
+    }
+
+    /// From the first-run guide, once Arc's Spaces are in: Melon's starter Spaces and the profiles nothing uses any more
+    /// go, so only what was brought over is left. Nothing goes when no Space came over (the import failed, or the
+    /// browser has none), and a profile still in use stays.
+    private func dropStarter(spacesOK: Bool) async {
+        guard let model, spacesOK, !importedSpaces.isEmpty else { return }
+        // The new Spaces reach the Core a moment after they're asked for.
+        for _ in 0..<50 where !Set(importedSpaces).isSubset(of: Set(model.spaces.map(\.id))) {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            await model.refresh()
+        }
+        guard Set(importedSpaces).isSubset(of: Set(model.spaces.map(\.id))) else { return }
+        let imported = Set(importedSpaces)
+        if let first = importedSpaces.first, !imported.contains(model.activeSpaceId ?? "") { model.activeSpaceId = first }
+        for id in starterSpaces where !imported.contains(id) {
+            _ = await model.client.tryCall("spaces.delete", params: ["id": id], as: Space?.self)
+        }
+        await model.refresh()
+        let used = Set(model.spaces.map { SpaceProfiles.map[$0.id] ?? $0.profileId })
+        for p in starterProfiles where !used.contains(p.id) {
+            _ = await model.client.tryCall("profiles.delete", params: ["id": p.id], as: Bool.self)
+        }
+        model.loadProfiles()
+        NSLog("%@", "[Melon] import replaced the starter: \(starterSpaces.filter { !imported.contains($0) }.count) Spaces, "
+              + "\(starterProfiles.filter { !used.contains($0.id) }.count) profiles")
     }
 
     func startOver() {
@@ -919,67 +1002,4 @@ private struct ImportDialogView: View {
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
     }
-}
-
-/// Arc's own Space icons are Ionicons glyphs ("flash", "planet-outline"). Drawn from the copy of the font in Arc, a
-/// Space keeps the very icon it had, in the ink of its tone; without Arc there, a close emoji stands in.
-@MainActor
-enum ArcSpaceIcons {
-    static func icon(named name: String, light: Bool) -> String? {
-        if let image = glyph(name, light: light), let stored = SpaceIcons.store(image) { return stored }
-        return emoji(for: name)
-    }
-
-    static func glyph(_ name: String, light: Bool) -> NSImage? {
-        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: ImportSource.arc.bundleId) else { return nil }
-        let file = app.appendingPathComponent("Contents/Resources/ARCClients_Icons.bundle/Contents/Resources/ionicons.ttf")
-        guard let descs = CTFontManagerCreateFontDescriptorsFromURL(file as CFURL) as? [CTFontDescriptor], let desc = descs.first else { return nil }
-        let font = CTFontCreateWithFontDescriptor(desc, 100, nil)
-        var glyph = CTFontCopyGraphicsFont(font, nil).getGlyphWithGlyphName(name: name as CFString)
-        guard glyph != 0 else { return nil }
-        let box = CTFontGetBoundingRectsForGlyphs(font, .default, &glyph, nil, 1)
-        guard box.width > 0, box.height > 0 else { return nil }
-        let side: CGFloat = 128, fit: CGFloat = 104
-        let ink = light ? NSColor(white: 0.1, alpha: 0.88) : NSColor(white: 1, alpha: 0.95)
-        return NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
-            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
-            let scale = fit / max(box.width, box.height)
-            ctx.translateBy(x: (side - box.width * scale) / 2, y: (side - box.height * scale) / 2)
-            ctx.scaleBy(x: scale, y: scale)
-            ctx.setFillColor(ink.cgColor)
-            var at = CGPoint(x: -box.minX, y: -box.minY)
-            CTFontDrawGlyphs(font, &glyph, &at, 1, ctx)
-            return true
-        }
-    }
-
-    /// The closest emoji for an Ionicons name, its -outline / -sharp variants included.
-    static func emoji(for name: String) -> String? {
-        var base = name
-        for suffix in ["-outline", "-sharp"] where base.hasSuffix(suffix) { base = String(base.dropLast(suffix.count)) }
-        return emojis[base]
-    }
-
-    private static let emojis: [String: String] = [
-        "flash": "⚡️", "star": "⭐️", "heart": "❤️", "planet": "🪐", "rocket": "🚀", "home": "🏠", "briefcase": "💼",
-        "book": "📖", "library": "📚", "code-slash": "💻", "code": "💻", "terminal": "💻", "laptop": "💻", "desktop": "🖥️",
-        "musical-notes": "🎵", "musical-note": "🎵", "headset": "🎧", "mic": "🎙️", "game-controller": "🎮", "camera": "📷",
-        "videocam": "🎥", "film": "🎬", "tv": "📺", "airplane": "✈️", "car": "🚗", "bicycle": "🚲", "bus": "🚌",
-        "train": "🚆", "boat": "⛵️", "cart": "🛒", "bag": "🛍️", "basket": "🧺", "cafe": "☕️", "pizza": "🍕",
-        "restaurant": "🍽️", "wine": "🍷", "beer": "🍺", "ice-cream": "🍦", "nutrition": "🍎", "school": "🎓",
-        "globe": "🌐", "earth": "🌍", "map": "🗺️", "location": "📍", "leaf": "🍃", "flower": "🌸", "flame": "🔥",
-        "bulb": "💡", "sparkles": "✨", "diamond": "💎", "fitness": "💪", "barbell": "🏋️", "football": "⚽️",
-        "american-football": "🏈", "basketball": "🏀", "baseball": "⚾️", "tennisball": "🎾", "trophy": "🏆",
-        "medal": "🏅", "gift": "🎁", "people": "👥", "person": "👤", "happy": "😊", "chatbubbles": "💬",
-        "chatbubble": "💬", "mail": "✉️", "calendar": "📅", "time": "⏰", "alarm": "⏰", "wallet": "👛", "cash": "💵",
-        "card": "💳", "paw": "🐾", "bug": "🐞", "fish": "🐟", "sunny": "☀️", "moon": "🌙", "cloud": "☁️",
-        "snow": "❄️", "water": "💧", "umbrella": "☂️", "color-palette": "🎨", "brush": "🖌️", "pencil": "✏️",
-        "create": "✏️", "build": "🔧", "construct": "🛠️", "hammer": "🔨", "flask": "🧪", "beaker": "🧪",
-        "medkit": "🩺", "bandage": "🩹", "newspaper": "📰", "bookmark": "🔖", "folder": "📁", "document": "📄",
-        "documents": "📄", "shield": "🛡️", "lock-closed": "🔒", "key": "🔑", "bed": "🛏️", "skull": "💀",
-        "infinite": "♾️", "pulse": "📈", "trending-up": "📈", "stats-chart": "📊", "bar-chart": "📊", "pie-chart": "📊",
-        "analytics": "📊", "business": "🏢", "storefront": "🏪", "megaphone": "📣", "notifications": "🔔",
-        "send": "📨", "paper-plane": "📨", "compass": "🧭", "telescope": "🔭", "glasses": "👓", "shirt": "👕",
-        "dice": "🎲", "extension-puzzle": "🧩", "cube": "📦", "magnet": "🧲", "battery-charging": "🔋",
-    ]
 }
