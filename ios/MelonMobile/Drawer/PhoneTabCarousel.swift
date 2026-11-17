@@ -4,8 +4,8 @@ import UIKit
 /// This Phone's (or Private's) tabs as a vertical carousel of page cards, most recently used first (Arc Search's tab
 /// carousel, turned on its side). `leading` scrolls above the cards (favorites, pinned tabs, a note).
 ///
-/// Cards snap into place. One leaving at the top stops, tilts back and dims while the next card slides over it, like
-/// the top of a deck; cards waiting below lean back a little. Both edges fade out through the system's soft
+/// Cards snap into place. One leaving at the top glides on, ever slower, tilting back and dissolving into the blurred
+/// edge while the next card slides over it; cards waiting below lean back a little. Both edges fade out through the system's soft
 /// (progressive blur) scroll edge, so nothing is cut off or painted over the header and the Space selector. Closing a
 /// card throws it aside, then the gap closes with a spring and the drawer offers Undo.
 struct TabCarousel<Leading: View>: View {
@@ -23,10 +23,8 @@ struct TabCarousel<Leading: View>: View {
     @State private var scrollGuard = ScrollGuard()
 
     private static var spacing: CGFloat { 20 }
-    /// How far below the carousel's top a snapped card rests: room for the covered cards to peek out above it.
+    /// How far below the carousel's top a snapped card rests: room for the card leaving to glide away above it.
     private static var rest: CGFloat { 44 }
-    /// How much of each covered card shows above the one in front of it.
-    private static var peek: CGFloat { 12 }
     private static var topFade: CGFloat { 46 }
     private static var edgeBar: CGFloat { 18 }
     private static var bottomFade: CGFloat { 120 }
@@ -90,7 +88,7 @@ struct TabCarousel<Leading: View>: View {
             // A progressive blur under both edges (the pager turns its own off for every page; this one wants it).
             .scrollEdgeEffectHidden(false, for: .vertical)
             .scrollEdgeEffectStyle(.soft, for: .vertical)
-            // An empty bar: the soft edge blurs what scrolls under it; the covered cards peek out just below it.
+            // An empty bar: the soft edge blurs what scrolls under it, the card leaving glides away beneath it.
             .safeAreaBar(edge: .top, spacing: 0) { Color.clear.frame(height: Self.edgeBar) }
             .contentMargins(.top, Self.rest - Self.edgeBar, for: .scrollContent)
             // …and the cards fade out over the same bands instead of ending at a hard line.
@@ -113,24 +111,25 @@ struct TabCarousel<Leading: View>: View {
     }
 
     /// The deck. `y` is the card's top in the scroll view's coordinates, which start at the content inset, so a snapped
-    /// card is at 0. A card scrolled past the top stops, tilts back and sinks, and the next one slides over it, leaving a
-    /// sliver of the last two showing above the current card; cards waiting below lean back and straighten as they
-    /// come up.
+    /// card is at 0. A card scrolled past its place never stops dead: it keeps gliding up, slower and slower, under the
+    /// blurred top edge, tilting back, shrinking and dissolving while the next card slides over it. Cards waiting
+    /// below lean back and straighten as they come up. Every effect is on a smooth curve, so nothing kicks in at once.
     nonisolated private static func deck(_ content: EmptyVisualEffect, y: CGFloat, step: CGFloat, motion: Bool) -> some VisualEffect {
-        let p = y / step
-        let leaving = min(max(-p, 0), 2.6)  // 1 = one card on top of it, 2 = two
-        let waiting = min(max(p, 0), 1.2)
-        let covered = min(leaving, 1)
-        let fadeOut = min(max((leaving - 1.7) / 0.8, 0), 1)
+        func smooth(_ x: CGFloat) -> CGFloat { let t = min(max(x, 0), 1); return t * t * (3 - 2 * t) }
+        let above = max(-y, 0)                      // points scrolled past its place
+        let leaving = above / step                  // 1 = the next card has fully covered it
+        let waiting = max(y, 0) / step
+        // Leaves at the scroll's own speed and eases down to a fifth of it, so the hand-off is never a halt.
+        let top = y > 0 ? y : -(0.22 * above + 0.78 * 70 * (1 - exp(-above / 70)))
+        let sink = smooth(leaving / 0.9)
+        let rise = smooth(waiting / 1.1)
         return content
-            // Held in place (minus the peek) while the next card covers it.
-            .offset(y: leaving * (step - peek))
-            .scaleEffect(1 - leaving * 0.05 - waiting * 0.04, anchor: .top)
-            .rotation3DEffect(.degrees(motion ? -(covered * 18 + max(leaving - 1, 0) * 6 + waiting * 14) : 0),
-                              axis: (x: 1, y: 0, z: 0), anchor: .top, perspective: 0.45)
-            .brightness(-covered * 0.16 - max(leaving - 1, 0) * 0.08)
-            .blur(radius: motion ? covered * 3 + max(leaving - 1, 0) * 3 : 0)
-            .opacity(1 - fadeOut * fadeOut * (3 - 2 * fadeOut))
+            .offset(y: top - y)
+            .scaleEffect(1 - 0.1 * sink - 0.05 * smooth(waiting / 1.2), anchor: .top)
+            .rotation3DEffect(.degrees(motion ? -(22 * sink + 12 * rise) : 0), axis: (x: 1, y: 0, z: 0), anchor: .top, perspective: 0.45)
+            .brightness(-0.18 * sink)
+            .blur(radius: motion ? 7 * smooth(leaving / 0.8) : 0)
+            .opacity(1 - smooth((leaving - 0.3) / 0.6))
     }
 
     /// The tabs plus the empty slots of the ones closed while the drawer is up.
