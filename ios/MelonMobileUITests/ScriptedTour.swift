@@ -7,7 +7,7 @@ import XCTest
 ///       xcodebuild test -project MelonMobile.xcodeproj -scheme MelonMobile -destination … -only-testing:MelonMobileUITests
 ///
 /// One step per line: `launch [KEY=VALUE…]`, `tap <label or identifier>`, `tapat <x> <y>` (fractions of the window),
-/// `type <text>`, `swipe up|down|left|right`, `rotate portrait|left|right`, `wait <seconds>`, `shot <name>` (PNG), `tree <name>` (accessibility
+/// `type <text>`, `drag x1 y1 x2 y2 [speed]`, `swipe up|down|left|right`, `rotate portrait|left|right`, `wait <seconds>`, `shot <name>` (PNG), `tree <name>` (accessibility
 /// hierarchy). `#` starts a comment. A step that can't find its element is logged and the tour goes on.
 @MainActor
 final class ScriptedTour: XCTestCase {
@@ -66,12 +66,13 @@ final class ScriptedTour: XCTestCase {
                 default: app.swipeRight()
                 }
             case "drag":
-                // drag x1 y1 x2 y2 (normalized): press, then drag to the second point.
+                // drag x1 y1 x2 y2 [points per second] (normalized): press, then drag to the second point.
                 let n = arg.split(separator: " ").compactMap { Double($0) }
-                if n.count == 4 {
+                if n.count >= 4 {
                     let a = app.coordinate(withNormalizedOffset: CGVector(dx: n[0], dy: n[1]))
                     let b = app.coordinate(withNormalizedOffset: CGVector(dx: n[2], dy: n[3]))
-                    a.press(forDuration: 0.15, thenDragTo: b, withVelocity: .fast, thenHoldForDuration: 0)
+                    let speed = n.count > 4 ? XCUIGestureVelocity(CGFloat(n[4])) : .fast
+                    a.press(forDuration: 0.15, thenDragTo: b, withVelocity: speed, thenHoldForDuration: n.count > 4 ? 0.4 : 0)
                 }
             case "rotate":
                 XCUIDevice.shared.orientation = arg == "left" ? .landscapeLeft : arg == "right" ? .landscapeRight : .portrait
