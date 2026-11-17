@@ -284,6 +284,9 @@
 // rather than content_shell's bare ShellBrowserContext is what satisfies PLAN.md §15's
 // "genuine Web Store MV3" requirement.
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/search_engines/template_url_service_factory.h"
+#include "components/search_engines/template_url.h"
+#include "components/search_engines/template_url_service.h"
 #include "chrome/browser/profiles/profile_manager.h"
 // Per-profile keep-alive: ScopedProfileKeepAlive prevents Chromium's ProfileDestroyer from
 // destroying a Profile while Melon still has live WebContents bound to it (TASK 1 crash fix). On
@@ -6165,6 +6168,60 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 }
 - (void)uninstallWebApp:(NSString*)appId profileId:(NSString*)profileId completion:(void (^)(BOOL))done {
   melon::UninstallWebApp([self profileForId:profileId], appId, done);
+}
+
+- (NSArray<NSDictionary*>*)searchEnginesForProfileId:(NSString*)profileId {
+  NSMutableArray<NSDictionary*>* out = [NSMutableArray array];
+  Profile* profile = [self profileForId:profileId];
+  TemplateURLService* service = profile ? TemplateURLServiceFactory::GetForProfile(profile) : nullptr;
+  if (!service) {
+    return out;
+  }
+  if (!service->loaded()) {
+    service->Load();
+    return out;
+  }
+  const TemplateURL* def = service->GetDefaultSearchProvider();
+  for (TemplateURL* t : service->GetTemplateURLs()) {
+    if (t->starter_pack_id() != template_url_starter_pack_data::StarterPackId::kNone ||
+        t->is_active() == TemplateURLData::ActiveStatus::kFalse || t->keyword().empty() ||
+        !t->url_ref().SupportsReplacement(service->search_terms_data())) {
+      continue;
+    }
+    [out addObject:@{
+      @"name" : base::SysUTF16ToNSString(t->short_name()),
+      @"keyword" : base::SysUTF16ToNSString(t->keyword()),
+      @"faviconURL" : base::SysUTF8ToNSString(t->favicon_url().is_valid() ? t->favicon_url().spec() : std::string()),
+      @"isDefault" : @(t == def),
+      @"active" : @(t->is_active() == TemplateURLData::ActiveStatus::kTrue),
+      @"detected" : @(t->safe_for_autoreplace() && t->prepopulate_id() == 0),
+    }];
+  }
+  return out;
+}
+
+- (NSString*)searchURLForKeyword:(NSString*)keyword
+                           terms:(NSString*)terms
+                       profileId:(NSString*)profileId
+                             use:(BOOL)use {
+  Profile* profile = [self profileForId:profileId];
+  TemplateURLService* service = profile ? TemplateURLServiceFactory::GetForProfile(profile) : nullptr;
+  if (!service || !service->loaded()) {
+    return nil;
+  }
+  TemplateURL* t = service->GetTemplateURLForKeyword(base::SysNSStringToUTF16(keyword));
+  if (!t || !t->url_ref().SupportsReplacement(service->search_terms_data())) {
+    return nil;
+  }
+  TemplateURLRef::SearchTermsArgs args(base::SysNSStringToUTF16(terms));
+  GURL url(t->url_ref().ReplaceSearchTerms(args, service->search_terms_data()));
+  if (!url.is_valid()) {
+    return nil;
+  }
+  if (use && t->is_active() == TemplateURLData::ActiveStatus::kUnspecified) {
+    service->SetIsActiveTemplateURL(t, true);
+  }
+  return base::SysUTF8ToNSString(url.spec());
 }
 
 - (void)setAutofillPromptObserver:(void (^)(NSString*, NSString*, NSDictionary*))handler {

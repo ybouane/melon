@@ -460,6 +460,20 @@ NS_ASSUME_NONNULL_BEGIN
     NS_SWIFT_NAME(webAppId(forURL:profileId:));
 - (void)uninstallWebApp:(NSString*)appId profileId:(NSString*)profileId completion:(void (^)(BOOL ok))done
     NS_SWIFT_NAME(uninstallWebApp(_:profileId:completion:));
+
+// Chrome's search engines for a profile (TemplateURLService: the prepopulated ones plus the site searches Chrome
+// detects as you browse, from OpenSearch descriptions and search forms). [{name, keyword, faviconURL, isDefault,
+// active}], leaving out engines the user turned off and the @bookmarks/@history starter pack. Empty until the service
+// has loaded (this call starts the load).
+- (NSArray<NSDictionary*>*)searchEnginesForProfileId:(NSString*)profileId
+    NS_SWIFT_NAME(searchEngines(forProfileId:));
+// The results page for `terms` on the engine with `keyword` (Chrome fills the template), or nil. `use` = the user is
+// searching with it now: an engine Chrome detected on its own is turned on, as choosing it in Settings would.
+- (nullable NSString*)searchURLForKeyword:(NSString*)keyword
+                                    terms:(NSString*)terms
+                                profileId:(NSString*)profileId
+                                      use:(BOOL)use
+    NS_SWIFT_NAME(searchURL(forKeyword:terms:profileId:use:));
 // Chrome's address / card save prompts (autofill). Mode B has no toolbar for Chrome's bubbles, so the shell
 // presents them. dispatch(promptId, kind, details): kind is "address-save" | "address-update" | "card-save";
 // details has title/body/summary/ok/cancel (+ original, holder, expiry, requestName, requestExpiry).
