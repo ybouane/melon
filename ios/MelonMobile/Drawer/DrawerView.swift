@@ -652,6 +652,12 @@ private struct SyncedFavoritesStrip: View {
 private struct SpaceSelector: View {
     @Environment(AppModel.self) private var model
     @Namespace private var glass
+    /// Where each chip is, in the row's own space, so a finger sliding along the row can pick the one under it.
+    @State private var frames: [String: CGRect] = [:]
+    /// True while a finger that went down on the current Space slides along the row (the scroll stays put meanwhile).
+    @State private var scrubbing = false
+    /// Every Space fits on screen, so the row never scrolls and a slide may start on any of them.
+    @State private var fits = true
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -660,13 +666,19 @@ private struct SpaceSelector: View {
                     HStack(spacing: 6) {
                         ForEach(model.spaceIds, id: \.self) { id in
                             item(id).id(id)
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("spaceRow")) } action: { frames[id] = $0 }
                         }
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
+                    .coordinateSpace(.named("spaceRow"))
+                    .simultaneousGesture(scrub)
                 }
             }
             .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .onScrollGeometryChange(for: Bool.self) { $0.contentSize.width <= $0.containerSize.width + 1 } action: { _, f in fits = f }
+            .scrollDisabled(scrubbing)
             .onChange(of: model.selectedSpaceId) { _, id in
                 withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
             }
@@ -674,6 +686,24 @@ private struct SpaceSelector: View {
         .padding(.bottom, 4)
         // Fixed-height glass chips: past this size the names clip instead of growing.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    /// Slide a finger along the row: each Space it passes over is shown, like the tab bar's own drag. When the row
+    /// is too long to fit, the slide starts on the current Space, and a drag that starts elsewhere scrolls the row.
+    private var scrub: some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .named("spaceRow"))
+            .onChanged { v in
+                if !scrubbing {
+                    guard abs(v.translation.width) > abs(v.translation.height),
+                          fits || frames[model.selectedSpaceId]?.insetBy(dx: -4, dy: -10).contains(v.startLocation) == true else { return }
+                    scrubbing = true
+                }
+                let x = v.location.x
+                guard let hit = model.spaceIds.first(where: { id in frames[id].map { x >= $0.minX - 3 && x <= $0.maxX + 3 } ?? false }),
+                      hit != model.selectedSpaceId else { return }
+                withAnimation(.spring(duration: 0.32, bounce: 0.18)) { model.selectedSpaceId = hit }
+            }
+            .onEnded { _ in scrubbing = false }
     }
 
     private func item(_ id: String) -> some View {
