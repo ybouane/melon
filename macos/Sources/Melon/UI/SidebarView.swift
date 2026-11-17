@@ -366,6 +366,15 @@ struct SidebarView: View {
             if let sp = activeSpace {
                 Button("Edit Space…") { editSpace(sp) }
                 Button("Rename Space") { startSpaceRename() }
+                if sp.folder?.ssh != nil || sp.folder?.environmentId != nil {
+                    Divider()
+                    let st = model.remoteConn[sp.id]?.state
+                    if st == .connected || st == .connecting || st == .reconnecting {
+                        Button(st == .connected ? "Disconnect from Server" : "Stop Connecting") { model.disconnectSpace(sp.id) }
+                    } else {
+                        Button("Connect to Server") { model.connectSpace(sp.id) }
+                    }
+                }
             }
             Button("New Space…", action: onNewSpace)
             Divider()
@@ -2848,8 +2857,8 @@ struct RemoteStatusPill: View {
 
     private func showMenu() {
         let menu = NSMenu()
-        menu.addItem(ClosureMenuItem(conn?.state == .connected ? "Reconnect Now" : "Connect", connect))
-        if conn?.state != .disconnected { menu.addItem(ClosureMenuItem("Disconnect", disconnect)) }
+        menu.addItem(ClosureMenuItem(conn?.state == .connected ? "Reconnect Now" : conn?.state == .connecting || conn?.state == .reconnecting ? "Retry Now" : "Connect", connect))
+        if conn?.state != .disconnected { menu.addItem(ClosureMenuItem(busyState ? "Stop Connecting" : "Disconnect", disconnect)) }
         if let d = conn?.detail, conn?.state != .connected, !d.isEmpty {
             menu.addItem(.separator())
             let info = NSMenuItem(title: d, action: nil, keyEquivalent: ""); info.isEnabled = false
@@ -2871,8 +2880,8 @@ struct RemoteStatusPill: View {
         guard let c else { return "Checking…" }
         switch c.state {
         case .connected: return c.host ?? "Connected"
-        case .connecting: return "Connecting…"
-        case .reconnecting: return "Reconnecting…"
+        case .connecting: return step(c) ?? "Connecting…"
+        case .reconnecting: return step(c) ?? "Reconnecting…"
         case .disconnected: return "Disconnected"
         case .offline:
             if let at = c.retryAt {
@@ -2883,6 +2892,12 @@ struct RemoteStatusPill: View {
         }
     }
 
+    /// The step a connection is on ("Installing Melon on the server…"), sent by the Core while it connects.
+    private static func step(_ c: RemoteConn) -> String? {
+        guard let d = c.detail?.trimmingCharacters(in: .whitespaces), !d.isEmpty, d.count <= 60 else { return nil }
+        return d.hasSuffix("…") ? d : d + "…"
+    }
+
     private var tooltip: String {
         guard let c = conn else { return "Checking the connection…" }
         var t = c.via == "environment" ? "Melon runs on \(c.host ?? "the host") and this window connects to it." : "Reached over SSH (\(c.host ?? "host"))."
@@ -2891,8 +2906,10 @@ struct RemoteStatusPill: View {
         return t
     }
 
+    private var busyState: Bool { conn?.state == .connecting || conn?.state == .reconnecting }
+
     var body: some View {
-        let busy = conn?.state == .connecting || conn?.state == .reconnecting
+        let busy = busyState
         // A plain button that pops a native menu: SwiftUI's borderless Menu drops a custom label's dot and capsule.
         Button(action: showMenu) {
             HStack(spacing: 5) {
@@ -2910,8 +2927,18 @@ struct RemoteStatusPill: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .fixedSize()
+        .fixedSize(horizontal: false, vertical: true)
+        .layoutPriority(1)
         .help(tooltip)
+        // Right-click: the connection's own menu, not the sidebar's.
+        .contextMenu {
+            Button(conn?.state == .connected ? "Reconnect Now" : busyState ? "Retry Now" : "Connect", action: connect)
+            if conn?.state != .disconnected { Button(busyState ? "Stop Connecting" : "Disconnect", action: disconnect) }
+            if let d = conn?.detail, conn?.state == .offline, !d.isEmpty {
+                Divider()
+                Text(d)
+            }
+        }
         .onReceive(tick) { if conn?.state == .offline { now = $0 } }
         .accessibilityLabel("Connection: \(Self.label(conn, now: now))")
     }
