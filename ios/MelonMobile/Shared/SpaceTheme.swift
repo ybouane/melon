@@ -4,7 +4,8 @@ import MelonKit
 /// Space colors and backgrounds, following the desktop's `Theme` + `SpaceBackground` (macos/Sources/Melon/UI/ChromeLook.swift)
 /// closely enough that a Space looks like itself on the phone.
 struct SpaceTheme: Equatable {
-    enum Style: Equatable { case flat, gradient, aurora, glass, midnight, paper }
+    /// `liquid` is This Phone's own: the system's Liquid Glass over whatever is behind the drawer.
+    enum Style: Equatable { case flat, gradient, aurora, glass, midnight, paper, liquid }
 
     var accentHex: String?
     var accent2Hex: String?
@@ -29,6 +30,7 @@ struct SpaceTheme: Equatable {
         case "glass": style = .glass
         case "midnight": style = .midnight
         case "paper": style = .paper; isLight = true
+        case "liquid": style = .liquid
         default: style = .flat
         }
         for w in words.dropFirst() {
@@ -45,8 +47,9 @@ struct SpaceTheme: Equatable {
 
     init(space: SyncedSpace) { self.init(accent: space.accent, accent2: space.accent2, background: space.background) }
 
-    static let phone = SpaceTheme(accent: melonGreen, background: "flat dark noise=0.40")
-    static let phoneLight = SpaceTheme(accent: melonGreen, background: "flat light noise=0.30")
+    /// This Phone is neutral (no Space color of its own): graphite on Liquid Glass.
+    static let phone = SpaceTheme(accent: "#A3A6AD", background: "liquid dark")
+    static let phoneLight = SpaceTheme(accent: "#6C6F76", background: "liquid light")
     static let privateBrowsing = SpaceTheme(accent: privateAccent, background: "midnight dark noise=0.35")
 
     var accent: Color { Color(hex: accentHex) ?? Color(hex: Self.melonGreen)! }
@@ -88,6 +91,14 @@ struct SpaceBackgroundView: View {
             case .midnight:
                 LinearGradient(colors: [Color(white: 0.04), theme.frame.opacity(0.9), Color(white: 0.02)],
                                startPoint: .top, endPoint: .bottom)
+            case .liquid:
+                if reduceTransparency {
+                    theme.frame
+                } else {
+                    Color.clear
+                        .glassEffect(.clear.tint(theme.isLight ? Color.white.opacity(0.45) : Color.black.opacity(0.5)),
+                                     in: .rect(cornerRadius: 34, style: .continuous))
+                }
             case .glass:
                 MeshSurface(theme: theme)
                 if reduceTransparency {
@@ -97,7 +108,7 @@ struct SpaceBackgroundView: View {
                     theme.frame.opacity(theme.glassTint)
                 }
             }
-            if theme.style != .glass {
+            if theme.style != .glass && theme.style != .liquid {
                 GrainOverlay(opacity: grainOpacity)
             }
         }

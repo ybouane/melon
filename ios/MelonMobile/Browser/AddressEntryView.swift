@@ -202,7 +202,7 @@ struct AddressEntryView: View {
             }
             .padding(.horizontal, 16)
             .frame(minHeight: 52)
-            .glassEffect(.regular.tint(theme.style == .flat && model.isPhoneSelected ? nil : theme.controlTint).interactive(), in: .capsule)
+            .glassEffect(.regular.tint(theme.style == .liquid ? nil : theme.controlTint).interactive(), in: .capsule)
 
             if model.currentPage != nil || model.route != nil {
                 Button("Cancel") { cancel() }
