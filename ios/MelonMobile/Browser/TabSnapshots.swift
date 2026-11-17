@@ -69,6 +69,9 @@ final class TabSnapshots {
         }
     }
 
+    /// Puts back a picture kept elsewhere (a tab brought back by Undo).
+    func put(_ image: UIImage, for id: String, persist: Bool) { store(image, for: id, persist: persist) }
+
     private func store(_ image: UIImage, for id: String, persist: Bool) {
         images[id] = image
         missing.remove(id)

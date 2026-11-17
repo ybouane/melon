@@ -115,7 +115,7 @@ struct AddressEntryView: View {
         .onAppear {
             if !model.addressOpensNewTab, let url = model.currentPage?.url { text = url.absoluteString } else { text = "" }
             highlighted = 0
-            focused = true
+            focused = !model.isDrawerPresented
         }
         .onChange(of: text) { highlighted = 0 }
         .onChange(of: model.addressFocusToken) {

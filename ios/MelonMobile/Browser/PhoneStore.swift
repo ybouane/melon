@@ -117,6 +117,11 @@ final class PhoneStore {
     }
 
     func closeTab(id: String) { tabs.removeAll { $0.id == id } }
+    /// Brings back a closed tab as it was (Undo).
+    func reinsert(_ tab: LocalTab) {
+        guard !tabs.contains(where: { $0.id == tab.id }) else { return }
+        tabs.append(tab)
+    }
     func closeAllTabs() { tabs.removeAll { !$0.pinned } }
 
     func moveTab(id: String, before other: String?) {

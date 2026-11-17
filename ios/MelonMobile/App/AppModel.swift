@@ -49,6 +49,11 @@ final class AppModel {
     }
     var isDrawerPresented = false {
         willSet { if newValue && !isDrawerPresented { snapshotCurrentPage() } }
+        // The tab left showing (a neighbour of a closed one keeps its place while the drawer is up) counts as used.
+        didSet {
+            guard oldValue, !isDrawerPresented else { return }
+            if let ref = currentRef { touch(ref) }
+        }
     }
     var isAddressEntryActive = true
     /// The address field edits the current page (`false`) or opens a new tab (`true`).
@@ -60,6 +65,8 @@ final class AppModel {
     var pendingPairURL: String?
 
     private(set) var privateTabs: [LocalTab] = []
+    /// The tab the carousel closed last, offered back by the drawer's Undo toast for a few seconds.
+    private(set) var recentlyClosed: ClosedTab?
     private(set) var isPrivateActive = false
     @ObservationIgnored private var privateStore = WKWebsiteDataStore.nonPersistent()
 
@@ -224,15 +231,17 @@ final class AppModel {
 
     // MARK: - Navigation
 
-    func open(_ ref: TabRef) {
+    /// Shows a tab. `touch` marks it as just used, which moves it to the front of the drawer's newest-first carousel;
+    /// a tab shown only because its neighbour closed (or brought back by Undo) keeps its place.
+    func open(_ ref: TabRef, touch: Bool = true) {
         guard exists(ref) || pages[ref] != nil else { return }
         route = .web(ref)
         isAddressEntryActive = false
         switch ref {
-        case .phone(let id): selectedSpaceId = Self.phoneSpaceId; phone.updateTab(id: id, touched: true)
+        case .phone(let id): selectedSpaceId = Self.phoneSpaceId; if touch { phone.updateTab(id: id, touched: true) }
         case .privateTab(let id):
             selectedSpaceId = Self.privateSpaceId
-            if let i = privateTabs.firstIndex(where: { $0.id == id }) { privateTabs[i].lastOpened = .now }
+            if touch, let i = privateTabs.firstIndex(where: { $0.id == id }) { privateTabs[i].lastOpened = .now }
         case .synced(let id): if let s = directory.tab(id: id)?.spaceId { selectedSpaceId = s }
         }
         page(for: ref).loadIfNeeded(url(for: ref))
@@ -261,7 +270,9 @@ final class AppModel {
         route = nil
         addressOpensNewTab = true
         isAddressEntryActive = true
-        addressFocusToken += 1
+        // Under the drawer (its last tab just closed) the keyboard would come up over it; the field takes focus when
+        // the drawer goes away.
+        if !isDrawerPresented { addressFocusToken += 1 }
     }
 
     func submit(_ text: String) {
@@ -318,10 +329,53 @@ final class AppModel {
             // Arc Search: closing a tab shows its neighbour, or the fresh search when it was the last.
             let rest = order.filter { $0 != ref }
             if let i = order.firstIndex(of: ref), !rest.isEmpty {
-                open(rest[min(i, rest.count - 1)])
+                open(rest[min(i, rest.count - 1)], touch: false)
             } else {
                 goHome()
             }
+        }
+    }
+
+    /// Closes a This Phone or private tab and keeps it (with its picture) so the drawer can offer Undo.
+    func closeWithUndo(_ ref: TabRef) {
+        let tab: LocalTab?
+        switch ref {
+        case .phone(let id): tab = phone.tabs.first { $0.id == id }
+        case .privateTab(let id): tab = privateTabs.first { $0.id == id }
+        case .synced: tab = nil
+        }
+        guard var tab else { close(ref); return }
+        // Private tabs keep their title only on the live page; carry it over so Undo shows the same card.
+        let title = self.title(for: ref)
+        if !title.isEmpty { tab.title = title }
+        let closed = ClosedTab(tab: tab, isPrivate: ref.isPrivate, snapshot: snapshots.image(for: tab.id), wasCurrent: currentRef == ref)
+        close(ref)
+        recentlyClosed = closed
+    }
+
+    /// Puts the last closed tab back where it was (same id, order and recency), showing it again if it was current.
+    func undoClose() {
+        guard let c = recentlyClosed else { return }
+        recentlyClosed = nil
+        if c.isPrivate {
+            guard isPrivateActive, !privateTabs.contains(where: { $0.id == c.tab.id }) else { return }
+            privateTabs.append(c.tab)
+        } else {
+            phone.reinsert(c.tab)
+        }
+        if let img = c.snapshot { snapshots.put(img, for: c.tab.id, persist: !c.isPrivate) }
+        if c.wasCurrent { open(c.isPrivate ? .privateTab(c.tab.id) : .phone(c.tab.id), touch: false) }
+    }
+
+    func dismissUndo(_ id: UUID? = nil) {
+        if id == nil || recentlyClosed?.id == id { recentlyClosed = nil }
+    }
+
+    private func touch(_ ref: TabRef) {
+        switch ref {
+        case .phone(let id): phone.updateTab(id: id, touched: true)
+        case .privateTab(let id): if let i = privateTabs.firstIndex(where: { $0.id == id }) { privateTabs[i].lastOpened = .now }
+        case .synced: break
         }
     }
 
@@ -376,6 +430,7 @@ final class AppModel {
     func exitPrivate() {
         for t in privateTabs { pages.removeValue(forKey: .privateTab(t.id)); lru.removeAll { $0 == .privateTab(t.id) } }
         privateTabs.removeAll()
+        if recentlyClosed?.isPrivate == true { recentlyClosed = nil }
         snapshots.removePrivate()
         isPrivateActive = false
         if currentRef?.isPrivate == true { route = nil }
@@ -468,4 +523,13 @@ extension AppModel: WebPageHost {
     func page(_ page: WebPage, didStart download: WKDownload) {
         downloads.track(download)
     }
+}
+
+/// A tab closed from the carousel, kept until the Undo toast goes away.
+struct ClosedTab: Identifiable {
+    var id = UUID()
+    var tab: LocalTab
+    var isPrivate: Bool
+    var snapshot: UIImage?
+    var wasCurrent: Bool
 }
