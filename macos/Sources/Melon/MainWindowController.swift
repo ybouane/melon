@@ -848,6 +848,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if CommandLine.arguments.contains("--melon-test-fullscreen") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { [weak self] in self?.runFullScreenTest() }
         }
+        // Dev: --melon-test-video-fullscreen puts the page in full screen and takes it out again, once from a
+        // normal window and once from a window already in full screen, logging the window's state each time.
+        if CommandLine.arguments.contains("--melon-test-video-fullscreen") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in self?.runVideoFullScreenTest() }
+        }
         // Dev: --melon-test-quithud shows the "Hold ⌘Q to Quit" notice without quitting (screenshots).
         if CommandLine.arguments.contains("--melon-test-quithud") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { QuitConfirm.showTestHUD() }
@@ -999,6 +1004,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private var htmlFullscreenActive = false
     private var htmlFullscreenSidebarWasCollapsed = false
+    /// True when the video put the window into full screen, so leaving the video should leave it too.
+    /// A window that was already full screen stays full screen when the video exits.
+    private var htmlFullscreenOwnsWindow = false
     /// HTML5 `element.requestFullscreen()` — hide the chrome (collapse the sidebar) and present the window
     /// fullscreen so the page fills the screen, matching a normal browser.
     private func enterHTMLFullscreen() {
@@ -1009,13 +1017,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // Make the page's content card fill the window edge-to-edge (no header/inset) so the fullscreen
         // ELEMENT fills the screen — not just the window switching to fullscreen with chrome still around it.
         browser.hostView?.setHTMLFullscreen(browser.activeTabId)
-        if window?.styleMask.contains(.fullScreen) == false { window?.toggleFullScreen(nil) }
+        htmlFullscreenOwnsWindow = window?.styleMask.contains(.fullScreen) == false
+        if htmlFullscreenOwnsWindow { window?.toggleFullScreen(nil) }
     }
     private func exitHTMLFullscreen() {
         guard htmlFullscreenActive else { return }
         htmlFullscreenActive = false
         browser.hostView?.setHTMLFullscreen(nil)
-        if window?.styleMask.contains(.fullScreen) == true { window?.toggleFullScreen(nil) }
+        if htmlFullscreenOwnsWindow, window?.styleMask.contains(.fullScreen) == true { window?.toggleFullScreen(nil) }
+        htmlFullscreenOwnsWindow = false
         sidebarItem?.animator().isCollapsed = htmlFullscreenSidebarWasCollapsed
     }
 
@@ -1286,6 +1296,36 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let step = mini.frame.minX - close.frame.minX
         for (i, b) in [close, mini, zoom].enumerated() {
             b.setFrameOrigin(NSPoint(x: Theme.chromeLeading + CGFloat(i) * step, y: (barHeight - b.frame.height) / 2))
+        }
+    }
+    /// Dev (`--melon-test-video-fullscreen`): page full screen in and out, from a normal window then from a full screen one.
+    private func runVideoFullScreenTest() {
+        func state(_ when: String) {
+            let line = "video-fullscreen test \(when): window fullScreen=\(window?.styleMask.contains(.fullScreen) == true ? 1 : 0)\n"
+            NSLog("[Melon] %@", line)
+            if let out = Self.argValue("--melon-test-out"), let h = FileHandle(forWritingAtPath: out) ?? {
+                FileManager.default.createFile(atPath: out, contents: nil); return FileHandle(forWritingAtPath: out) }() {
+                h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
+            }
+        }
+        func page(_ js: String, gesture: Bool) {
+            guard let id = browser.activeTabId, let host = browser.host(for: id) else { return }
+            if gesture { host.evaluateJSWithGesture(js) { _ in } } else { host.evaluateJS(js) { _ in } }
+        }
+        let enter = "document.documentElement.requestFullscreen().then(()=>({ok:1}),e=>({err:String(e)}))"
+        let exit = "document.exitFullscreen().then(()=>({ok:1}),e=>({err:String(e)}))"
+        func step(_ after: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + after, execute: f) }
+        state("A start")
+        page(enter, gesture: true)
+        step(3) { state("A page full screen (expect 1)"); page(exit, gesture: false)
+            step(3) { state("A page left (expect 0)")
+                self.window?.toggleFullScreen(nil)
+                step(3) { state("B window full screen (expect 1)"); page(enter, gesture: true)
+                    step(3) { state("B page full screen (expect 1)"); page(exit, gesture: false)
+                        step(3) { state("B page left (expect 1)") }
+                    }
+                }
+            }
         }
     }
     /// Dev (`--melon-test-fullscreen`): full screen in and out, logging where the title bar is at each step.
