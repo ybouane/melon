@@ -8,13 +8,12 @@ struct DrawerView: View {
     @Environment(\.colorScheme) private var systemScheme
 
     var body: some View {
-        @Bindable var model = model
         let theme = model.theme(for: model.selectedSpaceId, system: systemScheme)
         ZStack {
             SpaceBackgroundView(theme: theme)
                 .id(model.selectedSpaceId)
                 .transition(.opacity)
-            TabView(selection: $model.selectedSpaceId) {
+            TabView(selection: pageSelection) {
                 ForEach(model.spaceIds, id: \.self) { id in
                     SpacePage(spaceId: id)
                         .tag(id)
@@ -22,18 +21,27 @@ struct DrawerView: View {
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
+            // The pager is a scroll view too: its edge effect would blur each page's own header bar.
+            .scrollEdgeEffectHidden(true, for: .all)
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: model.selectedSpaceId)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .safeAreaBar(edge: .bottom, spacing: 0) {
             SpaceSelector()
                 .environment(\.colorScheme, theme.colorScheme)
         }
-        .onChange(of: model.selectedSpaceId) { Haptics.select() }
+        .onChange(of: model.selectedSpaceId) { if model.isDrawerPresented { Haptics.select() } }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .presentationBackground(.clear)
         .presentationCornerRadius(34)
         .appSheets(when: true)
+    }
+
+    /// The paged view writes its previous page back when its pages change or the drawer goes away (a New Tab in
+    /// Private, entering Private): only a swipe while the drawer is up may change the selected Space.
+    private var pageSelection: Binding<String> {
+        Binding(get: { model.selectedSpaceId },
+                set: { id in if model.isDrawerPresented, model.spaceIds.contains(id) { model.selectedSpaceId = id } })
     }
 }
 
@@ -46,10 +54,10 @@ private struct SpacePage: View {
     @State private var splitPicker: String?
 
     var body: some View {
-        if spaceId == AppModel.phoneSpaceId {
-            phonePage
-        } else {
-            listPage
+        switch spaceId {
+        case AppModel.phoneSpaceId: phonePage
+        case AppModel.privateSpaceId: privatePage
+        default: listPage
         }
     }
 
@@ -58,10 +66,7 @@ private struct SpacePage: View {
             VStack(alignment: .leading, spacing: 18) {
                 SpaceHeader(spaceId: spaceId)
                     .padding(.top, 22)
-                switch spaceId {
-                case AppModel.privateSpaceId: privateContent
-                default: syncedContent
-                }
+                syncedContent
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
@@ -72,28 +77,38 @@ private struct SpacePage: View {
 
     // MARK: This Phone
 
-    /// This Phone: favorites and pinned tabs up top, then every other tab as a vertical carousel, newest first.
+    /// This Phone: favorites and pinned tabs up top, then every other tab as a vertical carousel, newest first. The
+    /// header stays put as a bar; the cards scroll under it through the system's soft edge.
     private var phonePage: some View {
         let tabs = model.phone.sortedTabs
         let pinned = tabs.filter(\.pinned)
         let recent = tabs.filter { !$0.pinned }.sorted { $0.lastOpened > $1.lastOpened }
-        return VStack(alignment: .leading, spacing: 14) {
+        return VStack(spacing: 0) {
+            pageBar(count: recent.count, showsArchive: !model.phone.archive.isEmpty)
+            TabCarousel(tabs: recent) {
+                if !model.phone.favorites.isEmpty {
+                    FavoritesStrip(favorites: model.phone.favorites)
+                }
+                if !pinned.isEmpty {
+                    PinnedChips(tabs: pinned)
+                }
+            }
+        }
+        .onAppear { model.snapshots.prune(keeping: Set(model.phone.tabs.map(\.id))) }
+    }
+
+    /// The Space's name and menu, then the tab count with Archive and New Tab.
+    private func pageBar(count: Int, showsArchive: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
             SpaceHeader(spaceId: spaceId)
-                .padding(.top, 22)
-            if !model.phone.favorites.isEmpty {
-                FavoritesStrip(favorites: model.phone.favorites)
-            }
-            if !pinned.isEmpty {
-                PinnedChips(tabs: pinned)
-            }
             HStack(spacing: 10) {
-                Text(recent.isEmpty ? "TABS" : "TABS · \(recent.count)")
+                Text(count == 0 ? "TABS" : "TABS · \(count)")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .tracking(0.6)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                if !model.phone.archive.isEmpty {
+                if showsArchive {
                     Button { model.sheet = .archive } label: {
                         Label("Archive", systemImage: "archivebox").font(.subheadline)
                     }
@@ -114,35 +129,35 @@ private struct SpacePage: View {
                 .glassEffect(.regular.interactive(), in: .capsule)
             }
             .padding(.horizontal, 6)
-            if recent.isEmpty {
-                ContentUnavailableView("No Open Tabs", systemImage: "square.on.square",
-                                       description: Text("Pages you open on this phone show up here, newest first."))
-                    .frame(maxHeight: .infinity)
-            } else {
-                PhoneTabCarousel(tabs: recent)
-            }
         }
         .padding(.horizontal, 16)
-        .onAppear { model.snapshots.prune(keeping: Set(model.phone.tabs.map(\.id))) }
+        .padding(.top, 22)
+        .padding(.bottom, 10)
     }
 
     // MARK: Private
 
-    @ViewBuilder private var privateContent: some View {
-        DrawerSection(title: "Private tabs") {
-            ForEach(model.privateTabs) { PrivateTabRow(tab: $0) }
-            NewTabRow(spaceId: spaceId)
-        }
-        Button(role: .destructive) { model.exitPrivate(); model.isDrawerPresented = false } label: {
-            Label("Close Private Browsing", systemImage: "xmark")
-                .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.glass)
-        .controlSize(.large)
-        Text("Private tabs aren't saved, synced or added to history. Closing them clears their cookies and website data.")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
+    /// Private: the same carousel, pictures kept in memory only; a note and the way out above the cards.
+    private var privatePage: some View {
+        let recent = model.privateTabs.sorted { $0.lastOpened > $1.lastOpened }
+        return VStack(spacing: 0) {
+            pageBar(count: recent.count, showsArchive: false)
+            TabCarousel(tabs: recent, isPrivate: true) {
+            HStack(alignment: .center, spacing: 12) {
+                Text("Not saved, synced or added to history. Closing Private Browsing clears its cookies and website data.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button(role: .destructive) { model.exitPrivate(); model.isDrawerPresented = false } label: {
+                    Text("Close All").font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.glass)
+                .accessibilityLabel("Close Private Browsing")
+            }
             .padding(.horizontal, 6)
+            }
+        }
     }
 
     // MARK: Synced
@@ -377,26 +392,6 @@ private struct RowChrome<Leading: View, Trailing: View>: View {
                     .glassEffect(.regular, in: .rect(cornerRadius: 12, style: .continuous))
             }
         }
-    }
-}
-
-private struct PrivateTabRow: View {
-    var tab: LocalTab
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let ref = TabRef.privateTab(tab.id)
-        Button {
-            model.open(ref)
-            model.isDrawerPresented = false
-        } label: {
-            RowChrome(title: tab.title.isEmpty ? URLInput.display(URL(string: tab.url)) : tab.title, selected: model.currentRef == ref) {
-                Image(systemName: "eye.slash").foregroundStyle(.secondary)
-            } trailing: {
-                closeButton { model.close(ref) }
-            }
-        }
-        .buttonStyle(.plain)
     }
 }
 
