@@ -50,6 +50,9 @@ final class OmniSearch: ObservableObject {
     var provider: ((String) async -> [CommandCandidate])?
     /// Host-supplied search suggestions (nil when they are off, e.g. in a private window).
     var suggest: ((String) async -> [String])?
+    /// The Space's search engines for tab-to-search, and how to search one of them (nil when unavailable).
+    var engines: [KeywordEngine] = []
+    var engineSearchURL: ((KeywordEngine, String) -> URL?)?
     private var task: Task<Void, Never>?
     private var suggestTask: Task<Void, Never>?
 
@@ -75,6 +78,75 @@ final class OmniSearch: ObservableObject {
             let r = await provider(trimmed)
             guard !Task.isCancelled else { return }
             self?.fileResults = r
+        }
+    }
+}
+
+/// A search engine you can search directly from the command bar: type the start of its keyword or name, press Tab.
+/// Chrome keeps the list per Space (its own engines plus the site searches it detects as you browse).
+struct KeywordEngine: Equatable {
+    var name: String
+    var keyword: String
+    var faviconURL: String?
+    var isDefault = false
+    /// Found by Chrome on a site (OpenSearch or a search form) rather than built in or added by you.
+    var detected = false
+    /// Melon's own results page (`%s` = the query) for an engine Chrome doesn't list (ungoogled Chromium has no Google).
+    var fallbackTemplate: String? = nil
+
+    init(name: String, keyword: String, faviconURL: String? = nil, isDefault: Bool = false, detected: Bool = false) {
+        self.name = name; self.keyword = keyword; self.faviconURL = faviconURL; self.isDefault = isDefault; self.detected = detected
+    }
+
+    init?(_ d: [String: Any]) {
+        guard let name = d["name"] as? String, let kw = d["keyword"] as? String, !name.isEmpty, !kw.isEmpty else { return nil }
+        self.init(name: name, keyword: kw, faviconURL: (d["faviconURL"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                  isDefault: d["isDefault"] as? Bool ?? false, detected: d["detected"] as? Bool ?? false)
+    }
+
+    /// Chrome's list for tab-to-search: its placeholder "No Search" left out, and the engines Melon's settings offer added
+    /// when Chrome doesn't have them.
+    static func list(chrome: [[String: Any]]) -> [KeywordEngine] {
+        var out = chrome.compactMap(KeywordEngine.init).filter { $0.keyword != "nosearch" }
+        let melon: [(String, String, String)] = [
+            ("Google", "google.com", "https://www.google.com/search?q=%s"),
+            ("Bing", "bing.com", "https://www.bing.com/search?q=%s"),
+            ("DuckDuckGo", "duckduckgo.com", "https://duckduckgo.com/?q=%s"),
+            ("Brave", "search.brave.com", "https://search.brave.com/search?q=%s"),
+        ]
+        for (name, kw, template) in melon where !out.contains(where: { $0.keyword.lowercased() == kw }) {
+            var e = KeywordEngine(name: name, keyword: kw, faviconURL: "https://\(kw)/favicon.ico")
+            e.fallbackTemplate = template
+            out.append(e)
+        }
+        return out
+    }
+
+    /// The results page from `fallbackTemplate`, for engines Chrome doesn't know.
+    func fallbackURL(_ q: String) -> URL? {
+        guard let t = fallbackTemplate else { return nil }
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&+=?#")
+        return URL(string: t.replacingOccurrences(of: "%s", with: q.addingPercentEncoding(withAllowedCharacters: allowed) ?? q))
+    }
+
+    /// The engine the typed text points at: the start of its keyword (with or without "www."), of its name, or of a
+    /// word in its name. Needs two characters and no spaces. An exact keyword wins, then built-in engines over detected
+    /// ones, then the shortest keyword.
+    static func match(_ text: String, in engines: [KeywordEngine]) -> KeywordEngine? {
+        let q = text.trimmingCharacters(in: .whitespaces).lowercased()
+        guard q.count >= 2, !q.contains(" ") else { return nil }
+        func bare(_ k: String) -> String { let k = k.lowercased(); return k.hasPrefix("www.") ? String(k.dropFirst(4)) : k }
+        let hits = engines.filter { e in
+            let name = e.name.lowercased()
+            return bare(e.keyword).hasPrefix(q) || e.keyword.lowercased().hasPrefix(q) || name.hasPrefix(q)
+                || name.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).contains { $0.hasPrefix(q) }
+        }
+        return hits.min { a, b in
+            let ax = bare(a.keyword) == q || a.keyword.lowercased() == q, bx = bare(b.keyword) == q || b.keyword.lowercased() == q
+            if ax != bx { return ax }
+            if a.detected != b.detected { return !a.detected }
+            return a.keyword.count < b.keyword.count
         }
     }
 }
@@ -215,6 +287,8 @@ private struct CommandBarView: View {
     /// highlight onto something else. nil = the first row.
     @State private var selKey: String?
     @State private var keyMonitor: Any?
+    /// Tab-to-search: the engine the query goes to (Tab picked it), nil for the usual mixed results.
+    @State private var engineMode: KeywordEngine?
     @FocusState private var focused: Bool
     @ObservedObject private var searchObserver: OmniSearch
 
@@ -249,15 +323,44 @@ private struct CommandBarView: View {
         }
         .onAppear {
             text = initialText
-            search?.query(initialText)
+            // Test: "duc\tcats" = type "duc", press Tab (tab-to-search), type "cats".
+            if CommandLine.arguments.contains("--melon-test-cmdbar"), let tab = initialText.firstIndex(of: "\t") {
+                engineMode = KeywordEngine.match(String(initialText[..<tab]), in: search?.engines ?? [])
+                text = String(initialText[initialText.index(after: tab)...])
+            }
+            search?.query(text)
             DispatchQueue.main.async { focused = true }
-            let t = $text, s = $selKey
+            let t = $text, s = $selKey, em = $engineMode
             if CommandLine.arguments.contains("--melon-test-cmdbar") {   // the rows as ranked, once late results are in
+                let engines = search?.engines ?? []
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                    NSLog("[Melon] cmdbar-rows: %@", self.rows(for: t.wrappedValue).map { "\($0.role):\($0.candidate.title)" }.joined(separator: " · "))
+                    let line = "cmdbar-rows: [\(initialText.replacingOccurrences(of: "\t", with: "⇥"))] engines=\(engines.map { "\($0.name)/\($0.keyword)\($0.detected ? "*" : "")" }.joined(separator: ",")) "
+                        + "tabHint=\(KeywordEngine.match(t.wrappedValue, in: engines)?.name ?? "-") mode=\(em.wrappedValue?.name ?? "-") "
+                        + self.rows(for: t.wrappedValue).map { "\($0.role):\($0.candidate.title)\($0.candidate.url.map { " <\($0)>" } ?? "")" }
+                            .joined(separator: " · ")
+                    NSLog("[Melon] %@", line)
+                    if let out = ProcessInfo.processInfo.environment["MELON_TEST_OUT"] {
+                        let h = FileHandle(forWritingAtPath: out) ?? { FileManager.default.createFile(atPath: out, contents: nil)
+                            return FileHandle(forWritingAtPath: out) }()
+                        h?.seekToEndOfFile(); h?.write(Data((line + "\n").utf8)); try? h?.close()
+                    }
                 }
             }
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+                // Tab-to-search: Tab on text that names an engine searches that engine instead; Delete on an empty
+                // query goes back to the usual results.
+                let plain = e.modifierFlags.intersection([.option, .command, .shift, .control]).isEmpty
+                if e.keyCode == 48, plain, em.wrappedValue == nil,
+                   let engine = KeywordEngine.match(t.wrappedValue, in: self.search?.engines ?? []) {
+                    em.wrappedValue = engine
+                    t.wrappedValue = ""
+                    A11y.announce("Search \(engine.name)")
+                    return nil
+                }
+                if e.keyCode == 51, plain, em.wrappedValue != nil, t.wrappedValue.isEmpty {
+                    em.wrappedValue = nil
+                    return nil
+                }
                 // ⌥⏎ / ⌘⏎ / ⇧⏎ are caught HERE rather than via onKeyPress/onSubmit: the focused text field (and,
                 // for ⌘, the menu key-equivalent path) swallow a modified Return before SwiftUI sees it —
                 // which is why ⌘⏎ never fired and ⌥⏎ was flaky. Run the HIGHLIGHTED row (a URL, a file, OR a
@@ -271,13 +374,21 @@ private struct CommandBarView: View {
             }
         }
         .onDisappear { if let m = keyMonitor { NSEvent.removeMonitor(m); keyMonitor = nil } }
-        .onChange(of: text) { _ in selKey = nil; search?.query(text) }
+        .onChange(of: text) { _ in
+            selKey = nil
+            // Typing a whole keyword and a space picks that engine, as in Chrome.
+            if engineMode == nil, text.hasSuffix(" "), let e = search?.engines.first(where: {
+                $0.keyword.caseInsensitiveCompare(String(text.dropLast())) == .orderedSame }) {
+                engineMode = e; text = ""; return
+            }
+            if engineMode == nil { search?.query(text) }
+        }
         // Combobox behaviour for VoiceOver: speak the suggestion that Up/Down highlights.
         .onChange(of: selKey) { _ in
             let r = allRows
             if !r.isEmpty { let i = Self.index(of: selKey, in: r); A11y.announce("\(r[i].candidate.title), \(r[i].hint), \(i + 1) of \(r.count)") }
         }
-        .onExitCommand(perform: onCancel)
+        .onExitCommand { if engineMode != nil { engineMode = nil; text = "" } else { onCancel() } }
     }
 
     private static func index(of key: String?, in rows: [BarRow]) -> Int {
@@ -309,12 +420,30 @@ private struct CommandBarView: View {
             HStack(spacing: 12) {
                 Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.textMuted)
                     .frame(width: 22)
-                TextField("Search or enter address…", text: $text)   // only shown while empty, i.e. when typing a new address
+                if let engine = engineMode {
+                    EngineChip(engine: engine)
+                        .transition(.scale(scale: 0.85).combined(with: .opacity))
+                }
+                TextField(engineMode == nil ? "Search or enter address…" : "Search…", text: $text)   // only shown while empty
                     .textFieldStyle(.plain).font(.system(size: 20)).foregroundStyle(Theme.text)
                     .focused($focused).onSubmit(runSelected)
-                    .accessibilityLabel(mode == .newTab ? "Search or enter address" : "Edit address")
-                    .accessibilityHint("Type, then use Up and Down to choose a suggestion and Return to open it. Escape closes.")
+                    .accessibilityLabel(engineMode.map { "Search \($0.name)" } ?? (mode == .newTab ? "Search or enter address" : "Edit address"))
+                    .accessibilityHint(engineMode == nil
+                        ? "Type, then use Up and Down to choose a suggestion and Return to open it. Tab searches a site you name. Escape closes."
+                        : "Type, then Return to search. Delete on an empty field goes back.")
+                if engineMode == nil, let engine = KeywordEngine.match(text, in: search?.engines ?? []) {
+                    HStack(spacing: 8) {
+                        Text("Search \(engine.name)").font(.system(size: 14)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                        Text("Tab").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textMuted)
+                            .padding(.horizontal, 7).padding(.vertical, 3)
+                            .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    }
+                    .fixedSize()
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Press Tab to search \(engine.name)")
+                }
             }
+            .animation(.snappy(duration: 0.18), value: engineMode)
             .padding(.horizontal, 20).frame(height: 62)
 
             let rows = allRows
@@ -396,6 +525,14 @@ private struct CommandBarView: View {
     /// The ranked rows for a query (OmniRanking has the rules), made into runnable rows. Takes the query as a parameter
     /// (not `self.text`) so the ⌥⏎/⌘⏎ key monitor can recompute them with the LIVE text without a stale `self`.
     private func rows(for query: String) -> [BarRow] {
+        if let engine = engineMode {
+            let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !q.isEmpty, let url = search?.engineSearchURL?(engine, q) else { return [] }
+            return [BarRow(key: "engine:\(engine.keyword)", role: .search,
+                           candidate: CommandCandidate(icon: "magnifyingglass", faviconURL: engine.faviconURL, title: q, subtitle: "",
+                                                       url: url.absoluteString, run: { onRun(url) }),
+                           hint: "Search \(engine.name)")]
+        }
         let canAsk = onAsk != nil && Prefs.shared.askURL("q") != nil
         let ranked = OmniRanking.rank(.init(query: query, tabs: tabs, history: history, commands: commands,
                                             files: searchObserver.fileResults, suggestions: searchObserver.suggestions,
@@ -436,6 +573,25 @@ private struct CommandBarView: View {
         activate(rows[Self.index(of: selKey, in: rows)])
     }
     private func activate(_ r: BarRow) { onPick(r.candidate.run) }
+}
+
+/// The engine a tab-to-search query goes to, in the input row (Arc's chip).
+private struct EngineChip: View {
+    let engine: KeywordEngine
+    var body: some View {
+        HStack(spacing: 6) {
+            if let s = engine.faviconURL, let url = URL(string: s) {
+                AsyncImage(url: url) { $0.resizable().scaledToFit() } placeholder: { Color.clear }
+                    .frame(width: 14, height: 14).clipShape(RoundedRectangle(cornerRadius: 3))
+            }
+            Text(engine.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+        }
+        .padding(.horizontal, 12).frame(height: 32)
+        .background(Theme.elevated, in: Capsule())
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Searching \(engine.name)")
+    }
 }
 
 private struct SectionHeader: View {

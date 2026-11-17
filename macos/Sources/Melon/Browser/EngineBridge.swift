@@ -227,6 +227,13 @@ final class EngineBridge {
     @objc optional func webApps(forProfileId profileId: String) -> [[String: Any]]
     @objc optional func webAppId(forURL url: String, profileId: String) -> String?
     @objc optional func uninstallWebApp(_ appId: String, profileId: String, completion: @escaping (Bool) -> Void)
+    /// Chrome's search engines for a profile: prepopulated plus the site searches it detected while browsing.
+    /// `[{name, keyword, faviconURL, isDefault, active, detected}]`; empty until Chrome's engine list has loaded.
+    @objc(searchEnginesForProfileId:) optional func searchEngines(forProfileId profileId: String) -> [[String: Any]]
+    /// The results page for `terms` on the engine with `keyword`, filled in by Chrome. `use` turns on an engine Chrome
+    /// detected on its own.
+    @objc(searchURLForKeyword:terms:profileId:use:) optional func searchURL(forKeyword keyword: String, terms: String,
+                                                                           profileId: String, use: Bool) -> String?
     /// One-time import of legacy Keychain-store logins into a Space's Chrome login DB. Entries are
     /// `{origin, username, password}` (or `{origin, blocked:"1"}` for a "never save" site). Returns #queued.
     @objc optional func importPasswords(_ entries: [[String: String]], intoProfileId profileId: String) -> Int

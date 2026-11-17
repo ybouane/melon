@@ -810,6 +810,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// The engine hooks are process-wide, so they're installed once and act on whichever window is in front.
     func applyInitialLayout() {
         applyWindowLayout()
+        // Chrome loads its search engine list on first use; start it now so ⌘T can offer tab-to-search right away.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self else { return }
+            let sid = self.browser.currentSpaceId ?? self.model.activeSpaceId
+            _ = EngineBridge.shared.engine?.searchEngines?(forProfileId: sid.flatMap { SpaceProfiles.map[$0] } ?? sid ?? "default")
+        }
         // Dev: --melon-open-settings pops the Settings window (to screenshot the appearance picker).
         if CommandLine.arguments.contains("--melon-open-settings") {
             let pane = Self.argValue("--melon-settings-pane").flatMap(SettingsDialog.Pane.init(rawValue:))
@@ -1783,6 +1789,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             action("printer", "Print Page") { [weak self] in self?.printCommand(nil) }
             action("clock.arrow.circlepath", "Show History") { [weak self] in self?.browser.newTab(url: URL(string: "melon://history")) }
             action("gearshape", "Open Settings") { [weak self] in self?.showSettingsCommand(nil) }
+            action("magnifyingglass", "Manage Search Engines") { [weak self] in
+                self?.browser.newTab(url: URL(string: "chrome://settings/searchEngines"))
+            }
             action("arrow.clockwise", "Reload Page") { [weak self] in self?.browser.reload() }
         }
 
@@ -1799,6 +1808,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     CommandCandidate(icon: "doc.text", title: (path as NSString).lastPathComponent, subtitle: path,
                                      kind: .file, run: { [weak self] in self?.openTool("editor", params: ["path": path]) })
                 }
+            }
+        }
+
+        // Tab-to-search: the Space's search engines, as Chrome keeps them (its own plus the site searches it found).
+        if let engine = EngineBridge.shared.engine, engine.searchEngines != nil {
+            let sid = browser.currentSpaceId ?? model.activeSpaceId
+            let pid = sid.flatMap { SpaceProfiles.map[$0] } ?? sid ?? "default"
+            omni.engines = KeywordEngine.list(chrome: engine.searchEngines?(forProfileId: pid) ?? [])
+            let remember = !isPrivate
+            omni.engineSearchURL = { e, q in
+                if e.fallbackTemplate != nil { return e.fallbackURL(q) }
+                return engine.searchURL?(forKeyword: e.keyword, terms: q, profileId: pid, use: remember).flatMap(URL.init(string:))
             }
         }
 
