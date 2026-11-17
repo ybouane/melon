@@ -1179,9 +1179,11 @@ private struct SpaceSwitcher: View {
     var rename: (Space) -> Void
     var delete: (Space) -> Void
 
-    private let slot: CGFloat = 32
+    private let slot: CGFloat = 34
     /// With many Spaces the tiles shrink down to this before the row starts scrolling.
-    private let minSlot: CGFloat = 20
+    private let minSlot: CGFloat = 28
+    /// The least room between two tiles, so the row never looks packed (and a tile's badges have room).
+    private let minGap: CGFloat = 6
     private let sideW: CGFloat = 30   // New Space on the right, and the same room on the left so the row stays centred
 
     /// Arc-style name bubble: the Space under the pointer, and the one whose name is showing.
@@ -1213,9 +1215,9 @@ private struct SpaceSwitcher: View {
             let n = CGFloat(spaces.count)
             // Tiles keep their full size while they fit with snug gaps, then shrink (down to minSlot) so more Spaces
             // fit before the row has to scroll.
-            let size = n > 0 ? min(slot, max(minSlot, (avail - max(0, n - 1) * 2) / n)) : slot
-            // Room per gap if the row filled the width, kept between snug and airy.
-            let gap = n > 1 ? min(14, max(size < slot ? 1 : 2, (avail - n * size) / (n - 1))) : 0
+            let size = n > 0 ? min(slot, max(minSlot, (avail - max(0, n - 1) * minGap) / n)) : slot
+            // Room per gap if the row filled the width, kept between comfortable and airy.
+            let gap = n > 1 ? min(14, max(minGap, (avail - n * size) / (n - 1))) : 0
             let overflows = n * size + max(0, n - 1) * gap > avail + 0.5
             HStack(spacing: 4) {
                 Color.clear.frame(width: sideW, height: slot)
@@ -1224,7 +1226,7 @@ private struct SpaceSwitcher: View {
                     if overflows {
                         ScrollViewReader { proxy in
                             ScrollView(.horizontal, showsIndicators: false) {
-                                row(spaces, gap: 1, size: size)
+                                row(spaces, gap: minGap, size: size)
                                     .padding(.horizontal, 6)
                                     // Room above and below the tiles so their status dots aren't cut off by the scroll view.
                                     .padding(.vertical, 6)
@@ -1234,6 +1236,13 @@ private struct SpaceSwitcher: View {
                                     })
                             }
                             .coordinateSpace(name: "spaceSwitcherScroll")
+                            // Fade only the side that has more Spaces to scroll to.
+                            .mask(LinearGradient(stops: [.init(color: atStart ? .black : .clear, location: 0),
+                                                         .init(color: .black, location: 0.08),
+                                                         .init(color: .black, location: 0.92),
+                                                         .init(color: atEnd ? .black : .clear, location: 1)],
+                                                 startPoint: .leading, endPoint: .trailing))
+                            // The mask covers the room above and below the tiles too, so badges aren't cut off.
                             .padding(.vertical, -6)
                             .onPreferenceChange(SwitcherScrollEdges.self) { f in
                                 let start = f.minX >= -1, end = f.maxX <= scrollWidth + 1
@@ -1243,12 +1252,6 @@ private struct SpaceSwitcher: View {
                             }
                             .background(GeometryReader { g in Color.clear.onAppear { scrollWidth = g.size.width }
                                 .onChange(of: g.size.width) { scrollWidth = $0 } })
-                            // Fade only the side that has more Spaces to scroll to.
-                            .mask(LinearGradient(stops: [.init(color: atStart ? .black : .clear, location: 0),
-                                                         .init(color: .black, location: 0.08),
-                                                         .init(color: .black, location: 0.92),
-                                                         .init(color: atEnd ? .black : .clear, location: 1)],
-                                                 startPoint: .leading, endPoint: .trailing))
                             .onAppear { proxy.scrollTo(model.activeSpaceId, anchor: .center) }
                             .onChange(of: model.activeSpaceId) { id in
                                 Motion.with(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
@@ -1537,7 +1540,7 @@ private struct SpaceTile: View {
 
     @ViewBuilder private var glyph: some View {
         if hasIcon {
-            SpaceIconView(icon: space.icon, size: max(12, size * 0.6))
+            SpaceIconView(icon: space.icon, size: max(14, size * 0.56))
                 .saturation(active ? 1 : 0.85)
                 .opacity(active ? 1 : hover ? 0.9 : 0.62)
         } else if active && orbs {

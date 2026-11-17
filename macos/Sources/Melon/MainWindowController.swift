@@ -179,6 +179,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if CommandLine.arguments.contains("--melon-test-spacekeys") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.runSpaceKeysTest() }
         }
+        // Dev: --melon-test-spacerow fills the Space switcher (eight Spaces, three with agent badges) for screenshots.
+        if CommandLine.arguments.contains("--melon-test-spacerow") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                guard let self else { return }
+                for (n, icon) in [("Travel", "✈️"), ("Film", "🎬"), ("Ring", "💍"), ("Melon", "🍉"), ("Code", "🐙"), ("Calm", "🌸"), ("Work", "💼")] {
+                    self.model.createSpace(name: n, folder: nil, icon: icon, accent: "#5B8DEF")
+                }
+                let ids = self.model.spaces.map(\.id)
+                for (i, state) in [(ids.count - 3, "waiting"), (ids.count - 2, "running"), (ids.count - 1, "waiting")] where i >= 0 {
+                    AgentBadges.shared.note("test-run-\(i)", state: state, spaceId: ids[i])
+                }
+                if let last = ids.last { self.switchToSpace(last) }
+            }
+        }
         if CommandLine.arguments.contains("--melon-test-reorder") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
                 self?.browser.newTab(url: URL(string: "https://example.com"))
