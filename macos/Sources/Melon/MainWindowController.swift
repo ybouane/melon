@@ -176,6 +176,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // Dev: --melon-test-reorder opens a 2nd tab then programmatically reorders (verifies the
         // moveTab model + sidebar re-render end-to-end; the drag/context-menu gestures that trigger
         // it in normal use are standard SwiftUI and can't be driven by synthetic events).
+        if CommandLine.arguments.contains("--melon-test-spacekeys") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.runSpaceKeysTest() }
+        }
         if CommandLine.arguments.contains("--melon-test-reorder") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
                 self?.browser.newTab(url: URL(string: "https://example.com"))
@@ -1304,6 +1307,62 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             b.setFrameOrigin(NSPoint(x: Theme.chromeLeading + CGFloat(i) * step, y: (barHeight - b.frame.height) / 2))
         }
     }
+    /// Dev (`--melon-test-spacekeys`): two more Spaces, then ⌥⌘→/⌥⌘←, ⌃1…⌃9 and ⌥⌘↓/⇧⌘] through the shortcut path,
+    /// logging the Space (and tab) after each key.
+    func runSpaceKeysTest() {
+        func log(_ line: String) {
+            NSLog("[Melon] spacekeys %@", line)
+            if let out = Self.argValue("--melon-test-out"), let h = FileHandle(forWritingAtPath: out) ?? {
+                FileManager.default.createFile(atPath: out, contents: nil); return FileHandle(forWritingAtPath: out) }() {
+                h.seekToEndOfFile(); h.write(Data((line + "\n").utf8)); try? h.close()
+            }
+        }
+        func name() -> String { model.spaces.first { $0.id == model.activeSpaceId }?.name ?? "?" }
+        func press(_ label: String, _ chars: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags) -> (Double, () -> Void) {
+            (1.0, { [weak self] in
+                guard let self else { return }
+                let handled = self.handleShortcut(self.keyEvent(chars, code, flags))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    let pool = self.browser.visibleTabs.map { String($0.id.uuidString.prefix(4)) + ":" + $0.title.prefix(8) }
+                    log("\(label) handled=\(handled) space=\(name()) tab=\(self.browser.activeTabId.map { String($0.uuidString.prefix(4)) } ?? "-") pool=\(pool)")
+                }
+            })
+        }
+        let left = String(UnicodeScalar(NSLeftArrowFunctionKey)!), right = String(UnicodeScalar(NSRightArrowFunctionKey)!)
+        let down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+        sequence([
+            (0, { [weak self] in
+                self?.model.createSpace(name: "Work", folder: nil, icon: "💼", accent: "#5B8DEF")
+                self?.model.createSpace(name: "Code", folder: nil, icon: "🧑‍💻", accent: "#E5734A")
+            }),
+            (3, { [weak self] in
+                guard let self else { return }
+                log("spaces=\(self.model.spaces.map(\.name)) start=\(name())")
+                if let first = self.model.spaces.first?.id { self.switchToSpace(first) }
+                self.browser.newTab(url: URL(string: "https://example.com/"))
+                self.browser.newTab(url: URL(string: "https://example.net/"))
+            }),
+            press("opt-cmd-right", right, 124, [.command, .option, .function, .numericPad]),
+            press("opt-cmd-right", right, 124, [.command, .option, .function, .numericPad]),
+            press("opt-cmd-right(end)", right, 124, [.command, .option, .function, .numericPad]),
+            press("opt-cmd-left", left, 123, [.command, .option, .function, .numericPad]),
+            press("ctrl-1", "1", 18, [.control]),
+            press("ctrl-9", "9", 25, [.control]),
+            press("ctrl-2", "2", 19, [.control]),
+            press("ctrl-1", "1", 18, [.control]),
+            press("opt-cmd-down", down, 125, [.command, .option, .function, .numericPad]),
+            press("shift-cmd-]", "]", 30, [.command, .shift]),
+            press("shift-cmd-[", "[", 33, [.command, .shift]),
+            (1.5, { [weak self] in
+                guard let self, let w = self.window, let out = Self.argValue("--melon-test-shot") else { return }
+                if let img = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(w.windowNumber), [.boundsIgnoreFraming, .bestResolution]) {
+                    try? NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+                }
+                log("done")
+            }),
+        ])
+    }
+
     /// Dev (`--melon-test-video-fullscreen`): page full screen in and out, from a normal window then from a full screen one.
     private func runVideoFullScreenTest() {
         func state(_ when: String) {
@@ -1676,6 +1735,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         case "newSpace": if isPrivate { return false }; promptNewSpace()
         default:
             if id.hasPrefix("tab"), let n = Int(id.dropFirst(3)) { browser.selectTab(number: n); return true }
+            if id.hasPrefix("space"), let n = Int(id.dropFirst(5)) { return selectSpace(number: n) }
+            if id == "nextTabAlt" { browser.selectNextTab(); return true }
+            if id == "previousTabAlt" { browser.selectPrevTab(); return true }
             guard let sel = Shortcuts.shared.command(id)?.selector, responds(to: sel) else { return false }
             perform(sel, with: nil)
         }
@@ -2041,6 +2103,36 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     @objc func stopLoadingCommand(_ sender: Any?) { browser.stop() }
     @objc func reopenClosedTabCommand(_ sender: Any?) { browser.reopenClosedTab() }
     @objc func selectNextTabCommand(_ sender: Any?) { browser.selectNextTab() }
+    @objc func nextSpaceCommand(_ sender: Any?) { stepSpace(1) }
+    @objc func previousSpaceCommand(_ sender: Any?) { stepSpace(-1) }
+    @objc func goToSpaceNumberCommand(_ sender: NSMenuItem) { selectSpace(number: sender.tag) }
+
+    /// ⌥⌘→ / ⌥⌘←, as in Arc: the Space beside the current one in the switcher (stops at either end).
+    @discardableResult
+    private func stepSpace(_ dir: Int) -> Bool {
+        let ids = model.spaces.map(\.id)
+        guard !isPrivate, let cur = model.activeSpaceId, let i = ids.firstIndex(of: cur) else { return false }
+        let j = i + dir
+        guard ids.indices.contains(j) else { NSSound.beep(); return true }
+        switchToSpace(ids[j]); return true
+    }
+
+    /// ⌃1…⌃8 go to that Space, ⌃9 to the last one (Arc's keys).
+    @discardableResult
+    private func selectSpace(number n: Int) -> Bool {
+        let ids = model.spaces.map(\.id)
+        guard !isPrivate, !ids.isEmpty else { return false }
+        let i = n == 9 ? ids.count - 1 : n - 1
+        guard ids.indices.contains(i) else { NSSound.beep(); return true }
+        switchToSpace(ids[i]); return true
+    }
+
+    /// The same switch as clicking a Space in the sidebar.
+    private func switchToSpace(_ id: String) {
+        guard id != model.activeSpaceId else { return }
+        model.activeSpaceId = id
+        browser.currentSpaceId = id
+    }
     @objc func selectPrevTabCommand(_ sender: Any?) { browser.selectPrevTab() }
     @objc func zoomInCommand(_ sender: Any?) { browser.zoomIn() }
     @objc func zoomOutCommand(_ sender: Any?) { browser.zoomOut() }

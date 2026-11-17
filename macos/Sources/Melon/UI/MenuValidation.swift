@@ -27,6 +27,10 @@ extension MainWindowController: NSMenuItemValidation {
             return tab != nil
         case #selector(findNextCommand(_:)), #selector(findPrevCommand(_:)):
             return tab != nil
+        case #selector(nextSpaceCommand(_:)), #selector(previousSpaceCommand(_:)):
+            return !isPrivate && model.spaces.count > 1
+        case #selector(goToSpaceNumberCommand(_:)):
+            return !isPrivate && (item.tag == 9 ? model.spaces.count > 1 : model.spaces.count >= item.tag)
         default: return true
         }
     }

@@ -296,6 +296,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(window, "Show Next Tab", #selector(MainWindowController.selectNextTabCommand(_:)), "\t", [.control], target: wc)
         add(window, "Show Previous Tab", #selector(MainWindowController.selectPrevTabCommand(_:)), "\t", [.control, .shift], target: wc)
         window.addItem(.separator())
+        add(window, "Next Space", #selector(MainWindowController.nextSpaceCommand(_:)), target: wc)
+        add(window, "Previous Space", #selector(MainWindowController.previousSpaceCommand(_:)), target: wc)
+        let spaceGo = NSMenu(title: "Go to Space")
+        for n in 1...9 {
+            let it = NSMenuItem(title: n == 9 ? "Last Space" : "Space \(n)", action: #selector(MainWindowController.goToSpaceNumberCommand(_:)), keyEquivalent: "")
+            it.tag = n; it.target = wc; spaceGo.addItem(it)
+        }
+        let spaceGoItem = NSMenuItem(title: "Go to Space", action: nil, keyEquivalent: ""); spaceGoItem.submenu = spaceGo
+        window.addItem(spaceGoItem)
+        window.addItem(.separator())
         add(window, "Bring All to Front", #selector(NSApplication.arrangeInFront(_:)))
         AccessibilityMenu.install(window: window, view: view, target: wc)   // ⌘1…9, ⌃⌘↑/↓, ⌘⇧S discoverable
         NSApp.windowsMenu = window

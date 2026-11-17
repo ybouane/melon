@@ -139,6 +139,10 @@ final class Shortcuts: ObservableObject {
             c("reopenTab", "Reopen Closed Tab", "Tabs", "t", cs, .melon, #selector(W.reopenClosedTabCommand(_:))),
             c("closeTab", "Close Tab", "Tabs", "w", cmd, .melon, #selector(W.closeTabCommand(_:))),
             c("pinTab", "Pin or Unpin Tab", "Tabs", "d", cmd, .website, #selector(W.togglePinCommand(_:))),
+            c("nextTab", "Next Tab", "Tabs", "↓", co, .melon, #selector(W.selectNextTabCommand(_:))),
+            c("previousTab", "Previous Tab", "Tabs", "↑", co, .melon, #selector(W.selectPrevTabCommand(_:))),
+            c("nextTabAlt", "Next Tab (Alternate)", "Tabs", "]", cs),
+            c("previousTabAlt", "Previous Tab (Alternate)", "Tabs", "[", cs),
             c("moveTabUp", "Move Tab Up", "Tabs", "↑", cc),
             c("moveTabDown", "Move Tab Down", "Tabs", "↓", cc),
             c("openLocation", "Open Location", "Tabs", "l", cmd, .melon, #selector(W.focusAddressCommand(_:))),
@@ -149,6 +153,8 @@ final class Shortcuts: ObservableObject {
             c("minimize", "Minimize", "Windows", "m", cmd, .melon, #selector(NSWindow.performMiniaturize(_:))),
             c("fullScreen", "Enter Full Screen", "Windows", "f", cc, .melon, #selector(NSWindow.toggleFullScreen(_:))),
             c("newSpace", "New Space", "Spaces", "n", cs, .melon, #selector(W.newSpaceCommand(_:))),
+            c("nextSpace", "Next Space", "Spaces", "→", co, .melon, #selector(W.nextSpaceCommand(_:))),
+            c("previousSpace", "Previous Space", "Spaces", "←", co, .melon, #selector(W.previousSpaceCommand(_:))),
             c("back", "Back", "Page", "[", cmd, .website, #selector(W.goBackCommand(_:))),
             c("forward", "Forward", "Page", "]", cmd, .website, #selector(W.goForwardCommand(_:))),
             c("reload", "Reload Page", "Page", "r", cmd, .melon, #selector(W.reloadCommand(_:))),
@@ -177,6 +183,9 @@ final class Shortcuts: ObservableObject {
         ]
         for n in 1...9 {
             list.append(c("tab\(n)", n == 9 ? "Go to Last Tab" : "Go to Tab \(n)", "Tabs", "\(n)"))
+        }
+        for n in 1...9 {
+            list.append(c("space\(n)", n == 9 ? "Go to Last Space" : "Go to Space \(n)", "Spaces", "\(n)", [.control]))
         }
         commands = list
         if let data = UserDefaults.standard.data(forKey: Self.defaultsKey),
@@ -269,6 +278,7 @@ final class Shortcuts: ObservableObject {
                 // Window ▸ Go to Tab ▸ 1…9 share one action; the tag says which "tab<n>" shortcut each one shows.
                 let id: String
                 if action == #selector(MainWindowController.goToTabNumberCommand(_:)) { id = "tab\(item.tag)" }
+                else if action == #selector(MainWindowController.goToSpaceNumberCommand(_:)) { id = "space\(item.tag)" }
                 else if let c = bySelector[action] { id = c.id }
                 else { continue }
                 let combo = self.combo(for: id)
