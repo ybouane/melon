@@ -400,6 +400,14 @@ private struct SidewaysPan: UIGestureRecognizerRepresentable {
             return abs(v.x) > abs(v.y) * 1.2
         }
 
+        /// The carousel's own (vertical) scroll may run alongside: a touch on a still-coasting carousel hands it the
+        /// pan at once, which used to leave a sideways swipe nothing to do until the cards had settled. Both run; the
+        /// scroll just snaps to the nearest card when the finger lifts.
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            guard let scroll = other.view as? UIScrollView, other === scroll.panGestureRecognizer else { return false }
+            return !scroll.isPagingEnabled
+        }
+
         /// The drawer's horizontal Space pager waits for this pan to give up first.
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
             guard let scroll = other.view as? UIScrollView, other === scroll.panGestureRecognizer else { return false }
