@@ -40,7 +40,9 @@ struct SpaceIconView: View {
                 .frame(width: size + 4, height: size + 4)
                 .clipShape(RoundedRectangle(cornerRadius: (size + 4) * 0.28, style: .continuous))
         } else {
+            // An emoji's glyph is wider than its point size: draw it whole, never squeezed into a narrower column.
             Text((icon?.isEmpty == false && !(icon?.hasPrefix("img:") ?? false)) ? icon! : "🍉").font(.system(size: size))
+                .lineLimit(1).fixedSize()
         }
     }
 }
