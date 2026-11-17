@@ -1179,7 +1179,7 @@ private struct SpaceSwitcher: View {
     var rename: (Space) -> Void
     var delete: (Space) -> Void
 
-    private let slot: CGFloat = 30
+    private let slot: CGFloat = 32
     /// With many Spaces the tiles shrink down to this before the row starts scrolling.
     private let minSlot: CGFloat = 20
     private let sideW: CGFloat = 30   // New Space on the right, and the same room on the left so the row stays centred
@@ -1263,7 +1263,7 @@ private struct SpaceSwitcher: View {
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
-        .frame(height: 34)
+        .frame(height: 36)
         .overlayPreferenceValue(SpaceTileAnchors.self) { anchors in
             GeometryReader { proxy in
                 if let id = tipShown, let a = anchors[id], let space = model.spaces.first(where: { $0.id == id }) {
@@ -1348,11 +1348,26 @@ private struct SpaceSwitcher: View {
                         Divider()
                         Button("Delete Space", role: .destructive) { delete(space) }.disabled(model.spaces.count <= 1)
                     }
-                    .onDrag { hideTip(); SpaceDragState.dragged = space.id; return NSItemProvider(object: space.id as NSString) }
+                    .onDrag { hideTip(); SpaceDragState.dragged = space.id; return Self.dragProvider(for: space.id) } preview: {
+                        SpaceTile(space: { var s = space; s.icon = model.shownIcon(space); return s }(), active: true, size: size,
+                                  status: .idle, remote: false, conn: nil, accentHex: accentHex)
+                    }
                     .onDrop(of: [.melonSpace], delegate: SpaceDropDelegate(targetId: space.id, model: model))
             }
         }
         .animation(Motion.anim(.spring(response: 0.32, dampingFraction: 0.85)), value: model.spaces.map(\.id))
+        // Let go between two tiles (or past the ends): keep the order the drag got to.
+        .onDrop(of: [.melonSpace], delegate: SpaceDropDelegate(targetId: nil, model: model))
+    }
+
+    /// The drag carries the switcher's own private type: the drop targets only accept `surf.melon.space` (a plain
+    /// string never reached them, so Spaces couldn't be reordered), and web views ignore it.
+    static func dragProvider(for id: String) -> NSItemProvider {
+        let p = NSItemProvider()
+        p.registerDataRepresentation(forTypeIdentifier: UTType.melonSpace.identifier, visibility: .ownProcess) { done in
+            done(Data(id.utf8), nil); return nil
+        }
+        return p
     }
 
     private var newSpaceButton: some View {
@@ -1452,11 +1467,12 @@ private struct BubbleSurface: ViewModifier {
 
 /// Reorders spaces when one is dropped onto another, then persists the new order.
 private struct SpaceDropDelegate: DropDelegate {
-    let targetId: String
+    /// The tile it's over; nil for the row itself, which only finishes the drop.
+    let targetId: String?
     let model: AppModel
 
     func dropEntered(info: DropInfo) {
-        guard let dragged = SpaceDragState.dragged, dragged != targetId else { return }
+        guard let targetId, let dragged = SpaceDragState.dragged, dragged != targetId else { return }
         var ids = model.spaces.map(\.id)
         guard let from = ids.firstIndex(of: dragged), let to = ids.firstIndex(of: targetId) else { return }
         ids.remove(at: from)
@@ -1464,6 +1480,7 @@ private struct SpaceDropDelegate: DropDelegate {
         model.reorderSpacesLocal(ids)   // in-memory only — live feedback without spamming the Core
     }
     func performDrop(info: DropInfo) -> Bool {
+        guard SpaceDragState.dragged != nil else { return false }
         SpaceDragState.dragged = nil
         model.reorderSpaces(model.spaces.map(\.id))   // persist the final order
         return true
@@ -1520,7 +1537,7 @@ private struct SpaceTile: View {
 
     @ViewBuilder private var glyph: some View {
         if hasIcon {
-            SpaceIconView(icon: space.icon, size: max(11, size * 0.5))
+            SpaceIconView(icon: space.icon, size: max(12, size * 0.6))
                 .saturation(active ? 1 : 0.85)
                 .opacity(active ? 1 : hover ? 0.9 : 0.62)
         } else if active && orbs {
@@ -1535,7 +1552,7 @@ private struct SpaceTile: View {
         } else if orbs || !active {
             // No icon: a quiet dot, filled in for the current Space.
             Circle().fill(ink.opacity(active ? 0.95 : hover ? 0.7 : 0.42))
-                .frame(width: active ? 8 : 6, height: active ? 8 : 6)
+                .frame(width: active ? 9 : 7, height: active ? 9 : 7)
                 .overlay(Circle().strokeBorder(remoteRing ?? .clear, lineWidth: 1.5).padding(-2.5))
         } else {
             Text(String(space.name.prefix(1)).uppercased())
