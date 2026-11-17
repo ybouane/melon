@@ -23,6 +23,10 @@ final class ScriptedTour: XCTestCase {
 
         func element(_ q: String) -> XCUIElement? {
             let any = app.descendants(matching: .any)
+            // Prefer one that is on screen: hidden duplicates (zero-size accessibility shortcuts) can share a label.
+            let named = any.matching(NSPredicate(format: "identifier == %@ OR label == %@", q, q))
+            if named.firstMatch.waitForExistence(timeout: 3),
+               let onScreen = named.allElementsBoundByIndex.first(where: { $0.exists && $0.isHittable }) { return onScreen }
             let byId = any.matching(identifier: q).firstMatch
             if byId.waitForExistence(timeout: 3) { return byId }
             let byLabel = any.matching(NSPredicate(format: "label == %@", q)).firstMatch
