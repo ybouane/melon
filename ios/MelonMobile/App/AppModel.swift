@@ -198,9 +198,9 @@ final class AppModel {
 
     func livePage(_ ref: TabRef) -> WebPage? { pages[ref] }
 
-    /// Photographs the This Phone page on screen for the tab carousel.
+    /// Photographs the This Phone or private page on screen for the tab carousel.
     func snapshotCurrentPage() {
-        guard case .web(let ref) = route, case .phone = ref, let page = pages[ref] else { return }
+        guard case .web(let ref) = route, !ref.isSynced, let page = pages[ref] else { return }
         snapshots.capture(page)
     }
 
@@ -230,7 +230,9 @@ final class AppModel {
         isAddressEntryActive = false
         switch ref {
         case .phone(let id): selectedSpaceId = Self.phoneSpaceId; phone.updateTab(id: id, touched: true)
-        case .privateTab: selectedSpaceId = Self.privateSpaceId
+        case .privateTab(let id):
+            selectedSpaceId = Self.privateSpaceId
+            if let i = privateTabs.firstIndex(where: { $0.id == id }) { privateTabs[i].lastOpened = .now }
         case .synced(let id): if let s = directory.tab(id: id)?.spaceId { selectedSpaceId = s }
         }
         page(for: ref).loadIfNeeded(url(for: ref))
@@ -307,7 +309,7 @@ final class AppModel {
         let order = swipeOrder(spaceId: spaceId(of: ref))
         switch ref {
         case .phone(let id): phone.closeTab(id: id); snapshots.remove(id)
-        case .privateTab(let id): privateTabs.removeAll { $0.id == id }
+        case .privateTab(let id): privateTabs.removeAll { $0.id == id }; snapshots.remove(id)
         case .synced(let id): directory.closeTab(id: id)
         }
         pages.removeValue(forKey: ref)
@@ -374,6 +376,7 @@ final class AppModel {
     func exitPrivate() {
         for t in privateTabs { pages.removeValue(forKey: .privateTab(t.id)); lru.removeAll { $0 == .privateTab(t.id) } }
         privateTabs.removeAll()
+        snapshots.removePrivate()
         isPrivateActive = false
         if currentRef?.isPrivate == true { route = nil }
         selectedSpaceId = Self.phoneSpaceId
@@ -450,6 +453,11 @@ extension AppModel: WebPageHost {
             }
         case .privateTab(let id):
             if let i = privateTabs.firstIndex(where: { $0.id == id }) { privateTabs[i].url = url.absoluteString; privateTabs[i].title = title }
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(700))
+                guard let self, self.currentRef == .privateTab(id), !self.isDrawerPresented else { return }
+                self.snapshots.capture(page)
+            }
         }
     }
 
