@@ -466,6 +466,10 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const { spaceId } = paneParams(props);
 
   const [platforms, setPlatforms] = useState<PlatformInfo[]>([]);
+  /** The providers list has come back from the Core (until then the model picker shows a loader, not an empty list). */
+  const [platformsLoaded, setPlatformsLoaded] = useState(false);
+  /** Providers whose models are being detected right now. */
+  const [detecting, setDetecting] = useState<Set<string>>(new Set());
   const [runs, setRuns] = useState<AgentRun[]>([]);
   // The open session lives in the URL too, so a reload (or a restored tab) reopens it.
   const [activeRun, setActiveRun] = useState<AgentRunId | null>(() => (new URLSearchParams(location.search).get("run") as AgentRunId | null) ?? null);
@@ -582,7 +586,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           if (m) setDraftModel((cur) => cur || m.id);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setPlatformsLoaded(true));
     refreshRuns();
     refreshGit();
   }, [client, refreshRuns, refreshGit, spaceId]);
@@ -595,6 +600,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       if (!platformId) return;
       if (!force && detectedRef.current.has(platformId)) return;
       detectedRef.current.add(platformId);
+      setDetecting((d) => new Set(d).add(platformId));
       client
         .call("agents.detectModels", { platform: platformId })
         .then((models) => {
@@ -603,7 +609,14 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         })
         .catch(() => {
           detectedRef.current.delete(platformId);
-        });
+        })
+        .finally(() =>
+          setDetecting((d) => {
+            const n = new Set(d);
+            n.delete(platformId);
+            return n;
+          }),
+        );
     },
     [client],
   );
@@ -1115,6 +1128,9 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const curModelId = creating ? draftModel : (current?.model ?? draftModel);
   const modelShort = (models.find((m) => m.id === curModelId)?.label ?? "Model").replace(/^Claude\s+/, "").replace(/\s*\(recommended\)$/i, "");
   const curModel = models.find((m) => m.id === curModelId);
+  // Still finding out which providers and models there are: show a loader instead of an empty or changing list.
+  const modelsLoading = !platformsLoaded || (!!activePlatform && detecting.has(activePlatform.id));
+  const noModelsYet = modelsLoading && !curModel;
   const caps = modelCaps(curModel?.harness ?? activePlatform?.id, curModel);
   const shownEffort = caps.efforts.includes(effort) ? effort : caps.efforts[caps.efforts.length - 1]!;
   const needsSetup = creating && activePlatform && (!activePlatform.available || activePlatform.health?.auth === "unauthenticated");
@@ -1375,8 +1391,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
               setMenuOpen(menuOpen === "model" ? null : "model");
             }}
           >
-            {activePlatform && <PlatformLogo id={activePlatform.id} size={13} />}
-            <span className="ag-chip__strong">{modelShort}</span>
+            {noModelsYet ? <Spinner size={11} /> : activePlatform && <PlatformLogo id={activePlatform.id} size={13} />}
+            <span className="ag-chip__strong">{noModelsYet ? "Loading models…" : modelShort}</span>
             <span className="ag-chip__dim">{shownEffort[0]!.toUpperCase() + shownEffort.slice(1)}</span>
             <LineIcon name="down" size={11} />
           </button>
@@ -1403,13 +1419,22 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                   ))}
                 </div>
               )}
-              <div className="mln-pop__label">Model</div>
+              <div className="mln-pop__label ag-pop__labelrow">
+                Model
+                {modelsLoading && models.length > 0 && <Spinner size={10} />}
+              </div>
+              {modelsLoading && models.length === 0 && (
+                <div className="ag-pop__loading" role="status">
+                  <Spinner size={13} />
+                  <span>{platformsLoaded ? `Finding your ${activePlatform ? platformName(activePlatform.id) : ""} models…` : "Looking for agents…"}</span>
+                </div>
+              )}
               {(moreModels ? models : models.filter((m) => !m.hidden || m.id === curModelId)).map((m) => (
                 <button
                   key={m.id}
                   role="menuitemradio"
                   aria-checked={curModelId === m.id}
-                  className={`mln-pop__item ag-pop__row ${curModelId === m.id ? "is-active" : ""}`}
+                  className={`mln-pop__item ag-pop__row ag-fadein ${curModelId === m.id ? "is-active" : ""}`}
                   disabled={!m.available}
                   onClick={() => changeModel(m.id)}
                 >
@@ -3315,6 +3340,11 @@ const CSS = `
 .ag-pop--wide{min-width:280px}
 .ag-pop--down{min-width:220px}
 .ag-pop__row{justify-content:space-between}
+.ag-pop__labelrow{display:flex;align-items:center;gap:6px}
+.ag-pop__loading{display:flex;align-items:center;gap:8px;padding:8px 10px;font-size:12.5px;color:var(--text-faint)}
+.ag-fadein{animation:ag-fadein .22s ease-out both}
+@keyframes ag-fadein{from{opacity:0;transform:translateY(2px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.ag-fadein{animation:none}}
 .ag-perm{justify-content:flex-start;gap:10px}
 .ag-perm .ag-pop__text{flex:1;min-width:0}
 .ag-perm__ic{display:inline-grid;place-items:center;width:18px;color:var(--text-muted);flex:none;align-self:flex-start;margin-top:1px}
