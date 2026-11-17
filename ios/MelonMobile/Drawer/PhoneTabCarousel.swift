@@ -4,18 +4,40 @@ import UIKit
 /// This Phone's (or Private's) tabs as a vertical carousel of page cards, most recently used first (Arc Search's tab
 /// carousel, turned on its side). `leading` scrolls above the cards (favorites, pinned tabs, a note).
 ///
-/// Cards snap into place. One leaving at the top drifts behind the next one and settles under the Space header, where
-/// the system's soft scroll edge blurs and fades it; nothing is painted over the header or the Space selector.
+/// Cards snap into place. One leaving at the top stops, tilts back and dims while the next card slides over it, like
+/// the top of a deck; cards waiting below lean back a little. Both edges fade out through the system's soft
+/// (progressive blur) scroll edge, so nothing is cut off or painted over the header and the Space selector. Closing a
+/// card throws it aside, then the gap closes with a spring and the drawer offers Undo.
 struct TabCarousel<Leading: View>: View {
     var tabs: [LocalTab]
     var isPrivate = false
     @ViewBuilder var leading: Leading
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Cards on their way out: their slot shrinks to nothing before the tab is really closed.
+    @State private var collapsing: Set<String> = []
+    /// Closed tabs kept as empty slots (and where they were) until the drawer goes away: taking a row out of the
+    /// scroll view makes it re-anchor and jump, and Undo can grow the same slot back.
+    @State private var ghosts: [(index: Int, tab: LocalTab)] = []
+    /// A lift at the end of a scroll (even after a pause) must not open the card under the finger.
+    @State private var scrollGuard = ScrollGuard()
+
+    private static var spacing: CGFloat { 20 }
+    /// How far below the carousel's top a snapped card rests: room for the covered cards to peek out above it.
+    private static var rest: CGFloat { 44 }
+    /// How much of each covered card shows above the one in front of it.
+    private static var peek: CGFloat { 12 }
+    private static var topFade: CGFloat { 46 }
+    private static var edgeBar: CGFloat { 18 }
+    private static var bottomFade: CGFloat { 120 }
 
     var body: some View {
         GeometryReader { geo in
             let width = max(geo.size.width - 32, 100)
-            let cardHeight = min(max(240, geo.size.height * 0.66), width * 1.45)
+            let cardHeight = min(max(240, geo.size.height * 0.64), width * 1.45)
+            let step = cardHeight + Self.spacing
+            let motion = !reduceMotion
+            ScrollViewReader { reader in
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 16) {
                     leading
@@ -25,19 +47,22 @@ struct TabCarousel<Leading: View>: View {
                                                description: Text(isPrivate ? "Pages you open here aren't saved, synced or added to history."
                                                                            : "Pages you open on this phone show up here, newest first."))
                             .frame(maxWidth: .infinity, minHeight: geo.size.height * 0.6)
+                            .transition(.opacity)
                     } else {
-                        LazyVStack(spacing: 18) {
-                            ForEach(tabs) { tab in
-                                TabCard(tab: tab, isPrivate: isPrivate, height: cardHeight)
-                                    .scrollTransition(.interactive, axis: .vertical) { content, phase in
-                                        let v = phase.value  // < 0 leaving at the top, > 0 still coming from below
-                                        return content
-                                            // Leaving: shrink a little and lag behind, so the next card slides over it.
-                                            .scaleEffect(v < 0 ? 1 + v * 0.1 : 1 - v * 0.035, anchor: v < 0 ? .bottom : .top)
-                                            .offset(y: v < 0 ? -v * cardHeight * 0.3 : 0)
-                                            .brightness(v < 0 ? v * 0.06 : 0)
-                                            .opacity(v < 0 ? 1 + v * 0.35 : 1)
+                        // Not lazy: a lazy stack re-estimates its rows when one goes away and the list jumps a card.
+                        // Tabs are few (they archive after 12 h), and pictures are small and cached.
+                        VStack(spacing: 0) {
+                            ForEach(shown) { tab in
+                                let gone = collapsing.contains(tab.id)
+                                TabCard(tab: tab, isPrivate: isPrivate, height: cardHeight, collapsed: gone, canOpen: scrollGuard.allowsTap) { close(tab) }
+                                    .frame(height: gone ? 0 : cardHeight, alignment: .top)
+                                    // Each card brings its own gap, so a collapsed one takes no room at all.
+                                    .padding(.bottom, gone ? 0 : Self.spacing)
+                                    .accessibilityHidden(gone)
+                                    .visualEffect { content, proxy in
+                                        Self.deck(content, y: proxy.frame(in: .scrollView(axis: .vertical)).minY, step: step, motion: motion)
                                     }
+                                    .transition(.asymmetric(insertion: .scale(scale: 0.86).combined(with: .opacity), removal: .identity))
                             }
                         }
                         .scrollTargetLayout()
@@ -46,24 +71,88 @@ struct TabCarousel<Leading: View>: View {
                 .padding(.horizontal, 16)
             }
             .scrollTargetBehavior(.viewAligned)
+            .onScrollPhaseChange { _, phase in scrollGuard.update(phase) }
+            // A tab brought back by Undo grows its slot back, the card sliding in from where it was thrown.
+            .onChange(of: tabs.map(\.id)) { _, ids in
+                let back = ghosts.filter { ids.contains($0.tab.id) }.map(\.tab.id)
+                guard !back.isEmpty else { return }
+                ghosts.removeAll { back.contains($0.tab.id) }
+                withAnimation(.spring(duration: 0.55, bounce: 0.18)) { collapsing.subtract(back) }
+                if let id = back.first { withAnimation(.spring(duration: 0.55, bounce: 0.15)) { reader.scrollTo(id, anchor: .top) } }
+            }
+            .onDisappear {
+                ghosts.removeAll()
+                collapsing.removeAll()
+            }
             .scrollIndicators(.hidden)
             // Room under the last card so it can still snap up to the top.
-            // A snapped card sits just below the top fade.
-            .contentMargins(.top, 20, for: .scrollContent)
-            .contentMargins(.bottom, tabs.isEmpty ? 24 : max(24, geo.size.height - cardHeight - 40), for: .scrollContent)
-            // Clipped to the space between the header and the Space selector, cards fade out at both edges
-            // instead of being cut off or drawn over them.
+            .contentMargins(.bottom, tabs.isEmpty ? 24 : max(24, geo.size.height - cardHeight - Self.rest - 24), for: .scrollContent)
+            // A progressive blur under both edges (the pager turns its own off for every page; this one wants it).
+            .scrollEdgeEffectHidden(false, for: .vertical)
+            .scrollEdgeEffectStyle(.soft, for: .vertical)
+            // An empty bar: the soft edge blurs what scrolls under it; the covered cards peek out just below it.
+            .safeAreaBar(edge: .top, spacing: 0) { Color.clear.frame(height: Self.edgeBar) }
+            .contentMargins(.top, Self.rest - Self.edgeBar, for: .scrollContent)
+            // …and the cards fade out over the same bands instead of ending at a hard line.
             .mask {
-                let inset = geo.safeAreaInsets.bottom
                 VStack(spacing: 0) {
-                    LinearGradient(colors: [.black.opacity(0), .black], startPoint: .top, endPoint: .bottom)
-                        .frame(height: 20)
+                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.55), location: 0.45),
+                                           .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: Self.topFade)
                     Color.black
-                    LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom)
-                        .frame(height: 40)
-                    Color.clear.frame(height: max(inset - 8, 0))
+                    LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.35), location: 0.6),
+                                           .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: Self.bottomFade)
+                    Color.clear.frame(height: max(geo.safeAreaInsets.bottom - 30, 0))
                 }
                 .ignoresSafeArea(edges: .bottom)
+            }
+            .animation(.spring(duration: 0.45, bounce: 0.15), value: tabs.isEmpty)
+            }
+        }
+    }
+
+    /// The deck. `y` is the card's top in the scroll view's coordinates, which start at the content inset, so a snapped
+    /// card is at 0. A card scrolled past the top stops, tilts back and sinks, and the next one slides over it, leaving a
+    /// sliver of the last two showing above the current card; cards waiting below lean back and straighten as they
+    /// come up.
+    nonisolated private static func deck(_ content: EmptyVisualEffect, y: CGFloat, step: CGFloat, motion: Bool) -> some VisualEffect {
+        let p = y / step
+        let leaving = min(max(-p, 0), 2.6)  // 1 = one card on top of it, 2 = two
+        let waiting = min(max(p, 0), 1.2)
+        let covered = min(leaving, 1)
+        let fadeOut = min(max((leaving - 1.7) / 0.8, 0), 1)
+        return content
+            // Held in place (minus the peek) while the next card covers it.
+            .offset(y: leaving * (step - peek))
+            .scaleEffect(1 - leaving * 0.05 - waiting * 0.04, anchor: .top)
+            .rotation3DEffect(.degrees(motion ? -(covered * 18 + max(leaving - 1, 0) * 6 + waiting * 14) : 0),
+                              axis: (x: 1, y: 0, z: 0), anchor: .top, perspective: 0.45)
+            .brightness(-covered * 0.16 - max(leaving - 1, 0) * 0.08)
+            .blur(radius: motion ? covered * 3 + max(leaving - 1, 0) * 3 : 0)
+            .opacity(1 - fadeOut * fadeOut * (3 - 2 * fadeOut))
+    }
+
+    /// The tabs plus the empty slots of the ones closed while the drawer is up.
+    private var shown: [LocalTab] {
+        var list = tabs
+        for g in ghosts.sorted(by: { $0.index < $1.index }) where !list.contains(where: { $0.id == g.tab.id }) {
+            list.insert(g.tab, at: min(g.index, list.count))
+        }
+        return list
+    }
+
+    /// Throw-aside already started on the card: shrink its slot so the rest glide up, then close it for real.
+    private func close(_ tab: LocalTab) {
+        let ref: TabRef = isPrivate ? .privateTab(tab.id) : .phone(tab.id)
+        Task {
+            try? await Task.sleep(for: .milliseconds(150))
+            withAnimation(.spring(duration: 0.5, bounce: 0.12)) {
+                _ = collapsing.insert(tab.id)
+            } completion: {
+                // Keep the empty slot in place of the closed tab (see `ghosts`).
+                if let i = shown.firstIndex(where: { $0.id == tab.id }) { ghosts.append((i, tab)) }
+                model.closeWithUndo(ref)
             }
         }
     }
@@ -75,8 +164,12 @@ private struct TabCard: View {
     var tab: LocalTab
     var isPrivate: Bool
     var height: CGFloat
+    var collapsed: Bool
+    var canOpen: () -> Bool
+    var onClose: () -> Void
     @Environment(AppModel.self) private var model
     @State private var dragX: CGFloat = 0
+    @State private var closing = false
 
     private var ref: TabRef { isPrivate ? .privateTab(tab.id) : .phone(tab.id) }
     private var accent: Color { model.theme(for: isPrivate ? AppModel.privateSpaceId : AppModel.phoneSpaceId).accent }
@@ -91,6 +184,7 @@ private struct TabCard: View {
         let selected = model.currentRef == ref
         let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
         Button {
+            guard canOpen() else { return }
             model.open(ref)
             model.isDrawerPresented = false
         } label: {
@@ -108,16 +202,25 @@ private struct TabCard: View {
             .contentShape(shape)
         }
         .buttonStyle(CardPressStyle())
+        // Swiped aside it turns away a little, like a card lifted off the deck.
+        .rotation3DEffect(.degrees(Double(dragX) / 16), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
+        .rotationEffect(.degrees(Double(dragX) / 36), anchor: .bottom)
+        .scaleEffect(1 - min(abs(dragX) / 3000, 0.08))
         .offset(x: dragX)
-        .rotationEffect(.degrees(Double(dragX) / 40), anchor: .bottom)
-        .opacity(1 - min(abs(dragX) / 420, 0.7))
+        .opacity(1 - min(abs(dragX) / 460, 0.8))
+        .allowsHitTesting(!closing)
+        .onChange(of: collapsed) { _, now in
+            guard !now, closing else { return }
+            closing = false
+            withAnimation(.spring(duration: 0.6, bounce: 0.2)) { dragX = 0 }
+        }
         .gesture(SidewaysPan { dx in
             dragX = dx
         } ended: { dx, velocity in
             if abs(dx) > 110 || abs(velocity) > 900 {
-                close(toward: dx < 0 ? -1 : 1)
+                close(toward: dx < 0 ? -1 : 1, velocity: velocity)
             } else {
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) { dragX = 0 }
+                withAnimation(.spring(duration: 0.4, bounce: 0.35)) { dragX = 0 }
             }
         })
         .contextMenu {
@@ -125,9 +228,9 @@ private struct TabCard: View {
                 if let url {
                     Button("Copy Link", systemImage: "doc.on.doc") { UIPasteboard.general.url = url }
                 }
-                Button("Close Tab", systemImage: "xmark", role: .destructive) { model.close(ref) }
+                Button("Close Tab", systemImage: "xmark", role: .destructive) { close(toward: -1) }
             } else {
-                PhoneTabMenu(tab: tab)
+                PhoneTabMenu(tab: tab) { close(toward: -1) }
             }
         }
         .accessibilityElement(children: .ignore)
@@ -135,7 +238,7 @@ private struct TabCard: View {
         .accessibilityValue(selected ? "Current tab" : "")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { model.open(ref); model.isDrawerPresented = false }
-        .accessibilityAction(named: "Close Tab") { model.close(ref) }
+        .accessibilityAction(named: "Close Tab") { close(toward: -1) }
     }
 
     private var titleBar: some View {
@@ -201,14 +304,31 @@ private struct TabCard: View {
         }
     }
 
-    private func close(toward side: CGFloat) {
+    /// Throws the card off the side it was going (faster when flicked), then lets the carousel close the gap.
+    private func close(toward side: CGFloat, velocity: CGFloat = 0) {
+        guard !closing else { return }
+        closing = true
         Haptics.tap()
-        withAnimation(.easeIn(duration: 0.18)) { dragX = side * 600 }
-        Task {
-            try? await Task.sleep(for: .milliseconds(170))
-            withAnimation(.snappy) { model.close(ref) }
+        let speed = min(max(abs(velocity), 1200), 3200)
+        withAnimation(.timingCurve(0.4, 0, 0.9, 0.6, duration: Double(max(560 - abs(dragX), 200) / speed) + 0.12)) {
+            dragX = side * 560
         }
+        onClose()
     }
+}
+
+/// Remembers when the carousel last moved under a finger.
+@MainActor
+final class ScrollGuard {
+    private var active = false
+    private var changedAt = Date.distantPast
+
+    func update(_ phase: ScrollPhase) {
+        active = phase != .idle
+        changedAt = .now
+    }
+
+    func allowsTap() -> Bool { !active && Date.now.timeIntervalSince(changedAt) > 0.25 }
 }
 
 /// A card gives a little under the finger.
@@ -223,6 +343,8 @@ private struct CardPressStyle: ButtonStyle {
 /// The long-press menu of a This Phone tab (shared by the carousel cards and the pinned chips).
 struct PhoneTabMenu: View {
     var tab: LocalTab
+    /// Closes with the carousel's animation and Undo; without it the tab just closes.
+    var close: (() -> Void)? = nil
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -237,7 +359,9 @@ struct PhoneTabMenu: View {
             model.phone.archiveTab(id: tab.id)
             model.snapshots.remove(tab.id)
         }
-        Button("Close Tab", systemImage: "xmark", role: .destructive) { model.close(ref) }
+        Button("Close Tab", systemImage: "xmark", role: .destructive) {
+            if let close { close() } else { model.close(ref) }
+        }
     }
 }
 

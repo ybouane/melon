@@ -25,6 +25,11 @@ struct DrawerView: View {
             .scrollEdgeEffectHidden(true, for: .all)
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: model.selectedSpaceId)
+        .overlay(alignment: .bottom) {
+            UndoCloseToast()
+                .environment(\.colorScheme, theme.colorScheme)
+        }
+        .onDisappear { model.dismissUndo() }
         .safeAreaBar(edge: .bottom, spacing: 0) {
             SpaceSelector()
                 .environment(\.colorScheme, theme.colorScheme)
@@ -714,4 +719,79 @@ private struct SpaceSelector: View {
     return Color.black
         .sheet(isPresented: .constant(true)) { DrawerView() }
         .environment(model)
+}
+
+// MARK: - Undo
+
+/// "Tab closed · Undo" above the Space selector for a few seconds after a carousel card is closed. Swipe it down to
+/// let it go.
+private struct UndoCloseToast: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown: ClosedTab?
+    @State private var dragY: CGFloat = 0
+
+    var body: some View {
+        ZStack {
+            if let c = shown {
+                toast(c)
+                    .transition(reduceMotion ? .opacity : .asymmetric(
+                        insertion: .offset(y: 28).combined(with: .scale(scale: 0.82, anchor: .bottom)).combined(with: .opacity),
+                        removal: .offset(y: 18).combined(with: .scale(scale: 0.92, anchor: .bottom)).combined(with: .opacity)))
+                    .task(id: c.id) {
+                        try? await Task.sleep(for: .seconds(5))
+                        model.dismissUndo(c.id)
+                    }
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 12)
+        .onChange(of: model.recentlyClosed?.id, initial: true) {
+            dragY = 0
+            withAnimation(.spring(duration: 0.45, bounce: 0.28)) { shown = model.recentlyClosed }
+        }
+    }
+
+    private func toast(_ c: ClosedTab) -> some View {
+        let url = URL(string: c.tab.url)
+        let title = c.tab.title.isEmpty ? (url.map { URLInput.display($0) } ?? c.tab.url) : c.tab.title
+        return HStack(spacing: 12) {
+            Favicon(url: url, size: 16, allowsNetwork: !c.isPrivate)
+                .frame(width: 28, height: 28)
+                .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Tab Closed").font(.subheadline.weight(.semibold))
+                Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Button {
+                Haptics.success()
+                withAnimation(.spring(duration: 0.55, bounce: 0.2)) { model.undoClose() }
+            } label: {
+                Label("Undo", systemImage: "arrow.uturn.backward")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 36)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.tint(model.theme(for: c.isPrivate ? AppModel.privateSpaceId : AppModel.phoneSpaceId).accent.opacity(0.35)).interactive(),
+                         in: .capsule)
+            .accessibilityLabel("Undo Close Tab")
+            .accessibilityIdentifier("undo-close")
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .padding(.vertical, 6)
+        .frame(maxWidth: 420)
+        .glassEffect(.regular, in: .capsule)
+        .shadow(color: .black.opacity(0.12), radius: 18, y: 8)
+        .offset(y: max(dragY, dragY / 6))
+        .gesture(DragGesture(minimumDistance: 6)
+            .onChanged { dragY = $0.translation.height }
+            .onEnded { v in
+                if v.translation.height > 40 || v.predictedEndTranslation.height > 120 { model.dismissUndo(c.id) }
+                else { withAnimation(.spring(duration: 0.35, bounce: 0.3)) { dragY = 0 } }
+            })
+        .accessibilityElement(children: .contain)
+    }
 }
