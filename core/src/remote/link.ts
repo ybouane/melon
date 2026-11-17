@@ -73,6 +73,8 @@ export interface LinkEvents {
   stream: [frame: StreamFrame];
   connected: [client: EnvironmentClient, resync: boolean];
   persist: [];
+  /** What the link is doing while it connects ("Installing Melon on the server"), or undefined when idle. */
+  step: [step: string | undefined];
 }
 
 export interface LinkContext {
@@ -97,6 +99,8 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   active: RouteConfig | null = null;
   routeStatus = new Map<string, RouteStatus>();
   lastError?: string;
+  /** The connection step under way (shown next to "Connecting…" in the sidebar); undefined once connected or failed. */
+  step?: string;
   diag: { at: number; level: string; message: string }[] = [];
   private tunnel: Tunnel | null = null;
   /** Relay routes: one loopback listener per route, piped over the cloud relay to the environment's TLS port. */
@@ -123,6 +127,13 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   log(level: string, message: string): void {
     this.diag.push({ at: Date.now(), level, message });
     if (this.diag.length > 200) this.diag.shift();
+  }
+
+  setStep(step: string | undefined): void {
+    if (this.step !== step) {
+      this.step = step;
+      this.emit("step", step);
+    }
   }
 
   private setState(s: EnvironmentConnectionState): void {
@@ -153,6 +164,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     for (const d of this.dialers.values()) d.stop();
     this.dialers.clear();
     this.active = null;
+    this.setStep(undefined);
     this.setState("disconnected");
     // Never terminate an installed service or a foreground process. Only a TEMPORARY Core that THIS device
     // launched is eligible, and only when the caller explicitly asks.
@@ -196,7 +208,9 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     while (this.running) {
       try {
         this.setState(this.client || this.failures || this.wasConnected ? "reconnecting" : "connecting");
+        this.setStep("Looking for the server");
         const picked = await this.pickRoute();
+        this.setStep("Signing in");
         const client = await this.connectVia(picked.route, picked.target);
         this.failures = 0;
         this.lastError = undefined;
@@ -204,6 +218,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
       } catch (e) {
         this.lastError = (e as Error).message;
         this.log("warn", this.lastError);
+        this.setStep(undefined);
         // A link that worked before is "reconnecting" (it heals by itself); one that never connected is an error.
         this.setState(this.failures === 0 && !this.client && !this.wasConnected ? "error" : "reconnecting");
         const delay =
@@ -226,6 +241,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     this.client = client;
     this.active = route;
     this.wasConnected = true;
+    this.setStep(undefined);
     this.setState("connected");
     this.log("info", `connected via ${route.kind}`);
     this.armFailback();
@@ -485,6 +501,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     if (!host) throw new RpcError("invalid_params", "ssh route without a host");
     if (this.tunnel?.isUp) return { baseUrl: `http://127.0.0.1:${this.tunnel.localPort}` };
     const o = this.lc.sshOptions();
+    if (!this.plat) this.setStep("Reaching the server over SSH");
     const plat = (this.plat ??= await detectPlatform(host, o));
     this.rec.remoteHome = plat.home;
     const port = await this.resolveRemotePort(host, plat, o, true);
@@ -494,6 +511,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     t.on("up", (p) => this.log("info", `ssh tunnel up on 127.0.0.1:${p}`));
     this.tunnel = t;
     void port;
+    this.setStep("Opening a secure tunnel");
     const local = await t.start();
     if (!t.isUp) throw new RpcError("unavailable", "ssh tunnel did not come up");
     return { baseUrl: `http://127.0.0.1:${local}` };
@@ -506,6 +524,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     o: SshOptions,
     allowInstall: boolean,
   ): Promise<number> {
+    if (allowInstall) this.setStep("Checking Melon on the server");
     let st = await remoteStatus(host, plat, o);
     const want = this.lc.coreVersion;
     // T3 Code's model: a host runs the runtime released with this client. Older is upgraded on connect; a NEWER one
@@ -527,6 +546,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     }
     if (!st.running || !st.instance) {
       // Prefer starting an INSTALLED service if there is one; otherwise launch a temporary process we own.
+      if (allowInstall) this.setStep("Starting Melon on the server");
       if (st.service?.installed) {
         await remoteCli(host, plat, ["service", "start"], o);
         for (let i = 0; i < 40 && !st.running; i++) {
@@ -561,7 +581,14 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     want: string,
     usable: boolean,
   ): Promise<boolean> {
-    const progress = { ...o, onProgress: (m: string) => this.log("info", `install: ${m}`) };
+    const progress = {
+      ...o,
+      onProgress: (m: string) => {
+        this.log("info", `install: ${m}`);
+        this.setStep(installStep(m));
+      },
+    };
+    this.setStep("Installing Melon on the server");
     let art: RuntimeArtifact | null = findArtifact(plat, this.lc.artifactDirs, want);
     let released: ReleasedRuntime | null = null;
     if (!art && this.lc.releasedRuntime && isReleaseVersion(want)) {
@@ -600,6 +627,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   private async restartRemote(host: string, plat: RemotePlatform, o: SshOptions, st: RemoteStatus): Promise<boolean> {
     const inst = st.instance!;
     const me = this.lc.device.publicKey.slice(0, 16);
+    this.setStep("Restarting Melon on the server");
     if (inst.managedBy === "service") {
       this.log("info", `restarting the melon-core service on ${host} onto ${st.version}`);
       const r = await remoteCli(host, plat, ["service", "restart"], o);
@@ -630,4 +658,15 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   summaryRoutes(): RouteStatus[] {
     return sortRoutes(this.rec.routes).map((r) => this.routeStatus.get(r.id) ?? { ...r, state: "unknown" });
   }
+}
+
+/** A friendly step for the sidebar from an install progress message. */
+function installStep(m: string): string {
+  if (m.startsWith("host downloading")) return "Downloading Melon on the server";
+  const up = /^uploading ([\d.]+ MB)/.exec(m);
+  if (up) return `Uploading Melon (${up[1]})`;
+  if (m.startsWith("verifying")) return "Verifying the download";
+  if (m.startsWith("extracting")) return "Unpacking Melon on the server";
+  if (m.startsWith("acquiring")) return "Preparing to install Melon";
+  return "Installing Melon on the server";
 }

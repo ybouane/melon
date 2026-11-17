@@ -73,6 +73,8 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   private runOwner = new Map<string, string>();
   private reverse = new Map<string, string>(); // `${envId}:${remoteSpaceId}` -> local space id
   private bootstrapping = new Map<string, Promise<string>>();
+  /** The setup step under way for each host being connected for the first time. */
+  private bootSteps = new Map<string, string>();
   private connect: ConnectService | null = null;
   attachConnect(c: ConnectService): void {
     this.connect = c;
@@ -149,6 +151,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     l.on("stream", (f) => this.ctx.streamOut(f));
     l.on("connected", (c, gap) => void this.onConnected(envId, c, gap));
     l.on("state", () => this.emitStatus(envId));
+    l.on("step", () => this.emitStatus(envId));
     this.links.set(envId, l);
     return l;
   }
@@ -188,10 +191,16 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         const raw = l?.state ?? "disconnected";
         const state: SpaceConnection["state"] =
           raw === "connected" ? "connected" : raw === "reconnecting" ? "reconnecting" : raw === "connecting" ? "connecting" : raw === "error" ? "offline" : "connecting";
-        st = { spaceId: sp.id, host: f.ssh ?? this.recs.get(envId)?.sshHost, environmentId: envId, via: "environment", state, since: 0, ...(l?.lastError && state !== "connected" ? { detail: l.lastError } : {}) };
+        // While connecting, the step under way; otherwise why the last attempt failed.
+        const detail =
+          state === "connected" ? undefined : (state === "connecting" || state === "reconnecting") && l?.step ? l.step : l?.lastError;
+        st = { spaceId: sp.id, host: f.ssh ?? this.recs.get(envId)?.sshHost, environmentId: envId, via: "environment", state, since: 0, ...(detail ? { detail } : {}) };
       } else {
         const p = f.ssh ? this.probes.get(f.ssh) : undefined;
         st = { spaceId: sp.id, host: f.ssh, via: "ssh", state: p?.state ?? "connecting", since: p?.since ?? 0, ...(p?.detail ? { detail: p.detail } : {}), ...(p?.state === "offline" ? { retryAt: p.next } : {}) };
+        // First connection to this host: Melon is being set up there, so say which step it is on.
+        const boot = f.ssh ? this.bootSteps.get(f.ssh) : undefined;
+        if (boot) st = { spaceId: sp.id, host: f.ssh, via: "ssh", state: "connecting", since: 0, detail: boot };
         if (f.ssh && !p) this.ensureProbing();
       }
       // Stamp when each Space entered its current state.
@@ -251,7 +260,11 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     }
     if (sp)
       void this.envForSpace(sp)
-        .then((id) => id && this.link(id).start())
+        // Disconnected again while Melon was still being set up on the host: leave the new environment idle.
+        .then(async (id) => {
+          if (this.manual.has(spaceId)) await this.disconnectSpace(spaceId);
+          else if (id) this.link(id).start();
+        })
         .catch(() => {})
         .finally(() => void this.publishStatus());
     this.ensureProbing();
@@ -379,6 +392,12 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       createdAt: Date.now(),
     };
     const l = new EnvironmentLink(tmp, this.lc);
+    const step = (s: string | undefined): void => {
+      if (s) this.bootSteps.set(host, s);
+      else this.bootSteps.delete(host);
+      void this.publishStatus();
+    };
+    l.on("step", step);
     try {
       const target = await l.openSshTarget(); // detect → (install) → start/reuse → tunnel
       if (o.service) {
@@ -387,6 +406,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       }
       // SSH-authenticated pairing: ask the host to mint a one-time token BOUND to this device's public key. SSH proves
       // the user may administer the host; the application session is still established by the device-key protocol.
+      l.setStep("Pairing this Mac with the server");
       const info = await l.sshPairingToken();
       const paired = await pairDevice(
         target,
@@ -404,13 +424,17 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         coreVersion: paired.identity.coreVersion,
         managedBy: paired.identity.managedBy,
       };
+      l.off("step", step);
       await l.stop();
+      step(undefined);
       this.recs.set(rec.environmentId, rec);
       this.save();
       this.link(rec.environmentId).start();
       await this.link(rec.environmentId).ready(30_000);
       return this.summarize(rec.environmentId);
     } catch (e) {
+      l.off("step", step);
+      step(undefined);
       await l.stop().catch((err) => logDebug("supervisor", "link stop after failed connect", err));
       throw e;
     }
