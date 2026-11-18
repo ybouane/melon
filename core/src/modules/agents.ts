@@ -664,8 +664,15 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const instance = instances.get(runId);
         const run = runs.get(runId);
         if (!run) throw new RpcError("not_found", "That session is no longer available.");
+        // A session keeps its platform (as in T3 Code): another platform's model needs a new session.
+        const spec = resolveModel(model);
+        // Only when the model's platform is certain (a listed model, or a Claude/OpenAI id): a detected id with an
+        // unfamiliar name falls back to "claude" in resolveModel and must not be refused on a Cursor/OpenCode session.
+        const certain = spec.label !== spec.id || /^(claude|anthropic|gpt|o\d|chatgpt|codex)/i.test(model);
+        if (certain && spec.harness !== run.adapter)
+          throw new RpcError("invalid_params", "This session can only switch between its own platform's models. Start a new session to use another one.");
         // A session that isn't live right now (restored after a restart) takes the model when it resumes.
-        instance?.setModel?.(resolveModel(model).modelArg);
+        instance?.setModel?.(spec.modelArg);
         run.model = model;
         update(run);
       },
