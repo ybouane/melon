@@ -328,24 +328,28 @@ export class XXHandshake {
   }
 
   private dh(t: Token): Buffer {
-    const need = (v: Buffer | KeyPair | null, what: string) => {
-      if (!v) throw new NoiseError(`missing ${what}`);
-      return v;
+    const e = () => {
+      if (!this.e) throw new NoiseError("missing e");
+      return this.e.privateKey;
+    };
+    const re = () => {
+      if (!this.re) throw new NoiseError("missing re");
+      return this.re;
+    };
+    const rs = () => {
+      if (!this.rs) throw new NoiseError("missing rs");
+      return this.rs;
     };
     // Per §7: "es" is DH(e, rs) for the initiator and DH(s, re) for the responder, and so on.
     switch (t) {
       case "ee":
-        return x25519(need(this.e, "e").privateKey, need(this.re, "re") as Buffer);
+        return x25519(e(), re());
       case "es":
-        return this.initiator
-          ? x25519(need(this.e, "e").privateKey, need(this.rs, "rs") as Buffer)
-          : x25519(this.s.privateKey, need(this.re, "re") as Buffer);
+        return this.initiator ? x25519(e(), rs()) : x25519(this.s.privateKey, re());
       case "se":
-        return this.initiator
-          ? x25519(this.s.privateKey, need(this.re, "re") as Buffer)
-          : x25519(need(this.e, "e").privateKey, need(this.rs, "rs") as Buffer);
+        return this.initiator ? x25519(this.s.privateKey, re()) : x25519(e(), rs());
       case "ss":
-        return x25519(this.s.privateKey, need(this.rs, "rs") as Buffer);
+        return x25519(this.s.privateKey, rs());
       default:
         throw new NoiseError(`bad token ${t}`);
     }
