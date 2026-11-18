@@ -11,13 +11,7 @@ struct DrawerView: View {
     var body: some View {
         let theme = model.theme(for: model.selectedSpaceId, system: systemScheme)
         ZStack {
-            // This Phone is Liquid Glass over the page the drawer covers. iOS dims and pushes back whatever is behind a
-            // full-height sheet, so the glass is laid over the page's own latest picture instead.
-            if theme.style == .liquid && !reduceTransparency {
-                LiquidBackdrop(page: model.currentRef.flatMap { model.snapshots.image(for: $0.id) }, theme: theme)
-                    .transition(.opacity)
-            }
-            SpaceBackgroundView(theme: theme, inSheet: true)
+            SpaceBackgroundView(theme: theme, overGlass: true)
                 .id(model.selectedSpaceId)
                 .transition(.opacity)
             TabView(selection: pageSelection) {
@@ -42,11 +36,6 @@ struct DrawerView: View {
                 .environment(\.colorScheme, theme.colorScheme)
         }
         .onChange(of: model.selectedSpaceId) { if model.isDrawerPresented { Haptics.select() } }
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
-        .presentationBackground(.clear)
-        .presentationCornerRadius(34)
-        .appSheets(when: true)
     }
 
     /// The paged view writes its previous page back when its pages change or the drawer goes away (a New Tab in
@@ -57,27 +46,75 @@ struct DrawerView: View {
     }
 }
 
-/// This Phone's drawer surface: the page under the drawer, softened, with the system's Liquid Glass over it.
-private struct LiquidBackdrop: View {
-    var page: UIImage?
-    var theme: SpaceTheme
+/// The drawer as a panel over the live page, not a sheet: a full-height sheet hides and dims what it covers, so its
+/// glass would only ever see grey. Here the system's Liquid Glass sits directly on the page (This Phone's look); other
+/// Space looks paint their own surface on top. Drag the grabber down, or tap above the panel, to put it away.
+struct DrawerPanel: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var drag: CGFloat = 0
+
+    private static let radius: CGFloat = 34
+    private var shape: UnevenRoundedRectangle {
+        UnevenRoundedRectangle(topLeadingRadius: Self.radius, topTrailingRadius: Self.radius, style: .continuous)
+    }
 
     var body: some View {
-        ZStack {
-            if let page {
-                // Sized by the drawer, never by the picture (a filled image would widen the whole layout).
-                Color.clear
-                    .overlay(alignment: .top) { Image(uiImage: page).resizable().scaledToFill().blur(radius: 14) }
-                    .clipped()
-            } else {
-                theme.frame
-            }
-            Color.clear
-                .glassEffect(.regular.tint(theme.isLight ? Color.white.opacity(0.2) : Color.black.opacity(0.3)),
-                             in: .rect(cornerRadius: 34, style: .continuous))
+        let theme = model.theme(for: model.selectedSpaceId, system: systemScheme)
+        ZStack(alignment: .top) {
+            // Above the panel: the page stays in sight; a tap there closes the drawer.
+            Color.black.opacity(0.08)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture { model.isDrawerPresented = false }
+                .accessibilityHidden(true)
+            DrawerView()
+                .safeAreaPadding(.top, 18)
+                .overlay(alignment: .top) { grabber }
+                .background {
+                    if reduceTransparency {
+                        theme.frame
+                    } else {
+                        Color.clear.glassEffect(
+                            .regular.tint(theme.isLight ? Color.white.opacity(0.18) : Color.black.opacity(0.28)),
+                            in: shape)
+                    }
+                }
+                .clipShape(shape)
+                .shadow(color: .black.opacity(0.18), radius: 18, y: -2)
+                .padding(.top, 8)
+                .ignoresSafeArea(.container, edges: .bottom)
+                .offset(y: drag)
+                .accessibilityAddTraits(.isModal)
+                .accessibilityAction(.escape) { model.isDrawerPresented = false }
         }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
+    }
+
+    private var grabber: some View {
+        Capsule()
+            .fill(.secondary)
+            .frame(width: 36, height: 5)
+            .padding(.top, 6)
+            .frame(maxWidth: .infinity, minHeight: 26, alignment: .top)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                    .onChanged { v in
+                        // Up past rest only gives a little.
+                        drag = v.translation.height > 0 ? v.translation.height : -12 * (1 - exp(v.translation.height / 40))
+                    }
+                    .onEnded { v in
+                        let closes = v.predictedEndTranslation.height > 160 || v.translation.height > 120
+                        if closes {
+                            model.isDrawerPresented = false
+                        }
+                        withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) { drag = 0 }
+                    }
+            )
+            .accessibilityLabel("Close Spaces")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { model.isDrawerPresented = false }
     }
 }
 
@@ -777,8 +814,8 @@ private struct SpaceSelector: View {
 #Preview("Drawer") {
     let model = AppModel(services: nil, directory: DemoSpaceDirectory(), phone: PhoneStore(empty: true), isDemo: true)
     model.selectedSpaceId = "melon"
-    return Color.black
-        .sheet(isPresented: .constant(true)) { DrawerView() }
+    model.isDrawerPresented = true
+    return ZStack { Color.orange.ignoresSafeArea(); DrawerPanel() }
         .environment(model)
 }
 

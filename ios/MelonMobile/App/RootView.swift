@@ -25,15 +25,18 @@ struct RootView: View {
                     .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                     .zIndex(1)
             }
+            if model.isDrawerPresented {
+                DrawerPanel()
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom))
+                    .zIndex(2)
+            }
         }
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.88), value: model.isDrawerPresented)
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.36, dampingFraction: 0.86), value: model.isAddressEntryActive)
         .animation(.easeInOut(duration: 0.2), value: model.route)
         .preferredColorScheme(model.isPrivateSelected && model.currentRef?.isPrivate != false ? .dark : nil)
-        .sheet(isPresented: $model.isDrawerPresented) {
-            DrawerView()
-                .environment(model)
-        }
-        .appSheets(when: false)
+        // The drawer is part of this view now, so menus in it present from here too.
+        .appSheets(when: model.isDrawerPresented)
         .background { KeyboardShortcuts() }
     }
 }
