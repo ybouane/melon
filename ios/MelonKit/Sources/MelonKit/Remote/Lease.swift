@@ -1,0 +1,52 @@
+import Foundation
+
+/// The newest lease a client has accepted for a server: leases older than this are refused (no rollback).
+struct LeaseMark: Codable, Equatable, Sendable {
+    var generation: Int
+    var issuedAt: Double
+}
+
+/// Signed endpoint leases (docs/REMOTE-PROTOCOL.md §7), the Swift twin of core/src/remote/endpoint.ts `checkLease`.
+/// A lease says where a server can be reached now. It is accepted only if it is signed by the PINNED key, names that
+/// key's server, is unexpired, and is not older than the newest one seen, so a discovery provider (Melon Cloud, a cache, a
+/// pasted link) can withhold an address but can't redirect the phone to an impostor or roll it back.
+enum EndpointLease {
+    enum Rejection: String, Error, Equatable, Sendable { case malformed, wrongServer = "wrong-server", badSignature = "bad-signature", expired, stale }
+
+    struct Accepted: Equatable, Sendable {
+        var mark: LeaseMark
+        var expiresAt: Double
+        var urls: [(kind: Route.Kind, url: String)]
+
+        static func == (a: Accepted, b: Accepted) -> Bool {
+            a.mark == b.mark && a.expiresAt == b.expiresAt && a.urls.map(\.url) == b.urls.map(\.url)
+                && a.urls.map(\.kind) == b.urls.map(\.kind)
+        }
+    }
+
+    static func message(_ bodyWithoutSig: JSON) -> String { "melon-endpoint/1\n" + MelonSecure.canonicalJSON(bodyWithoutSig) }
+
+    /// Verifies `lease` against the pinned `edPub` and the newest accepted mark. `now` in Unix milliseconds.
+    static func check(_ lease: JSON, edPub: String, newest: LeaseMark?, now: Double = Date().timeIntervalSince1970 * 1000)
+        -> Result<Accepted, Rejection> {
+        guard case .object(var body) = lease, body["v"]?.number == 1, let serverId = body["serverId"]?.string,
+              let gen = body["generation"]?.number, gen.rounded() == gen, abs(gen) <= 9_007_199_254_740_991,
+              let issuedAt = body["issuedAt"]?.number, let expiresAt = body["expiresAt"]?.number,
+              let urls = body["urls"]?.array, let sig = body["sig"]?.string else { return .failure(.malformed) }
+        var parsed: [(kind: Route.Kind, url: String)] = []
+        for u in urls {
+            guard let k = u["kind"]?.string, let kind = Route.Kind(rawValue: k), let url = u["url"]?.string,
+                  url.hasPrefix("ws://") || url.hasPrefix("wss://") else { return .failure(.malformed) }
+            parsed.append((kind, url))
+        }
+        guard MelonSecure.serverId(of: edPub) == serverId else { return .failure(.wrongServer) }
+        body["sig"] = nil
+        guard Ed25519.verify(publicKey: edPub, message: message(.object(body)), signature: sig) else { return .failure(.badSignature) }
+        if expiresAt <= now || issuedAt > now + 5 * 60_000 { return .failure(.expired) }
+        let generation = Int(gen)
+        if let newest, generation < newest.generation || (generation == newest.generation && issuedAt < newest.issuedAt) {
+            return .failure(.stale)
+        }
+        return .success(Accepted(mark: LeaseMark(generation: generation, issuedAt: issuedAt), expiresAt: expiresAt, urls: parsed))
+    }
+}

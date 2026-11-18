@@ -41,6 +41,7 @@ final class PtyStream: TerminalStream {
     private let input: AsyncStream<String>.Continuation
     private let tasks = Mutex<[Task<Void, Never>]>([])
     private let reconnectToken = Mutex<UUID?>(nil)
+    private let gapToken = Mutex<UUID?>(nil)
     private let streamToken = Mutex<UUID?>(nil)
 
     var id: String { state.withLock { $0.id } }
@@ -81,7 +82,7 @@ final class PtyStream: TerminalStream {
         func attach(_ id: String) async throws -> (JSON, Int) {
             var p: [String: JSON] = ["id": .string(id)]
             if resize { p["cols"] = .number(Double(cols)); p["rows"] = .number(Double(rows)) }
-            return try await conn.core.callMarked("pty.attach", .object(p))
+            return try await conn.callMarked("pty.attach", .object(p))
         }
         if let knownId {
             do { return try await attach(knownId) } catch MelonKitError.server(let code, _) where code != "permission_denied" {
@@ -98,7 +99,7 @@ final class PtyStream: TerminalStream {
         if knownId != nil, sid == nil { throw MelonKitError.server(code: "not_found", message: "This terminal has ended.") }
         var p: [String: JSON] = ["spaceId": .string(spaceId), "cols": .number(Double(cols)), "rows": .number(Double(rows))]
         if let sid { p["sid"] = .string(sid) }
-        return try await conn.core.callMarked("pty.create", .object(p))
+        return try await conn.callMarked("pty.create", .object(p))
     }
 
     private func claim(after mark: Int) {
@@ -118,6 +119,13 @@ final class PtyStream: TerminalStream {
             self.tasks.withLock { $0.append(t) }
         }
         reconnectToken.withLock { $0 = token }
+        // Flow control skipped this terminal's output (`stream.gap`): re-attach and repaint from its scrollback.
+        let gap = conn.hub.onGap { [weak self] streamId in
+            guard let self, streamId == self.id else { return }
+            let t = Task { await self.reattach() }
+            self.tasks.withLock { $0.append(t) }
+        }
+        gapToken.withLock { $0 = gap }
         let events = conn.events()
         let t = Task { [weak self] in
             for await e in events {
@@ -157,7 +165,7 @@ final class PtyStream: TerminalStream {
     /// Another client resized the PTY: repaint from its scrollback at that size, without resizing it back.
     func followPty() async { await reattach(resize: false) }
 
-    /// After a reconnect: attach again, replace the scrollback, and tell views to repaint from it.
+    /// After a reconnect or a `stream.gap`: attach again, replace the scrollback, and tell views to repaint from it.
     private func reattach(resize: Bool? = nil) async {
         let (oldId, cols, rows, done) = state.withLock { s -> (String, Int, Int, Bool) in
             s.reattaching = true
@@ -221,6 +229,7 @@ final class PtyStream: TerminalStream {
     private func cleanup() {
         releaseStream(id)
         if let t = reconnectToken.withLock({ $0 }) { conn.hub.removeReconnect(t) }
+        if let t = gapToken.withLock({ $0 }) { conn.hub.removeGap(t) }
         input.finish()
         let ts = tasks.withLock { t in defer { t = [] }; return t }
         for t in ts { t.cancel() }

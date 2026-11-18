@@ -170,52 +170,99 @@ final class SecureStore: Sendable {
     }
 }
 
-// MARK: - Device key
+// MARK: - Device identity
 
-/// This device's Ed25519 identity: proves possession when pairing with an environment and when opening sessions, and is
-/// registered with Melon Cloud so owners can bind grants to it. The private key never leaves the secure store.
-final class DeviceKey: Sendable {
-    let privateKey: Curve25519.Signing.PrivateKey
+/// This device's long-term identity (docs/REMOTE-PROTOCOL.md §1): an Ed25519 signing key, the X25519 Noise static it
+/// certifies, an X25519 encryption key (the HPKE recipient of access grants sealed through Melon Cloud) and a random
+/// 16-byte device ID. Kept in the secure store (Keychain, `AfterFirstUnlockThisDeviceOnly`, never synced); the private
+/// keys never leave it. The Ed25519 key of earlier builds (`device-key`) is kept as the signing key.
+final class DeviceIdentity: Sendable {
+    let signing: Curve25519.Signing.PrivateKey
+    let noiseStatic: Curve25519.KeyAgreement.PrivateKey
+    let encryption: Curve25519.KeyAgreement.PrivateKey
+    /// 16 random bytes, b64u.
+    let deviceId: String
 
-    init(privateKey: Curve25519.Signing.PrivateKey) { self.privateKey = privateKey }
+    static let signingAccount = "device-key"
+    static let noiseAccount = "device-noise-key"
+    static let encryptionAccount = "device-enc-key"
+    static let idAccount = "device-id"
 
-    static func loadOrCreate(_ store: SecureStore) -> DeviceKey {
-        if let raw = store.data("device-key"), let k = try? Curve25519.Signing.PrivateKey(rawRepresentation: raw) {
-            return DeviceKey(privateKey: k)
-        }
-        let k = Curve25519.Signing.PrivateKey()
-        store.set(k.rawRepresentation, for: "device-key")
-        return DeviceKey(privateKey: k)
+    init(signing: Curve25519.Signing.PrivateKey, noiseStatic: Curve25519.KeyAgreement.PrivateKey,
+         encryption: Curve25519.KeyAgreement.PrivateKey, deviceId: String) {
+        self.signing = signing
+        self.noiseStatic = noiseStatic
+        self.encryption = encryption
+        self.deviceId = deviceId
     }
 
-    /// Raw 32-byte public key, base64url without padding.
-    var publicKey: String { B64U.encode(privateKey.publicKey.rawRepresentation) }
+    /// A throwaway identity (tests).
+    static func ephemeral() -> DeviceIdentity {
+        DeviceIdentity(signing: .init(), noiseStatic: .init(), encryption: .init(), deviceId: randomId())
+    }
 
-    /// Ed25519 over the UTF-8 message, base64url.
+    /// Loads the identity, creating whatever part is missing (a v1 install has only `device-key`: it stays the signing
+    /// key and the rest is added).
+    static func loadOrCreate(_ store: SecureStore) -> DeviceIdentity {
+        let signing: Curve25519.Signing.PrivateKey
+        if let raw = store.data(signingAccount), let k = try? Curve25519.Signing.PrivateKey(rawRepresentation: raw) {
+            signing = k
+        } else {
+            signing = .init()
+            store.set(signing.rawRepresentation, for: signingAccount)
+        }
+        func agreement(_ account: String) -> Curve25519.KeyAgreement.PrivateKey {
+            if let raw = store.data(account), let k = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: raw) { return k }
+            let k = Curve25519.KeyAgreement.PrivateKey()
+            store.set(k.rawRepresentation, for: account)
+            return k
+        }
+        let noise = agreement(noiseAccount)
+        let enc = agreement(encryptionAccount)
+        let id: String
+        if let d = store.data(idAccount), let s = String(data: d, encoding: .utf8), B64U.decode(s)?.count == 16 {
+            id = s
+        } else {
+            id = randomId()
+            store.set(Data(id.utf8), for: idAccount)
+        }
+        return DeviceIdentity(signing: signing, noiseStatic: noise, encryption: enc, deviceId: id)
+    }
+
+    private static func randomId() -> String {
+        var d = Data(count: 16)
+        d.withUnsafeMutableBytes { _ = SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
+        return B64U.encode(d)
+    }
+
+    /// Raw Ed25519 public key, b64u.
+    var publicKey: String { B64U.encode(signing.publicKey.rawRepresentation) }
+    /// Raw X25519 encryption public key, b64u.
+    var encPublicKey: String { B64U.encode(encryption.publicKey.rawRepresentation) }
+
+    /// `abcd-efgh-…` (8 groups), what the server's approval prompt shows as the fingerprint.
+    var fingerprint: String { MelonSecure.displayFingerprint(publicKey) ?? "" }
+    /// The first three groups, the short words an approver compares (`pairing.request.words`).
+    var fingerprintWords: String { fingerprint.split(separator: "-").prefix(3).joined(separator: " ") }
+
+    /// The session identity for a handshake.
+    func session(name: String, platform: String = "ios") -> SecureIdentity {
+        SecureIdentity(role: .device, id: deviceId, signing: signing, noiseStatic: noiseStatic, encryption: encryption,
+                       name: name, platform: platform)
+    }
+
+    /// Ed25519 over the UTF-8 message, b64u.
     func sign(_ message: String) -> String {
-        B64U.encode((try? privateKey.signature(for: Data(message.utf8))) ?? Data())
+        B64U.encode((try? signing.signature(for: Data(message.utf8))) ?? Data())
     }
 }
 
-enum Proofs {
-    static func pair(environmentId: String, token: String, devicePublicKey: String) -> String {
-        "melon-pair|\(environmentId)|\(sha256hex(token))|\(devicePublicKey)"
-    }
-    static func session(environmentId: String, deviceId: String, nonce: String) -> String {
-        "melon-session|\(environmentId)|\(deviceId)|\(nonce)"
-    }
-    static func rotation(environmentId: String, newPublicKey: String) -> String {
-        "melon-rotate|\(environmentId)|\(newPublicKey)"
-    }
-
+enum Ed25519 {
     static func verify(publicKey: String, message: String, signature: String) -> Bool {
         guard let raw = B64U.decode(publicKey), let sig = B64U.decode(signature),
               let k = try? Curve25519.Signing.PublicKey(rawRepresentation: raw) else { return false }
         return k.isValidSignature(sig, for: Data(message.utf8))
     }
-
-    /// Lowercase hex SHA-256 of the raw (b64u-decoded) public key.
-    static func fingerprint(publicKey: String) -> String? { B64U.decode(publicKey).map(sha256hex) }
 }
 
 /// The device's display name for pairing and Melon Cloud.

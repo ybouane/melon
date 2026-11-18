@@ -3,7 +3,7 @@ import Foundation
 /// Connects the facade objects to their implementations.
 @MainActor func installImplementations(_ services: MelonServices) {
     let secure = SecureStore.standard()
-    let device = DeviceKey.loadOrCreate(secure)
+    let device = DeviceIdentity.loadOrCreate(secure)
     let env = EnvironmentService(device: device, secure: secure, hub: services.environments)
     services.environments.impl = env
     services.runtime.environments = env
@@ -12,12 +12,13 @@ import Foundation
         return
     }
     let api = CloudAPI(config: config, store: secure)
-    let account = AccountService(api: api, deviceKey: device, account: services.account,
+    let account = AccountService(api: api, device: device, account: services.account,
                                  stored: secure.codable(CloudTokens.self, "cloud-session"))
     let sync = SyncService(api: api, store: services.spaces)
     env.sync = sync
     env.cloud = api
     sync.onSharesChanged = { [weak env] in env?.sharesChanged() }
+    sync.onEndpoint = { [weak env] serverId in env?.endpointChanged(serverId: serverId) }
     account.onChange = { [weak sync, weak env] in
         Task { @MainActor in
             await sync?.accountChanged()

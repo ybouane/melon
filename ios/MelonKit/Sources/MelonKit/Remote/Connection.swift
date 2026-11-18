@@ -1,22 +1,6 @@
 import Foundation
 import Synchronization
 
-/// What the phone keeps about one paired environment (a Core): its pinned identity, this device's id there, how to
-/// reach it, and where its event stream was left (for `resumeFromSeq`).
-struct EnvironmentRecord: Codable, Equatable, Sendable {
-    var environmentId: String
-    var name: String?
-    /// Pinned environment key fingerprint (follows signed rotations).
-    var fingerprint: String
-    /// Pinned TLS certificate (DER SHA-256) when a route doesn't carry its own.
-    var tlsFingerprint: String?
-    var deviceId: String
-    var routes: [Route]
-    var lastGoodRoute: String?
-    var lastSeq: Int?
-    var epoch: String?
-}
-
 /// A raw stream frame for one PTY, numbered in arrival order so a re-attach can drop what its scrollback already holds.
 enum StreamFrame: Sendable {
     case data(String)
@@ -34,6 +18,7 @@ final class EventHub: Sendable {
         var unclaimed: [String: [(Int, StreamFrame, Int)]] = [:]   // streamId → (seq, frame, bytes)
         var unclaimedOrder: [String] = []
         var reconnectHandlers: [UUID: @Sendable () -> Void] = [:]
+        var gapHandlers: [UUID: @Sendable (String) -> Void] = [:]
         var frameSeq = 0
     }
 
@@ -108,106 +93,129 @@ final class EventHub: Sendable {
         for h in hs { h() }
     }
 
+    /// `stream.gap {streamId}`: the server skipped a terminal's output (flow control); its watchers re-attach.
+    func onGap(_ h: @escaping @Sendable (String) -> Void) -> UUID {
+        let id = UUID()
+        state.withLock { $0.gapHandlers[id] = h }
+        return id
+    }
+
+    func removeGap(_ id: UUID) { _ = state.withLock { $0.gapHandlers.removeValue(forKey: id) } }
+
+    func gap(_ streamId: String) {
+        let hs = state.withLock { Array($0.gapHandlers.values) }
+        for h in hs { h(streamId) }
+    }
+
     func finishAll() {
         let subs = state.withLock { s in defer { s.subs = [:] }; return Array(s.subs.values) }
         for s in subs { s.finish() }
     }
 }
 
-/// Turns a route into a usable endpoint (starting a relay bridge for relay routes).
-struct EndpointResolver: Sendable {
-    /// Bearer + build-signature headers for the Melon Cloud dial WebSocket; nil when there's no cloud session.
-    var relayHeaders: RelayBridge.Headers?
-
-    func endpoint(for route: Route, tlsFallback: String?) async throws -> Endpoint {
-        let pin = route.tlsFingerprint ?? tlsFallback
-        if route.kind == .relay {
-            guard let relayHeaders else { throw MelonKitError.notSignedIn }
-            guard let dial = URL(string: route.url), RelayBridge.isDialURL(route.url) else {
-                throw MelonKitError.protocolError("Not a relay route: \(route.url)")
-            }
-            guard pin?.isEmpty == false else { throw MelonKitError.noAccess("The relay route has no pinned certificate.") }
-            let bridge = try await RelayBridge.start(dialURL: dial, headers: relayHeaders)
-            do {
-                return try Endpoint(base: URL(string: "https://127.0.0.1:\(bridge.port)")!, pin: pin, route: route, bridge: bridge)
-            } catch {
-                bridge.stop()
-                throw error
-            }
-        }
-        guard let u = URL(string: route.url), u.scheme == "http" || u.scheme == "https" else {
-            throw MelonKitError.protocolError("Not a route URL: \(route.url)")
-        }
-        return try Endpoint(base: u, pin: u.scheme == "https" ? pin : nil, route: route)
-    }
-}
-
 enum LinkState: Equatable, Sendable {
     case connecting
+    /// Pairing with an invitation: the server is waiting for another device to approve this one.
+    case waitingForApproval(fingerprint: String, expiresAt: Double?)
     case connected(Route.Kind)
     case offline(String)
     case revoked
-    case identityMismatch
+    /// The server presented a different identity key: stopped until it is verified (paired) again. Never re-pinned.
+    case keyChanged
+    /// No pinned identity (a record from an older Melon): pair again.
+    case needsPairing
 }
 
-/// One environment's link: route selection, identity pinning, device-key session, the `/v1/ws` socket with RPC,
-/// sequenced events, stream frames, heartbeats, session renewal and reconnect with backoff.
+/// Why a connection attempt ended for good (not worth retrying on another route).
+enum LinkFailure: Error, Equatable, Sendable {
+    case keyChanged
+    case needsPairing
+    /// `denied {reason}`: `unknown-device`, `revoked`, `invite-invalid`, `expired`, `declined`, …
+    case denied(String)
+    case version(String)
+
+    var kitError: MelonKitError {
+        switch self {
+        case .keyChanged: .identityMismatch
+        case .needsPairing: .noAccess("Pair this phone with the server again.")
+        case .denied(let r): .noAccess(Self.denialText(r))
+        case .version(let why): .protocolError("This server runs an incompatible Melon (\(why)). Update Melon.")
+        }
+    }
+
+    static func denialText(_ reason: String) -> String {
+        switch reason {
+        case "revoked": "This phone's access was removed on the server."
+        case "unknown-device": "This phone isn't authorized on that server."
+        case "invite-invalid": "This pairing code was already used or is invalid. Create a new one."
+        case "expired": "The pairing request expired before anyone approved it."
+        case "declined": "The pairing request was declined."
+        default: "Access denied (\(reason))."
+        }
+    }
+}
+
+/// One server's link: route racing, lease resolution, the Noise session (pinned identity), app messages (hello/welcome
+/// with event resume, req/res with deadlines and cancel, sequenced events, terminal streams, stream.gap, revoked), and
+/// reconnect with backoff. The Swift twin of core/src/remote/connection.ts `EnvironmentClient` plus its supervisor.
 actor ConnectionCore {
-    private(set) var record: EnvironmentRecord
-    let device: DeviceKey
+    private(set) var record: ServerRecord
+    let identity: SecureIdentity
     let hub: EventHub
-    let resolver: EndpointResolver
+    let app: String
     let clientName: String
+    /// A lease from Melon Cloud (`GET /v1/servers/:id/endpoint`), when signed in.
+    private let fetchLease: (@Sendable (String) async -> JSON?)?
     private let onState: @Sendable (LinkState) -> Void
-    private let onRecord: @Sendable (EnvironmentRecord) -> Void
+    private let onRecord: @Sendable (ServerRecord) -> Void
+    /// First contact through an invitation: used once.
+    private var invite: SecureInvite?
 
     private struct Link {
-        let ws: URLSessionWebSocketTask
-        let endpoint: Endpoint
-        var token: String
-        var expiresAt: Double
+        let channel: SecureChannel
+        let socket: Transport.Socket
         let generation: Int
         var tasks: [Task<Void, Never>] = []
     }
 
     private var link: Link?
+    private var opening: Link?
     private var connecting: Task<Void, Error>?
     private var retry: Task<Void, Never>?
     private var attempt = 0
     private var closed = false
     private var revoked = false
+    private var stopped: LinkFailure?
     private var generation = 0
     private var everConnected = false
-    private var lastHeard = Date()
-    private var denied = Set<String>()
+    private var lastCloudLease = ContinuousClock.now - .seconds(3600)
+    private var appWelcome: (gen: Int, cont: CheckedContinuation<JSON, Error>)?
     private var pending: [Int: CheckedContinuation<(JSON, Int), Error>] = [:]
     private var timers: [Int: Task<Void, Never>] = [:]
     private var nextId = 1
     private(set) var state: LinkState = .offline("Not connected")
+    /// The last refusal's reason (`unknown-device`, `revoked`, …), for the grant flow.
+    private(set) var lastDenial: String?
 
-    /// Direct routes get this long to answer before the next route is tried.
-    static let directTimeout: TimeInterval = 2.5
-    static let relayTimeout: TimeInterval = 12
-
-    init(record: EnvironmentRecord, device: DeviceKey, hub: EventHub, resolver: EndpointResolver, clientName: String = "Melon iOS",
-         onState: @escaping @Sendable (LinkState) -> Void, onRecord: @escaping @Sendable (EnvironmentRecord) -> Void) {
+    init(record: ServerRecord, identity: SecureIdentity, hub: EventHub, app: String = "melon-ios/1", clientName: String = "Melon iOS",
+         invite: SecureInvite? = nil, fetchLease: (@Sendable (String) async -> JSON?)? = nil,
+         onState: @escaping @Sendable (LinkState) -> Void, onRecord: @escaping @Sendable (ServerRecord) -> Void) {
         self.record = record
-        self.device = device
+        self.identity = identity
         self.hub = hub
-        self.resolver = resolver
+        self.app = app
         self.clientName = clientName
+        self.invite = invite
+        self.fetchLease = fetchLease
         self.onState = onState
         self.onRecord = onRecord
+        if record.keyChanged == true { stopped = .keyChanged; state = .keyChanged }
+        else if record.needsPairing { stopped = .needsPairing; state = .needsPairing }
     }
 
     var isConnected: Bool { link != nil }
-    var connectedRoute: Route? { link?.endpoint.route }
-
-    func update(routes: [Route]) {
-        var seen = Set<String>()
-        record.routes = (routes + record.routes).filter { seen.insert($0.url).inserted }
-        onRecord(record)
-    }
+    var connectedRoute: Route? { link?.socket.route }
+    var serverId: String { record.serverId }
 
     private func setState(_ s: LinkState) {
         guard s != state else { return }
@@ -215,10 +223,69 @@ actor ConnectionCore {
         onState(s)
     }
 
+    private func save() { onRecord(record) }
+
+    // MARK: Routes and leases
+
+    /// Add addresses (pairing link, "Update server address").
+    func addRoutes(_ routes: [Route]) {
+        record.merge(routes)
+        save()
+    }
+
+    /// Merge a grant's synced → server Space ids.
+    func mergeSpaceMap(_ map: [String: String]) {
+        var m = SpaceMap(record.spaceMap)
+        m.merge(map)
+        guard m.toServer != record.spaceMap else { return }
+        record.spaceMap = m.toServer
+        save()
+    }
+
+    func noteSpace(_ spaceId: String) {
+        guard !record.spaceIds.contains(spaceId) else { return }
+        record.spaceIds.append(spaceId)
+        save()
+    }
+
+    /// Accept a lease if it verifies against the pinned key and isn't older than the newest seen; its URLs replace the
+    /// previous lease's. Returns whether it was accepted.
+    @discardableResult
+    func acceptLease(_ lease: JSON) -> Bool {
+        guard let edPub = record.edPub, record.isPinned else { return false }
+        guard case .success(let ok) = EndpointLease.check(lease, edPub: edPub, newest: record.leaseMark) else { return false }
+        record.lease = lease
+        record.leaseMark = ok.mark
+        record.merge(ok.urls.map { Route(kind: $0.kind, url: $0.url, source: .lease) }, replacingSource: .lease)
+        save()
+        return true
+    }
+
+    /// Ask Melon Cloud for the newest lease (at most every 20 s). True when a newer one was accepted.
+    private func refreshLeaseFromCloud(force: Bool = false) async -> Bool {
+        guard let fetchLease else { return false }
+        guard force || ContinuousClock.now - lastCloudLease > .seconds(20) else { return false }
+        lastCloudLease = .now
+        guard let lease = await fetchLease(record.serverId), lease != .null else { return false }
+        return acceptLease(lease)
+    }
+
+    /// The cached lease is missing or no longer fresh (servers re-sign every 30 minutes).
+    private var leaseIsStale: Bool {
+        guard let m = record.leaseMark else { return true }
+        return Date().timeIntervalSince1970 * 1000 - m.issuedAt > 30 * 60_000
+    }
+
+    /// A new lease is available (live `endpoint` message): take it and, if offline, try again now.
+    func leaseChanged() async {
+        if await refreshLeaseFromCloud(force: true), link == nil, stopped == nil, !closed { await reconnectNow() }
+    }
+
     // MARK: Connect
 
     func ensureConnected() async throws {
         if closed { throw MelonKitError.offline("Disconnected.") }
+        if let stopped { throw stopped.kitError }
         if link != nil { return }
         if let c = connecting { try await c.value; return }
         retry?.cancel()
@@ -231,188 +298,228 @@ actor ConnectionCore {
             attempt = 0
         } catch {
             connecting = nil
-            if case MelonKitError.identityMismatch = error { setState(.identityMismatch) }
-            else if revoked { setState(.revoked) }
-            else { setState(.offline((error as? LocalizedError)?.errorDescription ?? "Can't reach this computer.")); scheduleRetry() }
-            throw error
+            if closed { throw MelonKitError.offline("Disconnected.") }
+            switch error {
+            case let f as LinkFailure:
+                switch f {
+                case .keyChanged:
+                    stopped = .keyChanged
+                    record.keyChanged = true
+                    save()
+                    setState(.keyChanged)
+                case .needsPairing:
+                    stopped = .needsPairing
+                    setState(.needsPairing)
+                case .denied(let reason):
+                    lastDenial = reason
+                    revoked = true
+                    invite = nil
+                    setState(.revoked)
+                case .version(let why):
+                    setState(.offline("This server runs an incompatible Melon (\(why))."))
+                }
+                throw f.kitError
+            default:
+                let why = (error as? LocalizedError)?.errorDescription ?? "Can't reach \(record.name ?? "this server")."
+                setState(.offline(why))
+                scheduleRetry()
+                throw MelonKitError.offline(why)
+            }
         }
-    }
-
-    private func orderedRoutes() -> [Route] {
-        let usable = record.routes.filter { !denied.contains($0.url) }
-        let direct = usable.filter { $0.kind != .relay }.sorted { a, b in
-            (a.url == record.lastGoodRoute ? 0 : 1, a.kind == .lan ? 0 : 1) < (b.url == record.lastGoodRoute ? 0 : 1, b.kind == .lan ? 0 : 1)
-        }
-        return direct + usable.filter { $0.kind == .relay }
     }
 
     private func establish() async throws {
+        guard let edPub = record.edPub, record.isPinned else { throw LinkFailure.needsPairing }
+        if record.keyChanged == true { throw LinkFailure.keyChanged }
         setState(.connecting)
-        let routes = orderedRoutes()
-        guard !routes.isEmpty else { throw MelonKitError.offline("No way to reach this computer.") }
-        var lastError: Error = MelonKitError.offline("Can't reach this computer.")
-        for route in routes {
+        // Resolve the newest lease alongside the first attempt (and before it, when there's no address at all).
+        var leaseTask: Task<Bool, Never>? = fetchLease != nil && leaseIsStale ? Task { await self.refreshLeaseFromCloud() } : nil
+        defer { leaseTask?.cancel() }
+        if record.routes.isEmpty, let t = leaseTask { _ = await t.value; leaseTask = nil }
+        var tried = Set<String>()
+        var cloudTried = leaseTask != nil
+        var lastError: Error = MelonKitError.offline("No address for \(record.name ?? "this server") yet.")
+        while true {
+            try Task.checkCancellation()
+            let candidates = record.routes.filter { !tried.contains($0.url) }
+            if candidates.isEmpty {
+                // After failures: a newer lease may name a new tunnel.
+                if let t = leaseTask {
+                    leaseTask = nil
+                    if await t.value { continue }
+                }
+                if !cloudTried {
+                    cloudTried = true
+                    if await refreshLeaseFromCloud(force: true) { continue }
+                }
+                throw lastError
+            }
+            let socket: Transport.Socket
             do {
-                try await connect(via: route)
+                socket = try await Transport.race(candidates, lastGood: record.lastGoodRoute)
+            } catch let f as Transport.RaceFailure {
+                for e in f.errors { tried.insert(e.url) }
+                for c in candidates { tried.insert(c.url) }
+                lastError = MelonKitError.offline(Self.describe(f, name: record.name))
+                continue
+            }
+            tried.insert(socket.route.url)
+            do {
+                try await session(on: socket, edPub: edPub)
                 return
-            } catch MelonKitError.identityMismatch {
-                denied.insert(route.url)          // that route reaches some other machine: never use it again
-                lastError = MelonKitError.identityMismatch
-            } catch MelonKitError.server(let code, let message) where ["unauthenticated", "permission_denied", "not_found", "revoked"].contains(code) {
-                revoked = true
-                throw MelonKitError.noAccess(message)
+            } catch let f as LinkFailure {
+                throw f
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 lastError = error
             }
         }
-        throw lastError
     }
 
-    private func connect(via route: Route) async throws {
-        let ep = try await resolver.endpoint(for: route, tlsFallback: record.tlsFingerprint)
+    private static func describe(_ f: Transport.RaceFailure, name: String?) -> String {
+        let who = name ?? "this server"
+        if f.errors.contains(where: { Transport.isDNSFailure($0.error) }) { return "Can't find \(who) on the network yet." }
+        return "Can't reach \(who). Check that it's on and online."
+    }
+
+    /// The secure session over one opened socket, then the app hello/welcome.
+    private func session(on socket: Transport.Socket, edPub: String) async throws {
+        let direct = socket.route.kind == .direct
+        let s: ClientSession
         do {
-            let timeout = route.kind == .relay ? Self.relayTimeout : Self.directTimeout
-            let doc = try await ep.identity(timeout: timeout)
-            let fp = try doc.check(environmentId: record.environmentId, fingerprint: record.fingerprint)
-            let ch = try await ep.call("/v1/session/challenge", body: ["deviceId": .string(record.deviceId)])
-            guard let nonce = ch["nonce"]?.string else { throw MelonKitError.protocolError("No session challenge.") }
-            let sig = device.sign(Proofs.session(environmentId: record.environmentId, deviceId: record.deviceId, nonce: nonce))
-            let sess = try await ep.call("/v1/session", body: ["deviceId": .string(record.deviceId), "nonce": .string(nonce),
-                                                                "signature": .string(sig)])
-            guard let token = sess["token"]?.string else { throw MelonKitError.protocolError("No session token.") }
-
-            var req = URLRequest(url: ep.wsURL("/v1/ws"), timeoutInterval: 15)
-            req.setValue("melon.v1, bearer.\(token)", forHTTPHeaderField: "Sec-WebSocket-Protocol")
-            let ws = ep.session.webSocketTask(with: req)
-            ws.maximumMessageSize = 16 << 20
-            ws.resume()
-            var hello: JSON = ["t": "hello", "protocol": .number(Double(IdentityDoc.clientProtocol)), "clientName": .string(clientName)]
-            if let s = record.lastSeq, s > 0 { hello[set: "resumeFromSeq"] = .number(Double(s)) }
-            if let e = record.epoch { hello[set: "epoch"] = .string(e) }
-            try await ws.send(.string(hello.text))
-            let welcome = try await Self.awaitWelcome(ws, timeout: route.kind == .relay ? 15 : 8)
-            guard welcome["environmentId"]?.string == record.environmentId else { ws.cancel(); throw MelonKitError.identityMismatch }
-
-            let epoch = welcome["epoch"]?.string
-            var gap = welcome["gap"]?.bool == true
-            if let old = record.epoch, let epoch, old != epoch { record.lastSeq = 0; gap = true }
-            let head = welcome["headSeq"]?.int ?? 0
-            if !gap, head < (record.lastSeq ?? 0) { record.lastSeq = head }
-            record.epoch = epoch
-            record.fingerprint = fp
-            if record.tlsFingerprint == nil { record.tlsFingerprint = doc.tlsFingerprint }
-            record.lastGoodRoute = route.url
-            if record.name == nil { record.name = doc.name }
-            onRecord(record)
-
-            generation += 1
-            var l = Link(ws: ws, endpoint: ep, token: token, expiresAt: sess["expiresAt"]?.number ?? Date().timeIntervalSince1970 * 1000 + 3_600_000,
-                         generation: generation)
-            lastHeard = Date()
-            l.tasks = [startReceive(ws, generation), startHeartbeat(generation), startRenew(generation)]
-            link = l
-            setState(.connected(route.kind))
-            let reconnect = everConnected
-            everConnected = true
-            if reconnect { hub.reconnected() }
-            if gap { hub.emit(RemoteEvent(name: "melon.resync", payload: ["environmentId": .string(record.environmentId)], seq: 0)) }
+            s = try await MelonSecure.clientHandshake(task: socket.task, identity: identity, serverId: record.serverId, pinnedEdPub: edPub,
+                                                      app: app, invite: invite, timeout: .seconds(direct ? 8 : 15))
+        } catch let e as SecureSessionError {
+            socket.discard()
+            throw Self.map(e, route: socket.route)
         } catch {
-            ep.invalidate()
+            socket.discard()
             throw error
         }
-    }
-
-    private static func awaitWelcome(_ ws: URLSessionWebSocketTask, timeout: TimeInterval) async throws -> JSON {
-        let timer = Task {
-            try? await Task.sleep(for: .seconds(timeout))
-            if !Task.isCancelled { ws.cancel(with: .goingAway, reason: nil) }
-        }
-        defer { timer.cancel() }
-        while true {
-            let msg: URLSessionWebSocketTask.Message
-            do { msg = try await ws.receive() } catch {
-                throw MelonKitError.offline("The connection closed during the handshake (\(ws.closeCode.rawValue)).")
-            }
-            guard case .string(let s) = msg, let f = try? JSON.parse(s) else { continue }
-            switch f["t"]?.string {
-            case "welcome": return f
-            case "error":
-                ws.cancel()
-                throw MelonKitError.server(code: f["error"]?["code"]?.string ?? "internal", message: f["error"]?["message"]?.string ?? "error")
-            default: continue
-            }
-        }
-    }
-
-    // MARK: Link tasks
-
-    private func startReceive(_ ws: URLSessionWebSocketTask, _ gen: Int) -> Task<Void, Never> {
-        Task { [weak self] in
-            while true {
-                do {
-                    let msg = try await ws.receive()
-                    guard let self else { return }
-                    await self.handle(msg, gen)
-                } catch {
-                    await self?.lost(gen, reason: "closed (\(ws.closeCode.rawValue))")
-                    return
-                }
-            }
-        }
-    }
-
-    private func startHeartbeat(_ gen: Int) -> Task<Void, Never> {
-        Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(15))
-                guard !Task.isCancelled, let self else { return }
-                await self.heartbeat(gen)
-            }
-        }
-    }
-
-    private func heartbeat(_ gen: Int) async {
-        guard let l = link, l.generation == gen else { return }
-        if Date().timeIntervalSince(lastHeard) > 45 { l.ws.cancel(with: .goingAway, reason: nil); return }
-        try? await l.ws.send(.string(#"{"t":"ping"}"#))
-    }
-
-    private func startRenew(_ gen: Int) -> Task<Void, Never> {
-        Task { [weak self] in
-            while !Task.isCancelled {
-                guard let self, let expires = await self.expiry(gen) else { return }
-                let wait = max(5, expires / 1000 - Date().timeIntervalSince1970 - 120)
-                try? await Task.sleep(for: .seconds(wait))
-                guard !Task.isCancelled else { return }
-                if await !self.renew(gen) { try? await Task.sleep(for: .seconds(10)) }
-            }
-        }
-    }
-
-    private func expiry(_ gen: Int) -> Double? { link?.generation == gen ? link?.expiresAt : nil }
-
-    /// Renew the session 2 minutes before it expires and hand the new token to the open socket.
-    private func renew(_ gen: Int) async -> Bool {
-        guard let l = link, l.generation == gen else { return false }
+        generation += 1
+        let gen = generation
+        var l = Link(channel: s.channel, socket: socket, generation: gen)
+        l.tasks = [startReceive(s.channel, gen)]
+        opening = l
         do {
-            let next = try await l.endpoint.call("/v1/session/renew", body: [:], bearer: l.token)
-            guard let token = next["token"]?.string, link?.generation == gen else { return false }
-            link?.token = token
-            link?.expiresAt = next["expiresAt"]?.number ?? (Date().timeIntervalSince1970 * 1000 + 3_600_000)
-            try await l.ws.send(.string(JSON.object(["t": "auth", "token": .string(token)]).text))
-            return true
+            if s.status == .pending, let approval = s.approval {
+                let fp = s.statusMessage["fingerprint"]?.string ?? MelonSecure.displayFingerprint(identity.edPub) ?? ""
+                setState(.waitingForApproval(fingerprint: fp, expiresAt: s.statusMessage["expiresAt"]?.number))
+                do {
+                    _ = try await withTaskCancellationHandler {
+                        try await approval.value
+                    } onCancel: {
+                        approval.cancel()
+                        Task { await s.channel.close(code: 1000, reason: "cancelled") }
+                    }
+                } catch let e as SecureSessionError {
+                    throw Self.map(e, route: socket.route)
+                }
+                setState(.connecting)
+            }
+            invite = nil // consumed: from now on the server admits this device by its key
+            let welcome = try await hello(on: s.channel, gen, timeout: .seconds(direct ? 8 : 15))
+            guard welcome["serverId"]?.string.map({ $0 == record.serverId }) ?? true else {
+                throw MelonKitError.protocolError("Welcome from a different server.")
+            }
+            adopt(welcome: welcome, hello: s.serverHello, route: socket.route)
         } catch {
-            return false
+            opening = nil
+            for t in l.tasks { t.cancel() }
+            await s.channel.close(code: 1000, reason: "handshake")
+            socket.discard()
+            throw error
         }
+        opening = nil
+        link = l
+        revoked = false
+        lastDenial = nil
+        setState(.connected(socket.route.kind))
+        let reconnect = everConnected
+        everConnected = true
+        if reconnect { hub.reconnected() }
+        // Peer discovery: the server's own lease keeps the cached addresses fresh without any cloud.
+        Task { [weak self] in
+            guard let self, let lease = try? await self.call("remote.endpoint", [:]) else { return }
+            await self.acceptLease(lease)
+        }
+    }
+
+    private static func map(_ e: SecureSessionError, route: Route) -> Error {
+        switch e {
+        case .keyChanged: return LinkFailure.keyChanged
+        case .denied(let reason) where reason == "rate-limited":
+            return MelonKitError.offline("The server is limiting connection attempts. Try again in a minute.")
+        case .denied(let reason): return LinkFailure.denied(reason)
+        case .version(let why): return LinkFailure.version(why)
+        case .wrongServer, .badCertificate:
+            // Some other machine answers at this address (a reused LAN address, a stale tunnel): try the next route.
+            return MelonKitError.offline("\(route.url) reaches a different Melon Server.")
+        case .timeout: return MelonKitError.offline("The server didn't answer in time.")
+        case .closed, .protocolError: return MelonKitError.offline("The connection closed during the handshake.")
+        }
+    }
+
+    /// `hello {protocol, resumeFromSeq?, epoch?}` → `welcome`.
+    private func hello(on channel: SecureChannel, _ gen: Int, timeout: Duration) async throws -> JSON {
+        var h: [String: JSON] = ["t": "hello", "protocol": .number(Double(MelonSecure.protocolVersion)), "clientName": .string(clientName)]
+        if let s = record.lastSeq, s > 0 { h["resumeFromSeq"] = .number(Double(s)) }
+        if let e = record.epoch { h["epoch"] = .string(e) }
+        await channel.send(type: .rpc, json: .object(h))
+        return try await withCheckedThrowingContinuation { cont in
+            appWelcome = (gen, cont)
+            Task { [weak self] in
+                try? await Task.sleep(for: timeout)
+                await self?.failWelcome(gen, MelonKitError.offline("The server didn't answer."))
+            }
+        }
+    }
+
+    private func failWelcome(_ gen: Int, _ e: Error) {
+        guard let w = appWelcome, w.gen == gen else { return }
+        appWelcome = nil
+        w.cont.resume(throwing: e)
+    }
+
+    private func adopt(welcome: JSON, hello: ServerHello, route: Route) {
+        let epoch = welcome["epoch"]?.string
+        var gap = welcome["gap"]?.bool == true
+        if let old = record.epoch, let epoch, old != epoch {
+            record.lastSeq = 0
+            gap = true
+        }
+        let head = welcome["headSeq"]?.int ?? 0
+        if !gap, head < (record.lastSeq ?? 0) { record.lastSeq = head }
+        record.epoch = epoch
+        record.lastGoodRoute = route.url
+        record.keyChanged = nil
+        if let env = welcome["environmentId"]?.string, !env.isEmpty { record.environmentId = env }
+        if record.name?.isEmpty ?? true { record.name = hello.name }
+        save()
+        if gap { hub.emit(RemoteEvent(name: "melon.resync", payload: ["environmentId": .string(record.serverId)], seq: 0)) }
     }
 
     // MARK: Frames
 
-    private func handle(_ msg: URLSessionWebSocketTask.Message, _ gen: Int) {
-        guard gen == generation else { return }
-        lastHeard = Date()
-        guard case .string(let s) = msg, let f = try? JSON.parse(s) else { return }
+    private func startReceive(_ channel: SecureChannel, _ gen: Int) -> Task<Void, Never> {
+        Task { [weak self] in
+            for await f in channel.frames {
+                guard let self else { return }
+                await self.handle(f, gen)
+            }
+            await self?.lost(gen, channel)
+        }
+    }
+
+    private func handle(_ fr: Frame, _ gen: Int) {
+        guard gen == generation, fr.type == .rpc, let f = fr.json else { return }
         switch f["t"]?.string {
+        case "welcome":
+            if let w = appWelcome, w.gen == gen {
+                appWelcome = nil
+                w.cont.resume(returning: f)
+            }
         case "res":
             guard let id = f["id"]?.int, let cont = pending.removeValue(forKey: id) else { return }
             timers.removeValue(forKey: id)?.cancel()
@@ -431,21 +538,31 @@ actor ConnectionCore {
             hub.frame(streamId: id, .data(d), bytes: d.utf8.count)
         case "stream.close":
             if let id = f["streamId"]?.string { hub.frame(streamId: id, .close, bytes: 0) }
+        case "stream.gap":
+            if let id = f["streamId"]?.string { hub.gap(id) }
         case "revoked":
             revoked = true
-            link?.ws.cancel(with: .goingAway, reason: nil)
+            lastDenial = "revoked"
+            let ch = (link ?? opening)?.channel
+            Task { await ch?.close(code: 1000, reason: "revoked") }
         default:
-            break     // pong, auth.ok, stream.open
+            break // pong, stream.open
         }
     }
 
-    private func lost(_ gen: Int, reason: String) {
-        guard gen == generation, let l = link else { return }
+    private func lost(_ gen: Int, _ channel: SecureChannel) async {
+        guard gen == generation else { return }
+        if (await channel.closeInfo)?.code == 4401 {
+            revoked = true
+            lastDenial = "revoked"
+        }
+        failWelcome(gen, MelonKitError.offline("The connection closed."))
+        guard let l = link, l.generation == gen else { return }
         link = nil
         for t in l.tasks { t.cancel() }
-        l.endpoint.invalidate()
-        failPending(MelonKitError.offline("The connection to this computer was lost."))
-        onRecord(record)
+        l.socket.discard()
+        failPending(MelonKitError.offline("The connection to the server was lost."))
+        save()
         if closed { return }
         if revoked { setState(.revoked); return }
         setState(.connecting)
@@ -460,10 +577,11 @@ actor ConnectionCore {
         for (_, c) in p { c.resume(throwing: e) }
     }
 
+    /// 1 s, 2 s, 4 s … 30 s (with jitter); the first retry after a drop is immediate.
     private func scheduleRetry(immediate: Bool = false) {
-        guard retry == nil, !closed, !revoked else { return }
+        guard retry == nil, !closed, !revoked, stopped == nil else { return }
         let base = min(30, pow(2, Double(attempt)))
-        let delay = immediate ? 0.2 : base * Double.random(in: 0.5...1)
+        let delay = immediate ? 0.2 : base * Double.random(in: 0.7...1)
         attempt += 1
         retry = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
@@ -477,37 +595,41 @@ actor ConnectionCore {
         try? await ensureConnected()
     }
 
-    /// Network changed or the app came back: retry now, and make sure an open socket is still alive.
+    /// Network changed or the app came back: retry now, and make sure an open session is still alive.
     func reconnectNow() async {
+        guard !closed, stopped == nil else { return }
         revoked = false
         attempt = 0
         retry?.cancel()
         retry = nil
         if let l = link {
-            let probeStart = Date()
-            try? await l.ws.send(.string(#"{"t":"ping"}"#))
+            let before = await l.channel.pongsReceived
+            await l.channel.control(["t": "ping", "at": .number((Date().timeIntervalSince1970 * 1000).rounded())])
             try? await Task.sleep(for: .seconds(4))
-            if link?.generation == l.generation, lastHeard < probeStart { l.ws.cancel(with: .goingAway, reason: nil) }
+            if link?.generation == l.generation, await l.channel.pongsReceived == before { await l.channel.close(code: 4408, reason: "stale") }
         } else {
             try? await ensureConnected()
         }
     }
 
     /// Tests: drop the socket as a network failure would.
-    func dropLinkForTesting() { link?.ws.cancel(with: .abnormalClosure, reason: nil) }
+    func dropLinkForTesting() { link?.socket.task.cancel(with: .abnormalClosure, reason: nil) }
 
-    func close() {
+    func close() async {
         closed = true
         retry?.cancel()
         retry = nil
-        if let l = link {
+        connecting?.cancel()
+        for l in [link, opening].compactMap({ $0 }) {
             for t in l.tasks { t.cancel() }
-            l.ws.cancel(with: .normalClosure, reason: nil)
-            l.endpoint.invalidate()
+            await l.channel.close(code: 1000, reason: "client closed")
+            l.socket.discard()
         }
         link = nil
+        opening = nil
+        failWelcome(generation, MelonKitError.offline("Disconnected."))
         failPending(MelonKitError.offline("Disconnected."))
-        onRecord(record)
+        save()
         hub.finishAll()
     }
 
@@ -520,142 +642,89 @@ actor ConnectionCore {
         let id = nextId
         nextId += 1
         let frame: JSON = ["t": "req", "id": .number(Double(id)), "method": .string(method), "params": params,
-                           "dl": .number(deadline * 1000)]
-        let text = frame.text
-        return try await withCheckedThrowingContinuation { cont in
-            pending[id] = cont
-            timers[id] = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(deadline + 1.5))
-                guard !Task.isCancelled else { return }
-                await self?.expire(id, method: method)
-            }
-            Task { [weak self] in
-                do { try await l.ws.send(.string(text)) } catch {
-                    await self?.fail(id, MelonKitError.offline("The connection to this computer was lost."))
+                           "dl": .number((deadline * 1000).rounded())]
+        let gen = l.generation
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
+                pending[id] = cont
+                timers[id] = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(deadline + 1.5))
+                    guard !Task.isCancelled else { return }
+                    await self?.expire(id, method: method)
                 }
+                Task { await l.channel.send(type: .rpc, json: frame) }
             }
+        } onCancel: {
+            Task { await self.cancelCall(id, gen) }
         }
     }
 
     func call(_ method: String, _ params: JSON) async throws -> JSON { try await callMarked(method, params).0 }
 
-    private func fail(_ id: Int, _ e: Error) {
+    private func cancelCall(_ id: Int, _ gen: Int) async {
+        guard let c = pending.removeValue(forKey: id) else { return }
         timers.removeValue(forKey: id)?.cancel()
-        pending.removeValue(forKey: id)?.resume(throwing: e)
+        c.resume(throwing: CancellationError())
+        if let l = link, l.generation == gen { await l.channel.send(type: .rpc, json: ["t": "cancel", "id": .number(Double(id))]) }
     }
 
     private func expire(_ id: Int, method: String) async {
         guard let c = pending.removeValue(forKey: id) else { return }
         timers[id] = nil
         c.resume(throwing: MelonKitError.server(code: "deadline_exceeded", message: "\(method) took too long."))
-        try? await link?.ws.send(.string(JSON.object(["t": "cancel", "id": .number(Double(id))]).text))
+        await link?.channel.send(type: .rpc, json: ["t": "cancel", "id": .number(Double(id))])
     }
 
-    /// Send a raw client frame (stream input). Dropped while disconnected.
+    /// Send a raw app message (terminal input). Dropped while disconnected.
     func send(_ frame: JSON) async {
         guard let l = link else { return }
-        try? await l.ws.send(.string(frame.text))
+        await l.channel.send(type: .rpc, json: frame)
     }
 }
 
 // MARK: - The public session
 
-/// `RemoteSession` over one environment link.
+/// `RemoteSession` over one server link.
+/// Translates Space ids between the app's synced ids and the server's (`SpaceMap`) on everything it sends and receives.
 final class RemoteConnection: RemoteSession {
     let environmentId: String
     let core: ConnectionCore
     let hub: EventHub
+    let spaceMap: SpaceMapBox
 
-    init(core: ConnectionCore, hub: EventHub, environmentId: String) {
+    init(core: ConnectionCore, hub: EventHub, serverId: String, spaceMap: SpaceMapBox = SpaceMapBox()) {
         self.core = core
         self.hub = hub
-        self.environmentId = environmentId
+        self.spaceMap = spaceMap
+        environmentId = serverId
     }
 
-    func call(_ method: String, _ params: JSON) async throws -> JSON { try await core.call(method, params) }
+    func call(_ method: String, _ params: JSON) async throws -> JSON { try await callMarked(method, params).0 }
 
-    func events() -> AsyncStream<RemoteEvent> { hub.subscribe() }
+    /// `call`, plus the stream-frame mark taken when the answer arrived (terminals).
+    func callMarked(_ method: String, _ params: JSON) async throws -> (JSON, Int) {
+        let map = spaceMap.value
+        let (r, mark) = try await core.callMarked(method, map.translate(params, method: method, .toServer))
+        return (map.translate(r, method: method, .toSynced), mark)
+    }
+
+    func events() -> AsyncStream<RemoteEvent> {
+        let source = hub.subscribe()
+        let box = spaceMap
+        return AsyncStream(bufferingPolicy: .bufferingNewest(2048)) { cont in
+            let t = Task {
+                for await e in source {
+                    cont.yield(RemoteEvent(name: e.name, payload: box.value.translate(e.payload, method: e.name, .toSynced), seq: e.seq))
+                }
+                cont.finish()
+            }
+            cont.onTermination = { _ in t.cancel() }
+        }
+    }
 
     func terminal(spaceId: String, sid: String?, cols: Int, rows: Int, resize: Bool) async throws -> TerminalStream {
         // A terminal the phone made itself is the phone's to size, even though it has a stable sid.
         try await PtyStream.open(conn: self, spaceId: spaceId, sid: sid, cols: cols, rows: rows,
                                  resize: resize || (sid?.hasPrefix(phoneTerminalSidPrefix) ?? false))
-    }
-}
-
-// MARK: - Pairing
-
-/// The fields of a `melon-pair://<host:port>?e=&t=&fp=&tls=&s=&n=[&r=<relay dial url>]` link.
-struct PairingLink: Equatable, Sendable {
-    var environmentId: String
-    var token: String
-    var fingerprint: String
-    var tlsFingerprint: String?
-    var name: String?
-    var routes: [Route]
-
-    init(url: String, extraRoutes: [Route] = []) throws {
-        guard let c = URLComponents(string: url), c.scheme == "melon-pair" else { throw MelonKitError.protocolError("Not a Melon pairing link.") }
-        let q = Dictionary((c.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
-        guard let e = q["e"], !e.isEmpty, let t = q["t"], !t.isEmpty, let fp = q["fp"], !fp.isEmpty else {
-            throw MelonKitError.protocolError("The pairing link is missing its computer, fingerprint or token.")
-        }
-        environmentId = e
-        token = t
-        fingerprint = fp.lowercased()
-        tlsFingerprint = q["tls"].flatMap { $0.isEmpty ? nil : $0.lowercased() }
-        name = q["n"].flatMap { $0.isEmpty ? nil : $0 }
-        var rs: [Route] = []
-        if let r = q["r"], !r.isEmpty {
-            rs.append(Route(kind: .relay, url: r, tlsFingerprint: tlsFingerprint))
-        } else if let host = c.host, !host.isEmpty, host != "relay" {
-            let scheme = q["s"] == "http" ? "http" : "https"
-            let hostPart = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
-            let base = "\(scheme)://\(hostPart)\(c.port.map { ":\($0)" } ?? "")"
-            rs.append(Route(kind: Self.classify(host), url: base, tlsFingerprint: scheme == "https" ? tlsFingerprint : nil))
-        }
-        var seen = Set(rs.map(\.url))
-        for r in extraRoutes where seen.insert(r.url).inserted { rs.append(r) }
-        routes = rs
-    }
-
-    /// Tailscale (100.64.0.0/10, *.ts.net) vs everything else direct.
-    static func classify(_ host: String) -> Route.Kind {
-        if host.hasSuffix(".ts.net") { return .tailscale }
-        let p = host.split(separator: ".").compactMap { Int($0) }
-        if p.count == 4, p[0] == 100, (64...127).contains(p[1]) { return .tailscale }
-        return .lan
-    }
-}
-
-enum Pairing {
-    /// Pair this device's key with the environment through the first route that proves the pinned identity.
-    static func pair(_ link: PairingLink, device: DeviceKey, deviceName: String, resolver: EndpointResolver) async throws -> EnvironmentRecord {
-        let ordered = link.routes.filter { $0.kind != .relay } + link.routes.filter { $0.kind == .relay }
-        guard !ordered.isEmpty else { throw MelonKitError.offline("The pairing link has no way to reach the computer.") }
-        var lastError: Error = MelonKitError.offline("Can't reach this computer.")
-        for route in ordered {
-            let ep: Endpoint
-            do { ep = try await resolver.endpoint(for: route, tlsFallback: link.tlsFingerprint) } catch { lastError = error; continue }
-            defer { ep.invalidate() }
-            let doc: IdentityDoc
-            let fp: String
-            do {
-                doc = try await ep.identity(timeout: route.kind == .relay ? ConnectionCore.relayTimeout : ConnectionCore.directTimeout)
-                fp = try doc.check(environmentId: link.environmentId, fingerprint: link.fingerprint)
-            } catch { lastError = error; continue }
-            // The token is single use: once a route proved the identity, its answer is final.
-            let proof = device.sign(Proofs.pair(environmentId: link.environmentId, token: link.token, devicePublicKey: device.publicKey))
-            let r = try await ep.call("/v1/pair", body: [
-                "token": .string(link.token), "devicePublicKey": .string(device.publicKey), "deviceName": .string(deviceName),
-                "environmentId": .string(link.environmentId), "proof": .string(proof),
-            ])
-            guard let deviceId = r["device"]?["deviceId"]?.string else { throw MelonKitError.protocolError("The computer sent an unexpected pairing answer.") }
-            if let id = r["identity"].flatMap(IdentityDoc.init) { _ = try id.check(environmentId: link.environmentId, fingerprint: link.fingerprint) }
-            return EnvironmentRecord(environmentId: link.environmentId, name: link.name ?? doc.name, fingerprint: fp,
-                                     tlsFingerprint: doc.tlsFingerprint ?? link.tlsFingerprint, deviceId: deviceId, routes: link.routes,
-                                     lastGoodRoute: route.url, lastSeq: nil, epoch: nil)
-        }
-        throw lastError
     }
 }

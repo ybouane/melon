@@ -167,38 +167,38 @@ public struct SpaceGrant: Identifiable, Hashable, Codable, Sendable {
     public enum State: String, Codable, Sendable { case pending, active, revoked }
     public var id: String
     public var spaceId: String
+    /// The server id (`ms2_…`) the Space runs on.
     public var environmentId: String?
     public var deviceId: String
     public var state: State
-    /// A one-time pairing bound to this device's key (first access to that environment).
-    public var pairing: GrantPairing?
-    /// Set instead of `pairing` when this device's key is already paired with the environment: the owner only added the
-    /// Space to the device's allow-list, so the stored environment session is reused.
-    public var paired: GrantPaired?
-    /// Routes to the environment (also inside `pairing`).
-    public var routes: [Route]?
+    /// Protocol v2: the grant, HPKE-sealed by the owner device to this device's encryption key (b64u `enc ‖ ct`). It
+    /// carries the server's identity and a signed lease; the server already admits this device's key.
+    public var sealed: String?
 }
 
-public struct GrantPaired: Hashable, Codable, Sendable {
-    public var deviceId: String
-    public var environmentId: String
-    public var routes: [Route]?
-}
-
-public struct GrantPairing: Hashable, Codable, Sendable {
-    public var url: String
-    public var environmentId: String
-    public var fingerprint: String
-    public var tlsFingerprint: String?
-    public var expiresAt: Double
-    public var routes: [Route]
-}
-
+/// One way to reach a Melon Server: a `ws(s)://` base URL (the client appends `/v2/connect`). The transport is never
+/// trusted: every connection authenticates the server against its pinned key.
 public struct Route: Hashable, Codable, Sendable {
-    public enum Kind: String, Codable, Sendable { case lan, tailscale, relay }
+    /// `direct` = LAN / Tailscale / any address the phone dials itself; `tunnel` = a Cloudflare Quick Tunnel.
+    public enum Kind: String, Codable, Sendable { case direct, tunnel }
+    /// Where the address came from: the pairing link, a signed endpoint lease, or "Update server address".
+    public enum Source: String, Codable, Sendable { case pairing, lease, manual }
     public var kind: Kind
     public var url: String
-    public var tlsFingerprint: String?
+    public var source: Source
+
+    public init(kind: Kind, url: String, source: Source) {
+        self.kind = kind
+        self.url = url
+        self.source = source
+    }
+
+    /// `wss://x.trycloudflare.com` (or any `wss`) is a tunnel; a `ws://` address is dialled directly.
+    public static func classify(_ url: String) -> Kind {
+        guard let u = URLComponents(string: url) else { return .direct }
+        if u.host?.lowercased().hasSuffix(".trycloudflare.com") == true { return .tunnel }
+        return u.scheme?.lowercased() == "wss" ? .tunnel : .direct
+    }
 }
 
 /// Is this URL the desktop's own machine (a dev server)? Such a tab must never load the phone's loopback.
