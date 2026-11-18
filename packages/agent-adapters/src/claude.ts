@@ -324,8 +324,30 @@ export class ClaudeAdapter implements AgentAdapter {
         };
         const q = mod.query({ prompt: this.input, options });
         this.query = q;
+        // Claude Code reports its session within seconds of starting. If it never does (a CLI stuck at a prompt,
+        // an outdated or broken install, a host that hangs the process), say so instead of "Thinking" forever.
+        let heard = false;
+        const startMs = Number(process.env["MELON_AGENT_START_TIMEOUT_MS"]) || 90_000;
+        const watchdog = setTimeout(() => {
+          if (heard || this.abort.signal.aborted) return;
+          const where = remote ? "on the remote machine" : "on this machine";
+          const tail = stderrTail.trim().split("\n").filter(Boolean).slice(-3).join(" — ");
+          this.out.push({
+            t: "message",
+            role: "system",
+            text: `Claude Code didn't start ${where} within ${Math.round(startMs / 1000)}s${binary ? ` (${binary})` : ""}.${tail ? ` It said: ${/[.!?:]$/.test(tail) ? tail : tail + "."}` : " It printed nothing."} Check that \`claude\` runs and is signed in there, then start the session again.`,
+          });
+          this.out.push({ t: "status", state: "error" });
+          this.abort.abort();
+          this.out.close();
+        }, startMs);
+        watchdog.unref?.();
         let ctx = 0; // the latest API call's prompt size = what the context window currently holds
         for await (const msg of q) {
+          if (!heard) {
+            heard = true;
+            clearTimeout(watchdog);
+          }
           if (this.abort.signal.aborted) break;
           const m = msg as SdkMessage;
           const u = m.type === "assistant" ? m.message?.usage : undefined;
