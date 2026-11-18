@@ -54,6 +54,8 @@ export interface CoreEvents {
   "pty.status": PtyStatusEvent;
   /** A terminal's process ended; sent just before its stream closes. `exitCode` is what the shell (or ssh) returned. */
   "pty.exited": { spaceId: string; id: string; sid?: string; exitCode: number };
+  /** A client (the desktop, a phone) sized the shared terminal to itself; the others reclaim their size when used. */
+  "pty.resized": { spaceId: string; id: string; sid?: string; cols: number; rows: number };
   /** Remote (ssh) language-server connection lifecycle. */
   "lsp.status": LspStatusEvent;
   "agent.event": {

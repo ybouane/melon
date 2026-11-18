@@ -291,7 +291,16 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
     // Forward typed input to the current PTY. Registered ONCE: the Terminal persists across reconnects, so it reads
     // the live `termId` and always targets the active session (no stacked/duplicate handlers). While disconnected
     // `termId` is null, so input is dropped (Return-to-restart is handled in the key handler).
+    // Another client (a phone) sized the shared PTY to itself. Take the size back as soon as this terminal is used
+    // again, so whoever is typing always has a terminal that fits.
+    let foreignSize = false;
+    const reclaimSize = () => {
+      if (!foreignSize || !termId) return;
+      foreignSize = false;
+      void client.call("pty.resize", { id: termId, cols: term.cols, rows: term.rows }).catch(() => {});
+    };
     term.onData((d) => {
+      reclaimSize();
       if (termId) client.sendStream(termId, d);
       // A command may have switched branch. Remote spaces skip this: each read is an ssh round trip.
       if (d.includes("\r") && !remote) {
@@ -303,6 +312,16 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       if (t) document.title = t;
     }); // OSC 0/2 → tab title
 
+    const offResized = client.on("pty.resized", (p) => {
+      if (disposed || p.id !== termId) return;
+      // Only noted here: taking it back at once would fight a phone that is being typed on right now.
+      foreignSize = p.cols !== term.cols || p.rows !== term.rows;
+    });
+    // Coming back to this window counts as using it.
+    const onWindowFocus = () => {
+      if (hostRef.current?.contains(document.activeElement)) reclaimSize();
+    };
+    window.addEventListener("focus", onWindowFocus);
     // Remote (ssh) sessions auto-reconnect in the Core; surface that as a small non-blocking badge.
     const offStatus = client.on("pty.status", (p) => {
       if (disposed || !statusMatches(p, termId, sid)) return;
@@ -488,6 +507,8 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       unsubClose?.();
       offStatus();
       offExited();
+      offResized();
+      window.removeEventListener("focus", onWindowFocus);
       term.dispose();
       termRef.current = null;
       reconnectRef.current = () => {};

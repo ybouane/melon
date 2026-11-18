@@ -145,8 +145,19 @@ test("pty: Core-owned terminals persist across client detach; same sid re-attach
   });
   assert.equal(t2.id, t1.id, "same sid re-attaches to the live terminal (no duplicate shell)");
   assert.match(t2.scrollback ?? "", /melon-persist-42/);
+  const resized: { id: string; cols: number; rows: number; sid?: string }[] = [];
+  core.ctx.bus.subscribe((e, p) => {
+    if (e === "pty.resized") resized.push(p as (typeof resized)[number]);
+  });
   const att = await core.router.dispatch("pty.attach", { id: t1.id, cols: 90, rows: 20 });
   assert.match(att.scrollback, /melon-persist-42/);
+  assert.deepEqual(
+    resized.at(-1),
+    { spaceId: space.id, id: t1.id, sid: "tab-1", cols: 90, rows: 20 },
+    "other clients hear the new size",
+  );
+  await core.router.dispatch("pty.resize", { id: t1.id, cols: 90, rows: 20 });
+  assert.equal(resized.length, 1, "the same size again says nothing");
   assert.equal((await core.router.dispatch("pty.list", { spaceId: space.id })).length, 1);
   await assert.rejects(() => core.router.dispatch("pty.attach", { id: "nope" }), /not found/);
 

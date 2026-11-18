@@ -88,6 +88,7 @@ const EVENT_SCOPE: Record<string, Scope | null> = {
   "lsp.status": "lsp",
   "pty.status": "pty",
   "pty.exited": "pty",
+  "pty.resized": "pty",
   "notes.changed": "notes",
   "task.updated": "tasks",
 };

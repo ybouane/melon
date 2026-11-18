@@ -120,6 +120,22 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     return nodePty;
   }
 
+  // Every client sizes the shared PTY to itself while it's the one in use (the latest client wins, like tmux's
+  // `window-size latest`); the others hear about it and take the size back when they're used again.
+  const resizeTerm = (
+    id: string,
+    t: { pty: IPtyLike; session: TerminalSession; spaceId: string; sid?: string },
+    cols: number,
+    rows: number,
+  ) => {
+    if (!(cols > 0 && rows > 0)) return;
+    const changed = t.session.cols !== cols || t.session.rows !== rows;
+    t.pty.resize(cols, rows);
+    t.session.cols = cols;
+    t.session.rows = rows;
+    if (changed) ctx.bus.emit("pty.resized", { spaceId: t.spaceId, id, ...(t.sid ? { sid: t.sid } : {}), cols, rows });
+  };
+
   // Expose live terminals to the activity module (PLAN.md §13).
   ctx.runtime.listTerminals = () => [...terms.values()].map((t) => t.session);
 
@@ -132,11 +148,9 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         // this stable sid (a client reconnected / reopened the tab), re-attach to it instead of spawning a
         // duplicate shell: the running process, its cwd and its scrollback all survive client disconnects.
         if (sid) {
-          for (const [, t] of terms) {
+          for (const [tid, t] of terms) {
             if (t.sid === sid && t.spaceId === spaceId && t.session.alive) {
-              t.pty.resize(cols, rows);
-              t.session.cols = cols;
-              t.session.rows = rows;
+              resizeTerm(tid, t, cols, rows);
               return { ...t.session, scrollback: t.ring };
             }
           }
@@ -180,7 +194,13 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
                   remoteCmd,
                 ],
                 // A signed-in host's password prompt is answered by the askpass helper instead of shown in the terminal.
-                { name: "xterm-256color", cols: c, rows: r, cwd: processEnv.HOME ?? ".", env: withUtf8Locale(sshEnv(remote, processEnv)) },
+                {
+                  name: "xterm-256color",
+                  cols: c,
+                  rows: r,
+                  cwd: processEnv.HOME ?? ".",
+                  env: withUtf8Locale(sshEnv(remote, processEnv)),
+                },
               ),
           });
           sessionCwd = rp || "~";
@@ -228,20 +248,12 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       "pty.attach": ({ id, cols, rows }) => {
         const t = terms.get(id);
         if (!t || !t.session.alive) throw new Error(`terminal not found: ${id}`);
-        if (cols && rows) {
-          t.pty.resize(cols, rows);
-          t.session.cols = cols;
-          t.session.rows = rows;
-        }
+        if (cols && rows) resizeTerm(id, t, cols, rows);
         return { ...t.session, scrollback: t.ring };
       },
       "pty.resize": ({ id, cols, rows }) => {
         const t = terms.get(id);
-        if (t) {
-          t.pty.resize(cols, rows);
-          t.session.cols = cols;
-          t.session.rows = rows;
-        }
+        if (t) resizeTerm(id, t, cols, rows);
       },
       "pty.kill": ({ id }) => {
         terms.get(id)?.pty.kill();
@@ -253,7 +265,9 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       "pty.list": async ({ spaceId }) => {
         await ctx.requireSpace(spaceId);
         // The Space's terminals, with the stable `sid` a tab (or another device) attaches by.
-        return [...terms.values()].filter((t) => t.spaceId === spaceId).map((t) => (t.sid ? { ...t.session, sid: t.sid } : t.session));
+        return [...terms.values()]
+          .filter((t) => t.spaceId === spaceId)
+          .map((t) => (t.sid ? { ...t.session, sid: t.sid } : t.session));
       },
     },
     init() {

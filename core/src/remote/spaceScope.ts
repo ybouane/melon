@@ -66,6 +66,7 @@ export function eventSpace(ctx: CoreContext, event: string, payload: any): strin
     case "lsp.status":
     case "pty.status":
     case "pty.exited":
+    case "pty.resized":
     case "notes.changed":
     case "task.updated":
     case "notify":
