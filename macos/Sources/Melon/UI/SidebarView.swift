@@ -47,7 +47,9 @@ struct RowDrop {
     var middle: (SidebarDragged) -> TabDropMode? = { _ in nil }
     /// How far in the insertion bar sits for a drop after the row, with the pointer at x (nil: the row's own depth).
     var afterDepth: (CGFloat) -> Int? = { _ in nil }
-    var perform: (SidebarDragged, SidebarDropZone, CGFloat) -> Void
+    /// The drag, where it lands, the pointer's x, and for a split (the middle) whether the dragged tab goes on the
+    /// left of this one (pointer over the row's left half) or the right.
+    var perform: (SidebarDragged, SidebarDropZone, CGFloat, Bool) -> Void
 }
 
 /// Catches ONLY the middle mouse button (button 2) — SwiftUI has no middle-click gesture. hitTest
@@ -490,7 +492,7 @@ struct SidebarView: View {
                 return nil
             },
             afterDepth: { x in opensInto ? depth + 1 : outdent(id, in: container, depth: depth, x: x) ?? depth },
-            perform: { d, zone, x in
+            perform: { d, zone, x, leading in
                 guard d.id != id else { return }
                 // The tabs that move: a split's all go together.
                 let moving: Set<UUID> = { if case .group(let g) = d { return Set(browser.splitGroupTabs(g)) }; return [d.id] }()
@@ -503,7 +505,7 @@ struct SidebarView: View {
                     else { browser.placeInPinned(d.id, in: parent, after: sibling) }
                 }
                 Motion.with(.spring(response: 0.3, dampingFraction: 0.86)) {
-                    if case .tab(let t) = d, zone == .middle, !isFolder { browser.splitTabs(t, with: id); return }
+                    if case .tab(let t) = d, zone == .middle, !isFolder { browser.splitTabs(t, with: id, leading: leading); return }
                     switch zone {
                     case .before: place(in: container, before: id)
                     case .middle: place(in: id, before: nil)
@@ -527,12 +529,12 @@ struct SidebarView: View {
         RowDrop(
             accepts: { d in if case .folder = d { return false }; return true },
             middle: { d in if splits, case .tab = d { return .split }; return nil },
-            perform: { d, zone, _ in
+            perform: { d, zone, _, leading in
                 let line = todayLine
                 let next = line.firstIndex(of: id).flatMap { $0 + 1 < line.count ? line[$0 + 1] : nil }
                 let target = zone == .after ? next : id
                 switch d {
-                case .tab(let t): if zone == .middle { browser.splitTabs(t, with: id) } else { browser.placeInToday(t, before: target) }
+                case .tab(let t): if zone == .middle { browser.splitTabs(t, with: id, leading: leading) } else { browser.placeInToday(t, before: target) }
                 case .group(let g): browser.placeSplitGroupInToday(g, before: target)
                 case .folder: break
                 }
@@ -1661,10 +1663,13 @@ final class TabDropIndicator: ObservableObject {
     @Published private(set) var mode: TabDropMode = .none
     /// How far in an insertion bar sits, when not at its row's depth.
     @Published private(set) var depth: Int?
+    /// For a split: the dragged tab lands on the left of the row's tab (else the right).
+    @Published private(set) var leading = false
     private var clearTask: Task<Void, Never>?
 
-    func set(_ id: UUID, _ m: TabDropMode, depth d: Int? = nil) {
+    func set(_ id: UUID, _ m: TabDropMode, depth d: Int? = nil, leading l: Bool = false) {
         if target != id || mode != m { target = id; mode = m }
+        if leading != l { leading = l }
         if depth != d { depth = d }
         clearTask?.cancel()
         clearTask = Task { [weak self] in
@@ -1680,6 +1685,7 @@ final class TabDropIndicator: ObservableObject {
 /// below it, or a ring for its middle, before you let go.
 private struct TabDropDelegate: DropDelegate {
     let rowHeight: CGFloat
+    var rowWidth: CGFloat = 0
     let targetId: UUID
     let drop: RowDrop
 
@@ -1706,23 +1712,45 @@ private struct TabDropDelegate: DropDelegate {
         switch zone(info, d) {
         case .before: TabDropIndicator.shared.set(targetId, .reorder)
         case .after: TabDropIndicator.shared.set(targetId, .after, depth: drop.afterDepth(info.location.x))
-        case .middle: TabDropIndicator.shared.set(targetId, drop.middle(d) ?? .reorder)
+        case .middle: TabDropIndicator.shared.set(targetId, drop.middle(d) ?? .reorder, leading: leading(info))
         }
     }
+    /// A split takes the side of the row the pointer is over.
+    private func leading(_ info: DropInfo) -> Bool { rowWidth > 0 && info.location.x < rowWidth / 2 }
     func performDrop(info: DropInfo) -> Bool {
         TabDropIndicator.shared.clear()
         guard let d = SidebarDragged.current(info) else {
             // A tab from elsewhere whose id only its item provider knows.
             let target = targetId
             return TabRow.loadDraggedID(info.itemProviders(for: [.melonTab])) { id in
-                if id != target { drop.perform(.tab(id), .before, 0) }
+                if id != target { drop.perform(.tab(id), .before, 0, false) }
             }
         }
         let z = zone(info, d)
         SidebarDragged.finish()
         guard drop.accepts(d), d.id != targetId else { return false }
-        drop.perform(d, z, info.location.x)
+        drop.perform(d, z, info.location.x, leading(info))
         return true
+    }
+}
+
+/// A tab dropped on a row's middle splits with it: the row's outline, with the half the dragged tab will take filled.
+private struct SplitDropHint: View {
+    var leading: Bool
+    var body: some View {
+        GeometryReader { g in
+            let half = g.size.width / 2
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.55), lineWidth: 1.5)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.white.opacity(0.22))
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.white.opacity(0.9), lineWidth: 2))
+                    .frame(width: half, height: g.size.height)
+                    .offset(x: leading ? 0 : half)
+            }
+        }
+        .shadow(color: Color.black.opacity(0.2), radius: 2)
+        .allowsHitTesting(false)
     }
 }
 
@@ -1777,6 +1805,7 @@ private struct TabRow: View {
     var rename: (String) -> Void = { _ in }
     @State private var hover = false
     @State private var rowHeight: CGFloat = 32
+    @State private var rowWidth: CGFloat = 0
     @ObservedObject private var dropIndicator = TabDropIndicator.shared
     @Environment(\.spaceAccentHex) private var accentHex
     @State private var editing = false
@@ -1912,9 +1941,12 @@ private struct TabRow: View {
         )
         .animation(Motion.anim(.spring(response: 0.28, dampingFraction: 0.86)), value: active)   // the pill slides between rows
         .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
-        .background(GeometryReader { g in Color.clear.onAppear { rowHeight = g.size.height } })
-        // Drop feedback: an insertion bar (reorder, dropping near an edge) OR a full-row accent ring
-        // (split, dropping on the row's center → side-by-side split with this tab).
+        .background(GeometryReader { g in
+            Color.clear.onAppear { rowHeight = g.size.height; rowWidth = g.size.width }
+                .onChange(of: g.size) { sz in rowHeight = sz.height; rowWidth = sz.width }
+        })
+        // Drop feedback: an insertion bar (reorder, dropping near an edge) OR, over the row's middle, the half of the
+        // row the dragged tab will take in the split (left half: it goes on the left).
         .overlay(alignment: .top) {
             if dropMode == .reorder { DropBar(depth: depth).offset(y: -2) }
         }
@@ -1922,13 +1954,10 @@ private struct TabRow: View {
             if dropMode == .after { DropBar(depth: dropIndicator.depth ?? depth).offset(y: 2) }
         }
         .overlay {
-            if dropMode == .split {
-                RoundedRectangle(cornerRadius: 8).strokeBorder(Color.white.opacity(0.7), lineWidth: 2)
-                    .overlay(Image(systemName: "rectangle.split.2x1").font(.system(size: 11))
-                        .foregroundStyle(Color.white.opacity(0.85)), alignment: .trailing)
-            }
+            if dropMode == .split { SplitDropHint(leading: dropIndicator.leading).padding(.leading, CGFloat(depth) * 14) }
         }
         .animation(Motion.anim(.easeOut(duration: 0.1)), value: dropMode)
+        .animation(Motion.anim(.spring(response: 0.22, dampingFraction: 0.9)), value: dropIndicator.leading)
         .contentShape(Rectangle())
         .a11yButton(tabA11yLabel, value: tabA11yValue, hint: "Switch to this tab", selected: active, activate: select,
                     actions: tabA11yActions, enabled: !editing)
@@ -1941,7 +1970,7 @@ private struct TabRow: View {
         .onDrag { SidebarDragged.finish(); TabDragState.dragged = tab.id; return Self.dragProvider(for: tab.id) } preview: {
             TabEntryDragView(tab: tab, accentHex: accentHex)
         }
-        .onDrop(of: TabDropDelegate.types, delegate: TabDropDelegate(rowHeight: rowHeight, targetId: tab.id, drop: drop))
+        .onDrop(of: TabDropDelegate.types, delegate: TabDropDelegate(rowHeight: rowHeight, rowWidth: rowWidth, targetId: tab.id, drop: drop))
         .contextMenu {
             Button("Rename…") { startRename() }
             Button(inPinnedSection ? "Unpin" : "Pin", action: pin)
@@ -3032,7 +3061,7 @@ extension SidebarView {
     /// Dev: run what letting go of `dragged` over row `target` (a tab, a folder, or a split by its splitId) in `zone`
     /// does: the same RowDrop the row's drop delegate runs, with its checks. Returns false when the row refuses it.
     @discardableResult
-    func testDrop(_ dragged: SidebarDragged, on target: UUID, zone: SidebarDropZone, x: CGFloat = 60) -> Bool {
+    func testDrop(_ dragged: SidebarDragged, on target: UUID, zone: SidebarDropZone, x: CGFloat = 60, leading: Bool = false) -> Bool {
         var drop: RowDrop?
         for line in pinnedLines() where line.id == target {
             switch line {
@@ -3055,7 +3084,7 @@ extension SidebarView {
         var z = zone
         if z == .middle && drop.middle(dragged) == nil { z = .before }
         if splitGroups[target] != nil || pinnedSplitGroups[target] != nil { z = .before }
-        drop.perform(dragged, z, x)
+        drop.perform(dragged, z, x, leading)
         return true
     }
     func testDropOnDivider(_ d: SidebarDragged) { dropOnDivider(d) }

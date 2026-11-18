@@ -68,6 +68,13 @@ extension MainWindowController {
                     browser.separateSplitGroup(s3); dump("P|G: Separate All Tabs")
                 }
             }
+            // The side of the row a tab is dropped on picks its side of the split.
+            let l1 = make("L1"), l2 = make("L2"), r1 = make("R1"), r2 = make("R2")
+            log("drop L2 on L1's left half: \(sidebar.testDrop(.tab(l2), on: l1, zone: .middle, leading: true))")
+            log("  panes L: \(browser.paneOrder.compactMap { self.browser.info($0)?.displayTitle })"); dump("L2 left of L1")
+            log("drop R2 on R1's right half: \(sidebar.testDrop(.tab(r2), on: r1, zone: .middle, leading: false))")
+            log("  panes R: \(browser.paneOrder.compactMap { self.browser.info($0)?.displayTitle })"); dump("R2 right of R1")
+            for id in [l1, l2, r1, r2] { browser.requestCloseTab(id, force: true) }
             // A single pane dragged out of a pinned split by its icon, then back in.
             sidebar.testDropAtEnd(.tab(b)); dump("B dragged out of S1 to Today")
             log("drop B on A's row middle (split again): \(sidebar.testDrop(.tab(b), on: a, zone: .middle))")

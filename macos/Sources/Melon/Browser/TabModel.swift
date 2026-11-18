@@ -1445,17 +1445,21 @@ final class BrowserModel: ObservableObject {
         splitWithTab(id)
     }
 
-    /// Split two specific tabs side by side (drag tab `dragged` onto tab `target` in the sidebar): the
-    /// target stays on the left, the dragged tab joins on the right; both are woken if hibernated.
-    func splitTabs(_ dragged: UUID, with target: UUID) {
+    /// Split two specific tabs side by side (drag tab `dragged` onto tab `target` in the sidebar): the dragged tab
+    /// joins on the target's left when `leading` (dropped on the row's left half), else on its right; both are woken
+    /// if hibernated.
+    func splitTabs(_ dragged: UUID, with target: UUID, leading: Bool = false) {
         guard dragged != target, info(dragged) != nil, info(target) != nil else { return }
         wakeIfNeeded(target); wakeIfNeeded(dragged)
-        paneOrder = [target, dragged]
+        paneOrder = leading ? [dragged, target] : [target, dragged]
         bindSplitGroup(paneOrder, anchor: target)
         splitFractions = []
         splitAxis = .horizontal
         activeTabId = dragged
         refreshContent()
+        // Keep the sides as dropped once another tab is shown (else the split falls back to sidebar order).
+        if paneTree?.leaves != paneOrder { paneTree = PaneNode.flat(paneOrder, axis: .horizontal) }
+        saveSplitLayout()
     }
 
     // MARK: - A split as one sidebar item (Arc's split view menu; splits in the Pinned section and folders)
