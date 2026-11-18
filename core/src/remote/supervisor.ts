@@ -472,6 +472,11 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       managedBy: r.managedBy,
       lastError: l?.lastError,
       sshHost: r.sshHost,
+      serverId: r.serverId,
+      edPub: r.edPub,
+      ...(r.keyChanged ? { keyChanged: { ...r.keyChanged, ...(r.keyChanged.presented ? { presentedFingerprint: displayFingerprint(r.keyChanged.presented) } : {}) } } : {}),
+      ...(r.pendingRevocations?.length ? { pendingRevocations: r.pendingRevocations.length } : {}),
+      addressSource: r.routes.some((x) => x.source === "lease") ? "lease" : r.routes.some((x) => x.source === "manual") ? "manual" : r.routes.some((x) => x.source === "pairing") ? "pairing" : r.sshHost ? "ssh" : undefined,
     };
   }
   list(): EnvironmentSummary[] {
@@ -955,6 +960,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         }
       },
       "remote.updateAddress": ({ environmentId, link }) => this.updateAddress(environmentId, link),
+      "remote.deviceIdentity": () => ({ clientId: this.device.id, publicKey: this.device.publicKey, encPublicKey: this.device.encPublicKey, name: this.device.name, ...(this.device.regenerated ? { regenerated: this.device.regenerated } : {}) }),
       "remote.acceptIdentity": ({ environmentId, edPub }: { environmentId: string; edPub: string }) => this.acceptIdentity(environmentId, edPub),
       "remote.forwardPort": ({ spaceId, remotePort, localPort }) => this.forwardPort(spaceId, remotePort, localPort),
       "remote.unforwardPort": ({ spaceId, localPort }) => this.unforwardPort(spaceId, localPort),

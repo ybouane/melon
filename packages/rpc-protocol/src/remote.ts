@@ -290,6 +290,16 @@ export interface EnvironmentSummary {
   managedBy?: "service" | "ephemeral" | "foreground";
   lastError?: string;
   sshHost?: string;
+  /** `ms2_…` and the pinned identity key. */
+  serverId?: string;
+  edPub?: string;
+  /** The server answered with a DIFFERENT identity key: the link is stopped until the person verifies the new one
+   *  (show both fingerprints; `remote.acceptIdentity` pins it). */
+  keyChanged?: { presented?: string; presentedFingerprint?: string; at: number };
+  /** Revocations waiting for this server to be reachable. */
+  pendingRevocations?: number;
+  /** Where its current addresses come from. */
+  addressSource?: "lease" | "pairing" | "manual" | "ssh";
 }
 
 export interface ServiceStatus {

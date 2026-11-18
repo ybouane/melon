@@ -346,6 +346,8 @@ export interface RpcMethods {
   };
   /** Revoke on the server (not just in the cloud). `pending:true` = server unreachable; applied on the next connect. */
   "remote.revokeGrant": { params: { spaceId: string; edPub?: string }; result: { revoked: string[]; pending: boolean } };
+  /** This installation's device identity (public parts): what the shell registers with Melon Cloud. */
+  "remote.deviceIdentity": { params: Record<string, never>; result: { clientId: string; publicKey: string; encPublicKey: string; name: string; regenerated?: { previousPublicKey: string; at: number } } };
   "remote.pendingRevocations": {
     params: Record<string, never>;
     result: { environmentId: string; name: string; spaceId: string; edPub?: string; at: number }[];
