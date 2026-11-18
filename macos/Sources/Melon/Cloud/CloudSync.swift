@@ -58,6 +58,8 @@ final class CloudSync: ObservableObject {
         var shareOps: [String: ShareOp]? = nil
         /// Spaces already in sync before per-Space sync existed were switched on once (nothing disappears elsewhere).
         var migratedSpaceSync: Bool? = nil
+        /// The device keys last registered with the account (`accountId|clientId|publicKey|encPublicKey`).
+        var deviceKeyStamp: String? = nil
     }
     struct Share: Codable, Equatable { var ownerDeviceId: String; var environmentId: String?; var state: String }
     /// "enable" registers the share; "keep" / "remove" stop it (remove also revokes access and deletes the copies).
@@ -90,8 +92,11 @@ final class CloudSync: ObservableObject {
                           browser.$splitLayouts.map { _ in () })
             .sink { [weak self] _ in self?.scheduleScan() }
             .store(in: &bag)
-        // A restarted Core has forgotten the cloud credentials it was handed.
-        model.$connected.removeDuplicates().sink { [weak self] up in if !up { self?.handedCredentials = nil } }.store(in: &bag)
+        // A restarted Core has forgotten the cloud session it was handed.
+        model.$connected.removeDuplicates().sink { [weak self] up in
+            guard let self else { return }
+            if !up { self.handedSession = nil } else { Task { await self.updateCloudSession() } }
+        }.store(in: &bag)
         path.pathUpdateHandler = { [weak self] p in
             if p.status == .satisfied { Task { @MainActor in self?.syncSoon() } }
         }
@@ -110,6 +115,7 @@ final class CloudSync: ObservableObject {
             stopLive(); poll?.invalidate(); poll = nil
             if session == nil, state.accountId != nil { state = SyncState(); save() }   // signed out: forget the account's sync state
             status = .off
+            Task { await updateCloudSession() }       // the Core stops cloud discovery and publishing
             return
         }
         if state.accountId != session.accountId {
@@ -120,10 +126,7 @@ final class CloudSync: ObservableObject {
         }
         startLive()
         syncSoon()
-        // The relay that lets this account's other devices reach Spaces owned here.
-        if model?.spaces.contains(where: { $0.isSynced && $0.sync?.isOwnedHere != false }) == true {
-            Task { await handCredentialsToCore() }
-        }
+        Task { await updateCloudSession() }
     }
 
     func syncSoon() { Task { await syncNow() } }
@@ -481,8 +484,6 @@ final class CloudSync: ObservableObject {
 
     /// Sync switched in this run but not yet reflected by the Core's Space list (the RPC is in flight).
     private var syncOverride: [String: Bool] = [:]
-    private var environmentId: String?
-    private var issuing: Set<String> = []
 
     func isSynced(_ spaceId: String) -> Bool {
         guard let s = model?.spaces.first(where: { $0.id == spaceId }) else { return syncOverride[spaceId] ?? false }
@@ -557,7 +558,7 @@ final class CloudSync: ObservableObject {
                 state.base[k] = tomb; state.outbox[k] = tomb
             }
             queueShare(spaceId, ShareOp(mode: "remove"))
-            Task { _ = try? await MelonClient().callRaw("remote.revokeSpaceAccess", params: ["spaceId": spaceId]) }
+            Task { await revokeOnServer(spaceId, spaceName: space.name) }
         case .keepCopies:
             for k in keys { state.base[k] = nil; state.outbox[k] = nil }
             queueShare(spaceId, ShareOp(mode: "keep", keys: keys))
@@ -584,7 +585,7 @@ final class CloudSync: ObservableObject {
                 switch op.mode {
                 case "enable":
                     var body: [String: Any] = [:]
-                    if let env = await coreEnvironmentId() { body["environmentId"] = env }
+                    if let env = await serverId(forSpace: spaceId) { body["environmentId"] = env }
                     _ = try await CloudClient.shared.json("PUT", "/v1/shares/\(spaceId)", body: body, auth: true)
                 case "keep":
                     _ = try await CloudClient.shared.json("DELETE", "/v1/shares/\(spaceId)", body: ["mode": "keep"], auth: true)
@@ -649,7 +650,7 @@ final class CloudSync: ObservableObject {
                     queueShare(sid, ShareOp(mode: "keep", keys: []))
                 } else {
                     queueShare(sid, ShareOp(mode: "remove"))
-                    _ = try? await MelonClient().callRaw("remote.revokeSpaceAccess", params: ["spaceId": sid])
+                    await revokeOnServer(sid, spaceName: nil)
                 }
             }
         }
@@ -661,9 +662,9 @@ final class CloudSync: ObservableObject {
             _ = try? await CloudClient.shared.json("POST", "/v1/purges/\(sid)/ack", body: [:], auth: true)
         }
 
-        // Devices granted earlier reach this computer through the relay: keep it open whenever a share is owned here.
-        if shares.values.contains(where: { $0.ownerDeviceId == me && $0.state != "removed" }) { await handCredentialsToCore() }
-        await issueGrants(r["pending"] as? [[String: Any]] ?? [], shares: shares, me: me)
+        await updateCloudSession()
+        await registerDeviceKey()
+        await promptGrants(r["pending"] as? [[String: Any]] ?? [], shares: shares, me: me)
     }
 
     /// Delete this device's copy of a Space its owner removed everywhere: its tabs close, the Space goes. Files,
@@ -682,54 +683,159 @@ final class CloudSync: ObservableObject {
         save()
     }
 
-    /// Another device of this account asked to open a Space this computer owns. Its being synced is the user's consent,
-    /// so access is issued right away: a one-time pairing bound to that device's key and limited to that Space (or the
-    /// Space added to an existing pairing). No credential of this computer or its SSH hosts ever leaves it.
-    private func issueGrants(_ pending: [[String: Any]], shares: [String: Share], me: String?) async {
-        guard !pending.isEmpty else { return }
-        await handCredentialsToCore()
-        for g in pending {
+    // MARK: Space access grants (docs/REMOTE-PROTOCOL.md §8)
+
+    /// Grant requests with an open prompt, and those the person closed without answering (not asked again this run).
+    private var prompting: Set<String> = []
+    private var deferredGrants: Set<String> = []
+
+    /// Another device of this account asked to open a Space this computer owns. Nothing is granted without the person:
+    /// each request shows an approval prompt naming the device, its platform and the Space. Approving authorizes that
+    /// device's key on the server running the Space and uploads a grant sealed to it; declining revokes the request.
+    private func promptGrants(_ pending: [[String: Any]], shares: [String: Share], me: String?) async {
+        let open = Set(pending.compactMap { $0["id"] as? String ?? $0["_id"] as? String })
+        // Answered on another device, withdrawn, or no longer owned here: close its prompt.
+        for gid in prompting where !open.contains(gid) { prompting.remove(gid); ApprovalPanels.dismiss(id: "grant:\(gid)") }
+        let fresh = pending.filter { g in
+            guard let gid = g["id"] as? String ?? g["_id"] as? String, let sid = g["spaceId"] as? String else { return false }
+            return !prompting.contains(gid) && !deferredGrants.contains(gid)
+                && shares[sid]?.state == "active" && shares[sid]?.ownerDeviceId == me && isSynced(sid)
+        }
+        guard !fresh.isEmpty else { return }
+        // The requesting devices' keys: registered with the account (`PUT /v1/account/device-key`).
+        guard let account = try? await CloudClient.shared.json("GET", "/v1/account", auth: true) else { return }
+        let devices = account["devices"] as? [[String: Any]] ?? []
+        for g in fresh {
             guard let gid = g["id"] as? String ?? g["_id"] as? String, let sid = g["spaceId"] as? String,
-                  let key = g["devicePublicKey"] as? String, !issuing.contains(gid),
-                  shares[sid]?.state == "active", shares[sid]?.ownerDeviceId == me, isSynced(sid) else { continue }
-            issuing.insert(gid)
-            defer { issuing.remove(gid) }
-            let params: [String: Any] = ["spaceId": sid, "devicePublicKey": key, "deviceName": g["deviceName"] as? String ?? "Melon device"]
-            guard let data = try? await MelonClient().callRaw("remote.grantSpaceAccess", params: params, timeout: 30),
-                  let res = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
-            var body: [String: Any] = [:]
-            if let pairing = res["pairing"] as? [String: Any] { body["pairing"] = pairing }
-            else if res["paired"] as? Bool == true, let did = res["deviceId"] as? String {
-                let fallbackEnv = await coreEnvironmentId() ?? ""
-                var paired: [String: Any] = ["deviceId": did, "environmentId": res["environmentId"] as? String ?? fallbackEnv]
-                if let routes = res["routes"] { paired["routes"] = routes }
-                body["paired"] = paired
-            } else { continue }
-            _ = try? await CloudClient.shared.json("POST", "/v1/grants/\(gid)/issue", body: body, auth: true)
+                  let did = g["deviceId"] as? String else { continue }
+            let dev = devices.first { ($0["id"] as? String) == did }
+            guard let edPub = dev?["publicKey"] as? String ?? g["devicePublicKey"] as? String,
+                  let encPub = dev?["encPublicKey"] as? String else {
+                NSLog("%@", "[Melon] grant \(gid): the requesting device has no encryption key registered yet")
+                continue
+            }
+            let req = SpaceGrantRequest(grantId: gid, spaceId: sid,
+                                        spaceName: model?.spaces.first(where: { $0.id == sid })?.name ?? "a Space",
+                                        deviceName: dev?["name"] as? String ?? g["deviceName"] as? String ?? "Melon device",
+                                        platform: dev?["platform"] as? String)
+            var request: [String: Any] = ["edPub": edPub, "encPub": encPub, "name": req.deviceName]
+            if let c = dev?["clientId"] as? String { request["clientId"] = c }
+            if let p = req.platform { request["platform"] = p }
+            prompting.insert(gid)
+            let panelId = "grant:\(gid)"
+            let view = SpaceGrantApprovalView(
+                request: req,
+                approve: { [weak self] in
+                    let data = try await MelonClient().callRaw("remote.issueGrant", params: ["spaceId": sid, "request": request], timeout: 90)
+                    guard let res = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let sealed = res["sealed"] as? String else {
+                        throw RPCError.badResponse("remote.issueGrant: no sealed grant")
+                    }
+                    _ = try await CloudClient.shared.json("POST", "/v1/grants/\(gid)/issue", body: ["sealed": sealed], auth: true)
+                    self?.prompting.remove(gid)
+                    ApprovalPanels.dismiss(id: panelId)
+                    self?.syncSoon()
+                },
+                decline: { [weak self] in
+                    _ = try await CloudClient.shared.json("POST", "/v1/grants/\(gid)/revoke", body: [:], auth: true)
+                    self?.prompting.remove(gid)
+                    ApprovalPanels.dismiss(id: panelId)
+                    self?.syncSoon()
+                },
+                close: { ApprovalPanels.dismiss(id: panelId, byUser: true) })
+            ApprovalPanels.show(id: panelId, view) { [weak self] in
+                self?.prompting.remove(gid)
+                self?.deferredGrants.insert(gid)
+            }
         }
     }
 
-    /// The Core's environment id (what other devices pair with).
-    private func coreEnvironmentId() async -> String? {
-        if let environmentId { return environmentId }
-        guard let data = try? await MelonClient().callRaw("remote.info"),
-              let d = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let env = d["environmentId"] as? String else { return nil }
-        environmentId = env
-        return env
+    /// Revoke a Space's granted devices ON THE SERVER that runs it (the cloud's records are bookkeeping only). A server
+    /// that can't be reached now gets the revocation when it next can; the person is told.
+    private func revokeOnServer(_ spaceId: String, spaceName: String?) async {
+        let client = MelonClient()
+        do {
+            let data = try await client.callRaw("remote.revokeGrant", params: ["spaceId": spaceId], timeout: 60)
+            if let res = try? JSONSerialization.jsonObject(with: data) as? [String: Any], res["pending"] as? Bool == true {
+                Notifier.post(title: "Access will be revoked when the server is back",
+                              body: "The server running \(spaceName.map { "“\($0)”" } ?? "this Space") is offline. Melon revokes the other devices' access as soon as it can reach it.")
+            }
+        } catch RPCError.server(code: "not_found", _) {
+            // A Space already deleted here: its grants were on this Mac's own server.
+            _ = try? await client.callRaw("remote.revokeSpaceAccess", params: ["spaceId": spaceId])
+        } catch {
+            Log.warn("revoke access to \(spaceId)", error)
+        }
     }
 
-    /// The Core reaches Melon Cloud on this account's behalf to keep its relay open (other devices reach it through
-    /// the relay when it isn't on their network). Handed over fresh before every grant; the Core keeps it in memory.
-    func handCredentialsToCore() async {
-        guard let base = CloudConfig.baseURL, let token = try? await CloudAccount.shared.accessToken(forceRefresh: false) else { return }
-        // Only when something changed (a refreshed token, a restarted Core): the Core keeps them in memory.
-        let stamp = token
-        if stamp == handedCredentials { return }
-        var p: [String: Any] = ["url": base.absoluteString, "accessToken": token, "version": CloudConfig.appVersion]
-        if let k = CloudConfig.buildKey { p["buildKey"] = k }
-        if (try? await MelonClient().callRaw("remote.cloudCredentials", params: p, timeout: 30)) != nil { handedCredentials = stamp }
+    /// The server id (`ms2_…`) a share records: the remote server's for a Space running on one, else this Mac's.
+    private func serverId(forSpace spaceId: String) async -> String? {
+        let client = MelonClient()
+        if let f = model?.spaces.first(where: { $0.id == spaceId })?.folder, f.environmentId != nil || f.ssh != nil {
+            guard let data = try? await client.callRaw("remote.environments"),
+                  let envs = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return nil }
+            let env = envs.first { e in
+                if let id = f.environmentId { return e["environmentId"] as? String == id }
+                return e["sshHost"] as? String == f.ssh
+            }
+            return env?["serverId"] as? String ?? env?["environmentId"] as? String
+        }
+        if let localServerId { return localServerId }
+        guard let data = try? await client.callRaw("remote.info"),
+              let d = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let id = d["serverId"] as? String ?? d["environmentId"] as? String else { return nil }
+        localServerId = id
+        return id
     }
-    private var handedCredentials: String?
+    private var localServerId: String?
+
+    // MARK: Core ↔ Melon Cloud session
+
+    /// Hand the Core this app's Melon Cloud session (official builds): it discovers the account's servers through the
+    /// cloud and, while a synced Space runs on this Mac, registers this Mac's server and publishes its signed address.
+    /// Signed out or sync off: the Core stops both. Re-sent when the token refreshes, the Core restarts, or which Spaces
+    /// sync changes (the Core keeps it in memory only).
+    func updateCloudSession() async {
+        guard CloudConfig.enabled, let model, model.connected else { return }
+        let client = MelonClient()
+        guard active, let base = CloudConfig.baseURL, let token = try? await CloudAccount.shared.accessToken(forceRefresh: false) else {
+            if handedSession != "signedOut", (try? await client.callRaw("remote.cloudSession", params: ["signedOut": true], timeout: 30)) != nil {
+                handedSession = "signedOut"
+            }
+            return
+        }
+        let publishLocal = model.spaces.contains { s in
+            s.isSynced && s.sync?.isOwnedHere != false && s.folder?.environmentId == nil && s.folder?.ssh == nil
+        }
+        let stamp = "\(publishLocal)|\(token)"
+        if stamp == handedSession { return }
+        var p: [String: Any] = ["url": base.absoluteString, "accessToken": token, "version": CloudConfig.appVersion, "publishLocal": publishLocal]
+        if let k = CloudConfig.buildKey { p["buildKey"] = k }
+        do {
+            _ = try await client.callRaw("remote.cloudSession", params: p, timeout: 60)
+            handedSession = stamp
+        } catch {
+            Log.warn("remote.cloudSession", error)
+        }
+    }
+    private var handedSession: String?
+
+    /// Register this device's keys with the account so the owner of a synced Space can seal a grant to it
+    /// (`PUT /v1/account/device-key {publicKey, encPublicKey, clientId}`, from the Core's `remote.deviceIdentity`).
+    private func registerDeviceKey() async {
+        guard let account = state.accountId,
+              let data = try? await MelonClient().callRaw("remote.deviceIdentity"),
+              let me = try? JSONDecoder().decode(DeviceIdentityInfo.self, from: data) else { return }
+        let stamp = "\(account)|\(me.clientId)|\(me.publicKey)|\(me.encPublicKey)"
+        if state.deviceKeyStamp == stamp { return }
+        do {
+            _ = try await CloudClient.shared.json("PUT", "/v1/account/device-key",
+                                                  body: ["publicKey": me.publicKey, "encPublicKey": me.encPublicKey, "clientId": me.clientId], auth: true)
+            state.deviceKeyStamp = stamp
+            save()
+        } catch {
+            Log.warn("register device key", error)
+        }
+    }
 
     // MARK: Live updates
 
@@ -751,7 +857,9 @@ final class CloudSync: ObservableObject {
                 case .success(let msg):
                     self.liveBackoff = 2
                     if case .string(let s) = msg {
-                        if s.contains("\"changed\"") || s.contains("grant") { self.syncSoon() }   // incl. shares-changed, grant-request
+                        // shares-changed, grant-request, grant, and `endpoint` (a server's signed address changed: the
+                        // Core rediscovers it on its own) — all just nudge a sync round.
+                        if s.contains("\"changed\"") || s.contains("grant") || s.contains("\"endpoint\"") { self.syncSoon() }
                     }
                     self.receive(task)
                 case .failure:
