@@ -116,24 +116,27 @@ struct TabCarousel<Leading: View>: View {
     /// the next card (shrunk a little, leaning back, dimmed), so the tab above stays in sight, creeping on as it
     /// dissolves two places up. Cards waiting below lean back and straighten as they come up.
     ///
-    /// Smoothness: every term is a function of `y` with matching value, slope and curvature on both sides of 0 (the
-    /// moment a card stops being the current one), so a fast swipe through many cards never shows a jolt as each one
-    /// passes the top. The ramps are quintic smootherstep (flat to the second derivative at both ends) and the strip's
-    /// glide is `x/√(1+x²)`, which starts at the scroll's speed with no curvature and settles without a hard stop. No
-    /// blur: animating a blur radius on every card each frame costs an offscreen pass per card and drops frames.
+    /// Smoothness: every term is a smooth function of `y` through 0 (the moment a card stops being the current one),
+    /// so a fast swipe through many cards never shows a jolt as each one passes the top. The ramps are quintic
+    /// smootherstep (flat to the second derivative at both ends) and the glide is a softplus bend into a slow drift: a
+    /// card's speed changes gradually through its resting place and only ever falls as it climbs, so its height on
+    /// screen has no corner, no plateau and no second rise. No blur: animating a blur radius on every card each frame costs an offscreen pass per card and drops frames.
     nonisolated private static func deck(_ content: EmptyVisualEffect, y: CGFloat, step: CGFloat, motion: Bool) -> some VisualEffect {
         func ramp(_ x: CGFloat) -> CGFloat { let t = min(max(x, 0), 1); return t * t * t * (t * (6 * t - 15) + 10) }
-        let knee: CGFloat = 12                      // how quickly a card leaving the top gives up the scroll's speed
-        let drift: CGFloat = 0.03                   // …and the share of it it keeps while it fades out
+        // softplus: a smooth ramp from 0 (far below its knee) to x (far above), for the bend through the resting place.
+        func softplus(_ x: CGFloat) -> CGFloat { max(x, 0) + log1p(exp(-abs(x))) }
+        let width: CGFloat = 40                     // how gradually a card gives up the scroll's speed around 0
+        let drift: CGFloat = 0.012                  // …and the share of it it keeps while it fades out above
+        func glide(_ v: CGFloat) -> CGFloat { drift * v + (1 - drift) * width * (softplus(v / width) - log(2)) }
         let above = max(-y, 0)                      // points scrolled past its place
         let leaving = above / step                  // 1 = the next card has fully covered it
         let waiting = max(y, 0) / step
-        let u = above / knee
         let gone = ramp((leaving - 0.95) / 0.9)
-        // One deceleration, never a stop: speed falls from the scroll's to `drift` and stays there, so a card resting as
-        // the strip (~28 pt above the next) keeps creeping up as it fades, rather than halting and then being pushed on
-        // again (which, swiped fast, read as cards sticking and then moving up one after another).
-        let top = y > 0 ? y : -(drift * above + (1 - drift) * knee * u / (1 + u * u).squareRoot())
+        // One curve for every card: its speed eases from the scroll's to `drift` across ~±2 widths of its resting place,
+        // with no corner and no stop, so a fast swipe never shows a card halting and then moving on. Resting places stay
+        // put (0, and a whole step for the card below): the cards waiting below make up what the bend took (smootherstep,
+        // so they reach the scroll's speed again without a kink), and the card above rests ~34 pt over the current one.
+        let top = glide(y) + (step - glide(step)) * ramp(y / step)
         let sink = ramp(leaving / 0.9)
         let rise = ramp(waiting / 1.1)
         return content
