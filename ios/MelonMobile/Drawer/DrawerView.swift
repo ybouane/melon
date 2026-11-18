@@ -53,68 +53,99 @@ struct DrawerPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drag: CGFloat = 0
 
     private static let radius: CGFloat = 34
+    /// Room the glass and its mask reach past the screen's bottom, so a panel pulled up never shows a gap under it.
+    private static let overhang: CGFloat = 80
     private var shape: UnevenRoundedRectangle {
         UnevenRoundedRectangle(topLeadingRadius: Self.radius, topTrailingRadius: Self.radius, style: .continuous)
     }
 
     var body: some View {
         let theme = model.theme(for: model.selectedSpaceId, system: systemScheme)
-        ZStack(alignment: .top) {
-            // Above the panel: the page stays in sight; a tap there closes the drawer.
-            Color.black.opacity(0.08)
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture { model.isDrawerPresented = false }
-                .accessibilityHidden(true)
-            DrawerView()
-                .safeAreaPadding(.top, 18)
-                .overlay(alignment: .top) { grabber }
-                .background {
-                    if reduceTransparency {
-                        theme.frame
-                    } else {
-                        Color.clear.glassEffect(
-                            .regular.tint(theme.isLight ? Color.white.opacity(0.18) : Color.black.opacity(0.28)),
-                            in: shape)
+        GeometryReader { geo in
+            // The panel reaches the bottom edge, but its content keeps the home indicator's inset, so the Space
+            // selector sits clear of the home gesture.
+            let bottomInset = geo.safeAreaInsets.bottom
+            ZStack(alignment: .top) {
+                // Above the panel: the page stays in sight; a tap there closes the drawer.
+                Color.black.opacity(0.08)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture { model.isDrawerPresented = false }
+                    .accessibilityHidden(true)
+                DrawerView()
+                    .safeAreaPadding(.top, 20)
+                    .safeAreaPadding(.bottom, bottomInset)
+                    .overlay(alignment: .top) { grabber }
+                    .background {
+                        Group {
+                            if reduceTransparency {
+                                theme.frame
+                            } else {
+                                // Each Space's look is a layer on this glass (SpaceBackgroundView); the glass itself
+                                // takes the Space's tint, which follows the selected Space as the pages are swiped.
+                                Color.clear.glassEffect(.regular.tint(SpaceBackgroundView.glassTint(theme)), in: shape)
+                            }
+                        }
+                        .padding(.bottom, -Self.overhang)
                     }
-                }
-                .clipShape(shape)
-                .shadow(color: .black.opacity(0.18), radius: 18, y: -2)
-                .padding(.top, 8)
-                .ignoresSafeArea(.container, edges: .bottom)
-                .offset(y: drag)
-                .accessibilityAddTraits(.isModal)
-                .accessibilityAction(.escape) { model.isDrawerPresented = false }
+                    .mask { shape.padding(.bottom, -Self.overhang) }
+                    .shadow(color: .black.opacity(0.18), radius: 18, y: -2)
+                    .padding(.top, 8)
+                    .ignoresSafeArea(.container, edges: .bottom)
+                    .offset(y: drag)
+                    .accessibilityAddTraits(.isModal)
+                    .accessibilityAction(.escape) { model.isDrawerPresented = false }
+            }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: model.selectedSpaceId)
     }
 
+    /// Apple's sheet grabber: a 36×5 capsule 5 pt from the top, inside a band tall enough to catch a thumb.
     private var grabber: some View {
         Capsule()
-            .fill(.secondary)
+            .fill(.tertiary)
             .frame(width: 36, height: 5)
-            .padding(.top, 6)
-            .frame(maxWidth: .infinity, minHeight: 26, alignment: .top)
+            .padding(.top, 5)
+            .frame(maxWidth: .infinity, minHeight: 24, alignment: .top)
             .contentShape(Rectangle())
             .gesture(
-                DragGesture(minimumDistance: 2, coordinateSpace: .global)
-                    .onChanged { v in
-                        // Up past rest only gives a little.
-                        drag = v.translation.height > 0 ? v.translation.height : -12 * (1 - exp(v.translation.height / 40))
-                    }
+                // Global coordinates: the panel moves under the finger, so its own space would feed back.
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { v in drag = Self.follow(v.translation.height) }
                     .onEnded { v in
-                        let closes = v.predictedEndTranslation.height > 160 || v.translation.height > 120
-                        if closes {
+                        if v.predictedEndTranslation.height > 180 || v.translation.height > 140 {
+                            // Leaves from where it is (the panel goes away with its state); no snap back first.
                             model.isDrawerPresented = false
+                        } else {
+                            withAnimation(.interpolatingSpring(duration: 0.4, bounce: 0.12,
+                                                               initialVelocity: Self.velocity(v))) { drag = 0 }
                         }
-                        withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) { drag = 0 }
                     }
             )
             .accessibilityLabel("Close Spaces")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { model.isDrawerPresented = false }
+    }
+
+    /// Down follows the finger 1:1. Up resists on a rubber band that leaves rest at the same speed (no kink at 0) and
+    /// tends to 18 pt, so pulling up stretches a little and never runs away.
+    static func follow(_ t: CGFloat) -> CGFloat {
+        if t >= 0 { return t }
+        let limit: CGFloat = 18
+        return -limit * tanh(-t / limit)
+    }
+
+    /// The release speed as a fraction of the distance left, which is what the spring's initial velocity wants.
+    private static func velocity(_ v: DragGesture.Value) -> Double {
+        let current = follow(v.translation.height)
+        guard abs(current) > 0.5 else { return 0 }
+        let speed = (v.predictedEndTranslation.height - v.translation.height) * 4  // ≈ pt/s at release
+        let felt = v.translation.height >= 0 ? speed : speed * (1 - pow(tanh(-v.translation.height / 18), 2))
+        return Double(min(max(-felt / current, -30), 30))
     }
 }
 

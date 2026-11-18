@@ -74,46 +74,83 @@ struct SpaceTheme: Equatable {
 // MARK: - Background
 
 /// The Space's surface: the drawer and the selector sit on it. Approximates the desktop styles without the desktop's
-/// wallpaper (iOS can't see behind the app), so Glass is a tinted material over a soft mesh.
+/// wallpaper. Away from the drawer (`overGlass` false) Glass is a tinted material over a soft mesh; in the drawer the
+/// panel's real Liquid Glass is underneath, so each style becomes a layer on that glass the way its desktop style means
+/// it: Glass and This Phone let the page show through, Gradient, Aurora and Midnight lay their colors over the glass as
+/// a translucent wash, and the opaque desktop looks (Noise/flat, Paper) stay opaque.
 struct SpaceBackgroundView: View {
     var theme: SpaceTheme
-    /// Drawn in the drawer, whose panel supplies This Phone's Liquid Glass behind it.
+    /// Drawn in the drawer, whose panel supplies the real Liquid Glass behind it.
     var overGlass = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         ZStack {
-            switch theme.style {
-            case .flat, .paper:
-                theme.frame
-            case .gradient:
-                MeshSurface(theme: theme)
-            case .aurora:
-                MeshSurface(theme: theme, aurora: true)
-            case .midnight:
-                LinearGradient(colors: [Color(white: 0.04), theme.frame.opacity(0.9), Color(white: 0.02)],
-                               startPoint: .top, endPoint: .bottom)
-            case .liquid:
-                // The glass itself is the drawer panel's background (DrawerPanel); elsewhere, the plain surface.
-                if reduceTransparency || !overGlass {
-                    theme.frame
-                } else {
-                    Color.clear
-                }
-            case .glass:
-                MeshSurface(theme: theme)
-                if reduceTransparency {
-                    theme.frame
-                } else {
-                    Rectangle().fill(.ultraThinMaterial)
-                    theme.frame.opacity(theme.glassTint)
-                }
-            }
-            if theme.style != .glass && theme.style != .liquid {
-                GrainOverlay(opacity: grainOpacity)
+            if overGlass && !reduceTransparency {
+                glassLayer
+            } else {
+                surface
             }
         }
         .ignoresSafeArea()
+    }
+
+    /// What a style adds on top of the drawer's glass.
+    @ViewBuilder private var glassLayer: some View {
+        switch theme.style {
+        case .liquid:
+            Color.clear
+        case .glass:
+            // The desktop's see-through setting decides how much of the page shows.
+            theme.frame.opacity(theme.glassTint * 0.75)
+        case .gradient:
+            MeshSurface(theme: theme).opacity(theme.isLight ? 0.55 : 0.62)
+            GrainOverlay(opacity: grainOpacity * 0.6)
+        case .aurora:
+            MeshSurface(theme: theme, aurora: true).opacity(theme.isLight ? 0.55 : 0.62)
+            GrainOverlay(opacity: grainOpacity * 0.6)
+        case .midnight:
+            LinearGradient(colors: [Color(white: 0.04).opacity(0.82), theme.frame.opacity(0.6), Color(white: 0.02).opacity(0.85)],
+                           startPoint: .top, endPoint: .bottom)
+            GrainOverlay(opacity: grainOpacity)
+        case .flat, .paper:
+            surface
+        }
+    }
+
+    /// The opaque look (and every look with Reduce Transparency on).
+    @ViewBuilder private var surface: some View {
+        switch theme.style {
+        case .flat, .paper, .liquid:
+            theme.frame
+        case .gradient:
+            MeshSurface(theme: theme)
+        case .aurora:
+            MeshSurface(theme: theme, aurora: true)
+        case .midnight:
+            LinearGradient(colors: [Color(white: 0.04), theme.frame.opacity(0.9), Color(white: 0.02)],
+                           startPoint: .top, endPoint: .bottom)
+        case .glass:
+            MeshSurface(theme: theme)
+            if reduceTransparency {
+                theme.frame
+            } else {
+                Rectangle().fill(.ultraThinMaterial)
+                theme.frame.opacity(theme.glassTint)
+            }
+        }
+        if theme.style != .glass && theme.style != .liquid {
+            GrainOverlay(opacity: grainOpacity)
+        }
+    }
+
+    /// Tint for the drawer's Liquid Glass itself, so the glass reads as this Space even where its layer is thin.
+    static func glassTint(_ theme: SpaceTheme) -> Color {
+        switch theme.style {
+        case .liquid: theme.isLight ? Color.white.opacity(0.18) : Color.black.opacity(0.28)
+        case .midnight: Color.black.opacity(0.4)
+        default: theme.accent.opacity(theme.isLight ? 0.16 : 0.26)
+        }
     }
 
     private var grainOpacity: Double {
