@@ -286,7 +286,7 @@ private struct AgentConversationView: View {
     /// The session's model; picking another switches it from the next turn on.
     private var modelChip: some View {
         Menu {
-            AgentModelMenuItems(catalog: catalog, selected: model.modelId) { m in Task { await model.setModel(m.id) } }
+            AgentModelMenuItems(catalog: catalog, selected: model.modelId, onlyProvider: model.conversation.run?.adapter) { m in Task { await model.setModel(m.id) } }
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "cpu").font(.caption2)

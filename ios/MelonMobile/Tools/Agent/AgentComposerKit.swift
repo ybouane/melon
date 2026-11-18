@@ -123,13 +123,15 @@ struct AgentModelMenuItems: View {
     let catalog: AgentCatalog
     let selected: String?
     var allowUnavailable = false
+    /// A running session keeps its platform (as on the desktop): only that platform's models are offered.
+    var onlyProvider: String? = nil
     let pick: (AgentCatalog.Model) -> Void
 
     var body: some View {
         if catalog.providers.isEmpty {
             Text(catalog.loading ? "Finding models…" : (catalog.error ?? "No agents found on this computer"))
         }
-        ForEach(catalog.providers) { p in
+        ForEach(catalog.providers.filter { onlyProvider == nil || $0.id == onlyProvider }) { p in
             Section(p.available ? p.label : "\(p.label) · Not Installed") {
                 ForEach(p.models.filter { !$0.hidden || $0.id == selected }) { m in
                     Button {
