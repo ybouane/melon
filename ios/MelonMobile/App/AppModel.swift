@@ -48,7 +48,12 @@ final class AppModel {
         willSet { if route != newValue { snapshotCurrentPage() } }
     }
     var isDrawerPresented = false {
-        willSet { if newValue && !isDrawerPresented { snapshotCurrentPage() } }
+        willSet {
+            guard newValue && !isDrawerPresented else { return }
+            snapshotCurrentPage()
+            // Catch up with Spaces switched on (or off) for sync elsewhere since the last round, not up to a minute later.
+            Task { await directory.refresh() }
+        }
         // The tab left showing (a neighbour of a closed one keeps its place while the drawer is up) counts as used.
         didSet {
             guard oldValue, !isDrawerPresented else { return }
@@ -455,6 +460,8 @@ final class AppModel {
             isDrawerPresented = false
             goHome()
         }
+        // The live sync socket doesn't survive the app being suspended: pull what changed while away right now.
+        Task { await directory.refresh() }
         Task { await directory.reconnectAll() }
     }
 
