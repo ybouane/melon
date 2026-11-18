@@ -6,7 +6,7 @@ import { execFile } from "node:child_process";
 import type { AgentRequest } from "@melon/types";
 import { CodexAdapter } from "./codex.js";
 import { CodexRpcClient } from "./codexRpc.js";
-import { SSH_OPTS, keyOnlyAuth, remoteCd, sshLaunch, type SshAuth } from "./remote-ssh.js";
+import { SSH_OPTS, keyOnlyAuth, remoteCd, remoteExitReason, sshLaunch, type SshAuth } from "./remote-ssh.js";
 
 export class RemoteCodexAdapter extends CodexAdapter {
   constructor(
@@ -15,6 +15,14 @@ export class RemoteCodexAdapter extends CodexAdapter {
     private readonly auth: SshAuth = keyOnlyAuth,
   ) {
     super();
+  }
+
+  protected override where(): string {
+    return `on ${this.host}`;
+  }
+
+  protected override exitReason(code: number | null): string | null {
+    return remoteExitReason(this.host, this.remotePath, "codex", code);
   }
 
   /** The app-server takes an absolute cwd: ask the host what the (possibly `~`-relative) path resolves to. */

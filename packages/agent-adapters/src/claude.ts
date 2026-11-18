@@ -9,6 +9,7 @@
 import { randomUUID } from "node:crypto";
 import type { AdapterCaps, AdapterId, AgentAdapter, AgentEvent, AgentQuestion, AgentRequest, PermissionDecision } from "@melon/types";
 import { findClaudeBinary } from "./detect.js";
+import { failureMessage } from "./failure.js";
 import { redactSecrets } from "./redact.js";
 import { AsyncQueue, attachedImagePaths, readImages, splitResultImages } from "./util.js";
 
@@ -35,6 +36,12 @@ interface SdkMessage {
   modelUsage?: Record<string, { contextWindow?: number }>;
   is_error?: boolean;
   errors?: string[];
+  /** On an assistant message the API call failed (the text is Claude Code's explanation); on api_retry, why. */
+  error?: string;
+  api_error_status?: number | null;
+  attempt?: number;
+  max_retries?: number;
+  error_status?: number | null;
   message?: { role?: string; content?: AnthropicBlock[] | string; usage?: SdkMessage["usage"] };
   event?: { type?: string; delta?: { type?: string; text?: string; thinking?: string } };
   model?: string;
@@ -48,8 +55,20 @@ function userTurn(text: string, priority?: "now", images: Array<{ mime: string; 
   return { type: "user", message: { role: "user", content }, parent_tool_use_id: null, ...(priority ? { priority } : {}) };
 }
 
+/** Where Claude Code runs, for failure messages ("on this Mac", "on build-box"). */
+export function localWhere(): string {
+  return process.platform === "darwin" ? "on this Mac" : "on this server";
+}
+
+/** Per-session memory the mapper needs: the failure an assistant message already reported, the latest usage limit. */
+export interface ClaudeMapState {
+  where: string;
+  failed?: boolean;
+  resetsAt?: number;
+}
+
 /** Map one Claude Agent SDK message to normalized AgentEvents. */
-export function mapClaudeMessage(raw: unknown): AgentEvent[] {
+export function mapClaudeMessage(raw: unknown, st: ClaudeMapState = { where: localWhere() }): AgentEvent[] {
   const msg = raw as SdkMessage;
   const out: AgentEvent[] = [];
 
@@ -57,10 +76,17 @@ export function mapClaudeMessage(raw: unknown): AgentEvent[] {
     case "rate_limit_event": {
       const i = msg.rate_limit_info;
       if (i) out.push({ t: "rate_limit", status: i.status, window: i.rateLimitType, resetsAt: i.resetsAt ? i.resetsAt * 1000 : undefined, utilization: i.utilization });
+      if (i?.status === "rejected" && i.resetsAt) st.resetsAt = i.resetsAt * 1000;
       break;
     }
     case "system":
       if (msg.subtype === "init" && msg.session_id) out.push({ t: "session", sessionId: msg.session_id });
+      // Claude Code retries a failing API call up to ~10 times with backoff, minutes in all: say so once it's clearly
+      // not a blip, instead of a silent "Thinking".
+      if (msg.subtype === "api_retry" && msg.attempt === 3) {
+        const why = msg.error === "rate_limit" ? "rate limited" : msg.error === "overloaded" ? "overloaded" : msg.error === "authentication_failed" ? "refusing the sign-in" : "not answering";
+        out.push({ t: "message", role: "system", text: `Claude's API is ${why}; retrying (attempt ${msg.attempt} of ${msg.max_retries ?? 10}).` });
+      }
       // The authoritative turn-state signal → favicon + composer enable/disable.
       if (msg.subtype === "session_state_changed") {
         if (msg.state === "running") out.push({ t: "status", state: "running" });
@@ -78,6 +104,13 @@ export function mapClaudeMessage(raw: unknown): AgentEvent[] {
       break;
     case "assistant": {
       const content = msg.message?.content;
+      // A failed API call: Claude Code puts its explanation ("Not logged in · Please run /login") in the message text.
+      if (msg.error && msg.error !== "max_output_tokens") {
+        const text = typeof content === "string" ? content : (content ?? []).map((b) => b.text ?? "").join(" ").trim();
+        out.push(failureMessage(text || msg.error, "Claude Code", st.where, { code: msg.error, status: msg.api_error_status, resetsAt: st.resetsAt }));
+        st.failed = true;
+        break;
+      }
       if (typeof content === "string") {
         if (content) out.push({ t: "message", role: "assistant", text: content });
       } else {
@@ -113,10 +146,11 @@ export function mapClaudeMessage(raw: unknown): AgentEvent[] {
     case "result": {
       const failed = Boolean(msg.subtype && msg.subtype !== "success") || msg.is_error === true;
       // An error result carries its reason; show it instead of ending the turn silently.
-      if (failed) {
+      if (failed && !st.failed) {
         const why = msg.errors?.join("\n") || (msg.subtype === "error_max_turns" ? "The agent hit its turn limit." : msg.result) || "The turn failed.";
-        out.push({ t: "message", role: "system", text: why });
+        out.push(failureMessage(why, "Claude Code", st.where, { status: msg.api_error_status, resetsAt: st.resetsAt }));
       }
+      st.failed = false;
       // The turn's own counts (input includes what the prompt cache served), added up per session by the UI.
       const cached = (msg.usage?.cache_read_input_tokens ?? 0) + (msg.usage?.cache_creation_input_tokens ?? 0);
       out.push({
@@ -218,12 +252,14 @@ export class ClaudeAdapter implements AgentAdapter {
     const permissionMode =
       typeof req.extra?.["permissionMode"] === "string" ? (req.extra["permissionMode"] as string) : "auto";
     let stderrTail = "";
+    let where = localWhere();
     void (async () => {
       try {
         this.out.push({ t: "status", state: "thinking" });
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const mod: any = await import("@anthropic-ai/claude-agent-sdk");
         const remote = this.remote();
+        where = remote ? `on ${remote.host}` : localWhere();
         // A GUI-launched Core has no shell PATH: use what detection found. Remote: the host's own `claude`.
         const binary = remote ? "claude" : await findClaudeBinary();
         const extraEnv = req.extra?.["env"] as Record<string, string> | undefined;
@@ -330,18 +366,25 @@ export class ClaudeAdapter implements AgentAdapter {
         const startMs = Number(process.env["MELON_AGENT_START_TIMEOUT_MS"]) || 90_000;
         const watchdog = setTimeout(() => {
           if (heard || this.abort.signal.aborted) return;
-          const where = remote ? "on the remote machine" : "on this machine";
           const tail = stderrTail.trim().split("\n").filter(Boolean).slice(-3).join(" — ");
-          this.out.push({
-            t: "message",
-            role: "system",
-            text: `Claude Code didn't start ${where} within ${Math.round(startMs / 1000)}s${binary ? ` (${binary})` : ""}.${tail ? ` It said: ${/[.!?:]$/.test(tail) ? tail : tail + "."}` : " It printed nothing."} Check that \`claude\` runs and is signed in there, then start the session again.`,
-          });
+          // What it printed usually says why (a sign-in prompt, an update notice); otherwise it's a start timeout.
+          const said = failureMessage(tail, "Claude Code", where);
+          this.out.push(
+            said.failure
+              ? said
+              : {
+                  t: "message",
+                  role: "system",
+                  text: `Claude Code didn't start ${where} within ${Math.round(startMs / 1000)}s${binary ? ` (${binary})` : ""}.${tail ? ` It said: ${/[.!?:]$/.test(tail) ? tail : tail + "."}` : " It printed nothing."} Check that \`claude\` runs and is signed in there, then start the session again.`,
+                  failure: { kind: "start_timeout", action: "retry", ...(tail ? { detail: tail } : {}) },
+                },
+          );
           this.out.push({ t: "status", state: "error" });
           this.abort.abort();
           this.out.close();
         }, startMs);
         watchdog.unref?.();
+        const mapState: ClaudeMapState = { where };
         let ctx = 0; // the latest API call's prompt size = what the context window currently holds
         for await (const msg of q) {
           if (!heard) {
@@ -352,7 +395,7 @@ export class ClaudeAdapter implements AgentAdapter {
           const m = msg as SdkMessage;
           const u = m.type === "assistant" ? m.message?.usage : undefined;
           if (u) ctx = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
-          for (const ev of mapClaudeMessage(msg)) {
+          for (const ev of mapClaudeMessage(msg, mapState)) {
             this.out.push(ev.t === "usage" && ctx ? { ...ev, contextTokens: ctx } : ev);
             const plan = this.plan.observe(ev);
             if (plan) this.out.push(plan);
@@ -362,7 +405,10 @@ export class ClaudeAdapter implements AgentAdapter {
         const remote = this.remote();
         const explained = remote?.explain(remote.exitCode());
         const why = [String(err), stderrTail.trim().split("\n").pop() ?? ""].filter((x, i, a) => x && a.indexOf(x) === i).join(" — ");
-        this.out.push({ t: "message", role: "system", text: redactSecrets(explained ?? `Claude (Agent SDK) failed: ${why}`, Object.values((req.extra?.["env"] as Record<string, string> | undefined) ?? {})) });
+        const secrets = Object.values((req.extra?.["env"] as Record<string, string> | undefined) ?? {});
+        // Known causes (not installed, signed out, too old for the SDK's flags…) get a plain sentence and a fix.
+        const m = failureMessage(redactSecrets(explained ?? why, secrets), "Claude Code", where);
+        this.out.push(m.failure ? m : { ...m, text: redactSecrets(explained ?? `Claude (Agent SDK) failed: ${why}`, secrets) });
         this.out.push({ t: "status", state: "error" });
       } finally {
         this.out.close();

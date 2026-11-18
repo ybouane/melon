@@ -58,6 +58,8 @@ export interface PlatformInfo {
   available: boolean;
   /** Shell command to install the harness CLI (shown / run when not available). */
   installHint?: string;
+  /** Shell command that updates the CLI in place (offered when it is too old). */
+  updateHint?: string;
   /** How the harness authenticates: an interactive login command, an API key, or nothing. */
   auth?: "oauth" | "apikey" | "none";
   /** Command that performs the interactive login (auth === "oauth"). */
@@ -116,9 +118,36 @@ export interface AgentImage {
   path?: string;
 }
 
+/**
+ * Why a turn failed, when it is one of the well-known reasons the user can act on. `action` is what fixes it: run the
+ * provider's sign-in, install or update in a terminal, wait (`resetsAt`), retry, or reconnect the remote machine.
+ */
+export type AgentFailureKind =
+  | "not_installed"
+  | "signed_out"
+  | "auth_expired"
+  | "outdated"
+  | "usage_limit"
+  | "billing"
+  | "rate_limited"
+  | "overloaded"
+  | "network"
+  | "model_unavailable"
+  | "start_timeout"
+  | "disconnected";
+export interface AgentFailure {
+  kind: AgentFailureKind;
+  action?: "install" | "signin" | "update" | "retry" | "reconnect";
+  /** When a usage limit lifts (epoch ms). */
+  resetsAt?: number;
+  /** The provider's own words, for the details line. */
+  detail?: string;
+}
+
 /** Normalized event stream every adapter emits (PLAN.md §7.1). `at` is when the Core received it (epoch ms). */
 export type AgentEvent = (
-  | { t: "message"; role: "user" | "assistant" | "system"; text: string }
+  /** A system message may carry `failure`: a turn that ended for a reason the user can fix, with what to do. */
+  | { t: "message"; role: "user" | "assistant" | "system"; text: string; failure?: AgentFailure }
   /** A streaming assistant-text delta for the in-progress turn (premium token streaming). */
   | { t: "delta"; text: string }
   | { t: "tool_call"; tool: string; args: unknown; id: string }

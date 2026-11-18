@@ -9,6 +9,8 @@
 import type { AdapterCaps, AdapterId, AgentAdapter, AgentEvent, AgentQuestion, AgentRequest, PermissionDecision } from "@melon/types";
 import { CodexRpcClient, CodexRpcError } from "./codexRpc.js";
 import { findCodexBinary } from "./detect.js";
+import { failureMessage } from "./failure.js";
+import { localWhere } from "./claude.js";
 import { AsyncQueue, attachedImagePaths, imageMime, splitResultImages } from "./util.js";
 
 type Obj = Record<string, unknown>;
@@ -183,6 +185,8 @@ export class CodexAdapter implements AgentAdapter {
   private permissionMode = "auto";
   private cwd = ".";
   private turnActive = false;
+  /** The last non-retried `error` notification, so the failed turn doesn't repeat it. */
+  private lastError: string | undefined;
   private queued: string[] = [];
   private currentTurnId: string | null = null;
   private perms = new Map<string, (d: "accept" | "acceptForSession" | "decline" | "cancel") => void>();
@@ -216,6 +220,21 @@ export class CodexAdapter implements AgentAdapter {
     return new CodexRpcClient(bin, { cwd: req.cwd, env });
   }
 
+  /** The machine Codex runs on, for failure messages. */
+  protected where(): string {
+    return localWhere();
+  }
+
+  /** A plain reason for the app-server's exit code (remote: the ssh launcher's codes), or null. */
+  protected exitReason(_code: number | null): string | null {
+    return null;
+  }
+
+  /** A failure notice: a known cause gets a plain sentence and its fix, anything else Codex's own words. */
+  private failed(text: string): AgentEvent {
+    return failureMessage(text, "Codex", this.where());
+  }
+
   /** The working directory as the app-server sees it (remote: the host's absolute path). */
   protected async resolveCwd(req: AgentRequest): Promise<string> {
     return req.cwd;
@@ -234,7 +253,8 @@ export class CodexAdapter implements AgentAdapter {
         if (this.closed) return;
         this.closed = true;
         if (code !== 0 && code !== null) {
-          this.out.push({ t: "message", role: "system", text: `Codex exited unexpectedly (${code}).${client.stderrTail ? ` ${client.stderrTail.trim().slice(-300)}` : ""}` });
+          const tail = client.stderrTail ? ` ${client.stderrTail.trim().slice(-300)}` : "";
+          this.out.push(this.failed(this.exitReason(code) ?? `Codex exited unexpectedly (${code}).${tail}`));
           this.out.push({ t: "status", state: "error" });
         }
         this.out.close();
@@ -266,8 +286,11 @@ export class CodexAdapter implements AgentAdapter {
   private fail(e: unknown): void {
     const msg = e instanceof CodexRpcError ? e.message : String((e as Error)?.message ?? e);
     // Codex lets one client write to a thread at a time, and a thread stays held while it's open anywhere.
-    const text = /already has an active writer/i.test(msg) ? CODEX_THREAD_IN_USE : `Codex failed: ${msg}`;
-    this.out.push({ t: "message", role: "system", text });
+    if (/already has an active writer/i.test(msg)) this.out.push({ t: "message", role: "system", text: CODEX_THREAD_IN_USE });
+    else {
+      const m = this.failed(msg);
+      this.out.push("failure" in m && m.failure ? m : { t: "message", role: "system", text: `Codex failed: ${msg}` });
+    }
     this.out.push({ t: "status", state: "error" });
     this.finish();
   }
@@ -312,10 +335,13 @@ export class CodexAdapter implements AgentAdapter {
   private async turnEnded(status: string | undefined, error?: string): Promise<void> {
     this.turnActive = false;
     this.currentTurnId = null;
+    const last = this.lastError;
+    this.lastError = undefined;
     for (const resolve of this.perms.values()) resolve("cancel"); // nothing may stay "waiting" after the turn
     this.perms.clear();
     if (status === "failed") {
-      if (error) this.out.push({ t: "message", role: "system", text: error });
+      // The same error already arrived as an `error` notification: say it once.
+      if (error && error !== last) this.out.push(this.failed(error));
       this.out.push({ t: "status", state: "error" });
     } else {
       this.out.push({ t: "status", state: "done" });
@@ -384,7 +410,10 @@ export class CodexAdapter implements AgentAdapter {
       }
       case "error": {
         const e = obj(p.error);
-        if (!p.willRetry) this.out.push({ t: "message", role: "system", text: str(e.message) ?? "Codex reported an error." });
+        if (!p.willRetry) {
+          this.lastError = str(e.message);
+          this.out.push(this.failed(str(e.message) ?? "Codex reported an error."));
+        }
         break;
       }
       default:

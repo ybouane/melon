@@ -52,6 +52,8 @@ const PLATFORM_ONBOARD: Record<
   string,
   {
     installHint: string;
+    /** Updates the CLI in place (shown when it is too old for Melon). */
+    updateHint?: string;
     auth: "oauth" | "apikey" | "none";
     authHint?: string;
     apiKeyEnv?: string;
@@ -61,6 +63,7 @@ const PLATFORM_ONBOARD: Record<
 > = {
   claude: {
     installHint: "npm install -g @anthropic-ai/claude-code",
+    updateHint: "claude update",
     auth: "oauth",
     authHint: "claude auth login", // signs in with the Claude subscription; the Sign in button runs this in a terminal
     apiKeyEnv: "ANTHROPIC_API_KEY", // optional alternative to the subscription OAuth flow
@@ -69,6 +72,7 @@ const PLATFORM_ONBOARD: Record<
   },
   codex: {
     installHint: "npm install -g @openai/codex",
+    updateHint: "npm install -g @openai/codex@latest",
     auth: "oauth",
     authHint: "codex login",
     apiKeyEnv: "OPENAI_API_KEY", // optional alternative to `codex login`
@@ -77,6 +81,7 @@ const PLATFORM_ONBOARD: Record<
   },
   cursor: {
     installHint: "curl https://cursor.com/install -fsS | bash",
+    updateHint: "cursor-agent update",
     auth: "oauth",
     authHint: "cursor-agent login",
     docsUrl: "https://docs.cursor.com/cli",
@@ -84,6 +89,7 @@ const PLATFORM_ONBOARD: Record<
   },
   opencode: {
     installHint: "npm install -g opencode-ai",
+    updateHint: "opencode upgrade",
     auth: "apikey",
     apiKeyEnv: "OPENROUTER_API_KEY",
     authHint: "opencode auth login",
@@ -205,6 +211,7 @@ async function platformEntry(id: string, force: boolean): Promise<PlatformInfo> 
     id: id as AdapterId,
     label: PLATFORM_LABELS[id] ?? id,
     installHint: ob?.installHint,
+    updateHint: ob?.updateHint,
     auth: ob?.auth,
     authHint: ob?.authHint,
     apiKeyEnv: ob?.apiKeyEnv,
