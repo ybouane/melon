@@ -51,8 +51,11 @@ final class AppModel {
         willSet {
             guard newValue && !isDrawerPresented else { return }
             snapshotCurrentPage()
-            // A mini app's keyboard (terminal, agent composer, a page's field) goes away with the switcher up.
-            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            // A mini app's keyboard (terminal, agent composer, a page's field) goes away with the switcher up. After
+            // this change has landed: resigning inside it lets the start page's field take the open back.
+            DispatchQueue.main.async {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            }
             // Catch up with Spaces switched on (or off) for sync elsewhere since the last round, not up to a minute later.
             Task { await directory.refresh() }
         }
