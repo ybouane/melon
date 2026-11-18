@@ -71,6 +71,10 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   private forwards = new Map<string, { server: Server; sockets: Set<WebSocket>; envId: string; remotePort: number }>();
   private ptyOwner = new Map<string, string>();
   private runOwner = new Map<string, string>();
+  /** Remote runs mid-turn (thinking/running/waiting), so a link that stays down can end them instead of leaving them
+   *  "Thinking" forever on this Mac. */
+  private liveRuns = new Map<string, { envId: string; run?: AgentRun }>();
+  private dropTimers = new Map<string, NodeJS.Timeout>();
   private reverse = new Map<string, string>(); // `${envId}:${remoteSpaceId}` -> local space id
   private bootstrapping = new Map<string, Promise<string>>();
   /** The setup step under way for each host being connected for the first time. */
@@ -150,10 +154,63 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     l.on("event", (ev, p) => this.onRemoteEvent(envId, ev, p));
     l.on("stream", (f) => this.ctx.streamOut(f));
     l.on("connected", (c, gap) => void this.onConnected(envId, c, gap));
-    l.on("state", () => this.emitStatus(envId));
+    l.on("state", () => {
+      this.emitStatus(envId);
+      this.watchLink(envId, l!);
+    });
     l.on("step", () => this.emitStatus(envId));
     this.links.set(envId, l);
     return l;
+  }
+
+  /**
+   * A link that drops while a turn runs: give it a while to come back (ssh rides out ~2 minutes of sleep or a blip),
+   * then end those runs here with a reason. The turn may still finish on the host; reconnecting shows it again.
+   */
+  private watchLink(envId: string, l: EnvironmentLink): void {
+    const t = this.dropTimers.get(envId);
+    if (l.state === "connected") {
+      if (t) clearTimeout(t);
+      this.dropTimers.delete(envId);
+      return;
+    }
+    if (t || ![...this.liveRuns.values()].some((r) => r.envId === envId)) return;
+    const ms = Number(process.env["MELON_REMOTE_TURN_LOST_MS"]) || 90_000;
+    const timer = setTimeout(() => {
+      this.dropTimers.delete(envId);
+      if (this.links.get(envId)?.state !== "connected") this.abandonRuns(envId);
+    }, ms);
+    timer.unref?.();
+    this.dropTimers.set(envId, timer);
+  }
+
+  private abandonRuns(envId: string): void {
+    const name = this.recs.get(envId)?.name ?? "the remote machine";
+    for (const [runId, r] of [...this.liveRuns]) {
+      if (r.envId !== envId) continue;
+      this.liveRuns.delete(runId);
+      const at = Date.now();
+      this.ctx.bus.emit("agent.event", {
+        runId,
+        event: {
+          t: "message",
+          role: "system",
+          text: `Lost the connection to ${name} during this turn. It may still be running there: reconnect from the sidebar to see it, or send your message again once it's back.`,
+          failure: { kind: "disconnected", action: "reconnect", detail: this.links.get(envId)?.lastError ?? undefined },
+          at,
+        },
+      } as never);
+      this.ctx.bus.emit("agent.event", { runId, event: { t: "status", state: "error", at } } as never);
+      if (r.run) this.ctx.bus.emit("agent.updated", { run: { ...r.run, state: "error" } });
+    }
+  }
+
+  /** Track which remote runs are mid-turn, from the events and run updates the host sends. */
+  private noteRun(envId: string, runId: string, state: string | undefined, run?: AgentRun): void {
+    if (!state) return;
+    if (state === "thinking" || state === "running" || state === "waiting")
+      this.liveRuns.set(runId, { envId, run: run ?? this.liveRuns.get(runId)?.run });
+    else this.liveRuns.delete(runId);
   }
 
   /** Begin connecting every persisted environment in the background (called at Core start). */
@@ -294,6 +351,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       for (const r of runs) {
         this.runOwner.set(r.id, envId);
         const local = this.reverse.get(`${envId}:${r.spaceId}`);
+        if (local) this.noteRun(envId, r.id, r.state, { ...r, spaceId: local as never });
         if (local && gap) this.ctx.bus.emit("agent.updated", { run: { ...r, spaceId: local as never } });
       }
     } catch (e) {
@@ -323,6 +381,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       }
       case "agent.event": {
         this.runOwner.set(payload.runId, envId);
+        if (payload.event?.t === "status") this.noteRun(envId, payload.runId, payload.event.state);
         this.ctx.bus.emit("agent.event", payload);
         return;
       }
@@ -331,6 +390,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         if (sp) {
           this.runOwner.set(payload.run.id, envId);
           this.ctx.runtime.runSpaces.set(payload.run.id, sp);
+          this.noteRun(envId, payload.run.id, payload.run.state, { ...payload.run, spaceId: sp });
           this.ctx.bus.emit("agent.updated", { run: { ...payload.run, spaceId: sp } });
         }
         return;
@@ -782,6 +842,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       this.runOwner.set(result.id, envId);
       this.ctx.runtime.runSpaces.set(result.id, space!.id);
       result = { ...result, spaceId: space!.id, id: asAgentRunId(result.id) };
+      this.noteRun(envId, result.id, result.state ?? "thinking", result);
     }
     if (method === "agents.list" && Array.isArray(result))
       result = result.map((r: AgentRun) => {
