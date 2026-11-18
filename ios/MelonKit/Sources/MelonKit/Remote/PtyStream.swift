@@ -143,8 +143,22 @@ final class PtyStream: TerminalStream {
         }
     }
 
+    /// Size the shared PTY to this view and repaint from its scrollback at the new size (the shell rewraps for it).
+    func refitPty(cols: Int, rows: Int) async {
+        let changed = state.withLock { s -> Bool in
+            guard s.cols != cols || s.rows != rows, !s.finished else { return false }
+            s.cols = cols
+            s.rows = rows
+            return true
+        }
+        if changed { await reattach(resize: true) }
+    }
+
+    /// Another client resized the PTY: repaint from its scrollback at that size, without resizing it back.
+    func followPty() async { await reattach(resize: false) }
+
     /// After a reconnect: attach again, replace the scrollback, and tell views to repaint from it.
-    private func reattach() async {
+    private func reattach(resize: Bool? = nil) async {
         let (oldId, cols, rows, done) = state.withLock { s -> (String, Int, Int, Bool) in
             s.reattaching = true
             s.held = []
@@ -153,7 +167,7 @@ final class PtyStream: TerminalStream {
         guard !done else { return }
         do {
             let (session, mark) = try await Self.attachOrCreate(conn: conn, spaceId: spaceId, sid: sid, knownId: oldId, cols: cols,
-                                                                 rows: rows, resize: resizes)
+                                                                 rows: rows, resize: resize ?? resizes)
             let newId = session["id"]?.string ?? oldId
             let sb = session["scrollback"]?.string ?? ""
             if newId != oldId {
@@ -266,5 +280,18 @@ final class PtyStream: TerminalStream {
         for c in outs { c.finish() }
         for c in evs { c.finish() }
         cleanup()
+    }
+}
+
+public extension TerminalStream {
+    /// Make the shared PTY this view's size, and replay its scrollback at that size (a `.reset` event follows).
+    /// Other conformers just resize.
+    func refit(cols: Int, rows: Int) async {
+        if let pty = self as? PtyStream { await pty.refitPty(cols: cols, rows: rows) } else { await resize(cols: cols, rows: rows) }
+    }
+
+    /// Another client resized the PTY (`pty.resized`): replay the scrollback at its new size, leaving the size alone.
+    func follow() async {
+        if let pty = self as? PtyStream { await pty.followPty() }
     }
 }
