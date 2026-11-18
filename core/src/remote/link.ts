@@ -1,8 +1,10 @@
 /**
- * EnvironmentLink — the single, shared connection to ONE environment. Every workspace tool for every Space on that
- * environment goes through this object (no per-tool SSH sessions). It owns route selection and probing, the SSH
- * tunnel (when the SSH route is used), identity re-verification on every connect, reconnect with exponential
- * backoff, fail-back to preferred routes, and event-sequence resync.
+ * EnvironmentLink — the single, shared connection to ONE Melon Server. Every workspace tool for every Space on that server
+ * goes through this object. It owns discovery (cached + Melon Cloud signed leases, verified against the pinned key), route
+ * selection (direct LAN, the Cloudflare Quick Tunnel, an SSH forward — probed in parallel, preferred in that order), the
+ * SSH tunnel and bootstrap, the authenticated session on every connect (same server identity and device key over every
+ * route), reconnect with exponential backoff, fail-back to preferred routes, and event-sequence resync. Transport changes
+ * are invisible to the tools: a reconnect resumes the same server-owned terminals and agents.
  */
 import { EventEmitter } from "node:events";
 import {
@@ -13,10 +15,10 @@ import {
   type StreamFrame,
 } from "@melon/rpc-protocol";
 import type { DeviceIdentity } from "./device.js";
-import { EnvironmentClient, checkIdentity, fetchIdentity, pairDevice, type LinkTarget } from "./connection.js";
-import type { SessionInfo } from "@melon/rpc-protocol";
-import { NetworkWatcher, sortRoutes } from "./routes.js";
-import { RelayDialer, isRelayDialUrl } from "./relay.js";
+import { EnvironmentClient, probeHello, type LinkTarget } from "./connection.js";
+import type { CacheDiscovery, DiscoveryProvider } from "./discovery.js";
+import type { SignedServerEndpoint } from "./endpoint.js";
+import { NetworkWatcher, classifyUrl, defaultPriority, normalizeRoute, sortRoutes } from "./routes.js";
 import {
   Tunnel,
   detectPlatform,
@@ -35,10 +37,20 @@ import {
 import { compareVersions, isReleaseVersion, type ReleasedRuntime } from "./releases.js";
 
 export interface EnvRecord {
+  /** The record's key (the server's legacy environment id; Spaces refer to it). */
   environmentId: string;
   name: string;
+  /** `ms2_…` and the pinned Ed25519 key (protocol v2). Never re-pinned silently. */
+  serverId?: string;
+  edPub?: string;
+  /** Human-comparable fingerprint of the pinned key. */
   fingerprint: string;
+  /** Set when a server answered with a different key: the link stops until the person re-verifies it. */
+  keyChanged?: { presented?: string; at: number };
+  /** The server's row id for this device. */
   deviceId: string;
+  /** The Melon Cloud this server publishes its addresses to (set while a synced Space uses it). */
+  cloudPublishing?: string;
   /** The device key `deviceId` was paired with; a different current key means this Mac must pair again. */
   devicePublicKey?: string;
   routes: RouteConfig[];
@@ -75,6 +87,7 @@ export interface LinkEvents {
   persist: [];
   /** What the link is doing while it connects ("Installing Melon on the server"), or undefined when idle. */
   step: [step: string | undefined];
+  streamGap: [streamId: string];
 }
 
 export interface LinkContext {
@@ -83,8 +96,8 @@ export interface LinkContext {
   sshOptions: () => SshOptions;
   timings: LinkTimings;
   net: NetworkWatcher | null;
-  /** Melon Cloud access token for a relay dial URL (the account that owns the environment). */
-  relayToken?: (dialUrl: string) => Promise<string>;
+  /** Where servers are: this client's lease cache, plus optional resolvers (Melon Cloud in official builds). */
+  discovery?: { cache: CacheDiscovery; resolvers: () => DiscoveryProvider[] };
   /** The runtime version hosts are pinned to: this Core's own (= the app's) version. */
   coreVersion: string;
   /** The released runtime of exactly `version` for a platform (Melon Cloud), or null when none is published. */
@@ -103,8 +116,9 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   step?: string;
   diag: { at: number; level: string; message: string }[] = [];
   private tunnel: Tunnel | null = null;
-  /** Relay routes: one loopback listener per route, piped over the cloud relay to the environment's TLS port. */
-  private dialers = new Map<string, RelayDialer>();
+  /** A single-use invitation for the first connection (QR link or SSH enrollment); dropped once used. */
+  pendingInvite?: { id: string; secret: Buffer };
+  private unsubDiscovery: (() => void) | null = null;
   private plat: RemotePlatform | null = null;
   private running = false;
   private wake: (() => void) | null = null;
@@ -148,6 +162,14 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     if (this.running) return;
     this.running = true;
     this.lc.net?.on("change", this.onNet);
+    // A new signed lease (from any provider) re-points the tunnel/direct routes and wakes a waiting loop.
+    if (this.rec.serverId && this.lc.discovery && !this.unsubDiscovery)
+      void this.lc.discovery.cache.subscribe(this.rec.serverId, (l) => {
+        if (this.applyLease(l)) {
+          this.wake?.();
+          void this.maybeFailback();
+        }
+      }).then((u) => (this.unsubDiscovery = u));
     void this.loop();
   }
 
@@ -161,8 +183,8 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     this.client = null;
     this.tunnel?.stop();
     this.tunnel = null;
-    for (const d of this.dialers.values()) d.stop();
-    this.dialers.clear();
+    this.unsubDiscovery?.();
+    this.unsubDiscovery = null;
     this.active = null;
     this.setStep(undefined);
     this.setState("disconnected");
@@ -211,7 +233,15 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
         this.setStep("Looking for the server");
         const picked = await this.pickRoute();
         this.setStep("Signing in");
-        const client = await this.connectVia(picked.route, picked.target);
+        let client: EnvironmentClient;
+        try {
+          client = await this.connectVia(picked.route, picked.target, this.pendingInvite);
+        } catch (e) {
+          // A refused invitation never becomes valid again; a network failure before the handshake leaves it usable.
+          if ((e as RpcError).details?.reason === "invite-invalid" || (e as RpcError).details?.reason === "declined" || (e as RpcError).details?.reason === "expired") this.pendingInvite = undefined;
+          throw e;
+        }
+        this.pendingInvite = undefined;
         this.failures = 0;
         this.lastError = undefined;
         await this.runClient(client, picked.route);
@@ -219,6 +249,14 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
         this.lastError = (e as Error).message;
         this.log("warn", this.lastError);
         this.setStep(undefined);
+        if ((e as RpcError).details?.kind === "key-changed") {
+          // Never trust a replacement key silently: stop until the person re-verifies this server.
+          this.rec.keyChanged = { presented: (e as RpcError).details?.presented as string | undefined, at: Date.now() };
+          this.emit("persist");
+          this.running = false;
+          this.setState("error");
+          return;
+        }
         // A link that worked before is "reconnecting" (it heals by itself); one that never connected is an error.
         this.setState(this.failures === 0 && !this.client && !this.wasConnected ? "error" : "reconnecting");
         const delay =
@@ -254,37 +292,38 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     }
   }
 
-  private async connectVia(route: RouteConfig, target: LinkTarget, paired?: SessionInfo): Promise<EnvironmentClient> {
-    // This Mac's device key changed since it paired (its private key could not be read back, so a new one was made):
-    // the host would refuse every session. Over SSH, pair again right away instead of failing forever.
-    let session = paired;
+  private async connectVia(route: RouteConfig, target: LinkTarget, invite?: { id: string; secret: Buffer }): Promise<EnvironmentClient> {
+    // This device's key changed since it was authorized (its private key couldn't be read back, so a new one was made):
+    // the server would refuse it. Over SSH, enroll the new key right away instead of failing forever.
     const keyChanged = !!this.rec.devicePublicKey && this.rec.devicePublicKey !== this.lc.device.publicKey;
-    if (!session && keyChanged && this.canRepairOverSsh(route))
-      session = await this.repairOverSsh(target, "this Mac's device key changed");
-    const c = this.newClient(target, session);
+    if (!invite && keyChanged && this.canRepairOverSsh(route)) invite = await this.repairOverSsh("this device's key changed");
+    const c = this.newClient(target, invite);
     let gap = false;
     c.on("gap", () => (gap = true));
+    c.on("pending", () => this.setStep("Waiting for approval on another device"));
     try {
       await c.connect();
     } catch (e) {
-      // Older records don't know their key: a refused session over SSH is the same situation. Re-pair once, retry.
-      if (session || (e as RpcError).code !== "unauthenticated" || !this.canRepairOverSsh(route)) throw e;
+      // Not (or no longer) authorized, and we can prove ourselves over SSH: enroll this key, retry once.
+      if (invite || (e as RpcError).code !== "unauthenticated" || !this.canRepairOverSsh(route)) throw e;
       c.close();
-      return this.connectVia(route, target, await this.repairOverSsh(target, "the host refused this Mac's session"));
+      return this.connectVia(route, target, await this.repairOverSsh("the server doesn't know this device"));
     }
     return this.adopt(c, route, () => gap);
   }
 
-  private newClient(target: LinkTarget, session?: SessionInfo): EnvironmentClient {
+  private newClient(target: LinkTarget, invite?: { id: string; secret: Buffer }): EnvironmentClient {
+    if (!this.rec.serverId) throw new RpcError("unavailable", `${this.rec.name} was paired with an older Melon; connect it again over SSH`);
     return new EnvironmentClient({
       target,
-      pin: { environmentId: this.rec.environmentId, fingerprint: this.rec.fingerprint },
-      deviceId: this.rec.deviceId,
+      pin: { serverId: this.rec.serverId, edPub: this.rec.edPub ?? "" },
       device: this.lc.device,
+      invite,
       resumeFromSeq: this.rec.lastSeq,
       epoch: this.rec.epoch,
       clientName: "melon-core",
-      session,
+      app: this.lc.coreVersion,
+      connectTimeoutMs: Math.max(8000, this.lc.timings.probeTimeoutMs * 2),
     });
   }
 
@@ -292,77 +331,98 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     return route.kind === "ssh" && !!this.rec.sshHost && !this.rec.environmentId.startsWith("pending:");
   }
 
-  /** Mint a pairing token on the host over SSH, bound to this Mac's current device key (SSH proves the user may
-   *  administer the host, exactly as when the environment was first added). */
-  async sshPairingToken(): Promise<{ environmentId: string; fingerprint: string; token: string; name?: string }> {
-    const out = await this.remote([
-      "pair",
-      "--json",
-      "--ttl",
-      "120",
-      "--bind",
-      this.lc.device.publicKey,
-      "--label",
-      `ssh:${this.lc.device.name}`,
-    ]);
+  /**
+   * Administrative enrollment over SSH: `melon-core pair --new-device --bind <this device's key>` on the host returns a
+   * pre-approved, single-use invitation bound to this key, plus the server's identity (read over the same SSH channel —
+   * SSH is the trust root for first contact and recovery).
+   */
+  async sshInvitation(): Promise<{ environmentId: string; serverId: string; edPub: string; fingerprint: string; name?: string; id: string; secret: string }> {
+    const out = await this.remote(["pair", "--new-device", "--json", "--ttl", "120", "--bind", this.lc.device.publicKey, "--label", `ssh:${this.lc.device.name}`]);
     if (out.code !== 0)
-      throw new RpcError(
-        "unavailable",
-        `could not create a pairing token on ${this.rec.sshHost}: ${out.stderr.trim().slice(-200)}`,
-      );
-    return JSON.parse(
-      out.stdout
-        .trim()
-        .split("\n")
-        .filter((x) => x.startsWith("{"))
-        .pop() ?? "{}",
-    ) as { environmentId: string; fingerprint: string; token: string; name?: string };
+      throw new RpcError("unavailable", `could not enroll this device on ${this.rec.sshHost}: ${out.stderr.trim().slice(-200)}`);
+    const j = JSON.parse(out.stdout.trim().split("\n").filter((x) => x.startsWith("{")).pop() ?? "{}");
+    if (!j.serverId || !j.edPub || !j.id || !j.secret) throw new RpcError("unavailable", `${this.rec.sshHost} runs a Melon too old for this app`);
+    return j;
   }
 
-  private async repairOverSsh(target: LinkTarget, why: string): Promise<SessionInfo> {
-    this.log("warn", `${why}; pairing again over SSH`);
-    const info = await this.sshPairingToken();
-    if (info.environmentId !== this.rec.environmentId)
-      throw new RpcError("environment_mismatch", `${this.rec.sshHost} is now a different environment`);
-    const paired = await pairDevice(
-      target,
-      { environmentId: this.rec.environmentId, fingerprint: this.rec.fingerprint },
-      info.token,
-      this.lc.device,
-    );
-    this.rec.deviceId = paired.deviceId;
+  private async repairOverSsh(why: string): Promise<{ id: string; secret: Buffer }> {
+    this.log("warn", `${why}; enrolling it again over SSH`);
+    this.setStep("Pairing this device with the server");
+    const inv = await this.sshInvitation();
+    if (this.rec.serverId && inv.serverId !== this.rec.serverId) {
+      // The host now has another identity: never follow it on our own.
+      throw new RpcError("environment_mismatch", `${this.rec.sshHost} now has a different Melon Server identity — it must be verified again`, { kind: "key-changed", presented: inv.edPub });
+    }
     this.rec.devicePublicKey = this.lc.device.publicKey;
     this.emit("persist");
-    this.log("info", `paired again as device ${paired.deviceId.slice(0, 8)}`);
-    return paired.session;
+    return { id: inv.id, secret: Buffer.from(inv.secret, "base64url") };
   }
 
   private adopt(c: EnvironmentClient, route: RouteConfig, gapped: () => boolean): EnvironmentClient {
-    // A legitimately rotated environment key is adopted (the new key was signed by the pinned one).
-    if (c.fingerprint !== this.rec.fingerprint) {
-      this.rec.fingerprint = c.fingerprint;
-      this.emit("persist");
-    }
-    this.rec.coreVersion = c.identity.coreVersion;
-    this.rec.platform = `${c.identity.platform}/${c.identity.arch}`;
-    this.rec.managedBy = c.identity.managedBy;
+    this.rec.coreVersion = c.server.app;
+    if (c.managedBy) this.rec.managedBy = c.managedBy;
+    if (c.platform) this.rec.platform = c.platform;
+    this.rec.keyChanged = undefined;
+    if (c.deviceRowId) this.rec.deviceId = c.deviceRowId;
     c.on("event", (ev, payload, seq) => {
       this.rec.lastSeq = seq;
       this.rec.epoch = c.epoch;
       this.emit("event", ev, payload);
     });
     c.on("stream", (f) => this.emit("stream", f));
+    c.on("streamGap", (id) => this.emit("streamGap", id));
     this.rec.epoch = c.epoch;
     this.rec.devicePublicKey ??= this.lc.device.publicKey;
     this.emit("persist");
     this.emit("connected", c, gapped());
+    // Peer discovery: whichever route we came in on, learn the server's current addresses (a new tunnel name).
+    if (this.rec.edPub && this.lc.discovery)
+      void c.call<SignedServerEndpoint>("remote.endpoint", {}, { deadlineMs: 10_000 }).then(
+        (l) => this.lc.discovery!.cache.offer(this.rec.edPub!, l),
+        () => undefined,
+      );
     void route;
     return c;
   }
 
+  /** Replace the lease-sourced routes with `lease`'s URLs. True when anything changed. */
+  applyLease(lease: SignedServerEndpoint): boolean {
+    const keep = this.rec.routes.filter((r) => r.source !== "lease");
+    const fromLease: RouteConfig[] = lease.urls.map((u, i) => {
+      const kind = u.kind === "tunnel" ? "tunnel" : classifyUrl(u.url) === "local" ? "direct" : "direct";
+      return { id: `lease-${u.kind}-${i}`, kind, priority: defaultPriority[kind] + i * 0.01, enabled: true, url: u.url, source: "lease" as const };
+    });
+    const before = JSON.stringify(this.rec.routes.filter((r) => r.source === "lease").map((r) => r.url));
+    const after = JSON.stringify(fromLease.map((r) => r.url));
+    if (before === after) return false;
+    // A route the person switched off stays off when its address changes.
+    const off = new Set(this.rec.routes.filter((r) => r.source === "lease" && !r.enabled).map((r) => r.kind));
+    this.rec.routes = [...keep, ...fromLease.map((r) => (off.has(r.kind) ? { ...r, enabled: false } : r))];
+    this.log("info", `new address from the server (generation ${lease.generation})`);
+    this.emit("persist");
+    return true;
+  }
+
+  /** Ask every discovery provider for the newest lease (verified against the pinned key) and apply it. */
+  private async discover(): Promise<void> {
+    const d = this.lc.discovery;
+    const sid = this.rec.serverId;
+    if (!d || !sid || !this.rec.edPub) return;
+    const cached = d.cache.newest(sid);
+    if (cached) this.applyLease(cached);
+    for (const p of d.resolvers()) {
+      try {
+        const l = await p.resolve(sid);
+        if (l && d.cache.offer(this.rec.edPub, l) === null) this.applyLease(l);
+      } catch (e) {
+        this.log("info", `discovery via ${p.name} failed: ${(e as Error).message}`);
+      }
+    }
+  }
+
   // ── route probing / selection ────────────────────────────────────────────────────────────────────
   private routes(): RouteConfig[] {
-    return sortRoutes(this.rec.routes.filter((r) => r.enabled));
+    return sortRoutes(this.rec.routes.map(normalizeRoute).filter((r): r is RouteConfig => !!r && r.enabled));
   }
 
   private async probe(route: RouteConfig, allowSshBootstrap: boolean): Promise<LinkTarget> {
@@ -371,18 +431,15 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     this.routeStatus.set(route.id, status);
     try {
       const target = await this.targetFor(route, allowSshBootstrap);
-      const doc = await fetchIdentity(target, this.lc.timings.probeTimeoutMs);
-      checkIdentity(doc, { environmentId: this.rec.environmentId, fingerprint: this.rec.fingerprint });
+      if (this.rec.serverId) await probeHello(target.baseUrl, this.rec.serverId, this.lc.timings.probeTimeoutMs);
       this.routeStatus.set(route.id, { ...route, state: "healthy", latencyMs: Date.now() - t0, checkedAt: Date.now() });
       return target;
     } catch (e) {
       const code = (e as RpcError).code;
-      // Through the relay a refusal (offline, wrong account) surfaces as a dropped TLS socket; say why.
-      const relay = this.dialers.get(route.id)?.lastClose;
       this.routeStatus.set(route.id, {
         ...route,
         state: code === "environment_mismatch" || code === "permission_denied" ? "denied" : "unhealthy",
-        error: relay ? `${(e as Error).message} (relay: ${relay.reason || relay.code})` : (e as Error).message,
+        error: (e as Error).message,
         checkedAt: Date.now(),
       });
       // An ssh -L process outlives a dead remote Core (it just forwards to a closed port). If the SSH route stopped
@@ -401,16 +458,11 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
       return this.openSshTarget();
     }
     if (!route.url) throw new RpcError("invalid_params", "route has no url");
-    if (route.kind === "relay" && isRelayDialUrl(route.url)) return this.openRelayTarget(route);
-    return {
-      baseUrl: route.url,
-      tlsFingerprint: route.tlsFingerprint,
-      publicCa: route.kind === "relay",
-      allowInsecure: route.allowInsecure,
-    };
+    return { baseUrl: route.url };
   }
 
   private async pickRoute(): Promise<{ route: RouteConfig; target: LinkTarget }> {
+    await this.discover();
     const list = this.routes();
     if (!list.length) throw new RpcError("unavailable", "no enabled routes");
     // Probe the direct routes in parallel (short timeout); walk priority order, only bootstrapping SSH when it is
@@ -479,27 +531,11 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     }
   }
 
-  // ── relay route: loopback listener → Melon Cloud relay → the environment's own TLS port ─────────────
-  private async openRelayTarget(route: RouteConfig): Promise<LinkTarget> {
-    const tokenFor = this.lc.relayToken;
-    if (!tokenFor) throw new RpcError("unavailable", "Melon Cloud relay routes are not available in this Core");
-    let d = this.dialers.get(route.id);
-    if (!d || d.dialUrl !== route.url) {
-      d?.stop();
-      const url = route.url!;
-      d = new RelayDialer({ dialUrl: url, token: () => tokenFor(url) });
-      this.dialers.set(route.id, d);
-    }
-    const port = await d.start();
-    // The relay is untrusted: the environment's self-signed certificate MUST be pinned (no pin = refused).
-    return { baseUrl: `https://127.0.0.1:${port}`, tlsFingerprint: route.tlsFingerprint };
-  }
-
   // ── SSH route: bootstrap + tunnel ────────────────────────────────────────────────────────────────
   async openSshTarget(): Promise<LinkTarget> {
     const host = this.rec.sshHost;
     if (!host) throw new RpcError("invalid_params", "ssh route without a host");
-    if (this.tunnel?.isUp) return { baseUrl: `http://127.0.0.1:${this.tunnel.localPort}` };
+    if (this.tunnel?.isUp) return { baseUrl: `ws://127.0.0.1:${this.tunnel.localPort}` };
     const o = this.lc.sshOptions();
     if (!this.plat) this.setStep("Reaching the server over SSH");
     const plat = (this.plat ??= await detectPlatform(host, o));
@@ -514,7 +550,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     this.setStep("Opening a secure tunnel");
     const local = await t.start();
     if (!t.isUp) throw new RpcError("unavailable", "ssh tunnel did not come up");
-    return { baseUrl: `http://127.0.0.1:${local}` };
+    return { baseUrl: `ws://127.0.0.1:${local}` };
   }
 
   /** Find the Core's loopback port on the host, installing and/or starting it only when necessary. */

@@ -13,7 +13,6 @@ import { createServer, type Server } from "node:net";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { WebSocket } from "ws";
 import {
   RpcError,
   type EnvironmentSummary,
@@ -26,13 +25,15 @@ import { asAgentRunId, type AgentRun, type Space } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { Handlers } from "../modules/module.js";
 import type { RemoteClientHandlers } from "./clientHandlers.js";
-import { EnvironmentClient, pairDevice, type LinkTarget } from "./connection.js";
+import type { EnvironmentClient } from "./connection.js";
+import { CacheDiscovery, type DiscoveryProvider } from "./discovery.js";
+import { parsePairLink } from "./pairlink.js";
+import { CloudDiscovery, accountId as cloudAccountId, registerServer } from "./cloud.js";
 import { loadOrCreateDevice, type DeviceIdentity } from "./device.js";
 import { DEFAULT_TIMINGS, EnvironmentLink, type EnvRecord, type LinkContext, type LinkTimings } from "./link.js";
 import { NetworkWatcher, classifyUrl, defaultPriority } from "./routes.js";
+import { displayFingerprint } from "../secure/session.js";
 import { localService } from "./service.js";
-import type { ConnectService } from "./connect.js";
-import { CloudAccount, RelayDialer, isRelayDialUrl } from "./relay.js";
 import { sshBin, type SshOptions } from "./ssh.js";
 import { allowSshPrompt, sshAuthArgs, sshEnv } from "./sshAuth.js";
 import { randomUUID } from "node:crypto";
@@ -47,6 +48,11 @@ export interface SupervisorOptions {
   watchNetwork?: boolean;
   /** Test hook / policy: trust new SSH host keys without asking. */
   acceptNewHostKey?: boolean;
+  /** SSH bootstrap installs Melon Server as a background service (default true; tests turn it off so they never touch
+   *  the real launchd/systemd). */
+  bootstrapService?: boolean;
+  /** SSH bootstrap turns the server's Quick Tunnel on (default true; tests turn it off). */
+  bootstrapTunnel?: boolean;
 }
 
 const LOCAL_ONLY = /^(spaces\.|profiles\.|ssh\.|secrets\.|activity\.|remote\.)|^agents\.models$/;
@@ -68,7 +74,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   private file: string;
   private lc: LinkContext;
   private net: NetworkWatcher | null;
-  private forwards = new Map<string, { server: Server; sockets: Set<WebSocket>; envId: string; remotePort: number }>();
+  private forwards = new Map<string, { server: Server; sockets: Set<{ close(): void }>; envId: string; remotePort: number }>();
   private ptyOwner = new Map<string, string>();
   private runOwner = new Map<string, string>();
   /** Remote runs mid-turn (thinking/running/waiting), so a link that stays down can end them instead of leaving them
@@ -79,10 +85,6 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   private bootstrapping = new Map<string, Promise<string>>();
   /** The setup step under way for each host being connected for the first time. */
   private bootSteps = new Map<string, string>();
-  private connect: ConnectService | null = null;
-  attachConnect(c: ConnectService): void {
-    this.connect = c;
-  }
   private unreachable = new Set<string>(); // envs whose bootstrap failed permanently -> legacy ssh fallback
   /** Remote Spaces the user disconnected: no probing, no auto-connect until they connect again. */
   private manual = new Set<string>();
@@ -90,14 +92,55 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   private probes = new Map<string, { state: SpaceConnection["state"]; detail?: string; since: number; fails: number; next: number }>();
   private probeTimer: NodeJS.Timeout | null = null;
   private since = new Map<string, { state: string; at: number }>();
-  /** Melon Cloud sign-ins used to dial relay routes, one per cloud origin. */
-  private clouds = new Map<string, CloudAccount>();
-  cloudAccount(url: string): CloudAccount {
-    const a = new CloudAccount(this.ctx.config.home, url);
-    const cached = this.clouds.get(a.base);
-    if (cached) return cached;
-    this.clouds.set(a.base, a);
-    return a;
+  /** Where servers are: our verified lease cache, plus Melon Cloud when the shell provides it (official builds). */
+  readonly discovery: CacheDiscovery;
+  private resolvers: DiscoveryProvider[] = [];
+  setResolvers(r: DiscoveryProvider[]): void {
+    this.resolvers = r;
+    for (const l of this.links.values()) if (l.state !== "connected") l.start();
+  }
+
+  /** The app's Melon Cloud session (official builds), or null (signed out / sync off / self-built). */
+  private cloud: { base: string; token: string; account?: string } | null = null;
+  setCloud(c: { base: string; token: string } | null): void {
+    const changed = c?.base !== this.cloud?.base || c?.token !== this.cloud?.token;
+    this.cloud = c ? { ...c, account: c.base === this.cloud?.base ? this.cloud?.account : undefined } : null;
+    this.setResolvers(c ? [new CloudDiscovery(c.base, () => this.cloud?.token ?? "")] : []);
+    if (changed) for (const id of this.links.keys()) void this.syncServerDiscovery(id);
+  }
+  async cloudAccount(): Promise<string> {
+    const c = this.cloud;
+    if (!c) throw new RpcError("unavailable", "not signed in to Melon Cloud");
+    return (c.account ??= await cloudAccountId(c.base, c.token));
+  }
+
+  /**
+   * A server publishes its addresses to Melon Cloud only while a SYNCED Space on this device uses it (a private Space's
+   * server is never reported). Registering is proven by a statement the server signs over our authenticated session; the
+   * server gets a credential that can only update its own endpoint record.
+   */
+  async syncServerDiscovery(envId: string): Promise<void> {
+    const rec = this.recs.get(envId);
+    const c = this.links.get(envId)?.client;
+    if (!rec?.serverId || !c || c.closed) return;
+    const synced = (await this.ctx.store.listSpaces()).some((s) => s.folder?.environmentId === envId && s.sync?.enabled !== false);
+    try {
+      if (synced && this.cloud && rec.cloudPublishing !== this.cloud.base) {
+        const a = await c.call<{ serverId: string; edPub: string; issuedAt: number; signature: string }>("remote.attest", { accountId: await this.cloudAccount() });
+        if (a.serverId !== rec.serverId || a.edPub !== rec.edPub) throw new RpcError("environment_mismatch", "attestation from a different server");
+        const { serverToken } = await registerServer(this.cloud.base, this.cloud.token, { ...a, name: rec.name });
+        await c.call("remote.discovery", { cloud: { url: this.cloud.base, serverToken } });
+        rec.cloudPublishing = this.cloud.base;
+        this.save();
+      } else if (!synced && rec.cloudPublishing) {
+        await c.call("remote.discovery", { cloud: null });
+        rec.cloudPublishing = undefined;
+        this.save();
+      }
+    } catch (e) {
+      // Not an admin of that server (paired from a QR code), or the cloud is down: discovery is optional.
+      logDebug("supervisor", `cloud discovery for ${rec.name}`, e);
+    }
   }
 
   constructor(
@@ -105,6 +148,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     private opts: SupervisorOptions = {},
   ) {
     this.device = loadOrCreateDevice(ctx.config.home);
+    this.discovery = new CacheDiscovery(ctx.config.home);
     this.file = join(ctx.config.home, "environment", "environments.json");
     this.net = opts.watchNetwork === false ? null : new NetworkWatcher();
     this.lc = {
@@ -119,7 +163,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       sshOptions: (): SshOptions => ({ acceptNewHostKey: this.opts.acceptNewHostKey, promptPassword: true }),
       timings: { ...DEFAULT_TIMINGS, ...opts.timings },
       net: this.net,
-      relayToken: (dialUrl) => this.cloudAccount(dialUrl).accessToken(),
+      discovery: { cache: this.discovery, resolvers: () => this.resolvers },
       coreVersion: opts.coreVersion ?? CORE_VERSION,
       releasedRuntime,
       downloadRuntime: (r) => downloadRuntime(r, join(ctx.config.home, "runtimes", "cache")),
@@ -344,6 +388,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   }
 
   private async onConnected(envId: string, client: EnvironmentClient, gap: boolean): Promise<void> {
+    void this.syncServerDiscovery(envId);
     // Rebuild ownership maps and resynchronise: after a gap (or a Core restart) re-announce agent runs so views refetch.
     try {
       await this.rebuildReverse(envId);
@@ -435,7 +480,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   // ── adding environments ──────────────────────────────────────────────────────────────────────────
   async addSsh(
     host: string,
-    o: { install?: boolean; service?: boolean; name?: string } = {},
+    o: { install?: boolean; service?: boolean; tunnel?: boolean; name?: string } = {},
   ): Promise<EnvironmentSummary> {
     const existing = [...this.recs.values()].find((r) => r.sshHost === host);
     if (existing) {
@@ -459,38 +504,41 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     };
     l.on("step", step);
     try {
-      const target = await l.openSshTarget(); // detect → (install) → start/reuse → tunnel
-      if (o.service) {
-        const r = await l.remote(["service", "install"]);
+      await l.openSshTarget(); // detect → (install) → start/reuse → tunnel
+      // Melon Server is a persistent background service (systemd user unit / LaunchAgent / Windows service): it keeps
+      // terminals and agents running after SSH and this app go away, and comes back after a reboot.
+      if ((o.service ?? this.opts.bootstrapService) !== false) {
+        l.setStep("Installing Melon as a background service");
+        const r = await l.remote(["service", "install", "--json"]);
         if (r.code !== 0) l.log("warn", `service install: ${r.stderr.trim().slice(-200)}`);
       }
-      // SSH-authenticated pairing: ask the host to mint a one-time token BOUND to this device's public key. SSH proves
-      // the user may administer the host; the application session is still established by the device-key protocol.
-      l.setStep("Pairing this Mac with the server");
-      const info = await l.sshPairingToken();
-      const paired = await pairDevice(
-        target,
-        { environmentId: info.environmentId, fingerprint: info.fingerprint },
-        info.token,
-        this.device,
-      );
+      // Trust is established over SSH (the user's own SSH credentials and host-key checks): the server's identity is read
+      // and pinned here, and this device is enrolled with a pre-approved invitation bound to its key.
+      l.setStep("Pairing this device with the server");
+      const inv = await l.sshInvitation();
+      if ((o.tunnel ?? this.opts.bootstrapTunnel) !== false) {
+        const t = await l.remote(["tunnel", "on", "--json"]);
+        if (t.code !== 0) l.log("warn", `tunnel: ${t.stderr.trim().slice(-200)}`);
+      }
       const rec: EnvRecord = {
         ...tmp,
-        environmentId: info.environmentId,
-        name: o.name ?? info.name ?? host,
-        fingerprint: paired.identity.fingerprint,
-        deviceId: paired.deviceId,
+        environmentId: inv.environmentId,
+        serverId: inv.serverId,
+        edPub: inv.edPub,
+        name: o.name ?? inv.name ?? host,
+        fingerprint: displayFingerprint(inv.edPub),
+        deviceId: "",
         devicePublicKey: this.device.publicKey,
-        coreVersion: paired.identity.coreVersion,
-        managedBy: paired.identity.managedBy,
       };
       l.off("step", step);
       await l.stop();
       step(undefined);
       this.recs.set(rec.environmentId, rec);
       this.save();
-      this.link(rec.environmentId).start();
-      await this.link(rec.environmentId).ready(30_000);
+      const link = this.link(rec.environmentId);
+      link.pendingInvite = { id: inv.id, secret: Buffer.from(inv.secret, "base64url") };
+      link.start();
+      await link.ready(45_000);
       return this.summarize(rec.environmentId);
     } catch (e) {
       l.off("step", step);
@@ -500,186 +548,92 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     }
   }
 
-  /** Add an environment from a `melon-pair://host:port?e=&t=&fp=&tls=&s=&n=` URL (LAN / VPN / relay). A Melon Cloud
-   *  relay pairing URL carries `r=<wss dial URL>` (from `melon-core connect relay pair`) instead of a reachable host. */
-  async pairUrl(url: string, name?: string): Promise<EnvironmentSummary> {
-    const u = new URL(url);
-    if (u.protocol !== "melon-pair:") throw new RpcError("invalid_params", "not a Melon pairing URL");
-    if (u.searchParams.get("r")) return this.pairCloudRelay(u, name);
-    const scheme = u.searchParams.get("s") === "http" ? "http" : "https";
-    const base = `${scheme}://${u.host}`;
-    const envId = u.searchParams.get("e") ?? "";
-    const fp = u.searchParams.get("fp") ?? "";
-    const token = u.searchParams.get("t") ?? "";
-    const tls = u.searchParams.get("tls") || undefined;
-    if (!envId || !fp || !token)
-      throw new RpcError("invalid_params", "pairing URL is missing its environment, fingerprint or token");
-    const kind = classifyUrl(base);
-    const target: LinkTarget = { baseUrl: base, tlsFingerprint: tls, publicCa: kind === "relay" };
-    const paired = await pairDevice(target, { environmentId: envId, fingerprint: fp }, token, this.device);
-    const route: RouteConfig = {
-      id: randomUUID(),
-      kind,
-      priority: defaultPriority[kind],
-      enabled: true,
-      url: base,
-      tlsFingerprint: tls,
-    };
-    const prev = this.recs.get(envId);
+  /**
+   * Pair with a server from a `melon://pair` link / QR code (no cloud needed): pin the identity in the link, connect with
+   * the invitation, and wait while an authorized device approves this one.
+   */
+  async pairUrl(link: string, name?: string): Promise<EnvironmentSummary> {
+    const pl = parsePairLink(link);
+    if (!pl.invite) throw new RpcError("invalid_params", "this link has no invitation (use it to update a server's address instead)");
+    if (!pl.urls.length) throw new RpcError("invalid_params", "this link has no address; ask for a new one");
+    const prev = [...this.recs.values()].find((r) => r.serverId === pl.serverId);
+    const routes: RouteConfig[] = pl.urls.map((url, i) => {
+      const kind = classifyUrl(url) === "tunnel" ? "tunnel" : "direct";
+      return { id: `pair-${i}`, kind, priority: defaultPriority[kind] + i * 0.01, enabled: true, url, source: "pairing" as const };
+    });
     const rec: EnvRecord = prev
-      ? {
-          ...prev,
-          deviceId: paired.deviceId,
-          devicePublicKey: this.device.publicKey,
-          fingerprint: paired.identity.fingerprint,
-          routes: [...prev.routes.filter((r) => r.url !== base), route],
-        }
+      ? { ...prev, routes: [...prev.routes.filter((r) => r.source !== "pairing"), ...routes] }
       : {
-          environmentId: envId,
-          name: name ?? u.searchParams.get("n") ?? u.host,
-          fingerprint: paired.identity.fingerprint,
-          deviceId: paired.deviceId,
+          environmentId: pl.serverId,
+          serverId: pl.serverId,
+          edPub: pl.edPub,
+          name: name ?? pl.name ?? "Melon Server",
+          fingerprint: displayFingerprint(pl.edPub),
+          deviceId: "",
           devicePublicKey: this.device.publicKey,
-          routes: [route],
+          routes,
           createdAt: Date.now(),
-          coreVersion: paired.identity.coreVersion,
-          managedBy: paired.identity.managedBy,
         };
-    this.recs.set(envId, rec);
-    this.links.get(envId)?.rec && Object.assign(this.links.get(envId)!.rec, rec);
-    this.save();
-    this.link(envId).start();
-    await this.link(envId).ready(20_000);
-    return this.summarize(envId);
-  }
-
-  /** Melon Connect: add (or extend) an environment reached through its managed Cloudflare Tunnel hostname. The
-   *  one-time token was issued BY THE ENVIRONMENT, bound to this device's key; the control plane only brokered it. */
-  async pairRelay(o: {
-    environmentId: string;
-    fingerprint: string;
-    url: string;
-    token: string;
-    name?: string;
-  }): Promise<EnvironmentSummary> {
-    const target: LinkTarget = { baseUrl: o.url, publicCa: true };
-    const paired = await pairDevice(
-      target,
-      { environmentId: o.environmentId, fingerprint: o.fingerprint },
-      o.token,
-      this.device,
-    );
-    const route: RouteConfig = {
-      id: "relay",
-      kind: "relay",
-      priority: defaultPriority.relay,
-      enabled: true,
-      url: o.url,
-    };
-    const prev = this.recs.get(o.environmentId);
-    const rec: EnvRecord = prev
-      ? {
-          ...prev,
-          deviceId: paired.deviceId,
-          devicePublicKey: this.device.publicKey,
-          fingerprint: paired.identity.fingerprint,
-          routes: [...prev.routes.filter((r) => r.kind !== "relay"), route],
-        }
-      : {
-          environmentId: o.environmentId,
-          name: o.name ?? o.url,
-          fingerprint: paired.identity.fingerprint,
-          deviceId: paired.deviceId,
-          devicePublicKey: this.device.publicKey,
-          routes: [route],
-          createdAt: Date.now(),
-          coreVersion: paired.identity.coreVersion,
-          managedBy: paired.identity.managedBy,
-        };
+    if (prev && prev.edPub && prev.edPub !== pl.edPub) throw new RpcError("environment_mismatch", "that link is for a server with a different identity");
     this.recs.set(rec.environmentId, rec);
-    const l = this.links.get(rec.environmentId);
-    if (l) {
-      l.rec.routes = rec.routes;
-      l.rec.deviceId = rec.deviceId;
-    }
     this.save();
-    this.link(rec.environmentId).start();
-    await this.link(rec.environmentId).ready(20_000);
+    const l = this.link(rec.environmentId);
+    Object.assign(l.rec, rec);
+    l.pendingInvite = pl.invite;
+    l.start();
+    // Approval happens on another device; give the person time to accept.
+    await l.ready(10 * 60_000);
     return this.summarize(rec.environmentId);
   }
 
-  /** Pair through the Melon Cloud relay: dial the environment over a temporary loopback listener, pin its TLS
-   *  certificate (from the pairing URL) and key, then keep a relay route `{kind:"relay", url: <dial URL>}`. */
-  private async pairCloudRelay(u: URL, name?: string): Promise<EnvironmentSummary> {
-    const dialUrl = u.searchParams.get("r") ?? "";
-    const envId = u.searchParams.get("e") ?? "";
-    const fp = u.searchParams.get("fp") ?? "";
-    const token = u.searchParams.get("t") ?? "";
-    const tls = u.searchParams.get("tls") ?? "";
-    if (!isRelayDialUrl(dialUrl) || !envId || !fp || !token || !/^[0-9a-f]{64}$/.test(tls))
-      throw new RpcError(
-        "invalid_params",
-        "relay pairing URL is missing its dial URL, environment, fingerprint, token or TLS pin",
-      );
-    const dialer = new RelayDialer({ dialUrl, token: () => this.cloudAccount(dialUrl).accessToken() });
-    let paired: Awaited<ReturnType<typeof pairDevice>>;
-    try {
-      const port = await dialer.start();
-      paired = await pairDevice(
-        { baseUrl: `https://127.0.0.1:${port}`, tlsFingerprint: tls },
-        { environmentId: envId, fingerprint: fp },
-        token,
-        this.device,
-      );
-    } catch (e) {
-      const why = dialer.lastClose;
-      throw why ? new RpcError("unavailable", `${(e as Error).message} (relay: ${why.reason || why.code})`) : e;
-    } finally {
-      dialer.stop();
-    }
-    const route: RouteConfig = {
-      id: "relay-cloud",
-      kind: "relay",
-      priority: defaultPriority.relay,
-      enabled: true,
-      url: dialUrl,
-      tlsFingerprint: tls,
-    };
-    const prev = this.recs.get(envId);
-    const rec: EnvRecord = prev
-      ? {
-          ...prev,
-          deviceId: paired.deviceId,
-          devicePublicKey: this.device.publicKey,
-          fingerprint: paired.identity.fingerprint,
-          routes: [...prev.routes.filter((r) => r.id !== route.id), route],
-        }
-      : {
-          environmentId: envId,
-          name: name ?? u.searchParams.get("n") ?? envId,
-          fingerprint: paired.identity.fingerprint,
-          deviceId: paired.deviceId,
-          devicePublicKey: this.device.publicKey,
-          routes: [route],
-          createdAt: Date.now(),
-          coreVersion: paired.identity.coreVersion,
-          managedBy: paired.identity.managedBy,
-        };
-    this.recs.set(envId, rec);
-    const l = this.links.get(envId);
-    if (l) {
-      l.rec.routes = rec.routes;
-      l.rec.deviceId = rec.deviceId;
+  /**
+   * Re-point a paired server at new addresses without re-pairing: a `melon://pair` link (with or without invitation), a
+   * signed lease (JSON), or a bare `wss://…` URL. The identity in a link must be the pinned one; a lease must verify.
+   */
+  async updateAddress(id: string, input: string): Promise<EnvironmentSummary> {
+    const rec = this.recs.get(id);
+    if (!rec?.serverId || !rec.edPub) throw new RpcError("not_found", `unknown server ${id}`);
+    const text = input.trim();
+    let urls: string[] = [];
+    if (text.startsWith("{")) {
+      const why = this.discovery.offer(rec.edPub, JSON.parse(text));
+      if (why) throw new RpcError("invalid_params", `that address record isn't valid for this server (${why})`);
+    } else if (text.startsWith("melon:")) {
+      const pl = parsePairLink(text);
+      if (pl.serverId !== rec.serverId || pl.edPub !== rec.edPub) throw new RpcError("environment_mismatch", "that link is for a different server");
+      urls = pl.urls;
+    } else if (/^(wss?|https?):\/\//.test(text)) {
+      urls = [text.replace(/^https:/, "wss:").replace(/^http:/, "ws:").replace(/\/v2\/connect$/, "").replace(/\/$/, "")];
+    } else throw new RpcError("invalid_params", "paste a Melon link or a server address");
+    if (urls.length) {
+      const manual: RouteConfig[] = urls.map((url, i) => {
+        const kind = classifyUrl(url) === "tunnel" ? "tunnel" : "direct";
+        return { id: `manual-${i}`, kind, priority: defaultPriority[kind] - 1 + i * 0.01, enabled: true, url, source: "manual" as const };
+      });
+      rec.routes = [...rec.routes.filter((r) => r.source !== "manual" && !(r.kind === "tunnel" && manual.some((m) => m.kind === "tunnel"))), ...manual];
     }
     this.save();
-    this.link(envId).start();
-    await this.link(envId).ready(20_000);
-    return this.summarize(envId);
+    const l = this.link(id);
+    l.rec.routes = rec.routes;
+    l.start();
+    await l.ready(20_000).catch(() => undefined);
+    return this.summarize(id);
   }
 
-  private needConnect(): ConnectService {
-    if (!this.connect) throw new RpcError("unavailable", "Melon Connect is not available in this Core");
-    return this.connect;
+  /** The person confirmed (out of band) that a server's NEW identity key is legitimate: pin it. */
+  async acceptIdentity(id: string, edPub: string): Promise<EnvironmentSummary> {
+    const rec = this.recs.get(id);
+    if (!rec) throw new RpcError("not_found", `unknown server ${id}`);
+    if (!rec.keyChanged || rec.keyChanged.presented !== edPub) throw new RpcError("invalid_params", "that isn't the key this server presented");
+    const { serverIdOf } = await import("../secure/session.js");
+    const l = this.link(id);
+    await l.stop();
+    Object.assign(rec, { serverId: serverIdOf(edPub), edPub, fingerprint: displayFingerprint(edPub), keyChanged: undefined, lastSeq: 0, epoch: undefined });
+    Object.assign(l.rec, rec);
+    this.discovery.forget(rec.serverId!);
+    this.save();
+    l.start();
+    return this.summarize(id);
   }
 
   get deviceIdentity(): DeviceIdentity {
@@ -873,24 +827,23 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     if (!envId) throw new RpcError("invalid_params", "that Space is not backed by a remote environment");
     const link = this.link(envId);
     await link.ready();
-    const sockets = new Set<WebSocket>();
+    const sockets = new Set<{ close(): void }>();
     const server = createServer((sock) => {
       const c = link.client;
       if (!c) return sock.destroy();
-      c.openTcp(remotePort).then(
-        (ws) => {
-          sockets.add(ws);
-          sock.on("data", (d) => ws.readyState === ws.OPEN && ws.send(d, { binary: true }));
-          ws.on("message", (d) => sock.write(d as Buffer));
+      sock.pause();
+      c.openForward(remotePort, { onData: (d) => sock.write(d), onClose: () => sock.destroy() }).then(
+        (fw) => {
+          sockets.add(fw);
+          sock.on("data", (d) => fw.write(d));
           const end = (): void => {
-            sockets.delete(ws);
+            if (!sockets.delete(fw)) return;
             sock.destroy();
-            ws.close();
+            fw.close();
           };
-          ws.on("close", end);
-          ws.on("error", end);
           sock.on("close", end);
           sock.on("error", end);
+          sock.resume();
         },
         () => sock.destroy(),
       );
@@ -956,23 +909,8 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
           return { manager: "none", installed: false, running: false };
         }
       },
-      "remote.connectStatus": () => this.needConnect().status(),
-      "remote.connectSignIn": () =>
-        this.needConnect().beginSignIn(process.env.MELON_CONNECT_DEVICE_GRANT ? "device" : "pkce"),
-      "remote.connectSignOut": async () => {
-        const c = this.needConnect();
-        await c.signOut();
-        return c.status();
-      },
-      "remote.connectRegister": async () => {
-        const c = this.needConnect();
-        await c.register();
-        await c.start();
-        return c.status();
-      },
-      "remote.connectEnvironments": () => this.needConnect().environments(),
-      "remote.connectAdd": async ({ environmentId }) =>
-        (await this.needConnect().connectTo(environmentId)) as EnvironmentSummary,
+      "remote.updateAddress": ({ environmentId, link }) => this.updateAddress(environmentId, link),
+      "remote.acceptIdentity": ({ environmentId, edPub }: { environmentId: string; edPub: string }) => this.acceptIdentity(environmentId, edPub),
       "remote.forwardPort": ({ spaceId, remotePort, localPort }) => this.forwardPort(spaceId, remotePort, localPort),
       "remote.unforwardPort": ({ spaceId, localPort }) => this.unforwardPort(spaceId, localPort),
     };
@@ -980,7 +918,6 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
 
   async dispose(): Promise<void> {
     if (this.probeTimer) clearInterval(this.probeTimer);
-    await this.connect?.stop();
     this.net?.stop();
     for (const k of [...this.forwards.keys()]) {
       const [s, p] = k.split(":");

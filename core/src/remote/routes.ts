@@ -3,19 +3,29 @@ import { networkInterfaces } from "node:os";
 import { EventEmitter } from "node:events";
 import type { RouteConfig, RouteKind } from "@melon/rpc-protocol";
 
-const privateV4 = (h: string): boolean => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(h);
-const cgnat = (h: string): boolean => /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h); // Tailscale / CGNAT 100.64.0.0/10
 
-/** Classify a direct URL: LAN (RFC1918), VPN (Tailscale CGNAT / *.ts.net / ZeroTier), else relay (public hostname). */
+/** Classify a URL: loopback, a Cloudflare Quick Tunnel, or a direct LAN/VPN address. */
 export function classifyUrl(url: string): RouteKind {
   const h = new URL(url).hostname;
   if (h === "127.0.0.1" || h === "localhost" || h === "::1") return "local";
-  if (/\.ts\.net$/.test(h) || cgnat(h) || /^fd7a:115c:a1e0:/i.test(h)) return "vpn";
-  if (privateV4(h) || /\.local$/.test(h)) return "lan";
-  return "relay";
+  if (/\.trycloudflare\.com$/.test(h)) return "tunnel";
+  return "direct";
 }
 
-export const defaultPriority: Record<RouteKind, number> = { local: 0, lan: 10, vpn: 20, ssh: 30, relay: 40 };
+/** Preferred order (lower first): direct LAN/VPN, then the Quick Tunnel, then an SSH forward. v1 kinds map onto these. */
+export const defaultPriority: Record<RouteKind, number> = { local: 0, direct: 10, lan: 10, vpn: 15, tunnel: 20, ssh: 30, relay: 90 };
+
+/** v1 route kinds as v2 ones (`relay` routes are dropped: the Melon relay is retired). */
+export function normalizeRoute(r: RouteConfig): RouteConfig | null {
+  if (r.kind === "relay") return null;
+  if (r.kind === "lan" || r.kind === "vpn") {
+    if (!r.url) return null;
+    const u = new URL(r.url);
+    if (u.protocol === "https:" || u.protocol === "http:") return null; // a v1 TLS/bearer address: superseded by leases
+    return { ...r, kind: "direct" };
+  }
+  return r;
+}
 
 export const sortRoutes = (r: RouteConfig[]): RouteConfig[] => [...r].sort((a, b) => a.priority - b.priority);
 
