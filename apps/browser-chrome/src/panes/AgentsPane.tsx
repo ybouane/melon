@@ -602,7 +602,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       detectedRef.current.add(platformId);
       setDetecting((d) => new Set(d).add(platformId));
       client
-        .call("agents.detectModels", { platform: platformId })
+        // On the machine the agent runs on: the server, in a remote Space.
+        .call("agents.detectModels", { platform: platformId, ...(spaceId ? { spaceId } : {}) })
         .then((models) => {
           if (models && models.length)
             setPlatforms((prev) => prev.map((x) => (x.id === platformId ? { ...x, models } : x)));
@@ -618,7 +619,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           }),
         );
     },
-    [client],
+    [client, spaceId],
   );
   useEffect(() => {
     detectFor(draftPlatform);
@@ -927,9 +928,22 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       .catch(() => {});
   };
 
+  /** A session's model as just picked, shown at once while the Core applies it. */
+  const [runModel, setRunModel] = useState<Record<string, string>>({});
   const changeModel = (model: string) => {
     setDraftModel(model);
-    if (activeRun && !creating) void client.call("agents.setModel", { runId: activeRun, model }).catch(() => {});
+    if (activeRun && !creating) {
+      const run = activeRun;
+      setRunModel((m) => ({ ...m, [run]: model }));
+      void client.call("agents.setModel", { runId: run, model }).catch(() =>
+        setRunModel((m) => {
+          const n = { ...m };
+          delete n[run];
+          return n;
+        }),
+      );
+    }
+    setMenuOpen(null);
   };
   const changePerm = (mode: string) => {
     setPermMode(mode);
@@ -1125,8 +1139,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
 
   const activePlatform = platforms.find((p) => p.id === (current?.adapter ?? draftPlatform));
   const models = activePlatform?.models ?? [];
-  const curModelId = creating ? draftModel : (current?.model ?? draftModel);
-  const modelShort = (models.find((m) => m.id === curModelId)?.label ?? "Model").replace(/^Claude\s+/, "").replace(/\s*\(recommended\)$/i, "");
+  const curModelId = creating ? draftModel : ((activeRun ? runModel[activeRun] : undefined) ?? current?.model ?? draftModel);
+  const modelShort = (models.find((m) => m.id === curModelId)?.label ?? prettyModelId(curModelId)).replace(/^Claude\s+/, "").replace(/\s*\(recommended\)$/i, "");
   const curModel = models.find((m) => m.id === curModelId);
   // Still finding out which providers and models there are: show a loader instead of an empty or changing list.
   const modelsLoading = !platformsLoaded || (!!activePlatform && detecting.has(activePlatform.id));
@@ -1398,16 +1412,24 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           </button>
           {menuOpen === "model" && (
             <FitPop className="ag-pop--wide" label="Model">
-              {creating && platforms.length > 1 && (
+              {platforms.length > 1 && (
                 <div className="ag-tabs" role="tablist" aria-label="Provider">
                   {platforms.map((p) => (
                     <button
                       key={p.id}
                       role="tab"
-                      aria-selected={draftPlatform === p.id}
-                      className={`ag-tab ${draftPlatform === p.id ? "is-on" : ""} ${p.available ? "" : "is-off"}`}
-                      title={p.available ? p.label : `${p.label} isn't installed`}
+                      aria-selected={(creating ? draftPlatform : (current?.adapter ?? draftPlatform)) === p.id}
+                      className={`ag-tab ${(creating ? draftPlatform : (current?.adapter ?? draftPlatform)) === p.id ? "is-on" : ""} ${p.available ? "" : "is-off"}`}
+                      title={
+                        p.available
+                          ? creating || current?.adapter === p.id
+                            ? p.label
+                            : `New session with ${p.label}`
+                          : `${p.label} isn't installed yet: pick it to install and sign in`
+                      }
                       onClick={() => {
+                        // A session keeps its provider: picking another one starts a new session with it.
+                        if (!creating && current && current.adapter !== p.id) newSession();
                         setDraftPlatform(p.id);
                         const m = p.models.find((x) => x.available) ?? p.models[0];
                         if (m) setDraftModel(m.id);
@@ -1435,7 +1457,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                   role="menuitemradio"
                   aria-checked={curModelId === m.id}
                   className={`mln-pop__item ag-pop__row ag-fadein ${curModelId === m.id ? "is-active" : ""}`}
-                  disabled={!m.available}
+                  disabled={!m.available && !creating}
                   onClick={() => changeModel(m.id)}
                 >
                   <span className="ag-pop__title">{m.label}</span>
@@ -2790,6 +2812,26 @@ function CommitBar(props: {
   );
 }
 
+/** The account a provider's sign-in uses (its subscription). */
+const SUBSCRIPTION: Record<string, string> = { claude: "Claude", codex: "ChatGPT", cursor: "Cursor" };
+
+/** Install a provider's CLI, then sign in, in one terminal (npm's absence is explained instead of failing silently). */
+function installAndSignIn(pl: PlatformInfo): string {
+  let cmd = pl.installHint!;
+  if (/^npm /.test(cmd))
+    cmd = `if command -v npm >/dev/null 2>&1; then ${cmd}; else echo "Installing ${pl.label} needs Node.js (npm): get it from https://nodejs.org, then try again."; false; fi`;
+  return pl.authHint && pl.auth === "oauth" ? `${cmd} && ${pl.authHint}` : cmd;
+}
+
+/** A model id the list doesn't name, made readable ("claude-opus-5-5" → "Opus 5.5"). */
+function prettyModelId(id: string | undefined): string {
+  if (!id) return "Model";
+  if (id === "default") return "Default";
+  const m = /^claude-([a-z]+)-(\d+)(?:-(\d+))?/i.exec(id);
+  if (m) return `${m[1]![0]!.toUpperCase()}${m[1]!.slice(1)} ${m[2]}${m[3] ? "." + m[3] : ""}`;
+  return id;
+}
+
 /** Shown on the welcome screen when the chosen provider needs installing, signing in, or a key. */
 function SetupCard(props: {
   platform: PlatformInfo;
@@ -2811,8 +2853,12 @@ function SetupCard(props: {
             {pl.installHint && <code className="ag-setup__cmd">{pl.installHint}</code>}
           </div>
           {pl.installHint && (
-            <button className="mln-btn mln-btn--primary" onClick={() => runInTerminal(pl.installHint!)}>
-              Install in Terminal
+            <button
+              className="mln-btn mln-btn--primary"
+              title={pl.authHint ? `Runs ${pl.installHint}, then ${pl.authHint}` : `Runs ${pl.installHint}`}
+              onClick={() => runInTerminal(installAndSignIn(pl))}
+            >
+              {pl.auth === "oauth" && pl.authHint ? "Install and Sign In" : "Install in Terminal"}
             </button>
           )}
           <button className="mln-btn mln-btn--ghost" onClick={props.onRecheck}>
@@ -2823,12 +2869,16 @@ function SetupCard(props: {
         <div className="ag-setup__row">
           <PlatformLogo id={pl.id} size={20} />
           <div className="ag-setup__text">
-            <div className="ag-setup__title">{pl.label} needs a key or a sign-in</div>
-            <div className="ag-setup__hint">Paste an API key below, or sign in from the terminal.</div>
+            <div className="ag-setup__title">{pl.label} needs a sign-in</div>
+            <div className="ag-setup__hint">
+              {pl.auth === "oauth"
+                ? `Sign in with your ${SUBSCRIPTION[pl.id] ?? pl.label} account (a subscription works), or paste an API key below.`
+                : "Paste an API key below, or sign in from the terminal."}
+            </div>
           </div>
           {pl.authHint && (
-            <button className="mln-btn" onClick={() => runInTerminal(pl.authHint!)}>
-              Sign in
+            <button className="mln-btn mln-btn--primary" onClick={() => runInTerminal(pl.authHint!)}>
+              Sign In
             </button>
           )}
           {pl.docsUrl && (
