@@ -112,9 +112,9 @@ struct TabCarousel<Leading: View>: View {
     }
 
     /// The deck. `y` is the card's top in the scroll view's coordinates, which start at the content inset, so a snapped
-    /// card is at 0. A card scrolled past its place leaves at the scroll's own speed and eases into a strip just above
-    /// the next card (shrunk a little, leaning back, dimmed), so the tab above stays in sight, creeping on as it
-    /// dissolves two places up. Cards waiting below lean back and straighten as they come up.
+    /// card is at 0. A card scrolled past its place leaves at the scroll's own speed and eases to a slower climb behind
+    /// the next card (shrunk a little, leaning back, dimmed), showing through the faded band above it so the tab above
+    /// stays in sight, and dissolves two places up. Cards waiting below lean back and straighten as they come up.
     ///
     /// Smoothness: every term is a smooth function of `y` through 0 (the moment a card stops being the current one),
     /// so a fast swipe through many cards never shows a jolt as each one passes the top. The ramps are quintic
@@ -125,8 +125,8 @@ struct TabCarousel<Leading: View>: View {
         func ramp(_ x: CGFloat) -> CGFloat { let t = min(max(x, 0), 1); return t * t * t * (t * (6 * t - 15) + 10) }
         // softplus: a smooth ramp from 0 (far below its knee) to x (far above), for the bend through the resting place.
         func softplus(_ x: CGFloat) -> CGFloat { max(x, 0) + log1p(exp(-abs(x))) }
-        let width: CGFloat = 40                     // how gradually a card gives up the scroll's speed around 0
-        let drift: CGFloat = 0.012                  // …and the share of it it keeps while it fades out above
+        let width: CGFloat = 120                    // how gradually a card gives up the scroll's speed around 0
+        let drift: CGFloat = 0.14                   // …and the share of it it keeps as it climbs on and fades above
         func glide(_ v: CGFloat) -> CGFloat { drift * v + (1 - drift) * width * (softplus(v / width) - log(2)) }
         let above = max(-y, 0)                      // points scrolled past its place
         let leaving = above / step                  // 1 = the next card has fully covered it
@@ -135,7 +135,9 @@ struct TabCarousel<Leading: View>: View {
         // One curve for every card: its speed eases from the scroll's to `drift` across ~±2 widths of its resting place,
         // with no corner and no stop, so a fast swipe never shows a card halting and then moving on. Resting places stay
         // put (0, and a whole step for the card below): the cards waiting below make up what the bend took (smootherstep,
-        // so they reach the scroll's speed again without a kink), and the card above rests ~34 pt over the current one.
+        // so they reach the scroll's speed again without a kink). The card above keeps a real share of the speed and
+        // rests ~150 pt up, still filling the faded band over the current card, so its motion stays close to linear
+        // instead of parking in a thin strip (parking needs a sharp stop, which a fast swipe shows as a jolt).
         let top = glide(y) + (step - glide(step)) * ramp(y / step)
         let sink = ramp(leaving / 0.9)
         let rise = ramp(waiting / 1.1)
