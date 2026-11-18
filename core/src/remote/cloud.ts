@@ -40,9 +40,12 @@ export function cloudBuildHeaders(method: string, url: string): Record<string, s
 
 async function api<T>(base: string, method: string, path: string, token: string, body?: unknown, f: typeof fetch = fetch): Promise<T> {
   const url = `${base.replace(/\/$/, "")}${path}`;
+  // A server publishing its own lease authenticates with its server-scoped token alone: a remote server never has a
+  // build key (the official app keeps it). Everything else is an official-build call.
+  const build = token.startsWith("mst_") && !cloudBuild() ? {} : cloudBuildHeaders(method, url);
   const r = await f(url, {
     method,
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...cloudBuildHeaders(method, url) },
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...build },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(15_000),
   });
