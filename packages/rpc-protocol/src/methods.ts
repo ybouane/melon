@@ -338,6 +338,19 @@ export interface RpcMethods {
     result: { discovery: boolean; publishing: string[] };
   };
 
+  /** Approve a device's access request for a synced Space: authorize it on the server running the Space, then seal a
+   *  signed grant to its X25519 key. The shell uploads `sealed` to Melon Cloud (`POST /v1/grants/:id/issue`). */
+  "remote.issueGrant": {
+    params: { spaceId: string; request: { edPub: string; encPub: string; clientId?: string; name: string; platform?: string } };
+    result: { sealed: string; serverId: string };
+  };
+  /** Revoke on the server (not just in the cloud). `pending:true` = server unreachable; applied on the next connect. */
+  "remote.revokeGrant": { params: { spaceId: string; edPub?: string }; result: { revoked: string[]; pending: boolean } };
+  "remote.pendingRevocations": {
+    params: Record<string, never>;
+    result: { environmentId: string; name: string; spaceId: string; edPub?: string; at: number }[];
+  };
+
   // ── this Core as a Melon Server (shell only) ─────────────────────────────────────────────────────────
   /** Remote access to this machine: Cloudflare Quick Tunnel and/or direct LAN listening (persisted). */
   "remote.access": {

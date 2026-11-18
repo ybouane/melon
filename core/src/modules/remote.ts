@@ -19,6 +19,10 @@ import { DEFAULT_DEVICE_SCOPES } from "../remote/authority.js";
 import type { RemoteRuntime } from "../remote/runtime.js";
 import type { RemoteClientHandlers } from "../remote/clientHandlers.js";
 import { accountId as cloudAccountId, registerServer, setCloudBuild } from "../remote/cloud.js";
+import { seal } from "../secure/hpke.js";
+import { canon } from "../secure/session.js";
+import { fromB64u } from "../remote/crypto.js";
+import type { SignedServerEndpoint } from "../remote/endpoint.js";
 import type { CoreModule, Handlers } from "./module.js";
 
 type Caller = { rowId: string; scopes: Scope[] } | undefined;
@@ -92,6 +96,63 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
       } else if (r && !p.publishLocal && r.settings.publish) publishing = await r.setCloudDiscovery(null);
       return { discovery: true, publishing };
     },
+    /**
+     * Approve a device's access request for a synced Space (Melon Mobile): authorize its key ON THE SERVER that runs the
+     * Space (this machine, or a remote server through our session there), then seal a signed grant to its encryption key.
+     * Returns the sealed grant for the shell to upload (`POST /v1/grants/:id/issue`); Melon Cloud only ever sees ciphertext.
+     */
+    "remote.issueGrant": async (p: { spaceId: string; request: { edPub: string; encPub: string; clientId?: string; name: string; platform?: string } }) => {
+      const r = p?.request;
+      if (!r || typeof r.edPub !== "string" || typeof r.encPub !== "string") throw new RpcError("invalid_params", "request.edPub and request.encPub required");
+      if (fromB64u(r.encPub).length !== 32) throw new RpcError("invalid_params", "encPub must be a raw X25519 key");
+      const me = client?.deviceIdentity;
+      if (!me) throw new RpcError("unavailable", "no device identity");
+      const scopes = defaultScopes();
+      let server: { serverId: string; edPub: string; name: string; lease: SignedServerEndpoint; spaceIds: string[] };
+      const remote = await client?.serverForSpace?.(p.spaceId);
+      if (remote) {
+        await remote.client.call("devices.preauthorize", { edPub: r.edPub, encPub: r.encPub, clientId: r.clientId, name: r.name, platform: r.platform, scopes, spaces: [remote.remoteSpaceId] });
+        const lease = await remote.client.call<SignedServerEndpoint>("remote.endpoint", {});
+        server = { serverId: remote.serverId, edPub: remote.edPub, name: remote.name, lease, spaceIds: [remote.remoteSpaceId] };
+      } else {
+        const rt = need();
+        rt.authority.preauthorize({ edPub: r.edPub, clientId: r.clientId, encKey: r.encPub, name: r.name, platform: r.platform }, { scopes, spaces: [p.spaceId] }, "local");
+        // The device must be able to reach this machine: make sure remote access is on.
+        if (!rt.settings.tunnel && !rt.settings.direct) await rt.configure({ tunnel: true });
+        server = { serverId: rt.identity.serverId, edPub: rt.identity.file.publicKey, name: rt.identity.file.name, lease: rt.refreshEndpoint(), spaceIds: [p.spaceId] };
+      }
+      const body = { v: 1, ...server, scopes, issuer: { clientId: me.id, edPub: me.publicKey }, issuedAt: Date.now() };
+      const sig = me.sign(Buffer.from(`melon-grant/1\n${canon(body)}`));
+      const sealed = seal(fromB64u(r.encPub), "melon-grant/1", Buffer.from(canon({ ...body, sig })));
+      return { sealed: sealed.toString("base64url"), serverId: server.serverId };
+    },
+    /**
+     * Revoke a device's (or every restricted device's) access to a Space on the server that runs it. When that server
+     * can't be reached now, the revocation is queued and applied on the next connection (`pending: true`).
+     */
+    "remote.revokeGrant": async (p: { spaceId: string; edPub?: string }) => {
+      const remote = await client?.serverForSpace?.(p.spaceId).catch(() => undefined);
+      if (remote === null) {
+        const rt = need();
+        const ids = p.edPub ? rt.authority.list().filter((d) => d.publicKey === p.edPub).map((d) => d.deviceId) : undefined;
+        return { ...rt.revokeSpaceAccess({ spaceId: p.spaceId, ...(ids ? { deviceIds: ids } : {}) }, "local"), pending: false };
+      }
+      const space = await ctx.store.getSpace(p.spaceId as never);
+      const envId = space?.folder?.environmentId;
+      try {
+        if (!remote) throw new RpcError("unavailable", "server unreachable");
+        const devs = await remote.client.call<{ deviceId: string; publicKey: string }[]>("devices.list", {});
+        const ids = p.edPub ? devs.filter((d) => d.publicKey === p.edPub).map((d) => d.deviceId) : undefined;
+        const out = ids && !ids.length ? { revoked: [] } : await remote.client.call<{ revoked: string[] }>("remote.revokeSpaceAccess", { spaceId: remote.remoteSpaceId, ...(ids ? { deviceIds: ids } : {}) });
+        return { ...out, pending: false };
+      } catch {
+        if (!envId) throw new RpcError("not_found", "that Space isn't on a server");
+        const remoteSpaceId = space?.folder?.remoteSpaceId ?? p.spaceId;
+        client?.queueRevocation?.(envId, { spaceId: remoteSpaceId, ...(p.edPub ? { edPub: p.edPub } : {}) });
+        return { revoked: [], pending: true };
+      }
+    },
+    "remote.pendingRevocations": () => client?.pendingRevocations?.() ?? [],
     "remote.discovery": async ({ cloud }: { cloud: { url: string; serverToken: string } | null }) => ({ publishing: await need().setCloudDiscovery(cloud) }),
     "remote.revokeSpaceAccess": (p: { spaceId: string; deviceIds?: string[] }) => need().revokeSpaceAccess(p, actor(p)),
 

@@ -4,5 +4,11 @@ export interface RemoteClientHandlers {
   handlers: Handlers;
   /** The app's Melon Cloud session for discovery (null = none). */
   setCloud?(c: { base: string; token: string } | null): void;
+  /** The remote server running a Space (null = this machine runs it). */
+  serverForSpace?(spaceId: string): Promise<{ client: { call<T>(m: string, p: unknown, o?: { deadlineMs?: number }): Promise<T> }; envId: string; serverId: string; edPub: string; name: string; remoteSpaceId: string } | null>;
+  queueRevocation?(envId: string, r: { spaceId: string; edPub?: string }): void;
+  pendingRevocations?(): { environmentId: string; name: string; spaceId: string; edPub?: string; at: number }[];
+  /** This device's identity (signs grants it issues). */
+  readonly deviceIdentity?: { id: string; publicKey: string; sign(m: string | Buffer): string };
   dispose(): void | Promise<void>;
 }

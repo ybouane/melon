@@ -389,6 +389,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
 
   private async onConnected(envId: string, client: EnvironmentClient, gap: boolean): Promise<void> {
     void this.syncServerDiscovery(envId);
+    void this.flushRevocations(envId, client);
     // Rebuild ownership maps and resynchronise: after a gap (or a Core restart) re-announce agent runs so views refetch.
     try {
       await this.rebuildReverse(envId);
@@ -618,6 +619,50 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     l.start();
     await l.ready(20_000).catch(() => undefined);
     return this.summarize(id);
+  }
+
+  /**
+   * The remote server that runs `spaceId`, connected, with that Space's id on the server — or null for a Space this
+   * machine runs itself.
+   */
+  async serverForSpace(spaceId: string): Promise<{ client: EnvironmentClient; envId: string; serverId: string; edPub: string; name: string; remoteSpaceId: string } | null> {
+    const space = await this.ctx.store.getSpace(spaceId as never);
+    if (!space) throw new RpcError("not_found", `space not found: ${spaceId}`);
+    const envId = await this.envForSpace(space);
+    if (!envId) return null;
+    const rec = this.recs.get(envId)!;
+    if (!rec.serverId || !rec.edPub) throw new RpcError("unavailable", `${rec.name} needs to be connected again over SSH first`);
+    const client = await this.link(envId).ready(20_000);
+    const remoteSpaceId = await this.ensureRemoteSpace(envId, space, client);
+    return { client, envId, serverId: rec.serverId, edPub: rec.edPub, name: rec.name, remoteSpaceId };
+  }
+
+  /** Revocations that couldn't reach their server yet (offline): retried on every connect, reported to the shell. */
+  queueRevocation(envId: string, r: { spaceId: string; edPub?: string }): void {
+    const rec = this.recs.get(envId);
+    if (!rec) return;
+    rec.pendingRevocations = [...(rec.pendingRevocations ?? []).filter((x) => !(x.spaceId === r.spaceId && x.edPub === r.edPub)), { ...r, at: Date.now() }];
+    this.save();
+  }
+  pendingRevocations(): { environmentId: string; name: string; spaceId: string; edPub?: string; at: number }[] {
+    return [...this.recs.values()].flatMap((r) => (r.pendingRevocations ?? []).map((p) => ({ environmentId: r.environmentId, name: r.name, ...p })));
+  }
+  private async flushRevocations(envId: string, c: EnvironmentClient): Promise<void> {
+    const rec = this.recs.get(envId);
+    if (!rec?.pendingRevocations?.length) return;
+    for (const p of [...rec.pendingRevocations]) {
+      try {
+        const devices = await c.call<{ deviceId: string; publicKey: string }[]>("devices.list", {});
+        const ids = p.edPub ? devices.filter((d) => d.publicKey === p.edPub).map((d) => d.deviceId) : undefined;
+        if (!ids || ids.length) await c.call("remote.revokeSpaceAccess", { spaceId: p.spaceId, ...(ids ? { deviceIds: ids } : {}) });
+        rec.pendingRevocations = rec.pendingRevocations!.filter((x) => x !== p);
+        this.save();
+      } catch (e) {
+        logDebug("supervisor", `pending revocation on ${rec.name} still failing`, e);
+        return;
+      }
+    }
+    this.ctx.bus.emit("notify", { level: "info", title: `Access revoked on ${rec.name}`, body: "The revocation that was waiting for this server is now in effect." });
   }
 
   /** The person confirmed (out of band) that a server's NEW identity key is legitimate: pin it. */

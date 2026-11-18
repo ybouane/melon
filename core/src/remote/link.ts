@@ -51,6 +51,8 @@ export interface EnvRecord {
   deviceId: string;
   /** The Melon Cloud this server publishes its addresses to (set while a synced Space uses it). */
   cloudPublishing?: string;
+  /** Revocations decided while the server was unreachable; applied on the next connect. */
+  pendingRevocations?: { spaceId: string; edPub?: string; at: number }[];
   /** The device key `deviceId` was paired with; a different current key means this Mac must pair again. */
   devicePublicKey?: string;
   routes: RouteConfig[];
