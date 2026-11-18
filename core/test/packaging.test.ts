@@ -165,16 +165,14 @@ test("release signature policy: valid Ed25519 signature required once a release 
   );
 });
 
-test("route classification: LAN, Tailscale/VPN, relay, loopback", () => {
-  assert.equal(classifyUrl("https://192.168.1.20:8788"), "lan");
-  assert.equal(classifyUrl("https://10.0.0.5:8788"), "lan");
-  assert.equal(classifyUrl("https://100.101.102.103:8788"), "vpn");
-  assert.equal(classifyUrl("https://mac-studio.tail1234.ts.net"), "vpn");
-  assert.equal(classifyUrl("https://m-abcdef.connect.example.com"), "relay");
-  assert.equal(classifyUrl("http://127.0.0.1:43117"), "local");
+test("route classification: Quick Tunnel, direct, loopback", () => {
+  assert.equal(classifyUrl("wss://a-b-c.trycloudflare.com"), "tunnel");
+  assert.equal(classifyUrl("ws://192.168.1.20:43118"), "direct");
+  assert.equal(classifyUrl("ws://100.101.102.103:43118"), "direct");
+  assert.equal(classifyUrl("ws://127.0.0.1:43117"), "local");
 });
 
-test("LAN/VPN access without any cloud: explicit exposure -> TLS pairing URL -> pinned direct route, no downgrade", async () => {
+test("no cloud at all (self-built): direct access -> invitation link -> approval on the host -> encrypted session; tampered links refused; address updates without re-pairing; revocation cuts it", async () => {
   const mk = async (label: string) => {
     const home = await mkdtemp(join(tmpdir(), `melon-lan-${label}-`));
     process.env.MELON_HOME = home;
@@ -191,31 +189,39 @@ test("LAN/VPN access without any cloud: explicit exposure -> TLS pairing URL -> 
     return { runtime, sup, router, ctx };
   };
   const host = await mk("host");
-  // Exposure is OFF by default: no listener, nothing reachable.
+  // Remote access is OFF by default: no listener, nothing reachable.
   assert.equal(host.runtime.server, null);
-  const exp = await host.router.dispatch("remote.exposure", { enable: true, host: "127.0.0.1", port: 0 });
-  assert.equal(exp.enabled, true);
-  assert.ok(exp.tlsFingerprint, "direct exposure always terminates TLS with a pinnable certificate");
-  host.runtime.server!.setReady();
-  const pair = await host.router.dispatch("remote.pairingCreate", { ttlSec: 60 });
-  assert.match(pair.url, /^melon-pair:\/\/127\.0\.0\.1:\d+\?/);
-  assert.match(pair.qrSvg, /<svg/);
+  const acc = await host.router.dispatch("remote.access", { direct: true, directPort: 0 });
+  assert.equal(acc.settings.direct, true);
+  assert.ok(acc.endpoint.urls.some((u) => u.kind === "direct"), "LAN addresses in the signed lease");
+  const inv = await host.router.dispatch("pairing.invite", { ttlSec: 120 });
+  assert.match(inv.link, /^melon:\/\/pair\?v=2&/);
+  assert.match(inv.qrSvg, /<svg/);
 
+  // The host's own shell approves the waiting device (as the person would in the prompt).
+  host.ctx.bus.subscribe((ev, payload) => {
+    if (ev === "pairing.request") void host.router.dispatch("pairing.approve", { requestId: (payload as { requestId: string }).requestId });
+  });
   const dev = await mk("dev");
-  const summary = await dev.router.dispatch("remote.pair", { url: pair.url, name: "host" });
+  const summary = await dev.router.dispatch("remote.pair", { url: inv.link, name: "host" });
   assert.equal(summary.state, "connected");
-  assert.equal(summary.environmentId, host.runtime.identity.file.environmentId);
-  assert.ok(summary.routes[0]!.url?.startsWith("https://"));
-  assert.equal(summary.routes[0]!.tlsFingerprint, exp.tlsFingerprint);
+  assert.equal(summary.activeRoute, "direct");
+  assert.ok(summary.routes.every((r) => !r.url || r.url.startsWith("ws")), "no TLS to configure: the session is end-to-end encrypted");
 
-  // Tampering with the pinned certificate fingerprint in the URL makes pairing fail closed.
-  const evil = new URL((await host.router.dispatch("remote.pairingCreate", { ttlSec: 60 })).url);
-  evil.searchParams.set("tls", "0".repeat(64));
-  await assert.rejects(() => dev.router.dispatch("remote.pair", { url: evil.toString() }), /fingerprint|unavailable/i);
+  // A link whose identity was tampered with is refused before anything is sent.
+  const evil = new URL((await host.router.dispatch("pairing.invite", { ttlSec: 60 })).link);
+  evil.searchParams.set("k", host.runtime.identity.file.publicKey.replace(/^./, (c) => (c === "A" ? "B" : "A")));
+  await assert.rejects(() => dev.router.dispatch("remote.pair", { url: evil.toString() }), /inconsistent|invalid/i);
 
-  // Revoking the device (from the host) cuts the connection and blocks reconnection.
-  const devices = await host.router.dispatch("remote.devices", {});
-  for (const d of devices) await host.router.dispatch("remote.revokeDevice", { deviceId: d.deviceId });
+  // "Update server address": a link for the SAME server re-points the transport without pairing again.
+  const id = summary.environmentId;
+  const loop = `ws://127.0.0.1:${host.runtime.directServer!.port}`;
+  const upd = await dev.router.dispatch("remote.updateAddress", { environmentId: id, link: loop });
+  assert.ok(upd.routes.some((r) => r.url === loop));
+  assert.equal(host.runtime.authority.list().filter((d) => !d.revokedAt).length, 1, "no second enrollment");
+
+  // Revoking the device (from the host) cuts the session and blocks reconnection.
+  for (const d of await host.router.dispatch("devices.list", {})) await host.router.dispatch("devices.revoke", { deviceId: d.deviceId });
   await new Promise<void>((resolve, reject) => {
     const t0 = Date.now();
     const i = setInterval(() => {

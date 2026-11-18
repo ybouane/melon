@@ -71,6 +71,8 @@ async function localCore(label: string, timings = {}) {
   const sup = new EnvironmentSupervisor(ctx, {
     artifactDirs: [runtimes],
     watchNetwork: false,
+    bootstrapService: false,
+    bootstrapTunnel: false,
     timings: { probeTimeoutMs: 1500, failbackMs: 400, backoffBaseMs: 200, backoffMaxMs: 1000, ...timings },
   });
   const router = new Router(buildModules(ctx, { runtime: null, client: sup }));
@@ -188,6 +190,8 @@ test("a new Core instance reconnects to the SAME environment from the persisted 
   const sup = new EnvironmentSupervisor(ctx, {
     artifactDirs: [runtimes],
     watchNetwork: false,
+    bootstrapService: false,
+    bootstrapTunnel: false,
     timings: { probeTimeoutMs: 1500, backoffBaseMs: 200 },
   });
   sup.autoconnect();
@@ -334,18 +338,18 @@ test("a second device pairs to the SAME environment without duplicating Spaces; 
   const inst = remoteInstance();
   const envId = s1.environmentId;
   await a.sup.setRoutes(envId, [
-    { id: "lan1", kind: "lan", priority: 10, enabled: true, url: "http://127.0.0.1:9", allowInsecure: false },
+    { id: "lan1", kind: "direct", priority: 10, enabled: true, url: "ws://127.0.0.1:9" },
     { id: "ssh", kind: "ssh", priority: 30, enabled: true, sshHost: "fakehost" },
   ]);
   assert.equal(a.sup.list()[0]!.activeRoute, "ssh");
   await a.sup.setRoutes(envId, [
-    { id: "lan1", kind: "lan", priority: 10, enabled: true, url: `http://127.0.0.1:${inst.port}` },
+    { id: "lan1", kind: "direct", priority: 10, enabled: true, url: `ws://127.0.0.1:${inst.port}` },
     { id: "ssh", kind: "ssh", priority: 30, enabled: true, sshHost: "fakehost" },
   ]);
-  // (http to a loopback address is the only plaintext route ever allowed)
+  // (any transport is fine: the session is end-to-end encrypted and authenticated)
   await until(
     () =>
-      a.sup.list()[0]!.activeRoute === "lan" ||
+      a.sup.list()[0]!.activeRoute === "direct" ||
       a.sup.list()[0]!.routes.find((r) => r.id === "lan1")?.state === "healthy",
     15_000,
     "fail back to preferred route",
@@ -356,7 +360,7 @@ test("a second device pairs to the SAME environment without duplicating Spaces; 
   const oc = await startOtherCore(other);
   const otherPort = oc.port;
   await a.sup.setRoutes(envId, [
-    { id: "evil", kind: "lan", priority: 5, enabled: true, url: `http://127.0.0.1:${otherPort}` },
+    { id: "evil", kind: "direct", priority: 5, enabled: true, url: `ws://127.0.0.1:${otherPort}` },
     { id: "ssh", kind: "ssh", priority: 30, enabled: true, sshHost: "fakehost" },
   ]);
   await until(

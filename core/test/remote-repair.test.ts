@@ -1,7 +1,7 @@
 /**
- * A Mac whose device key changed (its private key could not be read back, so a new one was made) still holds the old
- * device id for each SSH environment: the host refuses every session with "bad signature" while the tunnel is up.
- * Over SSH the link pairs again by itself; other routes keep failing (no SSH to prove authority).
+ * A device whose key changed (its private key could not be read back, so a new one was made): every server it was
+ * authorized on refuses the new key. Over SSH the link enrolls the new key by itself (`melon-core pair --new-device
+ * --bind`, a pre-approved invitation — SSH proves the user administers the host); other routes keep failing.
  */
 import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
@@ -15,18 +15,17 @@ import { createContext } from "../src/ctx.js";
 import { buildModules, Router } from "../src/router.js";
 import { SpaceStore } from "../src/store/spaceStore.js";
 import { RemoteRuntime } from "../src/remote/runtime.js";
-import { pairDevice, type LinkTarget } from "../src/remote/connection.js";
-import { generateEd25519, signMessage } from "../src/remote/crypto.js";
+import type { LinkTarget } from "../src/remote/connection.js";
 import { DEFAULT_TIMINGS, EnvironmentLink, type EnvRecord, type LinkContext } from "../src/remote/link.js";
-import type { DeviceIdentity } from "../src/remote/device.js";
+import { loadOrCreateDevice, type DeviceIdentity } from "../src/remote/device.js";
+import { displayFingerprint } from "../src/secure/session.js";
 
 let runtime: RemoteRuntime;
 let router: Router;
 let base: string;
 
-function device(name: string): DeviceIdentity {
-  const k = generateEd25519();
-  return { name, publicKey: k.publicKey, sign: (m) => signMessage(k.privateKeyPem, m) };
+async function device(name: string): Promise<DeviceIdentity> {
+  return loadOrCreateDevice(await mkdtemp(join(tmpdir(), `melon-repair-${name}-`)), name);
 }
 
 before(async () => {
@@ -41,14 +40,14 @@ before(async () => {
   const s = await runtime.listen({ host: "127.0.0.1", port: 0 });
   await router.init();
   s.setReady();
-  base = `http://127.0.0.1:${s.port}`;
+  base = `ws://127.0.0.1:${s.port}`;
 });
 after(async () => {
   await runtime.dispose();
   await router.dispose();
 });
 
-/** A link whose SSH side is faked: the "tunnel" is the local environment, `melon-core pair` mints a token directly. */
+/** A link whose SSH side is faked: the "tunnel" is the local server, `melon-core pair --new-device` runs against it. */
 class FakeSshLink extends EnvironmentLink {
   pairCalls = 0;
   override async openSshTarget(): Promise<LinkTarget> {
@@ -56,26 +55,28 @@ class FakeSshLink extends EnvironmentLink {
   }
   override async remote(args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
     assert.equal(args[0], "pair");
+    assert.ok(args.includes("--new-device"));
     this.pairCalls++;
     const bind = args[args.indexOf("--bind") + 1];
-    const { token } = runtime.auth.createPairingToken({ ttlSec: 120, bindDevicePublicKey: bind, label: "ssh:test" });
-    const id = runtime.identity.file.environmentId;
+    const inv = runtime.authority.createInvitation({ ttlSec: 120, preApproved: true, scopes: ["*"] as never, boundKey: bind, label: "ssh:test", createdBy: "admin-cli" });
+    const id = runtime.identity;
     return {
       code: 0,
-      stdout: JSON.stringify({ environmentId: id, fingerprint: runtime.identity.fingerprint, token }),
+      stdout: JSON.stringify({ environmentId: id.file.environmentId, serverId: id.serverId, edPub: id.file.publicKey, fingerprint: id.displayFingerprint, id: inv.id, secret: inv.secret.toString("base64url") }),
       stderr: "",
     };
   }
 }
 
 async function pairedRecord(old: DeviceIdentity, route: RouteConfig, withKey: boolean): Promise<EnvRecord> {
-  const pin = { environmentId: runtime.identity.file.environmentId, fingerprint: runtime.identity.fingerprint };
-  const p = await pairDevice({ baseUrl: base }, pin, runtime.auth.createPairingToken({}).token, old);
+  const d = runtime.authority.preauthorize({ edPub: old.publicKey, name: old.name }, { scopes: ["*"] as never }, "test");
   return {
-    environmentId: pin.environmentId,
+    environmentId: runtime.identity.file.environmentId,
+    serverId: runtime.identity.serverId,
+    edPub: runtime.identity.file.publicKey,
     name: "fake",
-    fingerprint: pin.fingerprint,
-    deviceId: p.deviceId,
+    fingerprint: displayFingerprint(runtime.identity.file.publicKey),
+    deviceId: d.deviceId,
     ...(withKey ? { devicePublicKey: old.publicKey } : {}),
     routes: [route],
     sshHost: route.sshHost,
@@ -96,9 +97,9 @@ function ctxFor(dev: DeviceIdentity): LinkContext {
 const sshRoute: RouteConfig = { id: "ssh", kind: "ssh", priority: 30, enabled: true, sshHost: "fakehost" };
 
 test("ssh: an old record (no stored key) is refused once, pairs again over SSH, then RPC works", async () => {
-  const rec = await pairedRecord(device("old"), sshRoute, false);
+  const rec = await pairedRecord(await device("old"), sshRoute, false);
   const oldId = rec.deviceId;
-  const link = new FakeSshLink(rec, ctxFor(device("new")));
+  const link = new FakeSshLink(rec, ctxFor(await device("new")));
   try {
     const client = await link.ready(10_000);
     const info = await client.call<{ home: string }>("remote.info", {});
@@ -112,8 +113,8 @@ test("ssh: an old record (no stored key) is refused once, pairs again over SSH, 
 });
 
 test("ssh: a record whose stored key differs pairs again before trying (no refused attempt)", async () => {
-  const rec = await pairedRecord(device("old"), sshRoute, true);
-  const fresh = device("new");
+  const rec = await pairedRecord(await device("old"), sshRoute, true);
+  const fresh = await device("new");
   const link = new FakeSshLink(rec, ctxFor(fresh));
   try {
     await link.ready(10_000);
@@ -125,7 +126,7 @@ test("ssh: a record whose stored key differs pairs again before trying (no refus
 });
 
 test("ssh: a working pairing never re-pairs", async () => {
-  const same = device("same");
+  const same = await device("same");
   const rec = await pairedRecord(same, sshRoute, false);
   const link = new FakeSshLink(rec, ctxFor(same));
   try {

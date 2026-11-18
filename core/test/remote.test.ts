@@ -1,9 +1,13 @@
 /**
- * Melon Remote foundation: identity persistence, pairing (one-time / replay / wrong env / bound key / brute force),
- * scoped sessions, revocation, renewal, HTTP + WebSocket RPC with deadlines/cancel/replay, TLS pinning, typed errors.
+ * Melon Server v2 foundation, end to end over real WebSockets and real Noise sessions:
+ * identity persistence (and never regenerating silently), admission (unknown devices, administrative enrollment,
+ * invitations: single use, replay, expiry, bound keys, brute force, concurrent use), approval (approve / deny / narrow),
+ * live authorization (scopes, Spaces, revocation closes live sessions), impostor and changed-key servers, event resume,
+ * TCP forwards, signed endpoint leases (forged / stale / wrong server), and the v3 → v4 schema migration.
  */
 import assert from "node:assert/strict";
 import { mkdtemp, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -14,24 +18,26 @@ import { createContext } from "../src/ctx.js";
 import { buildModules, Router } from "../src/router.js";
 import { SpaceStore } from "../src/store/spaceStore.js";
 import { RemoteRuntime } from "../src/remote/runtime.js";
-import { loadOrCreateDevice } from "../src/remote/device.js";
-import { EnvironmentClient, fetchIdentity, pairDevice, openSession } from "../src/remote/connection.js";
-import { httpJson } from "../src/remote/http.js";
+import { loadOrCreateDevice, type DeviceIdentity } from "../src/remote/device.js";
+import { EnvironmentClient, probeHello } from "../src/remote/connection.js";
+import { IdentityUnavailableError, loadOrCreateIdentity } from "../src/remote/identity.js";
 import { generateEd25519, signMessage } from "../src/remote/crypto.js";
-import { pairProofMessage } from "../src/remote/auth.js";
-import { verifyRotation } from "../src/remote/identity.js";
+import { checkLease, signLease, updateEndpoint, loadEndpointState } from "../src/remote/endpoint.js";
+import { CacheDiscovery } from "../src/remote/discovery.js";
+import { parsePairLink } from "../src/remote/pairlink.js";
+import { openDb } from "../src/remote/db.js";
+import { deleteSecret } from "../src/secrets-store.js";
+import { serverIdOf } from "../src/secure/session.js";
 
 let home: string;
-let clientHome: string;
 let runtime: RemoteRuntime;
 let router: Router;
 let base: string;
 let repo: string;
 
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), "melon-env-"));
-  clientHome = await mkdtemp(join(tmpdir(), "melon-dev-"));
-  repo = await mkdtemp(join(tmpdir(), "melon-envrepo-"));
+  home = await mkdtemp(join(tmpdir(), "melon-srv-"));
+  repo = await mkdtemp(join(tmpdir(), "melon-srvrepo-"));
   await writeFile(join(repo, "hello.txt"), "hello remote\n");
   process.env.MELON_HOME = home;
   delete process.env.MELON_SOCK;
@@ -44,423 +50,319 @@ before(async () => {
   const s = await runtime.listen({ host: "127.0.0.1", port: 0 });
   await router.init();
   s.setReady();
-  base = `http://127.0.0.1:${s.port}`;
+  base = `ws://127.0.0.1:${s.port}`;
 });
 after(async () => {
   await runtime.dispose();
   await router.dispose();
 });
 
+const devices: DeviceIdentity[] = [];
+async function newDevice(name = "dev"): Promise<DeviceIdentity> {
+  const d = loadOrCreateDevice(await mkdtemp(join(tmpdir(), "melon-dev-")), name);
+  devices.push(d);
+  return d;
+}
+const pin = () => ({ serverId: runtime.identity.serverId, edPub: runtime.identity.file.publicKey });
 const resetLimits = () => {
-  for (const ip of ["127.0.0.1", "::ffff:127.0.0.1", "::1"]) {
-    runtime.auth.pairLimiter.reset(ip);
-    runtime.auth.sessionLimiter.reset(ip);
+  for (const ip of ["127.0.0.1", "::ffff:127.0.0.1", "::1"]) runtime.authority.unknownLimiter.reset(ip);
+};
+
+async function connect(device: DeviceIdentity, o: { invite?: { id: string; secret: Buffer }; pin?: { serverId: string; edPub: string }; base?: string; resumeFromSeq?: number; epoch?: string } = {}) {
+  const c = new EnvironmentClient({ target: { baseUrl: o.base ?? base }, pin: o.pin ?? pin(), device, invite: o.invite, resumeFromSeq: o.resumeFromSeq, epoch: o.epoch, connectTimeoutMs: 8000 });
+  await c.connect();
+  return c;
+}
+
+/** Enroll a device the administrative way (SSH bootstrap / `melon-core pair --new-device`). */
+async function enrolled(name = "desktop", scopes?: string[]) {
+  const d = await newDevice(name);
+  const inv = runtime.authority.createInvitation({ preApproved: true, scopes: (scopes ?? ["*"]) as never, boundKey: d.publicKey, createdBy: "ssh-bootstrap" });
+  const c = await connect(d, { invite: { id: inv.id, secret: inv.secret } });
+  return { d, c };
+}
+
+const code = async (p: Promise<unknown>): Promise<string> => {
+  try {
+    await p;
+    return "ok";
+  } catch (e) {
+    return (e as RpcError).code ?? (e as Error).message;
   }
 };
-const pin = () => ({ environmentId: runtime.identity.file.environmentId, fingerprint: runtime.identity.fingerprint });
 
-test("identity: persistent id + key, public identity endpoint, health/ready", async () => {
-  const id = await fetchIdentity({ baseUrl: base });
-  assert.equal(id.environmentId, runtime.identity.file.environmentId);
-  assert.equal(id.protocol.version, 1);
-  assert.ok(id.capabilities.includes("agents.durable"));
-  assert.equal((await httpJson(`${base}/v1/health`)).json.ok, true);
-  assert.equal((await httpJson(`${base}/v1/ready`)).status, 200);
-  // A second RemoteRuntime over the same home keeps the SAME environment id + key (survives restart).
-  const config = loadConfig();
-  const ctx2 = createContext(config, new EventBus(), new SpaceStore(config));
-  const rt2 = new RemoteRuntime(ctx2, "x");
-  assert.equal(rt2.identity.file.environmentId, id.environmentId);
-  assert.equal(rt2.identity.fingerprint, id.fingerprint);
-  rt2.db.close();
+test("identity: server id derived from the key, persistent across restarts; /v2/hello; health", async () => {
+  const id = runtime.identity;
+  assert.equal(id.serverId, serverIdOf(id.file.publicKey));
+  assert.match(id.serverId, /^ms2_[a-z2-7]{32}$/);
+  assert.ok(await probeHello(base, id.serverId) >= 0);
+  assert.equal(await code(probeHello(base, "ms2_" + "a".repeat(32))), "environment_mismatch");
+  const again = loadOrCreateIdentity(home);
+  assert.equal(again.serverId, id.serverId);
+  assert.equal(again.session().static.publicKey.toString("base64url"), id.file.staticKey);
 });
 
-test("unauthenticated access is refused: reachable port != authorization", async () => {
-  const r = await httpJson(`${base}/v1/rpc`, { method: "POST", body: { method: "spaces.list", params: {} } });
-  assert.equal(r.status, 401);
-  assert.equal(r.json.error.code, "unauthenticated");
-  const forged = await httpJson(`${base}/v1/rpc`, {
-    method: "POST",
-    token: "m1.eyJ9.abc",
-    body: { method: "spaces.list", params: {} },
-  });
-  assert.equal(forged.status, 401);
-  // A caller-supplied origin header grants nothing on the remote transport.
-  const spoof = await fetch(`${base}/v1/rpc`, {
-    method: "POST",
-    headers: { "x-melon-origin": "melon://app", "content-type": "application/json" },
-    body: JSON.stringify({ method: "spaces.list", params: {} }),
-  });
-  assert.equal(spoof.status, 401);
+test("a server whose key can't be read refuses to start instead of minting a new identity", async () => {
+  const h = await mkdtemp(join(tmpdir(), "melon-lost-"));
+  const first = loadOrCreateIdentity(h);
+  deleteSecret(h, "melon.environment.privateKey");
+  assert.throws(() => loadOrCreateIdentity(h), IdentityUnavailableError);
+  assert.ok(first.serverId);
 });
 
-test("pairing: one-time token, key proof, replay + wrong-environment + wrong-key + expiry rejected", async () => {
-  const dev = loadOrCreateDevice(clientHome, "test-laptop");
-  const { token } = runtime.auth.createPairingToken({ ttlSec: 60 });
-  const ok = await pairDevice({ baseUrl: base }, pin(), token, dev);
-  assert.ok(ok.deviceId && ok.session.token);
-
-  // Replay of the same token (even with a valid proof from another key) fails.
-  const other = generateEd25519();
-  const replay = await httpJson(`${base}/v1/pair`, {
-    method: "POST",
-    body: {
-      token,
-      devicePublicKey: other.publicKey,
-      deviceName: "evil",
-      environmentId: pin().environmentId,
-      proof: signMessage(other.privateKeyPem, pairProofMessage(pin().environmentId, token, other.publicKey)),
-    },
-  });
-  assert.equal(replay.status, 401);
-
-  // Wrong environment id.
-  const t2 = runtime.auth.createPairingToken({}).token;
-  const wrongEnv = await httpJson(`${base}/v1/pair`, {
-    method: "POST",
-    body: {
-      token: t2,
-      devicePublicKey: other.publicKey,
-      deviceName: "x",
-      environmentId: "00000000-0000-0000-0000-000000000000",
-      proof: signMessage(
-        other.privateKeyPem,
-        pairProofMessage("00000000-0000-0000-0000-000000000000", t2, other.publicKey),
-      ),
-    },
-  });
-  assert.equal(wrongEnv.json.error.code, "environment_mismatch");
-
-  // Proof signed with a different key than the one being registered.
-  const t3 = runtime.auth.createPairingToken({}).token;
-  const forgedProof = await httpJson(`${base}/v1/pair`, {
-    method: "POST",
-    body: {
-      token: t3,
-      devicePublicKey: other.publicKey,
-      deviceName: "x",
-      environmentId: pin().environmentId,
-      proof: dev.sign(pairProofMessage(pin().environmentId, t3, other.publicKey)),
-    },
-  });
-  assert.equal(forgedProof.status, 401);
-
-  // Token bound to a specific client identity can't be used by anyone else.
-  const bound = runtime.auth.createPairingToken({ bindDevicePublicKey: dev.publicKey }).token;
-  const stolen = await httpJson(`${base}/v1/pair`, {
-    method: "POST",
-    body: {
-      token: bound,
-      devicePublicKey: other.publicKey,
-      deviceName: "thief",
-      environmentId: pin().environmentId,
-      proof: signMessage(other.privateKeyPem, pairProofMessage(pin().environmentId, bound, other.publicKey)),
-    },
-  });
-  assert.equal(stolen.status, 401);
-
-  // Pairing never reveals which check failed (same error for unknown token).
-  const unknown = await httpJson(`${base}/v1/pair`, {
-    method: "POST",
-    body: {
-      token: "nope",
-      devicePublicKey: other.publicKey,
-      deviceName: "x",
-      environmentId: pin().environmentId,
-      proof: signMessage(other.privateKeyPem, pairProofMessage(pin().environmentId, "nope", other.publicKey)),
-    },
-  });
-  assert.equal(unknown.json.error.message, "pairing failed");
-});
-
-test("pairing tokens expire", async () => {
+test("reaching the port authorizes nothing: an unknown device is denied", async () => {
   resetLimits();
-  const dev2 = loadOrCreateDevice(await mkdtemp(join(tmpdir(), "melon-dev2-")), "expiring");
-  const { token } = runtime.auth.createPairingToken({ ttlSec: 5 });
-  // Force expiry by rewinding the stored row.
-  runtime.db
-    .prepare("UPDATE pairing_tokens SET expires_at = ? WHERE hash IS NOT NULL AND used_at IS NULL")
-    .run(Date.now() - 1000);
-  await assert.rejects(
-    () => pairDevice({ baseUrl: base }, pin(), token, dev2),
-    (e: RpcError) => e.code === "unauthenticated",
-  );
+  const d = await newDevice("stranger");
+  assert.equal(await code(connect(d)), "unauthenticated");
 });
 
-test("brute force: repeated bad pairing attempts lock the client out", async () => {
-  const bad = generateEd25519();
-  const attempt = () =>
-    httpJson(`${base}/v1/pair`, {
-      method: "POST",
-      body: {
-        token: "guess" + Math.random(),
-        devicePublicKey: bad.publicKey,
-        deviceName: "x",
-        environmentId: pin().environmentId,
-        proof: signMessage(bad.privateKeyPem, pairProofMessage(pin().environmentId, "g", bad.publicKey)),
-      },
-    });
-  let limited = false;
-  for (let i = 0; i < 12; i++) {
-    const r = await attempt();
-    if (r.status === 429) {
-      limited = true;
-      break;
-    }
+test("administrative enrollment: pre-approved, bound to the key, then the device reconnects by key alone", async () => {
+  const { d, c } = await enrolled("mac");
+  const spaces = await c.call<unknown[]>("spaces.list", {});
+  assert.ok(Array.isArray(spaces));
+  c.close();
+  const again = await connect(d); // no invitation: the device row admits it
+  assert.ok(Array.isArray(await again.call("spaces.list", {})));
+  again.close();
+  const row = runtime.authority.byKey(d.publicKey)!;
+  assert.equal(row.approvedBy, "ssh-bootstrap");
+  assert.equal(row.clientId, d.id);
+});
+
+test("invitations: single use, replay refused, bound key enforced, expiry, brute force burns the invitation", async () => {
+  resetLimits();
+  const a = await newDevice("a");
+  const inv = runtime.authority.createInvitation({ preApproved: true, createdBy: "admin-cli" });
+  const ca = await connect(a, { invite: { id: inv.id, secret: inv.secret } });
+  ca.close();
+  // Replay by another device with the same id + secret.
+  resetLimits();
+  assert.equal(await code(connect(await newDevice("b"), { invite: { id: inv.id, secret: inv.secret } })), "unauthenticated");
+  // Bound to another key.
+  resetLimits();
+  const bound = runtime.authority.createInvitation({ preApproved: true, boundKey: generateEd25519().publicKey, createdBy: "admin-cli" });
+  assert.equal(await code(connect(await newDevice("c"), { invite: { id: bound.id, secret: bound.secret } })), "unauthenticated");
+  // Brute force: 5 wrong secrets burn it, then the right one fails too.
+  const target = runtime.authority.createInvitation({ preApproved: true, createdBy: "admin-cli" });
+  for (let i = 0; i < 5; i++) {
+    resetLimits();
+    assert.equal(await code(connect(await newDevice(`g${i}`), { invite: { id: target.id, secret: Buffer.alloc(16, i) } })), "unauthenticated");
   }
-  assert.ok(limited, "expected rate limiting after repeated failures");
   resetLimits();
+  assert.equal(await code(connect(await newDevice("late"), { invite: { id: target.id, secret: target.secret } })), "unauthenticated");
 });
 
-test("session: device re-authenticates by key challenge (no pairing token), nonce is single-use", async () => {
-  const dev = loadOrCreateDevice(await mkdtemp(join(tmpdir(), "melon-dev3-")), "phone");
-  const { token } = runtime.auth.createPairingToken({});
-  const paired = await pairDevice({ baseUrl: base }, pin(), token, dev);
-  const s = await openSession({ baseUrl: base }, paired.deviceId, pin().environmentId, dev);
-  assert.ok(s.token);
-  // Replay a captured challenge response → denied.
-  const ch = (await httpJson(`${base}/v1/session/challenge`, { method: "POST", body: { deviceId: paired.deviceId } }))
-    .json.result;
-  const sig = dev.sign(`melon-session|${pin().environmentId}|${paired.deviceId}|${ch.nonce}`);
-  assert.equal(
-    (
-      await httpJson(`${base}/v1/session`, {
-        method: "POST",
-        body: { deviceId: paired.deviceId, nonce: ch.nonce, signature: sig },
-      })
-    ).status,
-    200,
-  );
-  assert.equal(
-    (
-      await httpJson(`${base}/v1/session`, {
-        method: "POST",
-        body: { deviceId: paired.deviceId, nonce: ch.nonce, signature: sig },
-      })
-    ).status,
-    401,
-  );
+test("an expired invitation is refused", async () => {
   resetLimits();
+  const inv = runtime.authority.createInvitation({ preApproved: true, ttlSec: 30, createdBy: "admin-cli" });
+  runtime.db.prepare("UPDATE invitations SET expires_at=? WHERE id=?").run(Date.now() - 1, inv.id);
+  assert.equal(await code(connect(await newDevice("x"), { invite: { id: inv.id, secret: inv.secret } })), "unauthenticated");
 });
 
-test("scoped RPC over HTTP: allowed scopes work, others get permission_denied; typed errors + deadlines", async () => {
-  const dev = loadOrCreateDevice(await mkdtemp(join(tmpdir(), "melon-dev4-")), "scoped");
-  const { token } = runtime.auth.createPairingToken({ scopes: ["spaces", "fs"] });
-  const p = await pairDevice({ baseUrl: base }, pin(), token, dev);
-  const call = (method: string, params: unknown, extra: object = {}) =>
-    httpJson(`${base}/v1/rpc`, { method: "POST", token: p.session.token, body: { method, params, ...extra } });
-  const created = await call("spaces.create", { name: "Remote", folder: { path: repo } });
-  assert.equal(created.status, 200);
-  const spaceId = created.json.result.id;
-  const tree = await call("fs.tree", { spaceId, dir: "." });
-  assert.ok(tree.json.result.some((e: { name: string }) => e.name === "hello.txt"));
-  const denied = await call("git.status", { spaceId });
-  assert.equal(denied.status, 403);
-  assert.equal(denied.json.error.code, "permission_denied");
-  const adminDenied = await call("remote.devices", {});
-  assert.equal(adminDenied.json.error.code, "permission_denied");
-  const nf = await call("fs.read", { spaceId: "nope", path: "x" });
-  assert.equal(nf.json.error.code, "not_found");
-  const missing = await call("does.notExist", {});
-  assert.equal(missing.json.error.code, "permission_denied"); // unknown prefix needs admin scope — never reveals handlers
-  const escape = await call("fs.read", { spaceId, path: "../../etc/passwd" });
-  assert.equal(escape.json.error.code, "permission_denied");
-});
-
-test("websocket: hello/welcome, RPC, deadlines, cancellation, sequenced events + replay, revocation closes socket", async () => {
-  const dev = loadOrCreateDevice(await mkdtemp(join(tmpdir(), "melon-dev5-")), "ws");
-  const { token } = runtime.auth.createPairingToken({});
-  const p = await pairDevice({ baseUrl: base }, pin(), token, dev);
-  const c = new EnvironmentClient({
-    target: { baseUrl: base },
-    pin: pin(),
-    deviceId: p.deviceId,
-    device: dev,
-    heartbeatMs: 500,
-  });
-  const events: { event: string; seq: number }[] = [];
-  c.on("event", (event, _p, seq) => events.push({ event, seq }));
-  await c.connect();
-  const space = await c.call<{ id: string }>("spaces.create", { name: "WsSpace", folder: { path: repo } });
-  assert.ok(space.id);
-  assert.ok(events.some((e) => e.event === "space.updated" && e.seq > 0));
-  const read = await c.call<{ content: string }>("fs.read", { spaceId: space.id, path: "hello.txt" });
-  assert.equal(read.content, "hello remote\n");
-
-  // deadline: a tiny deadline on a slow-ish call surfaces deadline_exceeded
-  await assert.rejects(
-    () => c.call("search.query", { spaceId: space.id, query: "hello" }, { deadlineMs: 0.001 }),
-    (e: RpcError) => e.code === "deadline_exceeded",
-  );
-  // cancellation
-  const ac = new AbortController();
-  const pending = c.call("fs.tree", { spaceId: space.id, dir: "." }, { signal: ac.signal });
-  ac.abort();
-  await assert.rejects(pending, (e: RpcError) => e.code === "cancelled");
-
-  // Replay: reconnect with the last seq → only newer events delivered; gap=false
-  const last = c.lastSeq;
-  c.close();
-  const c2 = new EnvironmentClient({
-    target: { baseUrl: base },
-    pin: pin(),
-    deviceId: p.deviceId,
-    device: dev,
-    resumeFromSeq: last,
-    epoch: c.epoch,
-  });
-  const replayed: string[] = [];
-  let gap = false;
-  c2.on("event", (e) => replayed.push(e));
-  c2.on("gap", () => (gap = true));
-  // Produce an event while disconnected-from-c2 (c is closed): create a space through HTTP.
-  await router.dispatch("spaces.create", { name: "WhileAway", folder: { path: repo } });
-  await c2.connect();
-  await new Promise((r) => setTimeout(r, 150));
-  assert.equal(gap, false);
-  assert.ok(replayed.includes("space.updated"), "missed event replayed after resume");
-
-  // Revocation closes the live socket and blocks re-auth.
-  const closed = new Promise<string>((r) => c2.on("close", r));
-  runtime.revokeDevice(p.deviceId);
-  await closed;
-  await assert.rejects(
-    () => openSession({ baseUrl: base }, p.deviceId, pin().environmentId, dev),
-    (e: RpcError) => e.code === "unauthenticated" || e.code === "rate_limited",
-  );
-  const old = await httpJson(`${base}/v1/rpc`, {
-    method: "POST",
-    token: c2.sessionInfo!.token,
-    body: { method: "spaces.list", params: {} },
-  });
-  assert.equal(old.status, 401);
-});
-
-test("session renewal extends access; sessions are bound to the environment key", async () => {
-  const dev = loadOrCreateDevice(await mkdtemp(join(tmpdir(), "melon-dev6-")), "renew");
-  const { token } = runtime.auth.createPairingToken({});
-  const p = await pairDevice({ baseUrl: base }, pin(), token, dev);
-  const r = await httpJson(`${base}/v1/session/renew`, { method: "POST", token: p.session.token });
-  assert.equal(r.status, 200);
-  assert.notEqual(r.json.result.sessionId, p.session.sessionId);
-  const use = await httpJson(`${base}/v1/rpc`, {
-    method: "POST",
-    token: r.json.result.token,
-    body: { method: "spaces.list", params: {} },
-  });
-  assert.equal(use.status, 200);
-});
-
-test("key rotation: pinned clients follow a signed rotation; old sessions die", async () => {
-  const before = runtime.identity.fingerprint;
-  const idBefore = runtime.identity.file.environmentId;
-  const dev = loadOrCreateDevice(await mkdtemp(join(tmpdir(), "melon-dev7-")), "rot");
-  const p = await pairDevice({ baseUrl: base }, pin(), runtime.auth.createPairingToken({}).token, dev);
-  runtime.rotateKeys();
-  assert.notEqual(runtime.identity.fingerprint, before);
-  assert.equal(runtime.identity.file.environmentId, idBefore);
-  const doc = await fetchIdentity({ baseUrl: base });
-  assert.ok(verifyRotation(before, doc), "rotation chain verifies against the old pin");
-  assert.equal(verifyRotation("0".repeat(64), doc), false);
-  assert.equal(
-    (
-      await httpJson(`${base}/v1/rpc`, {
-        method: "POST",
-        token: p.session.token,
-        body: { method: "spaces.list", params: {} },
-      })
-    ).status,
-    401,
-  );
-  // Re-authenticating with the device key still works (device authorization survives key rotation).
-  const s = await openSession({ baseUrl: base }, p.deviceId, idBefore, dev);
-  assert.ok(s.token);
-});
-
-test("environment mismatch: a client pinned to another environment refuses this route", async () => {
-  const dev = loadOrCreateDevice(await mkdtemp(join(tmpdir(), "melon-dev8-")), "mm");
-  await assert.rejects(
-    () =>
-      pairDevice(
-        { baseUrl: base },
-        { environmentId: "11111111-1111-1111-1111-111111111111", fingerprint: pin().fingerprint },
-        "x",
-        dev,
-      ),
-    (e: RpcError) => e.code === "environment_mismatch",
-  );
-});
-
-test("never silently downgrade: plaintext http to a non-loopback address is refused; https needs a pin", async () => {
-  await assert.rejects(
-    () => fetchIdentity({ baseUrl: "http://192.168.1.50:8788" }),
-    (e: RpcError) => e.code === "permission_denied",
-  );
-  await assert.rejects(
-    () => fetchIdentity({ baseUrl: "https://192.168.1.50:8788" }),
-    (e: RpcError) => e.code === "permission_denied",
-  );
-});
-
-test("tcp bridge: a ports-scoped device cannot tunnel back into the authenticated server itself", async () => {
+test("two devices racing for one invitation: exactly one gets in", async () => {
   resetLimits();
-  const { WebSocket } = await import("ws");
-  const dev = loadOrCreateDevice(await mkdtemp(join(tmpdir(), "melon-dev-tcp-")), "tunneler");
-  const { token } = runtime.auth.createPairingToken({ scopes: ["ports"] });
-  const paired = await pairDevice({ baseUrl: base }, pin(), token, dev);
-  const status = await new Promise<number>((resolve) => {
-    const ws = new WebSocket(`${base.replace("http", "ws")}/v1/tcp?port=${new URL(base).port}`, {
-      headers: { authorization: `Bearer ${paired.session.token}` },
-    });
-    ws.on("unexpected-response", (_r, res) => resolve(res.statusCode ?? 0));
-    ws.on("open", () => (ws.close(), resolve(101)));
-    ws.on("error", () => resolve(-1));
-  });
-  assert.equal(status, 403);
-  resetLimits();
+  const inv = runtime.authority.createInvitation({ preApproved: true, createdBy: "admin-cli" });
+  const [r1, r2] = await Promise.all([
+    code(connect(await newDevice("r1"), { invite: { id: inv.id, secret: inv.secret } }).then((c) => c.close())),
+    code(connect(await newDevice("r2"), { invite: { id: inv.id, secret: inv.secret } }).then((c) => c.close())),
+  ]);
+  assert.deepEqual([r1, r2].sort(), ["ok", "unauthenticated"]);
 });
 
-test("exposure requires TLS: non-loopback plaintext refused; TLS server pins its certificate", async () => {
-  await assert.rejects(() => runtime.listen({ host: "0.0.0.0", port: 0, tls: false }), /without TLS/);
-  const s = await runtime.listen({ host: "127.0.0.1", port: 0, tls: true });
-  s.setReady();
-  const url = `https://127.0.0.1:${s.port}`;
-  const tlsFp = s.identity().tlsFingerprint!;
-  assert.ok(tlsFp);
-  const id = await fetchIdentity({ baseUrl: url, tlsFingerprint: tlsFp });
-  assert.equal(id.environmentId, pin().environmentId);
-  await assert.rejects(
-    () => fetchIdentity({ baseUrl: url, tlsFingerprint: "0".repeat(64) }),
-    /fingerprint mismatch|unavailable/i,
-  );
-  const dev = loadOrCreateDevice(await mkdtemp(join(tmpdir(), "melon-dev9-")), "tls");
-  const p = await pairDevice(
-    { baseUrl: url, tlsFingerprint: tlsFp },
-    pin(),
-    runtime.auth.createPairingToken({}).token,
-    dev,
-  );
-  const c = new EnvironmentClient({
-    target: { baseUrl: url, tlsFingerprint: tlsFp },
-    pin: pin(),
-    deviceId: p.deviceId,
-    device: dev,
-  });
-  await c.connect();
+test("approval: the new device waits; an authorized device sees the request and approves (narrowing scopes)", async () => {
+  resetLimits();
+  const { c: admin } = await enrolled("approver");
+  const requests: { requestId: string; name: string }[] = [];
+  admin.on("event", (ev, payload) => ev === "pairing.request" && requests.push(payload as never));
+  const inv = await admin.call<{ link: string; preApproved: boolean }>("pairing.invite", { scopes: ["spaces", "fs", "pty"] });
+  assert.equal(inv.preApproved, false, "no pre-approved invitations over the network");
+  const pl = parsePairLink(inv.link);
+  assert.equal(pl.serverId, runtime.identity.serverId);
+  const phone = await newDevice("phone");
+  let pending = false;
+  const c = new EnvironmentClient({ target: { baseUrl: base }, pin: { serverId: pl.serverId, edPub: pl.edPub }, device: phone, invite: pl.invite });
+  c.on("pending", () => (pending = true));
+  const connecting = c.connect();
+  for (let i = 0; i < 50 && !requests.length; i++) await new Promise((r) => setTimeout(r, 40));
+  assert.equal(pending, true);
+  assert.equal(requests[0]?.name, "phone");
+  const approved = await admin.call<{ deviceId: string; scopes: string[] }>("pairing.approve", { requestId: requests[0]!.requestId, scopes: ["spaces", "fs"] });
+  await connecting;
+  assert.deepEqual(approved.scopes.sort(), ["fs", "spaces"]);
   assert.ok(Array.isArray(await c.call("spaces.list", {})));
+  assert.equal(await code(c.call("pty.list", {})), "permission_denied", "narrowed: no terminal access");
+  assert.equal(await code(c.call("devices.list", {})), "permission_denied", "approved devices can't manage devices unless granted");
+  // The approval is attributed to the approving device's row in the authorization table (and the audit log).
+  const approverRow = runtime.authority.byKey(devices.find((d) => d.name === "approver")!.publicKey)!;
+  assert.equal(runtime.authority.byKey(phone.publicKey)!.approvedBy, approverRow.deviceId);
+  c.close();
+  admin.close();
+});
+
+test("approval: a declined device is told so and stays unauthorized", async () => {
+  resetLimits();
+  const { c: admin } = await enrolled("approver2");
+  const inv = runtime.authority.createInvitation({ createdBy: "local" });
+  const dev = await newDevice("declined");
+  const p = code(connect(dev, { invite: { id: inv.id, secret: inv.secret } }));
+  let req;
+  for (let i = 0; i < 50 && !(req = runtime.authority.pendingRequests()[0]); i++) await new Promise((r) => setTimeout(r, 40));
+  await admin.call("pairing.deny", { requestId: req!.requestId });
+  assert.equal(await p, "unauthenticated");
+  assert.equal(runtime.authority.byKey(dev.publicKey), undefined);
+  admin.close();
+});
+
+test("revocation closes the device's live session at once and keeps it out", async () => {
+  resetLimits();
+  const { d, c } = await enrolled("doomed", ["spaces"]);
+  const closed = new Promise<string>((r) => c.once("close", r));
+  runtime.authority.revoke(runtime.authority.byKey(d.publicKey)!.deviceId, "test");
+  assert.match(await closed, /revoked|4401/);
+  resetLimits();
+  assert.equal(await code(connect(d)), "unauthenticated");
+});
+
+test("permissions are read live: narrowing a device applies to its very next call", async () => {
+  const { d, c } = await enrolled("narrowed", ["spaces", "fs"]);
+  assert.equal(await code(c.call("spaces.list", {})), "ok");
+  runtime.authority.setPermissions(runtime.authority.byKey(d.publicKey)!.deviceId, { scopes: ["fs"] as never }, "test");
+  assert.equal(await code(c.call("spaces.list", {})), "permission_denied");
   c.close();
 });
 
-test("remote.* host handlers: pairing URL + QR, devices list, audit log written", async () => {
-  const r = await router.dispatch("remote.pairingCreate", { ttlSec: 60 });
-  assert.match(r.url, /^melon-pair:\/\//);
-  assert.match(r.qrSvg, /<svg/);
-  const u = new URL(r.url);
-  assert.equal(u.searchParams.get("e"), pin().environmentId);
-  const devices = await router.dispatch("remote.devices", {});
-  assert.ok(devices.length >= 1);
-  const { readFileSync } = await import("node:fs");
-  const log = readFileSync(runtime.audit.path, "utf8");
-  assert.match(log, /"event":"pair.ok"/);
-  assert.match(log, /"event":"device.revoked"/);
+test("Space-restricted devices only reach their Space", async () => {
+  const sp = await router.dispatch("spaces.create" as never, { name: "Granted", folder: { path: repo } } as never) as { id: string };
+  const other = await router.dispatch("spaces.create" as never, { name: "Other", folder: { path: repo } } as never) as { id: string };
+  const { c } = await enrolled("restricted", ["spaces", "fs"]);
+  const row = runtime.authority.list().find((x) => x.name === "restricted")!;
+  runtime.authority.setPermissions(row.deviceId, { scopes: ["spaces", "fs"] as never, spaces: [sp.id] }, "test");
+  const c2 = await connect(devices.find((x) => x.name === "restricted")!);
+  const list = await c2.call<{ id: string }[]>("spaces.list", {});
+  assert.deepEqual(list.map((x) => x.id), [sp.id]);
+  assert.equal(await code(c2.call("spaces.get", { id: other.id })), "permission_denied");
+  c.close();
+  c2.close();
+});
+
+test("an impostor server (other identity) is refused, and a changed key is never accepted", async () => {
+  // A second runtime with its own identity on another port, contacted with OUR server's pin.
+  const h2 = await mkdtemp(join(tmpdir(), "melon-impostor-"));
+  const prev = process.env.MELON_HOME;
+  process.env.MELON_HOME = h2;
+  const config = loadConfig();
+  const ctx = createContext(config, new EventBus(), new SpaceStore(config));
+  await ctx.store.init();
+  const imp = new RemoteRuntime(ctx, "x");
+  const r2 = new Router(buildModules(ctx, { runtime: imp, client: null }));
+  imp.attachRouter(r2);
+  const s = await imp.listen({ host: "127.0.0.1", port: 0 });
+  s.setReady();
+  process.env.MELON_HOME = prev;
+  const { d } = await enrolled("victim");
+  const impBase = `ws://127.0.0.1:${s.port}`;
+  // Same id we expect, different key: the Noise prologue binds the id, so the impostor can't even finish message 2.
+  assert.equal(await code(connect(d, { base: impBase })), "environment_mismatch");
+  // The impostor's real id with OUR pinned key (a "changed key" under that id): reported, never accepted.
+  const e = await connect(d, { base: impBase, pin: { serverId: imp.identity.serverId, edPub: runtime.identity.file.publicKey } }).catch((x) => x as RpcError);
+  assert.equal((e as RpcError).details?.kind, "key-changed");
+  await imp.dispose();
+  await r2.dispose();
+});
+
+test("event resume: a reconnect replays what it missed after its last sequence", async () => {
+  const { d, c } = await enrolled("resumer", ["spaces", "notes"]);
+  let last = 0;
+  c.on("event", (_e, _p, seq) => (last = Math.max(last, seq)));
+  const sp = await c.call<{ id: string }>("spaces.create", { name: "Resume" }).catch(() => null);
+  void sp;
+  const epoch = c.epoch;
+  c.close();
+  const sp2 = (await router.dispatch("spaces.create" as never, { name: "While away" } as never)) as { id: string };
+  const seen: unknown[] = [];
+  const c2 = new EnvironmentClient({ target: { baseUrl: base }, pin: pin(), device: d, resumeFromSeq: last, epoch });
+  c2.on("event", (ev, payload) => seen.push([ev, payload]));
+  await c2.connect();
+  await new Promise((r) => setTimeout(r, 100));
+  assert.ok(seen.some(([ev, p]) => String(ev).startsWith("space") && JSON.stringify(p).includes(sp2.id)), "missed event replayed");
+  c2.close();
+});
+
+test("TCP port forward as a stream channel (ports scope), and never back into the server itself", async () => {
+  const echo = createServer((s) => s.pipe(s));
+  await new Promise<void>((r) => echo.listen(0, "127.0.0.1", () => r()));
+  const port = (echo.address() as { port: number }).port;
+  const { c } = await enrolled("forwarder");
+  const got: Buffer[] = [];
+  const fw = await c.openForward(port, { onData: (b) => got.push(b), onClose: () => {} });
+  fw.write(Buffer.from("ping through the tunnel"));
+  for (let i = 0; i < 50 && Buffer.concat(got).length < 23; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(Buffer.concat(got).toString(), "ping through the tunnel");
+  fw.close();
+  assert.equal(await code(c.openForward(runtime.server!.port, { onData: () => {}, onClose: () => {} })), "unavailable");
+  c.close();
+  echo.close();
+});
+
+test("signed endpoint leases: verified against the pinned key; forged, wrong-server, stale and expired ones refused", () => {
+  const ed = generateEd25519();
+  const sid = serverIdOf(ed.publicKey);
+  const sign = (m: string) => signMessage(ed.privateKeyPem, m);
+  const l1 = signLease(sign, sid, 3, [{ kind: "tunnel", url: "wss://a-b.trycloudflare.com" }]);
+  assert.deepEqual(checkLease(l1, ed.publicKey), { ok: true });
+  // A compromised discovery provider re-signs with its own key / edits the URL.
+  const evil = generateEd25519();
+  assert.equal((checkLease({ ...l1, sig: signMessage(evil.privateKeyPem, "x") }, ed.publicKey) as { reason: string }).reason, "bad-signature");
+  assert.equal((checkLease({ ...l1, urls: [{ kind: "tunnel", url: "wss://evil.trycloudflare.com" }] }, ed.publicKey) as { reason: string }).reason, "bad-signature");
+  assert.equal((checkLease(signLease((m) => signMessage(evil.privateKeyPem, m), serverIdOf(evil.publicKey), 9, l1.urls), ed.publicKey) as { reason: string }).reason, "wrong-server");
+  assert.equal((checkLease(l1, ed.publicKey, { generation: 4, issuedAt: 0 }) as { reason: string }).reason, "stale");
+  assert.equal((checkLease(signLease(sign, sid, 3, l1.urls, Date.now() - 3 * 3600_000), ed.publicKey) as { reason: string }).reason, "expired");
+  assert.equal((checkLease({ ...l1, urls: [{ kind: "tunnel", url: "javascript:alert(1)" }] }, ed.publicKey) as { reason: string }).reason, "malformed");
+});
+
+test("the client's lease cache only moves forward and only accepts leases for the pinned key", async () => {
+  const h = await mkdtemp(join(tmpdir(), "melon-cache-"));
+  const cache = new CacheDiscovery(h);
+  const ed = generateEd25519();
+  const sid = serverIdOf(ed.publicKey);
+  const sign = (m: string) => signMessage(ed.privateKeyPem, m);
+  const seen: number[] = [];
+  await cache.subscribe(sid, (l) => seen.push(l.generation));
+  assert.equal(cache.offer(ed.publicKey, signLease(sign, sid, 2, [{ kind: "tunnel", url: "wss://two.trycloudflare.com" }])), null);
+  assert.equal(cache.offer(ed.publicKey, signLease(sign, sid, 1, [{ kind: "tunnel", url: "wss://old.trycloudflare.com" }])), "stale");
+  assert.equal(cache.offer(generateEd25519().publicKey, signLease(sign, sid, 5, [])), "wrong-server");
+  assert.equal(cache.offer(ed.publicKey, signLease(sign, sid, 3, [{ kind: "tunnel", url: "wss://three.trycloudflare.com" }])), null);
+  assert.deepEqual(seen, [2, 3]);
+  assert.equal(new CacheDiscovery(h).newest(sid)?.generation, 3, "persisted");
+});
+
+test("endpoint generation bumps only when the address set changes, and survives restarts", async () => {
+  const h = await mkdtemp(join(tmpdir(), "melon-gen-"));
+  const a = [{ kind: "tunnel" as const, url: "wss://one.trycloudflare.com" }];
+  assert.equal(updateEndpoint(h, a).state.generation, 1);
+  assert.equal(updateEndpoint(h, a).changed, false);
+  assert.equal(updateEndpoint(h, [{ kind: "tunnel", url: "wss://two.trycloudflare.com" }]).state.generation, 2);
+  assert.equal(loadEndpointState(h).generation, 2);
+});
+
+test("schema v3 → v4: existing devices are kept (marked legacy), bearer tables dropped, migration is atomic", async () => {
+  const h = await mkdtemp(join(tmpdir(), "melon-mig-"));
+  const { mkdirSync } = await import("node:fs");
+  mkdirSync(join(h, "environment"), { recursive: true });
+  const { createRequire } = await import("node:module");
+  const Database = createRequire(import.meta.url)("better-sqlite3");
+  const old = new Database(join(h, "environment", "state.db"));
+  old.exec(`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); INSERT INTO meta VALUES('schema','3');
+    CREATE TABLE devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, public_key TEXT NOT NULL UNIQUE, scopes TEXT NOT NULL, created_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL, revoked_at INTEGER, spaces TEXT);
+    CREATE TABLE pairing_tokens (hash TEXT PRIMARY KEY, scopes TEXT NOT NULL, bind_key TEXT, label TEXT, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER, spaces TEXT);
+    CREATE TABLE sessions (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, revoked_at INTEGER);
+    CREATE TABLE agent_sessions (run_id TEXT PRIMARY KEY, space_id TEXT NOT NULL, adapter TEXT NOT NULL, model TEXT NOT NULL, provider_session TEXT, state TEXT NOT NULL, run_json TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, interrupted INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE agent_events (seq INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL, ts INTEGER NOT NULL, event_json TEXT NOT NULL);
+    INSERT INTO devices VALUES('d1','Old Mac','${generateEd25519().publicKey}','["*"]',1,1,NULL,NULL);`);
+  old.close();
+  const db = openDb(h);
+  assert.equal(db.prepare("SELECT value FROM meta WHERE key='schema'").get().value, "4");
+  assert.equal(db.prepare("SELECT approved_by FROM devices WHERE id='d1'").get().approved_by, "legacy");
+  assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE name IN ('sessions','pairing_tokens')").all().length, 0);
+  db.close();
 });
