@@ -121,30 +121,14 @@ enum SyncMapper {
         return String(s[s.index(after: i)...])
     }
 
+    /// A grant as `GET /v1/shares` lists it. The sealed v2 grant is `sealed` (b64u); a nested `grant.sealed` or
+    /// `sealedGrant` is accepted too. Fields of the retired v1 grants (pairing, paired, routes, TLS pins) are ignored.
     static func grant(_ j: JSON) -> SpaceGrant? {
         guard let id = j["id"]?.string ?? j["_id"]?.string ?? j["grantId"]?.string, let sid = j["spaceId"]?.string,
               let state = j["state"]?.string.flatMap(SpaceGrant.State.init(rawValue:)) else { return nil }
-        let pairing = j["pairing"].flatMap { p -> GrantPairing? in
-            guard let url = p["url"]?.string, let env = p["environmentId"]?.string, let fp = p["fingerprint"]?.string else { return nil }
-            return GrantPairing(url: url, environmentId: env, fingerprint: fp, tlsFingerprint: nonEmpty(p["tlsFingerprint"]),
-                                expiresAt: p["expiresAt"]?.number ?? 0, routes: routes(p["routes"]))
-        }
-        let paired = j["paired"].flatMap { p -> GrantPaired? in
-            guard let dev = p["deviceId"]?.string, let env = p["environmentId"]?.string ?? j["environmentId"]?.string else { return nil }
-            let r = routes(p["routes"])
-            return GrantPaired(deviceId: dev, environmentId: env, routes: r.isEmpty ? nil : r)
-        }
-        let r = routes(j["routes"])
-        return SpaceGrant(id: id, spaceId: sid, environmentId: nonEmpty(j["environmentId"]) ?? pairing?.environmentId ?? paired?.environmentId,
-                          deviceId: j["deviceId"]?.string ?? "", state: state, pairing: pairing, paired: paired,
-                          routes: r.isEmpty ? nil : r)
-    }
-
-    static func routes(_ j: JSON?) -> [Route] {
-        (j?.array ?? []).compactMap { r in
-            guard let k = r["kind"]?.string.flatMap(Route.Kind.init(rawValue:)), let url = r["url"]?.string else { return nil }
-            return Route(kind: k, url: url, tlsFingerprint: nonEmpty(r["tlsFingerprint"]))
-        }
+        let sealed = nonEmpty(j["sealed"]) ?? nonEmpty(j["grant"]?["sealed"]) ?? nonEmpty(j["sealedGrant"])
+        return SpaceGrant(id: id, spaceId: sid, environmentId: nonEmpty(j["environmentId"]) ?? nonEmpty(j["serverId"]),
+                          deviceId: j["deviceId"]?.string ?? "", state: state, sealed: sealed)
     }
 
     // MARK: Helpers

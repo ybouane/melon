@@ -4,15 +4,15 @@ import Foundation
 @MainActor
 final class AccountService: AccountImpl {
     let api: CloudAPI
-    let deviceKey: DeviceKey
+    let device: DeviceIdentity
     weak var account: MelonAccount?
     /// Told when the signed-in state changes (sync starts/stops, environments drop).
     var onChange: (() -> Void)?
     private var challengeId: String?
 
-    init(api: CloudAPI, deviceKey: DeviceKey, account: MelonAccount, stored: CloudTokens?) {
+    init(api: CloudAPI, device: DeviceIdentity, account: MelonAccount, stored: CloudTokens?) {
         self.api = api
-        self.deviceKey = deviceKey
+        self.device = device
         self.account = account
         if let t = stored { account.state = .signedIn(email: t.email, deviceId: t.deviceId) }   // known at launch, offline too
         Task { [weak self] in
@@ -74,9 +74,12 @@ final class AccountService: AccountImpl {
         onChange?()
     }
 
-    /// Registers this device's Ed25519 key so owners can bind Space grants to it (idempotent).
+    /// Registers this device's keys with Melon Cloud (idempotent): the Ed25519 identity owners bind access to, the X25519
+    /// key access grants are sealed to, and the device's own id.
     func registerDeviceKey() async {
-        _ = try? await api.request("PUT", "/v1/account/device-key", body: ["publicKey": .string(deviceKey.publicKey)])
+        _ = try? await api.request("PUT", "/v1/account/device-key", body: [
+            "publicKey": .string(device.publicKey), "encPublicKey": .string(device.encPublicKey), "clientId": .string(device.deviceId),
+        ])
     }
 
     private func signedOutElsewhere() {

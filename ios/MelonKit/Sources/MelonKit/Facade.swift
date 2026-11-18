@@ -22,7 +22,7 @@ public enum MelonKitError: Error, LocalizedError, Sendable {
         case .server(_, let message): message
         case .noAccess(let why): why
         case .offline(let why): why
-        case .identityMismatch: "This computer's identity changed. Pair it again."
+        case .identityMismatch: "This server's identity key changed. Melon stopped connecting to it: check the server, then pair again."
         case .protocolError(let why): why
         }
     }
@@ -185,14 +185,56 @@ public enum EnvironmentStatus: Equatable, Sendable {
     case connected(route: Route.Kind)
     case offline(String)                // owner unreachable (asleep, no route)
     case revoked
+    /// The server presented a different identity key than the one pinned at pairing. Melon stopped and never re-pins on
+    /// its own: verify the server and pair again (or forget it).
+    case keyChanged
+    /// Paired by an older Melon (no pinned server key): pair again.
+    case needsPairing
+}
+
+/// Progress of a QR / link pairing.
+public enum PairingProgress: Equatable, Sendable {
+    case connecting
+    /// The server accepted the invitation and is waiting for another device to approve this phone. `words` are this
+    /// phone's short fingerprint, shown on the approving device too.
+    case waitingForApproval(words: String, fingerprint: String, expiresAt: Date?)
+    case paired(serverName: String)
+}
+
+/// A Melon Server this phone holds a pinned identity for (or a record from an older Melon that needs pairing again).
+public struct PairedServer: Identifiable, Hashable, Sendable {
+    public var id: String
+    public var name: String
+    /// The server key's display fingerprint (`abcd-efgh-…`); nil when it needs pairing again.
+    public var fingerprint: String?
+    public var needsPairing: Bool
+    public var keyChanged: Bool
+    public var addresses: [Route]
+    public var spaceIds: [String]
+
+    public init(id: String, name: String, fingerprint: String?, needsPairing: Bool = false, keyChanged: Bool = false,
+                addresses: [Route] = [], spaceIds: [String] = []) {
+        self.id = id
+        self.name = name
+        self.fingerprint = fingerprint
+        self.needsPairing = needsPairing
+        self.keyChanged = keyChanged
+        self.addresses = addresses
+        self.spaceIds = spaceIds
+    }
 }
 
 /// Connections to the computers that own synced Spaces, one per environment, shared by every tool view of that Space.
 @Observable @MainActor
 public final class EnvironmentHub {
     public internal(set) var statuses: [String: EnvironmentStatus] = [:]   // by spaceId
-    /// Link status per environment id (also for environments paired directly, outside any Space).
+    /// Link status per server id (also for servers paired directly, outside any Space).
     public internal(set) var environmentStatuses: [String: EnvironmentStatus] = [:]
+    /// Every paired server, by name.
+    public internal(set) var servers: [PairedServer] = []
+    /// This phone's identity fingerprint, and its first three groups (what an approval prompt shows).
+    public internal(set) var deviceFingerprint = ""
+    public internal(set) var deviceFingerprintWords = ""
 
     @ObservationIgnored var impl: EnvironmentImpl?
 
@@ -206,35 +248,44 @@ public final class EnvironmentHub {
         return try await impl.session(for: spaceId, hub: self)
     }
 
-    /// Pair directly from a `melon-pair://` link or QR code (LAN/Tailscale), outside the cloud grant flow.
-    public func pair(url: String) async throws {
+    /// Pair from a `melon://pair?v=2&…` link or QR code: verifies the link's identity, connects with its invitation, and
+    /// (unless pre-approved) waits for another device to approve this phone. A link without an invitation updates the
+    /// address of an already-paired server instead.
+    @discardableResult
+    public func pair(url: String, progress: @escaping @MainActor (PairingProgress) -> Void = { _ in }) async throws -> PairedServer {
         guard let impl else { throw MelonKitError.cloudUnavailable }
-        try await impl.pair(url: url, hub: self)
+        return try await impl.pair(url: url, progress: progress)
+    }
+
+    /// "Update server address": a pairing link for the same server or a `wss://` URL, without pairing again.
+    public func updateAddress(serverId: String, input: String) async throws {
+        guard let impl else { throw MelonKitError.cloudUnavailable }
+        try await impl.updateAddress(serverId: serverId, input: input)
     }
 
     /// Re-probe every link now (call on app foreground; network changes are handled internally).
     public func reconnectAll() async { await impl?.reconnectAll(hub: self) }
 
-    /// The session of an environment paired with `pair(url:)` (or through a grant), by its environment id.
+    /// The session of a paired server, by its server id.
     public func session(environmentId: String) async throws -> RemoteSession {
         guard let impl else { throw MelonKitError.cloudUnavailable }
         return try await impl.session(environmentId: environmentId)
     }
 
-    /// Environment ids this phone is paired with.
-    public var pairedEnvironmentIds: [String] { impl?.pairedEnvironments ?? [] }
+    /// Server ids this phone is paired with.
+    public var pairedEnvironmentIds: [String] { servers.map(\.id) }
 
-    /// Forget a paired environment (its device key pairing stays valid on the computer until revoked there).
+    /// Forget a paired server (this phone stays authorized there until it is removed on the server).
     public func forget(environmentId: String) async { await impl?.forget(environmentId: environmentId) }
 }
 
 @MainActor protocol EnvironmentImpl: AnyObject {
     func session(for spaceId: String, hub: EnvironmentHub) async throws -> RemoteSession
     func session(environmentId: String) async throws -> RemoteSession
-    func pair(url: String, hub: EnvironmentHub) async throws
+    func pair(url: String, progress: @escaping @MainActor (PairingProgress) -> Void) async throws -> PairedServer
+    func updateAddress(serverId: String, input: String) async throws
     func reconnectAll(hub: EnvironmentHub) async
     func forget(environmentId: String) async
-    var pairedEnvironments: [String] { get }
 }
 
 /// A bus event from the environment (`agent.event`, `git.changed`, `fs.changed`, `pty.exited`, …).

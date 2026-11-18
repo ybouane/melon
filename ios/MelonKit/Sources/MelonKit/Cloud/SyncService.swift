@@ -34,6 +34,8 @@ final class SyncService: SyncImpl {
     private var shareWaiters: [CheckedContinuation<Void, Never>] = []
     /// Told after every shares refresh (the environment hub reacts to revocations and new grants).
     var onSharesChanged: (() -> Void)?
+    /// Told when a server published a new endpoint lease (live `{"type":"endpoint","serverId"}`).
+    var onEndpoint: ((String) -> Void)?
 
     private let cacheFile: URL
 
@@ -262,6 +264,12 @@ final class SyncService: SyncImpl {
         waiter.cancel()
     }
 
+    /// The Ed25519 keys of this account's devices (`GET /v1/account`): who may issue access grants.
+    func accountDeviceKeys() async throws -> Set<String> {
+        let r = try await api.request("GET", "/v1/account")
+        return Set((r["devices"]?.array ?? []).compactMap { $0["publicKey"]?.string }.filter { !$0.isEmpty })
+    }
+
     private func fetchDeviceNames() async {
         guard let r = try? await api.request("GET", "/v1/account") else { return }
         lastDevicesFetch = Date()
@@ -361,6 +369,8 @@ final class SyncService: SyncImpl {
                         guard case .string(let s) = msg else { continue }
                         if s.contains("\"changed\"") { self.syncSoon() }
                         if s.contains("shares-changed") || s.contains("\"grant\"") { Task { try? await self.refreshShares() } }
+                        if s.contains("\"endpoint\""), let m = try? JSON.parse(s), m["type"]?.string == "endpoint",
+                           let sid = m["serverId"]?.string { self.onEndpoint?(sid) }
                     }
                 } catch {
                     if Task.isCancelled { return }

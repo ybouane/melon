@@ -104,7 +104,7 @@ actor CloudAPI {
                 "X-Melon-Signature": cloudBuildSignature(key: key, version: config.version, timestamp: ts, method: method, path: path)]
     }
 
-    /// Headers for a signed-in WebSocket upgrade (`/v1/sync/live`, `/v1/connect/dial/<env>`).
+    /// Headers for a signed-in WebSocket upgrade (`/v1/sync/live`).
     func webSocketHeaders(url: URL) async throws -> [String: String] {
         var h = buildHeaders(method: "GET", url: url)
         h["Authorization"] = "Bearer \(try await accessToken(forceRefresh: false))"
