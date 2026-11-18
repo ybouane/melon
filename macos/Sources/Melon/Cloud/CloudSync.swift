@@ -26,6 +26,8 @@ final class CloudSync: ObservableObject {
     }
 
     private weak var model: AppModel?
+    /// The primary window's Spaces, for Settings ▸ Account's list of what syncs.
+    var spacesModel: AppModel? { model }
     private weak var browser: BrowserModel?
     private var state = SyncState()
     private var bag: Set<AnyCancellable> = []
@@ -532,6 +534,7 @@ final class CloudSync: ObservableObject {
         guard let model else { return }
         let sync = SpaceSync(enabled: true, ownerDeviceId: CloudAccount.shared.session?.deviceId,
                              enabledAt: Date().timeIntervalSince1970 * 1000, origin: "local")
+        objectWillChange.send()
         syncOverride[spaceId] = true
         model.updateSpace(spaceId, ["sync": sync.dict])
         queueShare(spaceId, ShareOp(mode: "enable"))
@@ -564,6 +567,7 @@ final class CloudSync: ObservableObject {
         var sync = space.sync ?? SpaceSync(enabled: false)
         sync.enabled = false
         sync.detachedAt = Date().timeIntervalSince1970 * 1000
+        objectWillChange.send()
         syncOverride[spaceId] = false
         model.updateSpace(spaceId, ["sync": sync.dict])
         save()

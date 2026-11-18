@@ -157,6 +157,9 @@ struct AccountPane: View {
                     if sync.enabled { PasswordKeyRow() }
                 }
             }
+            if sync.enabled, let model = sync.spacesModel {
+                SyncedSpacesSection(model: model, sync: sync)
+            }
             if !account.devices.isEmpty {
                 DialogSection(title: "Devices") {
                     DialogCard {
@@ -195,6 +198,48 @@ struct AccountPane: View {
     }
 }
 
+
+/// Which Spaces sync. Each Space is opt-in, so an account with sync on but no Space switched on sends nothing to the
+/// other devices: listing them here, with their switches, is where that's visible. Switching one off keeps the copies
+/// already on other devices (the Space's own settings can remove them everywhere instead).
+private struct SyncedSpacesSection: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var sync: CloudSync
+
+    var body: some View {
+        let on = model.spaces.filter { sync.isSynced($0.id) }.count
+        DialogSection(title: "Spaces") {
+            VStack(alignment: .leading, spacing: 8) {
+                DialogCard {
+                    ForEach(model.spaces) { s in
+                        let copy = s.sync?.isOwnedHere == false
+                        HStack(spacing: 11) {
+                            SpaceIconView(icon: model.shownIcon(s), size: 15).frame(width: 26, height: 26)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(s.name.isEmpty ? "Space" : s.name).font(.system(size: 13)).foregroundStyle(DialogTheme.text)
+                                if copy {
+                                    Text("Synced from another of your devices").font(.system(size: 11)).foregroundStyle(DialogTheme.label)
+                                }
+                            }
+                            Spacer(minLength: 8)
+                            Toggle("", isOn: Binding(get: { sync.isSynced(s.id) }, set: { v in
+                                if v { sync.enableSync(s.id) } else { sync.stopSync(s.id, mode: copy ? .detachHere : .keepCopies) }
+                            }))
+                            .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                            .accessibilityLabel("Sync \(s.name)")
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 44)
+                    }
+                }
+                Text(on == 0
+                     ? "No Space syncs yet: turn one on to see it, its tabs and its tools on your other devices, including Melon on your phone."
+                     : "\(on) of \(model.spaces.count) Spaces sync to your other devices. Turning one off keeps the copies they already have.")
+                    .font(.system(size: 11.5)).foregroundStyle(on == 0 ? DialogTheme.text : DialogTheme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
 
 /// Passwords sync end-to-end encrypted with a key only your Macs have. iCloud Keychain usually carries it to your other
 /// Macs; otherwise copy it here and enter it on the other Mac.
