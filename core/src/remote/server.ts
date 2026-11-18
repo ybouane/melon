@@ -305,7 +305,9 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   const handler = (req: IncomingMessage, res: ServerResponse): void => {
     const path = new URL(req.url ?? "/", "http://x").pathname;
     if (req.method === "GET" && path === "/v2/hello")
-      return send(res, 200, { melon: true, serverId: o.identity.serverId, protocol: [PROTOCOL_VERSION], name: o.identity.file.name });
+      // The public key too (it's public): lets a client that reached its server's HOST over SSH tell "this host now has a
+      // different Melon Server identity" from "wrong address". Never trusted: the Noise handshake is what authenticates.
+      return send(res, 200, { melon: true, serverId: o.identity.serverId, edPub: o.identity.file.publicKey, protocol: [PROTOCOL_VERSION], name: o.identity.file.name });
     if (req.method === "GET" && path === "/v1/health")
       return send(res, 200, { ok: true, ready, uptimeSec: Math.round((Date.now() - started) / 1000), environmentId: o.identity.file.environmentId, serverId: o.identity.serverId });
     if (req.method === "GET" && path === "/v1/ready")

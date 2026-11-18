@@ -137,3 +137,38 @@ test("ssh: a working pairing never re-pairs", async () => {
     await link.stop();
   }
 });
+
+test("ssh: a host that now runs a DIFFERENT Melon Server is reported as an identity change, never re-pinned", async () => {
+  // A second server (another identity) answers on the SSH route's address.
+  const prevHome = process.env.MELON_HOME;
+  process.env.MELON_HOME = await mkdtemp(join(tmpdir(), "melon-repair-other-"));
+  const config = loadConfig();
+  const ctx = createContext(config, new EventBus(), new SpaceStore(config));
+  await ctx.store.init();
+  const other = new RemoteRuntime(ctx, "x");
+  const r2 = new Router(buildModules(ctx, { runtime: other, client: null }));
+  other.attachRouter(r2);
+  const srv = await other.listen({ host: "127.0.0.1", port: 0 });
+  srv.setReady();
+  process.env.MELON_HOME = prevHome;
+  const dev = await device("pinned");
+  const rec = await pairedRecord(dev, sshRoute, true);
+  class OtherHostLink extends FakeSshLink {
+    override async openSshTarget(): Promise<LinkTarget> {
+      return { baseUrl: `ws://127.0.0.1:${srv.port}` };
+    }
+  }
+  const link = new OtherHostLink(rec, ctxFor(dev));
+  try {
+    link.start();
+    for (let i = 0; i < 100 && !rec.keyChanged; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(rec.keyChanged?.presented, other.identity.file.publicKey, "the new key is reported for the person to verify");
+    assert.equal(rec.edPub, runtime.identity.file.publicKey, "the pin is unchanged");
+    assert.equal(link.state, "error");
+    assert.equal(link.pairCalls, 0, "no automatic re-enrollment with a different server");
+  } finally {
+    await link.stop();
+    await other.dispose();
+    await r2.dispose();
+  }
+});

@@ -108,18 +108,20 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
       const me = client?.deviceIdentity;
       if (!me) throw new RpcError("unavailable", "no device identity");
       const scopes = defaultScopes();
-      let server: { serverId: string; edPub: string; name: string; lease: SignedServerEndpoint; spaceIds: string[] };
+      let server: { serverId: string; edPub: string; name: string; lease: SignedServerEndpoint; spaceIds: string[]; spaceMap: Record<string, string> };
       const remote = await client?.serverForSpace?.(p.spaceId);
       if (remote) {
         await remote.client.call("devices.preauthorize", { edPub: r.edPub, encPub: r.encPub, clientId: r.clientId, name: r.name, platform: r.platform, scopes, spaces: [remote.remoteSpaceId] });
         const lease = await remote.client.call<SignedServerEndpoint>("remote.endpoint", {});
-        server = { serverId: remote.serverId, edPub: remote.edPub, name: remote.name, lease, spaceIds: [remote.remoteSpaceId] };
+        server = { serverId: remote.serverId, edPub: remote.edPub, name: remote.name, lease, spaceIds: [remote.remoteSpaceId], spaceMap: { [p.spaceId]: remote.remoteSpaceId } };
       } else {
         const rt = need();
         rt.authority.preauthorize({ edPub: r.edPub, clientId: r.clientId, encKey: r.encPub, name: r.name, platform: r.platform }, { scopes, spaces: [p.spaceId] }, "local");
-        // The device must be able to reach this machine: make sure remote access is on.
+        // The device must be able to reach this machine: make sure remote access is on, and give a fresh tunnel a moment
+        // to get its address so the grant carries one (it can also find it later through Melon Cloud).
         if (!rt.settings.tunnel && !rt.settings.direct) await rt.configure({ tunnel: true });
-        server = { serverId: rt.identity.serverId, edPub: rt.identity.file.publicKey, name: rt.identity.file.name, lease: rt.refreshEndpoint(), spaceIds: [p.spaceId] };
+        for (let i = 0; i < 60 && rt.settings.tunnel && !rt.tunnel.url; i++) await new Promise((r) => setTimeout(r, 500));
+        server = { serverId: rt.identity.serverId, edPub: rt.identity.file.publicKey, name: rt.identity.file.name, lease: rt.refreshEndpoint(), spaceIds: [p.spaceId], spaceMap: { [p.spaceId]: p.spaceId } };
       }
       const body = { v: 1, ...server, scopes, issuer: { clientId: me.id, edPub: me.publicKey }, issuedAt: Date.now() };
       const sig = me.sign(Buffer.from(`melon-grant/1\n${canon(body)}`));

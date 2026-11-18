@@ -64,7 +64,7 @@ export async function probeHello(base: string, serverId: string, timeoutMs = 350
   u.protocol = u.protocol === "wss:" ? "https:" : u.protocol === "ws:" ? "http:" : u.protocol;
   u.pathname = "/v2/hello";
   const t0 = Date.now();
-  const j = await new Promise<{ status: number; body: { melon?: boolean; serverId?: string } | null }>((resolve, reject) => {
+  const j = await new Promise<{ status: number; body: { melon?: boolean; serverId?: string; edPub?: string } | null }>((resolve, reject) => {
     const req = (u.protocol === "https:" ? httpsRequest : httpRequest)(u, { lookup: tunnelAwareLookup as never, timeout: timeoutMs }, (res) => {
       let data = "";
       res.setEncoding("utf8");
@@ -84,7 +84,8 @@ export async function probeHello(base: string, serverId: string, timeoutMs = 350
     req.end();
   });
   if (j.status !== 200 || !j.body?.melon) throw new RpcError("unavailable", `${u.host} is not a Melon Server (HTTP ${j.status})`);
-  if (j.body.serverId !== serverId) throw new RpcError("environment_mismatch", `${u.host} is a different Melon Server`);
+  if (j.body.serverId !== serverId)
+    throw new RpcError("environment_mismatch", `${u.host} is a different Melon Server`, { kind: "wrong-server", presented: j.body.edPub, presentedServerId: j.body.serverId });
   return Date.now() - t0;
 }
 

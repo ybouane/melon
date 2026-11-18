@@ -433,7 +433,14 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     this.routeStatus.set(route.id, status);
     try {
       const target = await this.targetFor(route, allowSshBootstrap);
-      if (this.rec.serverId) await probeHello(target.baseUrl, this.rec.serverId, this.lc.timings.probeTimeoutMs);
+      if (this.rec.serverId)
+        await probeHello(target.baseUrl, this.rec.serverId, this.lc.timings.probeTimeoutMs).catch((e: RpcError) => {
+          // Reached over OUR SSH to the same host, a different Melon Server means that host's identity changed (reset,
+          // reinstall — or tampering). Report it as such; it is never re-pinned without the person's explicit trust.
+          if (route.kind === "ssh" && e.details?.kind === "wrong-server" && typeof e.details.presented === "string")
+            throw new RpcError("environment_mismatch", `${this.rec.sshHost} now runs a Melon Server with a different identity`, { kind: "key-changed", presented: e.details.presented });
+          throw e;
+        });
       this.routeStatus.set(route.id, { ...route, state: "healthy", latencyMs: Date.now() - t0, checkedAt: Date.now() });
       return target;
     } catch (e) {
