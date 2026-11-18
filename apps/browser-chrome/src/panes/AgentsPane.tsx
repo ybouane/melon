@@ -946,6 +946,11 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     }
     setMenuOpen(null);
   };
+  /** Effort: the default for new sessions, and for an open session from its next turn on. */
+  const changeEffort = (e: Effort) => {
+    setEffort(e);
+    if (activeRun && !creating) void client.call("agents.setEffort", { runId: activeRun, effort: e }).catch(() => {});
+  };
   const changePerm = (mode: string) => {
     setPermMode(mode);
     if (activeRun && !creating) void client.call("agents.setPermission", { runId: activeRun, mode }).catch(() => {});
@@ -1147,7 +1152,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const modelsLoading = !platformsLoaded || (!!activePlatform && detecting.has(activePlatform.id));
   const noModelsYet = modelsLoading && !curModel;
   const caps = modelCaps(curModel?.harness ?? activePlatform?.id, curModel);
-  const shownEffort = caps.efforts.includes(effort) ? effort : caps.efforts[caps.efforts.length - 1]!;
+  const ownEffort = !creating && current?.effort && isEffort(current.effort) ? current.effort : effort;
+  const shownEffort = caps.efforts.includes(ownEffort) ? ownEffort : caps.efforts[caps.efforts.length - 1]!;
   const needsSetup = creating && activePlatform && (!activePlatform.available || activePlatform.health?.auth === "unauthenticated");
   // While the setup card waits, notice an install or a sign-in finished elsewhere (the terminal the card opened) without
   // anyone pressing Check again: a cheap status poll, plus a look whenever this tab comes back to the front. A change
@@ -1476,7 +1482,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
               )}
               <div className="mln-pop__label">Reasoning effort</div>
               <div className="ag-effort">
-                <EffortSlider value={shownEffort} levels={caps.efforts} onChange={setEffort} />
+                <EffortSlider value={shownEffort} levels={caps.efforts} onChange={changeEffort} />
               </div>
               {caps.thinking && (
                 <button
