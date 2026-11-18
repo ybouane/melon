@@ -509,6 +509,7 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           adapter: harness as AgentRun["adapter"],
           model,
           permissionMode,
+          ...(typeof request.extra?.["effort"] === "string" ? { effort: request.extra["effort"] as string } : {}),
           cwd,
           state: "thinking",
           title: request.prompt.slice(0, 60),
@@ -635,6 +636,7 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
               extra: {
                 env: agentEnvSecrets(ctx.config.home),
                 permissionMode: run.permissionMode ?? "auto",
+                ...(run.effort ? { effort: run.effort } : {}),
                 ...(ssh ? { ssh, remotePath: run.cwd } : {}),
               },
             },
@@ -674,6 +676,16 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         // A session that isn't live right now (restored after a restart) takes the model when it resumes.
         instance?.setModel?.(spec.modelArg);
         run.model = model;
+        update(run);
+      },
+
+      "agents.setEffort": ({ runId, effort }) => {
+        const run = runs.get(runId);
+        if (!run) throw new RpcError("not_found", "That session is no longer available.");
+        if (!["low", "medium", "high", "xhigh", "max"].includes(effort)) throw new RpcError("invalid_params", "Unknown effort level.");
+        // A session that isn't live right now takes it when it resumes; a live one from its next turn.
+        instances.get(runId)?.setEffort?.(effort);
+        run.effort = effort;
         update(run);
       },
 

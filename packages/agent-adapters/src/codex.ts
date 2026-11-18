@@ -490,6 +490,11 @@ export class CodexAdapter implements AgentAdapter {
       .catch(() => this.send(text)); // the turn ended meanwhile (or can't be steered): run it next instead
   }
 
+  /** Codex takes the effort on every turn/start, so the next turn uses it. */
+  setEffort(effort: string): void {
+    this.effort = effort;
+  }
+
   setModel(model: string): void {
     this.model = model || undefined;
   }

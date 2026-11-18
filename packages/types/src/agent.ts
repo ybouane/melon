@@ -209,6 +209,8 @@ export interface AgentAdapter {
   steer?(text: string): void;
   /** Switch the model mid-session (best-effort). */
   setModel?(model: string): void;
+  /** Switch the reasoning effort mid-session, from the next turn on (best-effort). */
+  setEffort?(effort: string): void;
   /** Switch the permission mode mid-session (default|acceptEdits|plan|bypassPermissions|…). */
   setPermissionMode?(mode: string): void;
   respondToPermission(id: string, decision: PermissionDecision): void;
@@ -252,6 +254,8 @@ export interface AgentRun {
   model?: string;
   /** Current permission mode (default|acceptEdits|plan|bypassPermissions|…). */
   permissionMode?: string;
+  /** Reasoning effort (low|medium|high|xhigh|max), as picked at start or changed since. */
+  effort?: string;
   cwd: string;
   state: AgentState;
   title: string;

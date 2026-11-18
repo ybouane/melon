@@ -221,6 +221,7 @@ export class ClaudeAdapter implements AgentAdapter {
   private query: {
     interrupt(): Promise<void>;
     setModel(m?: string): Promise<void>;
+    applyFlagSettings?(s: Record<string, unknown>): Promise<void>;
     setPermissionMode(m: string): Promise<void>;
   } | null = null;
   // Pending permission resolvers keyed by the request id we surfaced to the UI. The closure already
@@ -436,6 +437,11 @@ export class ClaudeAdapter implements AgentAdapter {
 
   setModel(model: string): void {
     void this.query?.setModel(model);
+  }
+
+  setEffort(effort: string): void {
+    // The flag-settings layer is the SDK's mid-session switch (the CLI's own /effort uses the same setting).
+    void this.query?.applyFlagSettings?.({ effortLevel: effort })?.catch?.(() => {});
   }
 
   setPermissionMode(mode: string): void {

@@ -234,6 +234,7 @@ export interface RpcMethods {
   "agents.queued": { params: { runId: AgentRunId; id: string; action: "remove" | "steer" }; result: void };
   "agents.setModel": { params: { runId: AgentRunId; model: string }; result: void };
   "agents.setPermission": { params: { runId: AgentRunId; mode: string }; result: void };
+  "agents.setEffort": { params: { runId: AgentRunId; effort: string }; result: void };
 
   // ── search ──────────────────────────────────────────────────────────────────
   "search.query": {
