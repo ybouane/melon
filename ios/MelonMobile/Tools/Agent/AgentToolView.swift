@@ -1,22 +1,233 @@
 import SwiftUI
 import MelonKit
 
-/// The agent run as a conversation: bubbles, collapsible tool work, approvals, a composer and Stop.
+/// The agent run as a conversation: bubbles, collapsible tool work, approvals, a composer and Stop. A tab without a run
+/// (or after New Session) starts one here: model, reasoning effort, extended thinking and attachments, as on the desktop.
 struct AgentToolView: View {
     let ctx: ToolContext
+    @State private var runId: String?
+    @State private var catalog: AgentCatalog
+
+    init(ctx: ToolContext) {
+        self.ctx = ctx
+        _runId = State(initialValue: AgentTabRuns.run(for: ctx.tab.id) ?? ctx.tab.content.agentRunId)
+        _catalog = State(initialValue: AgentCatalog(session: ctx.session, spaceId: ctx.spaceId))
+    }
 
     var body: some View {
-        if let runId = ctx.tab.content.agentRunId {
-            AgentConversationView(model: AgentConversationModel(ctx: ctx, runId: runId))
-        } else {
-            StateView(symbol: "sparkles", title: "No Agent Run", message: "This agent tab hasn't started a conversation yet. Start it on \(ctx.computer).")
+        Group {
+            if let runId {
+                AgentConversationView(model: AgentConversationModel(ctx: ctx, runId: runId), catalog: catalog)
+                    .id(runId)
+            } else {
+                NewAgentSessionView(ctx: ctx, catalog: catalog) { id in
+                    AgentTabRuns.set(id, for: ctx.tab.id)
+                    runId = id
+                }
+            }
         }
+        .toolbar {
+            if runId != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("New Session", systemImage: "square.and.pencil") { runId = nil }
+                }
+            }
+        }
+        .task { await catalog.load() }
+    }
+}
+
+/// The run a tab shows when the phone started a new session in it (the desktop's tab keeps its own).
+enum AgentTabRuns {
+    private static let key = "melon.agentTabRuns"
+    static func run(for tabId: String) -> String? { (UserDefaults.standard.dictionary(forKey: key) as? [String: String])?[tabId] }
+    static func set(_ runId: String, for tabId: String) {
+        var all = (UserDefaults.standard.dictionary(forKey: key) as? [String: String]) ?? [:]
+        all[tabId] = runId
+        UserDefaults.standard.set(all, forKey: key)
+    }
+}
+
+/// Starts a session on the Space's computer.
+private struct NewAgentSessionView: View {
+    let ctx: ToolContext
+    let catalog: AgentCatalog
+    let started: (String) -> Void
+    @AppStorage("agent.model") private var storedModel = ""
+    @AppStorage("agent.effort") private var effort = "high"
+    @AppStorage("agent.thinking") private var thinking = true
+    @State private var prompt = ""
+    @State private var attachments: [AgentAttachment] = []
+    @State private var error: String?
+    @State private var starting = false
+    @FocusState private var focused: Bool
+
+    private var modelId: String? {
+        if let m = catalog.model(id: storedModel), catalog.provider(of: m.id)?.available ?? false { return m.id }
+        return catalog.providers.first(where: \.available)?.models.first(where: { $0.available && !$0.hidden })?.id
+            ?? (storedModel.isEmpty ? nil : storedModel)
+    }
+
+    var body: some View {
+        let caps = AgentCatalog.caps(for: catalog.model(id: modelId))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("New Agent", systemImage: "sparkles").font(.title2.weight(.semibold))
+                    Text("Runs on \(ctx.computer), in this Space's folder.").font(.subheadline).foregroundStyle(.secondary)
+                }
+                VStack(spacing: 0) {
+                    row("Model") {
+                        Menu {
+                            AgentModelMenuItems(catalog: catalog, selected: modelId) { storedModel = $0.id }
+                        } label: {
+                            HStack(spacing: 4) {
+                                if catalog.loading && catalog.providers.isEmpty { ProgressView().controlSize(.small) }
+                                Text(catalog.loading && catalog.providers.isEmpty ? "Finding models…" : catalog.label(for: modelId))
+                                Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
+                            }
+                        }
+                        .accessibilityLabel("Model, \(catalog.label(for: modelId))")
+                    }
+                    Divider().padding(.leading, 14)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Reasoning Effort").font(.subheadline)
+                        Picker("Reasoning Effort", selection: Binding(get: { caps.efforts.contains(effort) ? effort : caps.efforts.last ?? "high" },
+                                                                      set: { effort = $0 })) {
+                            ForEach(caps.efforts, id: \.self) { Text(AgentCatalog.effortTitle($0)).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    .padding(14)
+                    if caps.thinking {
+                        Divider().padding(.leading, 14)
+                        Toggle("Extended Thinking", isOn: $thinking).padding(14)
+                    }
+                }
+                .glassEffect(.regular, in: .rect(cornerRadius: 18, style: .continuous))
+                if let p = catalog.provider(of: modelId), !p.available {
+                    Label("\(p.label) isn't installed on \(ctx.computer). Install it there to use it.", systemImage: "exclamationmark.triangle")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if let e = error ?? catalog.error {
+                    Label(e, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
+                }
+            }
+            .padding(16)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            AgentComposerBar(text: $prompt, attachments: $attachments, error: $error, placeholder: "Ask the agent to…",
+                             busy: false, sending: starting, focused: $focused, send: start, stop: nil)
+        }
+        .onAppear { focused = true }
+    }
+
+    private func row(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
+        HStack {
+            Text(title).font(.subheadline)
+            Spacer()
+            content()
+        }
+        .padding(14)
+    }
+
+    private func start() {
+        guard let modelId, !starting else { return }
+        let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty || !attachments.isEmpty else { return }
+        let caps = AgentCatalog.caps(for: catalog.model(id: modelId))
+        let level = caps.efforts.contains(effort) ? effort : caps.efforts.last ?? "high"
+        starting = true
+        error = nil
+        Task {
+            defer { starting = false }
+            do {
+                let message = try await AgentAttachment.message(text, with: attachments, session: ctx.session, spaceId: ctx.spaceId)
+                var extra: [String: JSON] = ["permissionMode": "auto", "effort": .string(level)]
+                if caps.thinking { extra["thinking"] = .bool(thinking) }
+                let run = try await ctx.session.call("agents.start", [
+                    "spaceId": .string(ctx.spaceId), "model": .string(modelId),
+                    "request": ["cwd": ".", "prompt": .string(message), "extra": .object(extra)],
+                ])
+                guard let id = run["id"]?.string else { throw MelonKitError.server(code: "agent", message: "The agent didn't start.") }
+                attachments = []
+                prompt = ""
+                started(id)
+            } catch {
+                self.error = "Couldn't start the session: \(error.localizedDescription)"
+            }
+        }
+    }
+}
+
+/// The composer row shared by a new session and a conversation: attachments above, the paperclip, the field, and Send
+/// (Stop while the agent works and nothing is typed).
+private struct AgentComposerBar: View {
+    @Binding var text: String
+    @Binding var attachments: [AgentAttachment]
+    @Binding var error: String?
+    var placeholder: String
+    var busy: Bool
+    var sending: Bool
+    var focused: FocusState<Bool>.Binding
+    var send: () -> Void
+    var stop: (() -> Void)?
+
+    private var canSend: Bool { !(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty) && !sending }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            AttachmentStrip(attachments: $attachments)
+            GlassEffectContainer(spacing: 8) {
+                HStack(alignment: .bottom, spacing: 8) {
+                    AttachButton(attachments: $attachments, error: $error)
+                    TextField(placeholder, text: $text, axis: .vertical)
+                        .lineLimit(1...6)
+                        .focused(focused)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22, style: .continuous))
+                        .onKeyPress(.return, phases: .down) { press in
+                            // Return sends on a hardware keyboard; Shift-Return makes a new line.
+                            guard !press.modifiers.contains(.shift) else { return .ignored }
+                            send(); return .handled
+                        }
+                    if let stop, busy && text.isEmpty && attachments.isEmpty {
+                        Button(action: stop) {
+                            Image(systemName: "stop.fill").font(.body.weight(.bold)).frame(width: 46, height: 46)
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.tint(.red.opacity(0.5)).interactive(), in: .circle)
+                        .accessibilityLabel("Stop the agent")
+                        .keyboardShortcut(".", modifiers: .command)
+                    } else {
+                        Button(action: send) {
+                            Group {
+                                if sending { ProgressView() } else { Image(systemName: "arrow.up").font(.body.weight(.bold)) }
+                            }
+                            .frame(width: 46, height: 46)
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.tint(canSend ? Color.accentColor : nil).interactive(), in: .circle)
+                        .disabled(!canSend)
+                        .accessibilityLabel("Send")
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+        .padding(.top, 4)
     }
 }
 
 private struct AgentConversationView: View {
     @State var model: AgentConversationModel
+    let catalog: AgentCatalog
     @State private var draft = ""
+    @State private var attachments: [AgentAttachment] = []
+    @State private var attachError: String?
     @FocusState private var composerFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -54,43 +265,42 @@ private struct AgentConversationView: View {
 
     private var composer: some View {
         VStack(spacing: 6) {
-            StatusLine(state: model.state, lastTool: lastToolName)
-            GlassEffectContainer(spacing: 8) {
-                HStack(alignment: .bottom, spacing: 8) {
-                    TextField(model.isBusy ? "Queue a follow-up" : "Reply to the agent", text: $draft, axis: .vertical)
-                        .lineLimit(1...6)
-                        .focused($composerFocused)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22, style: .continuous))
-                        .onKeyPress(.return, phases: .down) { press in
-                            // Return sends on a hardware keyboard; Shift-Return makes a new line.
-                            guard !press.modifiers.contains(.shift) else { return .ignored }
-                            send(); return .handled
-                        }
-                    if model.isBusy && draft.isEmpty {
-                        Button { Task { await model.interrupt() } } label: {
-                            Image(systemName: "stop.fill").font(.body.weight(.bold)).frame(width: 46, height: 46)
-                        }
-                        .buttonStyle(.plain)
-                        .glassEffect(.regular.tint(.red.opacity(0.5)).interactive(), in: .circle)
-                        .accessibilityLabel("Stop the agent")
-                        .keyboardShortcut(".", modifiers: .command)
-                    } else {
-                        Button(action: send) {
-                            Image(systemName: "arrow.up").font(.body.weight(.bold)).frame(width: 46, height: 46)
-                        }
-                        .buttonStyle(.plain)
-                        .glassEffect(.regular.tint(draft.isEmpty ? nil : Color.accentColor).interactive(), in: .circle)
-                        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.sending)
-                        .accessibilityLabel("Send")
-                    }
-                }
+            HStack(spacing: 8) {
+                StatusLine(state: model.state, lastTool: lastToolName)
+                Spacer(minLength: 0)
+                modelChip
             }
+            .padding(.horizontal, 12)
+            if let e = attachError {
+                Label(e, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20)
+            }
+            AgentComposerBar(text: $draft, attachments: $attachments, error: $attachError,
+                             placeholder: model.isBusy ? "Queue a follow-up" : "Reply to the agent",
+                             busy: model.isBusy, sending: model.sending, focused: $composerFocused, send: send,
+                             stop: { Task { await model.interrupt() } })
         }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 8)
         .padding(.top, 4)
+    }
+
+    /// The session's model; picking another switches it from the next turn on.
+    private var modelChip: some View {
+        Menu {
+            AgentModelMenuItems(catalog: catalog, selected: model.modelId) { m in Task { await model.setModel(m.id) } }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "cpu").font(.caption2)
+                Text(catalog.label(for: model.modelId)).lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .bold))
+            }
+            .font(.caption.weight(.medium))
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .accessibilityLabel("Model, \(catalog.label(for: model.modelId))")
+        .accessibilityHint("Changes the model from the next turn")
     }
 
     private var lastToolName: String? {
@@ -100,8 +310,12 @@ private struct AgentConversationView: View {
 
     private func send() {
         let text = draft
+        let files = attachments
+        guard !(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty) else { return }
         draft = ""
-        Task { await model.send(text) }
+        attachments = []
+        attachError = nil
+        Task { await model.send(text, attachments: files) }
     }
 }
 
@@ -144,15 +358,28 @@ private struct EntryView: View {
 
     var body: some View {
         switch entry.kind {
-        case .user(let text):
+        case .user(let raw):
+            let (text, files) = Self.splitAttachments(raw)
             HStack {
                 Spacer(minLength: 48)
-                Text(text)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .background(Color.accentColor.opacity(0.22), in: .rect(cornerRadius: 18, style: .continuous))
-                    .textSelection(.enabled)
+                VStack(alignment: .trailing, spacing: 6) {
+                    if !text.isEmpty {
+                        Text(text)
+                            .padding(.horizontal, 14).padding(.vertical, 10)
+                            .background(Color.accentColor.opacity(0.22), in: .rect(cornerRadius: 18, style: .continuous))
+                            .textSelection(.enabled)
+                    }
+                    ForEach(files, id: \.path) { f in
+                        Label((f.path as NSString).lastPathComponent.replacingOccurrences(of: #"^\d+-"#, with: "", options: .regularExpression),
+                              systemImage: f.image ? "photo" : "doc")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(.quaternary.opacity(0.5), in: .capsule)
+                    }
+                }
             }
-            .accessibilityLabel("You: \(text)")
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("You: \(text)\(files.isEmpty ? "" : ", \(files.count) attached")")
         case .assistant(let text, let streaming):
             VStack(alignment: .leading, spacing: 4) {
                 MarkdownText(text)
@@ -160,7 +387,7 @@ private struct EntryView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         case .thinking(let text, let streaming):
-            Collapsible(symbol: "brain", title: streaming ? "Thinking…" : "Thought", subtitle: nil, startsOpen: false) {
+            Collapsible(symbol: "brain", title: streaming ? "Thinking…" : "Thought", subtitle: nil, startsOpen: streaming) {
                 Text(text).font(.callout.italic()).foregroundStyle(.secondary).textSelection(.enabled)
             }
         case .tool(_, let name, let summary, let result, let isError):
@@ -209,6 +436,23 @@ private struct EntryView: View {
         case .notice(let text):
             Text(text).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
         }
+    }
+}
+
+extension EntryView {
+    /// A message's text and the attachments it references (`[Attached image: …]` lines, as the desktop writes them).
+    static func splitAttachments(_ raw: String) -> (String, [(path: String, image: Bool)]) {
+        var files: [(path: String, image: Bool)] = []
+        var lines: [Substring] = []
+        for line in raw.split(separator: "\n", omittingEmptySubsequences: false) {
+            let l = line.trimmingCharacters(in: .whitespaces)
+            if l.hasPrefix("[Attached image: "), l.hasSuffix("]") { files.append((String(l.dropFirst(17).dropLast()), true)) }
+            else if l.hasPrefix("[Attached file: "), l.hasSuffix("]") { files.append((String(l.dropFirst(16).dropLast()), false)) }
+            else { lines.append(line) }
+        }
+        var text = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        if text == "(see attached image)" || text == "(see attached file)" { text = "" }
+        return (text, files)
     }
 }
 

@@ -76,13 +76,31 @@ final class AgentConversationModel {
 
     // MARK: Actions
 
-    func send(_ text: String) async {
+    func send(_ text: String, attachments: [AgentAttachment] = []) async {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return }
+        guard !t.isEmpty || !attachments.isEmpty else { return }
         sending = true
         defer { sending = false }
         // While a turn runs it is queued (the Core's default); the desktop shows the same queue.
-        do { try await conversation.send(t) } catch { note("Couldn't send: \(error.localizedDescription)") }
+        do {
+            let message = try await AgentAttachment.message(t, with: attachments, session: ctx.session, spaceId: ctx.spaceId)
+            try await conversation.send(message)
+        } catch { note("Couldn't send: \(error.localizedDescription)") }
+    }
+
+    /// The session's model (a change shows at once, before the Core confirms it).
+    var modelId: String? { pickedModel ?? conversation.run?.model }
+    private var pickedModel: String?
+
+    func setModel(_ id: String) async {
+        let before = pickedModel
+        pickedModel = id
+        do {
+            _ = try await ctx.session.call("agents.setModel", ["runId": .string(runId), "model": .string(id)])
+        } catch {
+            pickedModel = before
+            note("Couldn't change the model: \(error.localizedDescription)")
+        }
     }
 
     func interrupt() async {
