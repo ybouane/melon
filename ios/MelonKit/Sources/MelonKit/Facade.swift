@@ -346,6 +346,7 @@ public struct AgentRun: Codable, Hashable, Sendable, Identifiable {
     public var adapter: String
     public var model: String?
     public var permissionMode: String?
+    public var effort: String?
     public var cwd: String
     public var state: String
     public var title: String?

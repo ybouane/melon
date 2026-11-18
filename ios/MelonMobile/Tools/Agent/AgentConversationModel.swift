@@ -103,6 +103,21 @@ final class AgentConversationModel {
         }
     }
 
+    /// The session's reasoning effort (shown at once; the agent uses it from its next turn).
+    var effort: String? { pickedEffort ?? conversation.run?.effort }
+    private var pickedEffort: String?
+
+    func setEffort(_ e: String) async {
+        let before = pickedEffort
+        pickedEffort = e
+        do {
+            _ = try await ctx.session.call("agents.setEffort", ["runId": .string(runId), "effort": .string(e)])
+        } catch {
+            pickedEffort = before
+            note("Couldn't change the effort: \(error.localizedDescription)")
+        }
+    }
+
     func interrupt() async {
         do { try await conversation.interrupt() } catch { note(error.localizedDescription) }
     }

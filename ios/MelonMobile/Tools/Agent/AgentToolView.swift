@@ -283,14 +283,22 @@ private struct AgentConversationView: View {
         .padding(.top, 4)
     }
 
-    /// The session's model; picking another switches it from the next turn on.
+    /// The session's model and reasoning effort; a change applies from the next turn on.
     private var modelChip: some View {
-        Menu {
+        let caps = AgentCatalog.caps(for: catalog.model(id: model.modelId))
+        let level = model.effort.flatMap { caps.efforts.contains($0) ? $0 : nil } ?? caps.efforts.last ?? "high"
+        return Menu {
             AgentModelMenuItems(catalog: catalog, selected: model.modelId, onlyProvider: model.conversation.run?.adapter) { m in Task { await model.setModel(m.id) } }
+            Section("Reasoning Effort") {
+                Picker("Reasoning Effort", selection: Binding(get: { level }, set: { e in Task { await model.setEffort(e) } })) {
+                    ForEach(caps.efforts, id: \.self) { Text(AgentCatalog.effortTitle($0)).tag($0) }
+                }
+                .pickerStyle(.inline)
+            }
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "cpu").font(.caption2)
-                Text(catalog.label(for: model.modelId)).lineLimit(1)
+                Text("\(catalog.label(for: model.modelId)) · \(AgentCatalog.effortTitle(level))").lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .bold))
             }
             .font(.caption.weight(.medium))
