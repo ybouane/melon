@@ -2,14 +2,14 @@
  * The agent tool's view model: folds the normalized event stream into turns (a prompt, then the agent's text, its work
  * and any approvals), and describes each tool call the way a person would ("Edited harvest.ts +3 −1").
  */
-import type { AgentEvent, AgentImage, AgentQuestion } from "@melon/types";
+import type { AgentEvent, AgentFailure, AgentImage, AgentQuestion } from "@melon/types";
 
 export type ToolItem = { kind: "tool"; id: string; tool: string; args: unknown; result?: unknown; isError?: boolean; done: boolean; images?: AgentImage[] };
 /** The model's reasoning: `at`…`endAt` is how long it thought; `streaming` while it is still arriving. */
 export type ThoughtItem = { kind: "thought"; text: string; at?: number; endAt?: number; streaming?: boolean };
 
 export type Item =
-  | { kind: "msg"; role: "user" | "assistant" | "system"; text: string; streaming?: boolean; at?: number }
+  | { kind: "msg"; role: "user" | "assistant" | "system"; text: string; streaming?: boolean; at?: number; failure?: AgentFailure }
   | ToolItem
   | { kind: "perm"; id: string; question: string; args: unknown; reason?: string }
   | { kind: "plan"; steps: PlanStep[]; explanation?: string }
@@ -25,7 +25,7 @@ export interface PlanStep {
 
 export type Block =
   | { kind: "text"; text: string; streaming?: boolean }
-  | { kind: "system"; text: string }
+  | { kind: "system"; text: string; failure?: AgentFailure }
   /** Tool calls and the reasoning between them, in order. */
   | { kind: "work"; steps: Array<ToolItem | ThoughtItem> }
   | { kind: "perm"; id: string; question: string; args: unknown; reason?: string }
@@ -126,7 +126,7 @@ export function buildItems(events: AgentEvent[], resolvedPerms: Set<string>): { 
         // A full assistant message supersedes any streamed buffer for the same turn.
         if (e.role === "assistant") delta = "";
         else flushDelta();
-        items.push({ kind: "msg", role: e.role, text: e.text, at: e.at });
+        items.push({ kind: "msg", role: e.role, text: e.text, at: e.at, ...(e.failure ? { failure: e.failure } : {}) });
         break;
       case "tool_call":
         flushDelta();
@@ -263,7 +263,7 @@ export function buildTurns(items: Item[]): Turn[] {
     } else if (it.kind === "perm") {
       t.blocks.push({ kind: "perm", id: it.id, question: it.question, args: it.args, reason: it.reason });
     } else if (it.role === "system") {
-      t.blocks.push({ kind: "system", text: it.text });
+      t.blocks.push({ kind: "system", text: it.text, ...(it.failure ? { failure: it.failure } : {}) });
     } else {
       t.blocks.push({ kind: "text", text: it.text, streaming: it.streaming });
     }

@@ -17,6 +17,7 @@ import DOMPurify from "dompurify";
 import { useClient, useConnected, useCoreEvent } from "@melon/client";
 import type {
   AgentEvent,
+  AgentFailure,
   AgentImage,
   AgentQuestion,
   AgentRun,
@@ -1795,6 +1796,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           </div>
         ) : (
           <>
+            <FixContext.Provider value={{ platform: activePlatform, spaceId, recheck }}>
             <div className="ag-log" ref={logRef} onScroll={onLogScroll}>
               <div className="ag-column">
                 {turns.length === 0 && !busy && (
@@ -1828,6 +1830,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                 )}
               </div>
             </div>
+            </FixContext.Provider>
             <div className="ag-dock">
               <div className="ag-column">
                 {composerCard}
@@ -2129,7 +2132,7 @@ function BlockView(props: {
 }): ReactNode {
   const b = props.block;
   if (b.kind === "text") return <AssistantText text={b.text} streaming={b.streaming} onOpen={props.onOpen} />;
-  if (b.kind === "system") return <div className="ag-notice">{b.text}</div>;
+  if (b.kind === "system") return b.failure ? <FailureCard text={b.text} failure={b.failure} /> : <div className="ag-notice">{b.text}</div>;
   if (b.kind === "perm" && b.question === "ExitPlanMode")
     return <PlanReview id={b.id} plan={String((b.args as { plan?: unknown } | null)?.plan ?? "")} onRespond={props.onRespond} onOpen={props.onOpen} />;
   if (b.kind === "perm") return <Approval id={b.id} tool={b.question} args={b.args} reason={b.reason} onRespond={props.onRespond} />;
@@ -2812,6 +2815,51 @@ function CommitBar(props: {
   );
 }
 
+/** What a failure card needs to offer its fix: the session's provider and Space (a remote Space's terminal runs on
+ *  its host, so Sign In / Install / Update happen where the agent runs). */
+const FixContext = createContext<{ platform?: PlatformInfo; spaceId?: string; recheck?: () => void }>({});
+
+/** A turn that ended for a known reason: the plain explanation, the provider's own words, and the one-click fix. */
+function FailureCard({ text, failure }: { text: string; failure: AgentFailure }): ReactNode {
+  const { platform: pl, spaceId, recheck } = useContext(FixContext);
+  const client = useClient();
+  const [busy, setBusy] = useState(false);
+  const runInTerminal = (command: string) => {
+    window.open(toolURL("terminal", spaceId ? { spaceId, command } : { command }), "_blank");
+    recheck?.();
+  };
+  let fix: { label: string; run: () => void; title?: string } | null = null;
+  if (failure.action === "signin" && pl?.authHint) fix = { label: "Sign In", title: `Runs ${pl.authHint}`, run: () => runInTerminal(pl.authHint!) };
+  else if (failure.action === "install" && pl?.installHint)
+    fix = { label: pl.auth === "oauth" && pl.authHint ? "Install and Sign In" : "Install", title: `Runs ${pl.installHint}`, run: () => runInTerminal(installAndSignIn(pl)) };
+  else if (failure.action === "update" && pl?.updateHint) fix = { label: `Update ${pl.label}`, title: `Runs ${pl.updateHint}`, run: () => runInTerminal(pl.updateHint!) };
+  else if (failure.action === "reconnect" && spaceId)
+    fix = {
+      label: "Reconnect",
+      run: () => {
+        setBusy(true);
+        void client
+          .call("remote.connectSpace", { spaceId })
+          .catch(() => {})
+          .finally(() => setBusy(false));
+      },
+    };
+  const detail = failure.detail && !text.includes(failure.detail) ? failure.detail : null;
+  return (
+    <div className="ag-fail" role="alert">
+      <div className="ag-fail__body">
+        <div className="ag-fail__text">{text}</div>
+        {detail && <div className="ag-fail__detail">{detail}</div>}
+      </div>
+      {fix && (
+        <button className="mln-btn mln-btn--primary ag-fail__btn" title={fix.title} disabled={busy} onClick={fix.run}>
+          {busy ? "Connecting…" : fix.label}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** The account a provider's sign-in uses (its subscription). */
 const SUBSCRIPTION: Record<string, string> = { claude: "Claude", codex: "ChatGPT", cursor: "Cursor" };
 
@@ -3273,6 +3321,11 @@ const CSS = `
 .ag-prose th,.ag-prose td{border:1px solid var(--border);padding:4px 9px}
 .ag-caret{display:inline-block;width:7px;height:15px;margin-left:2px;vertical-align:text-bottom;border-radius:2px;background:var(--accent);animation:ag-blink 1s steps(2) infinite}
 @keyframes ag-blink{50%{opacity:0}}
+.ag-fail{align-self:stretch;display:flex;align-items:center;gap:12px;background:var(--bg-raised);border:1px solid color-mix(in srgb,var(--danger) 35%,transparent);border-radius:10px;padding:10px 12px;font-size:12.5px}
+.ag-fail__body{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.ag-fail__text{color:var(--text)}
+.ag-fail__detail{color:var(--text-muted);font-size:11.5px;font-family:var(--font-mono);overflow-wrap:anywhere}
+.ag-fail__btn{flex:none}
 .ag-notice{align-self:center;color:var(--text-muted);font-size:12px;background:var(--bg-raised);border-radius:8px;padding:5px 11px}
 .ag-copy{position:absolute;top:-4px;right:-30px;width:24px;height:24px;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:var(--text-faint);opacity:0;cursor:default;transition:opacity var(--dur) var(--ease),background var(--dur) var(--ease)}
 .ag-copy:hover{background:var(--bg-hover);color:var(--text)}
