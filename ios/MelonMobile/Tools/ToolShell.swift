@@ -19,11 +19,11 @@ struct ToolScreen: View {
     }
 }
 
-/// The trailing "Spaces" button every tool's bar carries: back to the drawer hub.
+/// The leading "Spaces" button every tool's bar carries: back to the drawer hub (where a browser's tabs button sits).
 struct SpacesToolbarButton: ToolbarContent {
     @Environment(AppModel.self) private var model
     var body: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
+        ToolbarItem(placement: .topBarLeading) {
             Button {
                 model.showDrawer()
             } label: {
