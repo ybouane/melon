@@ -107,6 +107,7 @@ final class AppModel: ObservableObject {
                 if up {
                     await self?.refresh()
                     await self?.showPendingSshPasswords()
+                    await PairingApprovals.showPending()   // deduplicated by request id across windows
                 }
             }
         }
@@ -236,6 +237,15 @@ final class AppModel: ObservableObject {
                let list = try? JSONDecoder().decode([RemoteConn].self, from: data) {
                 applyRemote(list)
             }
+        case "pairing.request":
+            // A new device used an invitation to this Mac and waits for approval (docs/REMOTE-PROTOCOL.md §6).
+            if let r = try? JSONDecoder().decode(PairingRequestInfo.self, from: payload) { PairingApprovals.present(r) }
+        case "pairing.resolved":
+            if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any], let id = obj["requestId"] as? String {
+                PairingApprovals.resolved(id)
+            }
+        case "remote.server":
+            NotificationCenter.default.post(name: .melonRemoteServer, object: nil)
         case "ssh.passwordRequest":
             // A connection to a host was refused and a password would get in: ask for it, the way ssh would in Terminal.
             if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
