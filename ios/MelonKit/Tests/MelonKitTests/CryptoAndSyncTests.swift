@@ -45,31 +45,20 @@ import Testing
 private let nodeSeed = Data((1...32).map { UInt8($0) })
 private let nodePub = "ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ"
 
-@Test func proofsMatchNode() throws {
-    let key = DeviceKey(privateKey: try Curve25519.Signing.PrivateKey(rawRepresentation: nodeSeed))
-    #expect(key.publicKey == nodePub)
-    let msg = Proofs.pair(environmentId: "env-1", token: "tok_abc", devicePublicKey: key.publicKey)
-    #expect(msg == "melon-pair|env-1|26cfed5080d011f7069c952bf630b4d33f9e445d61bd5336760217f08a4c6339|\(nodePub)")
-    // Node: crypto.sign(null, Buffer.from(msg), privateKey).toString('base64url')
-    let nodeSig = "85v8sw-DIFrTYKNu2fuwfzGkW5pp8neCxJ-FDJLtvdVSfZQZQ6GWWQg8PINHrnO37tE4QGqnkdQ0jZyW4VhnDQ"
-    #expect(Proofs.verify(publicKey: nodePub, message: msg, signature: nodeSig))
-    #expect(!Proofs.verify(publicKey: nodePub, message: msg + "x", signature: nodeSig))
-    #expect(Proofs.fingerprint(publicKey: nodePub) == "65b60673d6ed884bf01c2c222d82ada0740f29ac3355d6a925c81f17f47a27b8")
-    #expect(Proofs.session(environmentId: "e", deviceId: "d", nonce: "n") == "melon-session|e|d|n")
-}
-
-/// Swift's signature verified by Node (the Core's `verifyMessage`).
+/// Swift's Ed25519 signature verified by Node (the Core's `verifyMessage`), and the key derivation matching Node's.
 @Test func swiftSignatureVerifiesInNode() throws {
+    let id = DeviceIdentity(signing: try Curve25519.Signing.PrivateKey(rawRepresentation: nodeSeed), noiseStatic: .init(),
+                            encryption: .init(), deviceId: "AAAAAAAAAAAAAAAAAAAAAA")
+    #expect(id.publicKey == nodePub)
     guard let node = findNode() else { return }
-    let key = DeviceKey(privateKey: try Curve25519.Signing.PrivateKey(rawRepresentation: nodeSeed))
-    let msg = Proofs.session(environmentId: "env-1", deviceId: "dev-1", nonce: "nonce-1")
-    let sig = key.sign(msg)
+    let msg = "melon-grant/1\n{\"v\":1}"
+    let sig = id.sign(msg)
     let script = """
     const c=require('crypto');const [pub,msg,sig]=process.argv.slice(1);
     const k=c.createPublicKey({key:Buffer.concat([Buffer.from('302a300506032b6570032100','hex'),Buffer.from(pub,'base64url')]),format:'der',type:'spki'});
     process.stdout.write(String(c.verify(null,Buffer.from(msg),k,Buffer.from(sig,'base64url'))));
     """
-    let out = try run(node, ["-e", script, key.publicKey, msg, sig])
+    let out = try run(node, ["-e", script, id.publicKey, msg, sig])
     #expect(out == "true")
 }
 
@@ -146,56 +135,13 @@ func run(_ exe: String, _ args: [String], cwd: String? = nil) throws -> String {
 }
 
 @Test func sharesAndGrantsParse() throws {
-    let share = try #require(SyncMapper.share(["_id": "acc_1:S1", "ownerDeviceId": "dev_mac", "environmentId": "env-1", "state": "active", "epoch": 3]))
-    #expect(share.spaceId == "S1" && share.state == .active && share.epoch == 3)
+    let share = try #require(SyncMapper.share(["_id": "acc_1:S1", "ownerDeviceId": "dev_mac", "environmentId": "ms2_abc", "state": "active", "epoch": 3]))
+    #expect(share.spaceId == "S1" && share.state == .active && share.epoch == 3 && share.environmentId == "ms2_abc")
     let g = try #require(SyncMapper.grant([
-        "id": "g1", "spaceId": "S1", "environmentId": "env-1", "deviceId": "dev_phone", "state": "active",
-        "pairing": ["url": "melon-pair://10.0.0.2:43117?e=env-1&t=tok&fp=AB&s=https&tls=CD", "environmentId": "env-1",
-                    "fingerprint": "ab", "tlsFingerprint": "cd", "expiresAt": 1_900_000_000_000,
-                    "routes": [["kind": "lan", "url": "https://10.0.0.2:43117", "tlsFingerprint": "cd"],
-                               ["kind": "relay", "url": "wss://melon.surf/v1/connect/dial/env-1", "tlsFingerprint": "cd"]]],
+        "id": "g1", "spaceId": "S1", "environmentId": "ms2_abc", "deviceId": "dev_phone", "state": "active", "sealed": "Zm9v",
     ]))
-    #expect(g.pairing?.routes.count == 2 && g.pairing?.routes[1].kind == .relay)
-    let paired = try #require(SyncMapper.grant([
-        "grantId": "g2", "spaceId": "S2", "deviceId": "dev_phone", "state": "active",
-        "paired": ["deviceId": "core-dev-1", "environmentId": "env-1"],
-        "routes": [["kind": "tailscale", "url": "https://100.100.1.2:43117", "tlsFingerprint": "cd"]],
-    ]))
-    #expect(paired.pairing == nil && paired.paired?.deviceId == "core-dev-1" && paired.environmentId == "env-1")
-    #expect(paired.routes?.first?.kind == .tailscale)
+    #expect(g.sealed == "Zm9v" && g.environmentId == "ms2_abc")
     #expect(SyncMapper.grant(["id": "g3", "spaceId": "S3", "state": "pending", "deviceId": "d"])?.state == .pending)
-}
-
-@Test func pairingLinksParse() throws {
-    let l = try PairingLink(url: "melon-pair://192.168.1.4:43117?e=env-1&t=tok&fp=ABCD&tls=EF01&n=Mac&s=https")
-    #expect(l.environmentId == "env-1" && l.token == "tok" && l.fingerprint == "abcd" && l.tlsFingerprint == "ef01" && l.name == "Mac")
-    #expect(l.routes == [Route(kind: .lan, url: "https://192.168.1.4:43117", tlsFingerprint: "ef01")])
-    let r = try PairingLink(url: "melon-pair://relay?e=env-1&t=tok&fp=ab&tls=cd&r=wss%3A%2F%2Fmelon.surf%2Fv1%2Fconnect%2Fdial%2Fenv-1")
-    #expect(r.routes == [Route(kind: .relay, url: "wss://melon.surf/v1/connect/dial/env-1", tlsFingerprint: "cd")])
-    let t = try PairingLink(url: "melon-pair://100.101.2.3:9?e=e&t=t&fp=f&s=http")
-    #expect(t.routes.first?.kind == .tailscale && t.routes.first?.url == "http://100.101.2.3:9")
-    #expect(throws: MelonKitError.self) { try PairingLink(url: "melon-pair://h?e=e&fp=f") }
-}
-
-@Test func endpointsRefuseDowngrades() {
-    let r = Route(kind: .lan, url: "x", tlsFingerprint: nil)
-    #expect(throws: MelonKitError.self) { try Endpoint(base: URL(string: "http://192.168.1.4:1")!, pin: nil, route: r) }
-    #expect(throws: MelonKitError.self) { try Endpoint(base: URL(string: "https://192.168.1.4:1")!, pin: nil, route: r) }
-    #expect((try? Endpoint(base: URL(string: "http://127.0.0.1:1")!, pin: nil, route: r)) != nil)
-    #expect((try? Endpoint(base: URL(string: "https://192.168.1.4:1")!, pin: "ab", route: r)) != nil)
-}
-
-@Test func identityPinningFollowsSignedRotation() throws {
-    let old = Curve25519.Signing.PrivateKey(), new = Curve25519.Signing.PrivateKey()
-    let oldPub = B64U.encode(old.publicKey.rawRepresentation), newPub = B64U.encode(new.publicKey.rawRepresentation)
-    let oldFp = Proofs.fingerprint(publicKey: oldPub)!, newFp = Proofs.fingerprint(publicKey: newPub)!
-    let sig = B64U.encode(try old.signature(for: Data(Proofs.rotation(environmentId: "e", newPublicKey: newPub).utf8)))
-    let doc = try #require(IdentityDoc(["environmentId": "e", "publicKey": .string(newPub), "fingerprint": .string(newFp),
-                                        "protocol": ["version": 1, "min": 1],
-                                        "rotation": ["previousPublicKey": .string(oldPub), "signature": .string(sig)]]))
-    #expect(try doc.check(environmentId: "e", fingerprint: oldFp) == newFp)
-    #expect(throws: MelonKitError.self) { try doc.check(environmentId: "other", fingerprint: oldFp) }
-    #expect(throws: MelonKitError.self) { try doc.check(environmentId: "e", fingerprint: String(repeating: "0", count: 64)) }
 }
 
 // MARK: - Agent folding
