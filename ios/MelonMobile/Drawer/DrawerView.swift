@@ -355,12 +355,13 @@ enum EnvironmentStatusText {
         case .connecting: "Connecting…"
         case .connected(let route):
             switch route {
-            case .lan: "Connected"
-            case .tailscale: "Connected via Tailscale"
-            case .relay: "Connected via Melon Cloud"
+            case .direct: "Connected"
+            case .tunnel: "Connected over the internet"
             }
         case .offline: "Offline"
         case .revoked: "Access removed"
+        case .keyChanged: "Identity changed"
+        case .needsPairing: "Pair again"
         }
     }
 }
@@ -439,6 +440,8 @@ struct SpaceMenu: View {
         case .connecting, .requestingAccess: "clock"
         case .offline: "moon.zzz"
         case .revoked, .notShared: "xmark.circle"
+        case .keyChanged: "exclamationmark.shield"
+        case .needsPairing: "qrcode.viewfinder"
         }
     }
 }

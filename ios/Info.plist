@@ -30,6 +30,7 @@
 			<string>surf.melon.mobile.pair</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
+				<string>melon</string>
 				<string>melon-pair</string>
 			</array>
 		</dict>

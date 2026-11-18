@@ -100,3 +100,25 @@ nonisolated final class DemoTerminal: TerminalStream, @unchecked Sendable {
     func resize(cols: Int, rows: Int) async {}
     func close() { lock.withLock { continuation?.finish() } }
 }
+
+/// Paired servers for `MELON_DEMO=1`: one reachable, one whose identity key changed (the warning), one from an older Melon.
+@MainActor
+enum DemoServers {
+    static let all: [PairedServer] = [
+        PairedServer(id: "ms2_demostudio", name: "Yassine's MacBook Pro", fingerprint: "k3vq-m7tx-p2aa-x9fd-41lm-qe2u-zz7c-b8wn",
+                     addresses: [MelonKit.Route(kind: .direct, url: "ws://192.168.1.24:43117", source: .lease),
+                                 MelonKit.Route(kind: .tunnel, url: "wss://quiet-river-1234.trycloudflare.com", source: .lease)],
+                     spaceIds: ["melon", "web"]),
+        PairedServer(id: "ms2_demobuild", name: "build-box", fingerprint: "a7d2-9kq4-mm3x-t6ue-pp0c-3hzn-w2rj-x8vb", keyChanged: true,
+                     addresses: [MelonKit.Route(kind: .tunnel, url: "wss://bright-owl-77.trycloudflare.com", source: .pairing)], spaceIds: ["server"]),
+        PairedServer(id: "env-legacy-demo", name: "Old iMac", fingerprint: nil, needsPairing: true),
+    ]
+
+    static func status(_ id: String) -> EnvironmentStatus {
+        switch id {
+        case "ms2_demostudio": .connected(route: .direct)
+        case "ms2_demobuild": .keyChanged
+        default: .needsPairing
+        }
+    }
+}

@@ -114,6 +114,14 @@ struct ToolShell: View {
             StateView(symbol: "hand.raised", title: "Access Removed",
                       message: "This phone no longer has access to \(spaceName). Turn on sync for it again on \(computer).",
                       actionTitle: "Try Again") { retry() }
+        case .keyChanged:
+            StateView(symbol: "exclamationmark.shield", title: "Server Identity Changed",
+                      message: "The server running \(spaceName) answered with a different identity key than the one this phone trusts, so Melon stopped connecting. Check the server, then pair again.",
+                      actionTitle: "Review") { model.sheet = .settings }
+        case .needsPairing:
+            StateView(symbol: "qrcode.viewfinder", title: "Pair Again",
+                      message: "This phone was paired with \(computer) by an older Melon. Create a new pairing code there and scan it.",
+                      actionTitle: "Pair") { model.sheet = .pair(nil) }
         case .notShared:
             if let error {
                 StateView(symbol: "icloud.slash", title: "Not Available", message: error, actionTitle: "Try Again") { retry() }
@@ -170,6 +178,8 @@ private struct ConnectionBanner: View {
         case .requestingAccess: "Waiting for access…"
         case .offline: "\(computer) is offline"
         case .revoked: "Access removed"
+        case .keyChanged: "Server identity changed"
+        case .needsPairing: "Pair this phone again"
         }
     }
 }

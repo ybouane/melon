@@ -99,7 +99,7 @@ final class DemoSpaceDirectory: SpaceDirectory {
             SyncedTab(id: "w6", spaceId: "web", content: .web(url: "https://en.wikipedia.org/wiki/Watermelon"), title: "Watermelon — Wikipedia", order: 2),
         ]
         splits = ["sp1": SplitLayout(id: "sp1", spaceId: "melon", tree: .split(vertical: false, children: [.leaf(tabId: "t3"), .leaf(tabId: "w2")], fractions: [0.5, 0.5]))]
-        statuses = ["melon": .connected(route: .lan), "web": .connected(route: .relay), "server": .offline("Yassine's MacBook Pro is asleep.")]
+        statuses = ["melon": .connected(route: .direct), "web": .connected(route: .tunnel), "server": .keyChanged]
     }
 
     func tabs(in spaceId: String) -> [SyncedTab] { allTabs.filter { $0.spaceId == spaceId }.sorted { $0.order < $1.order } }
@@ -123,7 +123,11 @@ final class DemoSpaceDirectory: SpaceDirectory {
 
     func status(for spaceId: String) -> EnvironmentStatus { statuses[spaceId] ?? .notShared }
     func session(for spaceId: String) async throws -> RemoteSession {
-        if case .offline(let why) = status(for: spaceId) { throw MelonKitError.offline(why) }
+        switch status(for: spaceId) {
+        case .offline(let why): throw MelonKitError.offline(why)
+        case .keyChanged: throw MelonKitError.identityMismatch
+        default: break
+        }
         return demoSession
     }
     func reconnectAll() async {}

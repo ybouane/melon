@@ -2,7 +2,9 @@ import SwiftUI
 import AVFoundation
 import MelonKit
 
-/// Pair with a computer from a `melon-pair://` link: scanned (QR), pasted, or opened from another app.
+/// Pair with a Melon Server from a `melon://pair?v=2&…` link: scanned (QR), pasted, or opened from another app. The link's
+/// identity is verified, the phone connects with its invitation, and (unless it was pre-approved) waits while another
+/// device approves it, showing the phone's short fingerprint so both screens can be compared.
 struct PairView: View {
     var initialLink: String?
     var embedded = false
@@ -11,18 +13,27 @@ struct PairView: View {
     @State private var link = ""
     @State private var phase: Phase = .scanning
     @State private var cameraDenied = false
+    @State private var serverName: String?
+    @State private var task: Task<Void, Never>?
 
-    enum Phase: Equatable { case scanning, pairing, paired, failed(String) }
+    enum Phase: Equatable {
+        case scanning, connecting
+        case waiting(words: String, fingerprint: String, expiresAt: Date?)
+        case paired(String)
+        case failed(String)
+    }
 
     var body: some View {
         let content = VStack(spacing: 18) {
             switch phase {
             case .scanning:
                 scanner
-            case .pairing:
-                StateView(symbol: "link", title: "Pairing…", message: "Checking the computer's identity.", progress: true)
-            case .paired:
-                StateView(symbol: "checkmark.circle.fill", title: "Paired", message: "Its synced Spaces are now available in the drawer.",
+            case .connecting:
+                StateView(symbol: "lock.shield", title: "Connecting…", message: "Checking \(serverName ?? "the server")'s identity.", progress: true)
+            case .waiting(let words, let fingerprint, let expiresAt):
+                PairingWaitView(serverName: serverName, words: words, fingerprint: fingerprint, expiresAt: expiresAt) { cancel() }
+            case .paired(let name):
+                StateView(symbol: "checkmark.circle.fill", title: "Paired", message: "This phone can now open \(name)'s Spaces.",
                           actionTitle: "Done") { close() }
             case .failed(let why):
                 StateView(symbol: "exclamationmark.triangle", title: "Couldn't Pair", message: why, actionTitle: "Try Again") {
@@ -30,17 +41,19 @@ struct PairView: View {
                 }
             }
         }
-        .navigationTitle("Pair a Computer")
+        .animation(.smooth, value: phase)
+        .navigationTitle("Pair a Server")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             if let initialLink, !initialLink.isEmpty { pair(initialLink) }
         }
+        .onDisappear { task?.cancel() }
 
         if embedded {
             content
         } else {
             NavigationStack {
-                content.toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+                content.toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { task?.cancel(); dismiss() } } }
             }
         }
     }
@@ -53,7 +66,7 @@ struct PairView: View {
                                            description: Text("Allow camera access in Settings to scan, or paste the link below."))
                 } else {
                     QRScannerView { code in
-                        if code.lowercased().hasPrefix("melon-pair://") { pair(code) }
+                        if PairLink.looksLikeLink(code) || code.lowercased().hasPrefix("melon-pair://") { pair(code) }
                     } denied: {
                         cameraDenied = true
                     }
@@ -68,14 +81,14 @@ struct PairView: View {
             .padding(.horizontal, 20)
             .accessibilityLabel("Camera viewfinder for the pairing code")
 
-            Text("In Melon on your computer, open Settings › Devices › Pair a Phone and point the camera at the code.")
+            Text("In Melon on your computer, open Settings › Devices › Pair a Device and point the camera at the code.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 28)
 
             HStack(spacing: 10) {
-                TextField("Or paste a melon-pair:// link", text: $link)
+                TextField("Or paste a melon://pair link", text: $link)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
@@ -83,9 +96,10 @@ struct PairView: View {
                     .frame(minHeight: 48)
                     .glassEffect(.regular.interactive(), in: .capsule)
                     .onSubmit { pair(link) }
+                    .accessibilityIdentifier("pair-link-field")
                 Button("Pair") { pair(link) }
                     .buttonStyle(.glassProminent)
-                    .disabled(!link.lowercased().hasPrefix("melon-pair://"))
+                    .disabled(!PairLink.looksLikeLink(link))
             }
             .padding(.horizontal, 20)
             Spacer(minLength: 0)
@@ -94,27 +108,132 @@ struct PairView: View {
     }
 
     private func pair(_ url: String) {
-        guard phase != .pairing else { return }
+        switch phase {
+        case .connecting, .waiting: return
+        default: break
+        }
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.lowercased().hasPrefix("melon-pair://") else { phase = .failed("That isn't a Melon pairing link."); return }
-        phase = .pairing
+        if trimmed.lowercased().hasPrefix("melon-pair://") {
+            phase = .failed("This code is from an older Melon. Update Melon on the computer, then create a new pairing code.")
+            return
+        }
+        guard PairLink.looksLikeLink(trimmed) else { phase = .failed("That isn't a Melon pairing link."); return }
+        if model.isDemo { return demoPair() }
+        let parsed: PairLink
+        do { parsed = try PairLink(trimmed) } catch { phase = .failed(error.localizedDescription); return }
+        serverName = parsed.name
+        phase = .connecting
         Haptics.tap()
-        Task {
+        task = Task {
             do {
                 guard let hub = model.services?.environments else { throw MelonKitError.cloudUnavailable }
-                try await hub.pair(url: trimmed)
+                let server = try await hub.pair(url: trimmed) { p in
+                    switch p {
+                    case .connecting: phase = .connecting
+                    case .waitingForApproval(let words, let fp, let exp): phase = .waiting(words: words, fingerprint: fp, expiresAt: exp)
+                    case .paired: break
+                    }
+                }
                 Haptics.success()
-                phase = .paired
+                phase = .paired(server.name)
                 await model.directory.refresh()
+            } catch is CancellationError {
+                phase = .scanning
             } catch {
-                phase = .failed(error.localizedDescription)
+                phase = Task.isCancelled ? .scanning : .failed(error.localizedDescription)
             }
         }
+    }
+
+    /// `MELON_DEMO=1`: walk the screens without a server (`MELON_DEMO_PAIR_HOLD=1` stays on the waiting screen).
+    private func demoPair() {
+        serverName = "Yassine's MacBook Pro"
+        phase = .connecting
+        task = Task {
+            try? await Task.sleep(for: .milliseconds(800))
+            guard !Task.isCancelled else { return }
+            phase = .waiting(words: "k3vq m7tx p2aa", fingerprint: "k3vq-m7tx-p2aa-x9fd-41lm-qe2u-zz7c-b8wn",
+                             expiresAt: .now.addingTimeInterval(600))
+            if ProcessInfo.processInfo.environment["MELON_DEMO_PAIR_HOLD"] == "1" { return }
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            phase = .paired("Yassine's MacBook Pro")
+        }
+    }
+
+    private func cancel() {
+        task?.cancel()
+        task = nil
+        phase = .scanning
     }
 
     private func close() {
         model.pendingPairURL = nil
         dismiss()
+    }
+}
+
+/// "Waiting for approval on another device": the phone's short fingerprint words, to compare with the approval prompt.
+struct PairingWaitView: View {
+    var serverName: String?
+    var words: String
+    var fingerprint: String
+    var expiresAt: Date?
+    var cancel: () -> Void
+
+    var body: some View {
+        VStack(spacing: 22) {
+            Spacer(minLength: 0)
+            Image(systemName: "person.badge.clock")
+                .font(.system(size: 46, weight: .regular))
+                .symbolEffect(.pulse, options: .repeating)
+                .foregroundStyle(.tint)
+                .frame(width: 92, height: 92)
+                .glassEffect(.regular, in: .circle)
+                .accessibilityHidden(true)
+            VStack(spacing: 8) {
+                Text("Waiting for Approval")
+                    .font(.title2.weight(.semibold))
+                Text("Approve this phone in Melon on another device that already has access\(serverName.map { " to \($0)" } ?? "").")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            VStack(spacing: 10) {
+                Text("Check that it shows")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 14) {
+                    ForEach(Array(words.split(separator: " ").enumerated()), id: \.offset) { _, w in
+                        Text(w.uppercased())
+                            .font(.system(.title2, design: .monospaced).weight(.semibold))
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Fingerprint words: \(words.map { String($0) }.joined(separator: " "))")
+                .accessibilityIdentifier("pair-fingerprint-words")
+                Text(fingerprint)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            .padding(.vertical, 20)
+            .padding(.horizontal, 24)
+            .frame(maxWidth: .infinity)
+            .glassEffect(.regular, in: .rect(cornerRadius: 26, style: .continuous))
+            if let expiresAt {
+                Text("The code expires in \(expiresAt, style: .timer)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            Button("Cancel", role: .cancel, action: cancel)
+                .buttonStyle(.glass)
+                .controlSize(.large)
+        }
+        .padding(24)
+        .accessibilityIdentifier("pair-waiting")
     }
 }
 

@@ -471,7 +471,7 @@ final class AppModel {
     }
 
     func handle(url: URL) {
-        if url.scheme == "melon-pair" {
+        if url.scheme == "melon-pair" || (url.scheme == "melon" && url.host() == "pair") {
             pendingPairURL = url.absoluteString
             isDrawerPresented = false
             sheet = .pair(url.absoluteString)
