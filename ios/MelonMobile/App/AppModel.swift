@@ -51,6 +51,8 @@ final class AppModel {
         willSet {
             guard newValue && !isDrawerPresented else { return }
             snapshotCurrentPage()
+            // A mini app's keyboard (terminal, agent composer, a page's field) goes away with the switcher up.
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             // Catch up with Spaces switched on (or off) for sync elsewhere since the last round, not up to a minute later.
             Task { await directory.refresh() }
         }
