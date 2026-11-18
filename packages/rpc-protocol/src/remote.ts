@@ -6,20 +6,22 @@
  */
 
 /** Wire protocol version spoken by this build, and the oldest peer it still interoperates with. */
-export const REMOTE_PROTOCOL_VERSION = 1;
-export const REMOTE_MIN_PROTOCOL_VERSION = 1;
+export const REMOTE_PROTOCOL_VERSION = 2;
+export const REMOTE_MIN_PROTOCOL_VERSION = 2;
 
 /** Optional features a Core advertises in `/v1/identity` so clients negotiate instead of assuming. */
 export const CORE_CAPABILITIES = [
-  "rpc.http",
+  "secure.noise",
   "rpc.ws",
   "rpc.deadlines",
   "rpc.cancel",
   "events.replay",
   "agents.durable",
   "pty.persistent",
-  "pairing",
+  "pairing.approval",
   "ports.forward",
+  "pty.flow",
+  "endpoint.lease",
 ] as const;
 export type CoreCapability = (typeof CORE_CAPABILITIES)[number];
 
@@ -73,6 +75,7 @@ export type Scope =
   | "mcp"
   | "secrets"
   | "ports"
+  | "devices"
   | "admin";
 export const ALL_REMOTE_SCOPES: Scope[] = [
   "spaces",
@@ -139,15 +142,54 @@ export interface SessionInfo {
 }
 
 export interface DeviceInfo {
+  /** The server's row id for this device (stable; what revocation and permission calls take). */
   deviceId: string;
+  /** The id the device chose for itself (protocol v2). */
+  clientId?: string;
   name: string;
+  platform?: string;
+  /** Ed25519 identity key (raw, base64url). */
   publicKey: string;
+  /** X25519 key grants are sealed to (protocol v2). */
+  encPublicKey?: string;
+  /** Human-comparable fingerprint of the identity key. */
+  fingerprint?: string;
   scopes: Scope[];
   /** Space ids this device may touch; absent = unrestricted (every pairing made before Melon Mobile). */
   spaces?: string[];
   createdAt: number;
   lastSeenAt: number;
   revokedAt?: number;
+  /** Who approved it: a device row id, `ssh-bootstrap`, `admin-cli`, `legacy`. */
+  approvedBy?: string;
+  /** Live secure sessions right now. */
+  online?: number;
+}
+
+/** A device waiting for approval (it used a valid invitation; an authorized device must accept or deny it). */
+export interface PairingRequest {
+  requestId: string;
+  name: string;
+  platform: string;
+  publicKey: string;
+  fingerprint: string;
+  /** Six words both screens show, for comparing at a glance. */
+  words: string;
+  /** What the invitation offered; the approver may narrow it. */
+  scopes: Scope[];
+  spaces?: string[];
+  expiresAt: number;
+}
+
+/** A pairing invitation (QR / link). The secret is shown once and stored only as a hash. */
+export interface Invitation {
+  id: string;
+  /** `melon://pair?v=2&…` — everything a device needs, no cloud involved. */
+  link: string;
+  expiresAt: number;
+  scopes: Scope[];
+  spaces?: string[];
+  preApproved: boolean;
 }
 
 /** One way a granted device can reach the environment (Melon Mobile). */
@@ -192,7 +234,9 @@ export interface WsWelcome {
 
 // ── Connection-manager (client side) types, surfaced to the shell via `remote.*` RPC ─────────────
 
-export type RouteKind = "lan" | "vpn" | "ssh" | "relay" | "local";
+/** `direct` = LAN/Tailscale, `tunnel` = Cloudflare Quick Tunnel, `ssh` = an `ssh -L` forward this device sets up. The
+ *  v1 kinds (`lan`, `vpn`, `relay`) still decode; `lan`/`vpn` are treated as `direct`, `relay` is dropped. */
+export type RouteKind = "direct" | "tunnel" | "ssh" | "local" | "lan" | "vpn" | "relay";
 export type RouteState = "unknown" | "probing" | "healthy" | "unhealthy" | "denied";
 
 export interface RouteConfig {
@@ -201,13 +245,11 @@ export interface RouteConfig {
   /** Lower = preferred. Users reorder routes; the supervisor walks them in this order. */
   priority: number;
   enabled: boolean;
-  /** `https://host:port` for lan/vpn/relay; the ssh alias for `ssh`. */
+  /** `ws(s)://host[:port]` base for direct/tunnel; the ssh alias for `ssh`. */
   url?: string;
   sshHost?: string;
-  /** SHA-256 hex of the TLS cert to pin (lan/vpn self-signed). */
-  tlsFingerprint?: string;
-  /** Explicit opt-in for plaintext http on a non-loopback route. Off by default. */
-  allowInsecure?: boolean;
+  /** Where the URL came from: a pairing link, a signed lease (and its generation), or typed by hand. */
+  source?: "pairing" | "lease" | "manual" | "ssh";
 }
 
 export interface RouteStatus extends RouteConfig {
@@ -267,4 +309,32 @@ export interface ConnectStatus {
   hostname?: string;
   tunnel?: "stopped" | "starting" | "running" | "error";
   error?: string;
+}
+
+// ── protocol v2: endpoints, tunnel, settings ───────────────────────────────────────────────────────────
+
+/** A server-signed statement of where it can be reached (docs/REMOTE-PROTOCOL.md §7). */
+export interface SignedServerEndpoint {
+  v: 1;
+  serverId: string;
+  generation: number;
+  issuedAt: number;
+  expiresAt: number;
+  urls: { kind: "tunnel" | "direct"; url: string }[];
+  sig: string;
+}
+
+export interface TunnelStatusInfo {
+  state: "stopped" | "starting" | "running" | "restarting" | "error";
+  url?: string;
+  since?: number;
+  restarts: number;
+  error?: string;
+}
+
+export interface RemoteSettingsInfo {
+  tunnel: boolean;
+  direct: boolean;
+  directPort?: number;
+  publish: boolean;
 }

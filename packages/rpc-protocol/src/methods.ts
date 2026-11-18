@@ -38,13 +38,16 @@ import type {
   TerminalSession,
 } from "@melon/types";
 import type {
-  ConnectStatus,
   DeviceInfo,
   EnvironmentSummary,
-  GrantPairing,
+  Invitation,
+  PairingRequest,
+  RemoteSettingsInfo,
   RouteConfig,
   ServiceStatus,
+  SignedServerEndpoint,
   SpaceConnection,
+  TunnelStatusInfo,
 } from "./remote.js";
 
 export interface RpcMethods {
@@ -322,45 +325,57 @@ export interface RpcMethods {
     params: { environmentId?: string; action: "install" | "uninstall" | "start" | "stop" | "restart" | "status" };
     result: ServiceStatus;
   };
-  /** This Core as an environment: mint a one-time pairing URL (+ QR SVG) for another device. */
-  "remote.pairingCreate": {
-    params: { ttlSec?: number; scopes?: string[] };
-    result: { url: string; token: string; expiresAt: number; qrSvg: string };
+  /** Re-point a paired server at a new address without re-pairing (a `melon://pair` link, a signed lease or a URL):
+   *  the identity stays pinned; only the transport changes. */
+  "remote.updateAddress": { params: { environmentId: string; link: string }; result: EnvironmentSummary };
+  /** The person verified (out of band) that a server's new identity key is legitimate: pin it. Never automatic. */
+  "remote.acceptIdentity": { params: { environmentId: string; edPub: string }; result: EnvironmentSummary };
+
+  /** Local shell only: the app's Melon Cloud session (official builds). Enables cloud discovery of servers and, while a
+   *  synced Space uses them, registering and publishing their addresses. `null` = signed out / sync off. */
+  "remote.cloudSession": {
+    params: { url: string; accessToken: string; version: string; buildKey?: string; publishLocal: boolean } | { signedOut: true };
+    result: { discovery: boolean; publishing: string[] };
   };
-  /** Allow/stop direct LAN/VPN access to THIS Core (binds beyond loopback only when enabled). */
-  "remote.exposure": {
-    params: { enable?: boolean; host?: string; port?: number };
-    result: { enabled: boolean; host: string; port: number; urls: string[]; tlsFingerprint?: string };
+
+  // ── this Core as a Melon Server (shell only) ─────────────────────────────────────────────────────────
+  /** Remote access to this machine: Cloudflare Quick Tunnel and/or direct LAN listening (persisted). */
+  "remote.access": {
+    params: { tunnel?: boolean; direct?: boolean; directPort?: number };
+    result: { settings: RemoteSettingsInfo; tunnel: TunnelStatusInfo; endpoint: SignedServerEndpoint; listening: boolean };
   };
-  "remote.devices": { params: Record<string, never>; result: DeviceInfo[] };
-  "remote.revokeDevice": { params: { deviceId: string }; result: void };
-  "remote.rotateKeys": { params: Record<string, never>; result: { fingerprint: string } };
-  /** Melon Mobile (local shell only): give the device holding `devicePublicKey` access to ONE Space of this
-   *  environment. A device already paired with that key just gets the Space added; otherwise a one-time pairing
-   *  bound to the key and restricted to the Space is minted (with every route this Core can be reached on). */
-  "remote.grantSpaceAccess": {
-    params: { spaceId: string; devicePublicKey: string; deviceName: string };
-    result: { paired: true; deviceId: string } | { pairing: GrantPairing };
+  /** This server's current signed endpoint lease (also answered to paired devices: peer discovery). */
+  "remote.endpoint": { params: Record<string, never>; result: SignedServerEndpoint };
+  /** A statement signed by this server for registering it with a Melon Cloud account. */
+  "remote.attest": { params: { accountId: string }; result: { serverId: string; edPub: string; issuedAt: number; signature: string } };
+  /** Publish this server's leases to Melon Cloud with a server-scoped credential, or stop (`cloud: null`). */
+  "remote.discovery": {
+    params: { cloud: { url: string; serverToken: string } | null };
+    result: { publishing: string[] };
   };
   /** Remove a Space from the given devices (every Space-restricted device when omitted). A device left with no
-   *  Space is revoked; affected sockets close at once. */
+   *  Space is revoked; affected sessions close at once. */
   "remote.revokeSpaceAccess": { params: { spaceId: string; deviceIds?: string[] }; result: { revoked: string[] } };
-  /** Local shell only: hand the shell's Melon Cloud session to this Core's in-app relay host (idempotent). */
-  "remote.cloudCredentials": {
-    params: { url: string; accessToken: string; version: string; buildKey?: string };
-    result: { registered: boolean; state: string; environmentId: string; dialUrl?: string; error?: string };
+
+  // ── device authorization (the server is the only authority; needs the `devices` permission) ──────────
+  "devices.list": { params: Record<string, never>; result: DeviceInfo[] };
+  "devices.rename": { params: { deviceId: string; name: string }; result: void };
+  "devices.setPermissions": { params: { deviceId: string; scopes: string[]; spaces?: string[] | null }; result: void };
+  "devices.revoke": { params: { deviceId: string }; result: void };
+  /** Authorize a device by its keys before it connects (approving an access request that arrived through Melon Cloud). */
+  "devices.preauthorize": {
+    params: { edPub: string; clientId?: string; encPub?: string; name: string; platform?: string; scopes?: string[]; spaces?: string[] };
+    result: DeviceInfo;
   };
-  // Melon Connect (optional cloud control plane)
-  "remote.connectStatus": { params: Record<string, never>; result: ConnectStatus };
-  "remote.connectSignIn": { params: Record<string, never>; result: ConnectStatus };
-  "remote.connectSignOut": { params: Record<string, never>; result: ConnectStatus };
-  "remote.connectRegister": { params: Record<string, never>; result: ConnectStatus };
-  "remote.connectEnvironments": {
-    params: Record<string, never>;
-    result: { environmentId: string; name: string; online: boolean; hostname: string }[];
+  /** A single-use pairing invitation (QR + `melon://pair` link). The new device always waits for approval. */
+  "pairing.invite": {
+    params: { ttlSec?: number; scopes?: string[]; spaces?: string[]; label?: string };
+    result: Invitation & { qrSvg: string };
   };
-  /** Pair this device to one of the account's environments through its Melon Connect tunnel. */
-  "remote.connectAdd": { params: { environmentId: string }; result: EnvironmentSummary };
+  "pairing.pending": { params: Record<string, never>; result: PairingRequest[] };
+  "pairing.approve": { params: { requestId: string; scopes?: string[]; spaces?: string[] }; result: DeviceInfo };
+  "pairing.deny": { params: { requestId: string }; result: void };
+  "pairing.revokeInvitations": { params: Record<string, never>; result: number };
   /** Forward a remote environment port to a local loopback port (for previewing remote dev servers). */
   "remote.forwardPort": {
     params: { spaceId: string; remotePort: number; localPort?: number };

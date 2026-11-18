@@ -2,7 +2,7 @@
  * Core → view push events (state patches/events — PLAN.md §2.3). The Core never re-pushes
  * whole-app state; it emits incremental events the view applies to its local store.
  */
-import type { SpaceConnection } from "./remote.js";
+import type { PairingRequest, SignedServerEndpoint, SpaceConnection, TunnelStatusInfo } from "./remote.js";
 import type {
   ActivitySnapshot,
   AgentEvent,
@@ -71,6 +71,11 @@ export interface CoreEvents {
   "ssh.passwordRequest": { requestId: string; host: string; attempt: number };
   /** That request has its answer (from the dialog, the Space editor, or a timeout): close its dialog. */
   "ssh.passwordSettled": { requestId: string };
+  /** A device used a valid invitation and waits for an authorized device to approve it. */
+  "pairing.request": PairingRequest;
+  "pairing.resolved": { requestId: string; approved: boolean; deviceId?: string };
+  /** This Core as a Melon Server: tunnel state or a new signed endpoint. */
+  "remote.server": { tunnel?: TunnelStatusInfo; endpoint?: SignedServerEndpoint };
   /** Every remote Space's connection state, re-sent whenever one changes. */
   "remote.status": { spaces: SpaceConnection[] };
   /** Generic toast/notification surfaced by the shell (PLAN.md §13.3). */
