@@ -5,7 +5,7 @@ import UIKit
 /// carousel, turned on its side). `leading` scrolls above the cards (favorites, pinned tabs, a note).
 ///
 /// Cards snap into place. One leaving at the top eases back into a strip peeking out above the current card, so there
-/// is always a sign of the tab above; a card two places up glides on into the blurred edge and dissolves. Cards
+/// is always a sign of the tab above; a card two places up glides on under the soft edge and dissolves. Cards
 /// waiting below lean back a little. Both edges fade out through the system's soft
 /// (progressive blur) scroll edge, so nothing is cut off or painted over the header and the Space selector. Closing a
 /// card throws it aside, then the gap closes with a spring and the drawer offers Undo.
@@ -114,26 +114,30 @@ struct TabCarousel<Leading: View>: View {
     /// The deck. `y` is the card's top in the scroll view's coordinates, which start at the content inset, so a snapped
     /// card is at 0. A card scrolled past its place leaves at the scroll's own speed and eases into a strip `peek` tall
     /// above the next card (shrunk a little, leaning back, dimmed), so the tab above stays in sight. Two places up it
-    /// glides on, blurs and dissolves. Cards waiting below lean back and straighten as they come up. Every effect is on
-    /// a smooth curve, so nothing kicks in at once and nothing stops dead.
+    /// drifts on and dissolves. Cards waiting below lean back and straighten as they come up.
+    ///
+    /// Smoothness: every term is a function of `y` with matching value, slope and curvature on both sides of 0 (the
+    /// moment a card stops being the current one), so a fast swipe through many cards never shows a jolt as each one
+    /// passes the top. The ramps are quintic smootherstep (flat to the second derivative at both ends) and the strip's
+    /// glide is `x/√(1+x²)`, which starts at the scroll's speed with no curvature and settles without a hard stop. No
+    /// blur: animating a blur radius on every card each frame costs an offscreen pass per card and drops frames.
     nonisolated private static func deck(_ content: EmptyVisualEffect, y: CGFloat, step: CGFloat, motion: Bool) -> some VisualEffect {
-        func smooth(_ x: CGFloat) -> CGFloat { let t = min(max(x, 0), 1); return t * t * (3 - 2 * t) }
+        func ramp(_ x: CGFloat) -> CGFloat { let t = min(max(x, 0), 1); return t * t * t * (t * (6 * t - 15) + 10) }
         let peek: CGFloat = 24                      // how much of the card above shows: the hint there is a tab above
         let above = max(-y, 0)                      // points scrolled past its place
         let leaving = above / step                  // 1 = the next card has fully covered it
         let waiting = max(y, 0) / step
-        // Leaves at the scroll's own speed (the exponential's slope is 1 at 0) and eases into the peek; once a second
-        // card has come over it, it glides on up out of sight.
-        let gone = smooth((leaving - 1) / 0.8)
-        let top = y > 0 ? y : -(peek * (1 - exp(-above / peek)) + 0.12 * max(0, above - step))
-        let sink = smooth(leaving / 0.9)
-        let rise = smooth(waiting / 1.1)
+        let u = above / peek
+        let gone = ramp((leaving - 0.95) / 0.9)
+        // The strip, then a gentle drift up as the card two places up fades.
+        let top = y > 0 ? y : -(peek * u / (1 + u * u).squareRoot() + 0.16 * step * gone)
+        let sink = ramp(leaving / 0.9)
+        let rise = ramp(waiting / 1.1)
         return content
             .offset(y: top - y)
-            .scaleEffect(1 - 0.06 * sink - 0.06 * gone - 0.05 * smooth(waiting / 1.2), anchor: .top)
-            .rotation3DEffect(.degrees(motion ? -(14 * sink + 10 * gone + 12 * rise) : 0), axis: (x: 1, y: 0, z: 0), anchor: .top, perspective: 0.45)
+            .scaleEffect(1 - 0.06 * sink - 0.05 * gone - 0.05 * ramp(waiting / 1.2), anchor: .top)
+            .rotation3DEffect(.degrees(motion ? -(14 * sink + 8 * gone + 12 * rise) : 0), axis: (x: 1, y: 0, z: 0), anchor: .top, perspective: 0.45)
             .brightness(-0.14 * sink)
-            .blur(radius: motion ? 1.5 * sink + 6 * gone : 0)
             .opacity(1 - gone)
     }
 
