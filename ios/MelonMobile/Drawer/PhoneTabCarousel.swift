@@ -112,9 +112,9 @@ struct TabCarousel<Leading: View>: View {
     }
 
     /// The deck. `y` is the card's top in the scroll view's coordinates, which start at the content inset, so a snapped
-    /// card is at 0. A card scrolled past its place leaves at the scroll's own speed and eases into a strip `peek` tall
-    /// above the next card (shrunk a little, leaning back, dimmed), so the tab above stays in sight. Two places up it
-    /// drifts on and dissolves. Cards waiting below lean back and straighten as they come up.
+    /// card is at 0. A card scrolled past its place leaves at the scroll's own speed and eases into a strip just above
+    /// the next card (shrunk a little, leaning back, dimmed), so the tab above stays in sight, creeping on as it
+    /// dissolves two places up. Cards waiting below lean back and straighten as they come up.
     ///
     /// Smoothness: every term is a function of `y` with matching value, slope and curvature on both sides of 0 (the
     /// moment a card stops being the current one), so a fast swipe through many cards never shows a jolt as each one
@@ -123,14 +123,17 @@ struct TabCarousel<Leading: View>: View {
     /// blur: animating a blur radius on every card each frame costs an offscreen pass per card and drops frames.
     nonisolated private static func deck(_ content: EmptyVisualEffect, y: CGFloat, step: CGFloat, motion: Bool) -> some VisualEffect {
         func ramp(_ x: CGFloat) -> CGFloat { let t = min(max(x, 0), 1); return t * t * t * (t * (6 * t - 15) + 10) }
-        let peek: CGFloat = 24                      // how much of the card above shows: the hint there is a tab above
+        let knee: CGFloat = 12                      // how quickly a card leaving the top gives up the scroll's speed
+        let drift: CGFloat = 0.03                   // …and the share of it it keeps while it fades out
         let above = max(-y, 0)                      // points scrolled past its place
         let leaving = above / step                  // 1 = the next card has fully covered it
         let waiting = max(y, 0) / step
-        let u = above / peek
+        let u = above / knee
         let gone = ramp((leaving - 0.95) / 0.9)
-        // The strip, then a gentle drift up as the card two places up fades.
-        let top = y > 0 ? y : -(peek * u / (1 + u * u).squareRoot() + 0.16 * step * gone)
+        // One deceleration, never a stop: speed falls from the scroll's to `drift` and stays there, so a card resting as
+        // the strip (~28 pt above the next) keeps creeping up as it fades, rather than halting and then being pushed on
+        // again (which, swiped fast, read as cards sticking and then moving up one after another).
+        let top = y > 0 ? y : -(drift * above + (1 - drift) * knee * u / (1 + u * u).squareRoot())
         let sink = ramp(leaving / 0.9)
         let rise = ramp(waiting / 1.1)
         return content
