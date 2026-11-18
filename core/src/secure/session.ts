@@ -452,7 +452,9 @@ async function clientHandshakeInner(ws: WireSocket, o: ClientHandshakeOptions): 
   ws.send(hs.writeMessage(Buffer.from(canon(hello))));
   const r = hs.finish();
   const channel = new SecureChannel(ws, r.send, r.recv, r.handshakeHash, { pingMs: 15_000, ...o.channel });
-  const first = await firstControl(channel, timeout);
+  // Control frames are queued from the first byte: `pending` and `welcome` can arrive back to back.
+  const controls = controlReader(channel);
+  const first = await controls.next(timeout);
   if (first.t === "denied") {
     channel.close(1000, "denied");
     throw new SessionError("denied", String(first.reason ?? "denied"), first);
@@ -460,42 +462,74 @@ async function clientHandshakeInner(ws: WireSocket, o: ClientHandshakeOptions): 
   if (first.t !== "welcome" && first.t !== "pending") throw new SessionError("protocol", "unexpected first frame");
   const out: ClientSession = { channel, server: sh, status: first as ClientSession["status"] };
   if (first.t === "pending")
-    out.approval = firstControl(channel, 30 * 60_000).then((m) => {
-      if (m.t === "welcome") return m;
-      channel.close(1000, "denied");
-      throw new SessionError("denied", String(m.reason ?? "denied"), m);
-    });
+    out.approval = controls
+      .next(30 * 60_000)
+      .then((m) => {
+        if (m.t === "welcome") return m;
+        channel.close(1000, "denied");
+        throw new SessionError("denied", String(m.reason ?? "denied"), m);
+      })
+      .finally(() => controls.stop());
+  else controls.stop();
   return out;
 }
 
-function firstControl(ch: SecureChannel, timeoutMs: number): Promise<Record<string, unknown> & { t: string }> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      cleanup();
-      reject(new SessionError("timeout", "no answer from the server"));
-    }, timeoutMs);
-    timer.unref?.();
-    const onFrame = (f: Frame) => {
-      if (f.type !== FrameType.Control) return;
-      cleanup();
-      try {
-        resolve(JSON.parse(f.body.toString("utf8")));
-      } catch {
-        reject(new SessionError("protocol", "malformed control frame"));
-      }
-    };
-    const onClose = (c: { code: number; reason: string }) => {
-      cleanup();
-      reject(new SessionError(c.reason === "denied" ? "denied" : "closed", c.reason || "connection closed", c));
-    };
-    const cleanup = () => {
-      clearTimeout(timer);
+/** Reads control frames in order without losing any that arrive before the next read. */
+function controlReader(ch: SecureChannel): { next(timeoutMs: number): Promise<Record<string, unknown> & { t: string }>; stop(): void } {
+  const queue: (Record<string, unknown> & { t: string })[] = [];
+  let waiter: { resolve: (m: Record<string, unknown> & { t: string }) => void; reject: (e: Error) => void } | null = null;
+  let closed: { code: number; reason: string } | null = null;
+  const onFrame = (f: Frame) => {
+    if (f.type !== FrameType.Control) return;
+    let m: Record<string, unknown> & { t: string };
+    try {
+      m = JSON.parse(f.body.toString("utf8"));
+    } catch {
+      return;
+    }
+    if (waiter) {
+      const w = waiter;
+      waiter = null;
+      w.resolve(m);
+    } else queue.push(m);
+  };
+  const onClose = (c: { code: number; reason: string }) => {
+    closed = c;
+    if (waiter) {
+      const w = waiter;
+      waiter = null;
+      w.reject(new SessionError(c.reason === "denied" ? "denied" : "closed", c.reason || "connection closed", c));
+    }
+  };
+  ch.on("frame", onFrame);
+  ch.on("close", onClose);
+  return {
+    next(timeoutMs) {
+      if (queue.length) return Promise.resolve(queue.shift()!);
+      if (closed) return Promise.reject(new SessionError(closed.reason === "denied" ? "denied" : "closed", closed.reason || "connection closed", closed));
+      return new Promise((resolve, reject) => {
+        const t = setTimeout(() => {
+          waiter = null;
+          reject(new SessionError("timeout", "no answer from the server"));
+        }, timeoutMs);
+        t.unref?.();
+        waiter = {
+          resolve: (m) => {
+            clearTimeout(t);
+            resolve(m);
+          },
+          reject: (e) => {
+            clearTimeout(t);
+            reject(e);
+          },
+        };
+      });
+    },
+    stop() {
       ch.off("frame", onFrame);
       ch.off("close", onClose);
-    };
-    ch.on("frame", onFrame);
-    ch.on("close", onClose);
-  });
+    },
+  };
 }
 
 // --- server side ------------------------------------------------------------------------------------------------------------

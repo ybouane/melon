@@ -1,22 +1,22 @@
 /**
- * The remote RPC server: an authenticated HTTP + WebSocket front for the SAME Router the local transports use.
+ * The Melon Server network front (docs/REMOTE-PROTOCOL.md): one HTTP listener, normally on loopback (Cloudflare Quick
+ * Tunnels and SSH forwards reach it there), optionally on all interfaces for direct LAN access.
  *
- *   GET  /v1/identity            public: environmentId, public key, versions, capabilities
- *   GET  /v1/health, /v1/ready   liveness / readiness (ready = every module finished init)
- *   POST /v1/pair                one-time token + device key proof  -> device + session
- *   POST /v1/session/challenge   device id -> nonce
- *   POST /v1/session             signed nonce -> session            (reconnect over ANY route, no pairing token)
- *   POST /v1/session/renew|revoke   Bearer
- *   POST /v1/rpc                 Bearer: {method, params, deadlineMs}
- *   WS   /v1/ws                  Bearer (subprotocol `bearer.<token>`): RPC + sequenced events + PTY streams
- *   WS   /v1/tcp?port=N          Bearer + `ports` scope: raw TCP bridge to 127.0.0.1:N (remote dev-server preview)
+ *   GET  /v2/hello              public: server id + protocol versions (no secrets; lets a client confirm it found Melon)
+ *   GET  /v1/health, /v1/ready  liveness / readiness for supervisors (no secrets)
+ *   WS   /v2/connect            subprotocol `melon.v2`: Noise XX secure session → device admission → app messages
  *
- * Reaching the port authorizes nothing: every RPC needs a signed, unexpired, unrevoked session whose scopes
- * cover the method. Binds to loopback unless the operator explicitly exposes it (and then requires TLS).
+ * Reaching the port authorizes nothing. Every session is mutually authenticated by Noise against the server's and the
+ * device's long-term keys, then admitted by the DeviceAuthority (the server is the only authority; Melon Cloud never takes
+ * part). Every RPC is checked against the device's CURRENT row, so revocation and permission changes apply to the next
+ * frame, and revoking a device closes its live sessions immediately. Transport TLS (Cloudflare) is never relied on: frames
+ * are end-to-end encrypted between the client and this process.
+ *
+ * Inside the session, channel 0 carries the app messages (unchanged JSON shapes: hello/welcome resume, req/res, evt,
+ * stream.*); `stream-open` channels carry TCP port forwards.
  */
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { createServer as createHttpsServer } from "node:https";
-import { connect as tcpConnect } from "node:net";
+import { connect as tcpConnect, type Socket } from "node:net";
 import { randomUUID } from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
@@ -25,36 +25,39 @@ import {
   REMOTE_PROTOCOL_VERSION,
   RpcError,
   type EnvironmentIdentity,
-  type PairRequest,
   type Scope,
-  type ServerFrame,
   type StreamFrame,
-  type WsWelcome,
 } from "@melon/rpc-protocol";
 import type { CoreContext } from "../ctx.js";
 import type { Router } from "../router.js";
 import type { AuditLog } from "./audit.js";
 import { authorize, isSensitive, type Principal } from "./authz.js";
-import type { AuthManager, VerifiedSession } from "./auth.js";
+import type { AuthorizedDevice, DeviceAuthority } from "./authority.js";
 import type { EnvironmentIdentityStore } from "./identity.js";
 import { runtimeFacts } from "./identity.js";
 import { RateLimiter } from "./ratelimit.js";
 import { authorizeSpaceCall, eventSpace, filterSpaceResult } from "./spaceScope.js";
+import { logWarn } from "../log.js";
+import {
+  FrameType,
+  PROTOCOL_VERSION,
+  SessionError,
+  WS_PATH,
+  WS_SUBPROTOCOL,
+  serverHandshake,
+  type Frame,
+  type SecureChannel,
+} from "../secure/session.js";
 
 export interface RemoteServerOptions {
   ctx: CoreContext;
   router: Router;
-  auth: AuthManager;
+  authority: DeviceAuthority;
   identity: EnvironmentIdentityStore;
   audit: AuditLog;
   coreVersion: string;
   host?: string;
   port?: number;
-  tls?: { key: string; cert: string; fingerprint: string };
-  /** Refuse non-loopback plaintext unless this is set (explicit operator opt-in). */
-  allowInsecureHttp?: boolean;
-  /** Extra Host names accepted when bound to loopback (e.g. a tunnel hostname). */
-  extraHosts?: string[];
   /** Browser Origins allowed to open the WebSocket (native clients send none). Default: none. */
   allowedOrigins?: string[];
   managedBy?: EnvironmentIdentity["managedBy"];
@@ -64,21 +67,17 @@ export interface RemoteServerOptions {
 export interface RemoteServer {
   host: string;
   port: number;
-  tls: boolean;
   isReady(): boolean;
   setReady(): void;
-  /** Live authenticated sockets (RPC + TCP bridges): lets an ephemeral Core know when it is idle. */
+  /** Live authenticated sessions (incl. port forwards): lets an ephemeral Core know when it is idle. */
   connectionCount(): number;
+  /** Live sessions per device row id. */
+  onlineCounts(): Map<string, number>;
   identity(): EnvironmentIdentity;
-  /** Close every socket belonging to `deviceId` (called on revocation). */
-  dropDevice(deviceId: string): void;
-  /** `deviceId`'s Space access changed. `close`: drop its sockets now (it reconnects and sees its new Space list);
-   *  otherwise re-verify them in place (a Space was added). */
-  refreshDevice(deviceId: string, mode: "close" | "reverify"): void;
   close(): Promise<void>;
 }
 
-const isLoopback = (h: string): boolean => h === "127.0.0.1" || h === "::1" || h === "localhost";
+const isLoopback = (h: string): boolean => h === "127.0.0.1" || h === "::1" || h === "localhost" || h === "::ffff:127.0.0.1";
 const EVENT_SCOPE: Record<string, Scope | null> = {
   "agent.event": "agents",
   "agent.updated": "agents",
@@ -91,35 +90,15 @@ const EVENT_SCOPE: Record<string, Scope | null> = {
   "pty.resized": "pty",
   "notes.changed": "notes",
   "task.updated": "tasks",
+  "pairing.request": "devices",
+  "pairing.resolved": "devices",
 };
+/** Events that never leave the machine (they describe this Core's own client side or its secrets). */
+const LOCAL_ONLY_EVENTS = /^(remote\.status|ssh\.|remote\.environment)/;
 const RING = 20_000;
-
-function httpStatus(code: RpcError["code"]): number {
-  switch (code) {
-    case "unauthenticated":
-      return 401;
-    case "permission_denied":
-      return 403;
-    case "not_found":
-      return 404;
-    case "invalid_params":
-    case "version_mismatch":
-      return 400;
-    case "environment_mismatch":
-    case "conflict":
-      return 409;
-    case "rate_limited":
-      return 429;
-    case "deadline_exceeded":
-      return 504;
-    case "cancelled":
-      return 499;
-    case "unavailable":
-      return 503;
-    default:
-      return 500;
-  }
-}
+/** Terminal output to one session pauses above this many unsent bytes; the client re-attaches from scrollback after. */
+const PTY_HIGH_WATER = 1024 * 1024;
+const PTY_LOW_WATER = 256 * 1024;
 
 /** Normalize anything thrown by a module into a typed RpcError (no stack traces leak to remote peers). */
 export function toRpcError(err: unknown): RpcError {
@@ -131,34 +110,31 @@ export function toRpcError(err: unknown): RpcError {
   return new RpcError("internal", msg);
 }
 
+interface Conn {
+  ch: SecureChannel;
+  device: AuthorizedDevice;
+  source: string;
+  /** Terminals whose output was skipped for this session (flow control): they get `stream.gap` once it drains. */
+  behind: Set<string>;
+  forwards: Map<number, Socket>;
+}
+
 export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteServer> {
   const host = o.host ?? "127.0.0.1";
   const wantPort = o.port ?? 0;
-  const loop = isLoopback(host);
-  if (!loop && !o.tls && !o.allowInsecureHttp) {
-    throw new Error(
-      `refusing to expose Melon Core on ${host} without TLS (pass allowInsecureHttp to override explicitly)`,
-    );
-  }
   const started = Date.now();
   const epoch = randomUUID();
   let ready = false;
   let seq = 0;
+  let ownPort = 0;
   const ring: { seq: number; event: string; payload: unknown }[] = [];
   const rpcLimiter = new RateLimiter(3000, 60_000);
-
-  interface Conn {
-    ws: WebSocket;
-    session: VerifiedSession;
-    ip: string;
-    /** The bearer the socket authenticated with (swapped on `auth`); re-verified to pick up access changes. */
-    token: string;
-  }
   const conns = new Set<Conn>();
-  const tunnels = new Set<WebSocket>();
+  const pendingSockets = new Set<SecureChannel>();
 
-  const identityDoc = (): EnvironmentIdentity & { rotation?: unknown; epoch: string } => ({
+  const identityDoc = (): EnvironmentIdentity & { serverId: string; epoch: string } => ({
     environmentId: o.identity.file.environmentId,
+    serverId: o.identity.serverId,
     publicKey: o.identity.file.publicKey,
     fingerprint: o.identity.fingerprint,
     name: o.identity.file.name,
@@ -166,20 +142,30 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     coreVersion: o.coreVersion,
     protocol: { version: REMOTE_PROTOCOL_VERSION, min: REMOTE_MIN_PROTOCOL_VERSION },
     capabilities: o.capabilities ?? [...CORE_CAPABILITIES],
-    ...(o.tls ? { tlsFingerprint: o.tls.fingerprint } : {}),
     managedBy: o.managedBy ?? "foreground",
-    ...(o.identity.file.rotation ? { rotation: o.identity.file.rotation } : {}),
     epoch,
   });
 
+  const principalOf = (c: Conn): Principal => ({
+    kind: "device",
+    deviceId: c.device.rowId,
+    sessionId: c.ch.id,
+    scopes: c.device.scopes,
+    ...(c.device.spaces ? { spaces: c.device.spaces } : {}),
+  });
+  const hasScope = (c: Conn, s: Scope) => c.device.scopes.includes("*") || c.device.scopes.includes(s);
+  const sendApp = (c: Conn, msg: unknown): void => {
+    if (c.ch.isOpen) c.ch.send(FrameType.Rpc, 0, JSON.stringify(msg));
+  };
+
   // ── sequenced event fan-out ─────────────────────────────────────────────────────────────────────
-  // A Space-restricted device only receives events that belong to one of its Spaces (resolved once per event).
   const allowedFor = (c: Conn, event: string, space: () => string | null): boolean => {
+    if (LOCAL_ONLY_EVENTS.test(event)) return false;
     const need = EVENT_SCOPE[event];
-    if (need && !c.session.scopes.includes("*") && !c.session.scopes.includes(need)) return false;
-    if (!c.session.spaces) return true;
+    if (need && !hasScope(c, need)) return false;
+    if (!c.device.spaces) return true;
     const sp = space();
-    return sp !== null && c.session.spaces.includes(sp);
+    return sp !== null && c.device.spaces.includes(sp);
   };
   const lazySpace = (event: string, payload: unknown): (() => string | null) => {
     let done = false;
@@ -198,14 +184,15 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     if (ring.length > RING) ring.splice(0, ring.length - RING);
     const frame = JSON.stringify({ t: "evt", event, payload, seq: s });
     const space = lazySpace(event, payload);
-    for (const c of conns) if (allowedFor(c, event, space) && c.ws.readyState === c.ws.OPEN) c.ws.send(frame);
+    for (const c of conns) if (allowedFor(c, event, space) && c.ch.isOpen) c.ch.send(FrameType.Rpc, 0, frame);
   });
-  // Terminal bytes go only to sockets that may see that terminal's Space (restricted devices: its own Spaces).
+
+  // Terminal bytes go only to sessions that may see that terminal's Space, with per-session flow control.
   const streamAllowed = (c: Conn, streamId: string): boolean => {
-    if (!c.session.scopes.includes("*") && !c.session.scopes.includes("pty")) return false;
-    if (!c.session.spaces) return true;
+    if (!hasScope(c, "pty")) return false;
+    if (!c.device.spaces) return true;
     const sp = o.ctx.runtime.ptySpaces.get(streamId);
-    return !!sp && c.session.spaces.includes(sp);
+    return !!sp && c.device.spaces.includes(sp);
   };
   const prevStream = o.ctx.streamOut;
   let streamClosed = false;
@@ -214,60 +201,61 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     if (streamClosed) return;
     const json = JSON.stringify(frame);
     for (const c of conns) {
-      if (c.ws.readyState !== c.ws.OPEN) continue;
-      if (streamAllowed(c, frame.streamId)) c.ws.send(json);
+      if (!c.ch.isOpen || !streamAllowed(c, frame.streamId)) continue;
+      if (frame.t === "stream.data") {
+        if (c.behind.has(frame.streamId)) {
+          if (c.ch.buffered > PTY_LOW_WATER) continue;
+          // Drained: tell the client it missed output; it re-attaches (scrollback) and carries on.
+          c.behind.delete(frame.streamId);
+          sendApp(c, { t: "stream.gap", streamId: frame.streamId });
+          continue;
+        }
+        if (c.ch.buffered > PTY_HIGH_WATER) {
+          c.behind.add(frame.streamId);
+          continue;
+        }
+      }
+      c.ch.send(FrameType.Rpc, 0, json);
     }
   };
   o.ctx.streamOut = ourStream;
 
-  // ── RPC invocation shared by HTTP + WS ──────────────────────────────────────────────────────────
-  async function invoke(
-    session: VerifiedSession,
-    ip: string,
-    method: string,
-    params: unknown,
-    deadlineMs?: number,
-    signal?: AbortSignal,
-  ): Promise<unknown> {
+  // ── RPC invocation ──────────────────────────────────────────────────────────────────────────────
+  async function invoke(c: Conn, method: string, params: unknown, deadlineMs?: number, signal?: AbortSignal): Promise<unknown> {
     if (typeof method !== "string") throw new RpcError("invalid_params", "method required");
     if (!ready) throw new RpcError("unavailable", "environment is still starting");
-    if (!rpcLimiter.take(session.sessionId)) throw new RpcError("rate_limited", "rate limit exceeded");
-    const principal: Principal = {
-      kind: "device",
-      deviceId: session.deviceId,
-      sessionId: session.sessionId,
-      scopes: session.scopes,
-      ...(session.spaces ? { spaces: session.spaces } : {}),
-    };
-    authorize(principal, method);
+    if (!rpcLimiter.take(c.device.rowId)) throw new RpcError("rate_limited", "rate limit exceeded");
+    // Permissions as they are NOW (a revocation or narrowing applies to this very call).
+    const now = o.authority.current(c.device.rowId);
+    if (!now) {
+      dropConn(c, "revoked");
+      throw new RpcError("unauthenticated", "this device was revoked");
+    }
+    c.device = now;
+    authorize(principalOf(c), method);
     if (!o.router.has(method)) throw new RpcError("not_found", `no handler for method: ${method}`);
-    const restricted = session.spaces;
+    const restricted = c.device.spaces;
     if (restricted) await authorizeSpaceCall(o.ctx, restricted, method, params ?? {});
-    if (isSensitive(method))
-      o.audit.write({ event: "rpc", method, deviceId: session.deviceId, sessionId: session.sessionId, ip });
-    const work = Promise.resolve().then(() => o.router.dispatch(method as never, (params ?? {}) as never));
-    work.catch(() => {}); // a late rejection after a deadline must not become unhandled
+    if (isSensitive(method)) o.audit.write({ event: "rpc", method, deviceId: c.device.rowId, sessionId: c.ch.id, ip: c.source });
+    // Remote-only handlers (device management, pairing) get the calling device.
+    const p = (method.startsWith("devices.") || method.startsWith("pairing.")) && params && typeof params === "object"
+      ? { ...(params as object), __caller: { rowId: c.device.rowId, scopes: c.device.scopes } }
+      : params ?? {};
+    const work = Promise.resolve().then(() => o.router.dispatch(method as never, p as never));
+    work.catch(() => {});
     const racers: Promise<unknown>[] = [work];
     let timer: NodeJS.Timeout | undefined;
-    if (deadlineMs && deadlineMs > 0) {
+    if (deadlineMs && deadlineMs > 0)
       racers.push(
-        new Promise(
-          (_, rej) =>
-            (timer = setTimeout(
-              () => rej(new RpcError("deadline_exceeded", `deadline of ${deadlineMs}ms exceeded`)),
-              Math.min(deadlineMs, 3_600_000),
-            )),
-        ),
+        new Promise((_, rej) => (timer = setTimeout(() => rej(new RpcError("deadline_exceeded", `deadline of ${deadlineMs}ms exceeded`)), Math.min(deadlineMs, 3_600_000)))),
       );
-    }
-    if (signal) {
+    if (signal)
       racers.push(
         new Promise((_, rej) => {
           if (signal.aborted) rej(new RpcError("cancelled", "cancelled"));
           signal.addEventListener("abort", () => rej(new RpcError("cancelled", "cancelled")), { once: true });
         }),
       );
-    }
     try {
       const out = await Promise.race(racers);
       return restricted ? filterSpaceResult(o.ctx, restricted, method, out) : out;
@@ -278,138 +266,70 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     }
   }
 
-  // ── HTTP ────────────────────────────────────────────────────────────────────────────────────────
-  const hostAllowed = (req: IncomingMessage): boolean => {
-    if (!loop) return true;
-    const h = (req.headers.host ?? "").replace(/:\d+$/, "").replace(/^\[|\]$/g, "");
-    return isLoopback(h) || (o.extraHosts ?? []).includes(h);
-  };
-  const clientIp = (req: IncomingMessage): string => req.socket.remoteAddress ?? "unknown";
+  function dropConn(c: Conn, reason: "revoked" | "access changed" | "shutdown"): void {
+    conns.delete(c);
+    if (reason === "revoked") sendApp(c, { t: "revoked", reason: "device revoked" });
+    c.ch.close(reason === "revoked" ? 4401 : reason === "shutdown" ? 1001 : 4012, reason);
+  }
 
-  const send = (res: ServerResponse, status: number, body: unknown): void => {
-    const b = Buffer.from(JSON.stringify(body));
-    res.writeHead(status, {
-      "content-type": "application/json",
-      "cache-control": "no-store",
-      "content-length": b.length,
-      "x-content-type-options": "nosniff",
-    });
-    res.end(b);
+  // Revocation and permission changes reach live sessions at once.
+  const onRevoked = (rowId: string) => {
+    for (const c of conns) if (c.device.rowId === rowId) dropConn(c, "revoked");
   };
-  const fail = (res: ServerResponse, e: unknown): void => {
-    const err = toRpcError(e);
-    send(res, httpStatus(err.code), { ok: false, error: err.toJSON() });
-  };
-  const readJson = (req: IncomingMessage, cap: number): Promise<any> =>
-    new Promise((resolve, reject) => {
-      const chunks: Buffer[] = [];
-      let n = 0;
-      req.on("data", (c: Buffer) => {
-        n += c.length;
-        if (n > cap) {
-          req.destroy();
-          reject(new RpcError("invalid_params", "request body too large"));
-        } else chunks.push(c);
-      });
-      req.on("end", () => {
-        try {
-          resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {});
-        } catch {
-          reject(new RpcError("invalid_params", "invalid JSON"));
-        }
-      });
-      req.on("error", reject);
-    });
-  const bearer = (req: IncomingMessage): string | undefined => {
-    const a = req.headers.authorization;
-    return a && /^Bearer /i.test(a) ? a.slice(7).trim() : undefined;
-  };
-  const wsBearer = (req: IncomingMessage): string | undefined => {
-    const fromHeader = bearer(req);
-    if (fromHeader) return fromHeader;
-    const protos = String(req.headers["sec-websocket-protocol"] ?? "")
-      .split(",")
-      .map((s) => s.trim());
-    const p = protos.find((x) => x.startsWith("bearer."));
-    return p ? p.slice(7) : undefined;
-  };
-
-  const handler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    try {
-      if (!hostAllowed(req)) throw new RpcError("permission_denied", "host not allowed");
-      const url = new URL(req.url ?? "/", "http://x");
-      const path = url.pathname;
-      const method = req.method ?? "GET";
-      const ip = clientIp(req);
-
-      if (method === "GET" && path === "/v1/identity") return send(res, 200, identityDoc());
-      if (method === "GET" && path === "/v1/health")
-        return send(res, 200, {
-          ok: true,
-          ready,
-          uptimeSec: Math.round((Date.now() - started) / 1000),
-          environmentId: o.identity.file.environmentId,
-        });
-      if (method === "GET" && path === "/v1/ready")
-        return send(res, ready ? 200 : 503, { ok: ready, ready, environmentId: o.identity.file.environmentId });
-
-      if (method === "POST" && path === "/v1/pair") {
-        const r = o.auth.pair((await readJson(req, 16 * 1024)) as PairRequest, ip);
-        return send(res, 200, { ok: true, result: { ...r, identity: identityDoc() } });
-      }
-      if (method === "POST" && path === "/v1/session/challenge") {
-        const b = await readJson(req, 4096);
-        return send(res, 200, { ok: true, result: o.auth.challenge(String(b.deviceId ?? ""), ip) });
-      }
-      if (method === "POST" && path === "/v1/session") {
-        const b = await readJson(req, 4096);
-        return send(res, 200, {
-          ok: true,
-          result: o.auth.createSession(String(b.deviceId ?? ""), String(b.nonce ?? ""), String(b.signature ?? ""), ip),
-        });
-      }
-      if (method === "POST" && path === "/v1/session/renew")
-        return send(res, 200, { ok: true, result: o.auth.renew(bearer(req) ?? "") });
-      if (method === "POST" && path === "/v1/session/revoke") {
-        const v = o.auth.verify(bearer(req));
-        o.auth.revokeSession(v.sessionId);
-        for (const c of conns) if (c.session.sessionId === v.sessionId) c.ws.close(4401, "revoked");
-        return send(res, 200, { ok: true });
-      }
-      if (method === "POST" && path === "/v1/rpc") {
-        const session = o.auth.verify(bearer(req));
-        const b = await readJson(req, 64 * 1024 * 1024);
-        const ac = new AbortController();
-        res.on("close", () => {
-          if (!res.writableEnded) ac.abort();
-        });
-        const result = await invoke(
-          session,
-          ip,
-          b.method,
-          b.params,
-          typeof b.deadlineMs === "number" ? b.deadlineMs : undefined,
-          ac.signal,
-        );
-        return send(res, 200, { ok: true, result: result ?? null });
-      }
-      throw new RpcError("not_found", "no such endpoint");
-    } catch (e) {
-      if (!res.headersSent) fail(res, e);
+  const onChanged = (rowId: string) => {
+    for (const c of conns) {
+      if (c.device.rowId !== rowId) continue;
+      const now = o.authority.current(rowId);
+      if (!now) dropConn(c, "revoked");
+      else if (JSON.stringify(now.spaces ?? null) !== JSON.stringify(c.device.spaces ?? null)) dropConn(c, "access changed");
+      else c.device = now;
     }
   };
+  o.authority.on("revoked", onRevoked);
+  o.authority.on("changed", onChanged);
+  // Belt and braces: a periodic re-check catches changes made by another process (the CLI) on the same database.
+  const recheck = setInterval(() => {
+    for (const c of conns) {
+      const now = o.authority.current(c.device.rowId);
+      if (!now) dropConn(c, "revoked");
+    }
+  }, 5_000);
+  recheck.unref();
 
-  const server: Server = o.tls
-    ? createHttpsServer({ key: o.tls.key, cert: o.tls.cert }, handler)
-    : createHttpServer(handler);
+  // ── HTTP ────────────────────────────────────────────────────────────────────────────────────────
+  const send = (res: ServerResponse, status: number, body: unknown): void => {
+    const b = Buffer.from(JSON.stringify(body));
+    res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", "content-length": b.length, "x-content-type-options": "nosniff" });
+    res.end(b);
+  };
+  const handler = (req: IncomingMessage, res: ServerResponse): void => {
+    const path = new URL(req.url ?? "/", "http://x").pathname;
+    if (req.method === "GET" && path === "/v2/hello")
+      return send(res, 200, { melon: true, serverId: o.identity.serverId, protocol: [PROTOCOL_VERSION], name: o.identity.file.name });
+    if (req.method === "GET" && path === "/v1/health")
+      return send(res, 200, { ok: true, ready, uptimeSec: Math.round((Date.now() - started) / 1000), environmentId: o.identity.file.environmentId, serverId: o.identity.serverId });
+    if (req.method === "GET" && path === "/v1/ready")
+      return send(res, ready ? 200 : 503, { ok: ready, ready, environmentId: o.identity.file.environmentId, serverId: o.identity.serverId });
+    send(res, 404, { ok: false, error: { code: "not_found", message: "no such endpoint" } });
+  };
+  const server: Server = createHttpServer(handler);
   server.headersTimeout = 15_000;
-  server.requestTimeout = 120_000;
+  server.requestTimeout = 60_000;
+
+  /** Behind a Cloudflare Quick Tunnel every request comes from loopback; the real client is in CF-Connecting-IP. */
+  const sourceOf = (req: IncomingMessage): string => {
+    const addr = req.socket.remoteAddress ?? "unknown";
+    const cf = req.headers["cf-connecting-ip"];
+    return isLoopback(addr) && typeof cf === "string" && cf ? `cf:${cf}` : addr;
+  };
+  const upgradeLimiter = new RateLimiter(120, 60_000);
 
   // ── WebSocket ───────────────────────────────────────────────────────────────────────────────────
   const wss = new WebSocketServer({
     noServer: true,
-    handleProtocols: (protocols) => (protocols.has("melon.v1") ? "melon.v1" : false),
-    maxPayload: 64 * 1024 * 1024,
+    handleProtocols: (protocols) => (protocols.has(WS_SUBPROTOCOL) ? WS_SUBPROTOCOL : false),
+    // One Noise message per WebSocket message.
+    maxPayload: 65_535,
   });
 
   server.on("upgrade", (req, socket, head) => {
@@ -417,181 +337,175 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
       socket.write(`HTTP/1.1 ${code} ${msg}\r\nConnection: close\r\n\r\n`);
       socket.destroy();
     };
-    try {
-      if (!hostAllowed(req)) return reject(421, "Misdirected Request");
-      const origin = req.headers.origin;
-      // Browsers always send Origin; native Melon clients do not. A present Origin must be explicitly allowed
-      // (never trusted as an identity — it only blocks cross-site browser pages from opening sockets).
-      if (origin && !(o.allowedOrigins ?? []).includes(origin)) return reject(403, "Forbidden");
-      const url = new URL(req.url ?? "/", "http://x");
-      const ip = clientIp(req);
-      const session = o.auth.verify(wsBearer(req));
-      if (url.pathname === "/v1/ws") {
-        const token = wsBearer(req) ?? "";
-        wss.handleUpgrade(req, socket, head, (ws) => onWs(ws, session, ip, token));
-      } else if (url.pathname === "/v1/tcp") {
-        if (session.spaces || (!session.scopes.includes("*") && !session.scopes.includes("ports")))
-          return reject(403, "Forbidden");
-        const port = Number(url.searchParams.get("port"));
-        if (!Number.isInteger(port) || port < 1 || port > 65535) return reject(400, "Bad Request");
-        // Never bridge back into this very server: a `ports`-scoped device must not reach the authenticated surface
-        // (or anything else trusting loopback) through its own tunnel.
-        if (port === (server.address() as { port?: number } | null)?.port) return reject(403, "Forbidden");
-        o.audit.write({ event: "tcp.open", deviceId: session.deviceId, ip, detail: String(port) });
-        wss.handleUpgrade(req, socket, head, (ws) => onTcp(ws, port));
-      } else reject(404, "Not Found");
-    } catch (e) {
-      const err = toRpcError(e);
-      reject(err.code === "rate_limited" ? 429 : err.code === "permission_denied" ? 403 : 401, "Unauthorized");
-    }
+    // Browsers always send Origin; native Melon clients do not. A present Origin must be explicitly allowed. (No Host
+    // check: a Quick Tunnel's host name changes, and authentication never depends on reachability.)
+    const origin = req.headers.origin;
+    if (origin && !(o.allowedOrigins ?? []).includes(origin)) return reject(403, "Forbidden");
+    if (new URL(req.url ?? "/", "http://x").pathname !== WS_PATH) return reject(404, "Not Found");
+    const source = sourceOf(req);
+    if (!upgradeLimiter.take(source)) return reject(429, "Too Many Requests");
+    wss.handleUpgrade(req, socket, head, (ws) => void onSocket(ws, source));
   });
 
-  function onTcp(ws: WebSocket, port: number): void {
-    const sock = tcpConnect({ host: "127.0.0.1", port });
-    tunnels.add(ws);
-    sock.on("data", (d) => ws.readyState === ws.OPEN && ws.send(d, { binary: true }));
-    sock.on("close", () => ws.close());
-    sock.on("error", () => ws.close(1011, "connect failed"));
-    ws.on("message", (d, isBin) => sock.write(isBin ? (d as Buffer) : Buffer.from(String(d))));
-    ws.on("close", () => {
-      tunnels.delete(ws);
-      sock.destroy();
-    });
-    ws.on("error", () => sock.destroy());
+  async function onSocket(ws: WebSocket, source: string): Promise<void> {
+    let hs;
+    try {
+      hs = await serverHandshake(ws, {
+        identity: o.identity.session(),
+        app: o.coreVersion,
+        features: o.capabilities ?? [...CORE_CAPABILITIES],
+      });
+    } catch (e) {
+      if (!(e instanceof SessionError) || (e.code !== "closed" && e.code !== "timeout")) logWarn("remote", `handshake from ${source} failed: ${(e as Error).message}`);
+      try {
+        ws.close(4400, "handshake");
+      } catch {
+        /* closed */
+      }
+      return;
+    }
+    const { client, channel } = hs;
+    pendingSockets.add(channel);
+    channel.on("close", () => pendingSockets.delete(channel));
+    const admission = o.authority.admit(client, source);
+    if (admission.kind === "denied") {
+      channel.control({ t: "denied", reason: admission.reason });
+      channel.close(4403, "denied");
+      return;
+    }
+    let device: AuthorizedDevice;
+    if (admission.kind === "pending") {
+      channel.control({ t: "pending", requestId: admission.request.requestId, expiresAt: admission.request.expiresAt, fingerprint: admission.request.fingerprint });
+      try {
+        device = await admission.decision;
+      } catch (e) {
+        channel.control({ t: "denied", reason: (e as RpcError).code === "deadline_exceeded" ? "expired" : "declined" });
+        channel.close(4403, "denied");
+        return;
+      }
+      if (!channel.isOpen) return;
+    } else device = admission.device;
+    pendingSockets.delete(channel);
+    channel.control({ t: "welcome", deviceId: device.rowId, scopes: device.scopes, ...(device.spaces ? { spaces: device.spaces } : {}) });
+    attach({ ch: channel, device, source, behind: new Set(), forwards: new Map() });
   }
 
-  function onWs(ws: WebSocket, initial: VerifiedSession, ip: string, initialToken: string): void {
-    const conn: Conn = { ws, session: initial, ip, token: initialToken };
+  function attach(c: Conn): void {
     let welcomed = false;
     const pending = new Map<number, AbortController>();
-    const sendF = (f: unknown): void => {
-      if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(f));
-    };
-
-    // Re-validate the session periodically so revocation/expiry closes a long-lived socket promptly.
-    const recheck = setInterval(() => {
-      try {
-        conn.session = o.auth.verify(conn.token);
-      } catch (e) {
-        sendF({ t: "revoked", reason: toRpcError(e).code });
-        ws.close(4401, "unauthenticated");
-      }
-    }, 5_000);
-    const hb = setInterval(() => {
-      if (ws.readyState === ws.OPEN) ws.ping();
-    }, 20_000);
-    ws.on("close", () => {
-      clearInterval(recheck);
-      clearInterval(hb);
-      conns.delete(conn);
+    c.ch.on("close", () => {
+      conns.delete(c);
       for (const a of pending.values()) a.abort();
+      for (const s of c.forwards.values()) s.destroy();
     });
-    ws.on("error", () => ws.close());
-
-    ws.on("message", async (raw) => {
-      let f: any;
+    c.ch.on("frame", (f: Frame) => {
+      if (f.type === FrameType.StreamOpen) return openForward(c, f);
+      if (f.type === FrameType.StreamData) return void c.forwards.get(f.channel)?.write(f.body);
+      if (f.type === FrameType.StreamCtl) {
+        try {
+          if (JSON.parse(f.body.toString()).closed) c.forwards.get(f.channel)?.destroy();
+        } catch {
+          /* ignore */
+        }
+        return;
+      }
+      if (f.type !== FrameType.Rpc) return;
+      let m: any;
       try {
-        f = JSON.parse(raw.toString());
+        m = JSON.parse(f.body.toString("utf8"));
       } catch {
         return;
       }
       if (!welcomed) {
-        if (f.t !== "hello") return ws.close(4400, "hello required");
-        if (typeof f.protocol !== "number" || f.protocol < REMOTE_MIN_PROTOCOL_VERSION) {
-          sendF({
-            t: "error",
-            error: new RpcError(
-              "version_mismatch",
-              `server speaks protocol ${REMOTE_PROTOCOL_VERSION} (min ${REMOTE_MIN_PROTOCOL_VERSION})`,
-            ).toJSON(),
-          });
-          return ws.close(4426, "version");
-        }
+        if (m.t !== "hello") return c.ch.close(4400, "hello required");
         welcomed = true;
-        const resume = typeof f.resumeFromSeq === "number" ? f.resumeFromSeq : undefined;
-        const sameEpoch = !f.epoch || f.epoch === epoch;
+        const resume = typeof m.resumeFromSeq === "number" ? m.resumeFromSeq : undefined;
+        const sameEpoch = !m.epoch || m.epoch === epoch;
         const oldest = ring.length ? ring[0]!.seq : seq + 1;
         const gap = resume !== undefined && (!sameEpoch || resume < oldest - 1);
-        const w: WsWelcome & { epoch: string } = {
+        sendApp(c, {
           t: "welcome",
           protocol: REMOTE_PROTOCOL_VERSION,
           environmentId: o.identity.file.environmentId,
+          serverId: o.identity.serverId,
           capabilities: o.capabilities ?? [...CORE_CAPABILITIES],
           headSeq: seq,
           gap,
           epoch,
-        };
-        sendF(w);
-        conns.add(conn);
+          managedBy: o.managedBy ?? "foreground",
+          platform: `${runtimeFacts().platform}/${runtimeFacts().arch}`,
+        });
+        conns.add(c);
         if (resume !== undefined && !gap)
-          for (const e of ring)
-            if (e.seq > resume && allowedFor(conn, e.event, lazySpace(e.event, e.payload)))
-              sendF({ t: "evt", event: e.event, payload: e.payload, seq: e.seq });
+          for (const e of ring) if (e.seq > resume && allowedFor(c, e.event, lazySpace(e.event, e.payload))) sendApp(c, { t: "evt", event: e.event, payload: e.payload, seq: e.seq });
         return;
       }
-      switch (f.t) {
+      switch (m.t) {
         case "ping":
-          return sendF({ t: "pong" });
-        case "auth": {
-          // swap in a renewed token without reconnecting
-          try {
-            conn.session = o.auth.verify(String(f.token));
-            conn.token = String(f.token);
-            sendF({ t: "auth.ok", expiresAt: conn.session.expiresAt });
-          } catch (e) {
-            sendF({ t: "error", error: toRpcError(e).toJSON() });
-          }
-          return;
-        }
+          return sendApp(c, { t: "pong" });
         case "cancel":
-          return void pending.get(f.id)?.abort();
+          return void pending.get(m.id)?.abort();
         case "stream.data": {
-          try {
-            authorize(
-              {
-                kind: "device",
-                deviceId: conn.session.deviceId,
-                sessionId: conn.session.sessionId,
-                scopes: conn.session.scopes,
-              },
-              "pty.create",
-            );
-          } catch {
-            return;
-          }
-          if (!streamAllowed(conn, String(f.streamId))) return;
-          return o.router.routeStreamData(String(f.streamId), String(f.data));
+          // Typing into a terminal needs `pty` and that terminal's Space.
+          if (!hasScope(c, "pty") || !streamAllowed(c, String(m.streamId))) return;
+          return o.router.routeStreamData(String(m.streamId), String(m.data));
         }
         case "stream.close":
-          if (!streamAllowed(conn, String(f.streamId))) return;
-          return o.router.routeStreamClose(String(f.streamId));
+          if (!streamAllowed(c, String(m.streamId))) return;
+          return o.router.routeStreamClose(String(m.streamId));
         case "req": {
           const ac = new AbortController();
-          pending.set(f.id, ac);
-          try {
-            const result = await invoke(
-              conn.session,
-              ip,
-              f.method,
-              f.params,
-              typeof f.dl === "number" ? f.dl : undefined,
-              ac.signal,
-            );
-            sendF({ t: "res", id: f.id, ok: true, result: result ?? null } satisfies ServerFrame);
-          } catch (e) {
-            const err = toRpcError(e);
-            sendF({
-              t: "res",
-              id: f.id,
-              ok: false,
-              error: { message: err.message, code: err.code, retryable: err.retryable },
-            });
-          } finally {
-            pending.delete(f.id);
-          }
+          pending.set(m.id, ac);
+          invoke(c, m.method, m.params, typeof m.dl === "number" ? m.dl : undefined, ac.signal)
+            .then((result) => sendApp(c, { t: "res", id: m.id, ok: true, result: result ?? null }))
+            .catch((e) => {
+              const err = toRpcError(e);
+              sendApp(c, { t: "res", id: m.id, ok: false, error: { message: err.message, code: err.code, retryable: err.retryable } });
+            })
+            .finally(() => pending.delete(m.id));
         }
       }
     });
+  }
+
+  /** A TCP port forward (remote dev-server preview) as a stream channel: `ports` scope, unrestricted devices only. */
+  function openForward(c: Conn, f: Frame): void {
+    let spec: { kind?: string; port?: number };
+    try {
+      spec = JSON.parse(f.body.toString());
+    } catch {
+      return;
+    }
+    const fail = (why: string) => c.ch.send(FrameType.StreamCtl, f.channel, JSON.stringify({ closed: { code: why } }));
+    if (spec.kind !== "tcp") return fail("unsupported");
+    const port = Number(spec.port);
+    if (c.device.spaces || !hasScope(c, "ports")) return fail("permission_denied");
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return fail("invalid_params");
+    // Never bridge back into this very server (a `ports` device must not reach anything trusting loopback through us).
+    if (port === ownPort) return fail("permission_denied");
+    if (c.forwards.has(f.channel)) return fail("conflict");
+    o.audit.write({ event: "tcp.open", deviceId: c.device.rowId, ip: c.source, detail: String(port) });
+    const sock = tcpConnect({ host: "127.0.0.1", port });
+    c.forwards.set(f.channel, sock);
+    sock.on("connect", () => c.ch.send(FrameType.StreamCtl, f.channel, JSON.stringify({ opened: true })));
+    sock.on("data", (d) => {
+      c.ch.send(FrameType.StreamData, f.channel, d);
+      // Backpressure: stop reading the local socket while the session's queue is full.
+      if (c.ch.buffered > PTY_HIGH_WATER && !sock.isPaused()) {
+        sock.pause();
+        const t = setInterval(() => {
+          if (!c.ch.isOpen || c.ch.buffered < PTY_LOW_WATER) {
+            clearInterval(t);
+            sock.resume();
+          }
+        }, 50);
+      }
+    });
+    sock.on("close", () => {
+      c.forwards.delete(f.channel);
+      c.ch.send(FrameType.StreamCtl, f.channel, JSON.stringify({ closed: { code: "eof" } }));
+    });
+    sock.on("error", () => sock.destroy());
   }
 
   await new Promise<void>((resolve, reject) => {
@@ -600,47 +514,31 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   });
   const addr = server.address();
   const port = typeof addr === "object" && addr ? addr.port : wantPort;
+  ownPort = port;
 
   return {
     host,
     port,
-    tls: !!o.tls,
     isReady: () => ready,
-    connectionCount: () => conns.size + tunnels.size,
     setReady: () => {
       ready = true;
     },
+    connectionCount: () => conns.size + pendingSockets.size,
+    onlineCounts: () => {
+      const m = new Map<string, number>();
+      for (const c of conns) m.set(c.device.rowId, (m.get(c.device.rowId) ?? 0) + 1);
+      return m;
+    },
     identity: identityDoc,
-    dropDevice(deviceId) {
-      for (const c of conns)
-        if (c.session.deviceId === deviceId) {
-          conns.delete(c);
-          if (c.ws.readyState === c.ws.OPEN) c.ws.send(JSON.stringify({ t: "revoked", reason: "device revoked" }));
-          c.ws.close(4401, "revoked");
-        }
-    },
-    refreshDevice(deviceId, mode) {
-      for (const c of conns) {
-        if (c.session.deviceId !== deviceId) continue;
-        if (mode === "reverify") {
-          try {
-            c.session = o.auth.verify(c.token);
-            continue;
-          } catch {
-            /* fall through: close */
-          }
-        }
-        conns.delete(c); // stop delivering at once, before the close handshake finishes
-        c.ws.close(1012, "access changed");
-      }
-    },
     async close() {
       unsubBus();
-      // Restore the stream chain only if nothing wrapped it after us; otherwise just go inert.
+      clearInterval(recheck);
+      o.authority.off("revoked", onRevoked);
+      o.authority.off("changed", onChanged);
       streamClosed = true;
       if (o.ctx.streamOut === ourStream) o.ctx.streamOut = prevStream;
-      for (const c of conns) c.ws.close(1001, "shutdown");
-      for (const t of tunnels) t.close(1001, "shutdown");
+      for (const c of conns) dropConn(c, "shutdown");
+      for (const p of pendingSockets) p.close(1001, "shutdown");
       await new Promise<void>((res) => {
         wss.close();
         server.close(() => res());

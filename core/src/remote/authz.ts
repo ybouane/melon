@@ -21,11 +21,9 @@ export type Principal =
     };
 
 /** Methods only the local shell may call: they mint/revoke trust for OTHER devices or hand over cloud credentials. */
-export const LOCAL_ONLY_METHODS: ReadonlySet<string> = new Set([
-  "remote.grantSpaceAccess",
-  "remote.revokeSpaceAccess",
-  "remote.cloudCredentials",
-]);
+/** (A desktop that enrolled a server over SSH holds `*` there, so it may manage that server's tunnel, publishing and
+ *  per-Space revocation remotely; phones never hold `admin`.) */
+export const LOCAL_ONLY_METHODS: ReadonlySet<string> = new Set(["remote.cloudSession"]);
 
 const PREFIX_SCOPE: Record<string, Scope> = {
   spaces: "spaces",
@@ -43,10 +41,13 @@ const PREFIX_SCOPE: Record<string, Scope> = {
   secrets: "secrets",
   ssh: "admin",
   remote: "admin",
+  devices: "devices",
+  pairing: "devices",
 };
 
 export function scopeForMethod(method: string): Scope {
-  if (method === "remote.info") return "spaces"; // harmless facts every paired device needs to place a Space
+  // Harmless facts every paired device needs: where it is and where it can be reached next time.
+  if (method === "remote.info" || method === "remote.endpoint") return "spaces";
   const prefix = method.split(".")[0] ?? "";
   return PREFIX_SCOPE[prefix] ?? "admin";
 }

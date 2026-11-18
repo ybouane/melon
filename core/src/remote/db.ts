@@ -1,4 +1,4 @@
-/** SQLite state for the environment (devices, pairing tokens, sessions, durable agent sessions + events). */
+/** SQLite state for the environment (authorized devices, invitations, durable agent sessions + events). */
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -7,7 +7,7 @@ import { join } from "node:path";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Db = any;
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 export function openDb(home: string, file = "state.db"): Db {
   mkdirSync(join(home, "environment"), { recursive: true, mode: 0o700 });
@@ -70,6 +70,33 @@ function migrate(db: Db): void {
       ALTER TABLE pairing_tokens ADD COLUMN spaces TEXT;
     `);
     v = 3;
+  }
+  if (v < 4) {
+    // Protocol v2: devices carry their Noise static and HPKE keys and the id they chose; invitations replace bearer
+    // pairing tokens (stored hashed, single use, with an approval step unless created by an administrator); bearer
+    // sessions are gone (a session is a live Noise channel, never a stored credential). Existing devices keep working:
+    // they are matched by their Ed25519 key, marked `legacy` until they connect over v2.
+    // One transaction (with the version bump): an upgrade interrupted halfway leaves the v3 schema intact.
+    db.transaction(() => {
+    db.exec(`
+      ALTER TABLE devices ADD COLUMN client_id TEXT;
+      ALTER TABLE devices ADD COLUMN static_key TEXT;
+      ALTER TABLE devices ADD COLUMN enc_key TEXT;
+      ALTER TABLE devices ADD COLUMN platform TEXT;
+      ALTER TABLE devices ADD COLUMN approved_by TEXT;
+      UPDATE devices SET approved_by='legacy' WHERE approved_by IS NULL;
+      CREATE TABLE invitations (
+        id TEXT PRIMARY KEY, secret_hash TEXT NOT NULL, scopes TEXT NOT NULL, spaces TEXT,
+        pre_approved INTEGER NOT NULL DEFAULT 0, bound_key TEXT, label TEXT, created_by TEXT,
+        created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER, used_by TEXT,
+        failures INTEGER NOT NULL DEFAULT 0
+      );
+      DROP TABLE IF EXISTS sessions;
+      DROP TABLE IF EXISTS pairing_tokens;
+    `);
+    db.prepare("INSERT INTO meta(key,value) VALUES('schema','4') ON CONFLICT(key) DO UPDATE SET value=excluded.value").run();
+    })();
+    v = 4;
   }
   db.prepare("INSERT INTO meta(key,value) VALUES('schema',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(
     String(Math.max(v, SCHEMA_VERSION)),
