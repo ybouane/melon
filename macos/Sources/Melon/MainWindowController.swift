@@ -179,6 +179,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if CommandLine.arguments.contains("--melon-test-spacekeys") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.runSpaceKeysTest() }
         }
+        // Dev: --melon-test-sidebar-render <png> draws the remote pill's states and the split drop hints.
+        if let i = CommandLine.arguments.firstIndex(of: "--melon-test-sidebar-render"), i + 1 < CommandLine.arguments.count {
+            let path = CommandLine.arguments[i + 1]
+            _ = SSHHostNames.shared.name(for: "sideprojects")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { SidebarDevRender.render(to: path, accentHex: "#5B8DEF") }
+        }
         // Dev: --melon-test-spacerow fills the Space switcher (eight Spaces, three with agent badges) for screenshots.
         if CommandLine.arguments.contains("--melon-test-spacerow") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in

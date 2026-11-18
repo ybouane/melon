@@ -2872,9 +2872,50 @@ struct CoreStatusBanner: View {
     }
 }
 
-/// The active remote Space's connection, beside its name in the sidebar header: a colored dot and a word
-/// ("sideprojects", "Reconnecting…", "Offline"), with Reconnect now / Disconnect in its menu. Melon heals dropped
-/// connections by itself; the pill only reports it.
+/// The real host name behind an SSH target ("sideprojects" → "s1.example.com"), from `ssh -G`, which reads the SSH
+/// config (Include, wildcards, `user@`) without connecting. Resolved once per target, off the main thread.
+@MainActor
+final class SSHHostNames: ObservableObject {
+    static let shared = SSHHostNames()
+    @Published private(set) var names: [String: String] = [:]
+    private var pending: Set<String> = []
+
+    func name(for target: String) -> String {
+        if let n = names[target] { return n }
+        if !pending.contains(target) {
+            pending.insert(target)
+            Task.detached(priority: .utility) {
+                let n = Self.resolve(target)
+                await MainActor.run { self.names[target] = n ?? Self.bare(target) }
+            }
+        }
+        return Self.bare(target)
+    }
+
+    /// The target without its user.
+    nonisolated static func bare(_ t: String) -> String { t.split(separator: "@").last.map(String.init) ?? t }
+
+    nonisolated private static func resolve(_ target: String) -> String? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+        p.arguments = ["-G", "--", target]
+        let out = Pipe()
+        p.standardOutput = out; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return nil }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        guard p.terminationStatus == 0, let text = String(data: data, encoding: .utf8) else { return nil }
+        for line in text.split(separator: "\n") where line.hasPrefix("hostname ") {
+            return String(line.dropFirst("hostname ".count)).trimmingCharacters(in: .whitespaces)
+        }
+        return nil
+    }
+}
+
+/// The active remote Space's connection, beside its name in the sidebar header. Connected, it is just a green dot; on
+/// hover it opens to the server's full host name. While connecting, reconnecting or offline it says so ("Starting
+/// Melon on the server…", "Offline · retry in 5s"). Click or right-click for Reconnect / Disconnect. Melon heals
+/// dropped connections by itself; the pill only reports it.
 struct RemoteStatusPill: View {
     @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
     let conn: RemoteConn?
@@ -2882,6 +2923,8 @@ struct RemoteStatusPill: View {
     var connect: () -> Void
     var disconnect: () -> Void
     @State private var now = Date()
+    @State var hover = false
+    @ObservedObject private var hostNames = SSHHostNames.shared
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     private func showMenu() {
@@ -2927,9 +2970,13 @@ struct RemoteStatusPill: View {
         return d.hasSuffix("…") ? d : d + "…"
     }
 
+    /// The server's full host name (the SSH alias resolved).
+    private var fullHost: String? { conn?.host.map { hostNames.name(for: $0) } }
+
     private var tooltip: String {
         guard let c = conn else { return "Checking the connection…" }
-        var t = c.via == "environment" ? "Melon runs on \(c.host ?? "the host") and this window connects to it." : "Reached over SSH (\(c.host ?? "host"))."
+        let host = fullHost.map { h in c.host.map(SSHHostNames.bare) == h ? h : "\(h) (\(c.host ?? ""))" } ?? "the host"
+        var t = c.via == "environment" ? "Melon on \(host)." : "Over SSH: \(host)."
         if c.state != .connected, let d = c.detail, !d.isEmpty { t += "\n\(d)" }
         if c.state == .reconnecting || c.state == .offline { t += "\nMelon keeps retrying by itself." }
         return t
@@ -2937,25 +2984,40 @@ struct RemoteStatusPill: View {
 
     private var busyState: Bool { conn?.state == .connecting || conn?.state == .reconnecting }
 
+    /// Connected and not hovered: only the dot.
+    private var quiet: Bool { conn?.state == .connected && !hover }
+
+    private var text: String {
+        if conn?.state == .connected, let h = fullHost { return h }
+        return Self.label(conn, now: now)
+    }
+
     var body: some View {
         let busy = busyState
         // A plain button that pops a native menu: SwiftUI's borderless Menu drops a custom label's dot and capsule.
         Button(action: showMenu) {
-            HStack(spacing: 5) {
+            HStack(spacing: quiet ? 0 : 5) {
                 if busy {
                     ProgressView().controlSize(.mini).scaleEffect(0.7).frame(width: 8, height: 8)
                 } else {
                     Circle().fill(Self.color(conn?.state) ?? Theme.frameTextFaint(accentHex)).frame(width: 6, height: 6)
+                        .shadow(color: (Self.color(conn?.state) ?? .clear).opacity(quiet ? 0.6 : 0), radius: 3)
                 }
-                Text(Self.label(conn, now: now))
-                    .font(.system(size: 11)).foregroundStyle(Theme.frameTextMuted(accentHex))
-                    .lineLimit(1).truncationMode(.middle)
+                if !quiet {
+                    Text(text)
+                        .font(.system(size: 11)).foregroundStyle(Theme.frameTextMuted(accentHex))
+                        .lineLimit(1).truncationMode(.middle)
+                        .transition(.opacity.combined(with: .move(edge: .leading)))
+                }
             }
             .padding(.horizontal, 7).frame(height: 20)
-            .background(Capsule().fill(Theme.frameTextFaint(accentHex).opacity(0.12)))
+            .frame(minWidth: 20)
+            .background(Capsule().fill(Theme.frameTextFaint(accentHex).opacity(quiet ? 0 : 0.12)))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .onHover { h in withAnimation(Motion.anim(.spring(response: 0.3, dampingFraction: 0.86))) { hover = h } }
+        .animation(Motion.anim(.spring(response: 0.3, dampingFraction: 0.86)), value: conn?.state)
         .fixedSize(horizontal: false, vertical: true)
         .layoutPriority(1)
         .help(tooltip)
@@ -2969,7 +3031,7 @@ struct RemoteStatusPill: View {
             }
         }
         .onReceive(tick) { if conn?.state == .offline { now = $0 } }
-        .accessibilityLabel("Connection: \(Self.label(conn, now: now))")
+        .accessibilityLabel("Connection: \(conn?.state == .connected ? "Connected to \(fullHost ?? "the server")" : Self.label(conn, now: now))")
     }
 }
 
@@ -3117,5 +3179,41 @@ extension SidebarView {
             } else { out += "TAB \(label(tab))\n" }
         }
         return out
+    }
+}
+
+
+// MARK: - Dev (--melon-test-sidebar-render <png>)
+
+/// Dev: the remote pill in each state (connected at rest and hovered, connecting, offline) and a tab row showing the
+/// left- and right-half split drop hints, rendered to a PNG.
+@MainActor
+enum SidebarDevRender {
+    static func render(to path: String, accentHex: String?) {
+        func conn(_ st: RemoteConn.State, _ detail: String? = nil) -> RemoteConn {
+            RemoteConn(spaceId: "x", host: "sideprojects", via: "environment", state: st, detail: detail, since: 0, retryAt: nil)
+        }
+        func row(_ leading: Bool?) -> some View {
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.8)).frame(width: 16, height: 16)
+                Text("Example Domain").font(.system(size: 13)).foregroundStyle(.white)
+                Spacer()
+            }
+            .padding(.horizontal, 10).frame(width: 240, height: 34)
+            .overlay { if let leading { SplitDropHint(leading: leading) } }
+        }
+        let v = VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) { Text("Test").foregroundStyle(.white); Spacer(); RemoteStatusPill(conn: conn(.connected), accentHex: accentHex, connect: {}, disconnect: {}) }
+            HStack(spacing: 10) { Text("Test").foregroundStyle(.white); Spacer(); RemoteStatusPill(conn: conn(.connected), accentHex: accentHex, connect: {}, disconnect: {}, hover: true) }
+            HStack(spacing: 10) { Text("Test").foregroundStyle(.white); Spacer(); RemoteStatusPill(conn: conn(.offline, "refused"), accentHex: accentHex, connect: {}, disconnect: {}) }
+            row(nil); row(true); row(false)
+        }
+        .padding(16).frame(width: 272)
+        .background(Color(red: 0.36, green: 0.55, blue: 0.94))
+        let r = ImageRenderer(content: v); r.scale = 2
+        if let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]) {
+            try? png.write(to: URL(fileURLWithPath: path))
+        }
     }
 }
