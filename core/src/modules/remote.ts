@@ -131,7 +131,9 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
      * can't be reached now, the revocation is queued and applied on the next connection (`pending: true`).
      */
     "remote.revokeGrant": async (p: { spaceId: string; edPub?: string }) => {
-      const remote = await client?.serverForSpace?.(p.spaceId).catch(() => undefined);
+      const space0 = await ctx.store.getSpace(p.spaceId as never);
+      // A Space already deleted here: whatever this machine's server granted for it is revoked by id.
+      const remote = space0 ? await client?.serverForSpace?.(p.spaceId).catch(() => undefined) : null;
       if (remote === null) {
         const rt = need();
         const ids = p.edPub ? rt.authority.list().filter((d) => d.publicKey === p.edPub).map((d) => d.deviceId) : undefined;
