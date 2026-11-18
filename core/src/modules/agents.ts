@@ -26,6 +26,7 @@ import {
   RemoteCodexAdapter,
   resolveModel,
 } from "@melon/agent-adapters";
+import { RpcError } from "@melon/rpc-protocol";
 import { asAgentRunId, type AgentAdapter, type AgentEvent, type AgentRun } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import { computeSnapshot } from "./activity.js";
@@ -662,8 +663,9 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       "agents.setModel": ({ runId, model }) => {
         const instance = instances.get(runId);
         const run = runs.get(runId);
-        if (!instance || !run) return;
-        instance.setModel?.(resolveModel(model).modelArg);
+        if (!run) throw new RpcError("not_found", "That session is no longer available.");
+        // A session that isn't live right now (restored after a restart) takes the model when it resumes.
+        instance?.setModel?.(resolveModel(model).modelArg);
         run.model = model;
         update(run);
       },
