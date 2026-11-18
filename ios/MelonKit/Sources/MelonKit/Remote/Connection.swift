@@ -577,7 +577,9 @@ final class RemoteConnection: RemoteSession {
     func events() -> AsyncStream<RemoteEvent> { hub.subscribe() }
 
     func terminal(spaceId: String, sid: String?, cols: Int, rows: Int, resize: Bool) async throws -> TerminalStream {
-        try await PtyStream.open(conn: self, spaceId: spaceId, sid: sid, cols: cols, rows: rows, resize: resize)
+        // A terminal the phone made itself is the phone's to size, even though it has a stable sid.
+        try await PtyStream.open(conn: self, spaceId: spaceId, sid: sid, cols: cols, rows: rows,
+                                 resize: resize || (sid?.hasPrefix(phoneTerminalSidPrefix) ?? false))
     }
 }
 

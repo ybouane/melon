@@ -256,6 +256,9 @@ public protocol RemoteSession: AnyObject, Sendable {
     func terminal(spaceId: String, sid: String?, cols: Int, rows: Int, resize: Bool) async throws -> TerminalStream
 }
 
+/// The sid prefix of a terminal the phone opened in a Space (sized by the phone, unlike the desktop's terminals).
+public let phoneTerminalSidPrefix = "phone-"
+
 /// A shared PTY: the same session the desktop shows.
 public protocol TerminalStream: AnyObject, Sendable {
     var id: String { get }

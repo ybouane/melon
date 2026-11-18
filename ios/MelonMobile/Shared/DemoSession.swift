@@ -36,6 +36,17 @@ nonisolated final class DemoSession: RemoteSession, @unchecked Sendable {
             return [["path": .string("\(dir)/notes.md"), "name": "notes.md", "kind": "file", "size": 300, "mtime": 1_700_000_000_000]]
         case "fs.read":
             return ["content": "# Melon\n\nAn AI-first, project-centric browser.\n"]
+        case "agents.platforms":
+            return [
+                ["id": "claude", "label": "Claude Code", "available": true, "models": [
+                    ["id": "claude-opus-4-8", "label": "Opus 4.8", "harness": "claude", "available": true, "efforts": ["low", "medium", "high", "xhigh", "max"]],
+                    ["id": "claude-sonnet-4-8", "label": "Sonnet 4.8", "harness": "claude", "available": true, "efforts": ["low", "medium", "high", "max"]],
+                    ["id": "claude-haiku-4-8", "label": "Haiku 4.8", "harness": "claude", "available": true],
+                ]],
+                ["id": "codex", "label": "Codex", "available": false, "models": [
+                    ["id": "gpt-5-codex", "label": "GPT-5 Codex", "harness": "codex", "available": false, "efforts": ["low", "medium", "high"]],
+                ]],
+            ]
         case "fs.stat":
             return ["exists": true, "kind": "file", "size": 1200, "mtime": 1_700_000_000_000, "writable": true]
         case "notes.list":
@@ -43,6 +54,9 @@ nonisolated final class DemoSession: RemoteSession, @unchecked Sendable {
                     ["id": "/Notes/Mobile.md", "path": "/Notes/Mobile.md", "title": "Mobile", "links": ["Ideas"], "mtime": 1_700_000_000_000]]
         case "notes.read":
             return ["content": "# Mobile\n\nShip the drawer. See [[Ideas]].\n"]
+        case "agents.start":
+            return ["id": "r-new", "spaceId": params["spaceId"] ?? "melon", "adapter": "claude", "cwd": "/", "state": "thinking",
+                    "title": .string(String(params["request"]?["prompt"]?.string?.prefix(60) ?? ""))]
         case "agents.list":
             return [["id": "r-t1", "spaceId": "melon", "adapter": "claude", "cwd": "/", "state": "waiting", "title": "Fix the tab strip"]]
         case "agents.events":

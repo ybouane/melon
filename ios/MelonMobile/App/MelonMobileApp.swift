@@ -31,10 +31,10 @@ struct MelonMobileApp: App {
         let services = MelonServices()
         #if DEBUG
         if ProcessInfo.processInfo.environment["MELON_DEMO"] == "1" {
-            return AppModel(services: services, directory: DemoSpaceDirectory(), phone: PhoneStore(), isDemo: true)
+            return AppModel(services: services, directory: PhoneToolDirectory(base: DemoSpaceDirectory()), phone: PhoneStore(), isDemo: true)
         }
         #endif
-        return AppModel(services: services, directory: LiveSpaceDirectory(services: services), phone: PhoneStore())
+        return AppModel(services: services, directory: PhoneToolDirectory(base: LiveSpaceDirectory(services: services)), phone: PhoneStore())
     }
 }
 
