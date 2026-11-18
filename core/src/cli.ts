@@ -145,14 +145,8 @@ async function main(): Promise<number> {
     case "auth":
       return auth(args, home, json);
 
-    case "connect": {
-      const m = await import("./remote/connectCli.js").catch(() => null);
-      if (!m) {
-        console.error("Melon Connect is not available in this build");
-        return 1;
-      }
-      return m.connectCli(args._.slice(1), args.flags, home);
-    }
+    case "tunnel":
+      return tunnel(args, home, json);
 
     case "update":
       return update(args, home, json);
@@ -178,7 +172,7 @@ async function main(): Promise<number> {
 
     default:
       console.log(
-        `melon-core ${CORE_VERSION}\n\nCommands: serve · service · pair · auth · connect · update · doctor · status · stop · verify\nRun with --home DIR to choose the data directory (default ~/.melon-core/data).`,
+        `melon-core ${CORE_VERSION}\n\nCommands: serve · service · pair · auth · tunnel · update · doctor · status · stop · verify\nRun with --home DIR to choose the data directory (default ~/.melon-core/data).`,
       );
       return cmd === "help" ? 0 : 2;
   }
@@ -191,19 +185,11 @@ async function serve(args: Args, home: string): Promise<number> {
     "service" | "ephemeral" | "foreground";
   const host = str(args, "host") ?? process.env.MELON_BIND ?? "127.0.0.1";
   const port = Number(str(args, "port") ?? process.env.MELON_PORT ?? 0);
-  const loop = ["127.0.0.1", "::1", "localhost"].includes(host);
-  const extraHosts = (str(args, "extra-host") ?? "").split(",").filter(Boolean);
+  // Bound to loopback by default: Quick Tunnels and SSH forwards reach it there. `--host 0.0.0.0` (or `tunnel` settings'
+  // direct access) is fine too: every session is end-to-end encrypted and authenticated, so there is no TLS to configure.
   const r = await boot({
     noLocalListener: true,
-    remote: {
-      host,
-      port,
-      tls: args.flags["tls"] ? true : !loop,
-      allowInsecureHttp: !!args.flags["allow-insecure-http"],
-      managedBy: managed,
-      launchedBy: str(args, "launched-by"),
-      extraHosts,
-    },
+    remote: { host, port, managedBy: managed, launchedBy: str(args, "launched-by") },
   });
   const s = r.remote?.server;
   if (!s) {
@@ -211,7 +197,7 @@ async function serve(args: Args, home: string): Promise<number> {
     return 1;
   }
   console.log(
-    `[melon-core] ${CORE_VERSION} environment ${r.remote!.identity.file.environmentId} listening on ${s.tls ? "https" : "http"}://${s.host}:${s.port} (${managed}); ready`,
+    `[melon-core] ${CORE_VERSION} server ${r.remote!.identity.serverId} listening on ${s.host}:${s.port} (${managed}); ready`,
   );
   // Idle-exit for TEMPORARY processes only: a Core Melon started on demand cleans itself up when nobody is using it
   // (no clients, no running agents, no live terminals). Services and foreground runs never self-terminate.
@@ -237,105 +223,124 @@ async function serve(args: Args, home: string): Promise<number> {
   return 0;
 }
 
-async function openAuth(home: string) {
+async function openAuthority(home: string) {
   const { openDb } = await import("./remote/db.js");
   const { loadOrCreateIdentity } = await import("./remote/identity.js");
   const { AuditLog } = await import("./remote/audit.js");
-  const { AuthManager } = await import("./remote/auth.js");
+  const { DeviceAuthority } = await import("./remote/authority.js");
   const db = openDb(home);
   const identity = loadOrCreateIdentity(home);
-  return { db, identity, auth: new AuthManager({ db, identity, audit: new AuditLog(home), home }) };
+  return { db, identity, authority: new DeviceAuthority({ db, audit: new AuditLog(home) }) };
 }
 
+/**
+ * `melon-core pair [--new-device] [--bind KEY] [--scopes a,b] [--ttl SEC] [--json]` — a single-use invitation (QR + link).
+ * Run in a shell ON the server, this is administrative enrollment: `--new-device` makes it pre-approved (the device is
+ * authorized as soon as it proves the invitation; this is how SSH bootstrap enrolls a desktop, and how you get back in
+ * when every device is lost). Without it, the new device waits for an authorized device to approve it.
+ */
 async function pair(args: Args, home: string, json: boolean): Promise<number> {
-  const { db, identity, auth } = await openAuth(home);
-  const scopes = str(args, "scopes")?.split(",").filter(Boolean) as Scope[] | undefined;
-  const { token, expiresAt } = auth.createPairingToken({
-    ttlSec: Number(str(args, "ttl") ?? 300),
+  const { db, identity, authority } = await openAuthority(home);
+  const admin = !!args.flags["new-device"];
+  const scopes = (str(args, "scopes")?.split(",").filter(Boolean) as Scope[] | undefined) ?? (admin ? (["*"] as Scope[]) : undefined);
+  const inv = authority.createInvitation({
+    ttlSec: Number(str(args, "ttl") ?? 600),
     scopes,
-    bindDevicePublicKey: str(args, "bind"),
-    label: str(args, "label") ?? "cli",
+    preApproved: admin,
+    boundKey: str(args, "bind"),
+    label: str(args, "label") ?? (admin ? "admin-cli" : "cli"),
+    createdBy: admin ? "admin-cli" : "cli",
   });
-  const { readInstance } = await import("./remote/instance.js");
-  const inst = readInstance(home);
-  const base =
-    str(args, "url-base") ??
-    (inst
-      ? `${inst.tls ? "https" : "http"}://${inst.host === "0.0.0.0" ? "<host-address>" : inst.host}:${inst.port}`
-      : "http://127.0.0.1:0");
-  const u = new URL("melon-pair://" + base.replace(/^https?:\/\//, ""));
-  u.searchParams.set("e", identity.file.environmentId);
-  u.searchParams.set("t", token);
-  u.searchParams.set("fp", identity.fingerprint);
-  u.searchParams.set("s", base.startsWith("https") ? "https" : "http");
-  u.searchParams.set("n", identity.file.name);
-  const { loadOrCreateTls } = await import("./remote/tls.js").catch(() => ({ loadOrCreateTls: null }));
-  if (base.startsWith("https") && loadOrCreateTls) {
-    const t = await loadOrCreateTls(home);
-    u.searchParams.set("tls", t.fingerprint);
-  }
+  const { loadEndpointState } = await import("./remote/endpoint.js");
+  const urls = loadEndpointState(home).urls.map((u) => u.url);
+  const q = new URLSearchParams({ v: "2", s: identity.serverId, k: identity.file.publicKey, i: inv.id, c: inv.secret.toString("base64url"), n: identity.file.name });
+  for (const u of urls) q.append("u", u);
+  const link = `melon://pair?${q.toString()}`;
   if (json)
     console.log(
       JSON.stringify({
         environmentId: identity.file.environmentId,
-        fingerprint: identity.fingerprint,
-        token,
-        expiresAt,
+        serverId: identity.serverId,
+        edPub: identity.file.publicKey,
+        fingerprint: identity.displayFingerprint,
         name: identity.file.name,
-        url: u.toString(),
+        id: inv.id,
+        secret: inv.secret.toString("base64url"),
+        expiresAt: inv.expiresAt,
+        preApproved: inv.preApproved,
+        link,
       }),
     );
   else {
-    console.log(`Pairing URL (one-time, expires ${new Date(expiresAt).toLocaleTimeString()}):\n${u.toString()}\n`);
-    console.log(await QRCode.toString(u.toString(), { type: "terminal", small: true }));
-    if (base.includes("127.0.0.1"))
-      console.log(
-        "This Core listens on loopback only. Reach it with 'Add SSH host' in Melon, or enable LAN access: melon-core serve --host 0.0.0.0 --tls",
-      );
+    console.log(`Server ${identity.file.name} — ${identity.displayFingerprint}`);
+    console.log(`${admin ? "Enrollment" : "Pairing"} link (single use, expires ${new Date(inv.expiresAt).toLocaleTimeString()}):\n${link}\n`);
+    console.log(await QRCode.toString(link, { type: "terminal", small: true }));
+    if (!urls.length) console.log("This server has no public address yet. Turn the tunnel on (melon-core tunnel on) or use 'Add SSH host' in Melon.");
+    if (!admin) console.log("The new device will wait until an authorized device approves it.");
   }
   db.close();
   return 0;
 }
 
+/** `melon-core tunnel on|off|status [--direct on|off]`: the running server applies it within a couple of seconds. */
+async function tunnel(args: Args, home: string, json: boolean): Promise<number> {
+  const sub = args._[1] ?? "status";
+  const { existsSync: ex, readFileSync: rd, writeFileSync: wr, renameSync: mv, mkdirSync: mk } = await import("node:fs");
+  const f = join(home, "environment", "remote.json");
+  let cur: Record<string, unknown> = {};
+  try {
+    if (ex(f)) cur = JSON.parse(rd(f, "utf8"));
+  } catch {
+    cur = {};
+  }
+  if (sub === "on" || sub === "off") {
+    cur.tunnel = sub === "on";
+    const d = str(args, "direct");
+    if (d === "on" || d === "off") cur.direct = d === "on";
+    mk(join(home, "environment"), { recursive: true, mode: 0o700 });
+    wr(`${f}.tmp`, JSON.stringify(cur), { mode: 0o600 });
+    mv(`${f}.tmp`, f);
+  } else if (sub !== "status") {
+    console.error("usage: melon-core tunnel on|off|status [--direct on|off]");
+    return 2;
+  }
+  const { loadEndpointState } = await import("./remote/endpoint.js");
+  const ep = loadEndpointState(home);
+  out(json, `tunnel ${cur.tunnel ? "on" : "off"}${cur.direct ? ", direct access on" : ""}; addresses: ${ep.urls.map((u) => u.url).join(", ") || "none yet"} (generation ${ep.generation})`, { settings: cur, endpoint: ep });
+  return 0;
+}
+
 async function auth(args: Args, home: string, json: boolean): Promise<number> {
   const sub = args._[1];
-  const { db, auth: am, identity } = await openAuth(home);
+  if (sub === "reset") {
+    // An explicit, destructive act: a NEW server identity. Every client sees a different server and must re-verify.
+    if (!args.flags["yes"]) {
+      console.error("This replaces the server's identity: every paired device must pair again. Re-run with --yes to confirm.");
+      return 2;
+    }
+    const { resetIdentity } = await import("./remote/identity.js");
+    const i = resetIdentity(home);
+    console.log(`new server identity ${i.serverId} (${i.displayFingerprint})`);
+    return 0;
+  }
+  const { db, authority, identity } = await openAuthority(home);
   try {
     if (sub === "devices") {
-      const d = am.listDevices();
+      const d = authority.list();
       out(
         json,
         d.length
-          ? d
-              .map(
-                (x) =>
-                  `${x.deviceId}  ${x.name}  ${x.revokedAt ? "REVOKED" : "active"}  last seen ${new Date(x.lastSeenAt).toISOString()}`,
-              )
-              .join("\n")
-          : "no devices paired",
+          ? d.map((x) => `${x.deviceId}  ${x.name}  ${x.platform ?? ""}  ${x.fingerprint}  ${x.revokedAt ? "REVOKED" : "active"}  approved by ${x.approvedBy ?? "?"}  last seen ${new Date(x.lastSeenAt).toISOString()}`).join("\n")
+          : "no devices authorized",
         d,
       );
     } else if (sub === "revoke" && args._[2]) {
-      am.revokeDevice(args._[2]);
-      console.log("revoked (takes effect immediately for new and existing connections)");
-    } else if (sub === "rotate") {
-      const { readInstance } = await import("./remote/instance.js");
-      if (readInstance(home)) {
-        console.error(
-          "The Core is running. Rotate keys from the Melon app (Settings → Connections) or stop the service first.",
-        );
-        return 1;
-      }
-      identity.rotate();
-      am.invalidateAllSessions();
-      console.log(`rotated; new fingerprint ${identity.fingerprint}`);
-    } else if (sub === "bootstrap") {
-      const r = am.writeLocalBootstrap();
-      console.log(
-        `one-time local bootstrap written to ${r.path} (expires ${new Date(r.expiresAt).toLocaleTimeString()})`,
-      );
+      authority.revoke(args._[2], "admin-cli");
+      console.log("revoked (the running server closes its sessions within seconds)");
+    } else if (sub === "identity") {
+      out(json, `${identity.serverId}  ${identity.displayFingerprint}  ${identity.file.name}`, { serverId: identity.serverId, edPub: identity.file.publicKey, fingerprint: identity.displayFingerprint, name: identity.file.name, environmentId: identity.file.environmentId });
     } else {
-      console.error("usage: melon-core auth devices | revoke <deviceId> | rotate | bootstrap");
+      console.error("usage: melon-core auth devices | revoke <deviceId> | identity | reset --yes");
       return 2;
     }
     return 0;
@@ -446,7 +451,7 @@ async function doctor(home: string, json: boolean): Promise<number> {
   try {
     const { loadOrCreateIdentity } = await import("./remote/identity.js");
     const i = loadOrCreateIdentity(home);
-    add("environment identity", true, `${i.file.environmentId} (${i.fingerprint.slice(0, 16)}…)`);
+    add("server identity", true, `${i.serverId} (${i.displayFingerprint})`);
   } catch (e) {
     add("environment identity", false, (e as Error).message);
   }
@@ -462,7 +467,7 @@ async function doctor(home: string, json: boolean): Promise<number> {
   if (inst) {
     try {
       const { httpJson } = await import("./remote/http.js");
-      const r = await httpJson(`${inst.tls ? "https" : "http"}://${inst.host}:${inst.port}/v1/ready`, {
+      const r = await httpJson(`http://${inst.host === "0.0.0.0" ? "127.0.0.1" : inst.host}:${inst.port}/v1/ready`, {
         timeoutMs: 3000,
         pinSha256: undefined,
         publicCa: true,

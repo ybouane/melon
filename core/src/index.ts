@@ -12,14 +12,13 @@ import { SpaceStore } from "./store/spaceStore.js";
 import { startSyncServer } from "./sync/server.js";
 import { RemoteRuntime, type ListenOptions } from "./remote/runtime.js";
 import { EnvironmentSupervisor } from "./remote/supervisor.js";
-import { ConnectService } from "./remote/connect.js";
 import { startBlocklistUpdater } from "./blocklist.js";
 import { pinSecretKeyFromEnv } from "./secrets-store.js";
 import { CORE_VERSION, CORE_PROTOCOL } from "./version.js";
 
 export interface BootOptions {
-  /** Listen for authenticated remote clients (standalone service / `melon-core serve`). Desktop-managed Cores
-   *  leave this off and stay on the unix socket until the user enables exposure. */
+  /** Listen for remote clients (standalone service / `melon-core serve`). Desktop-managed Cores stay on the unix socket
+   *  until remote access is turned on (then they listen on loopback, reached through the Quick Tunnel or LAN). */
   remote?: ListenOptions;
   /** Skip the legacy local TCP/unix sync listener (standalone servers expose only the authenticated server). */
   noLocalListener?: boolean;
@@ -49,40 +48,17 @@ export async function boot(opts: BootOptions = {}): Promise<BootResult> {
   const router = new Router(buildModules(ctx, { runtime, client: supervisor }));
   router.interceptor = supervisor;
   runtime?.attachRouter(router);
-  if (runtime) {
-    // Optional Melon Connect (cloud account + managed tunnel). Inert until the user signs in; SSH/LAN/VPN never need it.
-    const connect = new ConnectService({
-      home: config.home,
-      auth: runtime.auth,
-      identity: runtime.identity,
-      ensureListening: async (port, hostname) => {
-        await runtime!.listen({
-          ...(runtime!.listenOptions ?? {}),
-          host: "127.0.0.1",
-          port,
-          tls: false,
-          extraHosts: [hostname],
-        });
-        runtime!.server?.setReady();
-      },
-      pairRelay: (o) => supervisor.pairRelay(o),
-      devicePublicKey: () => supervisor.deviceIdentity.publicKey,
-      deviceName: () => supervisor.deviceIdentity.name,
-    });
-    supervisor.attachConnect(connect);
-  }
 
   const server = opts.noLocalListener
     ? { port: 0, close: async () => {} }
     : await startSyncServer(ctx, router, config.port);
 
-  // Listen BEFORE init so /v1/health answers while modules start and /v1/ready flips only when they are done.
-  const saved = runtime?.loadExposure();
-  if (runtime && (opts.remote || saved?.enabled)) {
-    await runtime.listen(opts.remote ?? { host: saved!.host, port: saved!.port, tls: saved!.tls });
-  }
+  // Listen BEFORE init so /v1/health answers while modules start and /v1/ready flips only when they are done. A desktop
+  // Core listens (loopback only) once remote access was turned on; a standalone server always does.
+  const st = runtime?.settings;
+  if (runtime && (opts.remote || st?.tunnel || st?.direct)) await runtime.listen(opts.remote ?? { host: "127.0.0.1", port: 0 });
   await router.init();
-  runtime?.server?.setReady();
+  runtime?.setReady();
   if (!opts.noLocalListener) supervisor.autoconnect(); // reconnect to known environments in the background
 
   const stop = async () => {

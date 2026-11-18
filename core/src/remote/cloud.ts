@@ -1,0 +1,108 @@
+/**
+ * Melon Cloud as an OPTIONAL discovery service (docs/REMOTE-PROTOCOL.md §8). Official builds only (a build proof is
+ * required); a self-built Melon never reaches this code. Melon Cloud never carries terminal, agent or file traffic and is
+ * never asked whether a device may use a server — it stores signed endpoint leases and lets the account's devices find them.
+ *
+ *  - `CloudDiscovery` (client): GET the newest lease for a server registered to the account. The caller verifies it
+ *    against the pinned key, so the cloud can't redirect anyone.
+ *  - `CloudLeaseSink` (server): PUT/DELETE this server's lease with a SERVER-SCOPED credential (it can only update this
+ *    server's endpoint record). A user token never reaches a server.
+ *  - `registerServer` (desktop): bind a server to the account, proven by a statement the server signed (fetched over the
+ *    authenticated SSH/secure session), and get that server credential back.
+ */
+import { createHmac } from "node:crypto";
+import { RpcError } from "@melon/rpc-protocol";
+import type { DiscoveryProvider, LeaseSink } from "./discovery.js";
+import type { SignedServerEndpoint } from "./endpoint.js";
+
+let buildOverride: { version: string; key: string } | null = null;
+/** The shell hands its build proof over RPC so it never lands in process.env (which every terminal and agent inherits). */
+export function setCloudBuild(b: { version: string; key: string } | null): void {
+  buildOverride = b && b.version && b.key && b.key.length >= 32 ? { version: b.version, key: b.key } : null;
+}
+
+export function cloudBuild(env: NodeJS.ProcessEnv = process.env): { version: string; key: string } | null {
+  const version = env.MELON_CLOUD_VERSION?.trim();
+  const key = env.MELON_CLOUD_BUILD_KEY?.trim();
+  if (version && key && key.length >= 32) return { version, key };
+  return env === process.env ? buildOverride : null;
+}
+
+/** X-Melon-* headers: hex HMAC-SHA256(key, "<version>\n<unix s>\n<METHOD>\n<path>"). Throws without a build. */
+export function cloudBuildHeaders(method: string, url: string): Record<string, string> {
+  const b = cloudBuild();
+  if (!b) throw new RpcError("unavailable", "Melon Cloud isn't available in this build of Melon");
+  const ts = String(Math.floor(Date.now() / 1000));
+  const path = new URL(url).pathname;
+  const sig = createHmac("sha256", b.key).update(`${b.version}\n${ts}\n${method.toUpperCase()}\n${path}`).digest("hex");
+  return { "x-melon-version": b.version, "x-melon-timestamp": ts, "x-melon-signature": sig };
+}
+
+async function api<T>(base: string, method: string, path: string, token: string, body?: unknown, f: typeof fetch = fetch): Promise<T> {
+  const url = `${base.replace(/\/$/, "")}${path}`;
+  const r = await f(url, {
+    method,
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...cloudBuildHeaders(method, url) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const j = (await r.json().catch(() => ({}))) as { error?: { message?: string; code?: string } } & T;
+  if (!r.ok) throw new RpcError(r.status === 401 ? "unauthenticated" : r.status === 404 ? "not_found" : "unavailable", j.error?.message ?? `Melon Cloud: HTTP ${r.status}`);
+  return j;
+}
+
+export class CloudDiscovery implements DiscoveryProvider {
+  readonly name = "melon-cloud";
+  constructor(
+    private readonly base: string,
+    private readonly token: () => Promise<string> | string,
+    private readonly f: typeof fetch = fetch,
+  ) {}
+
+  async resolve(serverId: string): Promise<SignedServerEndpoint | null> {
+    try {
+      const j = await api<{ lease: SignedServerEndpoint | null }>(this.base, "GET", `/v1/servers/${encodeURIComponent(serverId)}/endpoint`, await this.token(), undefined, this.f);
+      return j.lease ?? null;
+    } catch (e) {
+      if ((e as RpcError).code === "not_found") return null;
+      throw e;
+    }
+  }
+}
+
+export class CloudLeaseSink implements LeaseSink {
+  readonly name = "melon-cloud";
+  constructor(
+    private readonly base: string,
+    private readonly serverToken: string,
+    private readonly f: typeof fetch = fetch,
+  ) {}
+
+  async publish(lease: SignedServerEndpoint): Promise<void> {
+    await api(this.base, "PUT", `/v1/servers/${encodeURIComponent(lease.serverId)}/endpoint`, this.serverToken, lease, this.f);
+  }
+  async unpublish(serverId: string): Promise<void> {
+    await api(this.base, "DELETE", `/v1/servers/${encodeURIComponent(serverId)}/endpoint`, this.serverToken, undefined, this.f);
+  }
+}
+
+export interface Attestation {
+  serverId: string;
+  edPub: string;
+  issuedAt: number;
+  signature: string;
+}
+
+/** Bind a server to the signed-in account (desktop side). Returns the server-scoped credential to hand to the server. */
+export async function registerServer(base: string, userToken: string, a: Attestation & { name: string }, f: typeof fetch = fetch): Promise<{ serverToken: string }> {
+  return api<{ serverToken: string }>(base, "POST", "/v1/servers", userToken, a, f);
+}
+
+export async function unregisterServer(base: string, userToken: string, serverId: string, f: typeof fetch = fetch): Promise<void> {
+  await api(base, "DELETE", `/v1/servers/${encodeURIComponent(serverId)}`, userToken, undefined, f);
+}
+
+/** The signed-in account's id (what a server's registration statement names). */
+export async function accountId(base: string, userToken: string, f: typeof fetch = fetch): Promise<string> {
+  return (await api<{ account: { id: string } }>(base, "GET", "/v1/account", userToken, undefined, f)).account.id;
+}

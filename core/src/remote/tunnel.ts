@@ -1,0 +1,262 @@
+/**
+ * Cloudflare Quick Tunnel transport (docs/MELON-REMOTE.md, "Transports"): `cloudflared tunnel --url http://127.0.0.1:PORT`
+ * in accountless mode gives this server a public `https://<random>.trycloudflare.com` address with no Cloudflare account,
+ * domain, token or paid plan, for Melon or for the user. The tunnel only carries the WebSocket; it is never trusted
+ * (sessions are Noise-encrypted end to end), and the origin stays bound to loopback.
+ *
+ * Quick Tunnels are a development/testing service with no uptime guarantee, a random host name per start, and limits
+ * (no SSE; ~200 concurrent requests), so this manager treats them as replaceable: it supervises the child, re-creates the
+ * tunnel after a failure with bounded exponential backoff and jitter, health-checks the public URL, and reports every new
+ * host name (bumping the persisted endpoint generation) so discovery can publish it. LAN and SSH remain as fallbacks.
+ *
+ * `cloudflared` comes from (in order): `MELON_CLOUDFLARED`, a previously installed verified copy under `<home>/bin`,
+ * `cloudflared` on PATH, or a pinned release downloaded from Cloudflare's GitHub releases and checked against the SHA-256
+ * digests below (plus Cloudflare's Developer ID signature on macOS) before it is ever executed.
+ */
+import { EventEmitter } from "node:events";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { createHash, randomInt } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { arch, platform } from "node:os";
+import { join } from "node:path";
+import { logDebug, logWarn } from "../log.js";
+import { probeHello } from "./connection.js";
+
+/** Pinned cloudflared release (published 2026-10-27). Digests are GitHub's per-asset SHA-256 (they match the files
+ *  served; for macOS they cover the signed archive, so they differ from the pre-signing hashes in the release notes). */
+export const CLOUDFLARED_VERSION = "2026.10.5";
+const ASSETS: Record<string, { name: string; sha256: string; tgz?: boolean }> = {
+  "linux-x64": { name: "cloudflared-linux-amd64", sha256: "e1bc0cf084fd9e590554fe769a86b1db46701c3f847a43d902f7b974a4e16298" },
+  "linux-arm64": { name: "cloudflared-linux-arm64", sha256: "72e0d05a67e09da87cf495e409a28c3cc5994dd23fc66a982eebea6a55923b7d" },
+  "darwin-x64": { name: "cloudflared-darwin-amd64.tgz", sha256: "6699392fed92367808c248c2d90bed66e49bbf66e1b4ee3e4141230f3f7391b3", tgz: true },
+  "darwin-arm64": { name: "cloudflared-darwin-arm64.tgz", sha256: "184c7d4f5f977348243a6d7ca8f6cf6073b9b2746cfe8c1fe15aa59e9a522bf0", tgz: true },
+  "win32-x64": { name: "cloudflared-windows-amd64.exe", sha256: "db4e4c413612a0916f3e1679d3caaf376f94911952d163028fb726fb2e0516a9" },
+};
+const CLOUDFLARE_TEAM_ID = "68WVV388M8";
+const URL_RE = /https:\/\/([a-z0-9-]+)\.trycloudflare\.com/;
+
+export class CloudflaredUnavailableError extends Error {}
+
+const binName = () => (platform() === "win32" ? "cloudflared.exe" : "cloudflared");
+
+function onPath(): string | null {
+  const r = spawnSync(platform() === "win32" ? "where" : "which", ["cloudflared"], { encoding: "utf8" });
+  const p = r.status === 0 ? r.stdout.split(/\r?\n/)[0]?.trim() : "";
+  return p || null;
+}
+
+/** Find (or install) a cloudflared binary. `allowDownload` false = never touch the network. */
+export async function ensureCloudflared(home: string, allowDownload = true): Promise<string> {
+  if (process.env.MELON_CLOUDFLARED) return process.env.MELON_CLOUDFLARED;
+  const dir = join(home, "bin");
+  const local = join(dir, binName());
+  const marker = join(dir, "cloudflared.verified");
+  if (existsSync(local) && existsSync(marker) && readFileSync(marker, "utf8").trim() === CLOUDFLARED_VERSION) return local;
+  const sys = onPath();
+  if (sys) return sys;
+  if (!allowDownload) throw new CloudflaredUnavailableError("cloudflared is not installed");
+  const asset = ASSETS[`${platform()}-${arch()}`];
+  if (!asset) throw new CloudflaredUnavailableError(`no cloudflared build for ${platform()}-${arch()}; install it from https://github.com/cloudflare/cloudflared/releases`);
+  const url = `https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/${asset.name}`;
+  logDebug("tunnel", `downloading cloudflared ${CLOUDFLARED_VERSION}`);
+  const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(180_000) });
+  if (!res.ok) throw new CloudflaredUnavailableError(`couldn't download cloudflared (HTTP ${res.status})`);
+  const body = Buffer.from(await res.arrayBuffer());
+  const digest = createHash("sha256").update(body).digest("hex");
+  if (digest !== asset.sha256) throw new CloudflaredUnavailableError(`cloudflared download failed verification (sha256 ${digest})`);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stage = join(dir, `.cloudflared-${process.pid}`);
+  rmSync(stage, { recursive: true, force: true });
+  mkdirSync(stage, { recursive: true, mode: 0o700 });
+  let staged: string;
+  if (asset.tgz) {
+    writeFileSync(join(stage, "a.tgz"), body);
+    const t = spawnSync("tar", ["-xzf", join(stage, "a.tgz"), "-C", stage]);
+    if (t.status !== 0) throw new CloudflaredUnavailableError("couldn't unpack cloudflared");
+    staged = join(stage, "cloudflared");
+    if (platform() === "darwin") {
+      const cs = spawnSync("codesign", ["-dv", "--verbose=2", staged], { encoding: "utf8" });
+      if (!`${cs.stderr}`.includes(`TeamIdentifier=${CLOUDFLARE_TEAM_ID}`)) throw new CloudflaredUnavailableError("cloudflared isn't signed by Cloudflare");
+    }
+  } else {
+    staged = join(stage, binName());
+    writeFileSync(staged, body);
+  }
+  chmodSync(staged, 0o755);
+  renameSync(staged, local);
+  writeFileSync(marker, CLOUDFLARED_VERSION);
+  rmSync(stage, { recursive: true, force: true });
+  return local;
+}
+
+export type TunnelState = "stopped" | "starting" | "running" | "restarting" | "error";
+
+export interface TunnelStatus {
+  state: TunnelState;
+  url?: string;
+  since?: number;
+  restarts: number;
+  error?: string;
+}
+
+/**
+ * Events: `url` (string — a new public base URL, `https://…`), `status` (TunnelStatus).
+ */
+export class QuickTunnel extends EventEmitter {
+  private child: ChildProcess | null = null;
+  private stopped = true;
+  private attempt = 0;
+  private timer: NodeJS.Timeout | null = null;
+  private health: NodeJS.Timeout | null = null;
+  private healthFailures = 0;
+  status: TunnelStatus = { state: "stopped", restarts: 0 };
+
+  constructor(
+    private readonly o: {
+      home: string;
+      port: () => number;
+      /** This server's id: the health check confirms the public URL still reaches THIS server. */
+      serverId?: string;
+      /** Max backoff (default 5 min). */
+      maxBackoffMs?: number;
+      /** Health-check interval (default 60 s; 0 = off). */
+      healthMs?: number;
+      binary?: () => Promise<string>;
+    },
+  ) {
+    super();
+  }
+
+  get url(): string | undefined {
+    return this.status.state === "running" ? this.status.url : undefined;
+  }
+
+  start(): void {
+    if (!this.stopped) return;
+    this.stopped = false;
+    this.attempt = 0;
+    void this.spawnOnce();
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true;
+    if (this.timer) clearTimeout(this.timer);
+    if (this.health) clearInterval(this.health);
+    this.timer = this.health = null;
+    const c = this.child;
+    this.child = null;
+    if (c && c.exitCode === null) {
+      c.kill("SIGTERM");
+      await new Promise<void>((r) => {
+        const t = setTimeout(() => {
+          c.kill("SIGKILL");
+          r();
+        }, 3000);
+        c.once("exit", () => {
+          clearTimeout(t);
+          r();
+        });
+      });
+    }
+    this.set({ state: "stopped", restarts: this.status.restarts });
+  }
+
+  /** Throw the current tunnel away and make a new one (e.g. the public URL stopped answering). */
+  restart(reason: string): void {
+    if (this.stopped) return;
+    logWarn("tunnel", `restarting quick tunnel: ${reason}`);
+    this.child?.kill("SIGTERM");
+  }
+
+  private set(s: TunnelStatus): void {
+    this.status = s;
+    this.emit("status", s);
+  }
+
+  private async spawnOnce(): Promise<void> {
+    if (this.stopped) return;
+    let bin: string;
+    try {
+      bin = await (this.o.binary ?? (() => ensureCloudflared(this.o.home)))();
+    } catch (e) {
+      this.set({ ...this.status, state: "error", error: (e as Error).message });
+      return this.retry(true);
+    }
+    if (this.stopped) return;
+    // An empty config: a user's ~/.cloudflared/config.yml (named tunnels) must not change what a quick tunnel does.
+    const cfgDir = join(this.o.home, "environment");
+    mkdirSync(cfgDir, { recursive: true, mode: 0o700 });
+    const cfg = join(cfgDir, "cloudflared-quick.yml");
+    if (!existsSync(cfg)) writeFileSync(cfg, "{}\n", { mode: 0o600 });
+    const port = this.o.port();
+    this.set({ state: this.attempt ? "restarting" : "starting", restarts: this.status.restarts });
+    const child = spawn(bin, ["tunnel", "--no-autoupdate", "--config", cfg, "--url", `http://127.0.0.1:${port}`], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    this.child = child;
+    let url: string | undefined;
+    let rateLimited = false;
+    let tail = "";
+    const onData = (b: Buffer) => {
+      const s = b.toString();
+      tail = (tail + s).slice(-2000);
+      if (/429 Too Many Requests|rate.?limit/i.test(s)) rateLimited = true;
+      const m = URL_RE.exec(s);
+      if (m && !url) url = m[0];
+      if (url && /Registered tunnel connection/i.test(s) && this.status.state !== "running") {
+        this.attempt = 0;
+        this.healthFailures = 0;
+        this.set({ state: "running", url, since: Date.now(), restarts: this.status.restarts });
+        this.emit("url", url);
+        this.watchHealth(url);
+      }
+    };
+    child.stdout?.on("data", onData);
+    child.stderr?.on("data", onData);
+    child.on("error", (e) => {
+      this.set({ ...this.status, state: "error", error: `can't run cloudflared: ${e.message}` });
+    });
+    child.on("exit", (code) => {
+      if (this.child !== child) return; // a stale child after stop()/restart
+      this.child = null;
+      if (this.health) clearInterval(this.health);
+      this.health = null;
+      if (this.stopped) return;
+      const why = rateLimited ? "Cloudflare is rate-limiting new quick tunnels" : `cloudflared exited (${code ?? "signal"})`;
+      this.set({ state: "error", restarts: this.status.restarts + 1, error: why });
+      if (!url) logWarn("tunnel", `quick tunnel failed before it was ready: ${tail.split("\n").filter((l) => /ERR|error/i.test(l)).slice(-2).join(" | ") || why}`);
+      this.retry(rateLimited);
+    });
+  }
+
+  private retry(slow: boolean): void {
+    if (this.stopped) return;
+    this.attempt++;
+    const base = Math.min(this.o.maxBackoffMs ?? 300_000, 1000 * 2 ** Math.min(this.attempt, 9) * (slow ? 4 : 1));
+    const delay = Math.round(base / 2 + randomInt(Math.max(1, Math.round(base / 2))));
+    this.timer = setTimeout(() => void this.spawnOnce(), delay);
+    this.timer.unref?.();
+  }
+
+  /** The public URL must keep answering as Melon; three misses in a row → a new tunnel. */
+  private watchHealth(url: string): void {
+    const every = this.o.healthMs ?? 60_000;
+    if (!every) return;
+    if (this.health) clearInterval(this.health);
+    this.health = setInterval(async () => {
+      try {
+        // Same DNS handling as clients (a fresh tunnel name can be negatively cached by the system resolver).
+        await probeHello(wsBase(url), this.o.serverId ?? "", 15_000).catch((e) => {
+          if (this.o.serverId || (e as { code?: string }).code !== "environment_mismatch") throw e;
+        });
+        this.healthFailures = 0;
+      } catch {
+        if (++this.healthFailures >= 3) this.restart("public URL stopped answering");
+      }
+    }, every);
+    this.health.unref?.();
+  }
+}
+
+/** `https://x.trycloudflare.com` → `wss://x.trycloudflare.com` (what clients put in the endpoint list). */
+export const wsBase = (httpsUrl: string): string => httpsUrl.replace(/^https:/, "wss:").replace(/^http:/, "ws:");
