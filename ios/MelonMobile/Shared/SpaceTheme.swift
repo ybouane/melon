@@ -77,6 +77,8 @@ struct SpaceTheme: Equatable {
 /// wallpaper (iOS can't see behind the app), so Glass is a tinted material over a soft mesh.
 struct SpaceBackgroundView: View {
     var theme: SpaceTheme
+    /// Drawn in the drawer, whose sheet supplies This Phone's Liquid Glass behind it.
+    var inSheet = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
@@ -92,12 +94,11 @@ struct SpaceBackgroundView: View {
                 LinearGradient(colors: [Color(white: 0.04), theme.frame.opacity(0.9), Color(white: 0.02)],
                                startPoint: .top, endPoint: .bottom)
             case .liquid:
-                if reduceTransparency {
+                // The glass itself is the drawer sheet's background (DrawerView); elsewhere, the plain surface.
+                if reduceTransparency || !inSheet {
                     theme.frame
                 } else {
                     Color.clear
-                        .glassEffect(.clear.tint(theme.isLight ? Color.white.opacity(0.45) : Color.black.opacity(0.5)),
-                                     in: .rect(cornerRadius: 34, style: .continuous))
                 }
             case .glass:
                 MeshSurface(theme: theme)

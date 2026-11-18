@@ -6,11 +6,18 @@ struct DrawerView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         let theme = model.theme(for: model.selectedSpaceId, system: systemScheme)
         ZStack {
-            SpaceBackgroundView(theme: theme)
+            // This Phone is Liquid Glass over the page the drawer covers. iOS dims and pushes back whatever is behind a
+            // full-height sheet, so the glass is laid over the page's own latest picture instead.
+            if theme.style == .liquid && !reduceTransparency {
+                LiquidBackdrop(page: model.currentRef.flatMap { model.snapshots.image(for: $0.id) }, theme: theme)
+                    .transition(.opacity)
+            }
+            SpaceBackgroundView(theme: theme, inSheet: true)
                 .id(model.selectedSpaceId)
                 .transition(.opacity)
             TabView(selection: pageSelection) {
@@ -47,6 +54,30 @@ struct DrawerView: View {
     private var pageSelection: Binding<String> {
         Binding(get: { model.selectedSpaceId },
                 set: { id in if model.isDrawerPresented, model.spaceIds.contains(id) { model.selectedSpaceId = id } })
+    }
+}
+
+/// This Phone's drawer surface: the page under the drawer, softened, with the system's Liquid Glass over it.
+private struct LiquidBackdrop: View {
+    var page: UIImage?
+    var theme: SpaceTheme
+
+    var body: some View {
+        ZStack {
+            if let page {
+                // Sized by the drawer, never by the picture (a filled image would widen the whole layout).
+                Color.clear
+                    .overlay(alignment: .top) { Image(uiImage: page).resizable().scaledToFill().blur(radius: 14) }
+                    .clipped()
+            } else {
+                theme.frame
+            }
+            Color.clear
+                .glassEffect(.regular.tint(theme.isLight ? Color.white.opacity(0.2) : Color.black.opacity(0.3)),
+                             in: .rect(cornerRadius: 34, style: .continuous))
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
     }
 }
 
