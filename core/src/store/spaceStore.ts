@@ -155,7 +155,7 @@ export class SpaceStore {
     if ((patch as { profileId?: string }).profileId === "__own__")
       (patch as { profileId?: string }).profileId = id as string;
     const next: Space = { ...space, ...patch, id: space.id, updatedAt: Date.now() };
-    // `sync: null` clears the Space's sync state (back to local-only); any other field is kept as is.
+    // `sync: null` clears the Space's sync state (back to the default: it syncs); any other field is kept as is.
     if ((patch as { sync?: unknown }).sync === null) delete next.sync;
     const { layout, ...rest } = next;
     void layout; // layout persisted separately

@@ -4,8 +4,8 @@ import Network
 
 /// Arc-style sync of Spaces, folders and tabs across the user's devices.
 ///
-/// Sync is per Space and opt-in (`Space.sync`, docs/MELON-MOBILE.md): only Spaces with sync on are snapshotted, a Space
-/// whose sync is switched off leaves `base` without tombstones (its copies elsewhere aren't touched unless the user asks
+/// Every Space syncs unless it opted out (`Space.sync.enabled == false`, docs/MELON-MOBILE.md): opted-out Spaces are never
+/// snapshotted, a Space switched off leaves `base` without tombstones (its copies elsewhere aren't touched unless the user asks
 /// for them to be removed), and each synced Space this computer owns is registered as a share in Melon Cloud, through
 /// which other devices get Space-scoped access to its environment (the Core here).
 ///
@@ -121,7 +121,7 @@ final class CloudSync: ObservableObject {
         startLive()
         syncSoon()
         // The relay that lets this account's other devices reach Spaces owned here.
-        if model?.spaces.contains(where: { $0.isSynced && $0.sync?.isOwnedHere == true }) == true {
+        if model?.spaces.contains(where: { $0.isSynced && $0.sync?.isOwnedHere != false }) == true {
             Task { await handCredentialsToCore() }
         }
     }
@@ -504,8 +504,8 @@ final class CloudSync: ObservableObject {
         state.base.compactMap { key, rec in spaceOf(key, rec) == spaceId ? key : nil }
     }
 
-    /// Before per-Space sync, every Space synced. Those already synced stay synced (owned here unless another device
-    /// claims them first, see `syncShares`); every other Space stays on this computer.
+    /// Spaces already in sync when per-Space sync arrived get an explicit record (owned here unless another device claims
+    /// them first, see `syncShares`). Every other Space syncs by default too; only an explicit opt-out keeps one here.
     private func migrateSpaceSync() {
         guard state.migratedSpaceSync != true, let model, model.connected, !model.spaces.isEmpty else { return }
         state.migratedSpaceSync = true
@@ -529,7 +529,7 @@ final class CloudSync: ObservableObject {
     /// How turning a Space's sync off treats the copies already on other devices.
     enum StopMode { case keepCopies, removeEverywhere, detachHere }
 
-    /// Switch a Space's sync on (this computer becomes its owner) — the Space editor's "Sync this Space".
+    /// Undo a Space's opt-out (this computer becomes its owner) — clearing the Space editor's "Don't sync this Space".
     func enableSync(_ spaceId: String) {
         guard let model else { return }
         let sync = SpaceSync(enabled: true, ownerDeviceId: CloudAccount.shared.session?.deviceId,
@@ -542,7 +542,7 @@ final class CloudSync: ObservableObject {
         syncSoon()
     }
 
-    /// Switch a Space's sync off. `keepCopies`: other devices keep an independent copy, granted access isn't revoked.
+    /// Opt a Space out of sync. `keepCopies`: other devices keep an independent copy, granted access isn't revoked.
     /// `removeEverywhere`: access to its environment is revoked now and the copies are deleted (as each device next
     /// connects). `detachHere`: a copy of another device's Space stops syncing on this computer and stays as it is.
     /// Never touches the Space's files, repository or running processes.
@@ -600,7 +600,11 @@ final class CloudSync: ObservableObject {
             } catch let e as CloudError where e.code == "share_owned" {
                 // Another device registered this Space first (both had it before per-Space sync): it's a copy here.
                 state.shareOps?[spaceId] = nil
-                if var sync = model.spaces.first(where: { $0.id == spaceId })?.sync { sync.origin = "remote"; model.updateSpace(spaceId, ["sync": sync.dict]) }
+                if let s = model.spaces.first(where: { $0.id == spaceId }) {
+                    var sync = s.sync ?? SpaceSync(enabled: true)
+                    sync.origin = "remote"; sync.ownerDeviceId = state.shares?[spaceId]?.ownerDeviceId ?? sync.ownerDeviceId
+                    model.updateSpace(spaceId, ["sync": sync.dict])
+                }
             } catch let e as CloudError where e.code == "offline" || e.status >= 500 || e.status == 0 {
                 throw e
             } catch let e as CloudError where e.status == 404 {
@@ -627,7 +631,8 @@ final class CloudSync: ObservableObject {
                 // A copy: follow its owner. Stopped with "keep" → an independent Space here; "remove" → gone.
                 if share?.state == "detached" { stopSync(s.id, mode: .detachHere) }
                 else if share?.state == "removed" { removeCopy(s.id) }
-                else if let share, s.sync?.ownerDeviceId != share.ownerDeviceId, var sync = s.sync {
+                else if let share, s.sync?.ownerDeviceId != share.ownerDeviceId {
+                    var sync = s.sync ?? SpaceSync(enabled: true)
                     sync.ownerDeviceId = share.ownerDeviceId; sync.origin = "remote"
                     model.updateSpace(s.id, ["sync": sync.dict])
                 }
@@ -664,14 +669,14 @@ final class CloudSync: ObservableObject {
     /// Delete this device's copy of a Space its owner removed everywhere: its tabs close, the Space goes. Files,
     /// repositories and processes are never touched (they belong to the owner's computer).
     private func removeCopy(_ spaceId: String) {
-        guard let model, let browser, let s = model.spaces.first(where: { $0.id == spaceId }), s.sync?.isOwnedHere == false else { return }
+        guard let model, let browser, let s = model.spaces.first(where: { $0.id == spaceId }), let copy = s.sync, !copy.isOwnedHere else { return }
         for k in baseKeys(of: spaceId) { state.base[k] = nil; state.outbox[k] = nil }
         syncOverride[spaceId] = false
         if model.spaces.count > 1 {
             for t in browser.tabs where t.spaceId == spaceId { browser.closeTab(t.id, force: true) }
             model.deleteSpace(spaceId)
         } else {
-            var sync = s.sync!; sync.enabled = false; sync.detachedAt = Date().timeIntervalSince1970 * 1000
+            var sync = copy; sync.enabled = false; sync.detachedAt = Date().timeIntervalSince1970 * 1000
             model.updateSpace(spaceId, ["sync": sync.dict])
         }
         save()

@@ -83,10 +83,11 @@ struct Space: Codable, Identifiable, Hashable {
     var noteFolders: [String]
     var createdAt: Double
     var updatedAt: Double
-    /// Melon Cloud sync for this Space (opt-in; nil = local only). docs/MELON-MOBILE.md §2.
+    /// Melon Cloud sync for this Space. docs/MELON-MOBILE.md §2. Every Space syncs while the account's sync is on;
+    /// `enabled: false` is this Space's opt-out ("Don't sync this Space"). nil (never changed) syncs.
     var sync: SpaceSync?
 
-    var isSynced: Bool { sync?.enabled == true }
+    var isSynced: Bool { sync?.enabled != false }
 }
 
 /// A Space's sync configuration. `origin` "local" = this computer owns the Space and its environment; "remote" = a copy

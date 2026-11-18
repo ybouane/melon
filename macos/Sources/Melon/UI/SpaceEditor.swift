@@ -82,19 +82,18 @@ enum SpaceEditor {
                     switch sync {
                     case .enable: CloudSync.shared.enableSync(space.id)
                     case .stop(let mode): CloudSync.shared.stopSync(space.id, mode: mode)
-                    case .unchanged: break
+                    case .unchanged, .optOutNew: break
                     }
                     // Existing space: the profileId is already resolved (own == the space id), so import now.
                     if importExtensions, let pid = profileId ?? (space.profileId.isEmpty ? nil : space.profileId) {
                         _ = EngineBridge.shared.engine?.importExtensions?(intoProfileId: pid)
                     }
                 } else {
+                    // A new Space syncs by default; one created with "Don't sync this Space" starts opted out.
                     model.createSpace(name: name, folder: folder, icon: icon, accent: accent, accent2: hex2, background: background, ssh: ssh,
                                       profileId: profileId, importExtensionsFromDefault: importExtensions,
-                                      created: { made in
-                                          if sync == .enable { CloudSync.shared.enableSync(made.id) }
-                                          created?(made)
-                                      })
+                                      sync: sync == .optOutNew ? SpaceSync(enabled: false) : nil,
+                                      created: { made in created?(made) })
                 }
                 model.endLivePreview()
                 dismiss()
@@ -211,7 +210,7 @@ private struct SpaceEditorView: View {
     var onSave: (_ name: String, _ icon: String, _ accent: String, _ hex2: String?, _ background: String?, _ folder: String?, _ ssh: String?, _ profileId: String?, _ importExtensions: Bool, _ sync: SpaceSyncChange) -> Void
     var onCancel: () -> Void
 
-    /// "Sync this Space". New Spaces start local only.
+    /// Whether this Space syncs: the inverse of "Don't sync this Space". New Spaces sync.
     @State private var syncOn: Bool
     /// The answer to "Stop syncing?" (applied on Save, like every other field).
     @State private var stopMode: CloudSync.StopMode?
@@ -244,7 +243,7 @@ private struct SpaceEditorView: View {
 
     init(space: Space?, model: AppModel, onLivePreview: @escaping (String, String?, String?) -> Void,
          onSave: @escaping (String, String, String, String?, String?, String?, String?, String?, Bool, SpaceSyncChange) -> Void, onCancel: @escaping () -> Void) {
-        _syncOn = State(initialValue: space?.isSynced ?? false)
+        _syncOn = State(initialValue: space?.isSynced ?? true)
         _hex2 = State(initialValue: space?.accent2?.replacingOccurrences(of: "#", with: ""))
         // A new Space starts as Glass (the Settings default's tone and amounts); an existing one shows its own.
         _bg = State(initialValue: SpaceBackground(raw: space?.background) ?? {
@@ -463,11 +462,12 @@ private struct SpaceEditorView: View {
 
     // MARK: Synchronization
 
-    private var wasSynced: Bool { space?.isSynced ?? false }
+    private var wasSynced: Bool { space?.isSynced ?? true }
     /// A copy of a Space another computer owns: stopping here only unlinks this computer's copy.
     private var isCopy: Bool { space?.sync?.isOwnedHere == false }
 
     private var syncChange: SpaceSyncChange {
+        if space == nil { return syncOn ? .unchanged : .optOutNew }
         if syncOn && !wasSynced { return .enable }
         if !syncOn && wasSynced { return .stop(stopMode ?? (isCopy ? .detachHere : .keepCopies)) }
         return .unchanged
@@ -480,16 +480,18 @@ private struct SpaceEditorView: View {
                 HStack(spacing: 10) {
                     Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 13, weight: .medium))
                         .foregroundStyle(DialogTheme.secondary).frame(width: 18)
-                    Text("Sync this Space").font(.system(size: 13)).foregroundStyle(DialogTheme.text)
+                    Text("Don't sync this Space").font(.system(size: 13)).foregroundStyle(DialogTheme.text)
                     Spacer()
-                    Toggle("", isOn: Binding(get: { syncOn }, set: { on in
-                        if !on && wasSynced && !isCopy { confirmingStop = true; return }   // ask what happens to the copies
+                    Toggle("", isOn: Binding(get: { !syncOn }, set: { optOut in
+                        let on = !optOut
+                        // An existing synced Space that this computer owns: ask what happens to the copies elsewhere.
+                        if !on && wasSynced && !isCopy && space != nil && signedIn { confirmingStop = true; return }
                         if !on && wasSynced && isCopy { stopMode = .detachHere }
                         if on { stopMode = nil }
                         syncOn = on
                     }))
                     .toggleStyle(.switch).controlSize(.small).labelsHidden()
-                    .disabled(!signedIn && !syncOn)
+                    .accessibilityLabel("Don't sync this Space")
                 }
                 .padding(.horizontal, 12).padding(.vertical, 10)
             }
@@ -500,7 +502,8 @@ private struct SpaceEditorView: View {
     }
 
     private func syncFootnote(signedIn: Bool) -> String {
-        if !signedIn && !syncOn { return "Sign in to Melon in Settings ▸ Account & Sync to make Spaces available on your other devices." }
+        if !syncOn && !(wasSynced && space != nil) { return "This Space stays on this computer: its name, tabs, folder and tools are never sent to Melon Cloud or your other devices." }
+        if !signedIn { return "Spaces sync to your other devices once you sign in to Melon in Settings ▸ Account & Sync. Turn this on to keep this Space on this computer only." }
         if isCopy && syncOn { return "This Space syncs from another of your devices, which owns it and its environment." }
         if wasSynced && !syncOn {
             switch stopMode {
@@ -509,7 +512,7 @@ private struct SpaceEditorView: View {
             default: return "When you save, this Space stops syncing. Copies on other devices are kept, and access they were given isn't revoked."
             }
         }
-        return "Make this Space, its tabs, and its connected environment available on your other Melon devices. Off keeps everything on this computer."
+        return "This Space, its tabs and its connected environment are available on your other Melon devices, like every Space. Turn this on to keep it on this computer only."
     }
 
     private var stopConfirmation: some View {
@@ -965,6 +968,7 @@ extension NSColor {
 
 /// What Save does to a Space's sync.
 enum SpaceSyncChange: Equatable {
-    case unchanged, enable
+    /// `optOutNew`: a new Space created with "Don't sync this Space".
+    case unchanged, enable, optOutNew
     case stop(CloudSync.StopMode)
 }

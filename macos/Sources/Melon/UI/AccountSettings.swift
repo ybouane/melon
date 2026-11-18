@@ -199,9 +199,9 @@ struct AccountPane: View {
 }
 
 
-/// Which Spaces sync. Each Space is opt-in, so an account with sync on but no Space switched on sends nothing to the
-/// other devices: listing them here, with their switches, is where that's visible. Switching one off keeps the copies
-/// already on other devices (the Space's own settings can remove them everywhere instead).
+/// Which Spaces sync. Every Space syncs unless it was switched off (here or in its own settings, "Don't sync this
+/// Space"). Switching one off keeps the copies already on other devices (the Space's own settings can remove them
+/// everywhere instead).
 private struct SyncedSpacesSection: View {
     @ObservedObject var model: AppModel
     @ObservedObject var sync: CloudSync
@@ -231,10 +231,12 @@ private struct SyncedSpacesSection: View {
                         .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 44)
                     }
                 }
-                Text(on == 0
-                     ? "No Space syncs yet: turn one on to see it, its tabs and its tools on your other devices, including Melon on your phone."
-                     : "\(on) of \(model.spaces.count) Spaces sync to your other devices. Turning one off keeps the copies they already have.")
-                    .font(.system(size: 11.5)).foregroundStyle(on == 0 ? DialogTheme.text : DialogTheme.secondary)
+                Text(on == model.spaces.count
+                     ? "Every Space syncs to your other devices, including Melon on your phone. Turn one off to keep it on this computer only."
+                     : on == 0
+                     ? "No Space syncs: they all stay on this computer. Turn one on to see it, its tabs and its tools on your other devices."
+                     : "\(on) of \(model.spaces.count) Spaces sync to your other devices; the others stay on this computer. Turning one off keeps the copies they already have.")
+                    .font(.system(size: 11.5)).foregroundStyle(DialogTheme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

@@ -63,7 +63,7 @@ export interface SshCheckResult {
   signedIn?: boolean;
 }
 
-/** Melon Mobile: whether (and how) this Space is synced to the user's other devices. Absent = local only. */
+/** Melon Mobile: how this Space syncs to the user's other devices. Absent = syncs (the default); `enabled:false` = opted out. */
 export interface SpaceSync {
   enabled: boolean;
   /** The device (Melon Cloud device id) whose Core owns this Space's environment. */
@@ -101,7 +101,8 @@ export interface Space {
   layout?: SavedLayout;
   /** Sort rank in the Space switcher (drag-reorder). Absent → fall back to createdAt order. */
   order?: number;
-  /** Per-Space opt-in sync (Melon Mobile). Absent or `enabled:false` = nothing about the Space leaves this machine. */
+  /** Per-Space sync (Melon Mobile). Every Space syncs while the account's sync is on; `enabled:false` is the Space's
+   *  opt-out, and nothing about an opted-out Space leaves this machine. */
   sync?: SpaceSync;
   createdAt: number;
   updatedAt: number;
