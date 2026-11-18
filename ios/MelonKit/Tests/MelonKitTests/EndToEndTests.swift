@@ -192,16 +192,31 @@ func endToEndAgainstRealCore() async throws {
     term.send("echo again-$((1+1))\r")
     try await eventually("echo after reconnect") { out.has("again-2") }
 
+    // The client in use sizes the PTY: another client's resize reaches this one as `pty.resized`, and a refit takes
+    // the size back and replays the scrollback at it.
+    _ = try await session.call("pty.resize", ["id": .string(term.id), "cols": 120, "rows": 40])
+    try await eventually("pty.resized event") {
+        bus.bus.withLock { $0.contains { $0.name == "pty.resized" && $0.payload["id"]?.string == term.id && $0.payload["cols"]?.int == 120 } }
+    }
+    let resetsBefore = out.resets().count
+    await term.refit(cols: 50, rows: 20)
+    #expect(term.cols == 50 && term.rows == 20)
+    try await eventually("refit replays the scrollback") { out.resets().count > resetsBefore }
+    #expect(out.resets().last?.contains("melon-42") == true)
+    term.send("stty size\r")
+    try await eventually("the shell has the refitted size") { out.has("20 50") }
+
     // Core restart: a new epoch means a gap (melon.resync); the PTY is gone, so the stream re-creates it by sid with
     // the persisted scrollback.
     let port = core.port
+    let resetsBeforeRestart = out.resets().count
     core.child.stop()
     try await Task.sleep(for: .milliseconds(800))
     core = try await Core.start(home: home, port: port, tls: true)
     await service.reconnectAll()
     try await eventually("reconnected after restart", timeout: 40) { await conn.core.isConnected }
     try await eventually("melon.resync after restart") { bus.bus.withLock { $0.contains { $0.name == "melon.resync" } } }
-    try await eventually("terminal re-created", timeout: 20) { out.resets().count >= 2 }
+    try await eventually("terminal re-created", timeout: 20) { out.resets().count > resetsBeforeRestart }
     #expect(term.id != firstId)
     #expect(out.resets().last?.contains("again-2") == true)
     term.send("echo restarted-$((3*3))\r")
