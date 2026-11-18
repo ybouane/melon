@@ -146,7 +146,7 @@ final class CoreProcess {
         // The Core encrypts its on-disk secret blob with this master key; passed in-memory via env, never
         // written to disk by us (read off the main thread in start()).
         if env["MELON_SECRET_KEY"] == nil, let secretKey { env["MELON_SECRET_KEY"] = secretKey }
-        // Melon Cloud (the Connect relay): an official build hands the Core its cloud, version and build key so the Core's
+        // Melon Cloud (server discovery + address publishing): an official build hands the Core its cloud, version and build key so the Core's
         // requests carry the same build proof as the shell's. A self-build passes none, and the Core's cloud calls stay off.
         if let cloud = CloudConfig.baseURL, let key = CloudConfig.buildKey {
             env["MELON_CLOUD_URL"] = cloud.absoluteString

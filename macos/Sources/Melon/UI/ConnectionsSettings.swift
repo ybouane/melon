@@ -1,9 +1,10 @@
 import AppKit
+import Combine
 import SwiftUI
 
-/// Settings → Connections: environments (SSH / LAN / VPN / Melon Connect), their ordered routes, background service,
-/// device pairing/revocation, and the optional Melon Connect account. A separate window from the basic Settings form
-/// because it is an operational surface (live state, logs), not a handful of preferences.
+/// Settings → Connections: remote servers (SSH / local network / Cloudflare tunnel), their ordered routes and identity,
+/// this Mac as a Melon Server (remote access, pairing, authorized devices) and the background service. A separate window
+/// from the basic Settings form because it is an operational surface (live state, logs), not a handful of preferences.
 @MainActor
 final class ConnectionsWindowController: NSWindowController {
     static let shared = ConnectionsWindowController()
@@ -17,48 +18,90 @@ final class ConnectionsWindowController: NSWindowController {
     func present() { showWindow(nil); window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
 }
 
-private struct ConnectionsView: View {
-    @StateObject private var m = ConnectionsModel()
+struct ConnectionsView: View {
+    @StateObject private var m: ConnectionsModel
     @State private var sshHost = ""
     @State private var installService = false
-    @State private var pairURL = ""
+    @State private var pairLink = ""
     @State private var showLog: EnvironmentInfo?
+    @State private var addressFor: EnvironmentInfo?
+    @State private var renaming: DeviceRecord?
+    @State private var revoking: DeviceRecord?
+    /// Previews / screenshots pass a pre-filled model and skip polling the Core.
+    private let live: Bool
+
+    init(model: ConnectionsModel? = nil) {
+        _m = StateObject(wrappedValue: model ?? ConnectionsModel())
+        live = model == nil
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                if let e = m.error { errorBanner(e) }
+                if let e = m.error { banner(e, icon: "exclamationmark.triangle.fill", tint: .orange) { m.error = nil } }
+                if let n = m.notice { banner(n, icon: "checkmark.circle.fill", tint: .green) { m.notice = nil } }
+                if let w = m.waitingForApproval { waitingBanner(w) }
                 environmentsSection
+                if !m.pendingRevocations.isEmpty { pendingRevocationsSection }
                 addSection
                 thisComputerSection
                 devicesSection
                 serviceSection
-                // Melon Connect (cloud control plane) is built but not shipping yet: opt in with MELON_ENABLE_CONNECT=1.
-                if ProcessInfo.processInfo.environment["MELON_ENABLE_CONNECT"] == "1" { connectSection }
             }
             .padding(22)
         }
         .frame(minWidth: 640, minHeight: 480)
-        .onAppear { m.startPolling() }
-        .onDisappear { m.stopPolling() }
+        .onAppear { if live { m.startPolling() } }
+        .onDisappear { if live { m.stopPolling() } }
         .sheet(item: $showLog) { env in DiagnosticsSheet(env: env, model: m) }
+        .sheet(item: $addressFor) { env in UpdateAddressSheet(env: env, model: m) }
+        .sheet(item: $renaming) { d in RenameDeviceSheet(device: d, model: m) }
+        .confirmationDialog("Revoke \(revoking?.name ?? "this device")?", isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }),
+                            presenting: revoking) { d in
+            Button("Revoke Access", role: .destructive) { Task { await m.revoke(d) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Its open terminals and agent sessions on this Mac close at once. Pairing it again needs a new invitation and your approval.")
+        }
     }
 
-    // MARK: Environments
+    // MARK: Remote servers
     private var environmentsSection: some View {
         Group {
-            header("Environments", "server.rack", "Each environment owns its files, terminals and agents. Routes are only how Melon reaches it.")
+            header("Remote servers", "server.rack", "Each server owns its files, terminals and agents. Routes are only how Melon reaches it.")
             if m.environments.isEmpty {
-                Text("No remote environments yet. Add an SSH host below, or pair with a code.").font(.callout).foregroundStyle(.secondary)
+                Text("No remote servers yet. Add an SSH host below, or pair with a link from another device.").font(.callout).foregroundStyle(.secondary)
             }
-            ForEach(m.environments) { env in EnvironmentCard(env: env, model: m, showLog: { showLog = env }) }
+            ForEach(m.environments) { env in
+                EnvironmentCard(env: env, model: m, showLog: { showLog = env }, updateAddress: { addressFor = env })
+            }
+        }
+    }
+
+    private var pendingRevocationsSection: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("Revocations waiting for a server", systemImage: "clock.badge.exclamationmark").font(.system(size: 12, weight: .semibold))
+                Text("These servers were offline when access was revoked. Melon applies each revocation the next time it reaches the server.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                ForEach(m.pendingRevocations) { r in
+                    HStack(spacing: 8) {
+                        Image(systemName: "nosign").foregroundStyle(.orange)
+                        Text(r.name).font(.system(size: 12, weight: .medium))
+                        Text(r.edPub == nil ? "every device given this Space" : "one device").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text("Space \(r.spaceId.prefix(8))…").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary)
+                        Spacer()
+                        Text(Date(timeIntervalSince1970: r.at / 1000).formatted(.relative(presentation: .named))).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                    }
+                }
+            }.padding(6).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     // MARK: Add
     private var addSection: some View {
         Group {
-            header("Add an environment", "plus.circle", "SSH needs only inbound SSH on the host: Melon installs or reuses a background Core and tunnels to it.")
+            header("Add a server", "plus.circle", "SSH needs only inbound SSH on the host: Melon installs or reuses Melon Server there and tunnels to it.")
             GroupBox {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
@@ -74,11 +117,14 @@ private struct ConnectionsView: View {
                     Toggle("Install as a background service (keeps agents and terminals running when you disconnect)", isOn: $installService)
                         .font(.system(size: 12))
                     Divider()
+                    Text("Pair with a link — for a server you set up yourself (no Melon account needed). Create the link on the server with “Pair a device”, or run `melon-core pair` there.")
+                        .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     HStack {
-                        TextField("melon-pair://… (from another device's QR / link)", text: $pairURL).textFieldStyle(.roundedBorder)
-                        Button { Task { await m.pair(url: pairURL); pairURL = "" } } label: {
+                        TextField("melon://pair?v=2&…", text: $pairLink).textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+                        Button { let l = pairLink; pairLink = ""; Task { await m.pair(link: l) } } label: {
                             if m.busy.contains("pair") { ProgressView().controlSize(.small) } else { Text("Pair") }
-                        }.disabled(pairURL.isEmpty || m.busy.contains("pair"))
+                        }.disabled(!pairLink.trimmingCharacters(in: .whitespaces).hasPrefix("melon://pair") || m.busy.contains("pair"))
                     }
                 }.padding(6)
             }
@@ -88,59 +134,105 @@ private struct ConnectionsView: View {
     // MARK: This computer
     private var thisComputerSection: some View {
         Group {
-            header("This computer", "laptopcomputer", "Let your other devices reach this Core directly over your LAN or Tailscale. Off by default; always TLS with a pinned certificate.")
+            header("This computer", "laptopcomputer", "Let your other devices use this Mac as a Melon Server. Every connection is end-to-end encrypted and needs a device you approved; the route only carries it.")
             GroupBox {
                 VStack(alignment: .leading, spacing: 10) {
-                    Toggle("Allow direct access from other devices", isOn: Binding(get: { m.exposure?.enabled ?? false }, set: { v in Task { await m.setExposure(v) } }))
-                        .disabled(m.busy.contains("exposure"))
-                    if let x = m.exposure, x.enabled {
-                        ForEach(x.urls, id: \.self) { Text($0).font(.system(size: 11, design: .monospaced)).textSelection(.enabled) }
-                        if let fp = x.tlsFingerprint { Text("Certificate fingerprint  \(fp.prefix(32))…").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary) }
-                        HStack {
-                            Button("Create pairing code") { Task { await m.createPairing() } }.disabled(m.busy.contains("pairing"))
-                            Text("one-time, expires in 5 minutes").font(.caption).foregroundStyle(.secondary)
-                        }
-                        if let p = m.pairing {
-                            HStack(alignment: .top, spacing: 14) {
-                                if let img = QRImage.make(p.url) { Image(nsImage: img).interpolation(.none).resizable().frame(width: 150, height: 150).background(.white).cornerRadius(6) }
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(p.url).font(.system(size: 10.5, design: .monospaced)).textSelection(.enabled).lineLimit(5)
-                                    Button("Copy link") { NSPasteboard.general.copyURL(p.url) }
-                                }
-                            }
+                    if let l = m.local, let fp = l.fingerprint {
+                        HStack(spacing: 6) {
+                            Text("Server identity").font(.system(size: 11)).foregroundStyle(.secondary)
+                            Text(fp).font(.system(size: 10.5, design: .monospaced)).textSelection(.enabled)
                         }
                     }
+                    Toggle("Reachable through a Cloudflare tunnel", isOn: Binding(get: { m.access?.settings.tunnel ?? false }, set: { v in Task { await m.setTunnel(v) } }))
+                        .disabled(m.busy.contains("access") || m.access == nil)
+                    if let a = m.access, a.settings.tunnel { tunnelStatus(a.tunnel) }
+                    Toggle("Direct access on the local network", isOn: Binding(get: { m.access?.settings.direct ?? false }, set: { v in Task { await m.setDirect(v) } }))
+                        .disabled(m.busy.contains("access") || m.access == nil)
+                    if let a = m.access, a.settings.direct {
+                        let urls = a.endpoint?.urls.filter { $0.kind == "direct" } ?? []
+                        if urls.isEmpty {
+                            Text(a.listening ? "Listening; no local address found yet." : "Starting…").font(.system(size: 11)).foregroundStyle(.secondary)
+                        }
+                        ForEach(urls, id: \.url) { Text($0.url).font(.system(size: 11, design: .monospaced)).textSelection(.enabled).padding(.leading, 20) }
+                    }
+                    if m.access == nil {
+                        Text("Melon Server isn't available in this Core.").font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                    Divider()
+                    pairDevice
                 }.padding(6)
             }
         }
     }
 
+    private func tunnelStatus(_ t: TunnelStatus) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(t.state == "running" ? Color.green : (t.state == "error" ? Color.red : Color.orange)).frame(width: 7, height: 7)
+            switch t.state {
+            case "running": Text(t.url ?? "running").font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+            case "error": Text(t.error ?? "The tunnel failed").font(.system(size: 11)).foregroundStyle(.red).lineLimit(2)
+            case "restarting": Text("Restarting the tunnel…\(t.restarts > 0 ? " (\(t.restarts) restarts)" : "")").font(.system(size: 11)).foregroundStyle(.secondary)
+            case "starting": Text("Starting the tunnel…").font(.system(size: 11)).foregroundStyle(.secondary)
+            default: Text("Stopped").font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            if t.state == "running", let u = t.url {
+                Button { NSPasteboard.general.copyURL(u) } label: { Image(systemName: "doc.on.doc") }.buttonStyle(.borderless).help("Copy the tunnel address")
+            }
+        }.padding(.leading, 20)
+    }
+
+    private var pairDevice: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Button("Pair a device…") { Task { await m.createInvitation() } }.disabled(m.busy.contains("invite"))
+                Text("A one-time invitation, valid for 10 minutes. You approve the new device here before it gets access.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let inv = m.invitation {
+                HStack(alignment: .top, spacing: 14) {
+                    if let img = Self.qr(inv) {
+                        Image(nsImage: img).interpolation(.none).resizable().frame(width: 150, height: 150).background(.white).cornerRadius(6)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Scan this with Melon on the new device, or paste the link into its Connections window.")
+                            .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Text(inv.link).font(.system(size: 10.5, design: .monospaced)).textSelection(.enabled).lineLimit(5)
+                        HStack {
+                            Button("Copy link") { NSPasteboard.general.copyURL(inv.link) }
+                            Text("expires \(Date(timeIntervalSince1970: inv.expiresAt / 1000).formatted(.relative(presentation: .named)))")
+                                .font(.caption).foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Done") { m.invitation = nil }.buttonStyle(.link)
+                        }
+                        if m.access.map({ !($0.settings.tunnel || $0.settings.direct) }) ?? true {
+                            Text("Turn on the tunnel or direct access so the new device can reach this Mac.").font(.caption).foregroundStyle(.orange)
+                        }
+                    }
+                }
+            }
+            ForEach(m.pendingRequests) { r in PendingRequestRow(request: r, model: m) }
+        }
+    }
+
+    /// The Core's QR (SVG) when this macOS can draw it, else a native one for the same link.
+    private static func qr(_ inv: InvitationInfo) -> NSImage? {
+        if let svg = inv.qrSvg, let img = NSImage(data: Data(svg.utf8)), img.isValid, img.size.width > 0 { return img }
+        return QRImage.make(inv.link)
+    }
+
     // MARK: Devices
     private var devicesSection: some View {
         Group {
-            header("Authorized devices", "checkmark.shield", "Devices that can use this Core. Revoking cuts the connection immediately.")
+            header("Authorized devices", "checkmark.shield", "Devices that can use this Mac as a server. Revoking cuts their connection immediately.")
             GroupBox {
-                VStack(alignment: .leading, spacing: 8) {
-                    if m.devices.isEmpty { Text("No devices have paired with this Core.").font(.callout).foregroundStyle(.secondary) }
-                    ForEach(m.devices) { d in
-                        HStack {
-                            Image(systemName: d.revokedAt == nil ? "laptopcomputer" : "nosign").foregroundStyle(d.revokedAt == nil ? Color.primary : Color.red)
-                            VStack(alignment: .leading) {
-                                Text(d.name).font(.system(size: 12.5, weight: .medium))
-                                Text("last seen \(Date(timeIntervalSince1970: d.lastSeenAt / 1000).formatted(.relative(presentation: .named))) · \(d.scopes.joined(separator: ", "))")
-                                    .font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
-                            }
-                            Spacer()
-                            if d.revokedAt == nil { Button("Revoke", role: .destructive) { Task { await m.revoke(d.deviceId) } }.disabled(m.busy.contains("dev:\(d.deviceId)")) }
-                            else { Text("Revoked").font(.caption).foregroundStyle(.red) }
-                        }
+                VStack(alignment: .leading, spacing: 10) {
+                    let list = m.devices.sorted { ($0.revokedAt == nil ? 0 : 1, -$0.lastSeenAt) < ($1.revokedAt == nil ? 0 : 1, -$1.lastSeenAt) }
+                    if list.isEmpty { Text("No devices have paired with this Mac.").font(.callout).foregroundStyle(.secondary) }
+                    ForEach(list) { d in
+                        DeviceRow(device: d, model: m, rename: { renaming = d }, revoke: { revoking = d })
+                        if d.id != list.last?.id { Divider() }
                     }
-                    Divider()
-                    HStack {
-                        Button("Rotate environment key…") { Task { await m.rotateKeys() } }.disabled(m.busy.contains("rotate"))
-                        Text("Signs out every session; paired devices re-authenticate automatically.").font(.caption).foregroundStyle(.secondary)
-                    }
-                }.padding(6)
+                }.padding(6).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
@@ -148,7 +240,7 @@ private struct ConnectionsView: View {
     // MARK: Service
     private var serviceSection: some View {
         Group {
-            header("Background service on this computer", "gearshape.arrow.triangle.2.circlepath", "Runs the Core outside Melon so remote devices can reach it while Melon is closed.")
+            header("Background service on this computer", "gearshape.arrow.triangle.2.circlepath", "Runs Melon Server outside the app so your devices can reach this Mac while Melon is closed.")
             GroupBox {
                 HStack {
                     if let s = m.service {
@@ -167,70 +259,166 @@ private struct ConnectionsView: View {
         }
     }
 
-    // MARK: Melon Connect
-    private var connectSection: some View {
-        Group {
-            header("Melon Connect (optional)", "cloud", "Reach your environments from anywhere with only outbound connections on the host. Not required for SSH, LAN or Tailscale.")
-            GroupBox {
-                VStack(alignment: .leading, spacing: 10) {
-                    if let c = m.connect, c.signedIn {
-                        HStack {
-                            Label("Signed in as \(c.account ?? "account")", systemImage: "person.crop.circle.badge.checkmark")
-                            Spacer()
-                            Button("Sign out") { Task { await m.connectSignOut() } }
-                        }
-                        HStack {
-                            if c.registered {
-                                Circle().fill(c.tunnel == "running" ? Color.green : Color.orange).frame(width: 8, height: 8)
-                                Text("This computer is online as \(c.hostname ?? "—") (\(c.tunnel ?? "stopped"))").font(.system(size: 12))
-                            } else {
-                                Text("This computer is not registered.").font(.system(size: 12)).foregroundStyle(.secondary)
-                                Button("Register this computer") { Task { await m.connectRegister() } }.disabled(m.busy.contains("register"))
-                            }
-                        }
-                        Divider()
-                        Text("Your environments").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                        ForEach(m.connectEnvs) { e in
-                            HStack {
-                                Circle().fill(e.online ? Color.green : Color.gray).frame(width: 8, height: 8)
-                                Text(e.name); Text(e.hostname).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary)
-                                Spacer()
-                                Button("Add to this device") { Task { await m.connectAdd(e.environmentId) } }.disabled(!e.online || m.busy.contains("ca:\(e.environmentId)"))
-                            }
-                        }
-                    } else {
-                        HStack {
-                            Text("Sign in to register hosts and reach them without opening any inbound port.").font(.system(size: 12)).foregroundStyle(.secondary)
-                            Spacer()
-                            Button("Sign in…") { Task { await m.connectSignIn() } }.disabled(m.busy.contains("signin"))
-                        }
-                        if let c = m.connect, let u = c.verificationUri {
-                            VStack(alignment: .leading, spacing: 4) {
-                                if let code = c.userCode, !code.isEmpty { Text("Enter code  \(code)").font(.system(size: 18, weight: .semibold, design: .monospaced)) }
-                                Text(u).font(.system(size: 10.5, design: .monospaced)).textSelection(.enabled).lineLimit(2)
-                                Text("Waiting for you to finish signing in…").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
+    private func header(_ t: String, _ icon: String, _ sub: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Label(t, systemImage: icon).font(.system(size: 15, weight: .semibold))
+            Text(sub).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+    private func banner(_ e: String, icon: String, tint: Color, close: @escaping () -> Void) -> some View {
+        HStack(alignment: .top) {
+            Image(systemName: icon).foregroundStyle(tint)
+            Text(e).font(.system(size: 12)).textSelection(.enabled)
+            Spacer()
+            Button(action: close) { Image(systemName: "xmark") }.buttonStyle(.plain)
+        }.padding(10).background(tint.opacity(0.12)).cornerRadius(8)
+    }
+    private func waitingBanner(_ server: String) -> some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Waiting for approval on \(server)…").font(.system(size: 12.5, weight: .medium))
+                Text("Approve this Mac on a device that already uses that server. It can take up to 10 minutes.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                if let w = m.myWords {
+                    HStack(spacing: 6) {
+                        Text("The approving device should show").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text(w).font(.system(size: 12.5, weight: .semibold, design: .monospaced)).textSelection(.enabled)
                     }
-                    if let err = m.connect?.error { Text(err).font(.caption).foregroundStyle(.red) }
-                }.padding(6)
+                }
+            }
+            Spacer()
+        }.padding(10).background(Color.accentColor.opacity(0.1)).cornerRadius(8)
+    }
+}
+
+// MARK: - A device waiting for approval (also prompted in a floating panel, RemoteApprovals.swift)
+
+private struct PendingRequestRow: View {
+    let request: PairingRequestInfo
+    @ObservedObject var model: ConnectionsModel
+    @State private var terminal = true
+    @State private var agents = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: DeviceIcon.symbol(request.platform)).foregroundStyle(.orange)
+                Text("\(request.name) wants to use this Mac").font(.system(size: 12.5, weight: .semibold))
+                Text(DeviceIcon.platformName(request.platform)).font(.system(size: 11)).foregroundStyle(.secondary)
+                Spacer()
+            }
+            Text(request.words).font(.system(size: 13, weight: .medium, design: .monospaced)).textSelection(.enabled)
+            Text("Approve only if the new device shows these same words.").font(.system(size: 11)).foregroundStyle(.secondary)
+            HStack {
+                if request.scopes.contains("pty") { Toggle("Terminal", isOn: $terminal).toggleStyle(.checkbox) }
+                if request.scopes.contains("agents") { Toggle("Agents", isOn: $agents).toggleStyle(.checkbox) }
+                Spacer()
+                Button("Decline") { Task { await model.deny(request) } }
+                Button("Approve") { Task { await model.approve(request, scopes: PairingScopes.narrow(request.scopes, terminal: terminal, agents: agents)) } }
+                    .keyboardShortcut(.defaultAction)
+            }.disabled(model.busy.contains("req:\(request.id)"))
+        }
+        .padding(10).background(Color.orange.opacity(0.08)).cornerRadius(8)
+    }
+}
+
+// MARK: - Authorized device row
+
+private struct DeviceRow: View {
+    let device: DeviceRecord
+    @ObservedObject var model: ConnectionsModel
+    let rename: () -> Void
+    let revoke: () -> Void
+
+    private var revoked: Bool { device.revokedAt != nil }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: revoked ? "nosign" : DeviceIcon.symbol(device.platform))
+                .foregroundStyle(revoked ? Color.red : Color.primary).frame(width: 18)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(device.name).font(.system(size: 12.5, weight: .medium))
+                    if let p = device.platform { Text(DeviceIcon.platformName(p)).font(.system(size: 10.5)).foregroundStyle(.secondary) }
+                    if let n = device.online, n > 0, !revoked {
+                        Text(n == 1 ? "online" : "online · \(n) sessions").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.green)
+                    }
+                }
+                Text(detail).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(2)
+                if let fp = device.fingerprint { Text(fp).font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary).textSelection(.enabled) }
+                if !revoked {
+                    HStack(spacing: 12) {
+                        ForEach(DeviceScopeToggle.allCases) { s in
+                            Toggle(s.label, isOn: Binding(get: { device.scopes.contains(s.rawValue) || device.scopes.contains("*") },
+                                                          set: { v in Task { await model.setScope(device, s, v) } }))
+                                .toggleStyle(.checkbox).font(.system(size: 11))
+                                .disabled(device.scopes.contains("*") || model.busy.contains("dev:\(device.id)"))
+                        }
+                    }.padding(.top, 2)
+                }
+            }
+            Spacer()
+            if revoked {
+                Text("Revoked").font(.caption).foregroundStyle(.red)
+            } else {
+                Button("Rename…", action: rename).disabled(model.busy.contains("dev:\(device.id)"))
+                Button("Revoke…", role: .destructive, action: revoke).disabled(model.busy.contains("dev:\(device.id)"))
             }
         }
     }
 
-    private func header(_ t: String, _ icon: String, _ sub: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Label(t, systemImage: icon).font(.system(size: 15, weight: .semibold))
-            Text(sub).font(.system(size: 11)).foregroundStyle(.secondary)
+    private var detail: String {
+        var parts: [String] = []
+        if device.lastSeenAt > 0 { parts.append("last seen \(Date(timeIntervalSince1970: device.lastSeenAt / 1000).formatted(.relative(presentation: .named)))") }
+        if let by = device.approvedBy { parts.append("approved \(Self.approver(by, model.devices))") }
+        if let s = device.spaces { parts.append(s.count == 1 ? "1 Space only" : "\(s.count) Spaces only") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// `approvedBy` is a device row id or a marker (`ssh-bootstrap`, `admin-cli`, `legacy`, `local`).
+    static func approver(_ by: String, _ devices: [DeviceRecord]) -> String {
+        switch by {
+        case "ssh-bootstrap": return "over SSH"
+        case "admin-cli": return "from the command line"
+        case "legacy": return "before approvals existed"
+        case "local": return "on this Mac"
+        default: return devices.first(where: { $0.deviceId == by }).map { "by \($0.name)" } ?? "by another device"
         }
     }
-    private func errorBanner(_ e: String) -> some View {
-        HStack(alignment: .top) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            Text(e).font(.system(size: 12)).textSelection(.enabled)
-            Spacer()
-            Button { m.error = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
-        }.padding(10).background(Color.orange.opacity(0.12)).cornerRadius(8)
+}
+
+enum DeviceIcon {
+    static func symbol(_ platform: String?) -> String {
+        switch platform?.lowercased() {
+        case "ios", "iphone": return "iphone"
+        case "ipados", "ipad": return "ipad"
+        case "linux": return "server.rack"
+        case "win32", "windows": return "pc"
+        default: return "laptopcomputer"
+        }
+    }
+    static func platformName(_ platform: String?) -> String {
+        switch platform?.lowercased() {
+        case "darwin", "macos", "mac": return "Mac"
+        case "ios", "iphone": return "iPhone"
+        case "ipados", "ipad": return "iPad"
+        case "linux": return "Linux"
+        case "win32", "windows": return "Windows"
+        case nil, "": return "Unknown device"
+        default: return platform!
+        }
+    }
+}
+
+/// The approver may narrow what an invitation offered: terminal (`pty`) and agents (`agents`) can be switched off.
+enum PairingScopes {
+    static func narrow(_ offered: [String], terminal: Bool, agents: Bool) -> [String] {
+        offered.filter { s in
+            if s == "pty" { return terminal }
+            if s == "agents" { return agents }
+            return true
+        }
     }
 }
 
@@ -240,8 +428,11 @@ private struct EnvironmentCard: View {
     let env: EnvironmentInfo
     @ObservedObject var model: ConnectionsModel
     let showLog: () -> Void
+    let updateAddress: () -> Void
+    @State private var confirmTrust = false
 
     private var dot: Color {
+        if env.keyChanged != nil { return .red }
         switch env.state { case "connected": return .green; case "connecting", "reconnecting": return .orange; case "error": return .red; default: return .gray }
     }
 
@@ -251,33 +442,50 @@ private struct EnvironmentCard: View {
                 HStack(spacing: 8) {
                     Circle().fill(dot).frame(width: 9, height: 9)
                     Text(env.name).font(.system(size: 13.5, weight: .semibold))
-                    Text(env.state + (env.activeRoute.map { " · \($0)" } ?? "")).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(env.state + (env.state == "connected" && env.activeRoute != nil ? " · \(RouteKindLabel.name(env.activeRoute))" : ""))
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
                     if let m = env.managedBy { Text(m == "service" ? "service" : (m == "ephemeral" ? "temporary" : m)).font(.system(size: 10)).padding(.horizontal, 6).padding(.vertical, 1).background(Color.primary.opacity(0.08)).cornerRadius(4) }
                     Spacer()
                     Button("Log", action: showLog)
                     if env.state == "connected" || env.state == "connecting" || env.state == "reconnecting" {
                         Button("Disconnect") { Task { await model.disconnectEnv(env.id) } }
-                    } else { Button("Connect") { Task { await model.connectEnv(env.id) } } }
-                    Menu { Button("Remove environment", role: .destructive) { Task { await model.removeEnv(env.id) } } } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).fixedSize()
+                    } else { Button("Connect") { Task { await model.connectEnv(env.id) } }.disabled(env.keyChanged != nil) }
+                    Menu {
+                        Button("Update server address…", action: updateAddress).disabled(env.serverId == nil)
+                        Divider()
+                        Button("Remove server", role: .destructive) { Task { await model.removeEnv(env.id) } }
+                    } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).fixedSize()
                 }
-                HStack(spacing: 10) {
-                    if let v = env.coreVersion { Text("Core \(v)") }
-                    if let p = env.platform { Text(p) }
-                    Text("key \(env.fingerprint.prefix(12))…").font(.system(size: 10.5, design: .monospaced))
+                if let k = env.keyChanged { keyChangedWarning(k) }
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 10) {
+                        if let v = env.coreVersion { Text("Melon Server \(v)") }
+                        if let p = env.platform { Text(DeviceIcon.platformName(p)) }
+                        if let src = RouteKindLabel.source(env.addressSource) { Text("address from \(src)") }
+                        if let n = env.pendingRevocations, n > 0 {
+                            Text(n == 1 ? "1 revocation waiting" : "\(n) revocations waiting").foregroundStyle(.orange)
+                        }
+                    }
+                    if !env.fingerprint.isEmpty {
+                        HStack(spacing: 6) {
+                            Text("Identity")
+                            Text(env.fingerprint).font(.system(size: 10.5, design: .monospaced)).textSelection(.enabled)
+                        }
+                    }
                 }.font(.system(size: 10.5)).foregroundStyle(.secondary)
-                if let e = env.lastError, env.state != "connected" { Text(e).font(.system(size: 11)).foregroundStyle(.red).lineLimit(3) }
+                if let e = env.lastError, env.state != "connected", env.keyChanged == nil { Text(e).font(.system(size: 11)).foregroundStyle(.red).lineLimit(3) }
                 Divider()
                 Text("Routes — tried in this order; Melon returns to a preferred route when it recovers").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
                 ForEach(Array(env.routes.enumerated()), id: \.element.id) { idx, r in
-                    RouteRow(route: r, isActive: env.activeRoute == r.kind && env.state == "connected",
+                    RouteRow(route: r, isActive: Self.isActive(r, env),
                              canUp: idx > 0, canDown: idx < env.routes.count - 1,
                              move: { dir in var l = env.routes; l.swapAt(idx, idx + dir); Task { await model.setRoutes(env, l) } },
                              toggle: { var l = env.routes; l[idx].enabled.toggle(); Task { await model.setRoutes(env, l) } })
                 }
-                if env.sshHost != nil {
+                if let host = env.sshHost {
                     Divider()
                     HStack {
-                        Text("Background service on \(env.sshHost!)").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text("Background service on \(host)").font(.system(size: 11)).foregroundStyle(.secondary)
                         Spacer()
                         Button("Install") { Task { await model.service("install", environmentId: env.id) } }
                         Button("Status") { Task { await model.service("status", environmentId: env.id) } }
@@ -285,6 +493,46 @@ private struct EnvironmentCard: View {
                 }
             }.padding(6)
         }
+        .confirmationDialog("Trust the new identity of \(env.name)?", isPresented: $confirmTrust) {
+            Button("Trust the New Identity", role: .destructive) { Task { await model.acceptIdentity(env) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Only continue if you checked, on the server itself, that its identity is now \(env.keyChanged?.presentedFingerprint ?? "the new one") (for example after reinstalling it). If you didn't change anything, someone may be impersonating it.")
+        }
+    }
+
+    /// v1 summaries report `lan`/`vpn` where routes now say `direct`; match on the normalized kind.
+    private static func isActive(_ r: RouteStatusInfo, _ env: EnvironmentInfo) -> Bool {
+        guard env.state == "connected", let a = env.activeRoute else { return false }
+        let norm: (String) -> String = { ["lan", "vpn"].contains($0) ? "direct" : $0 }
+        return norm(a) == norm(r.kind)
+    }
+
+    private func keyChangedWarning(_ k: KeyChangeInfo) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("This server presented a different identity", systemImage: "exclamationmark.shield.fill")
+                .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.red)
+            Text("Melon stopped connecting to \(env.name) because the key it answered with isn't the one you paired with. That happens when the server was reset or reinstalled — or when something is impersonating it. Check the identity on the server (Connections → This computer, or `melon-core auth identity`) before trusting it.")
+                .font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 3) {
+                GridRow {
+                    Text("Paired identity").foregroundStyle(.secondary)
+                    Text(env.fingerprint).font(.system(size: 10.5, design: .monospaced)).textSelection(.enabled)
+                }
+                GridRow {
+                    Text("Presented now").foregroundStyle(.secondary)
+                    Text(k.presentedFingerprint ?? "unknown").font(.system(size: 10.5, design: .monospaced)).textSelection(.enabled)
+                }
+            }.font(.system(size: 11))
+            HStack {
+                Text("Seen \(Date(timeIntervalSince1970: k.at / 1000).formatted(.relative(presentation: .named)))").font(.system(size: 10.5)).foregroundStyle(.secondary)
+                Spacer()
+                Button("Trust the new identity…") { confirmTrust = true }
+                    .disabled(k.presented == nil || model.busy.contains("key:\(env.id)"))
+            }
+        }
+        .padding(10).background(Color.red.opacity(0.1)).cornerRadius(8)
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.red.opacity(0.35)))
     }
 }
 
@@ -298,24 +546,86 @@ private struct RouteRow: View {
     private var stateColor: Color {
         switch route.state { case "healthy": return .green; case "probing": return .orange; case "denied": return .red; case "unhealthy": return .gray; default: return .secondary }
     }
-    private var label: String {
-        switch route.kind { case "lan": return "LAN"; case "vpn": return "Tailscale / VPN"; case "ssh": return "SSH"; case "relay": return "Melon Connect"; default: return "Local" }
-    }
 
     var body: some View {
         HStack(spacing: 8) {
             Toggle("", isOn: Binding(get: { route.enabled }, set: { _ in toggle() })).labelsHidden().toggleStyle(.switch).controlSize(.mini)
             Circle().fill(stateColor).frame(width: 7, height: 7)
-            Text(label).font(.system(size: 12, weight: isActive ? .semibold : .regular))
-            Text(route.url ?? route.sshHost ?? "").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
+            Text(RouteKindLabel.name(route.kind)).font(.system(size: 12, weight: isActive ? .semibold : .regular))
+            Text(route.url ?? route.sshHost ?? "").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            if let s = RouteKindLabel.source(route.source), route.kind != "ssh" { Text(s).font(.system(size: 9.5)).foregroundStyle(.secondary) }
             if isActive { Text("in use").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.green) }
-            if route.state == "denied" { Text("different environment — refused").font(.system(size: 10)).foregroundStyle(.red) }
+            if route.state == "denied" { Text("different server — refused").font(.system(size: 10)).foregroundStyle(.red) }
             else if let ms = route.latencyMs, route.state == "healthy" { Text("\(ms) ms").font(.system(size: 10)).foregroundStyle(.secondary) }
             else if let e = route.error, route.state == "unhealthy" { Text(e).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1) }
             Spacer()
             Button { move(-1) } label: { Image(systemName: "chevron.up") }.buttonStyle(.borderless).disabled(!canUp)
             Button { move(1) } label: { Image(systemName: "chevron.down") }.buttonStyle(.borderless).disabled(!canDown)
         }
+    }
+}
+
+// MARK: - Sheets
+
+private struct UpdateAddressSheet: View {
+    let env: EnvironmentInfo
+    @ObservedObject var model: ConnectionsModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var link = ""
+
+    private var valid: Bool {
+        let t = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.hasPrefix("melon://pair") || t.hasPrefix("wss://") || t.hasPrefix("ws://") || t.hasPrefix("https://") || t.hasPrefix("{")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Update the address of \(env.name)").font(.headline)
+            Text("Paste a Melon pairing link from the server, or its tunnel address (wss://….trycloudflare.com). Melon keeps the identity you paired with: an address for a different server is refused.")
+                .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            TextField("melon://pair?… or wss://….trycloudflare.com", text: $link).textFieldStyle(.roundedBorder)
+                .font(.system(size: 12, design: .monospaced))
+            if let e = model.error { Text(e).font(.system(size: 11)).foregroundStyle(.red) }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button {
+                    Task { if await model.updateAddress(env, link: link) { dismiss() } }
+                } label: {
+                    if model.busy.contains("addr:\(env.id)") { ProgressView().controlSize(.small) } else { Text("Update") }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(!valid || model.busy.contains("addr:\(env.id)"))
+            }
+        }
+        .padding(18).frame(width: 480)
+    }
+}
+
+private struct RenameDeviceSheet: View {
+    let device: DeviceRecord
+    @ObservedObject var model: ConnectionsModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Rename device").font(.headline)
+            TextField("Name", text: $name).textFieldStyle(.roundedBorder).onSubmit(save)
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Rename", action: save).keyboardShortcut(.defaultAction)
+                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .padding(18).frame(width: 340)
+        .onAppear { name = device.name }
+    }
+
+    private func save() {
+        let n = name
+        Task { await model.rename(device, to: n); dismiss() }
     }
 }
 
@@ -353,13 +663,18 @@ struct SpaceConnectionStatus: View {
     var body: some View {
         HStack(spacing: 6) {
             if let e = env {
-                Circle().fill(e.state == "connected" ? Color.green : (e.state == "error" ? Color.red : Color.orange)).frame(width: 7, height: 7)
-                Text(e.state == "connected" ? "Connected via \(e.activeRoute ?? "route")" : e.state.capitalized)
-                if e.state == "connected", let m = e.managedBy, m == "ephemeral" { Text("· temporary Core").foregroundStyle(.secondary) }
+                if e.keyChanged != nil {
+                    Image(systemName: "exclamationmark.shield.fill").foregroundStyle(.red)
+                    Text("The server presented a different identity")
+                } else {
+                    Circle().fill(e.state == "connected" ? Color.green : (e.state == "error" ? Color.red : Color.orange)).frame(width: 7, height: 7)
+                    Text(e.state == "connected" ? "Connected via \(RouteKindLabel.name(e.activeRoute))" : e.state.capitalized)
+                    if e.state == "connected", let m = e.managedBy, m == "ephemeral" { Text("· temporary server").foregroundStyle(.secondary) }
+                }
                 Button("Connections…") { ConnectionsWindowController.shared.present() }.buttonStyle(.link)
             } else {
                 Image(systemName: "bolt.horizontal.circle").foregroundStyle(.secondary)
-                Text("Melon will install a background Core on first use").foregroundStyle(.secondary)
+                Text("Melon will install Melon Server there on first use").foregroundStyle(.secondary)
             }
         }
         .font(.system(size: 11))

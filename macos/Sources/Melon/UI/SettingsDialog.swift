@@ -486,9 +486,9 @@ private struct ConnectionsPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            DialogSection(title: "Remote work", footer: "Run Spaces on your servers over SSH, pair devices and reach them with Melon Connect.") {
+            DialogSection(title: "Remote work", footer: "Run Spaces on your servers over SSH, pair devices with this Mac and approve who can use it.") {
                 DialogCard {
-                    DialogRow(icon: "server.rack", title: "Remote environments, devices & Melon Connect") {
+                    DialogRow(icon: "server.rack", title: "Remote servers & authorized devices") {
                         Button("Open…") { close(); ConnectionsWindowController.shared.present() }.buttonStyle(SoftButton(prominent: false))
                     }
                 }
