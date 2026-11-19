@@ -1,0 +1,366 @@
+import CryptoKit
+import Foundation
+
+// Vault v1 (docs/SYNC-E2E.md): the account keyring, record encryption, opaque record ids, device and recovery envelopes,
+// and encrypted server addresses. The Swift twin of core/src/secure/vault.ts: every deterministic output is byte-for-byte
+// identical, checked against core/test/fixtures/vault-vectors.json and by round trips with Node.
+
+// MARK: - Keyring
+
+/// The secret every device of an account holds (in the OS keychain, never synced by the OS):
+/// `{ v: 1, epoch, keys: { "1": b64u(AK[1]), …, "e": b64u(AK[e]) }, idKey, discoveryKey, accountId }`.
+/// Old epochs stay in it so older records still open.
+public struct Keyring: Codable, Hashable, Sendable {
+    /// Always 1.
+    public var v: Int
+    /// The current epoch: new records are sealed under `keys[String(epoch)]`.
+    public var epoch: Int
+    /// Account key per epoch, base64url (32 bytes each).
+    public var keys: [String: String]
+    /// Id key `IK` (base64url, 32 bytes), for `opaqueId`. Never rotated.
+    public var idKey: String
+    /// Discovery key `DK` (base64url, 32 bytes), for server lease keys. Never rotated.
+    public var discoveryKey: String
+    public var accountId: String
+
+    public init(v: Int = 1, epoch: Int, keys: [String: String], idKey: String, discoveryKey: String, accountId: String) {
+        self.v = v
+        self.epoch = epoch
+        self.keys = keys
+        self.idKey = idKey
+        self.discoveryKey = discoveryKey
+        self.accountId = accountId
+    }
+
+    /// A brand-new keyring (first device of an account): epoch 1 and fresh random `AK[1]`, `IK`, `DK`.
+    public static func new(accountId: String) -> Keyring {
+        Keyring(epoch: 1, keys: ["1": B64U.encode(randomBytes(32))], idKey: B64U.encode(randomBytes(32)),
+                discoveryKey: B64U.encode(randomBytes(32)), accountId: accountId)
+    }
+
+    /// A new epoch (after removing a device): a fresh account key; the id and discovery keys never change.
+    public func rotated() -> Keyring {
+        var k = self
+        k.epoch = epoch + 1
+        k.keys[String(k.epoch)] = B64U.encode(randomBytes(32))
+        return k
+    }
+
+    /// `AK[e]`, nil when the keyring doesn't hold that epoch.
+    public func accountKey(epoch e: Int) -> Data? {
+        keys[String(e)].flatMap(B64U.decode)
+    }
+
+    /// `RK[e] = HKDF(AK[e], "records", 32)`, nil when the keyring doesn't hold that epoch.
+    public func recordsKey(epoch e: Int) -> SymmetricKey? {
+        recordsKeyData(epoch: e).map { SymmetricKey(data: $0) }
+    }
+
+    func recordsKeyData(epoch e: Int) -> Data? {
+        accountKey(epoch: e).map { Vault.hkdf($0, "records") }
+    }
+
+    /// The keyring as a JSON value (what `canon` is applied to when it is sealed).
+    public var jsonValue: JSONValue {
+        .object([
+            "v": .number(Double(v)), "epoch": .number(Double(epoch)), "keys": .object(keys.mapValues(JSONValue.string)),
+            "idKey": .string(idKey), "discoveryKey": .string(discoveryKey), "accountId": .string(accountId),
+        ])
+    }
+
+    /// `canon(keyring)`, UTF-8: the exact plaintext of envelopes and the recovery box.
+    public var canonicalData: Data { jsonValue.canonicalData }
+
+    /// Reads a keyring from its JSON form; nil when a field is missing or has the wrong type. Extra fields are dropped.
+    public init?(json: JSONValue) {
+        guard let v = json["v"]?.safeIntegerValue, let epoch = json["epoch"]?.safeIntegerValue,
+              let keysObj = json["keys"]?.objectValue, let idKey = json["idKey"]?.stringValue,
+              let discoveryKey = json["discoveryKey"]?.stringValue, let accountId = json["accountId"]?.stringValue
+        else { return nil }
+        var keys: [String: String] = [:]
+        for (e, s) in keysObj {
+            guard let s = s.stringValue else { return nil }
+            keys[e] = s
+        }
+        self.init(v: v, epoch: epoch, keys: keys, idKey: idKey, discoveryKey: discoveryKey, accountId: accountId)
+    }
+}
+
+// MARK: - Sealed forms
+
+/// A sealed record's `data`: `{ v: 2, e, n: b64u(12-byte nonce), c: b64u(ciphertext ‖ tag) }`.
+public struct SealedRecord: Codable, Hashable, Sendable {
+    /// Always 2.
+    public var v: Int
+    public var e: Int
+    public var n: String
+    public var c: String
+
+    public init(v: Int = 2, e: Int, n: String, c: String) {
+        self.v = v
+        self.e = e
+        self.n = n
+        self.c = c
+    }
+
+    /// Reads `{v:2,e,n,c}` with the same checks as Node's `openRecord` (v === 2, e a safe integer, n and c strings).
+    public init?(json: JSONValue) {
+        guard json["v"] == .number(2), let e = json["e"]?.safeIntegerValue, let n = json["n"]?.stringValue,
+              let c = json["c"]?.stringValue else { return nil }
+        self.init(e: e, n: n, c: c)
+    }
+
+    public var jsonValue: JSONValue {
+        .object(["v": .number(Double(v)), "e": .number(Double(e)), "n": .string(n), "c": .string(c)])
+    }
+}
+
+/// A ChaCha20-Poly1305 box: the recovery envelope `{ e, n, c }` and a lease's `box = { n, c }` (no `e`).
+public struct SealedBox: Codable, Hashable, Sendable {
+    public var e: Int?
+    public var n: String
+    public var c: String
+
+    public init(e: Int? = nil, n: String, c: String) {
+        self.e = e
+        self.n = n
+        self.c = c
+    }
+
+    public init?(json: JSONValue) {
+        guard let n = json["n"]?.stringValue, let c = json["c"]?.stringValue else { return nil }
+        var e: Int?
+        if let ej = json["e"] {
+            guard let ei = ej.safeIntegerValue else { return nil }
+            e = ei
+        }
+        self.init(e: e, n: n, c: c)
+    }
+
+    public var jsonValue: JSONValue {
+        var o: [String: JSONValue] = ["n": .string(n), "c": .string(c)]
+        if let e { o["e"] = .number(Double(e)) }
+        return .object(o)
+    }
+}
+
+// MARK: - Vault
+
+/// Vault v1 operations. All functions are pure (apart from random nonces) and thread-safe.
+public enum Vault {
+    /// The HPKE `info` and the HKDF salt.
+    public static let label = "melon-vault/1"
+    static let salt = Data(label.utf8)
+
+    /// `HKDF-SHA256(ikm, salt "melon-vault/1", info, n)`.
+    static func hkdf(_ ikm: Data, _ info: String, _ n: Int = 32) -> Data {
+        Crypto.hkdf(ikm: ikm, salt: salt, info: Data(info.utf8), len: n)
+    }
+
+    // MARK: Records
+
+    static func recordAad(_ collection: String, _ id: String, _ e: Int) -> Data {
+        Data("melon-rec/1\n\(collection)\n\(id)\n\(e)".utf8)
+    }
+
+    /// Seals a record's `data` under the keyring's current epoch, bound to its collection and id
+    /// (AAD `"melon-rec/1\n" ‖ collection ‖ "\n" ‖ id ‖ "\n" ‖ e`). `nonce` (12 bytes) is for test vectors only;
+    /// leave it nil. Tombstones (`data: null`) aren't sealed: the caller sends `null`.
+    public static func sealRecord(_ keyring: Keyring, collection: String, id: String, data: JSONValue,
+                                  nonce: Data? = nil) throws -> SealedRecord {
+        guard let key = keyring.recordsKeyData(epoch: keyring.epoch) else { throw VaultError.missingEpoch(keyring.epoch) }
+        let n = nonce ?? randomBytes(12)
+        guard n.count == 12 else { throw VaultError.badNonce }
+        let c = try Crypto.aeadSeal(key: key, nonce: n, aad: recordAad(collection, id, keyring.epoch), plaintext: data.canonicalData)
+        return SealedRecord(e: keyring.epoch, n: B64U.encode(n), c: B64U.encode(c))
+    }
+
+    /// The record's data, or nil when it can't be opened: not a `{v:2,e,n,c}` object, an epoch the keyring doesn't
+    /// hold, tampered, or moved to another id or collection. Never throws. Such a record must be ignored, not applied.
+    public static func openRecord(_ keyring: Keyring, collection: String, id: String, record: JSONValue) -> JSONValue? {
+        guard let r = SealedRecord(json: record) else { return nil }
+        return openRecord(keyring, collection: collection, id: id, sealed: r)
+    }
+
+    /// `openRecord` for an already-decoded `SealedRecord`.
+    public static func openRecord(_ keyring: Keyring, collection: String, id: String, sealed r: SealedRecord) -> JSONValue? {
+        guard r.v == 2, let key = keyring.recordsKeyData(epoch: r.e), let n = B64U.decode(r.n), let c = B64U.decode(r.c),
+              let pt = Crypto.aeadOpen(key: key, nonce: n, aad: recordAad(collection, id, r.e), ciphertext: c)
+        else { return nil }
+        return JSONValue.parse(pt)
+    }
+
+    /// Whether a record's `data` is in the sealed form (`v == 2` with string `n` and `c`), as Node's `isSealed`.
+    public static func isSealed(_ data: JSONValue) -> Bool {
+        data["v"] == .number(2) && data["n"]?.stringValue != nil && data["c"]?.stringValue != nil
+    }
+
+    // MARK: Opaque ids
+
+    /// `b64u(HMAC-SHA256(IK, collection ‖ "\n" ‖ naturalKey))[0:32]`: the record id for collections whose natural id
+    /// would leak content (`history`, `extensions`, `prefs`, `passwords`). Stable across epochs. nil only when the
+    /// keyring's `idKey` isn't base64url.
+    public static func opaqueId(_ keyring: Keyring, collection: String, naturalKey: String) -> String? {
+        guard let ik = B64U.decode(keyring.idKey) else { return nil }
+        return String(B64U.encode(Crypto.hmac(key: ik, Data("\(collection)\n\(naturalKey)".utf8))).prefix(32))
+    }
+
+    // MARK: Device envelopes
+
+    static func envelopeAad(_ accountId: String, _ deviceId: String, _ e: Int) -> Data {
+        Data("\(accountId)\n\(deviceId)\n\(e)".utf8)
+    }
+
+    /// The keyring sealed to a device's X25519 encryption key: `b64u(HPKE.seal(encPublicKey, info "melon-vault/1",
+    /// aad accountId ‖ "\n" ‖ deviceId ‖ "\n" ‖ epoch, canon(keyring)))`. `deviceId` is the recipient's cloud device id.
+    public static func sealEnvelope(_ keyring: Keyring, deviceId: String,
+                                    encPublicKey: Curve25519.KeyAgreement.PublicKey) throws -> String {
+        B64U.encode(try MelonHPKE.seal(recipient: encPublicKey, info: label, plaintext: keyring.canonicalData,
+                                       aad: envelopeAad(keyring.accountId, deviceId, keyring.epoch)))
+    }
+
+    /// Opens an envelope addressed to this device. nil unless it opens for exactly this account, device and epoch and
+    /// holds a v1 keyring of that account and epoch. The caller still checks the issuer's signature
+    /// (`envelopeStatement`) and that the keyring opens the account's existing data (docs/SYNC-E2E.md §4).
+    public static func openEnvelope(_ sealed: String, encPrivateKey: Curve25519.KeyAgreement.PrivateKey,
+                                    accountId: String, deviceId: String, epoch: Int) -> Keyring? {
+        guard let raw = B64U.decode(sealed),
+              let pt = try? MelonHPKE.open(recipient: encPrivateKey, info: label, sealed: raw,
+                                           aad: envelopeAad(accountId, deviceId, epoch)),
+              let json = JSONValue.parse(pt), let k = Keyring(json: json),
+              k.v == 1, k.epoch == epoch, k.accountId == accountId
+        else { return nil }
+        return k
+    }
+
+    /// What the issuing device signs (Ed25519, `Curve25519.Signing`) for an envelope it made:
+    /// `"melon-envelope/1\n" ‖ canon({ accountId, deviceId, epoch, sealedHash: b64u(SHA-256(sealed bytes)), issuer })`.
+    /// `sealed` is the b64u string `sealEnvelope` returned; `issuer` is the signer's cloud device id. nil only when
+    /// `sealed` isn't base64url.
+    public static func envelopeStatement(accountId: String, deviceId: String, epoch: Int, sealed: String,
+                                         issuer: String) -> Data? {
+        guard let raw = B64U.decode(sealed) else { return nil }
+        let body: JSONValue = [
+            "accountId": .string(accountId), "deviceId": .string(deviceId), "epoch": .number(Double(epoch)),
+            "sealedHash": .string(B64U.encode(Data(SHA256.hash(data: raw)))), "issuer": .string(issuer),
+        ]
+        return Data("melon-envelope/1\n".utf8) + body.canonicalData
+    }
+
+    // MARK: Recovery
+
+    static func recoveryAad(_ accountId: String, _ e: Int) -> Data { Data("melon-recovery/1\n\(accountId)\n\(e)".utf8) }
+
+    /// The recovery envelope `{ e, n, c }`: `canon(keyring)` sealed with `WK = HKDF(R, "recovery", 32)`, AAD
+    /// `"melon-recovery/1\n" ‖ accountId ‖ "\n" ‖ e`. `recoveryKey` is the 32-byte `R` behind the 24 words.
+    /// `nonce` is for test vectors only.
+    public static func sealRecovery(_ keyring: Keyring, recoveryKey: Data, nonce: Data? = nil) throws -> SealedBox {
+        guard recoveryKey.count == 32 else { throw VaultError.badRecoveryKey }
+        let n = nonce ?? randomBytes(12)
+        guard n.count == 12 else { throw VaultError.badNonce }
+        let c = try Crypto.aeadSeal(key: hkdf(recoveryKey, "recovery"), nonce: n,
+                                    aad: recoveryAad(keyring.accountId, keyring.epoch), plaintext: keyring.canonicalData)
+        return SealedBox(e: keyring.epoch, n: B64U.encode(n), c: B64U.encode(c))
+    }
+
+    /// Opens the recovery envelope with `R`. nil on a wrong key, another account, or tampering. Never throws.
+    public static func openRecovery(_ box: SealedBox, recoveryKey: Data, accountId: String) -> Keyring? {
+        guard recoveryKey.count == 32, let n = B64U.decode(box.n), let c = B64U.decode(box.c),
+              let pt = Crypto.aeadOpen(key: hkdf(recoveryKey, "recovery"), nonce: n,
+                                       aad: recoveryAad(accountId, box.e ?? 0), ciphertext: c),
+              let json = JSONValue.parse(pt), let k = Keyring(json: json), k.v == 1, k.accountId == accountId
+        else { return nil }
+        return k
+    }
+
+    // MARK: Server addresses (leases)
+
+    /// `SK(serverId) = HKDF(DK, "lease\n" ‖ serverId, 32)`: the one key a Melon Server gets for its own published
+    /// addresses (never the keyring).
+    public static func leaseKey(discoveryKey: Data, serverId: String) -> Data {
+        hkdf(discoveryKey, "lease\n\(serverId)")
+    }
+
+    /// `leaseKey` from the keyring's discovery key; nil when it isn't base64url.
+    public static func leaseKey(_ keyring: Keyring, serverId: String) -> Data? {
+        B64U.decode(keyring.discoveryKey).map { leaseKey(discoveryKey: $0, serverId: serverId) }
+    }
+
+    static func leaseAad(_ serverId: String, _ generation: Int) -> Data { Data("melon-lease/1\n\(serverId)\n\(generation)".utf8) }
+
+    /// A lease's `box = { n, c }`: `canon(urls)` sealed with `SK`, AAD `"melon-lease/1\n" ‖ serverId ‖ "\n" ‖ generation`.
+    public static func sealLeaseUrls(key: Data, serverId: String, generation: Int, urls: JSONValue,
+                                     nonce: Data? = nil) throws -> SealedBox {
+        guard key.count == 32 else { throw VaultError.badLeaseKey }
+        let n = nonce ?? randomBytes(12)
+        guard n.count == 12 else { throw VaultError.badNonce }
+        let c = try Crypto.aeadSeal(key: key, nonce: n, aad: leaseAad(serverId, generation), plaintext: urls.canonicalData)
+        return SealedBox(n: B64U.encode(n), c: B64U.encode(c))
+    }
+
+    /// The lease's urls, or nil (wrong server key, another generation, tampered). Never throws.
+    public static func openLeaseUrls(key: Data, serverId: String, generation: Int, box: SealedBox) -> JSONValue? {
+        guard let n = B64U.decode(box.n), let c = B64U.decode(box.c),
+              let pt = Crypto.aeadOpen(key: key, nonce: n, aad: leaseAad(serverId, generation), ciphertext: c)
+        else { return nil }
+        return JSONValue.parse(pt)
+    }
+
+    // MARK: Device words
+
+    /// RFC 4648 base32, lowercase, no padding (session.ts `base32`).
+    public static func base32(_ data: Data) -> String {
+        let alphabet = Array("abcdefghijklmnopqrstuvwxyz234567")
+        var bits = 0
+        var value: UInt32 = 0
+        var out = ""
+        for byte in data {
+            value = (value << 8) | UInt32(byte)
+            bits += 8
+            while bits >= 5 {
+                out.append(alphabet[Int((value >> UInt32(bits - 5)) & 31)])
+                bits -= 5
+            }
+            value &= (1 << UInt32(bits)) - 1
+        }
+        if bits > 0 { out.append(alphabet[Int((value << UInt32(5 - bits)) & 31)]) }
+        return out
+    }
+
+    /// `displayFingerprint(edPub)` (REMOTE-PROTOCOL.md §1): 8 groups of 4 base32 chars of SHA-256(raw Ed25519 key),
+    /// joined by `-`.
+    public static func displayFingerprint(edPublicKey: Data) -> String {
+        let s = Array(base32(Data(SHA256.hash(data: edPublicKey))).prefix(32))
+        return stride(from: 0, to: 32, by: 4).map { String(s[$0..<$0 + 4]) }.joined(separator: "-")
+    }
+
+    /// The three words a person compares when approving a device: the first 3 groups of `displayFingerprint`, joined
+    /// by spaces (e.g. "ywd7 k3f7 7zd2"). `edPublicKey` is the raw 32-byte Ed25519 public key.
+    public static func deviceWords(edPublicKey: Data) -> String {
+        displayFingerprint(edPublicKey: edPublicKey).split(separator: "-").prefix(3).joined(separator: " ")
+    }
+
+    /// `deviceWords` for a key given as base64url (a `KeyRequest.publicKey`); nil when it isn't base64url.
+    public static func deviceWords(edPublicKeyB64u: String) -> String? {
+        B64U.decode(edPublicKeyB64u).map { deviceWords(edPublicKey: $0) }
+    }
+
+    /// `deviceWords` for a CryptoKit key.
+    public static func deviceWords(_ key: Curve25519.Signing.PublicKey) -> String {
+        deviceWords(edPublicKey: key.rawRepresentation)
+    }
+}
+
+/// Errors from the sealing side (opening never throws: it returns nil).
+public enum VaultError: Error, Sendable, Equatable {
+    /// The keyring has no account key for its own current epoch.
+    case missingEpoch(Int)
+    case badNonce
+    case badRecoveryKey
+    case badLeaseKey
+}
+
+func randomBytes(_ n: Int) -> Data {
+    var g = SystemRandomNumberGenerator()
+    return Data((0..<n).map { _ in UInt8.random(in: .min ... .max, using: &g) })
+}
