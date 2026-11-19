@@ -15,6 +15,12 @@ import Foundation
     let account = AccountService(api: api, device: device, account: services.account,
                                  stored: secure.codable(CloudTokens.self, "cloud-session"))
     let sync = SyncService(api: api, store: services.spaces)
+    let vault = VaultService(api: api, device: device, secure: secure, facade: services.vault)
+    vault.sync = sync
+    sync.vault = vault
+    services.vault.impl = vault
+    services.runtime.vault = vault
+    env.vault = vault
     env.sync = sync
     env.cloud = api
     sync.onSharesChanged = { [weak env] in env?.sharesChanged() }
@@ -36,6 +42,7 @@ import Foundation
     var account: AccountService?
     var sync: SyncService?
     var environments: EnvironmentService?
+    var vault: VaultService?
 }
 
 /// Melon Cloud settings baked into the app's Info.plist (`MelonCloudURL`, `MelonCloudBuildKey`, `MelonCloudVersion`),

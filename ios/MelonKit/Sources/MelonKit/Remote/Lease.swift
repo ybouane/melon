@@ -1,4 +1,12 @@
 import Foundation
+import MelonVault
+
+/// A lease as Melon Cloud serves it, with the server's lease key when this phone holds the account keyring (a sealed
+/// lease's addresses are in `box`, docs/SYNC-E2E.md §6).
+struct CloudLease: Sendable {
+    var lease: JSON
+    var leaseKey: Data?
+}
 
 /// The newest lease a client has accepted for a server: leases older than this are refused (no rollback).
 struct LeaseMark: Codable, Equatable, Sendable {
@@ -27,12 +35,24 @@ enum EndpointLease {
     static func message(_ bodyWithoutSig: JSON) -> String { "melon-endpoint/1\n" + MelonSecure.canonicalJSON(bodyWithoutSig) }
 
     /// Verifies `lease` against the pinned `edPub` and the newest accepted mark. `now` in Unix milliseconds.
-    static func check(_ lease: JSON, edPub: String, newest: LeaseMark?, now: Double = Date().timeIntervalSince1970 * 1000)
-        -> Result<Accepted, Rejection> {
+    /// A sealed lease (`box` instead of `urls`, from Melon Cloud) is signed over its box; its addresses are what the box
+    /// opens to with `leaseKey` (any `urls` next to it must be exactly those).
+    static func check(_ lease: JSON, edPub: String, newest: LeaseMark?, now: Double = Date().timeIntervalSince1970 * 1000,
+                      leaseKey: Data? = nil) -> Result<Accepted, Rejection> {
         guard case .object(var body) = lease, body["v"]?.number == 1, let serverId = body["serverId"]?.string,
               let gen = body["generation"]?.number, gen.rounded() == gen, abs(gen) <= 9_007_199_254_740_991,
               let issuedAt = body["issuedAt"]?.number, let expiresAt = body["expiresAt"]?.number,
-              let urls = body["urls"]?.array, let sig = body["sig"]?.string else { return .failure(.malformed) }
+              let sig = body["sig"]?.string else { return .failure(.malformed) }
+        var opened: JSON?
+        if let b = body["box"] {
+            guard let box = SealedBox(json: b.vaultValue) else { return .failure(.malformed) }
+            guard let leaseKey, let urls = Vault.openLeaseUrls(key: leaseKey, serverId: serverId, generation: Int(gen), box: box)
+            else { return .failure(.badSignature) }
+            opened = JSON(urls)
+            if let given = body["urls"], given.vaultValue.canonical != urls.canonical { return .failure(.badSignature) }
+            body["urls"] = nil
+        }
+        guard let urls = (opened ?? body["urls"])?.array else { return .failure(.malformed) }
         var parsed: [(kind: Route.Kind, url: String)] = []
         for u in urls {
             guard let k = u["kind"]?.string, let kind = Route.Kind(rawValue: k), let url = u["url"]?.string,

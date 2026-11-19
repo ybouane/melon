@@ -8,8 +8,10 @@ let package = Package(
     name: "MelonKit",
     platforms: [.iOS("26.0"), .macOS(.v15)],
     products: [.library(name: "MelonKit", targets: ["MelonKit"])],
+    // Vault v1 (docs/SYNC-E2E.md): end-to-end encrypted sync, shared with the Mac app.
+    dependencies: [.package(path: "../../packages/swift/MelonVault")],
     targets: [
-        .target(name: "MelonKit"),
-        .testTarget(name: "MelonKitTests", dependencies: ["MelonKit"]),
+        .target(name: "MelonKit", dependencies: ["MelonVault"]),
+        .testTarget(name: "MelonKitTests", dependencies: ["MelonKit", "MelonVault"]),
     ]
 )

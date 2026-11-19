@@ -127,6 +127,8 @@ public enum SyncStatus: Equatable, Sendable {
     case upToDate(at: Date)
     case offline
     case failed(String)
+    /// Sync is end-to-end encrypted and this phone doesn't have the account key yet (see `SyncVault`).
+    case locked
 }
 
 /// The desktop Spaces the user chose to sync, with their tabs, folders and split layouts, kept live.
@@ -174,6 +176,133 @@ public final class SyncedSpacesStore {
     func openWebTab(spaceId: String, url: String, title: String, store: SyncedSpacesStore) -> SyncedTab?
     func updateWebTab(id: String, url: String, title: String, store: SyncedSpacesStore)
     func closeTab(id: String, store: SyncedSpacesStore)
+}
+
+// MARK: - End-to-end encrypted sync (vault v1, docs/SYNC-E2E.md)
+
+/// Another device asking this phone (which holds the account key) for the key.
+public struct DeviceApprovalRequest: Identifiable, Hashable, Sendable {
+    /// The requesting device's Melon Cloud id.
+    public var id: String
+    public var name: String
+    /// "macos", "ios", …
+    public var platform: String
+    /// The three short codes the other device shows.
+    public var words: String
+    public var expiresAt: Date
+
+    public init(id: String, name: String, platform: String, words: String, expiresAt: Date) {
+        self.id = id
+        self.name = name
+        self.platform = platform
+        self.words = words
+        self.expiresAt = expiresAt
+    }
+
+    public var platformName: String {
+        switch platform.lowercased() {
+        case "macos", "mac", "darwin": "Mac"
+        case "ios": "iPhone"
+        case "ipados": "iPad"
+        case "linux": "Linux"
+        case "windows", "win32": "Windows"
+        case "": "device"
+        default: platform
+        }
+    }
+}
+
+/// A password synced from another device (read-only on the phone). The password itself stays in the Keychain:
+/// read it with `SyncVault.password(for:)` after the person authenticates.
+public struct SavedPassword: Identifiable, Hashable, Sendable {
+    public var id: String
+    public var origin: String
+    public var username: String
+    public var profileId: String
+
+    public init(id: String, origin: String, username: String, profileId: String) {
+        self.id = id
+        self.origin = origin
+        self.username = username
+        self.profileId = profileId
+    }
+
+    /// The site as people read it ("github.com").
+    public var site: String {
+        let host = URLComponents(string: origin)?.host ?? origin
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+}
+
+/// The account key that encrypts sync. Melon Cloud stores synced data but can't read it: a new device gets the key from
+/// another device (approved there after comparing three codes) or from the 24-word recovery key.
+@Observable @MainActor
+public final class SyncVault {
+    public enum State: Equatable, Sendable {
+        /// Signed out, or a Melon Cloud without encrypted sync.
+        case off
+        case checking
+        /// This phone holds the key; sync runs.
+        case ready
+        /// This is the account's first device: show the recovery key, then `finishSetup()`.
+        case newRecoveryKey(words: [String])
+        /// Waiting for another device to approve this phone. `words` are this phone's codes.
+        case waitingForApproval(words: String, expiresAt: Date?, declined: Bool)
+        case failed(String)
+    }
+
+    public internal(set) var state: State = .off
+    /// Devices asking this phone for the key.
+    public internal(set) var approvals: [DeviceApprovalRequest] = []
+    /// Synced passwords, by site.
+    public internal(set) var passwords: [SavedPassword] = []
+    /// The words of a new recovery key being made ("Create New Recovery Key"), until committed or cancelled.
+    public internal(set) var pendingRecoveryWords: [String]?
+    /// The last problem worth showing (a refused key, a failed request).
+    public internal(set) var lastError: String?
+
+    @ObservationIgnored var impl: VaultImpl?
+
+    public init() {}
+
+    /// The person saved the recovery words: create the vault and upload this phone's data encrypted.
+    public func finishSetup() async throws { try await requireImpl().finishSetup() }
+    /// Unlock with the 24-word recovery key. Throws a `LocalizedError` naming the first wrong word.
+    public func useRecoveryKey(_ words: String) async throws { try await requireImpl().useRecoveryKey(words) }
+    /// Ask the other devices again (after a decline or expiry).
+    public func askAgain() async { await impl?.askAgain() }
+    /// Last resort: delete every synced record and key of the account. `email` must be the account's.
+    public func resetSync(confirmEmail email: String) async throws { try await requireImpl().resetSync(confirmEmail: email) }
+    public func approve(_ request: DeviceApprovalRequest) async throws { try await requireImpl().approve(request.id) }
+    public func decline(_ request: DeviceApprovalRequest) async { await impl?.decline(request.id) }
+    /// Makes a new recovery key and puts its words in `pendingRecoveryWords`.
+    public func prepareNewRecoveryKey() { impl?.prepareNewRecoveryKey() }
+    /// Replaces the recovery key with the pending one (a new account-key epoch sealed to every device).
+    public func commitNewRecoveryKey() async throws { try await requireImpl().commitNewRecoveryKey() }
+    public func cancelNewRecoveryKey() { pendingRecoveryWords = nil; impl?.cancelNewRecoveryKey() }
+    /// A synced password, read from the Keychain. Authenticate the person first.
+    public func password(for id: String) -> String? { impl?.password(for: id) }
+    /// Check the vault again now.
+    public func refresh() async { await impl?.refresh() }
+
+    private func requireImpl() throws -> VaultImpl {
+        guard let impl else { throw MelonKitError.cloudUnavailable }
+        return impl
+    }
+}
+
+@MainActor protocol VaultImpl: AnyObject {
+    func finishSetup() async throws
+    func useRecoveryKey(_ words: String) async throws
+    func askAgain() async
+    func resetSync(confirmEmail: String) async throws
+    func approve(_ deviceId: String) async throws
+    func decline(_ deviceId: String) async
+    func prepareNewRecoveryKey()
+    func commitNewRecoveryKey() async throws
+    func cancelNewRecoveryKey()
+    func password(for id: String) -> String?
+    func refresh() async
 }
 
 // MARK: - Environments
@@ -477,6 +606,7 @@ public final class MelonServices {
     public let account = MelonAccount()
     public let spaces = SyncedSpacesStore()
     public let environments = EnvironmentHub()
+    public let vault = SyncVault()
     let runtime = ServicesRuntime()
 
     public init() {

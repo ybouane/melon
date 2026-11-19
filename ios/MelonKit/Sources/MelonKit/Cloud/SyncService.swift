@@ -1,11 +1,20 @@
 import Foundation
+import MelonVault
 import Network
 
 /// The phone's side of Melon Cloud sync: pulls the synced Spaces' records (kept on disk so the drawer works offline),
 /// pushes the web-tab edits made on the phone, follows shares/grants/purges, and listens on `/v1/sync/live`.
+/// With encrypted sync (docs/SYNC-E2E.md) records travel sealed with the account keyring (VaultService): pushes are
+/// sealed, pulls opened, a record that doesn't open is ignored, and nothing is pushed or applied while the phone doesn't
+/// have the key. Passwords go to the Keychain (PasswordVault), never the cache file.
 @MainActor
 final class SyncService: SyncImpl {
-    struct Rec: Codable, Equatable, Sendable { var data: JSON?; var hlc: String }
+    struct Rec: Codable, Equatable, Sendable {
+        var data: JSON?
+        var hlc: String
+        /// The epoch it was sealed under (nil: not sealed yet, or from before encrypted sync).
+        var e: Int? = nil
+    }
 
     struct Cache: Codable, Sendable {
         var accountId: String?
@@ -20,6 +29,10 @@ final class SyncService: SyncImpl {
 
     let api: CloudAPI
     weak var store: SyncedSpacesStore?
+    /// The account key (nil in tests of the legacy protocol: plain records, as before).
+    weak var vault: VaultService?
+    /// How many older-epoch records one sync round re-encrypts (after a rotation).
+    var reencryptBatch = 100
     private(set) var cache = Cache()
     private var deviceId = "local"
     private var active = false
@@ -56,7 +69,9 @@ final class SyncService: SyncImpl {
 
     /// Sign-in or sign-out happened.
     func accountChanged() async {
-        guard let t = await api.tokens else { stop(clear: true); return }
+        let tokens = await api.tokens
+        vault?.accountChanged(tokens)
+        guard let t = tokens else { stop(clear: true); return }
         deviceId = t.deviceId
         if !active {
             load()
@@ -118,9 +133,22 @@ final class SyncService: SyncImpl {
         }
         store?.status = .syncing
         do {
-            try await push()
-            try await pull()
-            if !cache.outbox.isEmpty { try await push() }
+            var keyring: Keyring?
+            if let vault {
+                await vault.evaluate()       // confirms the key (rotation, reset, approval) before anything is sent
+                switch vault.mode {
+                case .ready(let k): keyring = k
+                case .legacy: keyring = nil
+                case .unknown, .locked:
+                    try? await refreshShares()
+                    store?.status = .locked
+                    return
+                }
+            }
+            try await push(keyring)
+            try await pull(keyring)
+            if let keyring { reencrypt(keyring) }
+            if !cache.outbox.isEmpty { try await push(keyring) }
             do { try await refreshShares() } catch let e as CloudError where e.status == 404 || e.status == 405 {
                 // A server without Space sharing yet: every Space is legacy (shown, no environment).
             }
@@ -130,17 +158,22 @@ final class SyncService: SyncImpl {
             store?.status = .offline
         } catch let e as CloudError where e.code == "signed_out" {
             store?.status = .off
+        } catch let e as CloudError where e.code == "encryption_required" {
+            // The account got a vault since the last check: stop, and let the vault decide (then sync sealed).
+            store?.status = .locked
+            again = true
         } catch {
             store?.status = .failed(error.localizedDescription)
         }
     }
 
-    private func push() async throws {
+    private func push(_ keyring: Keyring?) async throws {
         while !cache.outbox.isEmpty {
             let batch = Array(cache.outbox.prefix(500))
-            let ops: [JSON] = batch.map { key, rec in
+            let ops: [JSON] = try batch.map { key, rec in
                 let (col, id) = SyncMapper.split(key)
-                return ["collection": .string(col), "id": .string(id), "hlc": .string(rec.hlc), "data": rec.data ?? .null]
+                let data = try keyring.map { try VaultSync.seal($0, collection: col, id: id, data: rec.data) } ?? rec.data ?? .null
+                return ["collection": .string(col), "id": .string(id), "hlc": .string(rec.hlc), "data": data]
             }
             let r = try await api.request("POST", "/v1/sync/push", body: ["ops": .array(ops)])
             var incoming: [JSON] = []
@@ -148,16 +181,19 @@ final class SyncService: SyncImpl {
                 guard let col = res["collection"]?.string, let id = res["id"]?.string else { continue }
                 let key = "\(col)/\(id)"
                 let sent = batch.first { $0.key == key }?.value
-                if cache.outbox[key] == sent { cache.outbox[key] = nil }
+                if cache.outbox[key] == sent {
+                    cache.outbox[key] = nil
+                    if let keyring, res["accepted"]?.bool != false, cache.records[key]?.hlc == sent?.hlc { cache.records[key]?.e = keyring.epoch }
+                }
                 if res["accepted"]?.bool == false, let cur = res["current"] { incoming.append(cur) }   // a later write won
             }
-            if !incoming.isEmpty { apply(incoming) }
+            if !incoming.isEmpty { apply(incoming, keyring: keyring) }
             save()
             if batch.allSatisfy({ cache.outbox[$0.key] == $0.value }) { break }   // nothing acknowledged: don't spin
         }
     }
 
-    private func pull() async throws {
+    private func pull(_ keyring: Keyring?) async throws {
         var full = false
         var seen = Set<String>()
         while true {
@@ -168,7 +204,7 @@ final class SyncService: SyncImpl {
             }
             let records = r["records"]?.array ?? []
             for rec in records { if let c = rec["collection"]?.string, let i = rec["id"]?.string { seen.insert("\(c)/\(i)") } }
-            apply(records)
+            apply(records, keyring: keyring)
             cache.cursor = r["cursor"]?.int ?? cache.cursor
             if r["more"]?.bool != true { break }
         }
@@ -180,32 +216,136 @@ final class SyncService: SyncImpl {
                 if let sid, kept.contains(sid) { continue }
                 cache.records[key] = nil
             }
+            if let vault, keyring != nil {
+                vault.passwords.keepOnly(Set(seen.filter { $0.hasPrefix("passwords/") }.map { String($0.dropFirst("passwords/".count)) }))
+                vault.passwords.save()
+                vault.publishPasswords()
+            }
             rebuild()
         }
         save()
     }
 
     /// Apply server records (pull results, or the winning record of a refused push). Later clock wins per record.
-    func apply(_ records: [JSON]) {
+    /// With a keyring, record data is opened (a record that doesn't open is ignored, never applied); without one (a
+    /// Melon Cloud without encrypted sync) it is plain, and a sealed record is ignored.
+    func apply(_ records: [JSON], keyring: Keyring?) {
         var changed = false
+        var passwordsChanged = false
         for r in records {
-            guard let col = r["collection"]?.string, SyncMapper.collections.contains(col), let id = r["id"]?.string,
-                  let hlc = r["hlc"]?.string else { continue }
+            guard let col = r["collection"]?.string, let id = r["id"]?.string, let hlc = r["hlc"]?.string else { continue }
             let key = "\(col)/\(id)"
-            cache.clock.observe(hlc)
-            if let b = cache.records[key], b.hlc >= hlc { continue }
-            if let o = cache.outbox[key], o.hlc >= hlc { continue }
-            let data: JSON? = {
+            let raw: JSON? = {
                 guard let d = r["data"] else { return nil }
                 if case .null = d { return nil }
                 if let s = d.string { return try? JSON.parse(s) }       // tolerate a stringified payload
                 return d
             }()
-            cache.records[key] = data.map { Rec(data: $0, hlc: hlc) }
+            if col == "passwords" {
+                // Passwords only ever travel sealed; they live in the Keychain, never in the cache.
+                guard let keyring, let vault, vault.passwords.isNewer(id: id, hlc: hlc) else { continue }
+                var data: JSON?
+                if let raw {
+                    guard let opened = VaultSync.open(keyring, collection: col, id: id, data: raw) else {
+                        vault.reportUnopened(key, epoch: raw["e"]?.int)
+                        continue
+                    }
+                    data = opened.data
+                }
+                passwordsChanged = vault.passwords.apply(id: id, hlc: hlc, data: data) || passwordsChanged
+                continue
+            }
+            guard SyncMapper.collections.contains(col) else { continue }
+            cache.clock.observe(hlc)
+            if let b = cache.records[key], b.hlc >= hlc { continue }
+            if let o = cache.outbox[key], o.hlc >= hlc { continue }
+            var data = raw
+            var epoch: Int?
+            if let raw {
+                if let keyring {
+                    guard let opened = VaultSync.open(keyring, collection: col, id: id, data: raw) else {
+                        vault?.reportUnopened(key, epoch: raw["e"]?.int)
+                        continue
+                    }
+                    data = opened.data
+                    epoch = opened.epoch
+                } else if VaultSync.isSealed(raw) {
+                    continue
+                }
+            }
+            cache.records[key] = data.map { Rec(data: $0, hlc: hlc, e: epoch) }
             cache.outbox[key] = nil
             changed = true
         }
         if changed { rebuild(); scheduleSave() }
+        if passwordsChanged, let vault { vault.passwords.save(); vault.publishPasswords() }
+    }
+
+    /// `apply` with the current key (or plain records when sync isn't encrypted).
+    func apply(_ records: [JSON]) { apply(records, keyring: vault?.keyring) }
+
+    // MARK: Encrypted sync
+
+    /// First device, before `init`: pull the whole account as it is (readable records from before encrypted sync), keep
+    /// what the phone shows, and return the rest (history, extensions, prefs) so it can be re-uploaded sealed.
+    func pullEverythingReadable() async throws -> [(collection: String, id: String, data: JSON, hlc: String)] {
+        var cursor = 0
+        var extras: [(collection: String, id: String, data: JSON, hlc: String)] = []
+        var all: [JSON] = []
+        while true {
+            let r = try await api.request("GET", "/v1/sync/pull?cursor=\(cursor)&limit=1000")
+            if r["reset"]?.bool == true { guard cursor != 0 else { break }; cursor = 0; all = []; extras = []; continue }
+            for rec in r["records"]?.array ?? [] {
+                all.append(rec)
+                guard let c = rec["collection"]?.string, !SyncMapper.collections.contains(c), let id = rec["id"]?.string,
+                      let hlc = rec["hlc"]?.string, let d = rec["data"], d.object != nil, !VaultSync.isSealed(d) else { continue }
+                extras.append((c, id, d, hlc))
+            }
+            guard r["more"]?.bool == true, let next = r["cursor"]?.int, next > cursor else { break }
+            cursor = next
+        }
+        apply(all, keyring: nil)
+        save()
+        return extras
+    }
+
+    /// `init` deleted every record on the server: upload this phone's whole state sealed (same clocks), plus the
+    /// records it read but doesn't keep, under their opaque ids.
+    func reuploadAfterInit(_ keyring: Keyring, extras: [(collection: String, id: String, data: JSON, hlc: String)]) {
+        cache.cursor = 0
+        for (key, rec) in cache.records { cache.outbox[key] = Rec(data: rec.data, hlc: rec.hlc) }
+        for x in VaultSync.reupload(keyring, records: extras) {
+            cache.outbox["\(x.collection)/\(x.id)"] = Rec(data: x.data, hlc: x.hlc)
+        }
+        save()
+        syncSoon()
+    }
+
+    /// The vault was reset (here or on another device): every synced record is gone; start from nothing.
+    func vaultWasReset() {
+        cache.records = [:]
+        cache.outbox = [:]
+        cache.cursor = 0
+        rebuild()
+        save()
+    }
+
+    /// Re-upload a batch of records the phone writes (web tabs) that are still sealed under an older epoch.
+    private func reencrypt(_ keyring: Keyring) {
+        let stale = cache.records.filter { key, rec in
+            key.hasPrefix("tabs/") && rec.data != nil && (rec.e ?? keyring.epoch) < keyring.epoch && cache.outbox[key] == nil
+        }.prefix(reencryptBatch)
+        for (key, rec) in stale {
+            let r = Rec(data: rec.data, hlc: cache.clock.tick(deviceId: deviceId))
+            cache.records[key] = r
+            cache.outbox[key] = r
+        }
+    }
+
+    /// The server a Space runs on: from the (encrypted) Space record, or the share for data written before it moved there.
+    func environmentId(for spaceId: String) -> String? {
+        if let e = cache.records["spaces/\(spaceId)"]?.data?["environmentId"]?.string, !e.isEmpty { return e }
+        return shares[spaceId]?.environmentId
     }
 
     // MARK: Shares, grants, purges
@@ -368,6 +508,9 @@ final class SyncService: SyncImpl {
                         backoff = 2
                         guard case .string(let s) = msg else { continue }
                         if s.contains("\"changed\"") { self.syncSoon() }
+                        if s.contains("\"vault-"), let m = try? JSON.parse(s), m["type"]?.string?.hasPrefix("vault-") == true {
+                            self.vault?.live(m)
+                        }
                         if s.contains("shares-changed") || s.contains("\"grant\"") { Task { try? await self.refreshShares() } }
                         if s.contains("\"endpoint\""), let m = try? JSON.parse(s), m["type"]?.string == "endpoint",
                            let sid = m["serverId"]?.string { self.onEndpoint?(sid) }

@@ -1,4 +1,5 @@
 import Foundation
+import MelonVault
 import Network
 
 /// Connections to the Melon Servers that run synced Spaces: QR / link pairing, sealed access grants through Melon Cloud,
@@ -11,6 +12,8 @@ final class EnvironmentService: EnvironmentImpl {
     /// Nil in a build without Melon Cloud (QR pairing still works).
     var sync: SyncService?
     var cloud: CloudAPI?
+    /// The account keyring opens server addresses Melon Cloud stores sealed (docs/SYNC-E2E.md §6).
+    weak var vault: VaultService?
     let identity: SecureIdentity
 
     private var records: [String: ServerRecord] = [:]
@@ -71,11 +74,13 @@ final class EnvironmentService: EnvironmentImpl {
     }
 
     /// Melon Cloud discovery: the server's newest lease (`GET /v1/servers/:id/endpoint`), when signed in.
-    private var leaseFetcher: (@Sendable (String) async -> JSON?)? {
+    private var leaseFetcher: (@Sendable (String) async -> CloudLease?)? {
         guard let cloud else { return nil }
-        return { serverId in
-            guard await cloud.tokens != nil else { return nil }
-            return try? await cloud.request("GET", "/v1/servers/\(serverId)/endpoint")["lease"]
+        return { [weak vault] serverId in
+            guard await cloud.tokens != nil,
+                  let lease = try? await cloud.request("GET", "/v1/servers/\(serverId)/endpoint")["lease"] else { return nil }
+            let key = await MainActor.run { vault?.keyring.flatMap { Vault.leaseKey($0, serverId: serverId) } }
+            return CloudLease(lease: lease, leaseKey: key)
         }
     }
 
@@ -147,7 +152,7 @@ final class EnvironmentService: EnvironmentImpl {
     private func openSession(for spaceId: String) async throws -> RemoteSession {
         let share = sync?.shares[spaceId]
         // A server this phone already holds a pinned key for admits it by that key: no cloud round trip needed.
-        if let r = record(forSpace: spaceId, serverId: share?.environmentId) {
+        if let r = record(forSpace: spaceId, serverId: sync?.environmentId(for: spaceId) ?? share?.environmentId) {
             if r.keyChanged == true { setStatus(spaceId, .keyChanged); throw MelonKitError.identityMismatch }
             if r.isPinned {
                 do { return try await connect(r, spaceId: spaceId) } catch let e as MelonKitError {

@@ -165,7 +165,7 @@ actor ConnectionCore {
     let app: String
     let clientName: String
     /// A lease from Melon Cloud (`GET /v1/servers/:id/endpoint`), when signed in.
-    private let fetchLease: (@Sendable (String) async -> JSON?)?
+    private let fetchLease: (@Sendable (String) async -> CloudLease?)?
     private let onState: @Sendable (LinkState) -> Void
     private let onRecord: @Sendable (ServerRecord) -> Void
     /// First contact through an invitation: used once.
@@ -198,7 +198,7 @@ actor ConnectionCore {
     private(set) var lastDenial: String?
 
     init(record: ServerRecord, identity: SecureIdentity, hub: EventHub, app: String = "melon-ios/1", clientName: String = "Melon iOS",
-         invite: SecureInvite? = nil, fetchLease: (@Sendable (String) async -> JSON?)? = nil,
+         invite: SecureInvite? = nil, fetchLease: (@Sendable (String) async -> CloudLease?)? = nil,
          onState: @escaping @Sendable (LinkState) -> Void, onRecord: @escaping @Sendable (ServerRecord) -> Void) {
         self.record = record
         self.identity = identity
@@ -251,9 +251,9 @@ actor ConnectionCore {
     /// Accept a lease if it verifies against the pinned key and isn't older than the newest seen; its URLs replace the
     /// previous lease's. Returns whether it was accepted.
     @discardableResult
-    func acceptLease(_ lease: JSON) -> Bool {
+    func acceptLease(_ lease: JSON, leaseKey: Data? = nil) -> Bool {
         guard let edPub = record.edPub, record.isPinned else { return false }
-        guard case .success(let ok) = EndpointLease.check(lease, edPub: edPub, newest: record.leaseMark) else { return false }
+        guard case .success(let ok) = EndpointLease.check(lease, edPub: edPub, newest: record.leaseMark, leaseKey: leaseKey) else { return false }
         record.lease = lease
         record.leaseMark = ok.mark
         record.merge(ok.urls.map { Route(kind: $0.kind, url: $0.url, source: .lease) }, replacingSource: .lease)
@@ -266,8 +266,8 @@ actor ConnectionCore {
         guard let fetchLease else { return false }
         guard force || ContinuousClock.now - lastCloudLease > .seconds(20) else { return false }
         lastCloudLease = .now
-        guard let lease = await fetchLease(record.serverId), lease != .null else { return false }
-        return acceptLease(lease)
+        guard let got = await fetchLease(record.serverId), got.lease != .null else { return false }
+        return acceptLease(got.lease, leaseKey: got.leaseKey)
     }
 
     /// The cached lease is missing or no longer fresh (servers re-sign every 30 minutes).
