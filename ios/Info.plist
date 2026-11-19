@@ -10,6 +10,8 @@
 	<string>$(MELON_CLOUD_VERSION)</string>
 	<key>MelonCloudBuildKey</key>
 	<string>$(MELON_CLOUD_BUILD_KEY)</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Melon uses Face ID before it shows or copies a saved password.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_melon-service._tcp</string>

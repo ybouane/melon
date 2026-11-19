@@ -12,7 +12,7 @@ enum Route: Hashable {
 }
 
 enum AppSheet: Identifiable, Hashable {
-    case history, favorites, downloads, archive, settings, account, pair(String?), reader
+    case history, favorites, downloads, archive, settings, account, pair(String?), reader, syncKey, approveDevice
     var id: String {
         switch self {
         case .history: "history"
@@ -23,6 +23,8 @@ enum AppSheet: Identifiable, Hashable {
         case .account: "account"
         case .pair(let s): "pair-\(s ?? "")"
         case .reader: "reader"
+        case .syncKey: "sync-key"
+        case .approveDevice: "approve-device"
         }
     }
 }

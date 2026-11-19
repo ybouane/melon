@@ -24,6 +24,15 @@ struct SettingsView: View {
                     } label: {
                         Label("Synced Spaces", systemImage: "arrow.triangle.2.circlepath")
                     }
+                    if model.services?.vault.state == .ready {
+                        NavigationLink { PasswordsView() } label: {
+                            LabeledContent {
+                                Text("\(model.services?.vault.passwords.count ?? 0)").foregroundStyle(.secondary)
+                            } label: {
+                                Label("Passwords", systemImage: "key")
+                            }
+                        }
+                    }
                 }
                 Section {
                     ForEach(ServerList.servers(model)) { server in
@@ -91,6 +100,7 @@ struct SettingsView: View {
         case .upToDate(let at): "Up to date · \(RelativeTime.string(at))"
         case .offline: "Offline"
         case .failed(let why): why
+        case .locked: "Needs approval"
         }
     }
 }
@@ -115,6 +125,7 @@ struct AccountView: View {
                 } footer: {
                     Text("Spaces you choose to sync on your computer appear in the drawer. Private browsing is never synced.")
                 }
+                SyncSection()
                 Section {
                     Button("Sign Out", role: .destructive) {
                         Task { await model.services?.account.signOut() }

@@ -30,6 +30,8 @@ private struct SheetRouter: ViewModifier {
                     }
                 case .pair(let link): PairView(initialLink: link)
                 case .reader: ReaderView()
+                case .syncKey: SyncKeySheet()
+                case .approveDevice: DeviceApprovalSheet()
                 }
             }
             .environment(model)

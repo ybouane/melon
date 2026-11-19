@@ -38,6 +38,31 @@ struct RootView: View {
         // The drawer is part of this view now, so menus in it present from here too.
         .appSheets(when: model.isDrawerPresented)
         .background { KeyboardShortcuts() }
+        .modifier(VaultPrompts())
+    }
+}
+
+/// Encrypted sync asks for the person on its own: the recovery key / approval screen when this phone needs the key, and
+/// an approval prompt when another device asks this phone for it. Never over another sheet (Settings shows both too).
+private struct VaultPrompts: ViewModifier {
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: needsKey, initial: true) { _, needs in if needs { present(.syncKey) } }
+            .onChange(of: model.services?.vault.approvals.first?.id) { _, id in if id != nil { present(.approveDevice) } }
+    }
+
+    private var needsKey: Bool {
+        switch model.services?.vault.state {
+        case .newRecoveryKey, .waitingForApproval: true
+        default: false
+        }
+    }
+
+    private func present(_ sheet: AppSheet) {
+        guard !model.isDemo, model.sheet == nil else { return }
+        model.sheet = sheet
     }
 }
 
