@@ -1,0 +1,163 @@
+/**
+ * Vault v1 (docs/SYNC-E2E.md): the account keyring, record encryption, opaque record ids, device and recovery envelopes,
+ * and encrypted server addresses. This is the Node reference: Melon Server uses the lease part; the rest is checked
+ * byte-for-byte against the Swift package (packages/swift/MelonVault) through shared vectors (core/test/fixtures/vault-vectors.json).
+ * Primitives only from Node's crypto (OpenSSL): HKDF-SHA256, HMAC-SHA256, ChaCha20-Poly1305, SHA-256, Ed25519; HPKE from hpke.ts.
+ */
+import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes } from "node:crypto";
+import { open as hpkeOpen, seal as hpkeSeal } from "./hpke.js";
+import { canon } from "./session.js";
+
+const SALT = Buffer.from("melon-vault/1");
+export const hkdf = (ikm: Buffer, info: string, n = 32): Buffer => Buffer.from(hkdfSync("sha256", ikm, SALT, Buffer.from(info), n));
+
+export interface Keyring {
+  v: 1;
+  epoch: number;
+  keys: Record<string, string>;
+  idKey: string;
+  discoveryKey: string;
+  accountId: string;
+}
+
+export function newKeyring(accountId: string): Keyring {
+  return { v: 1, epoch: 1, keys: { "1": randomBytes(32).toString("base64url") }, idKey: randomBytes(32).toString("base64url"), discoveryKey: randomBytes(32).toString("base64url"), accountId };
+}
+
+/** A new epoch (after removing a device): a fresh account key; the id and discovery keys never change. */
+export function rotate(k: Keyring): Keyring {
+  const epoch = k.epoch + 1;
+  return { ...k, epoch, keys: { ...k.keys, [String(epoch)]: randomBytes(32).toString("base64url") } };
+}
+
+const accountKey = (k: Keyring, e: number): Buffer | null => {
+  const s = k.keys[String(e)];
+  return s ? Buffer.from(s, "base64url") : null;
+};
+export const recordsKey = (k: Keyring, e: number): Buffer | null => {
+  const ak = accountKey(k, e);
+  return ak ? hkdf(ak, "records") : null;
+};
+
+function aeadSeal(key: Buffer, nonce: Buffer, aad: Buffer, pt: Buffer): Buffer {
+  const c = createCipheriv("chacha20-poly1305", key, nonce, { authTagLength: 16 });
+  c.setAAD(aad, { plaintextLength: pt.length });
+  return Buffer.concat([c.update(pt), c.final(), c.getAuthTag()]);
+}
+function aeadOpen(key: Buffer, nonce: Buffer, aad: Buffer, ct: Buffer): Buffer | null {
+  if (ct.length < 16 || nonce.length !== 12) return null;
+  const d = createDecipheriv("chacha20-poly1305", key, nonce, { authTagLength: 16 });
+  d.setAAD(aad, { plaintextLength: ct.length - 16 });
+  d.setAuthTag(ct.subarray(ct.length - 16));
+  try {
+    return Buffer.concat([d.update(ct.subarray(0, ct.length - 16)), d.final()]);
+  } catch {
+    return null;
+  }
+}
+
+// ── records ───────────────────────────────────────────────────────────────────────────────────────────
+
+export interface SealedRecord {
+  v: 2;
+  e: number;
+  n: string;
+  c: string;
+}
+
+const recordAad = (collection: string, id: string, e: number) => Buffer.from(`melon-rec/1\n${collection}\n${id}\n${e}`);
+
+export function sealRecord(k: Keyring, collection: string, id: string, data: unknown, nonce: Buffer = randomBytes(12)): SealedRecord {
+  const key = recordsKey(k, k.epoch)!;
+  const c = aeadSeal(key, nonce, recordAad(collection, id, k.epoch), Buffer.from(canon(data)));
+  return { v: 2, e: k.epoch, n: nonce.toString("base64url"), c: c.toString("base64url") };
+}
+
+/** The record's data, or null when it can't be opened (unknown epoch, tampered, moved to another id). Never throws. */
+export function openRecord(k: Keyring, collection: string, id: string, rec: unknown): unknown | null {
+  const r = rec as SealedRecord;
+  if (!r || r.v !== 2 || !Number.isSafeInteger(r.e) || typeof r.n !== "string" || typeof r.c !== "string") return null;
+  const key = recordsKey(k, r.e);
+  if (!key) return null;
+  const pt = aeadOpen(key, Buffer.from(r.n, "base64url"), recordAad(collection, id, r.e), Buffer.from(r.c, "base64url"));
+  if (!pt) return null;
+  try {
+    return JSON.parse(pt.toString("utf8"));
+  } catch {
+    return null;
+  }
+}
+
+export const isSealed = (d: unknown): d is SealedRecord =>
+  !!d && typeof d === "object" && (d as SealedRecord).v === 2 && typeof (d as SealedRecord).n === "string" && typeof (d as SealedRecord).c === "string";
+
+/** Ids that would reveal content (a URL, an extension, a pref name) become keyed hashes. */
+export const opaqueId = (k: Keyring, collection: string, naturalKey: string): string =>
+  createHmac("sha256", Buffer.from(k.idKey, "base64url")).update(`${collection}\n${naturalKey}`).digest("base64url").slice(0, 32);
+
+// ── envelopes ─────────────────────────────────────────────────────────────────────────────────────────
+
+const envelopeAad = (accountId: string, deviceId: string, e: number) => Buffer.from(`${accountId}\n${deviceId}\n${e}`);
+
+export function sealEnvelope(k: Keyring, deviceId: string, encPub: Buffer): string {
+  return hpkeSeal(encPub, "melon-vault/1", Buffer.from(canon(k)), envelopeAad(k.accountId, deviceId, k.epoch)).toString("base64url");
+}
+
+export function openEnvelope(sealed: string, encPriv: Buffer, accountId: string, deviceId: string, epoch: number): Keyring | null {
+  try {
+    const k = JSON.parse(hpkeOpen(encPriv, "melon-vault/1", Buffer.from(sealed, "base64url"), envelopeAad(accountId, deviceId, epoch)).toString()) as Keyring;
+    return k && k.v === 1 && k.epoch === epoch && k.accountId === accountId ? k : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What the issuing device signs (Ed25519) for an envelope it made. */
+export const envelopeStatement = (accountId: string, deviceId: string, epoch: number, sealed: string, issuer: string): string =>
+  `melon-envelope/1\n${canon({ accountId, deviceId, epoch, sealedHash: createHash("sha256").update(Buffer.from(sealed, "base64url")).digest("base64url"), issuer })}`;
+
+export interface SealedBox {
+  e?: number;
+  n: string;
+  c: string;
+}
+
+const recoveryAad = (accountId: string, e: number) => Buffer.from(`melon-recovery/1\n${accountId}\n${e}`);
+
+export function sealRecovery(k: Keyring, recoveryKey: Buffer, nonce: Buffer = randomBytes(12)): SealedBox {
+  const c = aeadSeal(hkdf(recoveryKey, "recovery"), nonce, recoveryAad(k.accountId, k.epoch), Buffer.from(canon(k)));
+  return { e: k.epoch, n: nonce.toString("base64url"), c: c.toString("base64url") };
+}
+
+export function openRecovery(box: SealedBox, recoveryKey: Buffer, accountId: string): Keyring | null {
+  const pt = aeadOpen(hkdf(recoveryKey, "recovery"), Buffer.from(box.n, "base64url"), recoveryAad(accountId, box.e ?? 0), Buffer.from(box.c, "base64url"));
+  if (!pt) return null;
+  try {
+    const k = JSON.parse(pt.toString()) as Keyring;
+    return k.v === 1 && k.accountId === accountId ? k : null;
+  } catch {
+    return null;
+  }
+}
+
+// ── server addresses ──────────────────────────────────────────────────────────────────────────────────
+
+/** The one key a Melon Server gets for its own published addresses (never the keyring). */
+export const leaseKey = (discoveryKey: Buffer, serverId: string): Buffer => hkdf(discoveryKey, `lease\n${serverId}`);
+
+const leaseAad = (serverId: string, generation: number) => Buffer.from(`melon-lease/1\n${serverId}\n${generation}`);
+
+export function sealLeaseUrls(key: Buffer, serverId: string, generation: number, urls: unknown, nonce: Buffer = randomBytes(12)): SealedBox {
+  const c = aeadSeal(key, nonce, leaseAad(serverId, generation), Buffer.from(canon(urls)));
+  return { n: nonce.toString("base64url"), c: c.toString("base64url") };
+}
+
+export function openLeaseUrls(key: Buffer, serverId: string, generation: number, box: SealedBox): unknown | null {
+  const pt = aeadOpen(key, Buffer.from(box.n, "base64url"), leaseAad(serverId, generation), Buffer.from(box.c, "base64url"));
+  if (!pt) return null;
+  try {
+    return JSON.parse(pt.toString());
+  } catch {
+    return null;
+  }
+}
