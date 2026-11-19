@@ -90,6 +90,8 @@ struct ApprovalCard<Content: View>: View {
     let approve: () async throws -> Void
     let decline: () async throws -> Void
     let close: () -> Void
+    /// Return approves. Off where approving needs a deliberate click (handing out the account's sync key).
+    var approveOnReturn = true
     @ViewBuilder var content: Content
     @State private var busy = false
     @State private var error: String?
@@ -122,7 +124,7 @@ struct ApprovalCard<Content: View>: View {
                 Spacer()
                 Button("Decline") { act(decline) }.buttonStyle(SoftButton(prominent: false, destructive: true))
                 Button(approveTitle) { act(approve) }.buttonStyle(SoftButton(prominent: true, tint: DialogTheme.accent))
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(approveOnReturn ? .defaultAction : nil)
             }
             .disabled(busy)
         }
@@ -141,7 +143,7 @@ struct ApprovalCard<Content: View>: View {
 }
 
 /// The short comparison phrase, set large.
-private struct WordsBox: View {
+struct WordsBox: View {
     let words: String
     let caption: String
     var body: some View {

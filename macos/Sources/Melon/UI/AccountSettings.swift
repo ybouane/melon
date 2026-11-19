@@ -101,6 +101,7 @@ struct AccountSignInForm: View {
 struct AccountPane: View {
     @ObservedObject var account = CloudAccount.shared
     @ObservedObject var sync = CloudSync.shared
+    @ObservedObject var vault = CloudVault.shared
     @State private var confirmDelete = false
 
     var body: some View {
@@ -154,7 +155,7 @@ struct AccountPane: View {
                     DialogRow(icon: "arrow.triangle.2.circlepath", title: "Sync Spaces, tabs, history, extensions and passwords") {
                         Toggle("", isOn: $sync.enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
                     }
-                    if sync.enabled { PasswordKeyRow() }
+                    if sync.enabled { VaultAccountRows() }
                 }
             }
             if sync.enabled, let model = sync.spacesModel {
@@ -194,6 +195,13 @@ struct AccountPane: View {
         case .synced(let d): return "Synced " + d.formatted(.relative(presentation: .named))
         case .offline: return "Offline — changes are saved and will sync when you're back"
         case .failed(let m): return "Couldn't sync: " + m
+        case .locked:
+            switch vault.phase {
+            case .setup: return "Sync starts once encryption is set up"
+            case .waiting, .declined: return "Waiting for one of your devices to approve this Mac"
+            case .failed: return "Sync is paused: this Mac doesn't have your sync key"
+            default: return "Checking encryption…"
+            }
         }
     }
 }
@@ -239,48 +247,6 @@ private struct SyncedSpacesSection: View {
                     .font(.system(size: 11.5)).foregroundStyle(DialogTheme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-        }
-    }
-}
-
-/// Passwords sync end-to-end encrypted with a key only your Macs have. iCloud Keychain usually carries it to your other
-/// Macs; otherwise copy it here and enter it on the other Mac.
-private struct PasswordKeyRow: View {
-    @ObservedObject private var extras = SyncExtras.shared
-    @State private var copied = false
-
-    var body: some View {
-        DialogRow(icon: "key", title: extras.keyState == .needsKey ? "Enter your password sync key" : "Password sync key",
-                  detail: extras.keyState == .needsKey
-                      ? "Your other Macs sync passwords with a key this Mac doesn't have yet. Copy it from Settings ▸ Account on one of them."
-                      : "Passwords are encrypted on your Macs with this key; Melon Cloud can't read them.") {
-            HStack(spacing: 8) {
-                if let key = extras.exportedKey, extras.keyState != .needsKey {
-                    Button(copied ? "Copied" : "Copy Key") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(key, forType: .string)
-                        copied = true
-                    }
-                    .buttonStyle(SoftButton(prominent: false))
-                }
-                Button("Enter Key…") { enterKey() }.buttonStyle(SoftButton(prominent: extras.keyState == .needsKey))
-            }
-        }
-    }
-
-    private func enterKey() {
-        let a = NSAlert()
-        a.messageText = "Enter your password sync key"
-        a.informativeText = "Paste the key from Settings ▸ Account on another Mac signed in to the same account."
-        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
-        a.accessoryView = field
-        a.window.initialFirstResponder = field
-        a.addButton(withTitle: "Use Key"); a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        if !extras.importKey(field.stringValue) {
-            let e = NSAlert(); e.messageText = "That isn't a sync key"; e.informativeText = "Copy the whole key and try again."; e.runModal()
-        } else {
-            CloudSync.shared.syncSoon()
         }
     }
 }

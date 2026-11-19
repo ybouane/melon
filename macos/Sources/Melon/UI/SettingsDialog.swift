@@ -58,6 +58,8 @@ enum SettingsDialog {
     private static let state = SettingsState()
 
     static var isVisible: Bool { dialog.isVisible }
+    /// The Settings panel while it's open (dialogs it opens sit over it).
+    static var window: NSWindow? { dialog.isVisible ? dialog.panel : nil }
 
     static func present(over window: NSWindow, pane: Pane? = nil) {
         if let pane { state.pane = pane }
