@@ -7,6 +7,7 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes } from "node:crypto";
 import { open as hpkeOpen, seal as hpkeSeal } from "./hpke.js";
 import { canon } from "./session.js";
+import { x25519FromPrivate } from "./noise.js";
 
 const SALT = Buffer.from("melon-vault/1");
 export const hkdf = (ikm: Buffer, info: string, n = 32): Buffer => Buffer.from(hkdfSync("sha256", ikm, SALT, Buffer.from(info), n));
@@ -18,10 +19,28 @@ export interface Keyring {
   idKey: string;
   discoveryKey: string;
   accountId: string;
+  /** X25519 public key derived from the recovery key: any device can re-seal the recovery envelope, only the words open it. */
+  recoveryPublicKey: string;
 }
 
-export function newKeyring(accountId: string): Keyring {
-  return { v: 1, epoch: 1, keys: { "1": randomBytes(32).toString("base64url") }, idKey: randomBytes(32).toString("base64url"), discoveryKey: randomBytes(32).toString("base64url"), accountId };
+/** The X25519 key pair the recovery key stands for: private = HKDF(R, "recovery"). */
+export const recoveryKeyPair = (recoveryKey: Buffer) => x25519FromPrivate(hkdf(recoveryKey, "recovery"));
+
+export function newKeyring(accountId: string, recoveryKey: Buffer): Keyring {
+  return {
+    v: 1,
+    epoch: 1,
+    keys: { "1": randomBytes(32).toString("base64url") },
+    idKey: randomBytes(32).toString("base64url"),
+    discoveryKey: randomBytes(32).toString("base64url"),
+    accountId,
+    recoveryPublicKey: recoveryKeyPair(recoveryKey).publicKey.toString("base64url"),
+  };
+}
+
+/** A new recovery key: a new epoch too, so every device gets the keyring naming the new recovery public key. */
+export function withNewRecovery(k: Keyring, recoveryKey: Buffer): Keyring {
+  return { ...rotate(k), recoveryPublicKey: recoveryKeyPair(recoveryKey).publicKey.toString("base64url") };
 }
 
 /** A new epoch (after removing a device): a fresh account key; the id and discovery keys never change. */
@@ -106,7 +125,7 @@ export function sealEnvelope(k: Keyring, deviceId: string, encPub: Buffer): stri
 export function openEnvelope(sealed: string, encPriv: Buffer, accountId: string, deviceId: string, epoch: number): Keyring | null {
   try {
     const k = JSON.parse(hpkeOpen(encPriv, "melon-vault/1", Buffer.from(sealed, "base64url"), envelopeAad(accountId, deviceId, epoch)).toString()) as Keyring;
-    return k && k.v === 1 && k.epoch === epoch && k.accountId === accountId ? k : null;
+    return k && k.v === 1 && k.epoch === epoch && k.accountId === accountId && typeof k.recoveryPublicKey === "string" ? k : null;
   } catch {
     return null;
   }
@@ -122,19 +141,24 @@ export interface SealedBox {
   c: string;
 }
 
-const recoveryAad = (accountId: string, e: number) => Buffer.from(`melon-recovery/1\n${accountId}\n${e}`);
+const recoveryAad = (accountId: string, e: number) => Buffer.from(`${accountId}\n${e}`);
 
-export function sealRecovery(k: Keyring, recoveryKey: Buffer, nonce: Buffer = randomBytes(12)): SealedBox {
-  const c = aeadSeal(hkdf(recoveryKey, "recovery"), nonce, recoveryAad(k.accountId, k.epoch), Buffer.from(canon(k)));
-  return { e: k.epoch, n: nonce.toString("base64url"), c: c.toString("base64url") };
+/** The recovery envelope: the keyring HPKE-sealed to its own `recoveryPublicKey` (info "melon-recovery/1"). */
+export interface RecoveryBox {
+  e: number;
+  c: string;
 }
 
-export function openRecovery(box: SealedBox, recoveryKey: Buffer, accountId: string): Keyring | null {
-  const pt = aeadOpen(hkdf(recoveryKey, "recovery"), Buffer.from(box.n, "base64url"), recoveryAad(accountId, box.e ?? 0), Buffer.from(box.c, "base64url"));
-  if (!pt) return null;
+export function sealRecovery(k: Keyring): RecoveryBox {
+  const c = hpkeSeal(Buffer.from(k.recoveryPublicKey, "base64url"), "melon-recovery/1", Buffer.from(canon(k)), recoveryAad(k.accountId, k.epoch));
+  return { e: k.epoch, c: c.toString("base64url") };
+}
+
+export function openRecovery(box: RecoveryBox, recoveryKey: Buffer, accountId: string): Keyring | null {
   try {
-    const k = JSON.parse(pt.toString()) as Keyring;
-    return k.v === 1 && k.accountId === accountId ? k : null;
+    const kp = recoveryKeyPair(recoveryKey);
+    const k = JSON.parse(hpkeOpen(kp.privateKey, "melon-recovery/1", Buffer.from(box.c, "base64url"), recoveryAad(accountId, box.e)).toString()) as Keyring;
+    return k.v === 1 && k.accountId === accountId && k.epoch === box.e && k.recoveryPublicKey === kp.publicKey.toString("base64url") ? k : null;
   } catch {
     return null;
   }

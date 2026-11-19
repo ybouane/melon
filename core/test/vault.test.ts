@@ -23,13 +23,15 @@ import {
   sealLeaseUrls,
   sealRecord,
   sealRecovery,
+  recoveryKeyPair,
+  withNewRecovery,
   type Keyring,
 } from "../src/secure/vault.js";
 
 const FIXTURE = new URL("./fixtures/vault-vectors.json", import.meta.url);
 
 test("records: round trip, and anything a cloud could tamper with fails closed", () => {
-  const k = newKeyring("acc_1");
+  const k = newKeyring("acc_1", randomBytes(32));
   const data = { name: "Acme", folderPath: "/Users/me/acme", ssh: "devbox" };
   const s = sealRecord(k, "spaces", "sp1", data);
   assert.ok(isSealed(s));
@@ -37,7 +39,7 @@ test("records: round trip, and anything a cloud could tamper with fails closed",
   assert.deepEqual(openRecord(k, "spaces", "sp1", s), data);
   assert.equal(openRecord(k, "spaces", "sp2", s), null, "moved to another id");
   assert.equal(openRecord(k, "tabs", "sp1", s), null, "moved to another kind");
-  assert.equal(openRecord(newKeyring("acc_1"), "spaces", "sp1", s), null, "another account key");
+  assert.equal(openRecord(newKeyring("acc_1", randomBytes(32)), "spaces", "sp1", s), null, "another account key");
   const bad = { ...s, c: Buffer.from(s.c, "base64url").map((b, i) => (i === 0 ? b ^ 1 : b)).toString("base64url") };
   assert.equal(openRecord(k, "spaces", "sp1", bad), null, "tampered");
   assert.equal(openRecord(k, "spaces", "sp1", { ...s, e: 9 }), null, "unknown epoch");
@@ -45,7 +47,7 @@ test("records: round trip, and anything a cloud could tamper with fails closed",
 });
 
 test("rotation: new writes use the new epoch, old records still open, a removed device's old keyring can't read new ones", () => {
-  const k1 = newKeyring("acc_1");
+  const k1 = newKeyring("acc_1", randomBytes(32));
   const old = sealRecord(k1, "tabs", "t1", { url: "https://a" });
   const k2 = rotate(k1);
   const fresh = sealRecord(k2, "tabs", "t2", { url: "https://b" });
@@ -56,16 +58,16 @@ test("rotation: new writes use the new epoch, old records still open, a removed 
 });
 
 test("opaque ids: stable per account, different per account and per kind, reveal nothing", () => {
-  const k = newKeyring("acc_1");
+  const k = newKeyring("acc_1", randomBytes(32));
   const a = opaqueId(k, "history", "https://bank.example/login");
   assert.equal(a, opaqueId(k, "history", "https://bank.example/login"));
-  assert.notEqual(a, opaqueId(newKeyring("acc_1"), "history", "https://bank.example/login"));
+  assert.notEqual(a, opaqueId(newKeyring("acc_1", randomBytes(32)), "history", "https://bank.example/login"));
   assert.notEqual(a, opaqueId(k, "prefs", "https://bank.example/login"));
   assert.match(a, /^[A-Za-z0-9_-]{32}$/);
 });
 
 test("envelopes: only the addressed device opens them, for that account, device and epoch", () => {
-  const k = newKeyring("acc_1");
+  const k = newKeyring("acc_1", randomBytes(32));
   const dev = x25519Generate();
   const sealed = sealEnvelope(k, "dev_phone", dev.publicKey);
   assert.deepEqual(openEnvelope(sealed, dev.privateKey, "acc_1", "dev_phone", 1), k);
@@ -76,13 +78,24 @@ test("envelopes: only the addressed device opens them, for that account, device 
   assert.match(envelopeStatement("acc_1", "dev_phone", 1, sealed, "dev_desk"), /^melon-envelope\/1\n\{"accountId":"acc_1","deviceId":"dev_phone","epoch":1,"issuer":"dev_desk","sealedHash":"[A-Za-z0-9_-]{43}"\}$/);
 });
 
-test("recovery: the 32-byte recovery key opens the keyring; anything else doesn't", () => {
-  const k = newKeyring("acc_1");
+test("recovery: only the recovery key opens it, yet any device can re-seal it (a removed device can't undo a rotation)", () => {
   const r = randomBytes(32);
-  const box = sealRecovery(k, r);
+  const k = newKeyring("acc_1", r);
+  const box = sealRecovery(k);
   assert.deepEqual(openRecovery(box, r, "acc_1"), k);
   assert.equal(openRecovery(box, randomBytes(32), "acc_1"), null);
   assert.equal(openRecovery(box, r, "acc_2"), null);
+  assert.equal(openRecovery({ ...box, e: 2 }, r, "acc_1"), null, "relabelled epoch");
+  // After a rotation, a device re-seals for the new epoch with only what the keyring holds (no recovery key needed).
+  const k2 = rotate(k);
+  assert.deepEqual(openRecovery(sealRecovery(k2), r, "acc_1"), k2);
+  // A new recovery key: a new epoch whose keyring names the new public key; the old words stop working for it.
+  const r2 = randomBytes(32);
+  const k3 = withNewRecovery(k2, r2);
+  assert.equal(k3.epoch, 3);
+  assert.deepEqual(openRecovery(sealRecovery(k3), r2, "acc_1"), k3);
+  assert.equal(openRecovery(sealRecovery(k3), r, "acc_1"), null);
+  assert.equal(recoveryKeyPair(r2).publicKey.toString("base64url"), k3.recoveryPublicKey);
 });
 
 test("leases: a server's own key hides its addresses; other servers' keys and generations don't open it", () => {
@@ -100,15 +113,15 @@ test("leases: a server's own key hides its addresses; other servers' keys and ge
 
 function makeVectors() {
   const b = (n: number, fill: number) => Buffer.alloc(n, fill);
-  const keyring: Keyring = { v: 1, epoch: 2, keys: { "1": b(32, 1).toString("base64url"), "2": b(32, 2).toString("base64url") }, idKey: b(32, 3).toString("base64url"), discoveryKey: b(32, 4).toString("base64url"), accountId: "acc_vectors" };
+  const recoveryKey = b(32, 8);
+  const keyring: Keyring = { v: 1, epoch: 2, keys: { "1": b(32, 1).toString("base64url"), "2": b(32, 2).toString("base64url") }, idKey: b(32, 3).toString("base64url"), discoveryKey: b(32, 4).toString("base64url"), accountId: "acc_vectors", recoveryPublicKey: recoveryKeyPair(recoveryKey).publicKey.toString("base64url") };
   const recipient = x25519FromPrivate(b(32, 5));
   const records = [
     { collection: "spaces", id: "space-1", data: { name: "Acme", accent: "#2f7a4e", order: 0, folderPath: "/Users/me/acme" }, nonce: b(12, 6) },
     { collection: "tabs", id: "tab-1", data: { spaceId: "space-1", url: "https://example.com/é?q=1", title: "Example — “quotes”", pinned: false }, nonce: b(12, 7) },
   ].map((r) => ({ ...r, nonce: r.nonce.toString("base64url"), sealed: sealRecord(keyring, r.collection, r.id, r.data, r.nonce) }));
-  const recoveryKey = b(32, 8);
   return {
-    note: "Generated by core/test/vault.test.ts (MELON_WRITE_VAULT_VECTORS=1). Records, recovery and leases use fixed nonces: outputs must match byte for byte. The envelope uses a random HPKE ephemeral: it must OPEN with recipientPrivateKey.",
+    note: "Generated by core/test/vault.test.ts (MELON_WRITE_VAULT_VECTORS=1). Records, recovery and leases use fixed nonces: outputs must match byte for byte. The envelope and the recovery box use a random HPKE ephemeral: they must OPEN with recipientPrivateKey / recoveryKey; recovery.publicKey must match exactly.",
     keyring,
     records,
     opaqueIds: [
@@ -121,7 +134,7 @@ function makeVectors() {
       recipientPublicKey: recipient.publicKey.toString("base64url"),
       sealed: sealEnvelope(keyring, "dev_phone", recipient.publicKey),
     },
-    recovery: { recoveryKey: recoveryKey.toString("base64url"), nonce: b(12, 9).toString("base64url"), box: sealRecovery(keyring, recoveryKey, b(12, 9)) },
+    recovery: { recoveryKey: recoveryKey.toString("base64url"), publicKey: keyring.recoveryPublicKey, box: sealRecovery(keyring) },
     lease: { serverId: "ms2_vectorsvectorsvectorsvectors", generation: 7, urls: [{ kind: "tunnel", url: "wss://x-y.trycloudflare.com" }], nonce: b(12, 10).toString("base64url") },
   };
 }
@@ -142,7 +155,8 @@ test("shared vectors match (deterministic parts) and open (envelope)", () => {
   }
   for (const o of v.opaqueIds) assert.equal(opaqueId(k, o.collection, o.naturalKey), o.id);
   assert.deepEqual(openEnvelope(v.envelope.sealed, Buffer.from(v.envelope.recipientPrivateKey, "base64url"), k.accountId, v.envelope.deviceId, k.epoch), k);
-  assert.deepEqual(sealRecovery(k, Buffer.from(v.recovery.recoveryKey, "base64url"), Buffer.from(v.recovery.nonce, "base64url")), v.recovery.box);
+  assert.equal(recoveryKeyPair(Buffer.from(v.recovery.recoveryKey, "base64url")).publicKey.toString("base64url"), v.recovery.publicKey);
+  assert.deepEqual(openRecovery(v.recovery.box, Buffer.from(v.recovery.recoveryKey, "base64url"), k.accountId), k);
   const lk = leaseKey(Buffer.from(k.discoveryKey, "base64url"), v.lease.serverId);
   assert.equal(lk.toString("base64url"), v.lease.leaseKey);
   assert.deepEqual(sealLeaseUrls(lk, v.lease.serverId, v.lease.generation, v.lease.urls, Buffer.from(v.lease.nonce, "base64url")), v.lease.box);

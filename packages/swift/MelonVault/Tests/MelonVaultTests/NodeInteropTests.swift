@@ -30,18 +30,19 @@ final class NodeInteropTests: XCTestCase {
     const sealedRecord = vault.sealRecord(k, "history", vault.opaqueId(k, "history", "https://example.com/n"), data);
     const sealedEnvelope = vault.sealEnvelope(k, "dev_swift", b(input.swiftRecipientPublicKey));
     const recoveryKey = Buffer.alloc(32, 0x42);
+    const nk = vault.newKeyring("acc_node", recoveryKey);
     const nodeUrls = [{ kind: "lan", url: "wss://10.0.0.2:8443" }];
 
     process.stdout.write(JSON.stringify({
       record: { canon: rec === null ? null : canon(rec), matches: isDeepStrictEqual(rec, input.record.data), moved: movedRec },
       envelope: { canon: env === null ? null : canon(env), matches: isDeepStrictEqual(env, k) },
-      recovery: { matches: isDeepStrictEqual(recovery, k) },
+      recovery: { matches: isDeepStrictEqual(recovery, k), publicKey: vault.recoveryKeyPair(b(input.recovery.key)).publicKey.toString("base64url") },
       lease: { key: lk.toString("base64url"), matches: isDeepStrictEqual(urls, input.lease.urls) },
       fromNode: {
         data, dataCanon: canon(data), sealedRecord, opaqueId: vault.opaqueId(k, "history", "https://example.com/n"),
         sealedEnvelope,
         statement: vault.envelopeStatement(k.accountId, "dev_swift", k.epoch, sealedEnvelope, "dev_node"),
-        recoveryKey: recoveryKey.toString("base64url"), recoveryBox: vault.sealRecovery(k, recoveryKey),
+        recoveryKey: recoveryKey.toString("base64url"), keyring: nk, recoveryBox: vault.sealRecovery(nk), resealedBox: vault.sealRecovery(k),
         leaseUrls: nodeUrls, leaseBox: vault.sealLeaseUrls(lk, input.lease.serverId, 9, nodeUrls),
         fingerprint: displayFingerprint(input.edPublicKey),
       },
@@ -92,7 +93,8 @@ final class NodeInteropTests: XCTestCase {
     }
 
     func testRoundTripWithNode() throws {
-        let k = Keyring.new(accountId: "acc_interop").rotated()
+        let recoveryKey = Vault.newRecoveryKey()
+        let k = Keyring.new(accountId: "acc_interop", recoveryKey: recoveryKey).rotated()
         let data: JSONValue = [
             "url": "https://example.com/é?q=1&x=\"y\"", "title": "Tab — “quotes” 😀\t\u{1}", "pinned": false, "order": 3,
             "nums": [0.1, 1e21, 1.5e-7, -1.25, 123456789012345680000.0, 5e-324], "keys": ["z": 1, "é": 2, "😀": 3, "｡": 4, "A": .null],
@@ -100,8 +102,7 @@ final class NodeInteropTests: XCTestCase {
         let sealedRecord = try Vault.sealRecord(k, collection: "tabs", id: "tab-9", data: data)
         let recipient = Curve25519.KeyAgreement.PrivateKey()
         let sealedEnvelope = try Vault.sealEnvelope(k, deviceId: "dev_phone", encPublicKey: recipient.publicKey)
-        let recoveryKey = randomBytes(32)
-        let recoveryBox = try Vault.sealRecovery(k, recoveryKey: recoveryKey)
+        let recoveryBox = try Vault.sealRecovery(k)
         let serverId = "ms2_interopinteropinteropinterop"
         let lk = try XCTUnwrap(Vault.leaseKey(k, serverId: serverId))
         let urls: JSONValue = [["kind": "tunnel", "url": "wss://x-y.trycloudflare.com"]]
@@ -127,6 +128,7 @@ final class NodeInteropTests: XCTestCase {
         XCTAssertEqual(r["envelope"]?["matches"], true)
         XCTAssertEqual(r["envelope"]?["canon"]?.stringValue, String(decoding: k.canonicalData, as: UTF8.self))
         XCTAssertEqual(r["recovery"]?["matches"], true)
+        XCTAssertEqual(r["recovery"]?["publicKey"]?.stringValue, k.recoveryPublicKey)
         XCTAssertEqual(r["lease"]?["key"]?.stringValue, B64U.encode(lk))
         XCTAssertEqual(r["lease"]?["matches"], true)
 
@@ -145,8 +147,16 @@ final class NodeInteropTests: XCTestCase {
         let st = try XCTUnwrap(Vault.envelopeStatement(accountId: k.accountId, deviceId: "dev_swift", epoch: k.epoch, sealed: env, issuer: "dev_node"))
         XCTAssertEqual(String(decoding: st, as: UTF8.self), try n.str("statement"))
 
-        let rbox = try XCTUnwrap(SealedBox(json: try n.obj("recoveryBox")))
-        XCTAssertEqual(Vault.openRecovery(rbox, recoveryKey: try b64u(n["recoveryKey"]?.stringValue), accountId: k.accountId), k)
+        // Node's newKeyring(acc, R) names the same recovery public key Swift derives, and its box opens with R.
+        let nodeR = try b64u(n["recoveryKey"]?.stringValue)
+        let nk = try XCTUnwrap(Keyring(json: try n.obj("keyring")))
+        XCTAssertEqual(nk.recoveryPublicKey, Vault.recoveryPublicKey(recoveryKey: nodeR))
+        XCTAssertEqual(nk.jsonValue, try n.obj("keyring"))
+        let rbox = try XCTUnwrap(RecoveryBox(json: try n.obj("recoveryBox")))
+        XCTAssertEqual(Vault.openRecovery(rbox, recoveryKey: nodeR, accountId: "acc_node"), nk)
+        // Node re-sealing Swift's keyring (no recovery key needed) opens with the Swift-made words.
+        let resealed = try XCTUnwrap(RecoveryBox(json: try n.obj("resealedBox")))
+        XCTAssertEqual(Vault.openRecovery(resealed, recoveryKey: recoveryKey, accountId: k.accountId), k)
 
         let lbox = try XCTUnwrap(SealedBox(json: try n.obj("leaseBox")))
         XCTAssertEqual(Vault.openLeaseUrls(key: lk, serverId: serverId, generation: 9, box: lbox), try n.obj("leaseUrls"))

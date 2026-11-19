@@ -37,9 +37,13 @@ final class VaultTests: XCTestCase {
 
         let rec = try v.obj("recovery")
         let rk = try b64u(rec["recoveryKey"]?.stringValue)
-        let box = try Vault.sealRecovery(k, recoveryKey: rk, nonce: try b64u(rec["nonce"]?.stringValue))
-        XCTAssertEqual(box.jsonValue, try rec.obj("box"))
-        XCTAssertEqual(Vault.openRecovery(try XCTUnwrap(SealedBox(json: try rec.obj("box"))), recoveryKey: rk, accountId: k.accountId), k)
+        // The box uses a random HPKE ephemeral: the derived public key must match exactly and the box must open.
+        XCTAssertEqual(Vault.recoveryPublicKey(recoveryKey: rk), try rec.str("publicKey"))
+        XCTAssertEqual(k.recoveryPublicKey, try rec.str("publicKey"))
+        let vbox = try XCTUnwrap(RecoveryBox(json: try rec.obj("box")))
+        XCTAssertEqual(vbox.e, k.epoch)
+        XCTAssertEqual(Vault.openRecovery(vbox, recoveryKey: rk, accountId: k.accountId), k)
+        XCTAssertEqual(Vault.openRecovery(try Vault.sealRecovery(k), recoveryKey: rk, accountId: k.accountId), k)
 
         let lease = try v.obj("lease")
         let serverId = try lease.str("serverId"), generation = try lease.int("generation")
@@ -54,7 +58,7 @@ final class VaultTests: XCTestCase {
     // MARK: Records
 
     func testRecordsFailClosed() throws {
-        let k = Keyring.new(accountId: "acc_1")
+        let k = Keyring.new(accountId: "acc_1", recoveryKey: randomBytes(32))
         let data: JSONValue = ["name": "Acme", "folderPath": "/Users/me/acme", "ssh": "devbox"]
         let s = try Vault.sealRecord(k, collection: "spaces", id: "sp1", data: data)
         let sj = s.jsonValue
@@ -63,7 +67,7 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(Vault.openRecord(k, collection: "spaces", id: "sp1", record: sj), data)
         XCTAssertNil(Vault.openRecord(k, collection: "spaces", id: "sp2", record: sj), "moved to another id")
         XCTAssertNil(Vault.openRecord(k, collection: "tabs", id: "sp1", record: sj), "moved to another collection")
-        XCTAssertNil(Vault.openRecord(Keyring.new(accountId: "acc_1"), collection: "spaces", id: "sp1", record: sj), "another account key")
+        XCTAssertNil(Vault.openRecord(Keyring.new(accountId: "acc_1", recoveryKey: randomBytes(32)), collection: "spaces", id: "sp1", record: sj), "another account key")
 
         var c = try b64u(s.c)
         c[0] ^= 1
@@ -90,7 +94,7 @@ final class VaultTests: XCTestCase {
     }
 
     func testRotation() throws {
-        let k1 = Keyring.new(accountId: "acc_1")
+        let k1 = Keyring.new(accountId: "acc_1", recoveryKey: randomBytes(32))
         let old = try Vault.sealRecord(k1, collection: "tabs", id: "t1", data: ["url": "https://a"])
         let k2 = k1.rotated()
         XCTAssertEqual(k2.epoch, 2)
@@ -108,10 +112,10 @@ final class VaultTests: XCTestCase {
     }
 
     func testOpaqueIds() throws {
-        let k = Keyring.new(accountId: "acc_1")
+        let k = Keyring.new(accountId: "acc_1", recoveryKey: randomBytes(32))
         let a = try XCTUnwrap(Vault.opaqueId(k, collection: "history", naturalKey: "https://bank.example/login"))
         XCTAssertEqual(a, Vault.opaqueId(k, collection: "history", naturalKey: "https://bank.example/login"))
-        XCTAssertNotEqual(a, Vault.opaqueId(Keyring.new(accountId: "acc_1"), collection: "history", naturalKey: "https://bank.example/login"))
+        XCTAssertNotEqual(a, Vault.opaqueId(Keyring.new(accountId: "acc_1", recoveryKey: randomBytes(32)), collection: "history", naturalKey: "https://bank.example/login"))
         XCTAssertNotEqual(a, Vault.opaqueId(k, collection: "prefs", naturalKey: "https://bank.example/login"))
         XCTAssertEqual(a.count, 32)
         XCTAssertTrue(a.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") })
@@ -120,7 +124,7 @@ final class VaultTests: XCTestCase {
     // MARK: Envelopes
 
     func testEnvelopesFailClosed() throws {
-        let k = Keyring.new(accountId: "acc_1")
+        let k = Keyring.new(accountId: "acc_1", recoveryKey: randomBytes(32))
         let dev = Curve25519.KeyAgreement.PrivateKey()
         let sealed = try Vault.sealEnvelope(k, deviceId: "dev_phone", encPublicKey: dev.publicKey)
         XCTAssertEqual(Vault.openEnvelope(sealed, encPrivateKey: dev, accountId: "acc_1", deviceId: "dev_phone", epoch: 1), k)
@@ -141,7 +145,7 @@ final class VaultTests: XCTestCase {
     }
 
     func testEnvelopeStatementSignature() throws {
-        let k = Keyring.new(accountId: "acc_1")
+        let k = Keyring.new(accountId: "acc_1", recoveryKey: randomBytes(32))
         let dev = Curve25519.KeyAgreement.PrivateKey()
         let sealed = try Vault.sealEnvelope(k, deviceId: "dev_phone", encPublicKey: dev.publicKey)
         let st = try XCTUnwrap(Vault.envelopeStatement(accountId: "acc_1", deviceId: "dev_phone", epoch: 1, sealed: sealed, issuer: "dev_desk"))
@@ -159,16 +163,48 @@ final class VaultTests: XCTestCase {
     // MARK: Recovery and leases
 
     func testRecovery() throws {
-        let k = Keyring.new(accountId: "acc_1")
-        let r = randomBytes(32)
-        let box = try Vault.sealRecovery(k, recoveryKey: r)
+        let r = Vault.newRecoveryKey()
+        let k = Keyring.new(accountId: "acc_1", recoveryKey: r)
+        XCTAssertEqual(k.recoveryPublicKey, Vault.recoveryPublicKey(recoveryKey: r))
+        XCTAssertEqual(Vault.recoveryKeyPair(recoveryKey: r).publicKey.rawRepresentation, try b64u(k.recoveryPublicKey))
+        let box = try Vault.sealRecovery(k)
         XCTAssertEqual(box.e, 1)
         XCTAssertEqual(Vault.openRecovery(box, recoveryKey: r, accountId: "acc_1"), k)
-        XCTAssertNil(Vault.openRecovery(box, recoveryKey: randomBytes(32), accountId: "acc_1"))
-        XCTAssertNil(Vault.openRecovery(box, recoveryKey: r, accountId: "acc_2"))
-        XCTAssertNil(Vault.openRecovery(SealedBox(e: 2, n: box.n, c: box.c), recoveryKey: r, accountId: "acc_1"), "epoch is bound")
-        XCTAssertNil(Vault.openRecovery(box, recoveryKey: r.prefix(16), accountId: "acc_1"))
-        XCTAssertThrowsError(try Vault.sealRecovery(k, recoveryKey: Data(count: 31)))
+        XCTAssertNil(Vault.openRecovery(box, recoveryKey: randomBytes(32), accountId: "acc_1"), "wrong words")
+        XCTAssertNil(Vault.openRecovery(box, recoveryKey: r, accountId: "acc_2"), "another account")
+        XCTAssertNil(Vault.openRecovery(RecoveryBox(e: 2, c: box.c), recoveryKey: r, accountId: "acc_1"), "epoch is bound")
+        var raw = try b64u(box.c)
+        raw[raw.count - 1] ^= 1
+        XCTAssertNil(Vault.openRecovery(RecoveryBox(e: 1, c: B64U.encode(raw)), recoveryKey: r, accountId: "acc_1"), "tampered")
+        XCTAssertNil(Vault.openRecovery(RecoveryBox(e: 1, c: "!"), recoveryKey: r, accountId: "acc_1"))
+
+        // After a rotation any device re-seals without the words; the same words still open it.
+        let k2 = k.rotated()
+        XCTAssertEqual(Vault.openRecovery(try Vault.sealRecovery(k2), recoveryKey: r, accountId: "acc_1"), k2)
+
+        // A keyring naming another recovery public key is refused even when it opens (sealed by hand to R).
+        var wrongPub = k
+        wrongPub.recoveryPublicKey = Vault.recoveryPublicKey(recoveryKey: randomBytes(32))
+        let forged = try MelonHPKE.seal(recipient: Vault.recoveryKeyPair(recoveryKey: r).publicKey, info: Vault.recoveryLabel,
+                                        plaintext: wrongPub.canonicalData, aad: Data("acc_1\n1".utf8))
+        XCTAssertNil(Vault.openRecovery(RecoveryBox(e: 1, c: B64U.encode(forged)), recoveryKey: r, accountId: "acc_1"))
+        let honest = try MelonHPKE.seal(recipient: Vault.recoveryKeyPair(recoveryKey: r).publicKey, info: Vault.recoveryLabel,
+                                        plaintext: k.canonicalData, aad: Data("acc_1\n1".utf8))
+        XCTAssertEqual(Vault.openRecovery(RecoveryBox(e: 1, c: B64U.encode(honest)), recoveryKey: r, accountId: "acc_1"), k)
+
+        // A new recovery key: new epoch, new public key; the old words no longer open the new box.
+        let r2 = Vault.newRecoveryKey()
+        let k3 = k2.withNewRecovery(recoveryKey: r2)
+        XCTAssertEqual(k3.epoch, 3)
+        XCTAssertEqual(k3.recoveryPublicKey, Vault.recoveryPublicKey(recoveryKey: r2))
+        XCTAssertEqual(k3.keys["1"], k.keys["1"])
+        let box3 = try Vault.sealRecovery(k3)
+        XCTAssertEqual(Vault.openRecovery(box3, recoveryKey: r2, accountId: "acc_1"), k3)
+        XCTAssertNil(Vault.openRecovery(box3, recoveryKey: r, accountId: "acc_1"))
+
+        var bad = k
+        bad.recoveryPublicKey = "!"
+        XCTAssertThrowsError(try Vault.sealRecovery(bad)) { XCTAssertEqual($0 as? VaultError, .badRecoveryPublicKey) }
     }
 
     func testLeases() throws {
@@ -176,7 +212,6 @@ final class VaultTests: XCTestCase {
         let urls: JSONValue = [["kind": "tunnel", "url": "wss://a-b-c.trycloudflare.com"]]
         let key = Vault.leaseKey(discoveryKey: dk, serverId: "ms2_aaaa")
         let box = try Vault.sealLeaseUrls(key: key, serverId: "ms2_aaaa", generation: 3, urls: urls)
-        XCTAssertNil(box.e)
         XCTAssertFalse(box.jsonValue.canonical.contains("trycloudflare"))
         XCTAssertEqual(Vault.openLeaseUrls(key: key, serverId: "ms2_aaaa", generation: 3, box: box), urls)
         XCTAssertNil(Vault.openLeaseUrls(key: Vault.leaseKey(discoveryKey: dk, serverId: "ms2_bbbb"), serverId: "ms2_aaaa", generation: 3, box: box))
@@ -198,7 +233,7 @@ final class VaultTests: XCTestCase {
     // MARK: Keyring storage
 
     func testKeyringCodable() throws {
-        let k = Keyring.new(accountId: "acc_1").rotated()
+        let k = Keyring.new(accountId: "acc_1", recoveryKey: randomBytes(32)).rotated()
         let back = try JSONDecoder().decode(Keyring.self, from: JSONEncoder().encode(k))
         XCTAssertEqual(back, k)
         XCTAssertEqual(Keyring(json: try XCTUnwrap(JSONValue.parse(k.canonicalData))), k)

@@ -8,7 +8,7 @@ import Foundation
 // MARK: - Keyring
 
 /// The secret every device of an account holds (in the OS keychain, never synced by the OS):
-/// `{ v: 1, epoch, keys: { "1": b64u(AK[1]), …, "e": b64u(AK[e]) }, idKey, discoveryKey, accountId }`.
+/// `{ v: 1, epoch, keys: { "1": b64u(AK[1]), …, "e": b64u(AK[e]) }, idKey, discoveryKey, accountId, recoveryPublicKey }`.
 /// Old epochs stay in it so older records still open.
 public struct Keyring: Codable, Hashable, Sendable {
     /// Always 1.
@@ -22,20 +22,35 @@ public struct Keyring: Codable, Hashable, Sendable {
     /// Discovery key `DK` (base64url, 32 bytes), for server lease keys. Never rotated.
     public var discoveryKey: String
     public var accountId: String
+    /// The X25519 public key the recovery key stands for (base64url, `Vault.recoveryPublicKey(recoveryKey:)`): any
+    /// device can re-seal the recovery envelope to it; only the 24 words open it.
+    public var recoveryPublicKey: String
 
-    public init(v: Int = 1, epoch: Int, keys: [String: String], idKey: String, discoveryKey: String, accountId: String) {
+    public init(v: Int = 1, epoch: Int, keys: [String: String], idKey: String, discoveryKey: String, accountId: String,
+                recoveryPublicKey: String) {
         self.v = v
         self.epoch = epoch
         self.keys = keys
         self.idKey = idKey
         self.discoveryKey = discoveryKey
         self.accountId = accountId
+        self.recoveryPublicKey = recoveryPublicKey
     }
 
-    /// A brand-new keyring (first device of an account): epoch 1 and fresh random `AK[1]`, `IK`, `DK`.
-    public static func new(accountId: String) -> Keyring {
+    /// A brand-new keyring (first device of an account): epoch 1, fresh random `AK[1]`, `IK`, `DK`, and the public key
+    /// of `recoveryKey` (the 32-byte `R` the person is shown as 24 words; make it with `Vault.newRecoveryKey()`).
+    public static func new(accountId: String, recoveryKey: Data) -> Keyring {
         Keyring(epoch: 1, keys: ["1": B64U.encode(randomBytes(32))], idKey: B64U.encode(randomBytes(32)),
-                discoveryKey: B64U.encode(randomBytes(32)), accountId: accountId)
+                discoveryKey: B64U.encode(randomBytes(32)), accountId: accountId,
+                recoveryPublicKey: Vault.recoveryPublicKey(recoveryKey: recoveryKey))
+    }
+
+    /// A new recovery key: `rotated()` (so every device gets a keyring naming the new recovery public key) with the
+    /// public key of `recoveryKey`. Seal the recovery envelope again (`Vault.sealRecovery`) and the device envelopes.
+    public func withNewRecovery(recoveryKey: Data) -> Keyring {
+        var k = rotated()
+        k.recoveryPublicKey = Vault.recoveryPublicKey(recoveryKey: recoveryKey)
+        return k
     }
 
     /// A new epoch (after removing a device): a fresh account key; the id and discovery keys never change.
@@ -65,6 +80,7 @@ public struct Keyring: Codable, Hashable, Sendable {
         .object([
             "v": .number(Double(v)), "epoch": .number(Double(epoch)), "keys": .object(keys.mapValues(JSONValue.string)),
             "idKey": .string(idKey), "discoveryKey": .string(discoveryKey), "accountId": .string(accountId),
+            "recoveryPublicKey": .string(recoveryPublicKey),
         ])
     }
 
@@ -75,14 +91,16 @@ public struct Keyring: Codable, Hashable, Sendable {
     public init?(json: JSONValue) {
         guard let v = json["v"]?.safeIntegerValue, let epoch = json["epoch"]?.safeIntegerValue,
               let keysObj = json["keys"]?.objectValue, let idKey = json["idKey"]?.stringValue,
-              let discoveryKey = json["discoveryKey"]?.stringValue, let accountId = json["accountId"]?.stringValue
+              let discoveryKey = json["discoveryKey"]?.stringValue, let accountId = json["accountId"]?.stringValue,
+              let recoveryPublicKey = json["recoveryPublicKey"]?.stringValue
         else { return nil }
         var keys: [String: String] = [:]
         for (e, s) in keysObj {
             guard let s = s.stringValue else { return nil }
             keys[e] = s
         }
-        self.init(v: v, epoch: epoch, keys: keys, idKey: idKey, discoveryKey: discoveryKey, accountId: accountId)
+        self.init(v: v, epoch: epoch, keys: keys, idKey: idKey, discoveryKey: discoveryKey, accountId: accountId,
+                  recoveryPublicKey: recoveryPublicKey)
     }
 }
 
@@ -115,33 +133,42 @@ public struct SealedRecord: Codable, Hashable, Sendable {
     }
 }
 
-/// A ChaCha20-Poly1305 box: the recovery envelope `{ e, n, c }` and a lease's `box = { n, c }` (no `e`).
+/// The recovery envelope `{ e, c }`: `c = b64u(HPKE.seal(recoveryPublicKey, info "melon-recovery/1",
+/// aad accountId ‖ "\n" ‖ e, canon(keyring)))` (`enc ‖ ct`, random ephemeral).
+public struct RecoveryBox: Codable, Hashable, Sendable {
+    public var e: Int
+    public var c: String
+
+    public init(e: Int, c: String) {
+        self.e = e
+        self.c = c
+    }
+
+    /// Reads `{ e, c }`; nil when `e` isn't a safe integer or `c` isn't a string.
+    public init?(json: JSONValue) {
+        guard let e = json["e"]?.safeIntegerValue, let c = json["c"]?.stringValue else { return nil }
+        self.init(e: e, c: c)
+    }
+
+    public var jsonValue: JSONValue { .object(["e": .number(Double(e)), "c": .string(c)]) }
+}
+
+/// A lease's `box = { n, c }`: ChaCha20-Poly1305 with the server's lease key.
 public struct SealedBox: Codable, Hashable, Sendable {
-    public var e: Int?
     public var n: String
     public var c: String
 
-    public init(e: Int? = nil, n: String, c: String) {
-        self.e = e
+    public init(n: String, c: String) {
         self.n = n
         self.c = c
     }
 
     public init?(json: JSONValue) {
         guard let n = json["n"]?.stringValue, let c = json["c"]?.stringValue else { return nil }
-        var e: Int?
-        if let ej = json["e"] {
-            guard let ei = ej.safeIntegerValue else { return nil }
-            e = ei
-        }
-        self.init(e: e, n: n, c: c)
+        self.init(n: n, c: c)
     }
 
-    public var jsonValue: JSONValue {
-        var o: [String: JSONValue] = ["n": .string(n), "c": .string(c)]
-        if let e { o["e"] = .number(Double(e)) }
-        return .object(o)
-    }
+    public var jsonValue: JSONValue { .object(["n": .string(n), "c": .string(c)]) }
 }
 
 // MARK: - Vault
@@ -220,7 +247,7 @@ public enum Vault {
     }
 
     /// Opens an envelope addressed to this device. nil unless it opens for exactly this account, device and epoch and
-    /// holds a v1 keyring of that account and epoch. The caller still checks the issuer's signature
+    /// holds a v1 keyring of that account and epoch (with a `recoveryPublicKey`). The caller still checks the issuer's signature
     /// (`envelopeStatement`) and that the keyring opens the account's existing data (docs/SYNC-E2E.md §4).
     public static func openEnvelope(_ sealed: String, encPrivateKey: Curve25519.KeyAgreement.PrivateKey,
                                     accountId: String, deviceId: String, epoch: Int) -> Keyring? {
@@ -249,26 +276,47 @@ public enum Vault {
 
     // MARK: Recovery
 
-    static func recoveryAad(_ accountId: String, _ e: Int) -> Data { Data("melon-recovery/1\n\(accountId)\n\(e)".utf8) }
+    /// The HPKE `info` of the recovery envelope.
+    public static let recoveryLabel = "melon-recovery/1"
 
-    /// The recovery envelope `{ e, n, c }`: `canon(keyring)` sealed with `WK = HKDF(R, "recovery", 32)`, AAD
-    /// `"melon-recovery/1\n" ‖ accountId ‖ "\n" ‖ e`. `recoveryKey` is the 32-byte `R` behind the 24 words.
-    /// `nonce` is for test vectors only.
-    public static func sealRecovery(_ keyring: Keyring, recoveryKey: Data, nonce: Data? = nil) throws -> SealedBox {
-        guard recoveryKey.count == 32 else { throw VaultError.badRecoveryKey }
-        let n = nonce ?? randomBytes(12)
-        guard n.count == 12 else { throw VaultError.badNonce }
-        let c = try Crypto.aeadSeal(key: hkdf(recoveryKey, "recovery"), nonce: n,
-                                    aad: recoveryAad(keyring.accountId, keyring.epoch), plaintext: keyring.canonicalData)
-        return SealedBox(e: keyring.epoch, n: B64U.encode(n), c: B64U.encode(c))
+    static func recoveryAad(_ accountId: String, _ e: Int) -> Data { Data("\(accountId)\n\(e)".utf8) }
+
+    /// A fresh 32-byte recovery key `R` (show it with `recoveryWords(from:)`).
+    public static func newRecoveryKey() -> Data { randomBytes(32) }
+
+    /// The X25519 key pair the recovery key stands for: private key = `HKDF(R, "recovery", 32)` as raw X25519 bytes.
+    public static func recoveryKeyPair(recoveryKey: Data) -> Curve25519.KeyAgreement.PrivateKey {
+        // 32 bytes is always a valid raw X25519 private key (CryptoKit clamps it, as X25519 does).
+        try! Curve25519.KeyAgreement.PrivateKey(rawRepresentation: hkdf(recoveryKey, "recovery"))
     }
 
-    /// Opens the recovery envelope with `R`. nil on a wrong key, another account, or tampering. Never throws.
-    public static func openRecovery(_ box: SealedBox, recoveryKey: Data, accountId: String) -> Keyring? {
-        guard recoveryKey.count == 32, let n = B64U.decode(box.n), let c = B64U.decode(box.c),
-              let pt = Crypto.aeadOpen(key: hkdf(recoveryKey, "recovery"), nonce: n,
-                                       aad: recoveryAad(accountId, box.e ?? 0), ciphertext: c),
-              let json = JSONValue.parse(pt), let k = Keyring(json: json), k.v == 1, k.accountId == accountId
+    /// The recovery key's public key, base64url: what `Keyring.recoveryPublicKey` holds.
+    public static func recoveryPublicKey(recoveryKey: Data) -> String {
+        B64U.encode(recoveryKeyPair(recoveryKey: recoveryKey).publicKey.rawRepresentation)
+    }
+
+    /// The recovery envelope: `canon(keyring)` HPKE-sealed to the keyring's own `recoveryPublicKey` (info
+    /// "melon-recovery/1", aad `accountId ‖ "\n" ‖ epoch`). Needs no recovery key, so any device holding the keyring can
+    /// re-seal it (after a rotation). Throws when `recoveryPublicKey` isn't a valid X25519 key.
+    public static func sealRecovery(_ keyring: Keyring) throws -> RecoveryBox {
+        guard let raw = B64U.decode(keyring.recoveryPublicKey),
+              let pub = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: raw)
+        else { throw VaultError.badRecoveryPublicKey }
+        let c = try MelonHPKE.seal(recipient: pub, info: recoveryLabel, plaintext: keyring.canonicalData,
+                                   aad: recoveryAad(keyring.accountId, keyring.epoch))
+        return RecoveryBox(e: keyring.epoch, c: B64U.encode(c))
+    }
+
+    /// Opens the recovery envelope with `R`. Returns the keyring only when it opens and is a v1 keyring of `accountId`,
+    /// of epoch `box.e`, naming this recovery key's public key. nil otherwise (wrong words, another account, a replayed
+    /// epoch, tampering). Never throws. The caller still checks the keyring opens existing data (§4).
+    public static func openRecovery(_ box: RecoveryBox, recoveryKey: Data, accountId: String) -> Keyring? {
+        let kp = recoveryKeyPair(recoveryKey: recoveryKey)
+        guard let raw = B64U.decode(box.c),
+              let pt = try? MelonHPKE.open(recipient: kp, info: recoveryLabel, sealed: raw, aad: recoveryAad(accountId, box.e)),
+              let json = JSONValue.parse(pt), let k = Keyring(json: json),
+              k.v == 1, k.accountId == accountId, k.epoch == box.e,
+              k.recoveryPublicKey == B64U.encode(kp.publicKey.rawRepresentation)
         else { return nil }
         return k
     }
@@ -356,7 +404,8 @@ public enum VaultError: Error, Sendable, Equatable {
     /// The keyring has no account key for its own current epoch.
     case missingEpoch(Int)
     case badNonce
-    case badRecoveryKey
+    /// The keyring's `recoveryPublicKey` isn't a base64url X25519 public key.
+    case badRecoveryPublicKey
     case badLeaseKey
 }
 

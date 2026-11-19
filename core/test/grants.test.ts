@@ -4,6 +4,7 @@
  * stays the authority (revoking there is what counts), and a revocation that can't reach its server is queued.
  */
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -80,7 +81,7 @@ test("vault: the shell opens envelopes sealed to this device and gets envelope s
   await router.init();
   try {
     const me = sup.deviceIdentity;
-    const k = newKeyring("acc_v");
+    const k = newKeyring("acc_v", randomBytes(32));
     const sealed = sealEnvelope(k, "dev_me", Buffer.from(me.encPublicKey, "base64url"));
     const opened = (await router.dispatch("vault.openEnvelope" as never, { sealed, accountId: "acc_v", deviceId: "dev_me", epoch: 1 } as never)) as { keyring: unknown };
     assert.deepEqual(opened.keyring, k);
