@@ -1,18 +1,20 @@
 import CryptoKit
 import Foundation
+import MelonVault
 import Security
 
 /// The records CloudSync carries beyond Spaces, folders and tabs: recent history, each profile's extensions, and
 /// passwords. They only sync once the server lists their collections (an older server ignores them).
 ///
+/// Like every record they're sealed with the account keyring (docs/SYNC-E2E.md), and their ids are keyed hashes of
+/// their natural keys (`Vault.opaqueId`), which travel inside the encrypted data:
 /// - history: the last 500 visits from the past 30 days, one record per URL. Visits from other Macs are merged in;
 ///   clearing history isn't carried over.
 /// - extensions: per profile (`<profileId>:<extensionId>`), so profiles never share extensions. A profile's list is
 ///   read while its Space is active, and only profiles read this run are compared, so a profile that isn't loaded
 ///   never looks like it lost its extensions. Missing Web Store extensions are installed when their Space is opened.
-/// - passwords: end-to-end encrypted. The key never leaves the user's devices: it lives in the Keychain (in iCloud
-///   Keychain when the build may use it) and can be copied to another Mac from Settings ▸ Account. Record ids are
-///   HMACs, and the encryption is deterministic for a given login, so an unchanged login is never re-uploaded.
+/// - passwords: one record per login (`<profile>\n<origin>\n<username>`). The sync state on disk keeps a login without
+///   its password (see `VaultLogic.storedForm`).
 @MainActor
 final class SyncExtras: ObservableObject {
     static let shared = SyncExtras()
@@ -25,51 +27,53 @@ final class SyncExtras: ObservableObject {
 
     // MARK: Snapshot
 
-    /// Records for the collections the server supports, and a test for which existing keys this snapshot speaks for
-    /// (keys it doesn't cover are never read as deleted).
-    func snapshot(server: Set<String>) -> (records: [String: String], covers: (String) -> Bool) {
+    /// Records for the collections the server supports, and a test for which existing records this snapshot speaks for
+    /// (records it doesn't cover are never read as deleted).
+    func snapshot(server: Set<String>, keyring: Keyring) -> (records: [String: String], covers: (String, [String: Any]?) -> Bool) {
         var out: [String: String] = [:]
         var coveredProfiles: Set<String> = []
         let history = server.contains("history"), exts = server.contains("extensions")
-        let pw = server.contains("passwords") && passwordsReady && keyState == .ready
+        let pw = server.contains("passwords") && passwordsReady
+        func rid(_ col: String, _ natural: String) -> String? { VaultLogic.recordId(keyring, collection: col, naturalKey: natural) }
 
         if history, let items = browser?.history?.items {
             let since = Date().timeIntervalSince1970 - 30 * 86_400
             for e in items.prefix(500) where e.date >= since {
+                guard let id = rid("history", e.url) else { continue }
                 var d: [String: Any] = ["url": e.url, "title": e.title, "date": Int(e.date)]
                 if let v = e.visitCount { d["visits"] = v }
-                out["history/\(Self.hex(Insecure.SHA1.hash(data: Data(e.url.utf8))).prefix(32))"] = CloudSync.canonical(d)
+                out["history/\(id)"] = CloudSync.canonical(d)
             }
         }
         if exts {
             for (profile, list) in extensionsByProfile {
                 coveredProfiles.insert(profile)
-                for (id, name) in list {
-                    out["extensions/\(profile):\(id)"] = CloudSync.canonical(["profileId": profile, "extId": id, "name": name])
+                for (ext, name) in list {
+                    guard let id = rid("extensions", "\(profile):\(ext)") else { continue }
+                    out["extensions/\(id)"] = CloudSync.canonical(["profileId": profile, "extId": ext, "name": name])
                 }
             }
         }
-        if pw, let key = syncKey {
+        if pw {
             for (profile, logins) in passwordsByProfile {
                 for l in logins {
-                    let plain: [String: Any] = ["profileId": profile, "origin": l.origin, "username": l.username,
-                                                "password": l.password, "blocked": l.blocked]
-                    guard let box = Self.seal(CloudSync.canonical(plain), key: key) else { continue }
-                    let rid = Self.recordId(profile: profile, origin: l.origin, username: l.username, key: key)
-                    seenPasswords.insert(rid)
-                    out["passwords/\(rid)"] = CloudSync.canonical(["v": 1, "box": box])
+                    guard let id = rid("passwords", VaultLogic.passwordNaturalKey(profile: profile, origin: l.origin, username: l.username))
+                    else { continue }
+                    seenPasswords.insert(id)
+                    out["passwords/\(id)"] = CloudSync.canonical(["profileId": profile, "origin": l.origin, "username": l.username,
+                                                                   "password": l.password, "blocked": l.blocked])
                 }
             }
         }
-        let covers: (String) -> Bool = { key in
+        let covers: (String, [String: Any]?) -> Bool = { key, data in
             let (col, id) = CloudSync.split(key)
             switch col {
             case "history": return false   // never sent as deleted: Macs keep different recent visits
             case "extensions":
                 // Gone only if this Mac had it: one still installing (or that can't install here) isn't a removal.
-                let parts = id.split(separator: ":", maxSplits: 1).map(String.init)
-                guard exts, parts.count == 2, coveredProfiles.contains(parts[0]) else { return false }
-                return self.seenHere[parts[0]]?.contains(parts[1]) == true
+                guard exts, let profile = data?["profileId"] as? String, let ext = data?["extId"] as? String,
+                      coveredProfiles.contains(profile) else { return false }
+                return self.seenHere[profile]?.contains(ext) == true
             case "passwords": return pw && self.seenPasswords.contains(id)   // gone only if this Mac had it
             default: return false
             }
@@ -94,17 +98,14 @@ final class SyncExtras: ObservableObject {
             else { pendingRemovals[profile, default: []].insert(ext); pendingInstalls[profile]?.remove(ext) }
             applyExtensionChanges()
         case "passwords":
-            guard let key = syncKey else { if data != nil { keyState = .needsKey }; return }
-            if let box = data?["box"] as? String {
-                guard let plain = Self.open(box, key: key), let p = CloudSync.object(plain),
-                      let profile = p["profileId"] as? String, let origin = p["origin"] as? String else {
-                    keyState = .needsKey   // sealed with another key: this Mac needs the key from the others
-                    return
-                }
+            // Before the vault (the one merge a first device does), records are `{v:1, box}` under the old password sync key.
+            let login = data.flatMap { d in d["box"] is String ? Self.openLegacy(d) : d }
+            if let p = login {
+                guard let profile = p["profileId"] as? String, let origin = p["origin"] as? String else { return }
                 let entry = ["origin": origin, "username": p["username"] as? String ?? "", "password": p["password"] as? String ?? "",
                              "blocked": (p["blocked"] as? Bool ?? false) ? "1" : "0"]
                 _ = EngineBridge.shared.engine?.importPasswords?([entry], intoProfileId: profile)
-            } else if let box = previous?["box"] as? String, let plain = Self.open(box, key: key), let p = CloudSync.object(plain),
+            } else if data == nil, let p = previous.flatMap({ $0["box"] is String ? Self.openLegacy($0) : $0 }),
                       let profile = p["profileId"] as? String, let origin = p["origin"] as? String {
                 EngineBridge.shared.engine?.removePasswords?([["origin": origin, "username": p["username"] as? String ?? "",
                                                                "blocked": (p["blocked"] as? Bool ?? false) ? "1" : "0"]],
@@ -119,14 +120,6 @@ final class SyncExtras: ObservableObject {
     private var pendingHistory: [LinkEntry] = []
     func finishApply() {
         if !pendingHistory.isEmpty { _ = browser?.history?.merge(pendingHistory); pendingHistory = [] }
-    }
-
-    /// The first pull finished: decide about the password key (see `keyState`).
-    func pulledOnce(server: Set<String>, havePasswordRecords: Bool) {
-        guard server.contains("passwords"), keyState == .unknown else { return }
-        if syncKey != nil { keyState = .ready }
-        else if !havePasswordRecords { syncKey = Self.makeKey(); keyState = syncKey == nil ? .unknown : .ready }
-        else { keyState = .needsKey }
     }
 
     // MARK: Extensions
@@ -172,13 +165,9 @@ final class SyncExtras: ObservableObject {
     private var passwordsFetchedAt = Date.distantPast
     private var fetching = false
 
-    enum KeyState { case unknown, ready, needsKey }
-    /// `needsKey`: other Macs sync passwords with a key this one doesn't have; passwords wait until it's entered.
-    @Published private(set) var keyState: KeyState = .unknown
-
     /// Read every profile's saved logins about once a minute (Chrome's store has no change feed Melon can use here).
     private func refreshPasswordsIfStale(server: Set<String>) {
-        guard server.contains("passwords"), keyState == .ready, !fetching,
+        guard server.contains("passwords"), !fetching,
               Date().timeIntervalSince(passwordsFetchedAt) > 60, let engine = EngineBridge.shared.engine,
               engine.exportPasswords != nil else { return }
         fetching = true
@@ -214,85 +203,58 @@ final class SyncExtras: ObservableObject {
         return set.sorted()
     }
 
-    // MARK: Key
+    /// Read the stores again on the next snapshot (a record must be re-sealed from the store).
+    func refreshPasswordsSoon() { passwordsFetchedAt = .distantPast }
+
+    // MARK: The old password sync key (migration only)
+
+    // Before vault v1, passwords synced sealed with a key of their own (Keychain `surf.melon.sync` /
+    // `password-sync-key`, in iCloud Keychain when available). The first upgraded Mac opens the old records with it
+    // once, before it sets up the vault; then every Mac deletes it.
 
     private static let keyService = "surf.melon.sync"
     private static let keyAccount = "password-sync-key"
+    private static var mock: Bool { ProcessInfo.processInfo.environment["MELON_MOCK_KEYCHAIN"] == "1" }
+    private static var mockKeyFile: URL { AppPaths.support.appendingPathComponent("cloud/password-sync-key") }
 
-    var syncKey: SymmetricKey? {
-        get { Self.readKey() }
-        set {
-            Self.deleteKey()
-            if let k = newValue { Self.storeKey(k) }
-        }
-    }
-
-    /// The key as text to paste on another Mac.
-    var exportedKey: String? { syncKey.map { $0.withUnsafeBytes { Data($0).base64EncodedString() } } }
-
-    /// Use the key copied from another Mac. False when it doesn't look like a key.
-    func importKey(_ text: String) -> Bool {
-        guard let d = Data(base64Encoded: text.trimmingCharacters(in: .whitespacesAndNewlines)), d.count == 32 else { return false }
-        syncKey = SymmetricKey(data: d)
-        keyState = .ready
-        passwordsFetchedAt = .distantPast
-        onChange?()
-        return true
-    }
-
-    private static func makeKey() -> SymmetricKey? {
-        let k = SymmetricKey(size: .bits256)
-        storeKey(k)
-        return readKey() == nil ? nil : k
-    }
-
-    private static func query(synchronizable: Bool) -> [String: Any] {
+    private static var legacyQuery: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: keyService,
-         kSecAttrAccount as String: keyAccount,
-         kSecAttrSynchronizable as String: synchronizable ? kCFBooleanTrue! : kSecAttrSynchronizableAny]
+         kSecAttrAccount as String: keyAccount, kSecAttrSynchronizable as String: kSecAttrSynchronizableAny]
     }
 
-    private static func readKey() -> SymmetricKey? {
-        var q = query(synchronizable: false)
-        q[kSecReturnData as String] = true
-        var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data, d.count == 32 else { return nil }
-        return SymmetricKey(data: d)
-    }
-
-    /// In iCloud Keychain when this build may use it (it then reaches the user's other Macs by itself), else locally.
-    private static func storeKey(_ k: SymmetricKey) {
-        let data = k.withUnsafeBytes { Data($0) }
-        var q = query(synchronizable: true)
-        q[kSecValueData as String] = data
-        q[kSecAttrLabel as String] = "Melon password sync key"
-        if SecItemAdd(q as CFDictionary, nil) != errSecSuccess {
-            q[kSecAttrSynchronizable as String] = kCFBooleanFalse
-            SecItemAdd(q as CFDictionary, nil)
+    /// Read at most once per run (a miss is remembered too: no repeated keychain lookups).
+    private static var legacyKeyCache: SymmetricKey??
+    private static var legacyKey: SymmetricKey? {
+        if let c = legacyKeyCache { return c }
+        var data: Data?
+        if mock { data = try? Data(contentsOf: mockKeyFile) }
+        else {
+            var q = legacyQuery
+            q[kSecReturnData as String] = true
+            var out: CFTypeRef?
+            if SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess { data = out as? Data }
         }
+        let k = data.flatMap { $0.count == 32 ? SymmetricKey(data: $0) : nil }
+        legacyKeyCache = .some(k)
+        return k
     }
 
-    private static func deleteKey() { SecItemDelete(query(synchronizable: false) as CFDictionary) }
-
-    // MARK: Crypto
-
-    static func recordId(profile: String, origin: String, username: String, key: SymmetricKey) -> String {
-        hex(HMAC<SHA256>.authenticationCode(for: Data("\(profile)\n\(origin)\n\(username)".utf8), using: key))
+    /// The vault holds the passwords now: the old key goes (here and, through iCloud Keychain, on other Macs).
+    static func forgetLegacyKey() {
+        legacyKeyCache = .some(nil)
+        if mock { try? FileManager.default.removeItem(at: mockKeyFile) } else { SecItemDelete(legacyQuery as CFDictionary) }
     }
 
-    /// AES-GCM with a nonce derived from the content, so the same login always encrypts to the same box.
-    static func seal(_ plain: String, key: SymmetricKey) -> String? {
-        let mac = Data(HMAC<SHA256>.authenticationCode(for: Data(("nonce\n" + plain).utf8), using: key))
-        guard let nonce = try? AES.GCM.Nonce(data: mac.prefix(12)),
-              let box = try? AES.GCM.seal(Data(plain.utf8), using: key, nonce: nonce).combined else { return nil }
-        return box.base64EncodedString()
+    /// A pre-vault `{v:1, box}` password record opened with the old key; nil without the key or when it doesn't open.
+    static func openLegacy(_ d: [String: Any]) -> [String: Any]? {
+        guard let box = d["box"] as? String, let key = legacyKey, let plain = open(box, key: key) else { return nil }
+        return CloudSync.object(plain)
     }
 
+    /// AES-GCM, as the old password sync sealed (`combined` = nonce ‖ ciphertext ‖ tag, base64).
     static func open(_ box: String, key: SymmetricKey) -> String? {
         guard let d = Data(base64Encoded: box), let sb = try? AES.GCM.SealedBox(combined: d),
               let plain = try? AES.GCM.open(sb, using: key) else { return nil }
         return String(data: plain, encoding: .utf8)
     }
-
-    private static func hex<D: Sequence>(_ bytes: D) -> String where D.Element == UInt8 { bytes.map { String(format: "%02x", $0) }.joined() }
 }

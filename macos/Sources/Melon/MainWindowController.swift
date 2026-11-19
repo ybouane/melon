@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import Combine
 import PDFKit
+import MelonVault
 
 /// The main window (PLAN.md §1.3, §16). AppKit-cored NSSplitViewController: native SwiftUI sidebar
 /// (Arc tabs + spaces) | AppKit tab-host content area (web views) | native SwiftUI right rail.
@@ -2747,9 +2748,11 @@ extension MainWindowController {
                     DispatchQueue.main.async {
                         let mine = list.first { $0["origin"] as? String == "https://sync-test.example/" }
                         self.b2("exported \(list.count) login(s); test login read back: \(mine?["password"] as? String == "s3cret-test")")
-                        let key = SymmetricKey(size: .bits256)
-                        let box = SyncExtras.seal(CloudSync.canonical(mine ?? [:]), key: key) ?? ""
-                        self.b2("sealed box hides the password: \(!box.contains("s3cret")) and opens: \(SyncExtras.open(box, key: key)?.contains("s3cret-test") == true)")
+                        let k = Keyring.new(accountId: "test", recoveryKey: Vault.newRecoveryKey())
+                        let plain = JSONValue.parse(CloudSync.canonical(mine ?? [:])) ?? .null
+                        let box = (try? Vault.sealRecord(k, collection: "passwords", id: "x", data: plain))?.jsonValue.canonical ?? ""
+                        let back = JSONValue.parse(box).flatMap { Vault.openRecord(k, collection: "passwords", id: "x", record: $0) }
+                        self.b2("sealed record hides the password: \(!box.contains("s3cret")) and opens: \(back?["password"]?.stringValue == "s3cret-test")")
                         EngineBridge.shared.engine?.removePasswords?([["origin": "https://sync-test.example/", "username": "melon"]], fromProfileId: "default")
                     }
                 }

@@ -7,14 +7,19 @@ import PackageDescription
 let package = Package(
     name: "Melon",
     platforms: [.macOS(.v13)],   // base 13+; real Web Extensions light up on 15.4+ (guarded)
+    dependencies: [
+        // Vault v1, end-to-end encrypted sync (docs/SYNC-E2E.md), shared with Melon Mobile.
+        .package(path: "../packages/swift/MelonVault"),
+    ],
     targets: [
         .executableTarget(
             name: "Melon",
+            dependencies: [.product(name: "MelonVault", package: "MelonVault")],
             path: "Sources/Melon"
         ),
         .testTarget(
             name: "MelonTests",
-            dependencies: ["Melon"],
+            dependencies: ["Melon", .product(name: "MelonVault", package: "MelonVault")],
             path: "Tests/MelonTests"
         ),
     ]

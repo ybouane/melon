@@ -1,5 +1,7 @@
 import AppKit
 import Combine
+import CryptoKit
+import MelonVault
 import Network
 
 /// Arc-style sync of Spaces, folders and tabs across the user's devices.
@@ -15,11 +17,15 @@ import Network
 /// back. The server keeps whichever write has the later clock; other devices hear about it over a WebSocket and pull it.
 /// Closing a tab writes a tombstone, so it closes everywhere. Tabs from other devices arrive hibernated and only load
 /// when opened. The session file the browser already keeps means everything reopens offline.
+///
+/// Records are end-to-end encrypted (docs/SYNC-E2E.md): `CloudVault` gates every round, `push` seals each record's data
+/// with the account keyring and `pull` opens it; `base` keeps the plaintext (passwords without the password) so diffs
+/// stay record by record. Without the keyring nothing is pushed or applied.
 @MainActor
 final class CloudSync: ObservableObject {
     static let shared = CloudSync()
 
-    enum Status: Equatable { case off, syncing, synced(Date), offline, failed(String) }
+    enum Status: Equatable { case off, syncing, synced(Date), offline, failed(String), locked }
     @Published private(set) var status: Status = .off
     @Published var enabled: Bool = UserDefaults.standard.object(forKey: "melon.cloud.syncEnabled") as? Bool ?? true {
         didSet { UserDefaults.standard.set(enabled, forKey: "melon.cloud.syncEnabled"); accountChanged() }
@@ -60,6 +66,11 @@ final class CloudSync: ObservableObject {
         var migratedSpaceSync: Bool? = nil
         /// The device keys last registered with the account (`accountId|clientId|publicKey|encPublicKey`).
         var deviceKeyStamp: String? = nil
+        /// The epoch each record's copy on the server is sealed under (re-encrypted gradually after a rotation).
+        var epochs: [String: Int]? = nil
+        /// Set when this Mac just got the keyring of an account it didn't sync with yet: the next round pulls first, so
+        /// what the account already has is merged in before anything local is pushed.
+        var rebasePull: Bool? = nil
     }
     struct Share: Codable, Equatable { var ownerDeviceId: String; var environmentId: String?; var state: String }
     /// "enable" registers the share; "keep" / "remove" stop it (remove also revokes access and deletes the copies).
@@ -88,6 +99,7 @@ final class CloudSync: ObservableObject {
             DispatchQueue.main.async { SyncExtras.shared.extensionsChanged(activeProfile: SyncExtras.shared.activeProfile) }
         }
         load()
+        VaultTestHook.start()
         Publishers.Merge4(browser.$tabs.map { _ in () }, browser.$folders.map { _ in () }, model.$spaces.map { _ in () },
                           browser.$splitLayouts.map { _ in () })
             .sink { [weak self] _ in self?.scheduleScan() }
@@ -113,12 +125,16 @@ final class CloudSync: ObservableObject {
         let session = CloudAccount.shared.session
         guard enabled, let session, CloudConfig.baseURL != nil else {
             stopLive(); poll?.invalidate(); poll = nil
-            if session == nil, state.accountId != nil { state = SyncState(); save() }   // signed out: forget the account's sync state
+            if session == nil, state.accountId != nil {   // signed out: forget the account's sync state and keyring
+                CloudVault.shared.accountChanged(signedOutOf: state.accountId)
+                state = SyncState(); save()
+            }
             status = .off
             Task { await updateCloudSession() }       // the Core stops cloud discovery and publishing
             return
         }
         if state.accountId != session.accountId {
+            CloudVault.shared.accountChanged(signedOutOf: state.accountId)
             state = SyncState(); state.accountId = session.accountId; save()           // a different account starts fresh
         }
         if poll == nil {
@@ -142,12 +158,36 @@ final class CloudSync: ObservableObject {
         defer { running = false; if again { again = false; syncSoon() } }
         status = .syncing
         do {
+            switch try await CloudVault.shared.gate() {
+            case .locked:
+                status = .locked
+                return
+            case .legacy:
+                // No vault yet: merge what the cloud still has readable (from before end-to-end encryption, incl. passwords
+                // under the old password sync key), push nothing, then set the vault up. The first time, from the start.
+                if !legacyMerged { state.cursor = 0; legacyMerged = true }
+                try await pull(legacy: true)
+                status = .locked
+                CloudVault.shared.offerSetup()
+                return
+            case .ready:
+                break
+            }
+            if state.rebasePull == true {
+                try await pull()
+                state.rebasePull = nil
+                save()
+            }
             scan()
             try await push()
             try await pull()
+            reencryptOldEpochs()
             if !state.outbox.isEmpty { try await push() }
             try await syncShares()
             status = .synced(Date())
+        } catch let e as CloudError where e.code == "encryption_required" {
+            CloudVault.shared.recheck()    // re-check the vault next round
+            status = .failed(e.localizedDescription)
         } catch let e as CloudError where e.code == "offline" {
             status = .offline
         } catch {
@@ -155,48 +195,59 @@ final class CloudSync: ObservableObject {
         }
     }
 
+    private var keyring: Keyring? { CloudVault.shared.keyring }
+    private var legacyMerged = false
+
     private func push() async throws {
+        guard let keyring else { return }                  // never without the key (nothing leaves this Mac readable)
         while !state.outbox.isEmpty {
             let batch = Array(state.outbox.prefix(500))
-            let ops: [[String: Any]] = batch.map { key, rec in
+            let ops: [[String: Any]] = try batch.map { key, rec in
                 let (col, id) = Self.split(key)
-                return ["collection": col, "id": id, "hlc": rec.hlc, "data": Self.object(rec.data) ?? NSNull()]
+                return ["collection": col, "id": id, "hlc": rec.hlc,
+                        "data": try VaultLogic.outgoing(keyring, collection: col, id: id, data: rec.data)]
             }
             let r = try await CloudClient.shared.json("POST", "/v1/sync/push", body: ["ops": ops], auth: true)
             var incoming: [[String: Any]] = []
+            var epochs = state.epochs ?? [:]
             for res in r["results"] as? [[String: Any]] ?? [] {
                 guard let col = res["collection"] as? String, let id = res["id"] as? String else { continue }
                 let key = "\(col)/\(id)"
                 let sent = batch.first { $0.key == key }?.value
                 if state.outbox[key] == sent { state.outbox[key] = nil }
+                if res["accepted"] as? Bool != false { epochs[key] = sent?.data == nil ? nil : keyring.epoch }
                 // Refused: someone wrote this record later than we did. Take theirs.
                 if res["accepted"] as? Bool == false, let cur = res["current"] as? [String: Any] { incoming.append(cur) }
             }
-            if !incoming.isEmpty { apply(incoming) }
+            state.epochs = epochs
+            if !incoming.isEmpty { apply(opened(incoming)) }
             save()
             if batch.allSatisfy({ state.outbox[$0.key] == $0.value }) { break }   // nothing acknowledged: don't spin
         }
     }
 
-    private func pull() async throws {
+    /// `legacy`: no vault exists yet, records are still readable as they are (this Mac merges them once before it sets
+    /// the vault up). Otherwise every record is opened with the keyring; one that doesn't open is never applied.
+    private func pull(legacy: Bool = false) async throws {
+        guard legacy || keyring != nil else { return }
         var full = false
         var seen: Set<String> = []
         while true {
             let r = try await CloudClient.shared.json("GET", "/v1/sync/pull?cursor=\(state.cursor)&limit=1000", auth: true)
             if r["reset"] as? Bool == true {
+                // Another device set up the vault meanwhile (its records were wiped): never read that as deletions.
+                if legacy { CloudVault.shared.recheck(); return }
                 // Our cursor is older than the server keeps tombstones for: read everything again and treat what's gone as deleted.
                 state.cursor = 0; full = true; seen = []; continue
             }
             if let cols = r["collections"] as? [String] { state.collections = cols }
             let records = r["records"] as? [[String: Any]] ?? []
             for rec in records { if let c = rec["collection"] as? String, let i = rec["id"] as? String { seen.insert("\(c)/\(i)") } }
-            apply(records)
+            apply(legacy ? records.filter { !Vault.isSealed(VaultLogic.json($0["data"] ?? NSNull()) ?? .null) } : opened(records))
             state.cursor = r["cursor"] as? Int ?? state.cursor
             save()
             if r["more"] as? Bool != true { break }
         }
-        SyncExtras.shared.pulledOnce(server: server,
-                                     havePasswordRecords: state.base.contains { $0.key.hasPrefix("passwords/") && $0.value.data != nil })
         if full {
             let gone = state.base.filter { $0.value.data != nil && !seen.contains($0.key) && state.outbox[$0.key] == nil }
             apply(gone.map { key, rec in
@@ -205,6 +256,67 @@ final class CloudSync: ObservableObject {
             })
             save()
         }
+    }
+
+    /// Pulled records with their data opened. One that doesn't open (another key, tampered, moved) is dropped and
+    /// reported once; it never reaches `apply`, so it never overwrites what this Mac has.
+    private func opened(_ records: [[String: Any]]) -> [[String: Any]] {
+        guard let keyring else { return [] }
+        var out: [[String: Any]] = []
+        var epochs = state.epochs ?? [:]
+        for r in records {
+            guard let col = r["collection"] as? String, let id = r["id"] as? String else { continue }
+            let key = "\(col)/\(id)"
+            if let (rec, e) = VaultLogic.incoming(keyring, r) {
+                out.append(rec)
+                epochs[key] = e
+            } else if !unreadable.contains(key) {
+                unreadable.insert(key)
+                NSLog("%@", "[Melon] sync: \(col) record \(id) can't be opened with this account's key; ignored")
+            }
+        }
+        state.epochs = epochs
+        return out
+    }
+    private var unreadable: Set<String> = []
+
+    /// After a rotation, records whose server copy is still sealed under an older epoch are re-uploaded under the
+    /// current one, up to 100 per round.
+    private func reencryptOldEpochs() {
+        guard let keyring, keyring.epoch > 1, let epochs = state.epochs else { return }
+        var n = 0
+        for (key, e) in epochs where e < keyring.epoch && state.outbox[key] == nil {
+            guard n < 100 else { break }                     // the rest in later rounds
+            guard let rec = state.base[key], rec.data != nil else { state.epochs?[key] = nil; continue }
+            if Self.split(key).0 == "passwords" {
+                // The state on disk has no password to seal: let the next scan re-read it from the store.
+                state.base[key] = nil
+                SyncExtras.shared.refreshPasswordsSoon()
+            } else {
+                let r = Rec(data: rec.data, hlc: tick())
+                state.base[key] = r; state.outbox[key] = r
+            }
+            n += 1
+        }
+        if n > 0 { save() }
+    }
+
+    /// The keyring changed. `fresh`: this Mac now holds the key of an account it didn't sync with under it (it just set
+    /// the vault up, was approved, recovered, or lost the key): forget what sync last agreed with the cloud, so the next
+    /// round pulls everything, merges it in, then uploads what this Mac has (sealed, under the new record ids).
+    func vaultKeyringChanged(fresh: Bool) {
+        if fresh {
+            state.base = [:]
+            state.outbox = [:]
+            state.cursor = 0
+            state.epochs = nil
+            state.rebasePull = true
+            unreadable = []
+            save()
+        }
+        handedSession = nil                 // the Core gets the discovery key (sealed server addresses)
+        Task { await updateCloudSession() }
+        syncSoon()
     }
 
     // MARK: Local changes → outbox
@@ -223,18 +335,30 @@ final class CloudSync: ObservableObject {
     /// Diff the live browser against `base`; queue what changed. Returns whether anything was queued.
     @discardableResult
     private func scan() -> Bool {
+        guard let keyring, state.rebasePull != true else { return false }     // locked, or the merge pull hasn't run yet
         migrateSpaceSync()
         guard var snap = snapshot() else { return false }
-        let extras = SyncExtras.shared.snapshot(server: server)
+        let extras = SyncExtras.shared.snapshot(server: server, keyring: keyring)
         snap.merge(extras.records) { a, _ in a }
         var changed = false
-        for (key, data) in snap where state.base[key]?.data != data {
-            let rec = Rec(data: data, hlc: tick())
-            state.base[key] = rec; state.outbox[key] = rec; changed = true
+        for (key, data) in snap {
+            let col = Self.split(key).0
+            let stored = VaultLogic.storedForm(keyring, collection: col, data: data)
+            guard state.base[key]?.data != stored else { continue }
+            let hlc = tick()
+            state.base[key] = Rec(data: stored, hlc: hlc)
+            // A password is sealed right away: its plaintext never sits in the outbox on disk.
+            if col == "passwords", let j = JSONValue.parse(data),
+               let sealed = try? Vault.sealRecord(keyring, collection: col, id: Self.split(key).1, data: j) {
+                state.outbox[key] = Rec(data: sealed.jsonValue.canonical, hlc: hlc)
+            } else {
+                state.outbox[key] = Rec(data: data, hlc: hlc)
+            }
+            changed = true
         }
         for (key, rec) in state.base where rec.data != nil && snap[key] == nil {
             // History, extensions and passwords say for themselves which missing records really are gone.
-            if SyncExtras.collections.contains(Self.split(key).0), !extras.covers(key) { continue }
+            if SyncExtras.collections.contains(Self.split(key).0), !extras.covers(key, Self.object(rec.data)) { continue }
             // A Space whose sync was switched off leaves quietly: its copies elsewhere are the user's call (keep/remove).
             if let sid = spaceOf(key, rec), model?.spaces.contains(where: { $0.id == sid }) == true, !isSynced(sid) {
                 state.base[key] = nil; state.outbox[key] = nil; changed = true
@@ -267,6 +391,10 @@ final class CloudSync: ObservableObject {
             if let v = s.background { d["background"] = v }
             if let v = s.folder?.path { d["folderPath"] = v }
             if let v = s.folder?.ssh { d["ssh"] = v }
+            // The server running the Space, inside the encrypted record (Melon Cloud's share no longer names it). A copy
+            // keeps what its owner wrote.
+            if s.sync?.isOwnedHere != false, let env = serverIds[s.id] { d["environmentId"] = env }
+            else if let env = Self.object(state.base["spaces/\(s.id)"]?.data)?["environmentId"] as? String { d["environmentId"] = env }
             out["spaces/\(s.id)"] = Self.canonical(d)
         }
 
@@ -410,7 +538,7 @@ final class CloudSync: ObservableObject {
             if SyncExtras.collections.contains(col) {
                 SyncExtras.shared.apply(col: col, id: id, data: data, previous: previous)
             }
-            state.base[key] = Rec(data: data.map(Self.canonical), hlc: hlc)
+            state.base[key] = Rec(data: VaultLogic.storedForm(keyring, collection: col, data: data.map(Self.canonical)), hlc: hlc)
             state.outbox[key] = nil
             changed.append((col, id, data))
         }
@@ -584,9 +712,9 @@ final class CloudSync: ObservableObject {
             do {
                 switch op.mode {
                 case "enable":
-                    var body: [String: Any] = [:]
-                    if let env = await serverId(forSpace: spaceId) { body["environmentId"] = env }
-                    _ = try await CloudClient.shared.json("PUT", "/v1/shares/\(spaceId)", body: body, auth: true)
+                    // Which server runs the Space travels inside its encrypted record, not in the share.
+                    if let env = await serverId(forSpace: spaceId), serverIds[spaceId] != env { serverIds[spaceId] = env; again = true }
+                    _ = try await CloudClient.shared.json("PUT", "/v1/shares/\(spaceId)", body: [:], auth: true)
                 case "keep":
                     _ = try await CloudClient.shared.json("DELETE", "/v1/shares/\(spaceId)", body: ["mode": "keep"], auth: true)
                     let keys = (op.keys ?? []).map { k -> [String: Any] in let (c, i) = Self.split(k); return ["collection": c, "id": i] }
@@ -626,6 +754,10 @@ final class CloudSync: ObservableObject {
         state.shares = shares
         save()
 
+        for s in model.spaces where s.isSynced && s.sync?.isOwnedHere != false && serverIds[s.id] == nil {
+            if let env = await serverId(forSpace: s.id) { serverIds[s.id] = env; scheduleScan() }
+        }
+
         for s in model.spaces where s.isSynced {
             let share = shares[s.id]
             if s.sync?.isOwnedHere == false || (share != nil && share!.ownerDeviceId != me) {
@@ -663,7 +795,7 @@ final class CloudSync: ObservableObject {
         }
 
         await updateCloudSession()
-        await registerDeviceKey()
+        await ensureDeviceKey()
         await promptGrants(r["pending"] as? [[String: Any]] ?? [], shares: shares, me: me)
     }
 
@@ -787,6 +919,8 @@ final class CloudSync: ObservableObject {
         return id
     }
     private var localServerId: String?
+    /// The server each synced Space this Mac owns runs on (for its record's `environmentId`).
+    private var serverIds: [String: String] = [:]
 
     // MARK: Core ↔ Melon Cloud session
 
@@ -806,10 +940,13 @@ final class CloudSync: ObservableObject {
         let publishLocal = model.spaces.contains { s in
             s.isSynced && s.sync?.isOwnedHere != false && s.folder?.environmentId == nil && s.folder?.ssh == nil
         }
-        let stamp = "\(publishLocal)|\(token)"
+        let dk = keyring?.discoveryKey
+        let stamp = "\(publishLocal)|\(token)|\(dk.map { B64U.encode(Data(SHA256.hash(data: Data($0.utf8)))) } ?? "-")"
         if stamp == handedSession { return }
         var p: [String: Any] = ["url": base.absoluteString, "accessToken": token, "version": CloudConfig.appVersion, "publishLocal": publishLocal]
         if let k = CloudConfig.buildKey { p["buildKey"] = k }
+        // The account's discovery key, so this Mac's server seals the addresses it publishes and others' open (§6).
+        if let dk { p["discoveryKey"] = dk }
         do {
             _ = try await client.callRaw("remote.cloudSession", params: p, timeout: 60)
             handedSession = stamp
@@ -821,7 +958,7 @@ final class CloudSync: ObservableObject {
 
     /// Register this device's keys with the account so the owner of a synced Space can seal a grant to it
     /// (`PUT /v1/account/device-key {publicKey, encPublicKey, clientId}`, from the Core's `remote.deviceIdentity`).
-    private func registerDeviceKey() async {
+    func ensureDeviceKey() async {
         guard let account = state.accountId,
               let data = try? await MelonClient().callRaw("remote.deviceIdentity"),
               let me = try? JSONDecoder().decode(DeviceIdentityInfo.self, from: data) else { return }
@@ -857,9 +994,10 @@ final class CloudSync: ObservableObject {
                 case .success(let msg):
                     self.liveBackoff = 2
                     if case .string(let s) = msg {
-                        // shares-changed, grant-request, grant, and `endpoint` (a server's signed address changed: the
-                        // Core rediscovers it on its own) — all just nudge a sync round.
-                        if s.contains("\"changed\"") || s.contains("grant") || s.contains("\"endpoint\"") { self.syncSoon() }
+                        // vault-* frames go to the vault; shares-changed, grant-request, grant, and `endpoint` (a server's
+                        // signed address changed: the Core rediscovers it on its own) all just nudge a sync round.
+                        if CloudVault.shared.handleFrame(s) {}
+                        else if s.contains("\"changed\"") || s.contains("grant") || s.contains("\"endpoint\"") { self.syncSoon() }
                     }
                     self.receive(task)
                 case .failure:
@@ -905,13 +1043,13 @@ final class CloudSync: ObservableObject {
         return d
     }
 
-    static func canonical(_ d: [String: Any]) -> String {
+    nonisolated static func canonical(_ d: [String: Any]) -> String {
         (try? JSONSerialization.data(withJSONObject: d, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
     }
-    static func object(_ s: String?) -> [String: Any]? {
+    nonisolated static func object(_ s: String?) -> [String: Any]? {
         s.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
     }
-    static func split(_ key: String) -> (String, String) {
+    nonisolated static func split(_ key: String) -> (String, String) {
         let i = key.firstIndex(of: "/")!
         return (String(key[..<i]), String(key[key.index(after: i)...]))
     }

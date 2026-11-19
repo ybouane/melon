@@ -109,6 +109,8 @@ final class CloudAccount: ObservableObject {
             do {
                 _ = try await CloudClient.shared.call("DELETE", "/v1/account/devices/\(id)", auth: true)
                 devices.removeAll { $0.id == id }
+                // It may hold the sync key: everyone else moves to a new one it doesn't have.
+                await CloudVault.shared.deviceRemoved(id)
             } catch { self.error = error.localizedDescription }
         }
     }
