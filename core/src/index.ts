@@ -17,7 +17,7 @@ import { pinSecretKeyFromEnv } from "./secrets-store.js";
 import { CORE_VERSION, CORE_PROTOCOL } from "./version.js";
 
 export interface BootOptions {
-  /** Listen for remote clients (standalone service / `melon-core serve`). Desktop-managed Cores stay on the unix socket
+  /** Listen for remote clients (standalone service / `melon-service serve`). Desktop-managed Cores stay on the unix socket
    *  until remote access is turned on (then they listen on loopback, reached through the Quick Tunnel or LAN). */
   remote?: ListenOptions;
   /** Skip the legacy local TCP/unix sync listener (standalone servers expose only the authenticated server). */
@@ -41,7 +41,7 @@ export async function boot(opts: BootOptions = {}): Promise<BootResult> {
   try {
     runtime = new RemoteRuntime(ctx, CORE_VERSION);
   } catch (e) {
-    console.error(`[melon-core] remote disabled: ${(e as Error).message}`);
+    console.error(`[melon-service] remote disabled: ${(e as Error).message}`);
   }
   // Client side of Melon Remote: Spaces bound to an environment execute there through ONE shared connection each.
   const supervisor = new EnvironmentSupervisor(ctx);
@@ -90,7 +90,7 @@ if (isMain) {
   pinSecretKeyFromEnv(); // keep the master key out of the env every spawned terminal/agent inherits
   // One forgotten catch in any module must not take every terminal and agent down with the process.
   process.on("unhandledRejection", (reason) => {
-    console.error("[melon-core] unhandled rejection:", reason instanceof Error ? (reason.stack ?? reason.message) : reason);
+    console.error("[melon-service] unhandled rejection:", reason instanceof Error ? (reason.stack ?? reason.message) : reason);
   });
   boot()
     .then(({ port }) => {
@@ -98,7 +98,7 @@ if (isMain) {
       // Machine-readable ready handshake (one JSON line on stdout). The shell parses this and checks `protocol`.
       console.log(
         JSON.stringify({
-          "melon-core": "ready",
+          "melon-service": "ready",
           protocol: CORE_PROTOCOL,
           version: CORE_VERSION,
           socket: process.env.MELON_SOCK ?? null,
@@ -115,12 +115,12 @@ if (isMain) {
         watchdog.unref();
       }
       startBlocklistUpdater();
-      if (process.env.MELON_SOCK) console.log(`[melon-core] ready (portless: unix socket ${process.env.MELON_SOCK})`);
-      else console.log(`[melon-core] listening on http+ws://127.0.0.1:${port} (workspace + RPC)`);
+      if (process.env.MELON_SOCK) console.log(`[melon-service] ready (portless: unix socket ${process.env.MELON_SOCK})`);
+      else console.log(`[melon-service] listening on http+ws://127.0.0.1:${port} (workspace + RPC)`);
     })
     .catch((err) => {
       // eslint-disable-next-line no-console
-      console.error("[melon-core] failed to start:", err);
+      console.error("[melon-service] failed to start:", err);
       process.exit(1);
     });
 }

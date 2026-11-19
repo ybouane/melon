@@ -1,7 +1,7 @@
 /** Tiny tagged logger for the Core. Errors that used to vanish in `catch {}` are routed here. */
 export function logWarn(tag: string, what: string, err?: unknown): void {
   const detail = err == null ? "" : `: ${err instanceof Error ? err.message : String(err)}`;
-  console.error(`[melon-core:${tag}] ${what}${detail}`);
+  console.error(`[melon-service:${tag}] ${what}${detail}`);
 }
 
 /** For catches that are intentionally ignorable but worth a trace under MELON_DEBUG. */

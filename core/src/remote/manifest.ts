@@ -1,4 +1,4 @@
-/** Integrity manifest for an installed runtime: sha256 of every file, checked by `melon-core verify`. */
+/** Integrity manifest for an installed runtime: sha256 of every file, checked by `melon-service verify`. */
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
 import { join, relative, sep } from "node:path";

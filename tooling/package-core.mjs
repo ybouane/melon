@@ -1,16 +1,16 @@
 #!/usr/bin/env node
 /**
- * Build a self-contained `melon-core` runtime artifact for ONE target platform:
- *   melon-core-<version>-<os>-<arch>.tar.gz  ->  melon-core-<version>/
- *       bin/melon-core            launcher (sh) / bin/melon-core.cmd (Windows)
+ * Build a self-contained `melon-service` runtime artifact for ONE target platform:
+ *   melon-service-<version>-<os>-<arch>.tar.gz  ->  melon-service-<version>/
+ *       bin/melon-service            launcher (sh) / bin/melon-service.cmd (Windows)
  *       node/                     the Node.js runtime (official binary, checksum-verified)
  *       app/                      core dist + production node_modules (incl. native addons for THIS platform)
  *       LICENSE, NOTICE           Melon's license and notices
- *       manifest.json             sha256 of every file, checked by `melon-core verify`
+ *       manifest.json             sha256 of every file, checked by `melon-service verify`
  * plus an entry in <out>/index.json (sha256 + optional Ed25519 release signature).
  *
  * Native addons (better-sqlite3, node-pty) are compiled/prebuilt PER PLATFORM, so each target is normally built on a
- * matching machine (see .github/workflows/melon-core.yml for the os/arch matrix). The Node binary for a *different*
+ * matching machine (see .github/workflows/melon-service.yml for the os/arch matrix). The Node binary for a *different*
  * target is downloaded from nodejs.org and verified against SHASUMS256.txt.
  *
  * Cross-building (e.g. a linux artifact on macOS): pass `--native-host <ssh host>` — a machine of the TARGET platform
@@ -43,10 +43,10 @@ const run = (cmd, args, o = {}) => execFileSync(cmd, args, { stdio: "inherit", .
 const sha256 = (p) => createHash("sha256").update(readFileSync(p)).digest("hex");
 
 const pkg = JSON.parse(readFileSync(join(root, "core", "package.json"), "utf8"));
-// melon-core ships with the app and carries the app's version (the Chromium version + optional suffix), so a Melon
+// melon-service ships with the app and carries the app's version (the Chromium version + optional suffix), so a Melon
 // pins its remote hosts to exactly the runtime it was released with.
 const version = process.env.MELON_CORE_VERSION ?? execFileSync(join(root, "tooling", "melon-version.sh"), { encoding: "utf8" }).trim() ?? pkg.version;
-const name = `melon-core-${version}`;
+const name = `melon-service-${version}`;
 // Work on the same volume as the repo: `pnpm deploy` mis-relativizes paths across volumes (e.g. an external SSD).
 mkdirSync(join(root, "dist"), { recursive: true });
 const work = mkdtempSync(join(root, "dist", ".pack-"));
@@ -105,16 +105,16 @@ else if (!argv.includes("--with-provider-bins")) {
 console.log(`==> launcher`);
 mkdirSync(join(stage, "bin"), { recursive: true });
 if (os === "windows") {
-  writeFileSync(join(stage, "bin", "melon-core.cmd"), `@echo off\r\nset "MELON_CORE_BIN=%~f0"\r\n"%~dp0..\\node\\bin\\node.exe" "%~dp0..\\app\\dist\\cli.js" %*\r\n`);
+  writeFileSync(join(stage, "bin", "melon-service.cmd"), `@echo off\r\nset "MELON_CORE_BIN=%~f0"\r\n"%~dp0..\\node\\bin\\node.exe" "%~dp0..\\app\\dist\\cli.js" %*\r\n`);
 } else {
-  writeFileSync(join(stage, "bin", "melon-core"), `#!/bin/sh
-# Resolve symlinks so \`current/bin/melon-core\` finds its own install directory.
+  writeFileSync(join(stage, "bin", "melon-service"), `#!/bin/sh
+# Resolve symlinks so \`current/bin/melon-service\` finds its own install directory.
 SELF="$0"
 while [ -h "$SELF" ]; do
   D=$(cd "$(dirname "$SELF")" && pwd -P); L=$(readlink "$SELF"); case "$L" in /*) SELF="$L" ;; *) SELF="$D/$L" ;; esac
 done
 DIR=$(cd "$(dirname "$SELF")/.." && pwd -P)
-export MELON_CORE_BIN="\${MELON_CORE_BIN:-$DIR/bin/melon-core}"
+export MELON_CORE_BIN="\${MELON_CORE_BIN:-$DIR/bin/melon-service}"
 exec "$DIR/node/bin/node" "$DIR/app/dist/cli.js" "$@"
 `, { mode: 0o755 });
 }
@@ -156,7 +156,7 @@ run("tar", ["-czf", join(outDir, fileName), "-C", work, name]);
 const digest = sha256(join(outDir, fileName));
 const entry = { version, os, arch, path: fileName, sha256: digest };
 const keyPath = opt("sign-key", process.env.MELON_RELEASE_KEY);
-if (keyPath) entry.sig = edSign(null, Buffer.from(`melon-core|${version}|${os}|${arch}|${digest}`), createPrivateKey(readFileSync(keyPath))).toString("base64url");
+if (keyPath) entry.sig = edSign(null, Buffer.from(`melon-service|${version}|${os}|${arch}|${digest}`), createPrivateKey(readFileSync(keyPath))).toString("base64url");
 const idxPath = join(outDir, "index.json");
 const idx = (existsSync(idxPath) ? JSON.parse(readFileSync(idxPath, "utf8")) : []).filter((e) => !(e.version === version && e.os === os && e.arch === arch));
 idx.push(entry);

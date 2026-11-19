@@ -42,18 +42,18 @@ async function until(cond: () => boolean | Promise<boolean>, ms = 20_000, what =
 
 /** Build a LIGHT runtime artifact (launcher -> this checkout via tsx) with a real manifest + index.json. */
 function buildArtifact(version = "0.0.1"): void {
-  const stage = join(work, "stage", `melon-core-${version}`);
+  const stage = join(work, "stage", `melon-service-${version}`);
   mkdirSync(join(stage, "bin"), { recursive: true });
   writeFileSync(
-    join(stage, "bin", "melon-core"),
+    join(stage, "bin", "melon-service"),
     `#!/bin/sh\ncd ${JSON.stringify(coreDir)}\nexport MELON_CORE_VERSION=${version}\nexec node --import tsx ${JSON.stringify(join(coreDir, "src", "cli.ts"))} "$@"\n`,
     { mode: 0o755 },
   );
-  chmodSync(join(stage, "bin", "melon-core"), 0o755);
+  chmodSync(join(stage, "bin", "melon-service"), 0o755);
   writeFileSync(join(stage, "manifest.json"), JSON.stringify(buildManifest(stage, { version, os, arch })));
   mkdirSync(runtimes, { recursive: true });
-  const file = `melon-core-${version}-${os}-${arch}.tar.gz`;
-  execFileSync("tar", ["-czf", join(runtimes, file), "-C", join(work, "stage"), `melon-core-${version}`]);
+  const file = `melon-service-${version}-${os}-${arch}.tar.gz`;
+  execFileSync("tar", ["-czf", join(runtimes, file), "-C", join(work, "stage"), `melon-service-${version}`]);
   const sha = createHash("sha256")
     .update(readFileSync(join(runtimes, file)))
     .digest("hex");
@@ -101,7 +101,7 @@ const sshCommands = (): string[] =>
         .filter((e) => e.kind === "exec")
         .map((e) => e.cmd as string)
     : [];
-const remoteData = (): string => join(remoteHome, ".melon-core", "data");
+const remoteData = (): string => join(remoteHome, ".melon-service", "data");
 const remoteInstance = (): { pid: number; port: number; managedBy: string; environmentId: string } =>
   JSON.parse(readFileSync(join(remoteData(), "environment", "instance.json"), "utf8"));
 const alive = (pid: number): boolean => {
@@ -164,7 +164,7 @@ test("fresh install over ssh: versioned + verified + atomic, ephemeral Core star
   assert.equal(summary.activeRoute, "ssh");
   assert.equal(summary.managedBy, "ephemeral");
 
-  const root = join(remoteHome, ".melon-core");
+  const root = join(remoteHome, ".melon-service");
   const cur = readlinkSync(join(root, "current"));
   assert.match(cur, /versions\/0\.0\.1-[0-9a-f]{12}$/);
   assert.ok(existsSync(join(cur, "manifest.json")));
@@ -409,7 +409,7 @@ test("never terminate a persistent service: only a temporary Core Melon launched
   const old = remoteInstance();
   process.kill(old.pid, "SIGTERM");
   await until(() => !alive(old.pid), 10_000);
-  const launcher = join(remoteHome, ".melon-core", "current", "bin", "melon-core");
+  const launcher = join(remoteHome, ".melon-service", "current", "bin", "melon-service");
   const svc = spawn(launcher, ["serve", "--home", remoteData(), "--port", "0", "--managed", "service"], {
     stdio: "ignore",
     detached: true,

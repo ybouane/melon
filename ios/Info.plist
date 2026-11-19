@@ -12,7 +12,7 @@
 	<string>$(MELON_CLOUD_BUILD_KEY)</string>
 	<key>NSBonjourServices</key>
 	<array>
-		<string>_melon-core._tcp</string>
+		<string>_melon-service._tcp</string>
 	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>

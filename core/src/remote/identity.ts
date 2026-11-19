@@ -7,7 +7,7 @@
  * upgrades, reinstalls of the runtime and tunnel changes (all of that lives under the data home, not the install dir).
  *
  * The private key is never regenerated silently: when `identity.json` exists but its key can't be read, loading fails
- * with `IdentityUnavailableError`. Making a new identity is an explicit act (`resetIdentity`, `melon-core auth reset`),
+ * with `IdentityUnavailableError`. Making a new identity is an explicit act (`resetIdentity`, `melon-service auth reset`),
  * and every client then sees a *different server* that it must re-verify.
  */
 import { randomUUID } from "node:crypto";
@@ -35,7 +35,7 @@ export class IdentityUnavailableError extends Error {
   constructor(readonly home: string) {
     super(
       "this Melon Server's identity key can't be read (the secret store was wiped or its master key is unavailable). " +
-        "Restore it, or run `melon-core auth reset` to create a NEW server identity (every device must pair again).",
+        "Restore it, or run `melon-service auth reset` to create a NEW server identity (every device must pair again).",
     );
     this.name = "IdentityUnavailableError";
   }
@@ -142,7 +142,7 @@ export function loadOrCreateIdentity(home: string, name?: string): EnvironmentId
 }
 
 /**
- * Explicitly replace this server's identity (`melon-core auth reset`). The old keys are deleted; the new server has a new
+ * Explicitly replace this server's identity (`melon-service auth reset`). The old keys are deleted; the new server has a new
  * id, so no client follows it silently — each must re-verify (SSH bootstrap, an admin invitation).
  */
 export function resetIdentity(home: string, name?: string): EnvironmentIdentityStore {

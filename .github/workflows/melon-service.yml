@@ -1,6 +1,6 @@
-# Build the self-contained melon-core runtime for each OS/arch. Native addons (better-sqlite3, node-pty) are built
+# Build the self-contained melon-service runtime for each OS/arch. Native addons (better-sqlite3, node-pty) are built
 # per platform, so every artifact is produced on a matching runner. Sign with the release key to enable verified updates.
-name: melon-core runtime
+name: melon-service runtime
 on:
   workflow_dispatch:
   push:
@@ -37,4 +37,4 @@ jobs:
         run: node tooling/package-core.mjs --out dist/runtimes ${{ secrets.MELON_RELEASE_KEY_PEM && '--sign-key "$RUNNER_TEMP/release.pem"' || '' }}
         shell: bash
       - uses: actions/upload-artifact@v4
-        with: { name: "melon-core-${{ matrix.name }}", path: dist/runtimes/* }
+        with: { name: "melon-service-${{ matrix.name }}", path: dist/runtimes/* }

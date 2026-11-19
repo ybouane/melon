@@ -206,7 +206,7 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     recordBusy();
   }
 
-  /** How many turns are in flight, on disk for `melon-core status`: a client updating this host waits for zero
+  /** How many turns are in flight, on disk for `melon-service status`: a client updating this host waits for zero
    *  before restarting the Core, so an update never cuts an agent off mid-turn. */
   let busyRecorded = -1;
   function recordBusy(): void {

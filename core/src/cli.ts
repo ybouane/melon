@@ -1,16 +1,16 @@
 #!/usr/bin/env node
 /**
- * `melon-core` — the standalone Core. The same code runs as the desktop-managed child (index.ts) or, through this
+ * `melon-service` — the standalone Core. The same code runs as the desktop-managed child (index.ts) or, through this
  * entry point, as a persistent service on any machine:
  *
- *   melon-core serve [--home DIR] [--host 127.0.0.1] [--port N] [--tls] [--managed service|ephemeral|foreground]
- *   melon-core service install|uninstall|start|stop|restart|status
- *   melon-core pair [--json] [--ttl SEC] [--bind DEVICE_PUBKEY] [--scopes a,b] [--url-base URL]
- *   melon-core auth devices|revoke <id>|rotate|bootstrap
- *   melon-core connect login|register|run|status|logout      (optional Melon Connect)
- *   melon-core connect relay login|register|run|pair|status|logout|unregister   (Melon Cloud relay)
- *   melon-core update [--version V] [--channel C] [--check] | --from DIR [--allow-unsigned] | --rollback
- *   melon-core doctor [--json]      melon-core status [--json]      melon-core stop --only-ephemeral --launched-by ID
+ *   melon-service serve [--home DIR] [--host 127.0.0.1] [--port N] [--tls] [--managed service|ephemeral|foreground]
+ *   melon-service service install|uninstall|start|stop|restart|status
+ *   melon-service pair [--json] [--ttl SEC] [--bind DEVICE_PUBKEY] [--scopes a,b] [--url-base URL]
+ *   melon-service auth devices|revoke <id>|rotate|bootstrap
+ *   melon-service connect login|register|run|status|logout      (optional Melon Connect)
+ *   melon-service connect relay login|register|run|pair|status|logout|unregister   (Melon Cloud relay)
+ *   melon-service update [--version V] [--channel C] [--check] | --from DIR [--allow-unsigned] | --rollback
+ *   melon-service doctor [--json]      melon-service status [--json]      melon-service stop --only-ephemeral --launched-by ID
  */
 import { execFileSync } from "node:child_process";
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, statfsSync } from "node:fs";
@@ -39,9 +39,9 @@ const str = (a: Args, k: string): string | undefined =>
   typeof a.flags[k] === "string" ? (a.flags[k] as string) : undefined;
 const defaultHome = (): string =>
   process.env.MELON_HOME ??
-  (existsSync(join(homedir(), ".melon-core"))
-    ? join(homedir(), ".melon-core", "data")
-    : join(homedir(), ".melon-core", "data"));
+  (existsSync(join(homedir(), ".melon-service"))
+    ? join(homedir(), ".melon-service", "data")
+    : join(homedir(), ".melon-service", "data"));
 const out = (j: boolean, human: string, data: unknown): void => console.log(j ? JSON.stringify(data) : human);
 
 async function main(): Promise<number> {
@@ -89,7 +89,7 @@ async function main(): Promise<number> {
       };
       out(
         json,
-        `melon-core ${CORE_VERSION}: ${inst ? `running on ${inst.host}:${inst.port} (${inst.managedBy}, pid ${inst.pid})` : "not running"}; service: ${service.installed ? (service.running ? "running" : "installed") : "not installed"}`,
+        `melon-service ${CORE_VERSION}: ${inst ? `running on ${inst.host}:${inst.port} (${inst.managedBy}, pid ${inst.pid})` : "not running"}; service: ${service.installed ? (service.running ? "running" : "installed") : "not installed"}`,
         st,
       );
       return 0;
@@ -117,7 +117,7 @@ async function main(): Promise<number> {
     case "service": {
       const action = args._[1] as "install" | "uninstall" | "start" | "stop" | "restart" | "status" | undefined;
       if (!action || !["install", "uninstall", "start", "stop", "restart", "status"].includes(action)) {
-        console.error("usage: melon-core service install|uninstall|start|stop|restart|status");
+        console.error("usage: melon-service service install|uninstall|start|stop|restart|status");
         return 2;
       }
       const { localService } = await import("./remote/service.js");
@@ -172,7 +172,7 @@ async function main(): Promise<number> {
 
     default:
       console.log(
-        `melon-core ${CORE_VERSION}\n\nCommands: serve · service · pair · auth · tunnel · update · doctor · status · stop · verify\nRun with --home DIR to choose the data directory (default ~/.melon-core/data).`,
+        `melon-service ${CORE_VERSION}\n\nCommands: serve · service · pair · auth · tunnel · update · doctor · status · stop · verify\nRun with --home DIR to choose the data directory (default ~/.melon-service/data).`,
       );
       return cmd === "help" ? 0 : 2;
   }
@@ -197,7 +197,7 @@ async function serve(args: Args, home: string): Promise<number> {
     return 1;
   }
   console.log(
-    `[melon-core] ${CORE_VERSION} server ${r.remote!.identity.serverId} listening on ${s.host}:${s.port} (${managed}); ready`,
+    `[melon-service] ${CORE_VERSION} server ${r.remote!.identity.serverId} listening on ${s.host}:${s.port} (${managed}); ready`,
   );
   // Idle-exit for TEMPORARY processes only: a Core Melon started on demand cleans itself up when nobody is using it
   // (no clients, no running agents, no live terminals). Services and foreground runs never self-terminate.
@@ -214,7 +214,7 @@ async function serve(args: Args, home: string): Promise<number> {
         );
       if (active) idleSince = Date.now();
       else if (Date.now() - idleSince > idleMin * 60_000) {
-        console.log("[melon-core] idle; exiting");
+        console.log("[melon-service] idle; exiting");
         void r.stop().finally(() => process.exit(0));
       }
     }, 30_000).unref();
@@ -234,7 +234,7 @@ async function openAuthority(home: string) {
 }
 
 /**
- * `melon-core pair [--new-device] [--bind KEY] [--scopes a,b] [--ttl SEC] [--json]` — a single-use invitation (QR + link).
+ * `melon-service pair [--new-device] [--bind KEY] [--scopes a,b] [--ttl SEC] [--json]` — a single-use invitation (QR + link).
  * Run in a shell ON the server, this is administrative enrollment: `--new-device` makes it pre-approved (the device is
  * authorized as soon as it proves the invitation; this is how SSH bootstrap enrolls a desktop, and how you get back in
  * when every device is lost). Without it, the new device waits for an authorized device to approve it.
@@ -275,14 +275,14 @@ async function pair(args: Args, home: string, json: boolean): Promise<number> {
     console.log(`Server ${identity.file.name} — ${identity.displayFingerprint}`);
     console.log(`${admin ? "Enrollment" : "Pairing"} link (single use, expires ${new Date(inv.expiresAt).toLocaleTimeString()}):\n${link}\n`);
     console.log(await QRCode.toString(link, { type: "terminal", small: true }));
-    if (!urls.length) console.log("This server has no public address yet. Turn the tunnel on (melon-core tunnel on) or use 'Add SSH host' in Melon.");
+    if (!urls.length) console.log("This server has no public address yet. Turn the tunnel on (melon-service tunnel on) or use 'Add SSH host' in Melon.");
     if (!admin) console.log("The new device will wait until an authorized device approves it.");
   }
   db.close();
   return 0;
 }
 
-/** `melon-core tunnel on|off|status [--direct on|off]`: the running server applies it within a couple of seconds. */
+/** `melon-service tunnel on|off|status [--direct on|off]`: the running server applies it within a couple of seconds. */
 async function tunnel(args: Args, home: string, json: boolean): Promise<number> {
   const sub = args._[1] ?? "status";
   const { existsSync: ex, readFileSync: rd, writeFileSync: wr, renameSync: mv, mkdirSync: mk } = await import("node:fs");
@@ -301,7 +301,7 @@ async function tunnel(args: Args, home: string, json: boolean): Promise<number> 
     wr(`${f}.tmp`, JSON.stringify(cur), { mode: 0o600 });
     mv(`${f}.tmp`, f);
   } else if (sub !== "status") {
-    console.error("usage: melon-core tunnel on|off|status [--direct on|off]");
+    console.error("usage: melon-service tunnel on|off|status [--direct on|off]");
     return 2;
   }
   const { loadEndpointState } = await import("./remote/endpoint.js");
@@ -340,7 +340,7 @@ async function auth(args: Args, home: string, json: boolean): Promise<number> {
     } else if (sub === "identity") {
       out(json, `${identity.serverId}  ${identity.displayFingerprint}  ${identity.file.name}`, { serverId: identity.serverId, edPub: identity.file.publicKey, fingerprint: identity.displayFingerprint, name: identity.file.name, environmentId: identity.file.environmentId });
     } else {
-      console.error("usage: melon-core auth devices | revoke <deviceId> | identity | reset --yes");
+      console.error("usage: melon-service auth devices | revoke <deviceId> | identity | reset --yes");
       return 2;
     }
     return 0;
@@ -352,9 +352,9 @@ async function auth(args: Args, home: string, json: boolean): Promise<number> {
 async function update(args: Args, home: string, json: boolean): Promise<number> {
   const { installArtifact, newestFor, readIndex, rollback } = await import("./remote/updater.js");
   const root =
-    dirname(home).endsWith(".melon-core") || existsSync(join(dirname(home), "versions"))
+    dirname(home).endsWith(".melon-service") || existsSync(join(dirname(home), "versions"))
       ? dirname(home)
-      : join(homedir(), ".melon-core");
+      : join(homedir(), ".melon-service");
   if (args.flags["rollback"]) {
     const p = rollback(root);
     console.log(p ? `rolled back to ${p}` : "nothing to roll back to");
@@ -384,7 +384,7 @@ async function update(args: Args, home: string, json: boolean): Promise<number> 
   return 0;
 }
 
-/** `melon-core update [--version <v>] [--channel beta] [--check]`: install a signed release from updates.melon.surf. */
+/** `melon-service update [--version <v>] [--channel beta] [--check]`: install a signed release from updates.melon.surf. */
 async function updateFromRelease(args: Args, root: string, json: boolean): Promise<number> {
   const { compareVersions, downloadRuntime, latestRuntime, releasedRuntime } = await import("./remote/releases.js");
   const { installArtifact } = await import("./remote/updater.js");
@@ -393,7 +393,7 @@ async function updateFromRelease(args: Args, root: string, json: boolean): Promi
   const want = str(args, "version");
   const r = want ? await releasedRuntime(want, os, arch()) : await latestRuntime(os, arch(), str(args, "channel") ?? "stable");
   if (!r) {
-    console.error(want ? `melon-core ${want} isn't released for ${os}/${arch()}` : `no release for ${os}/${arch()}`);
+    console.error(want ? `melon-service ${want} isn't released for ${os}/${arch()}` : `no release for ${os}/${arch()}`);
     return 1;
   }
   if (!args.flags["force"] && !want && compareVersions(r.version, CORE_VERSION) <= 0) {
@@ -481,7 +481,7 @@ async function doctor(home: string, json: boolean): Promise<number> {
     } catch {
       add("core running", false, "instance file present but unreachable", false);
     }
-  } else add("core running", true, "not running (start with: melon-core serve)", false);
+  } else add("core running", true, "not running (start with: melon-service serve)", false);
   try {
     const { localService } = await import("./remote/service.js");
     const s = await localService(home, "status");
@@ -510,7 +510,7 @@ async function doctor(home: string, json: boolean): Promise<number> {
       JSON.stringify({ ok: bad.length === 0, version: CORE_VERSION, platform: `${platform()}/${arch()}`, checks }),
     );
   else {
-    console.log(`melon-core ${CORE_VERSION} on ${platform()}/${arch()}`);
+    console.log(`melon-service ${CORE_VERSION} on ${platform()}/${arch()}`);
     for (const c of checks) console.log(`  ${c.ok ? "✓" : c.fatal ? "✗" : "!"} ${c.name.padEnd(28)} ${c.detail}`);
     console.log(bad.length ? `\n${bad.length} problem(s) need attention.` : "\nAll required checks passed.");
   }

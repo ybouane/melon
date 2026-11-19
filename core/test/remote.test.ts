@@ -74,7 +74,7 @@ async function connect(device: DeviceIdentity, o: { invite?: { id: string; secre
   return c;
 }
 
-/** Enroll a device the administrative way (SSH bootstrap / `melon-core pair --new-device`). */
+/** Enroll a device the administrative way (SSH bootstrap / `melon-service pair --new-device`). */
 async function enrolled(name = "desktop", scopes?: string[]) {
   const d = await newDevice(name);
   const inv = runtime.authority.createInvitation({ preApproved: true, scopes: (scopes ?? ["*"]) as never, boundKey: d.publicKey, createdBy: "ssh-bootstrap" });

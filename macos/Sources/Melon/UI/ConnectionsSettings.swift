@@ -117,7 +117,7 @@ struct ConnectionsView: View {
                     Toggle("Install as a background service (keeps agents and terminals running when you disconnect)", isOn: $installService)
                         .font(.system(size: 12))
                     Divider()
-                    Text("Pair with a link — for a server you set up yourself (no Melon account needed). Create the link on the server with “Pair a device”, or run `melon-core pair` there.")
+                    Text("Pair with a link — for a server you set up yourself (no Melon account needed). Create the link on the server with “Pair a device”, or run `melon-service pair` there.")
                         .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     HStack {
                         TextField("melon://pair?v=2&…", text: $pairLink).textFieldStyle(.roundedBorder)
@@ -512,7 +512,7 @@ private struct EnvironmentCard: View {
         VStack(alignment: .leading, spacing: 6) {
             Label("This server presented a different identity", systemImage: "exclamationmark.shield.fill")
                 .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.red)
-            Text("Melon stopped connecting to \(env.name) because the key it answered with isn't the one you paired with. That happens when the server was reset or reinstalled — or when something is impersonating it. Check the identity on the server (Connections → This computer, or `melon-core auth identity`) before trusting it.")
+            Text("Melon stopped connecting to \(env.name) because the key it answered with isn't the one you paired with. That happens when the server was reset or reinstalled — or when something is impersonating it. Check the identity on the server (Connections → This computer, or `melon-service auth identity`) before trusting it.")
                 .font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 3) {
                 GridRow {

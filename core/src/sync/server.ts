@@ -569,7 +569,7 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
     framingServer = createNetServer((sock) =>
       serveFramedConn(sock, (m, u, h, b, w) => serveHttp(m, u, h, b, w, "unix")),
     );
-    framingServer.on("error", (e) => console.error("[melon-core] framing server error:", e));
+    framingServer.on("error", (e) => console.error("[melon-service] framing server error:", e));
     framingServer.listen(socketPath, () => {
       try {
         chmodSync(socketPath, 0o600); // owner-only: a local peer with no origin is the trusted native shell
@@ -598,7 +598,7 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
     // When a unix socket is configured (the packaged app), serve ONLY over it — no TCP port at all.
     // Without one (dev / Vite), bind the loopback TCP port as before.
     if (socketPath) {
-      console.log(`[melon-core] listening on unix socket ${socketPath} (portless; no TCP)`);
+      console.log(`[melon-service] listening on unix socket ${socketPath} (portless; no TCP)`);
       resolve({ port, socketPath, close: close(false) });
     } else {
       httpServer.listen(port, "127.0.0.1", () => {

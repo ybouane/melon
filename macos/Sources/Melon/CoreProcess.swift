@@ -37,9 +37,9 @@ final class CoreProcess {
     var onReady: (() -> Void)?
     private var readyFired = false   // per launch
 
-    /// The self-contained melon-core runtime (official Node + the Core) bundled into a distributed app, if any.
+    /// The self-contained melon-service runtime (official Node + the Core) bundled into a distributed app, if any.
     static var bundledRuntime: URL? {
-        guard let r = Bundle.main.resourceURL?.appendingPathComponent("melon-core"),
+        guard let r = Bundle.main.resourceURL?.appendingPathComponent("melon-service"),
               FileManager.default.fileExists(atPath: r.appendingPathComponent("manifest.json").path) else { return nil }
         return r
     }
@@ -51,7 +51,7 @@ final class CoreProcess {
            FileManager.default.fileExists(atPath: override) {
             return override
         }
-        // A distributed app carries its own runtime (tooling/build-app.sh: Resources/melon-core).
+        // A distributed app carries its own runtime (tooling/build-app.sh: Resources/melon-service).
         if let b = bundledRuntime {
             let entry = b.appendingPathComponent("app/dist/index.js").path
             if FileManager.default.fileExists(atPath: entry) { return entry }
@@ -191,7 +191,7 @@ final class CoreProcess {
     }
 
     /// Line-buffer the Core's output and watch for the machine-readable ready handshake
-    /// `{"melon-core":"ready","protocol":N,"version":"…"}`.
+    /// `{"melon-service":"ready","protocol":N,"version":"…"}`.
     private func consume(_ chunk: String) {
         lineBuf += chunk
         while let nl = lineBuf.firstIndex(of: "\n") {
@@ -202,7 +202,7 @@ final class CoreProcess {
             if readyFired || !line.hasPrefix("{") { continue }
             guard let d = line.data(using: .utf8),
                   let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-                  (o["melon-core"] as? String) == "ready" else { continue }
+                  (o["melon-service"] as? String) == "ready" else { continue }
             let proto = (o["protocol"] as? Int) ?? 0
             guard proto == Self.protocolVersion else {
                 NSLog("%@", "[Melon] Core protocol mismatch: shell=\(Self.protocolVersion) core=\(proto) version=\(o["version"] ?? "?")")
@@ -230,7 +230,7 @@ final class CoreProcess {
         // Its last lines usually hold the uncaught error and its stack.
         let message = "Core exited unexpectedly (status \(p.terminationStatus), after \(Int(lived))s)"
         let stack = recent.suffix(40).joined(separator: "\n")
-        MainActor.assumeIsolated { Diagnostics.shared.record(.core, message, process: "melon-core", stack: stack) }
+        MainActor.assumeIsolated { Diagnostics.shared.record(.core, message, process: "melon-service", stack: stack) }
         recent = []
         guard rapidCrashes <= Self.maxRapidCrashes, let entry = entryPath else {
             status = .failed("Core keeps crashing (\(rapidCrashes - 1) restarts failed)")

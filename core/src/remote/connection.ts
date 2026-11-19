@@ -169,7 +169,7 @@ export class EnvironmentClient extends EventEmitter<ClientEvents> {
         identity: this.o.device.session(),
         serverId: this.o.pin.serverId,
         pinnedEdPub: this.o.pin.edPub || undefined,
-        app: this.o.app ?? "melon-core",
+        app: this.o.app ?? "melon-service",
         invite: this.o.invite,
         timeoutMs: timeout,
       });

@@ -75,7 +75,7 @@ small length-prefixed framing, and streams the response back. It also passes the
 
 - **Boot**: `loadConfig()` (`config.ts`), `SpaceStore` (`store/spaceStore.ts`), `createContext()` (`ctx.ts`),
   `buildModules()` + `Router` (`router.ts`), then `startSyncServer()` (`sync/server.ts`). When ready it prints one JSON
-  line, `{"melon-core":"ready","protocol":1,…}`. The shell checks that `protocol` equals
+  line, `{"melon-service":"ready","protocol":1,…}`. The shell checks that `protocol` equals
   `CoreProcess.protocolVersion`; bump both (and `core/src/version.ts`) together if the wire protocol changes.
 - **Modules** (`core/src/modules/*.ts`): `spaces`/`profiles`, `fs`, `git`, `lsp`, `pty`, `agents`, `search`, `notes`,
   `tasks`, `mcp`, `ssh`, `secrets`, `activity`, `remote`. Each is a `ModuleFactory` returning

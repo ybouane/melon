@@ -55,7 +55,7 @@ export function createContext(config: Config, bus: EventBus, store: SpaceStore):
         try {
           db = openDb(config.home);
         } catch (e) {
-          console.error(`[melon-core] durable state unavailable: ${(e as Error).message}`);
+          console.error(`[melon-service] durable state unavailable: ${(e as Error).message}`);
           db = null;
         }
       }

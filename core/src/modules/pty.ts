@@ -113,7 +113,7 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         nodePty = null;
         loadError = e instanceof Error ? e.message : String(e);
         loadAttempted = false; // a later "Try again" loads it afresh instead of repeating this failure
-        console.error(`[melon-core:pty] node-pty failed to load: ${loadError}`);
+        console.error(`[melon-service:pty] node-pty failed to load: ${loadError}`);
       }
     }
     if (!nodePty) throw new Error(`node-pty is not available (${loadError ?? "native addon not built"})`);

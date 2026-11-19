@@ -5,7 +5,7 @@
   "type": "module",
   "main": "./dist/index.js",
   "bin": {
-    "melon-core": "./dist/cli.js"
+    "melon-service": "./dist/cli.js"
   },
   "scripts": {
     "build": "tsc -b && node -e \"require('fs').writeFileSync('dist/.node', process.execPath)\"",

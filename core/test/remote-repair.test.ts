@@ -1,6 +1,6 @@
 /**
  * A device whose key changed (its private key could not be read back, so a new one was made): every server it was
- * authorized on refuses the new key. Over SSH the link enrolls the new key by itself (`melon-core pair --new-device
+ * authorized on refuses the new key. Over SSH the link enrolls the new key by itself (`melon-service pair --new-device
  * --bind`, a pre-approved invitation — SSH proves the user administers the host); other routes keep failing.
  */
 import assert from "node:assert/strict";
@@ -47,7 +47,7 @@ after(async () => {
   await router.dispose();
 });
 
-/** A link whose SSH side is faked: the "tunnel" is the local server, `melon-core pair --new-device` runs against it. */
+/** A link whose SSH side is faked: the "tunnel" is the local server, `melon-service pair --new-device` runs against it. */
 class FakeSshLink extends EnvironmentLink {
   pairCalls = 0;
   override async openSshTarget(): Promise<LinkTarget> {

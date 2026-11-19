@@ -16,7 +16,7 @@
 
 CI (`.github/workflows/`): `ci.yml` runs lint, format check, package + Core build, Core tests, web build and web tests on
 Ubuntu and macOS; `swift.yml` runs `swift build`; `engine-check.yml` runs the patch and header checks on a
-self-hosted engine runner; `melon-core.yml` packages standalone Core runtimes.
+self-hosted engine runner; `melon-service.yml` packages standalone Core runtimes.
 
 ## Running the real app in isolation
 
@@ -88,7 +88,7 @@ tooling/audit-shots.sh 50       # one group, by numeric prefix
 - **Engine**: lines prefixed `[MelonEngine]` plus Chromium's own logging, on the same stderr. Success marker:
   `engine live`. `MELON_EXT_VMODULE=1` turns on extension logging.
 - **Core**: its stdout/stderr is forwarded to the shell's stderr with a `[core]` prefix. Module warnings look like
-  `[melon-core:<tag>] …`. Set `MELON_DEBUG=1` for errors that are normally ignored.
+  `[melon-service:<tag>] …`. Set `MELON_DEBUG=1` for errors that are normally ignored.
 - Grep for trouble: `grep -iE "FATAL|Check failed|SIGSEGV|undefined symbol" melon.log`.
 
 Common failures:

@@ -1,6 +1,6 @@
 /**
- * Versioned, integrity-verified, atomic runtime installs on THIS machine (the `melon-core update` command and the
- * same logic the SSH installer applies remotely). Layout under <root> (default ~/.melon-core):
+ * Versioned, integrity-verified, atomic runtime installs on THIS machine (the `melon-service update` command and the
+ * same logic the SSH installer applies remotely). Layout under <root> (default ~/.melon-service):
  *   versions/<version>-<sha12>/   immutable installs        current -> versions/…   (atomic symlink flip)
  *   previous -> …                 rollback target           data/                    identity, devices, projects, agent
  *                                                                                    sessions — NEVER touched
@@ -58,7 +58,7 @@ export function compareVersions(a: string, b: string): number {
 
 
 export const releaseMessage = (e: Pick<IndexEntry, "version" | "os" | "arch" | "sha256">): string =>
-  `melon-core|${e.version}|${e.os}|${e.arch}|${e.sha256}`;
+  `melon-service|${e.version}|${e.os}|${e.arch}|${e.sha256}`;
 
 export function verifyRelease(e: IndexEntry, pubkey = RELEASE_PUBKEY): void {
   if (!pubkey) return; // unsigned builds are allowed only when the release key is explicitly turned off

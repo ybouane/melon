@@ -27,11 +27,11 @@ import { SpaceStore } from "../src/store/spaceStore.js";
 import { loadOrCreateIdentity } from "../src/remote/identity.js";
 
 const spec: ServiceSpec = {
-  bin: "/home/u/.melon-core/current/bin/melon-core",
+  bin: "/home/u/.melon-service/current/bin/melon-service",
   prefixArgs: [],
-  home: "/home/u/.melon-core/data",
+  home: "/home/u/.melon-service/data",
   port: 43117,
-  logFile: "/home/u/.melon-core/core.log",
+  logFile: "/home/u/.melon-service/core.log",
   user: "u",
 };
 
@@ -41,7 +41,7 @@ test(
     const unit = renderSystemdUnit(spec);
     assert.match(
       unit,
-      /ExecStart=\/home\/u\/\.melon-core\/current\/bin\/melon-core serve --home \/home\/u\/\.melon-core\/data --host 127\.0\.0\.1 --port 43117 --managed service/,
+      /ExecStart=\/home\/u\/\.melon-service\/current\/bin\/melon-service serve --home \/home\/u\/\.melon-service\/data --host 127\.0\.0\.1 --port 43117 --managed service/,
     );
     assert.match(unit, /Restart=on-failure/);
     assert.match(unit, /WantedBy=default\.target/);
@@ -52,7 +52,7 @@ test(
     );
 
     const plist = renderLaunchdPlist(spec);
-    assert.match(plist, /<key>Label<\/key><string>dev\.melon\.core<\/string>/);
+    assert.match(plist, /<key>Label<\/key><string>dev\.melon\.service<\/string>/);
     assert.match(plist, /<string>--managed<\/string>\s*<string>service<\/string>/);
     assert.match(plist, /<key>KeepAlive<\/key>/);
     execFileSync("plutil", ["-lint", "-"], { input: plist, stdio: ["pipe", "ignore", "ignore"] }); // valid plist (macOS only; skipped elsewhere via catch below)
@@ -63,11 +63,11 @@ test(
 test("windows service + logon task definitions", () => {
   const xml = renderWinswXml({
     ...spec,
-    bin: "C:\\Melon\\current\\bin\\melon-core.cmd",
+    bin: "C:\\Melon\\current\\bin\\melon-service.cmd",
     user: "DOMAIN\\dev",
     winPassword: "p&ss<word>",
   });
-  assert.match(xml, /<id>melon-core<\/id>/);
+  assert.match(xml, /<id>melon-service<\/id>/);
   assert.match(xml, /<username>DOMAIN\\dev<\/username>/);
   assert.match(xml, /<password>p&amp;ss&lt;word&gt;<\/password>/, "credentials are XML-escaped");
   assert.match(xml, /<onfailure action="restart"/);
@@ -81,7 +81,7 @@ test("windows service + logon task definitions", () => {
 });
 
 function makeRelease(dir: string, version: string, files: Record<string, string>) {
-  const stage = join(dir, `stage-${version}`, `melon-core-${version}`);
+  const stage = join(dir, `stage-${version}`, `melon-service-${version}`);
   for (const [f, c] of Object.entries(files)) {
     mkdirSync(join(stage, f, ".."), { recursive: true });
     writeFileSync(join(stage, f), c);
@@ -90,8 +90,8 @@ function makeRelease(dir: string, version: string, files: Record<string, string>
     join(stage, "manifest.json"),
     JSON.stringify(buildManifest(stage, { version, os: "linux", arch: "x64" })),
   );
-  const tgz = join(dir, `melon-core-${version}.tar.gz`);
-  execFileSync("tar", ["-czf", tgz, "-C", join(dir, `stage-${version}`), `melon-core-${version}`]);
+  const tgz = join(dir, `melon-service-${version}.tar.gz`);
+  execFileSync("tar", ["-czf", tgz, "-C", join(dir, `stage-${version}`), `melon-service-${version}`]);
   const entry: IndexEntry = {
     version,
     os: "linux",
@@ -104,10 +104,10 @@ function makeRelease(dir: string, version: string, files: Record<string, string>
 
 test("versioned installs are atomic, integrity-verified, keep the previous version, and never touch data", async () => {
   const dir = await mkdtemp(join(tmpdir(), "melon-upd-"));
-  const root = join(dir, ".melon-core");
+  const root = join(dir, ".melon-service");
   const data = join(root, "data");
-  const v1 = makeRelease(dir, "1.0.0", { "bin/melon-core": "#!/bin/sh\necho v1\n", "app/x.js": "1" });
-  const v2 = makeRelease(dir, "1.1.0", { "bin/melon-core": "#!/bin/sh\necho v2\n", "app/x.js": "2" });
+  const v1 = makeRelease(dir, "1.0.0", { "bin/melon-service": "#!/bin/sh\necho v1\n", "app/x.js": "1" });
+  const v2 = makeRelease(dir, "1.1.0", { "bin/melon-service": "#!/bin/sh\necho v2\n", "app/x.js": "2" });
 
   const i1 = await installArtifact(root, v1.tgz, v1.entry, { allowUnsigned: true });
   assert.equal(i1.changed, true);
@@ -143,8 +143,8 @@ test("versioned installs are atomic, integrity-verified, keep the previous versi
 
 test("a corrupted or mismatched download is refused before anything is installed", async () => {
   const dir = await mkdtemp(join(tmpdir(), "melon-upd2-"));
-  const root = join(dir, ".melon-core");
-  const v = makeRelease(dir, "2.0.0", { "bin/melon-core": "x" });
+  const root = join(dir, ".melon-service");
+  const v = makeRelease(dir, "2.0.0", { "bin/melon-service": "x" });
   await assert.rejects(() => installArtifact(root, v.tgz, { ...v.entry, sha256: "0".repeat(64) }, { allowUnsigned: true }), /checksum mismatch/);
   assert.ok(!existsSync(join(root, "current")), "nothing was activated");
 });

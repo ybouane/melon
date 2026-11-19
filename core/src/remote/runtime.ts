@@ -1,7 +1,7 @@
 /**
  * RemoteRuntime — this Core as a **Melon Server**: identity, device authority, audit log, the network listener, the
  * Cloudflare Quick Tunnel, the endpoint generation and lease publishing. Every Core has one (a desktop's own Core is a
- * Melon Server for its local Spaces; `melon-core serve` is one on a remote host). It only listens when something needs
+ * Melon Server for its local Spaces; `melon-service serve` is one on a remote host). It only listens when something needs
  * it: a standalone server always (loopback), a desktop Core once remote access is on.
  *
  * Settings live in `<home>/environment/remote.json` (`tunnel`, `direct`, `directPort`, `publish`) so a server restarted by
@@ -159,7 +159,7 @@ export class RemoteRuntime {
     if (s.direct) await this.setDirect(true, s.directPort);
     this.refreshEndpoint();
     this.restoreCloudSink();
-    // `melon-core tunnel on|off` runs in another process: pick its change up here.
+    // `melon-service tunnel on|off` runs in another process: pick its change up here.
     watchFile(this.settingsFile(), { interval: 2000 }, () => {
       this.settingsCache = null;
       const cur = this.settings;

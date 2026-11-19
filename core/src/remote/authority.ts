@@ -9,7 +9,7 @@
  *    proofs, optionally bound to one device key. The secret is kept only while the invitation is live (it is the key of
  *    the HMAC proof) and scrubbed on use or expiry.
  *  - Approval: a device that used a valid invitation waits until an authorized device with the `devices` permission accepts
- *    or denies it. Only administrative enrollment (SSH bootstrap, `melon-core pair --new-device` in a shell on the server)
+ *    or denies it. Only administrative enrollment (SSH bootstrap, `melon-service pair --new-device` in a shell on the server)
  *    makes pre-approved invitations; there is no network API for that.
  *  - Every change is in the audit log.
  */

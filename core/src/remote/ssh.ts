@@ -222,12 +222,12 @@ export interface RemoteStatus {
 export const remotePaths = (
   home: string,
 ): { root: string; versions: string; current: string; data: string; lock: string; bin: string } => ({
-  root: `${home}/.melon-core`,
-  versions: `${home}/.melon-core/versions`,
-  current: `${home}/.melon-core/current`,
-  data: `${home}/.melon-core/data`,
-  lock: `${home}/.melon-core/.install.lock`,
-  bin: `${home}/.melon-core/current/bin/melon-core`,
+  root: `${home}/.melon-service`,
+  versions: `${home}/.melon-service/versions`,
+  current: `${home}/.melon-service/current`,
+  data: `${home}/.melon-service/data`,
+  lock: `${home}/.melon-service/.install.lock`,
+  bin: `${home}/.melon-service/current/bin/melon-service`,
 });
 
 export async function remoteStatus(host: string, plat: RemotePlatform, o: SshOptions = {}): Promise<RemoteStatus> {
@@ -266,7 +266,7 @@ export async function installRuntime(
   if (plat.os === "windows")
     throw new RpcError(
       "unavailable",
-      "automatic install over SSH is supported on Linux/macOS hosts; on Windows install melon-core from the release installer, then add the host again",
+      "automatic install over SSH is supported on Linux/macOS hosts; on Windows install melon-service from the release installer, then add the host again",
     );
   const p = remotePaths(plat.home);
   const dir = `${p.versions}/${art.version}-${art.sha256.slice(0, 12)}`;
@@ -326,12 +326,12 @@ export async function installRuntime(
     log("extracting");
     const ex = await sshExec(
       host,
-      `set -e; rm -rf ${q(dir)}.partial; mkdir -p ${q(dir)}.partial ${q(p.data)}; tar -xzf ${q(tmp)} -C ${q(dir)}.partial --strip-components=1; rm -f ${q(tmp)}; [ -x ${q(dir)}.partial/bin/melon-core ] || { echo MISSING-BIN >&2; exit 2; }; rm -rf ${q(dir)}; mv ${q(dir)}.partial ${q(dir)}`,
+      `set -e; rm -rf ${q(dir)}.partial; mkdir -p ${q(dir)}.partial ${q(p.data)}; tar -xzf ${q(tmp)} -C ${q(dir)}.partial --strip-components=1; rm -f ${q(tmp)}; [ -x ${q(dir)}.partial/bin/melon-service ] || { echo MISSING-BIN >&2; exit 2; }; rm -rf ${q(dir)}; mv ${q(dir)}.partial ${q(dir)}`,
       { ...o, timeoutMs: 120_000 },
     );
     if (ex.code !== 0) throw new RpcError("internal", `install failed on host: ${ex.stderr.trim().slice(-200)}`);
     log("verifying install manifest");
-    const mv = await sshExec(host, `${q(dir)}/bin/melon-core verify`, { ...o, timeoutMs: 120_000 });
+    const mv = await sshExec(host, `${q(dir)}/bin/melon-service verify`, { ...o, timeoutMs: 120_000 });
     if (mv.code !== 0) {
       await sshExec(host, `rm -rf ${q(dir)}`, o);
       throw new RpcError(
@@ -370,7 +370,7 @@ export async function startEphemeral(
   }
   throw new RpcError(
     "deadline_exceeded",
-    "the remote Core did not start within 30s (see ~/.melon-core/core.log on the host)",
+    "the remote Core did not start within 30s (see ~/.melon-service/core.log on the host)",
   );
 }
 
@@ -390,7 +390,7 @@ export async function stopEphemeral(
   return r.code === 0 && /stopped/.test(r.stdout);
 }
 
-/** Run `melon-core <args>` on the host from the active runtime. */
+/** Run `melon-service <args>` on the host from the active runtime. */
 export const remoteCli = (
   host: string,
   plat: RemotePlatform,

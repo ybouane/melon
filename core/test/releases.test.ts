@@ -18,7 +18,7 @@ const { compareVersions, downloadRuntime, isReleaseVersion, latestRuntime, relea
 const body = Buffer.from("pretend this is a tarball");
 const sha = createHash("sha256").update(body).digest("hex");
 const sign = (v: string, os: string, arch: string, digest = sha) =>
-  edSign(null, Buffer.from(`melon-core|${v}|${os}|${arch}|${digest}`), privateKey).toString("base64url");
+  edSign(null, Buffer.from(`melon-service|${v}|${os}|${arch}|${digest}`), privateKey).toString("base64url");
 
 let server: Server;
 let base = "";
@@ -51,17 +51,17 @@ test("Melon versions order by Chromium version, then suffix (none < a < z < aa)"
 
 test("a released runtime is returned only with a valid release signature", async () => {
   const v = "156.0.8078.47-a";
-  const entry = { version: v, url: `https://updates.melon.surf/melon-core/${v}/x.tgz`, size: body.length, sha256: sha };
-  served[`/v1/updates/melon-core/${v}?linux/x64`] = { ...entry, sig: sign(v, "linux", "x64") };
+  const entry = { version: v, url: `https://updates.melon.surf/melon-service/${v}/x.tgz`, size: body.length, sha256: sha };
+  served[`/v1/updates/melon-service/${v}?linux/x64`] = { ...entry, sig: sign(v, "linux", "x64") };
   const r = await releasedRuntime(v, "linux", "x64");
   assert.equal(r?.version, v);
   assert.equal(r?.os, "linux");
 
-  served[`/v1/updates/melon-core/${v}?linux/arm64`] = { ...entry, sig: sign(v, "linux", "x64") }; // signed for another arch
+  served[`/v1/updates/melon-service/${v}?linux/arm64`] = { ...entry, sig: sign(v, "linux", "x64") }; // signed for another arch
   await assert.rejects(() => releasedRuntime(v, "linux", "arm64"), /signature/);
-  served[`/v1/updates/melon-core/${v}?darwin/arm64`] = { ...entry, sig: "" };
+  served[`/v1/updates/melon-service/${v}?darwin/arm64`] = { ...entry, sig: "" };
   await assert.rejects(() => releasedRuntime(v, "darwin", "arm64"), /incomplete/);
-  served[`/v1/updates/melon-core/${v}?darwin/x64`] = { ...entry, url: "http://evil.example/x.tgz", sig: sign(v, "darwin", "x64") };
+  served[`/v1/updates/melon-service/${v}?darwin/x64`] = { ...entry, url: "http://evil.example/x.tgz", sig: sign(v, "darwin", "x64") };
   await assert.rejects(() => releasedRuntime(v, "darwin", "x64"), /incomplete/, "only https downloads");
 
   assert.equal(await releasedRuntime("156.0.8078.99", "linux", "x64"), null, "unreleased version");
@@ -70,7 +70,7 @@ test("a released runtime is returned only with a valid release signature", async
 
 test("latest lookups and verified downloads", async () => {
   const v = "156.0.8078.48";
-  served[`/v1/updates/melon-core/latest?linux/x64`] = { version: v, url: `${base}/file.tgz`.replace("http:", "https:"), size: body.length, sha256: sha, sig: sign(v, "linux", "x64") };
+  served[`/v1/updates/melon-service/latest?linux/x64`] = { version: v, url: `${base}/file.tgz`.replace("http:", "https:"), size: body.length, sha256: sha, sig: sign(v, "linux", "x64") };
   const r = await latestRuntime("linux", "x64");
   assert.equal(r?.version, v);
   const cache = mkdtempSync(join(tmpdir(), "melon-rel-"));

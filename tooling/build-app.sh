@@ -285,23 +285,23 @@ fi
 
 # ── Bundle the Core + web tools (official builds, or MELON_BUNDLE_CORE=1) ───────────────────────────────────────
 # A dev build runs the repo's core/dist with the system Node. A distributed app can't: it carries a self-contained
-# melon-core runtime (official Node + the Core + its native addons, from tooling/package-core.mjs) in
-# Resources/melon-core and the built web tools in Resources/webapp. Pass MELON_CORE_ARTIFACT=<melon-core-…-darwin-*.tar.gz>
+# melon-service runtime (official Node + the Core + its native addons, from tooling/package-core.mjs) in
+# Resources/melon-service and the built web tools in Resources/webapp. Pass MELON_CORE_ARTIFACT=<melon-service-…-darwin-*.tar.gz>
 # to embed an artifact that is already built (the release script does), otherwise one is built for this Mac.
 BUNDLED_CORE=0
 if [ "${MELON_BUNDLE_CORE:-${MELON_OFFICIAL:-0}}" = "1" ]; then
   ART="${MELON_CORE_ARTIFACT:-}"
   if [ -z "$ART" ]; then
-    echo "==> packaging melon-core $APP_VERSION for this Mac"
+    echo "==> packaging melon-service $APP_VERSION for this Mac"
     PACK_OUT="$(mktemp -d)"
     MELON_CORE_VERSION="$APP_VERSION" node "$ROOT/tooling/package-core.mjs" --out "$PACK_OUT" >/dev/null
-    ART="$(ls "$PACK_OUT"/melon-core-*-darwin-*.tar.gz | head -1)"
+    ART="$(ls "$PACK_OUT"/melon-service-*-darwin-*.tar.gz | head -1)"
   fi
-  [ -f "$ART" ] || { echo "error: no melon-core artifact at $ART"; exit 1; }
+  [ -f "$ART" ] || { echo "error: no melon-service artifact at $ART"; exit 1; }
   [ -f "$ROOT/apps/browser-chrome/dist/index.html" ] || { echo "error: build the web tools first (cd apps/browser-chrome && npm run build)"; exit 1; }
   echo "==> bundling $(basename "$ART") + web tools"
-  mkdir -p "$APP/Contents/Resources/melon-core"
-  tar -xzf "$ART" -C "$APP/Contents/Resources/melon-core" --strip-components=1
+  mkdir -p "$APP/Contents/Resources/melon-service"
+  tar -xzf "$ART" -C "$APP/Contents/Resources/melon-service" --strip-components=1
   cp -R "$ROOT/apps/browser-chrome/dist" "$APP/Contents/Resources/webapp"
   find "$APP/Contents/Resources" -name '._*' -delete
   BUNDLED_CORE=1
@@ -365,7 +365,7 @@ if [ "$BUNDLED_CORE" = "1" ]; then
       if [ "$RELEASE" = "1" ]; then codesign --force "${RT[@]}" --entitlements "$ENT_NODE" --sign "$SIGN_ID" "$f"
       else codesign --force --sign "$SIGN_ID" --timestamp=none "$f" 2>/dev/null || true; fi
     fi
-  done < <(find "$APP/Contents/Resources/melon-core" -type f \( -perm -u+x -o -name '*.node' -o -name '*.dylib' \) -print0)
+  done < <(find "$APP/Contents/Resources/melon-service" -type f \( -perm -u+x -o -name '*.node' -o -name '*.dylib' \) -print0)
 fi
 if [ "$RELEASE" = "1" ]; then
   # A managed (com.apple.developer.*) entitlement without a provisioning profile that grants it gets the app killed

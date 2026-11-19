@@ -323,7 +323,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
       invite,
       resumeFromSeq: this.rec.lastSeq,
       epoch: this.rec.epoch,
-      clientName: "melon-core",
+      clientName: "melon-service",
       app: this.lc.coreVersion,
       connectTimeoutMs: Math.max(8000, this.lc.timings.probeTimeoutMs * 2),
     });
@@ -334,7 +334,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   }
 
   /**
-   * Administrative enrollment over SSH: `melon-core pair --new-device --bind <this device's key>` on the host returns a
+   * Administrative enrollment over SSH: `melon-service pair --new-device --bind <this device's key>` on the host returns a
    * pre-approved, single-use invitation bound to this key, plus the server's identity (read over the same SSH channel —
    * SSH is the trust root for first contact and recovery).
    */
@@ -584,7 +584,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     // turns: with work in flight the old one keeps serving and the switch happens on a later connect.
     if (st.running && st.instance && st.version && st.instance.version !== st.version && compareVersions(st.instance.version, st.version) < 0) {
       if (st.busy) {
-        this.log("info", `melon-core ${st.version} is installed; restart deferred while ${st.busy} agent turn(s) run on ${host}`);
+        this.log("info", `melon-service ${st.version} is installed; restart deferred while ${st.busy} agent turn(s) run on ${host}`);
       } else if (await this.restartRemote(host, plat, o, st)) {
         st = await remoteStatus(host, plat, o);
       }
@@ -640,23 +640,23 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
       try {
         released = await this.lc.releasedRuntime(want, plat.os, plat.arch);
       } catch (e) {
-        this.log("warn", `release lookup for melon-core ${want} failed: ${(e as Error).message}`);
+        this.log("warn", `release lookup for melon-service ${want} failed: ${(e as Error).message}`);
       }
       if (released) art = { ...released, path: "" };
     }
     if (!art && !usable) art = findArtifact(plat, this.lc.artifactDirs);
     if (!art) {
       if (usable) {
-        this.log("warn", `no melon-core ${want} for ${plat.os}/${plat.arch}; keeping the host's current runtime`);
+        this.log("warn", `no melon-service ${want} for ${plat.os}/${plat.arch}; keeping the host's current runtime`);
         return false;
       }
       throw new RpcError(
         "unavailable",
-        `no melon-core runtime for ${plat.os}/${plat.arch} is available; build it with tooling/package-core.mjs or set MELON_RUNTIME_DIR`,
+        `no melon-service runtime for ${plat.os}/${plat.arch} is available; build it with tooling/package-core.mjs or set MELON_RUNTIME_DIR`,
         { kind: "no-artifact" },
       );
     }
-    this.log("info", `installing melon-core ${art.version} on ${host}${art.url ? " (host downloads the release)" : ""}`);
+    this.log("info", `installing melon-service ${art.version} on ${host}${art.url ? " (host downloads the release)" : ""}`);
     try {
       await installRuntime(host, plat, art, progress);
     } catch (e) {
@@ -674,11 +674,11 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     const me = this.lc.device.publicKey.slice(0, 16);
     this.setStep("Restarting Melon on the server");
     if (inst.managedBy === "service") {
-      this.log("info", `restarting the melon-core service on ${host} onto ${st.version}`);
+      this.log("info", `restarting the melon-service service on ${host} onto ${st.version}`);
       const r = await remoteCli(host, plat, ["service", "restart"], o);
       if (r.code !== 0) return false;
     } else if (inst.managedBy === "ephemeral" && inst.launchedBy === me) {
-      this.log("info", `restarting the temporary melon-core on ${host} onto ${st.version}`);
+      this.log("info", `restarting the temporary melon-service on ${host} onto ${st.version}`);
       await stopEphemeral(host, plat, me, o);
     } else {
       return false; // someone else's process: never stopped on our say-so
@@ -691,7 +691,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     return true;
   }
 
-  /** Used by the supervisor right after first install: run `melon-core <args>` on the host. */
+  /** Used by the supervisor right after first install: run `melon-service <args>` on the host. */
   async remote(args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
     const host = this.rec.sshHost;
     if (!host) throw new RpcError("invalid_params", "not an ssh environment");

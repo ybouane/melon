@@ -1,10 +1,10 @@
 /**
- * Background-service management for `melon-core`:
+ * Background-service management for `melon-service`:
  *   Linux    systemd USER unit (+ `loginctl enable-linger` so it outlives logout, when permitted)
  *   macOS    launchd LaunchAgent (runs in the user's login session; see docs/MELON-REMOTE.md for the boot-time variant)
  *   Windows  Windows Service via WinSW (a real SCM service host) under an explicit user identity, or a per-user
  *            Scheduled Task at logon when service credentials are not supplied
- * The service runs the stable `current/bin/melon-core` path, so an upgrade (atomic symlink flip) takes effect on the
+ * The service runs the stable `current/bin/melon-service` path, so an upgrade (atomic symlink flip) takes effect on the
  * next restart while identity, config, devices, projects and agent sessions (all under the DATA home) are untouched.
  */
 import { execFile } from "node:child_process";
@@ -27,8 +27,8 @@ const run = async (cmd: string, args: string[], timeout = 30_000): Promise<{ ok:
 };
 
 export type ServiceAction = "install" | "uninstall" | "start" | "stop" | "restart" | "status";
-export const SERVICE_NAME = "melon-core";
-export const LAUNCHD_LABEL = "dev.melon.core";
+export const SERVICE_NAME = "melon-service";
+export const LAUNCHD_LABEL = "dev.melon.service";
 export const DEFAULT_SERVICE_PORT = 43117;
 
 export interface ServiceSpec {
@@ -47,8 +47,8 @@ export interface ServiceSpec {
 export function resolveLauncher(): { bin: string; prefixArgs: string[] } {
   const env = process.env.MELON_CORE_BIN;
   if (env) return { bin: env.replace(/\/versions\/[^/]+\/bin\//, "/current/bin/"), prefixArgs: [] };
-  const m = /^(.*\/\.melon-core)\/versions\/[^/]+\//.exec(process.argv[1] ?? "");
-  if (m) return { bin: `${m[1]}/current/bin/melon-core`, prefixArgs: [] };
+  const m = /^(.*\/\.melon-service)\/versions\/[^/]+\//.exec(process.argv[1] ?? "");
+  if (m) return { bin: `${m[1]}/current/bin/melon-service`, prefixArgs: [] };
   return { bin: process.execPath, prefixArgs: [process.argv[1] ?? ""] };
 }
 

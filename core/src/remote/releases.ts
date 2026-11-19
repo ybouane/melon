@@ -1,7 +1,7 @@
 /**
- * Released melon-core runtimes, as Melon Cloud lists them (served from updates.melon.surf).
+ * Released melon-service runtimes, as Melon Cloud lists them (served from updates.melon.surf).
  *
- * melon-core is released together with the Melon app and carries the app's version (the Chromium version plus an
+ * melon-service is released together with the Melon app and carries the app's version (the Chromium version plus an
  * optional letter suffix: 156.0.8078.47, 156.0.8078.47-a, …). As in T3 Code, a client pins every remote host to the
  * runtime of its own version: on connect, a host running an older one is moved to the client's. The cloud only says
  * where an artifact is; nothing is installed unless its Ed25519 release signature verifies against the pinned key.
@@ -31,7 +31,7 @@ async function lookup(path: string, os: string, arch: string, extra: Record<stri
   const feed = releaseFeed();
   if (!feed || !RELEASE_PUBKEY) return null; // without a pinned key no downloaded runtime is trusted
   const q = new URLSearchParams({ os, arch, ...extra });
-  const res = await fetch(`${feed}/v1/updates/melon-core/${path}?${q}`, {
+  const res = await fetch(`${feed}/v1/updates/melon-service/${path}?${q}`, {
     headers: { accept: "application/json" },
     signal: AbortSignal.timeout(15_000),
   });
@@ -44,7 +44,7 @@ async function lookup(path: string, os: string, arch: string, extra: Record<stri
     version: r.version,
     os,
     arch,
-    path: r.url.split("/").pop() ?? `melon-core-${r.version}-${os}-${arch}.tar.gz`,
+    path: r.url.split("/").pop() ?? `melon-service-${r.version}-${os}-${arch}.tar.gz`,
     sha256: r.sha256,
     sig: r.sig,
     url: r.url,
@@ -58,7 +58,7 @@ async function lookup(path: string, os: string, arch: string, extra: Record<stri
 export const releasedRuntime = (version: string, os: string, arch: string): Promise<ReleasedRuntime | null> =>
   isReleaseVersion(version) ? lookup(encodeURIComponent(version), os, arch) : Promise.resolve(null);
 
-/** The newest released runtime on a channel (`melon-core update --latest` on a headless host). */
+/** The newest released runtime on a channel (`melon-service update --latest` on a headless host). */
 export const latestRuntime = (os: string, arch: string, channel = "stable"): Promise<ReleasedRuntime | null> =>
   lookup("latest", os, arch, { channel });
 
@@ -74,7 +74,7 @@ const fileSha256 = (p: string): Promise<string> =>
 /** Download a released artifact into `cacheDir` (reused while its checksum holds) and return its local path. */
 export async function downloadRuntime(r: ReleasedRuntime, cacheDir: string): Promise<string> {
   mkdirSync(cacheDir, { recursive: true });
-  const dest = join(cacheDir, `melon-core-${r.version}-${r.os}-${r.arch}.tar.gz`);
+  const dest = join(cacheDir, `melon-service-${r.version}-${r.os}-${r.arch}.tar.gz`);
   if (existsSync(dest) && (await fileSha256(dest)) === r.sha256) return dest;
   const part = `${dest}.part-${process.pid}`;
   try {
