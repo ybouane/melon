@@ -20,7 +20,7 @@ import type { RemoteRuntime } from "../remote/runtime.js";
 import type { RemoteClientHandlers } from "../remote/clientHandlers.js";
 import { accountId as cloudAccountId, registerServer, setCloudBuild } from "../remote/cloud.js";
 import { seal } from "../secure/hpke.js";
-import { leaseKey } from "../secure/vault.js";
+import { envelopeStatement, leaseKey, openEnvelope } from "../secure/vault.js";
 import { canon } from "../secure/session.js";
 import { fromB64u } from "../remote/crypto.js";
 import type { SignedServerEndpoint } from "../remote/endpoint.js";
@@ -160,6 +160,21 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
       }
     },
     "remote.pendingRevocations": () => client?.pendingRevocations?.() ?? [],
+
+    // ── Vault (docs/SYNC-E2E.md): this device's private keys stay in the Core; the shell asks for exactly two things.
+    /** Open the account keyring sealed to THIS device (its X25519 key). Null when it isn't for this device. */
+    "vault.openEnvelope": (p: { sealed: string; accountId: string; deviceId: string; epoch: number }) => {
+      const dev = client?.deviceIdentity as ({ encPrivateKey?: () => Buffer } | undefined);
+      if (!dev?.encPrivateKey) throw new RpcError("unavailable", "no device identity");
+      return { keyring: openEnvelope(String(p.sealed ?? ""), dev.encPrivateKey(), String(p.accountId ?? ""), String(p.deviceId ?? ""), Number(p.epoch)) };
+    },
+    /** Sign an envelope statement as THIS device (the only thing this signs: a fixed-format statement it builds itself). */
+    "vault.signEnvelope": (p: { accountId: string; deviceId: string; epoch: number; sealed: string; issuer: string }) => {
+      const dev = client?.deviceIdentity;
+      if (!dev) throw new RpcError("unavailable", "no device identity");
+      if (!Number.isSafeInteger(p.epoch) || p.epoch < 1) throw new RpcError("invalid_params", "epoch");
+      return { sig: dev.sign(Buffer.from(envelopeStatement(String(p.accountId), String(p.deviceId), p.epoch, String(p.sealed), String(p.issuer)))) };
+    },
     "remote.discovery": async ({ cloud }: { cloud: { url: string; serverToken: string; leaseKey?: string } | null }) => ({ publishing: await need().setCloudDiscovery(cloud) }),
     "remote.revokeSpaceAccess": (p: { spaceId: string; deviceIds?: string[] }) => need().revokeSpaceAccess(p, actor(p)),
 

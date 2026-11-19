@@ -9,6 +9,6 @@ export interface RemoteClientHandlers {
   queueRevocation?(envId: string, r: { spaceId: string; edPub?: string }): void;
   pendingRevocations?(): { environmentId: string; name: string; spaceId: string; edPub?: string; at: number }[];
   /** This device's identity (signs grants it issues). */
-  readonly deviceIdentity?: { id: string; publicKey: string; sign(m: string | Buffer): string };
+  readonly deviceIdentity?: { id: string; publicKey: string; sign(m: string | Buffer): string; encPrivateKey?: () => Buffer };
   dispose(): void | Promise<void>;
 }

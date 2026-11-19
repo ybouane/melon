@@ -23,7 +23,14 @@ export type Principal =
 /** Methods only the local shell may call: they mint/revoke trust for OTHER devices or hand over cloud credentials. */
 /** (A desktop that enrolled a server over SSH holds `*` there, so it may manage that server's tunnel, publishing and
  *  per-Space revocation remotely; phones never hold `admin`.) */
-export const LOCAL_ONLY_METHODS: ReadonlySet<string> = new Set(["remote.cloudSession", "remote.issueGrant", "remote.revokeGrant", "remote.pendingRevocations"]);
+export const LOCAL_ONLY_METHODS: ReadonlySet<string> = new Set([
+  "remote.cloudSession",
+  "remote.issueGrant",
+  "remote.revokeGrant",
+  "remote.pendingRevocations",
+  "vault.openEnvelope",
+  "vault.signEnvelope",
+]);
 
 const PREFIX_SCOPE: Record<string, Scope> = {
   spaces: "spaces",

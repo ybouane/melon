@@ -346,6 +346,9 @@ export interface RpcMethods {
   };
   /** Revoke on the server (not just in the cloud). `pending:true` = server unreachable; applied on the next connect. */
   "remote.revokeGrant": { params: { spaceId: string; edPub?: string }; result: { revoked: string[]; pending: boolean } };
+  /** Vault (SYNC-E2E): open the keyring sealed to this device / sign an envelope statement as this device. Local shell only. */
+  "vault.openEnvelope": { params: { sealed: string; accountId: string; deviceId: string; epoch: number }; result: { keyring: unknown | null } };
+  "vault.signEnvelope": { params: { accountId: string; deviceId: string; epoch: number; sealed: string; issuer: string }; result: { sig: string } };
   /** This installation's device identity (public parts): what the shell registers with Melon Cloud. */
   "remote.deviceIdentity": { params: Record<string, never>; result: { clientId: string; publicKey: string; encPublicKey: string; name: string; regenerated?: { previousPublicKey: string; at: number } } };
   "remote.pendingRevocations": {
