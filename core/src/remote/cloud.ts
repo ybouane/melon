@@ -13,7 +13,7 @@
 import { createHmac } from "node:crypto";
 import { RpcError } from "@melon/rpc-protocol";
 import type { DiscoveryProvider, LeaseSink } from "./discovery.js";
-import type { SignedServerEndpoint } from "./endpoint.js";
+import { openSealedLease, sealLease, type SignedServerEndpoint } from "./endpoint.js";
 
 let buildOverride: { version: string; key: string } | null = null;
 /** The shell hands its build proof over RPC so it never lands in process.env (which every terminal and agent inherits). */
@@ -60,11 +60,17 @@ export class CloudDiscovery implements DiscoveryProvider {
     private readonly base: string,
     private readonly token: () => Promise<string> | string,
     private readonly f: typeof fetch = fetch,
+    /** The per-server lease key (from the account keyring's discovery key) to open sealed addresses. */
+    private readonly leaseKeyFor?: (serverId: string) => Buffer | null,
   ) {}
 
   async resolve(serverId: string): Promise<SignedServerEndpoint | null> {
     try {
       const j = await api<{ lease: SignedServerEndpoint | null }>(this.base, "GET", `/v1/servers/${encodeURIComponent(serverId)}/endpoint`, await this.token(), undefined, this.f);
+      if (j.lease?.box) {
+        const key = this.leaseKeyFor?.(serverId);
+        return key ? openSealedLease(j.lease, key) : null;
+      }
       return j.lease ?? null;
     } catch (e) {
       if ((e as RpcError).code === "not_found") return null;
@@ -79,10 +85,13 @@ export class CloudLeaseSink implements LeaseSink {
     private readonly base: string,
     private readonly serverToken: string,
     private readonly f: typeof fetch = fetch,
+    /** This server's own lease key: when set, addresses are published sealed so Melon Cloud never sees them. */
+    private readonly seal?: { key: Buffer; sign: (m: string) => string },
   ) {}
 
   async publish(lease: SignedServerEndpoint): Promise<void> {
-    await api(this.base, "PUT", `/v1/servers/${encodeURIComponent(lease.serverId)}/endpoint`, this.serverToken, lease, this.f);
+    const body = this.seal ? sealLease(this.seal.sign, lease, this.seal.key) : lease;
+    await api(this.base, "PUT", `/v1/servers/${encodeURIComponent(lease.serverId)}/endpoint`, this.serverToken, body, this.f);
   }
   async unpublish(serverId: string): Promise<void> {
     await api(this.base, "DELETE", `/v1/servers/${encodeURIComponent(serverId)}/endpoint`, this.serverToken, undefined, this.f);

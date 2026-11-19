@@ -29,6 +29,7 @@ import type { EnvironmentClient } from "./connection.js";
 import { CacheDiscovery, type DiscoveryProvider } from "./discovery.js";
 import { parsePairLink } from "./pairlink.js";
 import { CloudDiscovery, accountId as cloudAccountId, registerServer } from "./cloud.js";
+import { leaseKey } from "../secure/vault.js";
 import { loadOrCreateDevice, type DeviceIdentity } from "./device.js";
 import { DEFAULT_TIMINGS, EnvironmentLink, type EnvRecord, type LinkContext, type LinkTimings } from "./link.js";
 import { NetworkWatcher, classifyUrl, defaultPriority } from "./routes.js";
@@ -101,11 +102,14 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   }
 
   /** The app's Melon Cloud session (official builds), or null (signed out / sync off / self-built). */
-  private cloud: { base: string; token: string; account?: string } | null = null;
-  setCloud(c: { base: string; token: string } | null): void {
-    const changed = c?.base !== this.cloud?.base || c?.token !== this.cloud?.token;
+  private cloud: { base: string; token: string; account?: string; discoveryKey?: Buffer | null } | null = null;
+  setCloud(c: { base: string; token: string; discoveryKey?: Buffer | null } | null): void {
+    const changed = c?.base !== this.cloud?.base || c?.token !== this.cloud?.token || !!c?.discoveryKey !== !!this.cloud?.discoveryKey;
     this.cloud = c ? { ...c, account: c.base === this.cloud?.base ? this.cloud?.account : undefined } : null;
-    this.setResolvers(c ? [new CloudDiscovery(c.base, () => this.cloud?.token ?? "")] : []);
+    // Addresses in Melon Cloud are sealed with a per-server key derived from the account keyring's discovery key.
+    const lk = (sid: string) => (this.cloud?.discoveryKey ? leaseKey(this.cloud.discoveryKey, sid) : null);
+    this.discovery.leaseKeyFor = c ? lk : null;
+    this.setResolvers(c ? [new CloudDiscovery(c.base, () => this.cloud?.token ?? "", fetch, lk)] : []);
     if (changed) for (const id of this.links.keys()) void this.syncServerDiscovery(id);
   }
   async cloudAccount(): Promise<string> {
@@ -125,16 +129,20 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     if (!rec?.serverId || !c || c.closed) return;
     const synced = (await this.ctx.store.listSpaces()).some((s) => s.folder?.environmentId === envId && s.sync?.enabled !== false);
     try {
-      if (synced && this.cloud && rec.cloudPublishing !== this.cloud.base) {
+      // (Again when the account's discovery key shows up, so the server switches to sealed addresses.)
+      if (synced && this.cloud && (rec.cloudPublishing !== this.cloud.base || (!!this.cloud.discoveryKey && !rec.cloudSealed))) {
         const a = await c.call<{ serverId: string; edPub: string; issuedAt: number; signature: string }>("remote.attest", { accountId: await this.cloudAccount() });
         if (a.serverId !== rec.serverId || a.edPub !== rec.edPub) throw new RpcError("environment_mismatch", "attestation from a different server");
         const { serverToken } = await registerServer(this.cloud.base, this.cloud.token, { ...a, name: rec.name });
-        await c.call("remote.discovery", { cloud: { url: this.cloud.base, serverToken } });
+        const lk = this.cloud.discoveryKey ? leaseKey(this.cloud.discoveryKey, rec.serverId).toString("base64url") : undefined;
+        await c.call("remote.discovery", { cloud: { url: this.cloud.base, serverToken, ...(lk ? { leaseKey: lk } : {}) } });
         rec.cloudPublishing = this.cloud.base;
+        rec.cloudSealed = !!lk;
         this.save();
       } else if (!synced && rec.cloudPublishing) {
         await c.call("remote.discovery", { cloud: null });
         rec.cloudPublishing = undefined;
+        rec.cloudSealed = undefined;
         this.save();
       }
     } catch (e) {

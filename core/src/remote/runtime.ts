@@ -260,11 +260,11 @@ export class RemoteRuntime {
    * credential is kept in the secret store so a restarted service keeps publishing; it can only update this server's
    * endpoint record.
    */
-  async setCloudDiscovery(cloud: { url: string; serverToken: string } | null): Promise<string[]> {
+  async setCloudDiscovery(cloud: { url: string; serverToken: string; leaseKey?: string } | null): Promise<string[]> {
     if (cloud) {
       if (!/^https:\/\//.test(cloud.url) && !/^http:\/\/(127\.0\.0\.1|localhost)/.test(cloud.url)) throw new RpcError("invalid_params", "cloud url must be https");
       setSecret(this.ctx.config.home, CLOUD_SECRET, JSON.stringify(cloud));
-      await this.setCloudSink(new CloudLeaseSink(cloud.url, cloud.serverToken));
+      await this.setCloudSink(this.sinkFor(cloud));
       this.saveSettings({ ...this.settings, publish: true });
     } else {
       await this.setCloudSink(null);
@@ -275,13 +275,18 @@ export class RemoteRuntime {
     return this.publisher.sinkNames;
   }
 
+  /** With this server's lease key (from the owner's account), addresses are published sealed: Melon Cloud never sees them. */
+  private sinkFor(c: { url: string; serverToken: string; leaseKey?: string }): CloudLeaseSink {
+    const key = c.leaseKey ? Buffer.from(c.leaseKey, "base64url") : null;
+    return new CloudLeaseSink(c.url, c.serverToken, fetch, key && key.length === 32 ? { key, sign: (m) => this.identity.sign(m) } : undefined);
+  }
+
   private restoreCloudSink(): void {
     if (!this.settings.publish || this.cloudSink) return;
     try {
       const raw = getSecret(this.ctx.config.home, CLOUD_SECRET);
       if (raw) {
-        const c = JSON.parse(raw) as { url: string; serverToken: string };
-        void this.setCloudSink(new CloudLeaseSink(c.url, c.serverToken));
+        void this.setCloudSink(this.sinkFor(JSON.parse(raw) as { url: string; serverToken: string; leaseKey?: string }));
       }
     } catch (e) {
       logWarn("remote", "couldn't restore cloud publishing", e);

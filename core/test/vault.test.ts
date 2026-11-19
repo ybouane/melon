@@ -147,3 +147,26 @@ test("shared vectors match (deterministic parts) and open (envelope)", () => {
   assert.equal(lk.toString("base64url"), v.lease.leaseKey);
   assert.deepEqual(sealLeaseUrls(lk, v.lease.serverId, v.lease.generation, v.lease.urls, Buffer.from(v.lease.nonce, "base64url")), v.lease.box);
 });
+
+test("sealed leases: the cloud gets no addresses, a device with the key gets a lease that verifies; a forged box doesn't", async () => {
+  const { generateEd25519, signMessage } = await import("../src/remote/crypto.js");
+  const { signLease, sealLease, openSealedLease, checkLease } = await import("../src/remote/endpoint.js");
+  const { serverIdOf } = await import("../src/secure/session.js");
+  const ed = generateEd25519();
+  const sid = serverIdOf(ed.publicKey);
+  const sign = (m: string) => signMessage(ed.privateKeyPem, m);
+  const key = leaseKey(randomBytes(32), sid);
+  const plain = signLease(sign, sid, 5, [{ kind: "tunnel", url: "wss://p-q.trycloudflare.com" }]);
+  const sealed = sealLease(sign, plain, key);
+  assert.ok(!JSON.stringify(sealed).includes("trycloudflare"));
+  const opened = openSealedLease(sealed, key)!;
+  assert.deepEqual(opened.urls, plain.urls);
+  assert.deepEqual(checkLease(opened, ed.publicKey, undefined, Date.now(), key), { ok: true });
+  assert.equal(checkLease(opened, ed.publicKey).ok, false, "a sealed lease never verifies without the key");
+  assert.equal(openSealedLease(sealed, randomBytes(32)), null, "another key");
+  // A cloud swapping in its own box (without the key) can't produce one that opens.
+  const evil = { ...sealed, box: sealLeaseUrls(randomBytes(32), sid, 5, [{ kind: "tunnel", url: "wss://evil.trycloudflare.com" }]) };
+  assert.equal(openSealedLease(evil, key), null);
+  // Forged urls next to a genuine box: refused, the urls must be exactly what the box opens to.
+  assert.equal(checkLease({ ...sealed, urls: [{ kind: "tunnel", url: "wss://evil.trycloudflare.com" }] }, ed.publicKey, undefined, Date.now(), key).ok, false);
+});

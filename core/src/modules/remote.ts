@@ -20,6 +20,7 @@ import type { RemoteRuntime } from "../remote/runtime.js";
 import type { RemoteClientHandlers } from "../remote/clientHandlers.js";
 import { accountId as cloudAccountId, registerServer, setCloudBuild } from "../remote/cloud.js";
 import { seal } from "../secure/hpke.js";
+import { leaseKey } from "../secure/vault.js";
 import { canon } from "../secure/session.js";
 import { fromB64u } from "../remote/crypto.js";
 import type { SignedServerEndpoint } from "../remote/endpoint.js";
@@ -78,7 +79,7 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
     "remote.attest": ({ accountId }: { accountId: string }) => need().attest(accountId),
     /** The app's Melon Cloud session: discovery for every server, and publishing for this machine while it serves a
      *  synced Space (`publishLocal`). Signing out stops both. */
-    "remote.cloudSession": async (p: { url: string; accessToken: string; version: string; buildKey?: string; publishLocal: boolean } | { signedOut: true }) => {
+    "remote.cloudSession": async (p: { url: string; accessToken: string; version: string; buildKey?: string; publishLocal: boolean; discoveryKey?: string } | { signedOut: true }) => {
       if ("signedOut" in p) {
         client?.setCloud?.(null);
         if (runtime?.settings.publish) await runtime.setCloudDiscovery(null);
@@ -86,13 +87,15 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
       }
       if (p.buildKey) setCloudBuild({ version: String(p.version ?? ""), key: p.buildKey });
       const base = new URL(p.url).origin;
-      client?.setCloud?.({ base, token: p.accessToken });
+      const dk = p.discoveryKey ? Buffer.from(p.discoveryKey, "base64url") : null;
+      const discoveryKey = dk && dk.length === 32 ? dk : null;
+      client?.setCloud?.({ base, token: p.accessToken, discoveryKey });
       let publishing: string[] = runtime?.publisher.sinkNames ?? [];
       const r = runtime;
       if (r && p.publishLocal && !r.settings.publish) {
         const a = r.attest(await cloudAccountId(base, p.accessToken));
         const { serverToken } = await registerServer(base, p.accessToken, { ...a, name: r.identity.file.name });
-        publishing = await r.setCloudDiscovery({ url: base, serverToken });
+        publishing = await r.setCloudDiscovery({ url: base, serverToken, ...(discoveryKey ? { leaseKey: leaseKey(discoveryKey, r.identity.serverId).toString("base64url") } : {}) });
       } else if (r && !p.publishLocal && r.settings.publish) publishing = await r.setCloudDiscovery(null);
       return { discovery: true, publishing };
     },
@@ -157,7 +160,7 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
       }
     },
     "remote.pendingRevocations": () => client?.pendingRevocations?.() ?? [],
-    "remote.discovery": async ({ cloud }: { cloud: { url: string; serverToken: string } | null }) => ({ publishing: await need().setCloudDiscovery(cloud) }),
+    "remote.discovery": async ({ cloud }: { cloud: { url: string; serverToken: string; leaseKey?: string } | null }) => ({ publishing: await need().setCloudDiscovery(cloud) }),
     "remote.revokeSpaceAccess": (p: { spaceId: string; deviceIds?: string[] }) => need().revokeSpaceAccess(p, actor(p)),
 
     "devices.list": () => withOnline(),

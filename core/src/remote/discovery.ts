@@ -112,6 +112,9 @@ export class CacheDiscovery implements DiscoveryProvider {
   private listeners = new Map<string, Set<(l: SignedServerEndpoint) => void>>();
   private file: string;
 
+  /** The per-server lease key, when the account keyring is known: sealed leases verify only with it. */
+  leaseKeyFor: ((serverId: string) => Buffer | null) | null = null;
+
   constructor(home: string) {
     this.file = join(home, "environment", "endpoints.json");
     try {
@@ -134,7 +137,8 @@ export class CacheDiscovery implements DiscoveryProvider {
   offer(edPub: string, lease: unknown, now = Date.now()): string | null {
     const l = lease as SignedServerEndpoint;
     const have = l && typeof l.serverId === "string" ? this.map[l.serverId] : undefined;
-    const chk = checkLease(lease, edPub, have ? { generation: have.lease.generation, issuedAt: have.lease.issuedAt } : undefined, now);
+    const key = l && typeof l.serverId === "string" ? (this.leaseKeyFor?.(l.serverId) ?? null) : null;
+    const chk = checkLease(lease, edPub, have ? { generation: have.lease.generation, issuedAt: have.lease.issuedAt } : undefined, now, key);
     if (!chk.ok) return chk.reason;
     this.map[l.serverId] = { edPub, lease: l };
     this.save();

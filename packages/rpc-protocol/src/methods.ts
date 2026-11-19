@@ -334,7 +334,7 @@ export interface RpcMethods {
   /** Local shell only: the app's Melon Cloud session (official builds). Enables cloud discovery of servers and, while a
    *  synced Space uses them, registering and publishing their addresses. `null` = signed out / sync off. */
   "remote.cloudSession": {
-    params: { url: string; accessToken: string; version: string; buildKey?: string; publishLocal: boolean } | { signedOut: true };
+    params: { url: string; accessToken: string; version: string; buildKey?: string; publishLocal: boolean; discoveryKey?: string } | { signedOut: true };
     result: { discovery: boolean; publishing: string[] };
   };
 
@@ -365,7 +365,7 @@ export interface RpcMethods {
   "remote.attest": { params: { accountId: string }; result: { serverId: string; edPub: string; issuedAt: number; signature: string } };
   /** Publish this server's leases to Melon Cloud with a server-scoped credential, or stop (`cloud: null`). */
   "remote.discovery": {
-    params: { cloud: { url: string; serverToken: string } | null };
+    params: { cloud: { url: string; serverToken: string; leaseKey?: string } | null };
     result: { publishing: string[] };
   };
   /** Remove a Space from the given devices (every Space-restricted device when omitted). A device left with no

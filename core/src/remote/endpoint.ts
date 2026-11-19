@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { join } from "node:path";
 import { verifyMessage } from "./crypto.js";
 import { canon, serverIdOf } from "../secure/session.js";
+import { openLeaseUrls, sealLeaseUrls } from "../secure/vault.js";
 
 export type EndpointKind = "tunnel" | "direct";
 export interface EndpointUrl {
@@ -24,13 +25,16 @@ export interface SignedServerEndpoint {
   issuedAt: number;
   expiresAt: number;
   urls: EndpointUrl[];
+  /** Published through Melon Cloud: the addresses sealed with the server's lease key (SYNC-E2E §6). The signature covers
+   *  `box` (not `urls`); a device holding the account keyring opens it and fills `urls`. */
+  box?: { n: string; c: string };
   sig: string;
 }
 
 export const LEASE_TTL_MS = 2 * 3600_000;
 export const LEASE_REFRESH_MS = 30 * 60_000;
 
-const leaseMessage = (l: Omit<SignedServerEndpoint, "sig">): string => `melon-endpoint/1\n${canon(l)}`;
+const leaseMessage = (l: Partial<Omit<SignedServerEndpoint, "sig">>): string => `melon-endpoint/1\n${canon(l)}`;
 
 export function signLease(
   sign: (m: string) => string,
@@ -42,6 +46,25 @@ export function signLease(
 ): SignedServerEndpoint {
   const body = { v: 1 as const, serverId, generation, issuedAt: now, expiresAt: now + ttlMs, urls };
   return { ...body, sig: sign(leaseMessage(body)) };
+}
+
+/** The same lease with its addresses sealed for Melon Cloud (the signature then covers `box`, not `urls`). */
+export function sealLease(
+  sign: (m: string) => string,
+  lease: SignedServerEndpoint,
+  key: Buffer,
+): Omit<SignedServerEndpoint, "urls"> & { urls?: undefined } {
+  const box = sealLeaseUrls(key, lease.serverId, lease.generation, lease.urls);
+  const body = { v: 1 as const, serverId: lease.serverId, generation: lease.generation, issuedAt: lease.issuedAt, expiresAt: lease.expiresAt, box };
+  return { ...body, sig: sign(leaseMessage(body)) };
+}
+
+/** Open a sealed lease from Melon Cloud: the same lease with `urls` filled in, or null when the key doesn't open it. */
+export function openSealedLease(lease: unknown, key: Buffer): SignedServerEndpoint | null {
+  const l = lease as SignedServerEndpoint;
+  if (!l?.box) return null;
+  const urls = openLeaseUrls(key, l.serverId, l.generation, l.box);
+  return Array.isArray(urls) ? { ...l, urls: urls as EndpointUrl[] } : null;
 }
 
 export type LeaseCheck =
@@ -57,6 +80,8 @@ export function checkLease(
   edPub: string,
   newest?: { generation: number; issuedAt: number },
   now = Date.now(),
+  /** For a sealed lease: the server's lease key. Its urls must be exactly what the box opens to. */
+  leaseKey?: Buffer | null,
 ): LeaseCheck {
   const l = lease as SignedServerEndpoint;
   if (
@@ -72,8 +97,16 @@ export function checkLease(
   )
     return { ok: false, reason: "malformed" };
   if (l.serverId !== serverIdOf(edPub)) return { ok: false, reason: "wrong-server" };
-  const { sig, ...body } = l;
-  if (!verifyMessage(edPub, leaseMessage(body), sig)) return { ok: false, reason: "bad-signature" };
+  // A sealed lease is signed over its box; its urls were opened with the account's key (AEAD bound to the server id and
+  // generation), so a cloud without that key can neither read nor forge them.
+  const { sig, ...rest } = l;
+  const body = l.box ? { v: l.v, serverId: l.serverId, generation: l.generation, issuedAt: l.issuedAt, expiresAt: l.expiresAt, box: l.box } : (({ box: _b, ...b }) => b)(rest);
+  if (!verifyMessage(edPub, leaseMessage(body as Omit<SignedServerEndpoint, "sig">), sig)) return { ok: false, reason: "bad-signature" };
+  if (l.box) {
+    // The signature covers the box only: the urls next to it count only if they are exactly what the box opens to.
+    const opened = leaseKey ? openLeaseUrls(leaseKey, l.serverId, l.generation, l.box) : null;
+    if (!opened || canon(opened) !== canon(l.urls)) return { ok: false, reason: "bad-signature" };
+  }
   if (l.expiresAt <= now || l.issuedAt > now + 5 * 60_000) return { ok: false, reason: "expired" };
   if (newest && (l.generation < newest.generation || (l.generation === newest.generation && l.issuedAt < newest.issuedAt)))
     return { ok: false, reason: "stale" };
