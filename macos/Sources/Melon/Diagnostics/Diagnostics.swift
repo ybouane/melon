@@ -250,7 +250,8 @@ final class Diagnostics: ObservableObject {
         }
         // What each remote server connection did (its steps and errors live in the Core, not in Melon.log).
         if includeLog, let remote = await Self.remoteLog() {
-            attachments.append(["kind": "log", "name": "remote.log", "contentType": "text/plain", "base64": Data(remote.utf8).base64EncodedString()])
+            // "other", not "log": Melon Cloud keeps one attachment per kind, so a second log was dropped.
+            attachments.append(["kind": "other", "name": "remote.log", "contentType": "text/plain", "base64": Data(remote.utf8).base64EncodedString()])
         }
         if !attachments.isEmpty { body["attachments"] = attachments }
         let o = try await CloudClient.shared.json("POST", "/v1/feedback", body: body, auth: CloudAccount.shared.session != nil,
@@ -292,17 +293,24 @@ final class Diagnostics: ObservableObject {
     /// Every remote environment's state and its recent connection log (setup steps, retries, failures), scrubbed.
     static func remoteLog() async -> String? {
         let client = MelonClient()
-        guard let data = try? await client.callRaw("remote.environments", timeout: 5),
-              let envs = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]], !envs.isEmpty else { return nil }
         var out: [String] = []
+        // Each Space bound to a server: its connection state and failure, as the sidebar shows it.
+        if let d = try? await client.callRaw("remote.spaceStatus", timeout: 15),
+           let spaces = (try? JSONSerialization.jsonObject(with: d)) as? [[String: Any]] {
+            for sp in spaces {
+                out.append("space " + sp.sorted { $0.key < $1.key }.compactMap { k, v in v is NSNull ? nil : "\(k)=\(v)" }.joined(separator: " "))
+            }
+        }
+        guard let data = try? await client.callRaw("remote.environments", timeout: 15),
+              let envs = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return out.isEmpty ? nil : scrub(out.joined(separator: "\n")) }
         for e in envs {
             guard let id = e["environmentId"] as? String else { continue }
-            let head = ["name", "state", "coreVersion", "failure", "lastError", "step"].compactMap { k -> String? in
-                guard let v = e[k], !(v is NSNull) else { return nil }
+            let head = e.sorted { $0.key < $1.key }.compactMap { k, v -> String? in
+                guard !(v is NSNull), !(v is [Any]), !(v is [String: Any]) else { return nil }
                 return "\(k)=\(v)"
             }
             out.append("== \(id) " + head.joined(separator: " "))
-            if let d = try? await client.callRaw("remote.diagnostics", params: ["environmentId": id], timeout: 5),
+            if let d = try? await client.callRaw("remote.diagnostics", params: ["environmentId": id], timeout: 15),
                let lines = (try? JSONSerialization.jsonObject(with: d)) as? [[String: Any]] {
                 for l in lines.suffix(150) {
                     let at = (l["at"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000).formatted(.iso8601) } ?? "?"
@@ -310,7 +318,7 @@ final class Diagnostics: ObservableObject {
                 }
             }
         }
-        return scrub(out.joined(separator: "\n"))
+        return out.isEmpty ? nil : scrub(out.joined(separator: "\n"))
     }
 
     static func recentLog(lines: Int) -> String? {
