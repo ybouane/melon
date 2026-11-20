@@ -77,7 +77,7 @@ final class PtyStream: TerminalStream {
     }
 
     /// Find the live PTY (by id, or by `sid` without resizing when asked), else create/re-attach by `sid`.
-    private static func attachOrCreate(conn: RemoteConnection, spaceId: String, sid: String?, knownId: String?, cols: Int, rows: Int,
+    static func attachOrCreate(conn: RemoteConnection, spaceId: String, sid: String?, knownId: String?, cols: Int, rows: Int,
                                        resize: Bool) async throws -> (JSON, Int) {
         func attach(_ id: String) async throws -> (JSON, Int) {
             var p: [String: JSON] = ["id": .string(id)]
@@ -85,8 +85,10 @@ final class PtyStream: TerminalStream {
             return try await conn.callMarked("pty.attach", .object(p))
         }
         if let knownId {
-            do { return try await attach(knownId) } catch MelonKitError.server(let code, _) where code != "permission_denied" {
-                // gone (Core restarted, shell exited): fall through to the sid path
+            do { return try await attach(knownId) } catch MelonKitError.server(let code, _) where code != "permission_denied" || sid != nil {
+                // Gone (the server restarted, the shell exited): fall through to the sid path. A Space-restricted device
+                // (a grant) is refused an id the server no longer knows with permission_denied rather than not-found,
+                // so with a sid that is also "gone"; `pty.create` below is still authorized against the Space.
             }
         } else if let sid, !resize {
             // Attach to the desktop's terminal as it is: find it by sid (when the Core lists sids) and don't resize it.

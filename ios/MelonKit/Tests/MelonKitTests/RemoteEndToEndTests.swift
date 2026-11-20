@@ -1,4 +1,5 @@
 import Foundation
+import MelonVault
 import Synchronization
 import Testing
 @testable import MelonKit
@@ -7,7 +8,9 @@ import Testing
 // Router + every module in-process (as core/test/remote.test.ts does) on 127.0.0.1. Covers QR pairing with a pre-approved
 // invitation, RPC, a server-owned terminal, reconnecting by key alone with event resume, terminal re-attach after a
 // dropped link, revocation, pairing that waits for approval (approved and declined), the Melon Cloud sealed-grant flow
-// (cloud mocked) with lease discovery, and a different server answering at a known address.
+// (cloud mocked) with lease discovery, a terminal re-attached by sid when the server no longer knows its id, sealed leases
+// from Melon Cloud opened with the account keyring (and refused without it or when tampered with), a server that speaks
+// none of the offered protocol versions, and a different server answering at a known address.
 // Needs `node` and core/node_modules (tsx, ws, better-sqlite3); skipped otherwise.
 
 private let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -353,6 +356,18 @@ struct RemoteEndToEndTests {
         let reader = collect(term, into: out)
         term.send("echo mapped-$((5*5))\r")
         try await eventually("terminal on the mapped Space") { out.has("mapped-25") }
+        // After a server restart the terminal's id is unknown there. A Space-restricted device is refused an unknown id
+        // (permission_denied, not not-found), and must still re-attach by its sid instead of ending the terminal.
+        let conn = try #require(session as? RemoteConnection)
+        do {
+            _ = try await conn.call("pty.attach", ["id": "pty-gone-after-restart"])
+            Issue.record("attached an unknown terminal")
+        } catch MelonKitError.server(let code, _) {
+            #expect(code == "permission_denied")
+        }
+        let (again, _) = try await PtyStream.attachOrCreate(conn: conn, spaceId: synced, sid: "phone-mapped", knownId: "pty-gone-after-restart",
+                                                             cols: 80, rows: 24, resize: true)
+        #expect(again["id"]?.string == term.id)
         term.close()
         reader.cancel()
         let seen = MockCloud.seen.withLock { $0.filter { $0.host == host } }
@@ -360,6 +375,106 @@ struct RemoteEndToEndTests {
         #expect(!seen.contains { $0.path.hasSuffix("/access") })            // the active grant was enough
         sync.stop(clear: true)
         await (session as? RemoteConnection)?.core.close()
+    }
+
+    @Test func sealedLeaseFromCloudOpensOnlyWithTheAccountKeyring() async throws {
+        let server = try await MelonServer.start()
+        defer { server.stop() }
+        let r = server.ready!
+        let device = DeviceIdentity.ephemeral()
+        // Paired through the QR link, then every cached address is forgotten: only Melon Cloud's sealed lease can say
+        // where the server is now.
+        let paired = SecureStore(.memory)
+        let (hub, svc) = service(paired, device: device)
+        _ = try await hub.pair(url: r.link)
+        var rec = try #require(svc.record(r.serverId))
+        await svc.connection(for: rec).core.close()
+        rec.routes = []
+        rec.lease = nil
+        rec.leaseMark = nil
+        rec.lastGoodRoute = nil
+
+        let accountId = "acc-lease"
+        let keyring = Keyring.new(accountId: accountId, recoveryKey: Vault.newRecoveryKey())
+        let sealed = try #require(try await server.command("sealedlease \(keyring.discoveryKey)")["lease"])
+        #expect(sealed["urls"] == nil && sealed["box"] != nil)          // what the cloud stores: no address in the clear
+        let generation = try #require(sealed["generation"]?.int)
+        let base = "ws://127.0.0.1:\(r.port)"
+
+        /// A fresh phone run whose Melon Cloud serves `lease` and whose vault holds `keyring` (if any).
+        func run(_ name: String, lease: JSON, keyring: Keyring?) async -> (connected: Bool, record: ServerRecord) {
+            let host = "sealed-\(name).test"
+            MockCloud.routes.withLock { $0[host] = ["GET /v1/servers/\(r.serverId)/endpoint": ["lease": lease, "edPub": .string(r.edPub)]] }
+            let store = SecureStore(.memory)
+            store.setCodable([rec], for: EnvironmentService.recordsAccount)
+            let tokens = CloudTokens(accessToken: "t", refreshToken: "r", expiresAt: Date().addingTimeInterval(3600), accountId: accountId,
+                                     email: "a@b.c", deviceId: "dev_phone")
+            store.setCodable(tokens, for: "cloud-session")
+            if let keyring { store.set(keyring.canonicalData, for: VaultService.keyringAccount(accountId)) }
+            let conf = URLSessionConfiguration.ephemeral
+            conf.protocolClasses = [MockCloud.self]
+            let api = CloudAPI(config: CloudConfig(baseURL: URL(string: "https://\(host)")!, buildKey: nil, version: "ios-0.1"), store: store,
+                               configuration: conf)
+            let vault = VaultService(api: api, device: device, secure: store, facade: SyncVault())
+            vault.accountChanged(tokens)
+            let (_, svc) = service(store, device: device)
+            svc.cloud = api
+            svc.vault = vault
+            let conn = svc.connection(for: svc.record(r.serverId)!)
+            var connected = true
+            do { try await conn.core.ensureConnected() } catch { connected = false }
+            let out = await conn.core.record
+            await conn.core.close()
+            withExtendedLifetime(vault) {}
+            return (connected, out)
+        }
+
+        // No keyring on this phone (vault not set up yet): the box can't be opened, so there is no address.
+        let none = await run("nokey", lease: sealed, keyring: nil)
+        #expect(!none.connected && none.record.leaseMark == nil && none.record.routes.isEmpty)
+        // Another account's keyring derives another lease key.
+        let other = await run("otherkey", lease: sealed, keyring: Keyring.new(accountId: accountId, recoveryKey: Vault.newRecoveryKey()))
+        #expect(!other.connected && other.record.leaseMark == nil)
+        // The cloud adds an address of its own next to the box: the signature covers only the box, so the urls must be
+        // exactly what it opens to.
+        var tampered = sealed
+        tampered[set: "urls"] = [["kind": "direct", "url": "ws://127.0.0.1:9"]]
+        let forged = await run("tampered", lease: tampered, keyring: keyring)
+        #expect(!forged.connected && forged.record.leaseMark == nil && forged.record.routes.isEmpty)
+        // The same urls the box holds (how an opened lease looks) are fine.
+        var opened = sealed
+        opened[set: "urls"] = [["kind": "direct", "url": .string(base)]]
+        #expect(await run("opened", lease: opened, keyring: keyring).connected)
+        // The account keyring opens it: the phone finds the server and connects.
+        let good = await run("good", lease: sealed, keyring: keyring)
+        #expect(good.connected)
+        #expect(good.record.leaseMark?.generation == generation)
+        #expect(good.record.routes == [Route(kind: .direct, url: base, source: .lease)])
+        #expect(good.record.lastGoodRoute == base)
+    }
+
+    @Test func aServerThatSpeaksNoOfferedVersionIsReportedAndNotHammered() async throws {
+        let server = try await MelonServer.start()
+        defer { server.stop() }
+        let r = server.ready!
+        let port = try #require(try await server.command("refuser")["port"]?.int)
+        let rec = ServerRecord(serverId: r.serverId, edPub: r.edPub, name: "Old",
+                               routes: [Route(kind: .direct, url: "ws://127.0.0.1:\(port)", source: .pairing)])
+        let core = ConnectionCore(record: rec, identity: DeviceIdentity.ephemeral().session(name: "t"), hub: EventHub(),
+                                  onState: { _ in }, onRecord: { _ in })
+        do {
+            try await core.ensureConnected()
+            Issue.record("connected to a server without protocol 2")
+        } catch MelonKitError.protocolError(let why) {
+            #expect(why.contains("incompatible"))
+        }
+        if case .offline(let why) = await core.state { #expect(why.contains("incompatible")) } else {
+            Issue.record("expected offline, got \(await core.state)")
+        }
+        // A version mismatch won't fix itself: no retry loop against that server.
+        try await Task.sleep(for: .seconds(2.5))
+        #expect(try await server.command("refused")["count"]?.int == 1)
+        await core.close()
     }
 
     @Test func aDifferentServerAtAKnownAddressIsRefused() async throws {

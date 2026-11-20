@@ -188,6 +188,9 @@ actor ConnectionCore {
     private var stopped: LinkFailure?
     private var generation = 0
     private var everConnected = false
+    /// When the current link came up: a link that drops soon after does not earn an immediate retry (a server that
+    /// admits and then closes again must not be hammered).
+    private var connectedAt: ContinuousClock.Instant?
     private var lastCloudLease = ContinuousClock.now - .seconds(3600)
     private var appWelcome: (gen: Int, cont: CheckedContinuation<JSON, Error>)?
     private var pending: [Int: CheckedContinuation<(JSON, Int), Error>] = [:]
@@ -295,7 +298,6 @@ actor ConnectionCore {
         do {
             try await t.value
             connecting = nil
-            attempt = 0
         } catch {
             connecting = nil
             if closed { throw MelonKitError.offline("Disconnected.") }
@@ -435,6 +437,7 @@ actor ConnectionCore {
         link = l
         revoked = false
         lastDenial = nil
+        connectedAt = .now
         setState(.connected(socket.route.kind))
         let reconnect = everConnected
         everConnected = true
@@ -451,6 +454,8 @@ actor ConnectionCore {
         case .keyChanged: return LinkFailure.keyChanged
         case .denied(let reason) where reason == "rate-limited":
             return MelonKitError.offline("The server is limiting connection attempts. Try again in a minute.")
+        case .denied(let reason) where reason == "version":
+            return LinkFailure.version("it refused this phone's protocol version")
         case .denied(let reason): return LinkFailure.denied(reason)
         case .version(let why): return LinkFailure.version(why)
         case .wrongServer, .badCertificate:
@@ -552,7 +557,8 @@ actor ConnectionCore {
 
     private func lost(_ gen: Int, _ channel: SecureChannel) async {
         guard gen == generation else { return }
-        if (await channel.closeInfo)?.code == 4401 {
+        let code = (await channel.closeInfo)?.code
+        if code == 4401 {
             revoked = true
             lastDenial = "revoked"
         }
@@ -566,7 +572,22 @@ actor ConnectionCore {
         if closed { return }
         if revoked { setState(.revoked); return }
         setState(.connecting)
+        // A link that stayed up a while (or that the server closed because this device's access changed) comes back
+        // at once; one that keeps dropping right after connecting backs off like a failed attempt.
+        let upFor = connectedAt.map { ContinuousClock.now - $0 } ?? .zero
+        connectedAt = nil
+        if upFor >= Self.stableLink || code == 4012 { attempt = 0 }
         scheduleRetry(immediate: attempt == 0)
+    }
+
+    /// How long a link must stay up before its drop counts as fresh (the backoff starts over).
+    static let stableLink: Duration = .seconds(10)
+
+    /// Seconds before retry number `attempt` (0-based): 1 s, 2 s, 4 s … capped at 30 s, scaled by `jitter` (0.7…1);
+    /// `immediate` (the first retry after a stable link dropped) is 0.2 s.
+    static func retryDelay(attempt: Int, immediate: Bool, jitter: Double) -> Double {
+        if immediate { return 0.2 }
+        return min(30, pow(2, Double(min(attempt, 16)))) * jitter
     }
 
     private func failPending(_ e: Error) {
@@ -577,11 +598,10 @@ actor ConnectionCore {
         for (_, c) in p { c.resume(throwing: e) }
     }
 
-    /// 1 s, 2 s, 4 s … 30 s (with jitter); the first retry after a drop is immediate.
+    /// 1 s, 2 s, 4 s … 30 s (with jitter); the first retry after a stable link drops is immediate.
     private func scheduleRetry(immediate: Bool = false) {
         guard retry == nil, !closed, !revoked, stopped == nil else { return }
-        let base = min(30, pow(2, Double(attempt)))
-        let delay = immediate ? 0.2 : base * Double.random(in: 0.7...1)
+        let delay = Self.retryDelay(attempt: attempt, immediate: immediate, jitter: Double.random(in: 0.7...1))
         attempt += 1
         retry = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))

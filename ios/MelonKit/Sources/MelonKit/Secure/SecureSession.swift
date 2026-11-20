@@ -11,6 +11,8 @@ import Synchronization
 
 public enum MelonSecure {
     public static let protocolVersion = 2
+    /// The WebSocket close code a server answers message 1 with when it speaks none of the offered versions.
+    public static let versionCloseCode = 4426
     public static let wsPath = "/v2/connect"
     public static let wsSubprotocol = "melon.v2"
 
@@ -637,6 +639,9 @@ extension MelonSecure {
             throw SecureSessionError.wrongServer("the server did not prove it is \(serverId)")
         } catch is TextFrameDuringHandshake {
             throw SecureSessionError.wrongServer("the server did not prove it is \(serverId)")
+        } catch SecureSessionError.closed(let code, _) where code == versionCloseCode {
+            // The server read message 1 and doesn't speak any version this client offered (session.ts serverHandshake).
+            throw SecureSessionError.version("the server doesn't speak protocol \(protocolVersion)")
         }
         guard let sh = try? JSON.parse(shPayload), sh.object != nil else {
             throw SecureSessionError.protocolError("malformed handshake payload")

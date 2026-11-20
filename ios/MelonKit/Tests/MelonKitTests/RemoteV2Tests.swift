@@ -312,3 +312,12 @@ private func grant(_ name: String) -> String { F["grants"]![name]!.string! }
     #expect(Ed25519.verify(publicKey: id.publicKey, message: "hello", signature: id.sign("hello")))
     #expect(!Ed25519.verify(publicKey: id.publicKey, message: "hellO", signature: id.sign("hello")))
 }
+
+// MARK: - Reconnect backoff
+
+@Test func retryBackoffIsBoundedAndJittered() {
+    #expect(ConnectionCore.retryDelay(attempt: 0, immediate: true, jitter: 1) == 0.2)
+    #expect((0..<8).map { ConnectionCore.retryDelay(attempt: $0, immediate: false, jitter: 1) } == [1, 2, 4, 8, 16, 30, 30, 30])
+    #expect(abs(ConnectionCore.retryDelay(attempt: 10_000, immediate: false, jitter: 0.7) - 21) < 1e-9)
+    #expect(ConnectionCore.stableLink == .seconds(10))
+}

@@ -15,6 +15,13 @@
  *   approve <requestId>   approve a pending pairing request
  *   deny <requestId>      decline it
  *   lease <url>           a lease (next generation) naming `url` as a tunnel → `OK {lease}`
+ *   sealedlease <discoveryKey b64u>
+ *                         the lease as Melon Cloud stores it (SYNC-E2E §6): next generation, naming the loopback listener,
+ *                         its urls sealed in `box` with leaseKey(discoveryKey, serverId) and the signature over the box
+ *                         → `OK {lease}`
+ *   refuser               start a second WebSocket listener that closes every connection with 4426 "version" after
+ *                         message 1, as a server that speaks none of the client's protocol versions → `OK {"port"}`
+ *   refused               how many connections the refuser saw → `OK {"count"}`
  *   grant <edPub> <encPub> <clientId> [syncedSpaceId]
  *                         play the owner device approving a Melon Cloud access request (what `remote.issueGrant` does):
  *                         authorize the key on the server for the Space, then seal a signed grant to `encPub`
@@ -40,11 +47,14 @@ const { createContext } = await import("../../../../core/src/ctx.ts");
 const { buildModules, Router } = await import("../../../../core/src/router.ts");
 const { SpaceStore } = await import("../../../../core/src/store/spaceStore.ts");
 const { RemoteRuntime } = await import("../../../../core/src/remote/runtime.ts");
-const { signLease } = await import("../../../../core/src/remote/endpoint.ts");
+const { signLease, sealLease } = await import("../../../../core/src/remote/endpoint.ts");
+const { leaseKey } = await import("../../../../core/src/secure/vault.ts");
 const { DEFAULT_DEVICE_SCOPES } = await import("../../../../core/src/remote/authority.ts");
 const { canon } = await import("../../../../core/src/secure/session.ts");
 const { seal } = await import("../../../../core/src/secure/hpke.ts");
 const { createPrivateKey, createPublicKey, sign: edSign } = await import("node:crypto");
+const { createRequire } = await import("node:module");
+const { WebSocketServer } = createRequire(new URL("../../../../core/package.json", import.meta.url))("ws") as typeof import("ws");
 
 const config = loadConfig();
 const bus = new EventBus();
@@ -91,6 +101,7 @@ const issuerPriv = createPrivateKey({
 const issuerEdPub = createPublicKey(issuerPriv).export({ format: "der", type: "spki" }).subarray(-32).toString("base64url");
 
 let n = 0;
+let refused = 0;
 const rl = createInterface({ input: process.stdin });
 rl.on("line", (line) => {
   const [cmd, arg = ""] = line.trim().split(/\s+/, 2);
@@ -132,6 +143,21 @@ rl.on("line", (line) => {
       }
       case "lease":
         return console.log("OK " + JSON.stringify(lease([{ kind: "tunnel", url: arg }])));
+      case "sealedlease": {
+        const key = leaseKey(Buffer.from(arg, "base64url"), id.serverId);
+        return console.log("OK " + JSON.stringify({ lease: sealLease(sign, lease([{ kind: "direct", url: base }]), key) }));
+      }
+      case "refuser": {
+        const wss = new WebSocketServer({ host: "127.0.0.1", port: 0, handleProtocols: (p: Set<string>) => (p.has("melon.v2") ? "melon.v2" : false) });
+        wss.on("connection", (ws) => {
+          refused++;
+          ws.once("message", () => ws.close(4426, "version"));
+        });
+        wss.on("listening", () => console.log("OK " + JSON.stringify({ port: (wss.address() as { port: number }).port })));
+        return;
+      }
+      case "refused":
+        return console.log("OK " + JSON.stringify({ count: refused }));
       default:
         throw new Error(`unknown command ${cmd}`);
     }
