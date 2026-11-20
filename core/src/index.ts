@@ -11,6 +11,7 @@ import { buildModules, Router } from "./router.js";
 import { SpaceStore } from "./store/spaceStore.js";
 import { startSyncServer } from "./sync/server.js";
 import { RemoteRuntime, type ListenOptions } from "./remote/runtime.js";
+import { IdentityUnavailableError, resetIdentity } from "./remote/identity.js";
 import { EnvironmentSupervisor } from "./remote/supervisor.js";
 import { startBlocklistUpdater } from "./blocklist.js";
 import { pinSecretKeyFromEnv } from "./secrets-store.js";
@@ -39,14 +40,29 @@ export async function boot(opts: BootOptions = {}): Promise<BootResult> {
 
   const ctx = createContext(config, bus, store);
   let runtime: RemoteRuntime | null = null;
+  let runtimeError: string | null = null;
   try {
     runtime = new RemoteRuntime(ctx, CORE_VERSION);
   } catch (e) {
-    console.error(`[melon-service] remote disabled: ${(e as Error).message}`);
+    // Inside the Mac app (not a standalone server), a server identity whose key was wiped (the keychain was cleared)
+    // is replaced, as the device key is: this Mac keeps working as a Melon Server; phones paired to it pair again.
+    if (e instanceof IdentityUnavailableError && !opts.remote) {
+      console.error("[melon-service] this Mac's Melon Server key was unreadable (the keychain was cleared?): created a new server identity; devices paired with this Mac must pair again");
+      try {
+        resetIdentity(config.home);
+        runtime = new RemoteRuntime(ctx, CORE_VERSION);
+      } catch (e2) {
+        e = e2;
+      }
+    }
+    if (!runtime) {
+      runtimeError = (e as Error).message;
+      console.error(`[melon-service] remote disabled: ${runtimeError}`);
+    }
   }
   // Client side of Melon Remote: Spaces bound to an environment execute there through ONE shared connection each.
   const supervisor = new EnvironmentSupervisor(ctx);
-  const router = new Router(buildModules(ctx, { runtime, client: supervisor }));
+  const router = new Router(buildModules(ctx, { runtime, client: supervisor, runtimeError }));
   router.interceptor = supervisor;
   runtime?.attachRouter(router);
 

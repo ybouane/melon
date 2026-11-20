@@ -67,7 +67,7 @@ export class RemoteRuntime {
     readonly coreVersion: string,
   ) {
     const db = ctx.getDb();
-    if (!db) throw new Error("SQLite state is unavailable (SQLite couldn't be opened: node:sqlite needs Node.js 22.13+; see the Core log)");
+    if (!db) throw new Error(`its state database couldn't be opened: ${ctx.dbError ?? "see the Core log"}`);
     this.db = db;
     this.identity = loadOrCreateIdentity(ctx.config.home);
     this.audit = new AuditLog(ctx.config.home);

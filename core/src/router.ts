@@ -25,7 +25,7 @@ import type { RemoteClientHandlers } from "./remote/clientHandlers.js";
 
 export function buildModules(
   ctx: CoreContext,
-  remote?: { runtime: RemoteRuntime | null; client: RemoteClientHandlers | null },
+  remote?: { runtime: RemoteRuntime | null; client: RemoteClientHandlers | null; runtimeError?: string | null },
 ): CoreModule[] {
   // activity first so agents can import its snapshot helper at module-eval time; runtime order
   // here only affects init()/handler registration.
@@ -44,7 +44,7 @@ export function buildModules(
     sshModule(ctx),
     secretsModule(ctx),
     activityModule(ctx),
-    remoteModule(ctx, remote?.runtime ?? null, remote?.client ?? null),
+    remoteModule(ctx, remote?.runtime ?? null, remote?.client ?? null, remote?.runtimeError),
   ];
 }
 

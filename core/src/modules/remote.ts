@@ -31,9 +31,10 @@ const callerOf = (p: unknown): Caller => (p && typeof p === "object" ? ((p as { 
 const actor = (p: unknown): string => callerOf(p)?.rowId ?? "local";
 const defaultScopes = (): Scope[] => [...DEFAULT_DEVICE_SCOPES];
 
-export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, client: RemoteClientHandlers | null): CoreModule {
+export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, client: RemoteClientHandlers | null, runtimeError?: string | null): CoreModule {
   const need = (): RemoteRuntime => {
-    if (!runtime) throw new RpcError("unavailable", "Melon Server state is unavailable (SQLite couldn't be opened: node:sqlite needs Node.js 22.13+; see the Core log)");
+    // The real reason this Melon Server is off (unreadable identity key, SQLite unavailable…), not a guess.
+    if (!runtime) throw new RpcError("unavailable", `Melon Server is off on this Mac: ${runtimeError ?? "its state couldn't be opened (see the Core log)"}`);
     return runtime;
   };
   /** A remote approver can't hand out more than it holds itself. */

@@ -36,6 +36,8 @@ export interface CoreContext {
   runtime: CoreRuntime;
   /** The environment's SQLite state (devices, sessions, durable agent sessions/events); null if unavailable. */
   getDb(): Db | null;
+  /** Why the durable state couldn't be opened, when it couldn't. */
+  dbError?: string | null;
   /** Push a raw stream frame to connected views (terminal bytes, etc.). Wired by the server. */
   streamOut(frame: StreamFrame): void;
   /** Get a Space or throw. */
@@ -56,6 +58,7 @@ export function createContext(config: Config, bus: EventBus, store: SpaceStore):
           db = openDb(config.home);
         } catch (e) {
           console.error(`[melon-service] durable state unavailable: ${(e as Error).message}`);
+          ctx.dbError = (e as Error).message;
           db = null;
         }
       }
