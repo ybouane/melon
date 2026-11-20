@@ -1,6 +1,7 @@
 import AppKit
 import MelonVault
 import SwiftUI
+import UniformTypeIdentifiers
 
 // The vault's dialogs and cards (docs/SYNC-E2E.md §4, §5): the 24-word recovery key, entering it, resetting sync, this
 // Mac waiting for approval, and the prompt on a device that holds the key when another one asks for it.
@@ -32,7 +33,7 @@ enum VaultDialogs {
         present(RecoveryKeyView(words: words, mode: mode, done: { saved in
             try await done(saved)
             close()
-        }, cancel: { close(); onCancel() }), height: 480, nudge: true)
+        }, cancel: { close(); onCancel() }), height: 530, nudge: true)
     }
 
     static func showRecoveryEntry() {
@@ -54,6 +55,7 @@ struct RecoveryKeyView: View {
     @State private var saved = false
     @State private var busy = false
     @State private var error: String?
+    @State private var copied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -82,6 +84,13 @@ struct RecoveryKeyView: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Recovery key: " + words.joined(separator: " "))
+            HStack(spacing: 8) {
+                Button { copyWords() } label: { Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") }
+                    .buttonStyle(SoftButton(prominent: false))
+                Button { saveWords() } label: { Label("Save as Text…", systemImage: "square.and.arrow.down") }
+                    .buttonStyle(SoftButton(prominent: false))
+                Spacer()
+            }
             Text("Once you confirm, Melon won't show these words again and can't recover them for you. Anyone with them can read your synced data.")
                 .font(.system(size: 11)).foregroundStyle(DialogTheme.label).fixedSize(horizontal: false, vertical: true)
             Toggle("I saved these words", isOn: $saved).toggleStyle(.checkbox).font(.system(size: 12.5))
@@ -106,6 +115,50 @@ struct RecoveryKeyView: View {
         .padding(22)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(DialogTheme.bg)
+    }
+
+    /// The words as text: numbered, one per line, with a reminder of what they are.
+    static func text(_ words: [String], date: Date = Date()) -> String {
+        let when = date.formatted(date: .long, time: .omitted)
+        let list = words.enumerated().map { String(format: "%2d. %@", $0.offset + 1, $0.element) }.joined(separator: "\n")
+        return """
+        Melon recovery key (\(when))
+
+        \(list)
+
+        These 24 words restore your synced Melon data if you lose all your devices.
+        Keep them somewhere safe and private: anyone with them can read your synced data.
+
+        """
+    }
+
+    /// Copied as concealed so clipboard managers and Universal Clipboard history skip it.
+    private func copyWords() {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.declareTypes([.string, NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")], owner: nil)
+        pb.setString(Self.text(words), forType: .string)
+        pb.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+        copied = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
+    }
+
+    private func saveWords() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "Melon Recovery Key.txt"
+        panel.allowedContentTypes = [.plainText]
+        panel.canCreateDirectories = true
+        panel.level = .modalPanel   // above the floating dialog
+        let text = Self.text(words)
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try Data(text.utf8).write(to: url, options: .atomic)
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            } catch {
+                MainActor.assumeIsolated { self.error = "Couldn't save the file: \(error.localizedDescription)" }
+            }
+        }
     }
 
     private func wordCell(_ i: Int, _ w: String) -> some View {

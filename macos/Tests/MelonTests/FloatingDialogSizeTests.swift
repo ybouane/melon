@@ -15,7 +15,7 @@ final class FloatingDialogSizeTests: XCTestCase {
         defer { parent.orderOut(nil) }
         let words = try XCTUnwrap(Vault.recoveryWords(from: Data(repeating: 7, count: 32)))
         let d = FloatingDialog()
-        d.present(RecoveryKeyView(words: words, mode: .setup, done: { _ in }, cancel: {}), size: NSSize(width: 520, height: 480), over: parent, outside: .nudge, onClose: {})
+        d.present(RecoveryKeyView(words: words, mode: .setup, done: { _ in }, cancel: {}), size: NSSize(width: 520, height: 530), over: parent, outside: .nudge, onClose: {})
         defer { d.close() }
         for _ in 0..<5 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         let f = try XCTUnwrap(d.panel?.frame)
@@ -28,5 +28,15 @@ final class FloatingDialogSizeTests: XCTestCase {
             v.cacheDisplay(in: v.bounds, to: rep)
             try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("recovery-dialog.png"))
         }
+    }
+}
+
+final class RecoveryKeyTextTests: XCTestCase {
+    func testTextListsEveryWordNumbered() {
+        let words = (1...24).map { "w\($0)" }
+        let t = RecoveryKeyView.text(words, date: Date(timeIntervalSince1970: 0))
+        XCTAssertTrue(t.contains(" 1. w1\n"))
+        XCTAssertTrue(t.contains("24. w24\n"))
+        XCTAssertEqual(t.components(separatedBy: "\n").filter { $0.range(of: #"^\s?\d+\. "#, options: .regularExpression) != nil }.count, 24)
     }
 }
