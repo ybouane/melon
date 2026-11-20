@@ -24,6 +24,7 @@ import {
   detectPlatform,
   findArtifact,
   installRuntime,
+  platformRuntimeArch,
   isCompatible,
   remoteCli,
   remoteStatus,
@@ -800,11 +801,19 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     };
     this.setStep(stepText);
     const preferLocal = !!this.lc.preferLocalRuntime;
-    const local = findArtifact(plat, this.lc.artifactDirs, want);
+    // The build for this host's CPU and C library (glibc 2.28+, legacy glibc 2.17+, or musl), or why there's none.
+    let target: { os: string; arch: string };
+    try {
+      target = { os: plat.os, arch: platformRuntimeArch(plat, host) };
+    } catch (e) {
+      if (usable) return false; // whatever the host runs now keeps working
+      throw e;
+    }
+    const local = findArtifact(target, this.lc.artifactDirs, want);
     let released: ReleasedRuntime | null = null;
     if ((!local || !preferLocal) && this.lc.releasedRuntime && isReleaseVersion(want)) {
       try {
-        released = await this.lc.releasedRuntime(want, plat.os, plat.arch);
+        released = await this.lc.releasedRuntime(want, target.os, target.arch);
       } catch (e) {
         this.log("warn", `release lookup for melon-service ${want} failed: ${(e as Error).message}`);
       }
@@ -818,15 +827,15 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
       uploadFallback =
         local && local.sha256 === released.sha256 ? async () => local.path : dl ? () => dl(released!) : undefined;
     } else art = local;
-    if (!art && !usable) art = findArtifact(plat, this.lc.artifactDirs);
+    if (!art && !usable) art = findArtifact(target, this.lc.artifactDirs);
     if (!art) {
       if (usable) {
-        this.log("warn", `no melon-service ${want} for ${plat.os}/${plat.arch}; keeping the host's current runtime`);
+        this.log("warn", `no melon-service ${want} for ${target.os}/${target.arch}; keeping the host's current runtime`);
         return false;
       }
       throw permanent(
         "no-artifact",
-        `No Melon Server ${isReleaseVersion(want) ? want + " " : ""}is available for ${host} (${plat.os}/${plat.arch}).${isReleaseVersion(want) ? "" : " Build it with tooling/package-core.mjs or set MELON_RUNTIME_DIR."}`,
+        `No Melon Server ${isReleaseVersion(want) ? want + " " : ""}is available for ${host} (${target.os}/${target.arch}).${isReleaseVersion(want) ? "" : " Build it with tooling/package-core.mjs or set MELON_RUNTIME_DIR."}`,
       );
     }
     this.log("info", `installing melon-service ${art.version} on ${host}${art.url ? " from its install link" : " from this Mac"}`);

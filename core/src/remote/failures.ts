@@ -15,6 +15,7 @@ export const PERMANENT_KINDS = new Set([
   "ssh-auth",
   "unsupported-platform",
   "missing-library",
+  "missing-tool",
   "glibc-too-old",
   "libstdcxx-too-old",
   "musl",
@@ -54,8 +55,8 @@ export function backoffDelay(attempt: number, baseMs: number, maxMs: number, ran
 /** Install hints for libraries minimal Linux images leave out. */
 const LIB_HINT: Record<string, string> = {
   "libatomic.so.1": "sudo dnf install libatomic (Amazon Linux/Fedora/RHEL) or sudo apt install libatomic1 (Debian/Ubuntu)",
-  "libstdc++.so.6": "sudo dnf install libstdc++ or sudo apt install libstdc++6",
-  "libgcc_s.so.1": "sudo dnf install libgcc or sudo apt install libgcc-s1",
+  "libstdc++.so.6": "sudo dnf install libstdc++, sudo apt install libstdc++6 or sudo apk add libstdc++",
+  "libgcc_s.so.1": "sudo dnf install libgcc, sudo apt install libgcc-s1 or sudo apk add libgcc",
 };
 
 /** Lines that are noise in a host's output (tar warnings, ssh banners), never the reason. */
@@ -76,7 +77,8 @@ export function cleanDetail(text: string, max = 160): string {
  * Returns null when nothing recognisable is in `text`.
  */
 export function classifyRuntimeOutput(text: string, host: string, hostGlibc?: string): RpcError | null {
-  const lib = /error while loading shared libraries: ([^\s:]+)/.exec(text);
+  // glibc's loader, then musl's ("Error loading shared library libx.so: No such file or directory").
+  const lib = /error while loading shared libraries: ([^\s:]+)/.exec(text) ?? /Error loading shared library ([^\s:]+): No such file/.exec(text);
   if (lib) {
     const name = lib[1]!;
     const hint = LIB_HINT[name];
@@ -91,12 +93,14 @@ export function classifyRuntimeOutput(text: string, host: string, hostGlibc?: st
     const need = [...text.matchAll(/GLIBC_([\d.]+)' not found/g)].map((m) => m[1]!).sort(compareDotted).pop()!;
     return permanent(
       "glibc-too-old",
-      `${host} is too old for Melon Server: it needs glibc ${need} or newer${hostGlibc ? ` (the server has ${hostGlibc})` : ""}. Ubuntu 22.04, Debian 12, RHEL 9 and Amazon Linux 2023 or newer work.`,
+      `${host} is too old for Melon Server: it needs glibc ${need} or newer${hostGlibc ? ` (the server has ${hostGlibc})` : ""}. RHEL 8, Debian 10, Ubuntu 20.04 and Amazon Linux 2023 or newer work.`,
       { need, have: hostGlibc },
     );
   }
   if (/version [`'](GLIBCXX|CXXABI)_[\d.]+' not found/.test(text))
     return permanent("libstdcxx-too-old", `${host}'s C++ runtime (libstdc++) is too old for Melon Server. Update the server's system packages, then connect again.`);
+  if (/Error relocating .*symbol not found/.test(text))
+    return permanent("unsupported-platform", `${host}'s musl C library is too old for Melon Server. Alpine 3.17 or newer works.`);
   if (/Exec format error|cannot execute binary file/i.test(text))
     return permanent("unsupported-platform", `Melon Server for this processor can't run on ${host} (wrong architecture).`);
   if (/No space left on device|Disk quota exceeded/i.test(text))

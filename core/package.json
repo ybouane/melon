@@ -4,11 +4,14 @@
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
+  "engines": {
+    "node": ">=22.13"
+  },
   "bin": {
     "melon-service": "./dist/cli.js"
   },
   "scripts": {
-    "build": "tsc -b && node -e \"require('fs').writeFileSync('dist/.node', process.execPath)\"",
+    "build": "tsc -b && node -e \"require('fs').writeFileSync('dist/.node', process.execPath); const [a, b] = process.versions.node.split('.').map(Number); if (a < 22 || (a === 22 && b < 13)) console.warn('warning: Node ' + process.version + ' lacks node:sqlite; the Core needs Node 22.13+ for its durable state (Melon Server)')\"",
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
@@ -28,11 +31,9 @@
     "ws": "^8.18.0"
   },
   "optionalDependencies": {
-    "better-sqlite3": "^11.1.2",
     "node-pty": "^1.0.0"
   },
   "devDependencies": {
-    "@types/better-sqlite3": "^7.6.11",
     "@types/node": "^20.14.0",
     "@types/qrcode": "^1.5.6",
     "@types/ws": "^8.5.10",

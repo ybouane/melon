@@ -25,7 +25,7 @@ import { generateEd25519, signMessage } from "../src/remote/crypto.js";
 import { checkLease, signLease, updateEndpoint, loadEndpointState } from "../src/remote/endpoint.js";
 import { CacheDiscovery } from "../src/remote/discovery.js";
 import { parsePairLink } from "../src/remote/pairlink.js";
-import { openDb } from "../src/remote/db.js";
+import { openDb, openSqlite } from "../src/remote/db.js";
 import { deleteSecret } from "../src/secrets-store.js";
 import { serverIdOf } from "../src/secure/session.js";
 
@@ -349,9 +349,7 @@ test("schema v3 → v4: existing devices are kept (marked legacy), bearer tables
   const h = await mkdtemp(join(tmpdir(), "melon-mig-"));
   const { mkdirSync } = await import("node:fs");
   mkdirSync(join(h, "environment"), { recursive: true });
-  const { createRequire } = await import("node:module");
-  const Database = createRequire(import.meta.url)("better-sqlite3");
-  const old = new Database(join(h, "environment", "state.db"));
+  const old = openSqlite(join(h, "environment", "state.db"));
   old.exec(`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); INSERT INTO meta VALUES('schema','3');
     CREATE TABLE devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, public_key TEXT NOT NULL UNIQUE, scopes TEXT NOT NULL, created_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL, revoked_at INTEGER, spaces TEXT);
     CREATE TABLE pairing_tokens (hash TEXT PRIMARY KEY, scopes TEXT NOT NULL, bind_key TEXT, label TEXT, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER, spaces TEXT);

@@ -1,31 +1,34 @@
 #!/usr/bin/env node
 /**
- * Build a self-contained `melon-service` runtime artifact for ONE target platform:
+ * Build a self-contained `melon-service` runtime artifact for ONE target:
  *   melon-service-<version>-<os>-<arch>.tar.gz  ->  melon-service-<version>/
  *       bin/melon-service            launcher (sh) / bin/melon-service.cmd (Windows)
- *       node/                     the Node.js runtime (official binary, checksum-verified); on Linux also node/lib/
- *                                 with libatomic.so.1, which Node links but minimal images (Amazon Linux) lack
- *       app/                      core dist + production node_modules (incl. native addons for THIS platform)
+ *       node/                     the Node.js runtime (Node 22 LTS by default, checksum-verified); musl builds also carry
+ *                                 node/lib/ with libstdc++ + libgcc_s (Alpine's base image has neither)
+ *       app/                      core dist + production node_modules (node-pty built for THIS target)
  *       LICENSE, NOTICE           Melon's license and notices
  *       manifest.json             sha256 of every file, checked by `melon-service verify`
  * plus an entry in <out>/index.json (sha256 + optional Ed25519 release signature).
  *
- * Native addons (better-sqlite3, node-pty) are compiled/prebuilt PER PLATFORM, so each target is normally built on a
- * matching machine (see .github/workflows/melon-service.yml for the os/arch matrix). The Node binary for a *different*
- * target is downloaded from nodejs.org and verified against SHASUMS256.txt.
+ * Targets (`--os`/`--arch`; on Linux the arch names the C library too, see core/src/remote/target.ts):
+ *   darwin  arm64 | x64                    official Node, node-pty's own N-API prebuilds
+ *   linux   x64 | arm64                    glibc 2.28+  official Node (built on RHEL 8)
+ *   linux   x64-glibc217                   glibc 2.17+  unofficial-builds.nodejs.org glibc-217 Node (CentOS 7, AL2)
+ *   linux   x64-musl | arm64-musl          musl 1.2.3+  official (x64) / unofficial (arm64) musl Node (Alpine 3.17+)
+ *   windows x64 | arm64                    build it on Windows
+ * Every Linux target is built from any machine (macOS too): the only native addon left, node-pty, is cross-compiled
+ * with a pinned, checksum-verified Zig (zig c++) against glibc 2.17 or musl, so its glibc floor never depends on the
+ * build machine. SQLite is Node's built-in node:sqlite. Provider SDK binaries (Claude Code, Codex) are left out: the
+ * host's own CLIs are used.
  *
- * Cross-building (e.g. a linux artifact on macOS): pass `--native-host <ssh host>` — a machine of the TARGET platform
- * with a C++ toolchain (gcc/g++, make, python3). The addons are compiled there with the target Node's own node-gyp and
- * headers (nothing is installed on that host; its temp dir is removed), and the foreign platform's prebuilt packages are
- * swapped for the target's. Provider SDK binaries (Claude Code, Codex) are left out: the host's own CLIs are used.
- *
- *   node tooling/package-core.mjs [--out dist/runtimes] [--sign-key key.pem] [--node-version 20.19.3] [--host-node]
+ *   node tooling/package-core.mjs [--out dist/runtimes] [--sign-key key.pem] [--node-version 22.23.5] [--host-node]
  *                                 [--with-provider-bins]   (keep the SDKs' vendored Claude Code / Codex CLIs)
- *   node tooling/package-core.mjs --os linux --arch x64 --native-host my-linux-box
+ *   node tooling/package-core.mjs --os linux --arch x64-musl
+ * Env: MELON_ZIG=<zig binary> uses that Zig instead of downloading the pinned one.
  */
 import { execFileSync } from "node:child_process";
 import { createHash, createPrivateKey, sign as edSign } from "node:crypto";
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { arch as hostArch, platform as hostPlatform } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -35,9 +38,57 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const argv = process.argv.slice(2);
 const opt = (k, d) => { const i = argv.indexOf("--" + k); return i >= 0 ? argv[i + 1] : d; };
 const outDir = resolve(opt("out", join(root, "dist", "runtimes")));
-const nodeVersion = opt("node-version", process.versions.node);
+
+/** The runtime's Node: the current Node 22 LTS, never whatever Node happens to run this script. */
+const DEFAULT_NODE = "22.23.5";
+const nodeVersion = opt("node-version", process.env.MELON_RUNTIME_NODE ?? DEFAULT_NODE);
+/** SHA-256 of the default Node's archives, from nodejs.org/dist/v22.23.5/SHASUMS256.txt (GPG-signed by the Node release
+ *  team) and unofficial-builds.nodejs.org/download/release/v22.23.5/SHASUMS256.txt (arm64 musl, glibc-217). Another
+ *  --node-version is checked against the SHASUMS256.txt fetched over HTTPS. */
+const NODE_SHA256 = {
+  "22.23.5": {
+    "node-v22.23.5-darwin-arm64.tar.gz": "e7131995759b61a0170b646010d2ad35a5d37b4cb0d471f3e8317eac6f742f3d",
+    "node-v22.23.5-darwin-x64.tar.gz": "c53383238206b9ae4db23c5d8a63645e2e753bec8ab51a49cc81939aa64e9422",
+    "node-v22.23.5-linux-x64.tar.gz": "c54118104acc524633b5abe106bbf44a53126ec8b4e5fa105cb92b5d7de8a1a1",
+    "node-v22.23.5-linux-arm64.tar.gz": "8bd3dc69eee8f3f226315a80d7d1d4faccf217a4c8fae500168ac2e38f3bdba3",
+    "node-v22.23.5-linux-x64-musl.tar.gz": "83b8ba916eb22e89ba8274426a40f7aa0011c6e4c5ff77a5b03793f781a90786",
+    "node-v22.23.5-linux-arm64-musl.tar.gz": "51c72e3a1385b10d4c862a40c845fc7bea5b19e30c7e109dbdcc2077c55e39bb",
+    "node-v22.23.5-linux-x64-glibc-217.tar.gz": "3422012451c9450b353e49bfa3b8b2b92684957316dde2961b13f433ba8f91a5",
+    "node-v22.23.5-win-x64.zip": "4a191082e9706866830379d577d2cc8a50c776fcd9436a8d061b063ed0d9a0e3",
+    "node-v22.23.5-win-arm64.zip": "c1856817f611738c77534efbff8a5a17990593eab24046bc8d2c23a77a160d13",
+  },
+};
+/** Zig, only to cross-compile node-pty for Linux (ziglang.org, SHA-256 from its download index). */
+const ZIG_VERSION = "0.17.1";
+const ZIG_SHA256 = {
+  "aarch64-macos": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+  "x86_64-macos": "9af07b20319fbd0c92ee46ad23e81d6a782b1aaea2cfb8dcbff35f1d2c7ddbb7",
+  "x86_64-linux": "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a",
+  "aarch64-linux": "a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795",
+};
+/** Alpine 3.23's libstdc++ / libgcc (gcc 15.2, what Node's musl builds are compiled with). Verified once against
+ *  Alpine's RSA-signed APKINDEX (package checksum + datahash); pinned here by SHA-256. */
+const ALPINE = "https://dl-cdn.alpinelinux.org/alpine/v3.23/main";
+const MUSL_LIBS = {
+  x64: [
+    { apk: "x86_64/libgcc-15.2.0-r2.apk", sha256: "4279d14cbf43311312d3a7d43619f4c15ede2e46d5608ba421ed157ded57c700", file: "usr/lib/libgcc_s.so.1", as: "libgcc_s.so.1" },
+    { apk: "x86_64/libstdc++-15.2.0-r2.apk", sha256: "d4be2967a06d78b499f5e136323f4ebe51ad367b381933b3369539499c4f5752", file: "usr/lib/libstdc++.so.6.0.34", as: "libstdc++.so.6" },
+  ],
+  arm64: [
+    { apk: "aarch64/libgcc-15.2.0-r2.apk", sha256: "eaaafda78fde1c904e1741680ddea91649f051e29a343152c8a4327605704b0f", file: "usr/lib/libgcc_s.so.1", as: "libgcc_s.so.1" },
+    { apk: "aarch64/libstdc++-15.2.0-r2.apk", sha256: "10d72e25f6fcc0f3d9fdd801c9bdaed81d6e836aa2b65b63f25d2d97f860a7d1", file: "usr/lib/libstdc++.so.6.0.34", as: "libstdc++.so.6" },
+  ],
+};
+
 const os = ({ darwin: "darwin", linux: "linux", win32: "windows" })[opt("os", hostPlatform())] ?? hostPlatform();
-const arch = ({ x64: "x64", arm64: "arm64" })[opt("arch", hostArch())] ?? hostArch();
+/** The release arch label (x64, arm64, x64-musl, arm64-musl, x64-glibc217) and its CPU / C library. */
+const arch = opt("arch", hostArch());
+const [cpu, flavor = "gnu"] = arch.split("-");
+const LINUX_ARCHES = ["x64", "arm64", "x64-musl", "arm64-musl", "x64-glibc217"];
+if (!["x64", "arm64"].includes(cpu) || (os === "linux" ? !LINUX_ARCHES.includes(arch) : arch !== cpu))
+  throw new Error(`unsupported target ${os}/${arch} (linux: ${LINUX_ARCHES.join(", ")}; darwin/windows: x64, arm64)`);
+const musl = flavor === "musl";
+if (opt("native-host")) console.log("note: --native-host is no longer needed (node-pty is cross-compiled with Zig); ignoring it");
 // macOS tar would add AppleDouble `._*` entries (xattrs), which then fail the manifest check on the host.
 process.env.COPYFILE_DISABLE = "1";
 const run = (cmd, args, o = {}) => execFileSync(cmd, args, { stdio: "inherit", ...o });
@@ -45,6 +96,8 @@ const run = (cmd, args, o = {}) => execFileSync(cmd, args, { stdio: "inherit", .
 // the host warns about for every file: build archives without them. GNU tar stores none unless asked.
 const isBsdTar = /bsdtar/.test(execFileSync("tar", ["--version"], { encoding: "utf8" }));
 const TAR_CLEAN = isBsdTar ? ["--no-xattrs", "--no-mac-metadata", "--no-fflags"] : [];
+// Files owned by uid/gid 0 in the archive: a root install then owns them as root, not as this machine's uid 501.
+const TAR_OWNER = isBsdTar ? ["--uid", "0", "--gid", "0", "--uname", "root", "--gname", "root"] : ["--owner=0", "--group=0", "--numeric-owner"];
 const sha256 = (p) => createHash("sha256").update(readFileSync(p)).digest("hex");
 
 const pkg = JSON.parse(readFileSync(join(root, "core", "package.json"), "utf8"));
@@ -57,6 +110,9 @@ mkdirSync(join(root, "dist"), { recursive: true });
 const work = mkdtempSync(join(root, "dist", ".pack-"));
 const stage = join(work, name);
 mkdirSync(stage, { recursive: true });
+process.on("exit", () => rmSync(work, { recursive: true, force: true })); // also after a failed build
+const cache = join(root, "dist", ".node-cache");
+mkdirSync(cache, { recursive: true });
 
 console.log(`==> building packages + core`);
 run("pnpm", ["-r", "--filter", "./packages/**", "build"], { cwd: root });
@@ -71,35 +127,25 @@ writeFileSync(appPkg, JSON.stringify({ ...JSON.parse(readFileSync(appPkg, "utf8"
 console.log(`==> Node ${nodeVersion} for ${os}/${arch}`);
 const nodeDir = join(stage, "node");
 mkdirSync(join(nodeDir, "bin"), { recursive: true });
-// The host's own Node is copied only on request (--host-node): a package-manager Node (Homebrew) links libraries that
-// only exist on this machine, so a runtime that ships anywhere else gets the official binary of the same version.
-const sameAsHost = argv.includes("--host-node") && os === (({ darwin: "darwin", linux: "linux", win32: "windows" })[hostPlatform()]) && arch === hostArch() && nodeVersion === process.versions.node;
-if (sameAsHost) {
-  copyFileSync(process.execPath, join(nodeDir, "bin", os === "windows" ? "node.exe" : "node"));
-} else {
-  const plat = os === "windows" ? "win" : os;
-  const base = `https://nodejs.org/dist/v${nodeVersion}`;
-  const file = `node-v${nodeVersion}-${plat}-${arch}.${os === "windows" ? "zip" : "tar.gz"}`;
-  const sums = execFileSync("curl", ["-fsSL", `${base}/SHASUMS256.txt`], { encoding: "utf8" });
-  const want = sums.split("\n").find((l) => l.endsWith(file))?.split(/\s+/)[0];
-  if (!want) throw new Error(`no checksum for ${file}`);
-  const cache = join(root, "dist", ".node-cache");
-  mkdirSync(cache, { recursive: true });
-  const dl = join(cache, file);
-  if (!existsSync(dl) || sha256(dl) !== want) run("curl", ["-fsSL", "-o", dl, `${base}/${file}`]);
-  if (sha256(dl) !== want) throw new Error("downloaded Node archive failed its checksum");
-  const ex = join(work, "nodex");
-  mkdirSync(ex);
-  if (os === "windows") run("tar", ["-xf", dl, "-C", ex]); else run("tar", ["-xzf", dl, "-C", ex]);
-  const inner = readdirSync(ex)[0];
-  copyFileSync(join(ex, inner, os === "windows" ? "node.exe" : "bin/node"), join(nodeDir, "bin", os === "windows" ? "node.exe" : "node"));
-}
+const hostOs = ({ darwin: "darwin", linux: "linux", win32: "windows" })[hostPlatform()];
+const nodeArchive = fetchNode();
+// The host's own Node is copied only on request (--host-node, a same-platform dev build): a package-manager Node
+// (Homebrew) links libraries that only exist on this machine, so a runtime that ships anywhere gets the official one.
+const sameAsHost = argv.includes("--host-node") && os === hostOs && os !== "linux" && arch === hostArch() && nodeVersion === process.versions.node;
+const nodeEx = join(work, "nodex");
+mkdirSync(nodeEx);
+if (os === "windows") run("tar", ["-xf", nodeArchive, "-C", nodeEx]); else run("tar", ["-xzf", nodeArchive, "-C", nodeEx]);
+const nodeHome = join(nodeEx, readdirSync(nodeEx)[0]);
+copyFileSync(sameAsHost ? process.execPath : join(nodeHome, os === "windows" ? "node.exe" : "bin/node"), join(nodeDir, "bin", os === "windows" ? "node.exe" : "node"));
 if (os !== "windows") chmodSync(join(nodeDir, "bin", "node"), 0o755);
 
-const hostOs = ({ darwin: "darwin", linux: "linux", win32: "windows" })[hostPlatform()];
-if (os !== hostOs || arch !== hostArch()) await crossTarget();
-else if (os === "linux") bundleLibatomic(execFileSync("sh", ["-c", "readlink -f \"$(gcc -print-file-name=libatomic.so.1)\""], { encoding: "utf8" }).trim());
-if ((os === hostOs && arch === hostArch()) && !argv.includes("--with-provider-bins")) {
+if (os !== hostOs || cpu !== hostArch()) await crossTarget();
+if (os === "linux") {
+  await linuxNodePty();
+  if (musl) bundleMuslLibs();
+  checkLinuxBinaries();
+}
+if (os === hostOs && cpu === hostArch() && !argv.includes("--with-provider-bins")) {
   // The provider SDKs vendor whole CLIs (Claude Code ≈ 210 MB, Codex ≈ 200 MB). As in T3 Code, the runtime drives the
   // CLIs installed where it runs (detect.ts finds claude/codex, including Codex inside ChatGPT.app), so they're left out.
   const store = join(stage, "app", "node_modules", ".pnpm");
@@ -121,7 +167,8 @@ while [ -h "$SELF" ]; do
 done
 DIR=$(cd "$(dirname "$SELF")/.." && pwd -P)
 export MELON_CORE_BIN="\${MELON_CORE_BIN:-$DIR/bin/melon-service}"
-${os === "linux" ? `# Libraries Node needs that minimal images lack (libatomic). The Core takes this back out of its children's environment.
+${os === "linux" ? `# Libraries Node needs that the system may lack (musl builds: libstdc++, libgcc_s). The Core takes this back out of its
+# children's environment.
 if [ -d "$DIR/node/lib" ]; then
   export MELON_RUNTIME_LIB="$DIR/node/lib" MELON_SAVED_LD_LIBRARY_PATH="\${LD_LIBRARY_PATH-}"
   export LD_LIBRARY_PATH="$DIR/node/lib\${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
@@ -148,7 +195,7 @@ const prune = (dir) => {
 prune(stage);
 // Native prebuilds ship for every platform: keep only this target's. node-pty's spawn-helper comes out of the package
 // without its exec bit, which breaks terminals (posix_spawn) and leaves it unsigned (notarization rejects the app).
-const prebuildTarget = `${os === "windows" ? "win32" : os}-${arch}`;
+const prebuildTarget = `${os === "windows" ? "win32" : os}-${cpu}`;
 for (const dir of execFileSync("find", [stage, "-type", "d", "-name", "prebuilds"], { encoding: "utf8" }).split("\n").filter(Boolean)) {
   for (const e of readdirSync(dir)) if (e !== prebuildTarget) rmSync(join(dir, e), { recursive: true, force: true });
   const helper = join(dir, prebuildTarget, "spawn-helper");
@@ -163,7 +210,7 @@ writeFileSync(join(stage, "manifest.json"), JSON.stringify(buildManifest(stage, 
 console.log(`==> archive`);
 mkdirSync(outDir, { recursive: true });
 const fileName = `${name}-${os}-${arch}.tar.gz`;
-run("tar", [...TAR_CLEAN, "-czf", join(outDir, fileName), "-C", work, name]);
+run("tar", [...TAR_CLEAN, ...TAR_OWNER, "-czf", join(outDir, fileName), "-C", work, name]);
 const digest = sha256(join(outDir, fileName));
 const entry = { version, os, arch, path: fileName, sha256: digest };
 const keyPath = opt("sign-key", process.env.MELON_RELEASE_KEY);
@@ -175,11 +222,40 @@ writeFileSync(idxPath, JSON.stringify(idx, null, 2));
 rmSync(work, { recursive: true, force: true });
 console.log(`\nbuilt ${join(outDir, fileName)} (${(statSync(join(outDir, fileName)).size / 1e6).toFixed(1)} MB)\nsha256 ${digest}${entry.sig ? "\nsigned" : "\nUNSIGNED (pass --sign-key to sign)"}`);
 
-/** Swap the host platform's native pieces in `app/` for the target's (see the header). */
+
+/** Download (or reuse from the cache) the target's Node archive and check its SHA-256. */
+function fetchNode() {
+  const plat = os === "windows" ? "win" : os;
+  const suffix = os === "linux" && arch !== cpu ? (musl ? "-musl" : "-glibc-217") : "";
+  const file = `node-v${nodeVersion}-${plat}-${cpu}${suffix}.${os === "windows" ? "zip" : "tar.gz"}`;
+  // Official nodejs.org has x64 musl; arm64 musl and the glibc-217 build come from Node's unofficial-builds project.
+  const base =
+    arch === "arm64-musl" || arch === "x64-glibc217"
+      ? `https://unofficial-builds.nodejs.org/download/release/v${nodeVersion}`
+      : `https://nodejs.org/dist/v${nodeVersion}`;
+  let want = NODE_SHA256[nodeVersion]?.[file];
+  if (!want) {
+    const sums = execFileSync("curl", ["-fsSL", `${base}/SHASUMS256.txt`], { encoding: "utf8" });
+    want = sums.split("\n").find((l) => l.endsWith(`  ${file}`))?.split(/\s+/)[0];
+    if (!want) throw new Error(`no checksum for ${file} at ${base}`);
+  }
+  return download(`${base}/${file}`, join(cache, file), want);
+}
+
+/** `url` into `dest` unless a file with the right SHA-256 is already there; throws on a mismatch. */
+function download(url, dest, want) {
+  if (!existsSync(dest) || sha256(dest) !== want) run("curl", ["-fsSL", "--retry", "2", "-o", dest, url]);
+  if (sha256(dest) !== want) {
+    rmSync(dest, { force: true });
+    throw new Error(`${url} failed its checksum`);
+  }
+  return dest;
+}
+
+/** Building for another OS/CPU than this machine: swap the host's platform packages for the target's. */
 async function crossTarget() {
-  const nativeHost = opt("native-host");
   if (os === "windows") throw new Error("cross-building a windows runtime isn't supported; build it on windows");
-  if (!nativeHost) throw new Error(`building for ${os}/${arch} on ${hostOs}/${hostArch()} needs --native-host <ssh host of that platform>`);
+  if (os === "darwin") throw new Error(`build the darwin/${arch} runtime on a Mac of that architecture`);
   const app = join(stage, "app");
   const store = join(app, "node_modules", ".pnpm");
   const hostTag = `${hostPlatform()}-${hostArch()}`;
@@ -191,92 +267,170 @@ async function crossTarget() {
     if (!existsSync(dir)) continue;
     for (const d of readdirSync(dir)) if (d.includes(`-${hostPlatform()}-`)) rmSync(join(dir, d), { recursive: true, force: true });
   }
-  // ripgrep for the target (search): its platform package from the npm registry.
+  // ripgrep for the target (search): its platform package from the npm registry, checked against the lockfile's
+  // integrity. The Linux binaries are static, so the glibc and musl builds share them.
   const rgVer = JSON.parse(readFileSync(realpath(join(app, "node_modules", "@vscode", "ripgrep", "package.json")), "utf8")).version;
-  const rgPkg = `@vscode/ripgrep-${os}-${arch}`;
-  const tgz = execFileSync("npm", ["pack", `${rgPkg}@${rgVer}`, "--silent"], { cwd: work, encoding: "utf8" }).trim().split("\n").pop();
-  const rgDir = join(app, "node_modules", "@vscode", `ripgrep-${os}-${arch}`);
+  const rgPkg = `@vscode/ripgrep-${os}-${cpu}`;
+  const tgz = join(work, execFileSync("npm", ["pack", `${rgPkg}@${rgVer}`, "--silent"], { cwd: work, encoding: "utf8" }).trim().split("\n").pop());
+  checkLockIntegrity(`${rgPkg}@${rgVer}`, tgz);
+  const rgDir = join(app, "node_modules", "@vscode", `ripgrep-${os}-${cpu}`);
   mkdirSync(rgDir, { recursive: true });
-  run("tar", ["-xzf", join(work, tgz), "-C", rgDir, "--strip-components", "1"]);
+  run("tar", ["-xzf", tgz, "-C", rgDir, "--strip-components", "1"]);
+}
 
-  // Native addons: compile on the native host with the target Node (its tarball carries node-gyp + headers).
-  const plat = os;
-  const nodeTar = `node-v${nodeVersion}-${plat}-${arch}.tar.gz`;
-  const nodeTarPath = join(work, nodeTar);
-  if (!existsSync(nodeTarPath)) {
-    const base = `https://nodejs.org/dist/v${nodeVersion}`;
-    const sums = execFileSync("curl", ["-fsSL", `${base}/SHASUMS256.txt`], { encoding: "utf8" });
-    const want = sums.split("\n").find((l) => l.endsWith(nodeTar))?.split(/\s+/)[0];
-    run("curl", ["-fsSL", "-o", nodeTarPath, `${base}/${nodeTar}`]);
-    if (!want || sha256(nodeTarPath) !== want) throw new Error("Node archive failed its checksum");
-  }
-  const addons = ["better-sqlite3", "node-pty"]
-    .map((n) => ({ name: n, dir: join(app, "node_modules", n) }))
-    .filter((a) => existsSync(a.dir))
-    .map((a) => ({ ...a, real: realpath(a.dir) }));
-  // Never touch the repo's own install: only the deployed copy inside the staging dir is rewritten.
-  for (const a of addons) if (!a.real.startsWith(realpath(stage) + "/")) throw new Error(`${a.name} resolves outside the staging dir (${a.real})`);
-  const src = join(work, "native-src");
-  mkdirSync(src);
-  for (const a of addons) {
-    cpSync(a.real, join(src, a.name), { recursive: true, dereference: true, filter: (p) => !/\/(build|prebuilds|node_modules)$/.test(p) });
-    // Header-only build deps (node-addon-api) aren't deployed with --prod: take them from the repo's install.
-    const req = createRequire(join(root, "core", "package.json"));
-    let own;
-    try {
-      own = dirname(req.resolve(`${a.name}/package.json`));
-    } catch {
-      continue;
-    }
-    const pj = JSON.parse(readFileSync(join(own, "package.json"), "utf8"));
-    for (const dep of Object.keys({ ...pj.dependencies, ...pj.devDependencies })) {
-      if (!/^node-addon-api$|^nan$/.test(dep)) continue;
-      const d = dirname(createRequire(join(own, "package.json")).resolve(`${dep}/package.json`));
-      cpSync(d, join(src, a.name, "node_modules", dep), { recursive: true, dereference: true });
-    }
-  }
-  run("tar", [...TAR_CLEAN, "-czf", join(work, "native-src.tgz"), "-C", src, "."]);
-  const remoteDir = execFileSync("ssh", ["-o", "BatchMode=yes", nativeHost, "mktemp -d /tmp/melon-native-XXXXXX"], { encoding: "utf8" }).trim();
-  if (!remoteDir.startsWith("/tmp/melon-native-")) throw new Error(`unexpected temp dir on ${nativeHost}: ${remoteDir}`);
+/** A package tarball must match the integrity pnpm-lock.yaml records for it. */
+function checkLockIntegrity(spec, tgz) {
+  const lock = readFileSync(join(root, "pnpm-lock.yaml"), "utf8");
+  const esc = spec.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+  const m = new RegExp(`\\n  '?${esc}'?:\\n    resolution: \\{integrity: (sha512-[A-Za-z0-9+/=]+)\\}`).exec(lock);
+  if (!m) throw new Error(`${spec} isn't in pnpm-lock.yaml: run pnpm install`);
+  const got = "sha512-" + createHash("sha512").update(readFileSync(tgz)).digest("base64");
+  if (got !== m[1]) throw new Error(`${spec} doesn't match its pnpm-lock.yaml integrity`);
+}
+
+/**
+ * node-pty for Linux, compiled with Zig against glibc 2.17 (x64/arm64/x64-glibc217) or musl: one small, stripped
+ * pty.node whose only needs are libc (+ libutil, libdl, libpthread on glibc). Zig links its own libc++ statically, so
+ * the host's libstdc++ doesn't matter. The deployed copy is rewritten; the repo's install is never touched.
+ */
+async function linuxNodePty() {
+  const ptyDir = join(stage, "app", "node_modules", "node-pty");
+  if (!existsSync(ptyDir)) return;
+  const real = realpath(ptyDir);
+  if (!real.startsWith(realpath(stage) + "/")) throw new Error(`node-pty resolves outside the staging dir (${real})`);
+  let napi;
   try {
-    console.log(`==> compiling ${addons.map((a) => a.name).join(", ")} on ${nativeHost} (${remoteDir})`);
-    run("scp", ["-q", "-o", "BatchMode=yes", nodeTarPath, join(work, "native-src.tgz"), `${nativeHost}:${remoteDir}/`]);
-    const nd = `${remoteDir}/node-v${nodeVersion}-${plat}-${arch}`;
-    const gyp = `${nd}/lib/node_modules/npm/node_modules/node-gyp/bin/node-gyp.js`;
-    const script = [
-      "set -e",
-      `cd ${remoteDir}`,
-      `tar -xzf ${nodeTar}`,
-      "mkdir src && tar -xzf native-src.tgz -C src --warning=no-unknown-keyword",
-      `export PATH=${nd}/bin:$PATH`,
-      ...addons.map((a) => `(cd src/${a.name} && node ${gyp} rebuild --release --nodedir=${nd} -j max >/dev/null)`),
-      // Node links libatomic.so.1, which minimal Linux images leave out: ship the native host's copy beside it.
-      `cp -L "$(gcc -print-file-name=libatomic.so.1)" src/libatomic.so.1`,
-      `cd src && tar -czf ../out.tgz libatomic.so.1 ${addons.map((a) => `${a.name}/build/Release/*.node`).join(" ")}`,
-    ].join(" && ");
-    run("ssh", ["-o", "BatchMode=yes", nativeHost, `bash -c '${script}'`]);
-    run("scp", ["-q", "-o", "BatchMode=yes", `${nativeHost}:${remoteDir}/out.tgz`, join(work, "native-out.tgz")]);
-  } finally {
-    execFileSync("ssh", ["-o", "BatchMode=yes", nativeHost, `rm -rf ${remoteDir}`]);
+    napi = dirname(createRequire(join(real, "package.json")).resolve("node-addon-api/package.json"));
+  } catch {
+    napi = dirname(createRequire(join(realpath(join(root, "core", "node_modules", "node-pty")), "package.json")).resolve("node-addon-api/package.json"));
   }
-  const out = join(work, "native-out");
-  mkdirSync(out);
-  run("tar", ["-xzf", join(work, "native-out.tgz"), "-C", out]);
-  bundleLibatomic(join(out, "libatomic.so.1"));
-  for (const a of addons) {
-    // The deployed package directory is the real one (not a link): replace the host's binaries with the target's.
-    rmSync(join(a.real, "build"), { recursive: true, force: true });
-    rmSync(join(a.real, "prebuilds"), { recursive: true, force: true });
-    cpSync(join(out, a.name, "build"), join(a.real, "build"), { recursive: true });
+  const triple = `${cpu === "x64" ? "x86_64" : "aarch64"}-linux-${musl ? "musl" : "gnu.2.17"}`;
+  const zig = await zigBinary();
+  const out = join(work, "pty-build");
+  mkdirSync(out, { recursive: true });
+  console.log(`==> node-pty for ${triple} (zig ${ZIG_VERSION})`);
+  run(zig, [
+    "c++", "-target", triple, "-shared", "-fPIC", "-O2", "-s", "-std=c++17", "-fexceptions",
+    ...(musl ? [] : ["-D_FORTIFY_SOURCE=2"]),
+    "-DNAPI_CPP_EXCEPTIONS", "-DNODE_GYP_MODULE_NAME=pty", "-DBUILDING_NODE_EXTENSION",
+    "-I", join(nodeHome, "include", "node"), "-I", napi,
+    join(real, "src", "unix", "pty.cc"),
+    ...(musl ? [] : ["-lutil"]),
+    "-o", join(out, "pty.node"),
+  ], { env: { ...process.env, ZIG_GLOBAL_CACHE_DIR: join(root, "dist", ".zig-cache", "global"), ZIG_LOCAL_CACHE_DIR: join(work, "zig-local") } });
+  rmSync(join(real, "build"), { recursive: true, force: true });
+  rmSync(join(real, "prebuilds"), { recursive: true, force: true });
+  mkdirSync(join(real, "build", "Release"), { recursive: true });
+  copyFileSync(join(out, "pty.node"), join(real, "build", "Release", "pty.node"));
+}
+
+/** MELON_ZIG, else the pinned Zig for this machine, downloaded once into dist/.zig-cache and checksum-verified. */
+async function zigBinary() {
+  if (process.env.MELON_ZIG) return process.env.MELON_ZIG;
+  const plat = `${hostArch() === "arm64" ? "aarch64" : "x86_64"}-${hostPlatform() === "darwin" ? "macos" : "linux"}`;
+  const want = ZIG_SHA256[plat];
+  if (!want) throw new Error(`no pinned Zig for ${plat}: set MELON_ZIG`);
+  const dir = join(root, "dist", ".zig-cache", `zig-${plat}-${ZIG_VERSION}`);
+  if (!existsSync(join(dir, "zig"))) {
+    mkdirSync(dirname(dir), { recursive: true });
+    const file = `zig-${plat}-${ZIG_VERSION}.tar.xz`;
+    const dl = download(`https://ziglang.org/download/${ZIG_VERSION}/${file}`, join(root, "dist", ".zig-cache", file), want);
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+    run("tar", ["-xJf", dl, "-C", dir, "--strip-components", "1"]);
+  }
+  return join(dir, "zig");
+}
+
+/** Alpine's base image has neither libstdc++ nor libgcc_s, which Node's musl builds link: ship them in node/lib. */
+function bundleMuslLibs() {
+  const lib = join(stage, "node", "lib");
+  mkdirSync(lib, { recursive: true });
+  for (const l of MUSL_LIBS[cpu]) {
+    const dl = download(`${ALPINE}/${l.apk}`, join(cache, `alpine-3.23-${l.apk.replace("/", "-")}`), l.sha256);
+    const ex = join(work, "apk-" + l.as);
+    mkdirSync(ex, { recursive: true });
+    // An .apk is concatenated gzip'd tar segments (signature, control, data): tar reads through them.
+    execFileSync("tar", ["-xzf", dl, "-C", ex, l.file], { stdio: ["ignore", "ignore", "pipe"] });
+    copyFileSync(join(ex, l.file), join(lib, l.as));
+    chmodSync(join(lib, l.as), 0o644);
   }
 }
 
-/** Put libatomic.so.1 into node/lib (the Linux launcher adds it to the library path). */
-function bundleLibatomic(from) {
-  if (!existsSync(from) || statSync(from).size < 1000) throw new Error(`no libatomic.so.1 to bundle (${from})`);
-  mkdirSync(join(stage, "node", "lib"), { recursive: true });
-  copyFileSync(from, join(stage, "node", "lib", "libatomic.so.1"));
-  chmodSync(join(stage, "node", "lib", "libatomic.so.1"), 0o644);
+/**
+ * What the Linux binaries need from the system, read from their ELF headers: fail the build on a library the target
+ * can't be assumed to have (libatomic, which Node 25's Linux build links), or a glibc symbol newer than the target's floor.
+ */
+function checkLinuxBinaries() {
+  const floor = musl ? null : arch === "x64-glibc217" ? "2.17" : "2.28";
+  const bins = [join(stage, "node", "bin", "node")];
+  const pty = join(stage, "app", "node_modules", "node-pty", "build", "Release", "pty.node");
+  if (existsSync(pty)) bins.push(pty);
+  for (const b of bins) {
+    const e = elfInfo(readFileSync(b));
+    const glibc = e.versions.filter((v) => /^GLIBC_\d/.test(v)).map((v) => v.slice(6)).sort(cmpDotted).pop() ?? null;
+    const label = b.endsWith(".node") ? "pty.node" : "node";
+    // musl's loader ignores symbol versions (the unofficial arm64 musl Node carries a stray GLIBC_2.0 one).
+    console.log(`    ${label}: needs ${e.needed.join(" ")}${musl ? "" : `; newest glibc symbol ${glibc ?? "none"}`}`);
+    const allowed = musl
+      ? /^(libc\.so|libc\.musl-\w+\.so\.1|libstdc\+\+\.so\.6|libgcc_s\.so\.1)$/
+      : /^(libc\.so\.6|libm\.so\.6|libdl\.so\.2|libpthread\.so\.0|librt\.so\.1|libutil\.so\.1|libstdc\+\+\.so\.6|libgcc_s\.so\.1|ld-linux-[\w-]+\.so\.\d)$/;
+    const odd = e.needed.filter((n) => !allowed.test(n));
+    if (odd.length) throw new Error(`${label} for linux/${arch} needs ${odd.join(", ")}, which hosts can't be assumed to have (use Node ${DEFAULT_NODE})`);
+    if (floor && glibc && cmpDotted(glibc, floor) > 0) throw new Error(`${label} for linux/${arch} needs glibc ${glibc}, newer than the target's ${floor}`);
+  }
+}
+
+/** DT_NEEDED libraries and required symbol versions (.gnu.version_r) of a 64-bit little-endian ELF file. */
+function elfInfo(buf) {
+  if (buf.readUInt32BE(0) !== 0x7f454c46 || buf[4] !== 2 || buf[5] !== 1) throw new Error("not a 64-bit little-endian ELF file");
+  const shoff = Number(buf.readBigUInt64LE(0x28));
+  const shentsize = buf.readUInt16LE(0x3a);
+  const shnum = buf.readUInt16LE(0x3c);
+  const sec = (i) => {
+    const o = shoff + i * shentsize;
+    return { type: buf.readUInt32LE(o + 4), offset: Number(buf.readBigUInt64LE(o + 0x18)), size: Number(buf.readBigUInt64LE(o + 0x20)), link: buf.readUInt32LE(o + 0x28) };
+  };
+  const str = (s, off) => buf.toString("latin1", s.offset + off, buf.indexOf(0, s.offset + off));
+  const needed = [];
+  const versions = new Set();
+  for (let i = 0; i < shnum; i++) {
+    const s = sec(i);
+    if (s.type === 6) {
+      // SHT_DYNAMIC: DT_NEEDED (1) entries name libraries in the linked string table.
+      const strtab = sec(s.link);
+      for (let o = s.offset; o < s.offset + s.size; o += 16) {
+        const tag = buf.readBigInt64LE(o);
+        if (tag === 0n) break;
+        if (tag === 1n) needed.push(str(strtab, Number(buf.readBigUInt64LE(o + 8))));
+      }
+    } else if (s.type === 0x6ffffffe) {
+      // SHT_GNU_verneed: Verneed { version, cnt, file, aux, next } → Vernaux { hash, flags, other, name, next }.
+      const strtab = sec(s.link);
+      let o = s.offset;
+      for (;;) {
+        const cnt = buf.readUInt16LE(o + 2);
+        let a = o + buf.readUInt32LE(o + 8);
+        for (let k = 0; k < cnt; k++) {
+          versions.add(str(strtab, buf.readUInt32LE(a + 8)));
+          const next = buf.readUInt32LE(a + 12);
+          if (!next) break;
+          a += next;
+        }
+        const next = buf.readUInt32LE(o + 12);
+        if (!next) break;
+        o += next;
+      }
+    }
+  }
+  return { needed, versions: [...versions] };
+}
+
+function cmpDotted(a, b) {
+  const pa = a.split(".").map(Number);
+  const pb = b.split(".").map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0);
+  return 0;
 }
 
 function realpath(p) {

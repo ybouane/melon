@@ -75,9 +75,9 @@ final class CoreProcess {
         return nil
     }
 
-    /// The Core's native addons (better-sqlite3, node-pty) are compiled against the Node that built the Core;
-    /// running it under a different ABI silently disables durable state. `core/dist/.node` (written by the
-    /// Core build) records that interpreter, so prefer it, then fall back to the usual locations.
+    /// A packaged app runs its bundled runtime's Node (Node 22 LTS, the same as Melon Servers). A dev build runs the
+    /// Node that built the Core (`core/dist/.node`, written by the Core build), then the usual locations; the Core
+    /// needs Node 22.13+ there (node:sqlite) or its durable state is disabled.
     private static func resolveNode(entry: String? = nil) -> String {
         if let o = ProcessInfo.processInfo.environment["MELON_NODE"], FileManager.default.isExecutableFile(atPath: o) { return o }
         if let b = bundledRuntime, let entry, entry.hasPrefix(b.path + "/") {

@@ -1,5 +1,6 @@
-# Build the self-contained melon-service runtime for each OS/arch. Native addons (better-sqlite3, node-pty) are built
-# per platform, so every artifact is produced on a matching runner. Sign with the release key to enable verified updates.
+# Build the self-contained melon-service runtime for each target. The runtime ships Node 22 LTS whatever Node runs the
+# packager. macOS and Windows build on a matching runner; every Linux target (glibc, legacy glibc-217, musl; x64 and
+# arm64) builds on one runner, node-pty cross-compiled with Zig. Sign with the release key to enable verified updates.
 name: melon-service runtime
 on:
   workflow_dispatch:
@@ -13,8 +14,7 @@ jobs:
         include:
           - { os: macos-14, name: darwin-arm64 }
           - { os: macos-13, name: darwin-x64 }
-          - { os: ubuntu-22.04, name: linux-x64 }
-          - { os: ubuntu-22.04-arm, name: linux-arm64 }
+          - { os: ubuntu-22.04, name: linux-x64, targets: "x64 arm64 x64-musl arm64-musl x64-glibc217" }
           - { os: windows-2022, name: windows-x64 }
           - { os: windows-11-arm, name: windows-arm64 }
     runs-on: ${{ matrix.os }}
@@ -23,7 +23,7 @@ jobs:
       - uses: pnpm/action-setup@v4
         with: { version: 9 }
       - uses: actions/setup-node@v4
-        with: { node-version: 20, cache: pnpm }
+        with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - name: Test
         run: pnpm --filter @melon/core test
@@ -34,7 +34,13 @@ jobs:
         run: printf '%s' "$MELON_RELEASE_KEY_PEM" > "$RUNNER_TEMP/release.pem"
         shell: bash
       - name: Package
-        run: node tooling/package-core.mjs --out dist/runtimes ${{ secrets.MELON_RELEASE_KEY_PEM && '--sign-key "$RUNNER_TEMP/release.pem"' || '' }}
+        run: |
+          SIGN="${{ secrets.MELON_RELEASE_KEY_PEM && format('--sign-key {0}/release.pem', runner.temp) || '' }}"
+          if [ -n "${{ matrix.targets }}" ]; then
+            for a in ${{ matrix.targets }}; do node tooling/package-core.mjs --os linux --arch "$a" --out dist/runtimes $SIGN; done
+          else
+            node tooling/package-core.mjs --out dist/runtimes $SIGN
+          fi
         shell: bash
       - uses: actions/upload-artifact@v4
         with: { name: "melon-service-${{ matrix.name }}", path: dist/runtimes/* }

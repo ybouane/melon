@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- The bundled Node (Resources/melon-service/node/bin/node) under the hardened runtime: V8 needs JIT, and the Core loads
-     its native addons (better-sqlite3, node-pty), which library validation would otherwise refuse. -->
+     its native addon (node-pty), which library validation would otherwise refuse. -->
 <plist version="1.0">
 <dict>
   <key>com.apple.security.cs.allow-jit</key><true/>

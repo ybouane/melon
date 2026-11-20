@@ -15,7 +15,8 @@ import { createServer, connect as netConnect } from "node:net";
 import { join } from "node:path";
 import { REMOTE_MIN_PROTOCOL_VERSION, REMOTE_PROTOCOL_VERSION, RpcError } from "@melon/rpc-protocol";
 import { compareVersions } from "./updater.js";
-import { backoffDelay, classifyRuntimeOutput, cleanDetail, compareDotted, isPermanentFailure, permanent } from "./failures.js";
+import { backoffDelay, classifyRuntimeOutput, cleanDetail, isPermanentFailure, permanent } from "./failures.js";
+import { LIBC_PROBE_SH, runtimeArchFor, type Libc } from "./target.js";
 import { sha256hex } from "./crypto.js";
 import type { InstanceInfo } from "./instance.js";
 import { sshAuthArgs, sshEnv, passwordWouldHelp, withSshPassword } from "./sshAuth.js";
@@ -149,21 +150,43 @@ export async function sshResolve(host: string): Promise<Record<string, string>> 
 
 export interface RemotePlatform {
   os: "linux" | "darwin" | "windows";
+  /** The CPU. The runtime build also depends on `libc` on Linux: see `platformRuntimeArch`. */
   arch: "x64" | "arm64";
   home: string;
   sep: "/" | "\\";
+  /** Linux only: the host's C library (glibc version, or musl). Undefined when it couldn't be told (assumed glibc). */
+  libc?: Libc;
 }
 
-/** Detect the remote OS/arch/home with POSIX `uname`, falling back to cmd.exe for Windows OpenSSH. */
+/** The C library from LIBC_PROBE_SH's markers. */
+export function libcFromMarkers(m: ReturnType<typeof parseMarkers>): Libc | undefined {
+  if (m.has("GLIBC")) return { kind: "gnu", version: m.get("GLIBC") || undefined };
+  if (m.has("MUSL")) {
+    const v = m.get("MUSL");
+    return { kind: "musl", version: v && v !== "unknown" ? v : undefined };
+  }
+  return undefined;
+}
+
+/** The runtime build (`arch` of a release file) this host needs, or a permanent failure saying why there's none. */
+export function platformRuntimeArch(plat: Pick<RemotePlatform, "os" | "arch" | "libc">, host: string): string {
+  const t = runtimeArchFor(plat.os, plat.arch, plat.libc, host);
+  if (!t.ok) throw permanent(t.kind, t.message, plat.libc?.version ? { have: plat.libc.version } : {});
+  return t.arch;
+}
+
+/** Detect the remote OS/arch/home (and C library) with POSIX `uname`, falling back to cmd.exe for Windows OpenSSH. */
 export async function detectPlatform(host: string, o: SshOptions = {}): Promise<RemotePlatform> {
-  const u = await sshExec(host, 'uname -sm && printf "%s\\n" "$HOME"', { ...o, timeoutMs: 30_000 });
+  // The libc probe runs in sh from stdin: the login shell may be fish or csh.
+  const u = await sshExec(host, 'uname -sm && printf "%s\\n" "$HOME" && sh -s', { ...o, input: LIBC_PROBE_SH + "\n", timeoutMs: 30_000 });
   if (u.code === 0) {
     const [sm = "", home = ""] = u.stdout.trim().split("\n");
     const [sys = "", m = ""] = sm.split(/\s+/);
     const os = sys === "Linux" ? "linux" : sys === "Darwin" ? "darwin" : null;
     const arch = /^(x86_64|amd64)$/.test(m) ? "x64" : /^(arm64|aarch64)$/.test(m) ? "arm64" : null;
     if (!os || !arch) throw permanent("unsupported-platform", `Melon Server doesn't support ${host}'s platform (${sm.trim() || "unknown"}).`);
-    return { os, arch, home, sep: "/" };
+    const libc = os === "linux" ? libcFromMarkers(parseMarkers(u.stdout)) : undefined;
+    return { os, arch, home, sep: "/", ...(libc ? { libc } : {}) };
   }
   if (/Permission denied|REMOTE HOST|Host key|timed out|refused|resolve/i.test(u.stderr))
     throw classifySshError(u.stderr, host);
@@ -186,9 +209,9 @@ export interface RuntimeArtifact {
   url?: string;
 }
 
-/** The newest local artifact for a platform, or (with `version`) exactly that version. */
+/** The newest local artifact for a runtime build (`arch` as in `platformRuntimeArch`), or exactly `version`. */
 export function findArtifact(
-  p: Pick<RemotePlatform, "os" | "arch">,
+  p: { os: string; arch: string },
   dirs: string[],
   version?: string,
 ): RuntimeArtifact | null {
@@ -257,8 +280,7 @@ export const isCompatible = (s: RemoteStatus): boolean => {
   return !!s.installed && (!pr || (pr.min <= REMOTE_PROTOCOL_VERSION && pr.version >= REMOTE_MIN_PROTOCOL_VERSION));
 };
 
-/** The oldest glibc the official Node.js Linux binary runs on (the release's addons may need newer: probed after unpacking). */
-export const LINUX_MIN_GLIBC = "2.28";
+export { LINUX_MIN_GLIBC } from "./target.js";
 /** Space an install needs on the host (an unpacked runtime is ~200 MB, plus the archive while it unpacks). */
 const MIN_FREE_KB = 400 * 1024;
 
@@ -291,7 +313,9 @@ export function prepareScript(p: ReturnType<typeof remotePaths>, dir: string): s
     // Unpacked leftovers of installers that were cut off.
     `find "$ROOT/versions" -maxdepth 1 -name "*.partial*" -mmin +20 -exec rm -rf {} + 2>/dev/null; rm -f "$ROOT"/.dl-*.tgz "$ROOT"/.upload-*.tgz 2>/dev/null`,
     `if command -v curl >/dev/null 2>&1; then echo "MELON-FETCH curl"; elif command -v wget >/dev/null 2>&1; then echo "MELON-FETCH wget"; else echo "MELON-FETCH none"; fi`,
-    `if [ "$(uname -s)" = Linux ]; then G=$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}'); if [ -n "$G" ]; then echo "MELON-GLIBC $G"; elif ldd --version 2>&1 | grep -qi musl; then echo MELON-MUSL; fi; fi`,
+    // Minimal images (UBI minimal, container bases) may lack tar or gzip, which unpacking the runtime needs.
+    `for T in tar gzip; do command -v $T >/dev/null 2>&1 || echo "MELON-MISSING-TOOL $T"; done`,
+    LIBC_PROBE_SH,
     `A=$(df -Pk "$ROOT" 2>/dev/null | awk 'NR==2{print $4}'); [ -n "$A" ] && echo "MELON-FREEKB $A"`,
     // This exact version is already unpacked and intact (an earlier install that wasn't activated, or another Mac's).
     `if [ -x "$DIR/bin/melon-service" ] && "$DIR/bin/melon-service" verify >/dev/null 2>&1; then echo MELON-HAVE; fi`,
@@ -402,10 +426,19 @@ export async function installRuntime(host: string, plat: RemotePlatform, art: Ru
     throw new RpcError("conflict", `Melon Server is already being set up on ${host}; trying again shortly.`, { kind: "install-busy" });
   const glibc = pm.get("GLIBC");
   try {
-    if (pm.has("MUSL"))
-      throw permanent("musl", `${host} uses musl libc (Alpine). Melon Server needs a glibc-based Linux (Debian, Ubuntu, Fedora, RHEL, Amazon Linux).`);
-    if (glibc && compareDotted(glibc, LINUX_MIN_GLIBC) < 0)
-      throw permanent("glibc-too-old", `${host} is too old for Melon Server: it needs glibc ${LINUX_MIN_GLIBC} or newer (the server has ${glibc}).`, { need: LINUX_MIN_GLIBC, have: glibc });
+    const tools = pm.all("MISSING-TOOL");
+    if (tools.length && !pm.has("HAVE"))
+      throw permanent(
+        "missing-tool",
+        `Melon Server can't be unpacked on ${host}: ${tools.join(" and ")} ${tools.length > 1 ? "are" : "is"} missing. Install ${tools.length > 1 ? "them" : "it"} (sudo dnf install ${tools.join(" ")}, sudo apt install ${tools.join(" ")} or sudo apk add ${tools.join(" ")}), then connect again.`,
+        { tools },
+      );
+    // The build was picked from the platform detected on connect; the host's C library is checked again here.
+    if (plat.os === "linux") {
+      const fits = platformRuntimeArch({ ...plat, libc: libcFromMarkers(pm) ?? plat.libc }, host);
+      if (art.arch !== fits)
+        throw permanent("unsupported-platform", `This Melon Server build (linux/${art.arch}) doesn't fit ${host}, which needs linux/${fits}.`);
+    }
     const free = Number(pm.get("FREEKB"));
     if (pm.has("FREEKB") && Number.isFinite(free) && free < MIN_FREE_KB && !pm.has("HAVE"))
       throw permanent("disk-full", `${host} is almost out of disk space. Free a few hundred MB in the home directory, then connect again.`);

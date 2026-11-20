@@ -45,8 +45,9 @@ const defaultHome = (): string =>
 const out = (j: boolean, human: string, data: unknown): void => console.log(j ? JSON.stringify(data) : human);
 
 /**
- * The Linux launcher puts the runtime's own libraries (libatomic) on LD_LIBRARY_PATH so its Node can start. Take that
- * back out right away: terminals, agents and git started by this Core must see the host's environment, not ours.
+ * The Linux launcher puts the runtime's own libraries (musl builds: libstdc++, libgcc_s) on LD_LIBRARY_PATH so its
+ * Node can start. Take that back out right away: terminals, agents and git started by this Core must see the host's
+ * environment, not ours.
  */
 function restoreLibraryPath(): void {
   if (!process.env.MELON_RUNTIME_LIB) return;
@@ -77,9 +78,34 @@ async function nativeAddonProblems(root: string): Promise<string[]> {
       problems.push(`${name}: ${(e as Error).message}`);
     }
   };
-  tryLoad("better-sqlite3", (D) => new (D as new (f: string) => { close(): void })(":memory:").close());
+  try {
+    const { openSqlite } = await import("./remote/db.js");
+    openSqlite(":memory:").close();
+  } catch (e) {
+    problems.push(`node:sqlite: ${(e as Error).message}`);
+  }
   tryLoad("node-pty", () => undefined);
   return problems;
+}
+
+/**
+ * The release build this machine runs: what the installed runtime was built as (its manifest names e.g. x64-musl or
+ * x64-glibc217), else what fits this CPU and C library.
+ */
+async function runtimeArch(): Promise<string> {
+  const { installRoot } = await import("./remote/manifest.js");
+  const root = installRoot();
+  if (root) {
+    try {
+      const m = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8")) as { arch?: string };
+      if (m.arch) return m.arch;
+    } catch {
+      /* no manifest: a development checkout */
+    }
+  }
+  const { localLibc, runtimeArchFor } = await import("./remote/target.js");
+  const t = runtimeArchFor(platform(), arch(), localLibc());
+  return t.ok ? t.arch : arch();
 }
 
 async function main(): Promise<number> {
@@ -406,9 +432,10 @@ async function update(args: Args, home: string, json: boolean): Promise<number> 
   }
   const from = str(args, "from") ?? process.env.MELON_RUNTIME_DIR;
   if (!from) return updateFromRelease(args, root, json);
-  const entry = newestFor(readIndex(from), platform(), arch());
+  const target = await runtimeArch();
+  const entry = newestFor(readIndex(from), platform(), target);
   if (!entry) {
-    console.error(`no runtime for ${platform()}/${arch()} in ${from}`);
+    console.error(`no runtime for ${platform()}/${target} in ${from}`);
     return 1;
   }
   if (entry.version === CORE_VERSION && !args.flags["force"]) {
@@ -435,9 +462,10 @@ async function updateFromRelease(args: Args, root: string, json: boolean): Promi
   process.env.MELON_UPDATE_URL ||= str(args, "feed") ?? process.env.MELON_CLOUD_URL ?? "https://melon.surf";
   const os = platform() === "win32" ? "windows" : platform();
   const want = str(args, "version");
-  const r = want ? await releasedRuntime(want, os, arch()) : await latestRuntime(os, arch(), str(args, "channel") ?? "stable");
+  const target = await runtimeArch();
+  const r = want ? await releasedRuntime(want, os, target) : await latestRuntime(os, target, str(args, "channel") ?? "stable");
   if (!r) {
-    console.error(want ? `melon-service ${want} isn't released for ${os}/${arch()}` : `no release for ${os}/${arch()}`);
+    console.error(want ? `melon-service ${want} isn't released for ${os}/${target}` : `no release for ${os}/${target}`);
     return 1;
   }
   if (!args.flags["force"] && !want && compareVersions(r.version, CORE_VERSION) <= 0) {
@@ -472,7 +500,8 @@ async function doctor(home: string, json: boolean): Promise<number> {
     }
   };
 
-  add("node", Number(process.versions.node.split(".")[0]) >= 20, `v${process.versions.node}`);
+  const [nodeMajor = 0, nodeMinor = 0] = process.versions.node.split(".").map(Number);
+  add("node", nodeMajor > 22 || (nodeMajor === 22 && nodeMinor >= 13), `v${process.versions.node} (22.13 or newer needed)`);
   try {
     accessSync(home, constants.W_OK);
     add("data dir writable", true, home);
@@ -481,8 +510,10 @@ async function doctor(home: string, json: boolean): Promise<number> {
   }
   try {
     const { openDb } = await import("./remote/db.js");
-    openDb(home).close();
-    add("sqlite (durable state)", true, "better-sqlite3 loaded");
+    const db = openDb(home);
+    const v = (db.prepare("SELECT sqlite_version() AS v").get() as { v: string }).v;
+    db.close();
+    add("sqlite (durable state)", true, `node:sqlite (SQLite ${v})`);
   } catch (e) {
     add("sqlite (durable state)", false, (e as Error).message);
   }
@@ -551,10 +582,10 @@ async function doctor(home: string, json: boolean): Promise<number> {
   const bad = checks.filter((c) => !c.ok && c.fatal);
   if (json)
     console.log(
-      JSON.stringify({ ok: bad.length === 0, version: CORE_VERSION, platform: `${platform()}/${arch()}`, checks }),
+      JSON.stringify({ ok: bad.length === 0, version: CORE_VERSION, platform: `${platform()}/${await runtimeArch()}`, checks }),
     );
   else {
-    console.log(`melon-service ${CORE_VERSION} on ${platform()}/${arch()}`);
+    console.log(`melon-service ${CORE_VERSION} on ${platform()}/${await runtimeArch()}`);
     for (const c of checks) console.log(`  ${c.ok ? "✓" : c.fatal ? "✗" : "!"} ${c.name.padEnd(28)} ${c.detail}`);
     console.log(bad.length ? `\n${bad.length} problem(s) need attention.` : "\nAll required checks passed.");
   }

@@ -11,7 +11,7 @@ import Testing
 // (cloud mocked) with lease discovery, a terminal re-attached by sid when the server no longer knows its id, sealed leases
 // from Melon Cloud opened with the account keyring (and refused without it or when tampered with), a server that speaks
 // none of the offered protocol versions, and a different server answering at a known address.
-// Needs `node` and core/node_modules (tsx, ws, better-sqlite3); skipped otherwise.
+// Needs `node` and core/node_modules (tsx, ws; Node 22.13+ for node:sqlite); skipped otherwise.
 
 private let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

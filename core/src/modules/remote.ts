@@ -33,7 +33,7 @@ const defaultScopes = (): Scope[] => [...DEFAULT_DEVICE_SCOPES];
 
 export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, client: RemoteClientHandlers | null): CoreModule {
   const need = (): RemoteRuntime => {
-    if (!runtime) throw new RpcError("unavailable", "Melon Server state is unavailable (better-sqlite3 failed to load)");
+    if (!runtime) throw new RpcError("unavailable", "Melon Server state is unavailable (SQLite couldn't be opened: node:sqlite needs Node.js 22.13+; see the Core log)");
     return runtime;
   };
   /** A remote approver can't hand out more than it holds itself. */

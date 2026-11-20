@@ -3,27 +3,128 @@ import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
-// better-sqlite3 is an optional native dependency; load it lazily so a Core without it still boots (local-only).
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export type Db = any;
+/**
+ * Node's built-in SQLite (`node:sqlite`, no native addon: nothing to compile per platform or libc). It needs Node 22.13+
+ * (unflagged there); the runtime ships Node 22 LTS. The file format is plain SQLite, so state written earlier by
+ * better-sqlite3 opens unchanged. It's loaded lazily so a Core on an older Node still boots (local-only).
+ */
+type Param = string | number | bigint | null | Uint8Array;
+interface NodeStatement {
+  run(...p: Param[]): { changes: number | bigint; lastInsertRowid: number | bigint };
+  get(...p: Param[]): Record<string, unknown> | undefined;
+  all(...p: Param[]): Record<string, unknown>[];
+}
+interface NodeDatabase {
+  exec(sql: string): void;
+  prepare(sql: string): NodeStatement;
+  close(): void;
+}
+
+/** A prepared statement (the subset of better-sqlite3's API the Core uses; rows are plain objects). */
+export interface Statement {
+  run(...p: unknown[]): { changes: number; lastInsertRowid: number | bigint };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  get(...p: unknown[]): any;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  all(...p: unknown[]): any[];
+}
+
+export interface Db {
+  exec(sql: string): void;
+  prepare(sql: string): Statement;
+  /** `fn` in one transaction (BEGIN IMMEDIATE … COMMIT, ROLLBACK on a throw). Not reentrant. */
+  transaction<T>(fn: () => T): () => T;
+  close(): void;
+}
+
+let sqlite: { DatabaseSync: new (path: string) => NodeDatabase } | null = null;
+
+/** `node:sqlite` without its one-time ExperimentalWarning on stderr (it's stable enough for this, and pinned). */
+function loadSqlite(): { DatabaseSync: new (path: string) => NodeDatabase } {
+  if (sqlite) return sqlite;
+  const emit = process.emitWarning;
+  process.emitWarning = ((w: string | Error, ...rest: unknown[]) => {
+    const msg = typeof w === "string" ? w : w?.message;
+    const type = typeof rest[0] === "string" ? rest[0] : (rest[0] as { type?: string } | undefined)?.type ?? (w as Error)?.name;
+    if (type === "ExperimentalWarning" && /SQLite/i.test(String(msg))) return;
+    return (emit as (...a: unknown[]) => void).call(process, w, ...rest);
+  }) as typeof process.emitWarning;
+  try {
+    sqlite = createRequire(import.meta.url)("node:sqlite") as typeof sqlite;
+  } catch (e) {
+    throw new Error(
+      `Melon Server state needs Node.js 22.13 or newer (node:sqlite); this is ${process.version}: ${(e as Error).message}`,
+    );
+  } finally {
+    process.emitWarning = emit;
+  }
+  return sqlite!;
+}
+
+// better-sqlite3 bound `undefined` as NULL and booleans as 0/1; node:sqlite rejects both.
+const bind = (p: unknown[]): Param[] =>
+  p.map((v) => (v === undefined ? null : typeof v === "boolean" ? (v ? 1 : 0) : (v as Param)));
+const plain = <T extends object | undefined>(r: T): T => (r ? ({ ...r } as T) : r);
+
+class SqliteDb implements Db {
+  private inTx = false;
+  constructor(private readonly db: NodeDatabase) {}
+  exec(sql: string): void {
+    this.db.exec(sql);
+  }
+  prepare(sql: string): Statement {
+    const st = this.db.prepare(sql);
+    return {
+      run: (...p) => {
+        const r = st.run(...bind(p));
+        return { changes: Number(r.changes), lastInsertRowid: r.lastInsertRowid };
+      },
+      get: (...p) => plain(st.get(...bind(p))),
+      all: (...p) => st.all(...bind(p)).map(plain),
+    };
+  }
+  transaction<T>(fn: () => T): () => T {
+    return () => {
+      if (this.inTx) return fn();
+      this.db.exec("BEGIN IMMEDIATE");
+      this.inTx = true;
+      try {
+        const r = fn();
+        this.db.exec("COMMIT");
+        return r;
+      } catch (e) {
+        try {
+          this.db.exec("ROLLBACK");
+        } catch {
+          /* already rolled back */
+        }
+        throw e;
+      } finally {
+        this.inTx = false;
+      }
+    };
+  }
+  close(): void {
+    this.db.close();
+  }
+}
+
+/** Open (or create) a SQLite database file with node:sqlite, wrapped in the Core's small API. */
+export function openSqlite(path: string): Db {
+  const { DatabaseSync } = loadSqlite();
+  return new SqliteDb(new DatabaseSync(path));
+}
 
 const SCHEMA_VERSION = 4;
 
 export function openDb(home: string, file = "state.db"): Db {
   mkdirSync(join(home, "environment"), { recursive: true, mode: 0o700 });
-  const require = createRequire(import.meta.url);
-  let Database: new (path: string) => Db;
-  try {
-    Database = require("better-sqlite3");
-  } catch (e) {
-    throw new Error(
-      `better-sqlite3 is required for Melon Remote state but could not be loaded: ${(e as Error).message}`,
-    );
-  }
-  const db = new Database(join(home, "environment", file));
-  db.pragma("journal_mode = WAL");
-  db.pragma("synchronous = NORMAL");
-  db.pragma("foreign_keys = ON");
+  const db = openSqlite(join(home, "environment", file));
+  db.exec("PRAGMA journal_mode = WAL");
+  db.exec("PRAGMA synchronous = NORMAL");
+  db.exec("PRAGMA foreign_keys = ON");
+  // better-sqlite3 waited up to 5 s on a lock held by another connection (the CLI next to a running server).
+  db.exec("PRAGMA busy_timeout = 5000");
   migrate(db);
   return db;
 }
