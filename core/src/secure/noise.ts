@@ -12,7 +12,8 @@
  * signing the handshake hash inside the handshake payloads (see secure/session.ts); the Noise static keys are per-identity
  * X25519 keys.
  */
-import { createCipheriv, createDecipheriv, createHash, createHmac, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, type KeyObject } from "node:crypto";
+import { createHash, createHmac, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, type KeyObject } from "node:crypto";
+import { chachaOpen, chachaSeal } from "./aead.js";
 
 export const DHLEN = 32;
 const HASHLEN = 32;
@@ -104,18 +105,13 @@ function nonceBytes(n: bigint): Buffer {
 }
 
 function encryptWithAd(k: Buffer, n: bigint, ad: Buffer, plaintext: Buffer): Buffer {
-  const c = createCipheriv("chacha20-poly1305", k, nonceBytes(n), { authTagLength: TAGLEN });
-  c.setAAD(ad, { plaintextLength: plaintext.length });
-  return Buffer.concat([c.update(plaintext), c.final(), c.getAuthTag()]);
+  return chachaSeal(k, nonceBytes(n), ad, plaintext);
 }
 
 function decryptWithAd(k: Buffer, n: bigint, ad: Buffer, ciphertext: Buffer): Buffer {
   if (ciphertext.length < TAGLEN) throw new NoiseError("message too short");
-  const d = createDecipheriv("chacha20-poly1305", k, nonceBytes(n), { authTagLength: TAGLEN });
-  d.setAAD(ad, { plaintextLength: ciphertext.length - TAGLEN });
-  d.setAuthTag(ciphertext.subarray(ciphertext.length - TAGLEN));
   try {
-    return Buffer.concat([d.update(ciphertext.subarray(0, ciphertext.length - TAGLEN)), d.final()]);
+    return chachaOpen(k, nonceBytes(n), ad, ciphertext);
   } catch {
     throw new NoiseError("decryption failed");
   }

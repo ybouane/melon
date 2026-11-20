@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
 import { join, relative, sep } from "node:path";
+import { entryPath } from "../host-runtime.js";
 
 export interface Manifest {
   version: string;
@@ -58,8 +59,9 @@ export function verifyManifest(root: string): {
   return { ok: problems.length === 0, checked, problems, manifest: m };
 }
 
-/** The install root (dir holding manifest.json) when running from a packaged runtime, else null. */
-export function installRoot(entry = process.argv[1] ?? ""): string | null {
+/** The install root (dir holding manifest.json) when running from a packaged runtime, else null. The entry is the
+ *  Node build's app/dist/cli.js, or the single-binary build's executable (libexec/melon-service). */
+export function installRoot(entry = entryPath()): string | null {
   let d = entry;
   for (let i = 0; i < 6; i++) {
     d = join(d, "..");

@@ -13,6 +13,7 @@ import { homedir, platform, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { ServiceStatus } from "@melon/rpc-protocol";
+import { entryPath, isCompiled } from "../host-runtime.js";
 import { readInstance } from "./instance.js";
 
 const exec = promisify(execFile);
@@ -47,8 +48,10 @@ export interface ServiceSpec {
 export function resolveLauncher(): { bin: string; prefixArgs: string[] } {
   const env = process.env.MELON_CORE_BIN;
   if (env) return { bin: env.replace(/\/versions\/[^/]+\/bin\//, "/current/bin/"), prefixArgs: [] };
-  const m = /^(.*\/\.melon-service)\/versions\/[^/]+\//.exec(process.argv[1] ?? "");
+  const m = /^(.*\/\.melon-service)\/versions\/[^/]+\//.exec(entryPath());
   if (m) return { bin: `${m[1]}/current/bin/melon-service`, prefixArgs: [] };
+  // The single-binary build is the program itself (argv[1] is inside the executable, not a script to pass).
+  if (isCompiled) return { bin: process.execPath, prefixArgs: [] };
   return { bin: process.execPath, prefixArgs: [process.argv[1] ?? ""] };
 }
 

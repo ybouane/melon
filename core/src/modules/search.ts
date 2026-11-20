@@ -10,7 +10,7 @@
  */
 import { spawn } from "node:child_process";
 import { join } from "node:path";
-import { rgPath } from "@vscode/ripgrep";
+import { rgPath } from "./rg.js";
 import { remoteFiles } from "./remote-fs.js";
 import type { SearchHit, Space } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
@@ -34,6 +34,7 @@ function stripDot(p: string): string {
 
 /** Stream `rg --json` over `cwd`, pushing matches as SearchHit until MAX_HITS. */
 function rgContent(
+  rg: string,
   query: string,
   cwd: string,
   kind: SearchHit["kind"],
@@ -45,7 +46,7 @@ function rgContent(
     args.push(opts.caseSensitive ? "--case-sensitive" : "--smart-case");
     if (!opts.regex) args.push("--fixed-strings");
     args.push("--", query, ".");
-    const proc = spawn(rgPath, args, { cwd });
+    const proc = spawn(rg, args, { cwd });
     let buf = "";
     let done = false;
     const finish = () => {
@@ -90,9 +91,9 @@ function rgContent(
 }
 
 /** `rg --files` over `cwd` (respects .gitignore), returning relative paths. */
-function rgFiles(cwd: string): Promise<string[]> {
+function rgFiles(rg: string, cwd: string): Promise<string[]> {
   return new Promise((resolve) => {
-    const proc = spawn(rgPath, ["--files"], { cwd });
+    const proc = spawn(rg, ["--files"], { cwd });
     const files: string[] = [];
     let buf = "";
     proc.stdout.setEncoding("utf8");
@@ -153,10 +154,10 @@ export const searchModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     const want = (k: SearchHit["kind"]) => !kinds || kinds.includes(k);
     const hits: SearchHit[] = [];
     if (!q.trim()) return hits;
-    if (want("code") && space.folder) await rgContent(q, space.folder.path, "code", opts, hits);
-    if (want("note")) for (const folder of space.noteFolders) await rgContent(q, folder, "note", opts, hits);
+    if (want("code") && space.folder) await rgContent(rgPath(ctx.config.home), q, space.folder.path, "code", opts, hits);
+    if (want("note")) for (const folder of space.noteFolders) await rgContent(rgPath(ctx.config.home), q, folder, "note", opts, hits);
     if (want("transcript"))
-      await rgContent(q, join(ctx.config.spacesDir, space.id, "agents"), "transcript", opts, hits);
+      await rgContent(rgPath(ctx.config.home), q, join(ctx.config.spacesDir, space.id, "agents"), "transcript", opts, hits);
     return hits;
   }
 
@@ -171,7 +172,7 @@ export const searchModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         // Remote spaces: list files over ssh (rg/find on the host); local: ripgrep.
         const files = space.folder?.ssh
           ? await remoteFiles(space.folder.ssh, space.folder.path ?? "~")
-          : await rgFiles(space.folder!.path);
+          : await rgFiles(rgPath(ctx.config.home), space.folder!.path);
         return fuzzyFilter(files, q, limit ?? 50);
       },
       // ripgrep needs no index — there is nothing to (re)build (VS Code parity).

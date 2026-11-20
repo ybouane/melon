@@ -2,9 +2,11 @@
  * Vault v1 (docs/SYNC-E2E.md): the account keyring, record encryption, opaque record ids, device and recovery envelopes,
  * and encrypted server addresses. This is the Node reference: Melon Server uses the lease part; the rest is checked
  * byte-for-byte against the Swift package (packages/swift/MelonVault) through shared vectors (core/test/fixtures/vault-vectors.json).
- * Primitives only from Node's crypto (OpenSSL): HKDF-SHA256, HMAC-SHA256, ChaCha20-Poly1305, SHA-256, Ed25519; HPKE from hpke.ts.
+ * Primitives from Node's crypto (OpenSSL): HKDF-SHA256, HMAC-SHA256, SHA-256, Ed25519; ChaCha20-Poly1305 from aead.ts (OpenSSL,
+ * or @noble/ciphers under Bun); HPKE from hpke.ts.
  */
-import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes } from "node:crypto";
+import { createHash, createHmac, hkdfSync, randomBytes } from "node:crypto";
+import { chachaOpen, chachaSeal } from "./aead.js";
 import { open as hpkeOpen, seal as hpkeSeal } from "./hpke.js";
 import { canon } from "./session.js";
 import { x25519FromPrivate } from "./noise.js";
@@ -59,17 +61,12 @@ export const recordsKey = (k: Keyring, e: number): Buffer | null => {
 };
 
 function aeadSeal(key: Buffer, nonce: Buffer, aad: Buffer, pt: Buffer): Buffer {
-  const c = createCipheriv("chacha20-poly1305", key, nonce, { authTagLength: 16 });
-  c.setAAD(aad, { plaintextLength: pt.length });
-  return Buffer.concat([c.update(pt), c.final(), c.getAuthTag()]);
+  return chachaSeal(key, nonce, aad, pt);
 }
 function aeadOpen(key: Buffer, nonce: Buffer, aad: Buffer, ct: Buffer): Buffer | null {
   if (ct.length < 16 || nonce.length !== 12) return null;
-  const d = createDecipheriv("chacha20-poly1305", key, nonce, { authTagLength: 16 });
-  d.setAAD(aad, { plaintextLength: ct.length - 16 });
-  d.setAuthTag(ct.subarray(ct.length - 16));
   try {
-    return Buffer.concat([d.update(ct.subarray(0, ct.length - 16)), d.final()]);
+    return chachaOpen(key, nonce, aad, ct);
   } catch {
     return null;
   }

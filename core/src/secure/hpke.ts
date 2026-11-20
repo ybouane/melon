@@ -4,7 +4,8 @@
  * so Melon Cloud only ever stores ciphertext (docs/REMOTE-PROTOCOL.md §8). Melon Mobile uses CryptoKit's own `HPKE` with
  * the same suite; this file follows the RFC step by step and is checked against its published vectors (core/test/hpke.test.ts).
  */
-import { createCipheriv, createDecipheriv, createHmac } from "node:crypto";
+import { createHmac } from "node:crypto";
+import { chachaOpen, chachaSeal } from "./aead.js";
 import { x25519, x25519FromPrivate, x25519Generate, type KeyPair } from "./noise.js";
 
 const KEM_ID = 0x0020;
@@ -69,17 +70,12 @@ function nonceFor(base: Buffer, seq: number): Buffer {
 }
 
 function aeadSeal(key: Buffer, nonce: Buffer, aad: Buffer, pt: Buffer): Buffer {
-  const c = createCipheriv("chacha20-poly1305", key, nonce, { authTagLength: NT });
-  c.setAAD(aad, { plaintextLength: pt.length });
-  return Buffer.concat([c.update(pt), c.final(), c.getAuthTag()]);
+  return chachaSeal(key, nonce, aad, pt);
 }
 function aeadOpen(key: Buffer, nonce: Buffer, aad: Buffer, ct: Buffer): Buffer {
   if (ct.length < NT) throw new Error("hpke: ciphertext too short");
-  const d = createDecipheriv("chacha20-poly1305", key, nonce, { authTagLength: NT });
-  d.setAAD(aad, { plaintextLength: ct.length - NT });
-  d.setAuthTag(ct.subarray(ct.length - NT));
   try {
-    return Buffer.concat([d.update(ct.subarray(0, ct.length - NT)), d.final()]);
+    return chachaOpen(key, nonce, aad, ct);
   } catch {
     throw new Error("hpke: open failed");
   }

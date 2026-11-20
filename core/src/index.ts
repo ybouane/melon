@@ -15,6 +15,7 @@ import { EnvironmentSupervisor } from "./remote/supervisor.js";
 import { startBlocklistUpdater } from "./blocklist.js";
 import { pinSecretKeyFromEnv } from "./secrets-store.js";
 import { CORE_VERSION, CORE_PROTOCOL } from "./version.js";
+import { isCompiled } from "./host-runtime.js";
 
 export interface BootOptions {
   /** Listen for remote clients (standalone service / `melon-service serve`). Desktop-managed Cores stay on the unix socket
@@ -84,8 +85,11 @@ export async function boot(opts: BootOptions = {}): Promise<BootResult> {
   return { port: server.port, stop, remote: runtime };
 }
 
-// Run when invoked directly (node dist/index.js / tsx src/index.ts).
-const isMain = import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith("index.ts");
+// Run when invoked directly (node dist/index.js / tsx src/index.ts). Never in the single-binary build: its entry is
+// cli.ts (`melon-service serve` boots through it), and every bundled module there shares the executable's
+// import.meta.url, which would otherwise start a second, desktop-style Core next to the server.
+const isMain =
+  !isCompiled && (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith("index.ts"));
 if (isMain) {
   pinSecretKeyFromEnv(); // keep the master key out of the env every spawned terminal/agent inherits
   // One forgotten catch in any module must not take every terminal and agent down with the process.

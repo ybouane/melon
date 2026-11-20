@@ -19,6 +19,7 @@ import { dirname, join } from "node:path";
 import { RpcError, REMOTE_MIN_PROTOCOL_VERSION, REMOTE_PROTOCOL_VERSION, type Scope } from "@melon/rpc-protocol";
 import QRCode from "qrcode";
 import { CORE_VERSION } from "./version.js";
+import { isBun, isCompiled, runtimeLabel } from "./host-runtime.js";
 
 type Args = { _: string[]; flags: Record<string, string | true> };
 
@@ -58,11 +59,25 @@ function restoreLibraryPath(): void {
   delete process.env.MELON_RUNTIME_LIB;
 }
 
-/** Load the runtime's native addons the way the server will: a too-old glibc / missing library shows up now. */
+/**
+ * Load what the server needs the way it will: a too-old glibc / missing library / unsupported CPU or kernel shows up
+ * now, while installing, instead of later. The Node build loads its native addons; the single-binary (Bun) build
+ * opens a real terminal and checks its JS ChaCha20-Poly1305, the two things it does differently from Node.
+ */
 async function nativeAddonProblems(root: string): Promise<string[]> {
+  const problems: string[] = [];
+  try {
+    const { openSqlite } = await import("./remote/db.js");
+    openSqlite(":memory:").close();
+  } catch (e) {
+    problems.push(`node:sqlite: ${(e as Error).message}`);
+  }
+  if (isBun) {
+    problems.push(...(await bunRuntimeProblems()));
+    return problems;
+  }
   const { createRequire } = await import("node:module");
   const req = createRequire(join(root, "app", "package.json"));
-  const problems: string[] = [];
   const tryLoad = (name: string, use: (m: any) => void): void => {
     let m: unknown;
     try {
@@ -78,13 +93,43 @@ async function nativeAddonProblems(root: string): Promise<string[]> {
       problems.push(`${name}: ${(e as Error).message}`);
     }
   };
-  try {
-    const { openSqlite } = await import("./remote/db.js");
-    openSqlite(":memory:").close();
-  } catch (e) {
-    problems.push(`node:sqlite: ${(e as Error).message}`);
-  }
   tryLoad("node-pty", () => undefined);
+  return problems;
+}
+
+/**
+ * Bun build: the AEAD round-trips, and a terminal really opens and exits with its code. A terminal that can't open is
+ * only a warning (stderr): it is usually the host's PTY setup (e.g. glibc 2.17's grantpt in a user namespace), which
+ * the Node build couldn't use either, and the rest of the server still works.
+ */
+async function bunRuntimeProblems(): Promise<string[]> {
+  const problems: string[] = [];
+  try {
+    const { chachaOpen, chachaSeal } = await import("./secure/aead.js");
+    const k = Buffer.alloc(32, 7);
+    const n = Buffer.alloc(12, 1);
+    const ct = chachaSeal(k, n, Buffer.from("aad"), Buffer.from("melon"));
+    if (chachaOpen(k, n, Buffer.from("aad"), ct).toString() !== "melon") problems.push("chacha20-poly1305: round trip failed");
+  } catch (e) {
+    problems.push(`chacha20-poly1305: ${(e as Error).message}`);
+  }
+  if (platform() === "win32") return problems;
+  try {
+    const pty = await import("./modules/bun-pty.js");
+    if (!pty.available()) throw new Error("this Bun has no Bun.Terminal");
+    const { tmpdir } = await import("node:os");
+    const code = await new Promise<number>((resolve, reject) => {
+      const t = pty.spawn("/bin/sh", ["-c", "exit 7"], { cols: 80, rows: 24, cwd: tmpdir(), env: { PATH: "/usr/bin:/bin" } });
+      const timer = setTimeout(() => reject(new Error("a test terminal didn't exit within 10 s")), 10_000);
+      t.onExit((e) => {
+        clearTimeout(timer);
+        resolve(e.exitCode);
+      });
+    });
+    if (code !== 7) console.error(`warning: terminals: a test terminal exited with ${code}, expected 7`);
+  } catch (e) {
+    console.error(`warning: terminals: ${(e as Error).message}`);
+  }
   return problems;
 }
 
@@ -103,9 +148,31 @@ async function runtimeArch(): Promise<string> {
       /* no manifest: a development checkout */
     }
   }
-  const { localLibc, runtimeArchFor } = await import("./remote/target.js");
-  const t = runtimeArchFor(platform(), arch(), localLibc());
-  return t.ok ? t.arch : arch();
+  const { flavoredArch, localLibc, runtimeArchFor } = await import("./remote/target.js");
+  const flavor = isBun ? "bun" : "node";
+  const t = runtimeArchFor(platform(), arch(), localLibc(), "this machine", flavor);
+  return flavoredArch(t.ok ? t.arch : arch(), flavor);
+}
+
+/**
+ * The just-installed version (`dir`, already `current`) must run here, not just unpack: a single Bun binary this CPU or
+ * kernel can't run is rolled back at once, so the service never restarts into it. Returns why it failed, or null.
+ */
+async function checkInstalled(root: string, dir: string): Promise<string | null> {
+  const { execFile } = await import("node:child_process");
+  const { promisify } = await import("node:util");
+  try {
+    await promisify(execFile)(join(dir, "bin", platform() === "win32" ? "melon-service.cmd" : "melon-service"), ["verify"], {
+      timeout: 120_000,
+      env: { ...process.env, MELON_CORE_BIN: "" },
+    });
+    return null;
+  } catch (e) {
+    const { rollback } = await import("./remote/updater.js");
+    rollback(root);
+    const err = e as { stderr?: string; code?: number | string; signal?: string; message: string };
+    return (err.stderr?.trim().split("\n").slice(-2).join(" ") || err.signal || err.message).slice(0, 300);
+  }
 }
 
 async function main(): Promise<number> {
@@ -447,6 +514,11 @@ async function update(args: Args, home: string, json: boolean): Promise<number> 
     return 0;
   }
   const r = await installArtifact(root, join(from, entry.path), entry, { allowUnsigned: !!args.flags["allow-unsigned"] });
+  const broken = r.changed ? await checkInstalled(root, r.dir) : null;
+  if (broken) {
+    console.error(`melon-service ${entry.version} (${entry.arch}) doesn't run here, kept the current version: ${broken}`);
+    return 1;
+  }
   out(json, `installed ${entry.version} at ${r.dir}; restart the service to run it (data untouched)`, {
     updated: r.changed,
     version: entry.version,
@@ -462,8 +534,13 @@ async function updateFromRelease(args: Args, root: string, json: boolean): Promi
   process.env.MELON_UPDATE_URL ||= str(args, "feed") ?? process.env.MELON_CLOUD_URL ?? "https://melon.surf";
   const os = platform() === "win32" ? "windows" : platform();
   const want = str(args, "version");
-  const target = await runtimeArch();
-  const r = want ? await releasedRuntime(want, os, target) : await latestRuntime(os, target, str(args, "channel") ?? "stable");
+  const { baseArch, flavorOf, flavoredArch } = await import("./remote/target.js");
+  let target = await runtimeArch();
+  const find = (a: string) => (want ? releasedRuntime(want, os, a) : latestRuntime(os, a, str(args, "channel") ?? "stable"));
+  let r = await find(target);
+  // A host on the Node build (the single binary didn't run here) moves to the single binary once no Node build of the
+  // release exists any more.
+  if (!r && flavorOf(target) === "node") r = await find((target = baseArch(target)));
   if (!r) {
     console.error(want ? `melon-service ${want} isn't released for ${os}/${target}` : `no release for ${os}/${target}`);
     return 1;
@@ -476,8 +553,22 @@ async function updateFromRelease(args: Args, root: string, json: boolean): Promi
     out(json, `update available: ${CORE_VERSION} -> ${r.version}`, { updated: false, available: r.version });
     return 0;
   }
-  const file = await downloadRuntime(r, join(root, "cache"));
-  const done = await installArtifact(root, file, r);
+  let done = await installArtifact(root, await downloadRuntime(r, join(root, "cache")), r);
+  let broken = done.changed ? await checkInstalled(root, done.dir) : null;
+  if (broken && flavorOf(r.arch) === "bun") {
+    // The single binary can't run on this machine: the Node build of the same version, while one is released.
+    const node = await releasedRuntime(r.version, os, flavoredArch(r.arch, "node")).catch(() => null);
+    if (node) {
+      console.error(`the single-binary melon-service doesn't run here (${broken}); installing its Node build`);
+      r = node;
+      done = await installArtifact(root, await downloadRuntime(r, join(root, "cache")), r);
+      broken = done.changed ? await checkInstalled(root, done.dir) : null;
+    }
+  }
+  if (broken) {
+    console.error(`melon-service ${r.version} (${r.arch}) doesn't run here, kept the current version: ${broken}`);
+    return 1;
+  }
   out(json, `installed ${r.version} at ${done.dir}; restart the service to run it (data untouched)`, {
     updated: done.changed,
     version: r.version,
@@ -500,8 +591,11 @@ async function doctor(home: string, json: boolean): Promise<number> {
     }
   };
 
-  const [nodeMajor = 0, nodeMinor = 0] = process.versions.node.split(".").map(Number);
-  add("node", nodeMajor > 22 || (nodeMajor === 22 && nodeMinor >= 13), `v${process.versions.node} (22.13 or newer needed)`);
+  if (isBun) add("runtime", true, `${runtimeLabel()}${isCompiled ? " (single binary)" : ""}`);
+  else {
+    const [nodeMajor = 0, nodeMinor = 0] = process.versions.node.split(".").map(Number);
+    add("runtime", nodeMajor > 22 || (nodeMajor === 22 && nodeMinor >= 13), `node v${process.versions.node} (22.13 or newer needed)`);
+  }
   try {
     accessSync(home, constants.W_OK);
     add("data dir writable", true, home);
@@ -518,10 +612,33 @@ async function doctor(home: string, json: boolean): Promise<number> {
     add("sqlite (durable state)", false, (e as Error).message);
   }
   try {
-    await import("node-pty");
-    add("pty (terminals)", true, "node-pty loaded");
+    if (isBun) {
+      const pty = await import("./modules/bun-pty.js");
+      if (!pty.available()) throw new Error("this Bun has no Bun.Terminal");
+      add("pty (terminals)", true, "Bun.Terminal");
+    } else {
+      await import("node-pty");
+      add("pty (terminals)", true, "node-pty loaded");
+    }
   } catch (e) {
     add("pty (terminals)", false, (e as Error).message.split("\n")[0] ?? "", false);
+  }
+  {
+    const { rgPath } = await import("./modules/rg.js");
+    let rg: string | null = null;
+    try {
+      rg = rgPath(home);
+    } catch (e) {
+      add("search (ripgrep)", false, (e as Error).message, false);
+    }
+    if (rg !== null) {
+      const v = tryRun(rg, ["--version"]);
+      add("search (ripgrep)", !!v, v ? `${v.split("\n")[0]} (${rg})` : `${rg} doesn't run`, false);
+    }
+  }
+  {
+    const { AEAD_IMPL } = await import("./secure/aead.js");
+    add("encryption", true, `ChaCha20-Poly1305 via ${AEAD_IMPL === "node" ? "OpenSSL" : "@noble/ciphers (JS)"}`, false);
   }
   try {
     const { loadOrCreateIdentity } = await import("./remote/identity.js");

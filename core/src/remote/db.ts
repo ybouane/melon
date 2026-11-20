@@ -53,7 +53,9 @@ function loadSqlite(): { DatabaseSync: new (path: string) => NodeDatabase } {
     sqlite = createRequire(import.meta.url)("node:sqlite") as typeof sqlite;
   } catch (e) {
     throw new Error(
-      `Melon Server state needs Node.js 22.13 or newer (node:sqlite); this is ${process.version}: ${(e as Error).message}`,
+      process.versions.bun
+        ? `Melon Server state needs node:sqlite, which Bun ${process.versions.bun} doesn't provide: ${(e as Error).message}`
+        : `Melon Server state needs Node.js 22.13 or newer (node:sqlite); this is ${process.version}: ${(e as Error).message}`,
     );
   } finally {
     process.emitWarning = emit;
