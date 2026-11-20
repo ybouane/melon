@@ -144,14 +144,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Updater.shared.check(userInitiated: true)
         active?.showSettings(pane: .about)   // About is where the update's progress shows
     }
-    /// The standard About panel, with a line linking to the author on X.
+    /// About Melon opens Settings on its About pane (version, updates, links), not the standard panel.
     @objc func showAboutPanel(_ sender: Any?) {
-        let credits = NSMutableAttributedString(string: "Made by ", attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
-        credits.append(NSAttributedString(string: "@ybouane", attributes: [.font: NSFont.systemFont(ofSize: 11), .link: URL(string: "https://x.com/ybouane")!]))
-        let centered = NSMutableParagraphStyle(); centered.alignment = .center
-        credits.addAttribute(.paragraphStyle, value: centered, range: NSRange(location: 0, length: credits.length))
         NSApp.activate(ignoringOtherApps: true)
-        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits, .version: ""])   // build number repeats the version; leave it out
+        active?.showSettings(pane: .about)
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
