@@ -259,7 +259,12 @@ final class FloatingDialog {
         close()
         self.onClose = onClose
         let hosting = NSHostingView(rootView: content.environment(\.colorScheme, .dark))
-        hosting.frame = NSRect(origin: .zero, size: size)
+        // The panel keeps the size asked for: by default the hosting view resizes its window to the content's reported
+        // size, and a lazy grid reported thousands of points (a screen-tall black recovery-key window).
+        // It never gets taller than the screen it's on.
+        hosting.sizingOptions = []
+        let room = max(240, (parent.screen?.visibleFrame.height ?? parent.frame.height) - 48)
+        hosting.frame = NSRect(origin: .zero, size: NSSize(width: size.width, height: min(size.height, room)))
         hosting.wantsLayer = true
         hosting.layer?.cornerRadius = 16
         hosting.layer?.cornerCurve = .continuous

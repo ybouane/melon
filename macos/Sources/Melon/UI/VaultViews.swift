@@ -70,17 +70,14 @@ struct RecoveryKeyView: View {
                         .font(.system(size: 12)).foregroundStyle(DialogTheme.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), alignment: .leading, spacing: 8) {
-                ForEach(Array(words.enumerated()), id: \.offset) { i, w in
-                    HStack(spacing: 6) {
-                        Text("\(i + 1)").font(.system(size: 10.5, weight: .medium, design: .monospaced)).foregroundStyle(DialogTheme.label)
-                            .frame(width: 18, alignment: .trailing)
-                        Text(w).font(.system(size: 13, weight: .medium, design: .monospaced)).foregroundStyle(DialogTheme.text)
+            // A plain grid (not lazy): six rows of four, so the dialog's height is exact.
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
+                ForEach(0..<(words.count + 3) / 4, id: \.self) { row in
+                    GridRow {
+                        ForEach(row * 4..<min(row * 4 + 4, words.count), id: \.self) { i in
+                            wordCell(i, words[i])
+                        }
                     }
-                    .padding(.vertical, 6).padding(.horizontal, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DialogTheme.card))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(DialogTheme.stroke))
                 }
             }
             .accessibilityElement(children: .combine)
@@ -109,6 +106,18 @@ struct RecoveryKeyView: View {
         .padding(22)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(DialogTheme.bg)
+    }
+
+    private func wordCell(_ i: Int, _ w: String) -> some View {
+        HStack(spacing: 6) {
+            Text("\(i + 1)").font(.system(size: 10.5, weight: .medium, design: .monospaced)).foregroundStyle(DialogTheme.label)
+                .frame(width: 18, alignment: .trailing)
+            Text(w).font(.system(size: 13, weight: .medium, design: .monospaced)).foregroundStyle(DialogTheme.text)
+        }
+        .padding(.vertical, 6).padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DialogTheme.card))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(DialogTheme.stroke))
     }
 
     private func act(_ ok: Bool) {
