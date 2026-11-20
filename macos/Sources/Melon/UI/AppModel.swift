@@ -451,6 +451,11 @@ struct RemoteConn: Decodable, Equatable {
     /// ms since epoch.
     let since: Double
     let retryAt: Double?
+    /// The Core stopped retrying by itself (a problem only the person can fix, or too many failures in a row);
+    /// `detail` says why and Connect tries again.
+    var stopped: Bool? = nil
+    /// The failure's kind when stopped ("missing-library", "ssh-auth", "key-changed", "incompatible", …).
+    var failure: String? = nil
 }
 
 /// Agent activity for the badges on tab and Space icons, shared by every window: each run's last state and Space,

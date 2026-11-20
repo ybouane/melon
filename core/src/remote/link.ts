@@ -35,6 +35,9 @@ import {
   type SshOptions,
 } from "./ssh.js";
 import { compareVersions, isReleaseVersion, type ReleasedRuntime } from "./releases.js";
+import { backoffDelay, failureKind, isPermanentFailure, permanent } from "./failures.js";
+export { isPermanentFailure } from "./failures.js";
+import { REMOTE_PROTOCOL_VERSION } from "@melon/rpc-protocol";
 
 export interface EnvRecord {
   /** The record's key (the server's legacy environment id; Spaces refer to it). */
@@ -75,12 +78,21 @@ export interface LinkTimings {
   failbackMs: number;
   backoffBaseMs: number;
   backoffMaxMs: number;
+  /** Consecutive failed attempts (or connections that drop right away) before the link stops retrying by itself. */
+  maxAttempts: number;
+  /** A connection that lasted at least this long was healthy: its loss reconnects at once and resets the backoff. */
+  stableMs: number;
+  /** Failed installs of one runtime version before the link stops trying to install it. */
+  maxInstallAttempts: number;
 }
 export const DEFAULT_TIMINGS: LinkTimings = {
   probeTimeoutMs: 3500,
   failbackMs: 15_000,
   backoffBaseMs: 1000,
   backoffMaxMs: 30_000,
+  maxAttempts: 10,
+  stableMs: 10_000,
+  maxInstallAttempts: 2,
 };
 
 export interface LinkEvents {
@@ -108,6 +120,8 @@ export interface LinkContext {
   releasedRuntime?: (version: string, os: string, arch: string) => Promise<ReleasedRuntime | null>;
   /** Download a released runtime to a local cache (for hosts that can't fetch it themselves). */
   downloadRuntime?: (r: ReleasedRuntime) => Promise<string>;
+  /** Install a local artifact of the pinned version even when that version is released (runtime development). */
+  preferLocalRuntime?: boolean;
 }
 
 export class EnvironmentLink extends EventEmitter<LinkEvents> {
@@ -119,7 +133,24 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   /** The connection step under way (shown next to "Connecting…" in the sidebar); undefined once connected or failed. */
   step?: string;
   diag: { at: number; level: string; message: string }[] = [];
+  /**
+   * Why the link stopped retrying by itself. `permanent`: only the person can fix it (a changed key, refused
+   * credentials, a host Melon Server can't run on); otherwise it gave up after too many failures in a row and comes
+   * back on a network change. Either way an explicit Connect (`start({ manual: true })`) tries again.
+   */
+  halted: { error: RpcError; permanent: boolean } | null = null;
+  /** When the next automatic attempt happens (ms), while waiting between attempts. */
+  nextRetryAt?: number;
   private tunnel: Tunnel | null = null;
+  /** Use the SSH route next time (and install/upgrade over it): another route reached an incompatible or unenrolled server. */
+  private forceSsh = false;
+  /** Treat the host's runtime as incompatible on the next SSH bootstrap (its session refused our protocol). */
+  private forceInstall = false;
+  private installFailures = new Map<string, { count: number; last: RpcError }>();
+  /** Versions a background upgrade was already attempted for during this run. */
+  private upgradeTried = new Set<string>();
+  /** The host's Melon Server is restarting onto a new version: the drop that follows is expected. */
+  private upgrading = false;
   /** A single-use invitation for the first connection (QR link or SSH enrollment); dropped once used. */
   pendingInvite?: { id: string; secret: Buffer };
   private unsubDiscovery: (() => void) | null = null;
@@ -131,6 +162,8 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   private failbackTimer: NodeJS.Timeout | null = null;
   private onNet = (): void => {
     this.log("info", "network changed; re-probing routes");
+    // A link that gave up after transient failures tries again on a new network; a permanent failure waits for the person.
+    if (this.halted && !this.halted.permanent) return this.start({ manual: true });
     this.wake?.();
     void this.maybeFailback();
   };
@@ -162,9 +195,24 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   }
 
   // ── lifecycle ────────────────────────────────────────────────────────────────────────────────────
-  start(): void {
-    if (this.running) return;
+  /** Begin (or keep) connecting. A halted link only restarts on an explicit `manual` start (the person's Connect). */
+  start(o: { manual?: boolean } = {}): void {
+    if (o.manual && this.halted) {
+      this.halted = null;
+      this.failures = 0;
+      this.installFailures.clear();
+      this.upgradeTried.clear();
+      this.forceInstall = false;
+      this.forceSsh = false;
+    } else if (o.manual && !this.running) {
+      this.failures = 0;
+    }
+    if (this.running || this.halted) {
+      if (o.manual) this.wake?.(); // "Retry Now" skips the wait
+      return;
+    }
     this.running = true;
+    this.lc.net?.off("change", this.onNet); // still attached after a transient halt
     this.lc.net?.on("change", this.onNet);
     // A new signed lease (from any provider) re-points the tunnel/direct routes and wakes a waiting loop.
     if (this.rec.serverId && this.lc.discovery && !this.unsubDiscovery)
@@ -180,6 +228,8 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   async stop(opts: { stopEphemeral?: boolean } = {}): Promise<void> {
     this.running = false;
     this.wasConnected = false;
+    this.halted = null;
+    this.nextRetryAt = undefined;
     this.lc.net?.off("change", this.onNet);
     if (this.failbackTimer) clearTimeout(this.failbackTimer);
     this.wake?.();
@@ -208,6 +258,8 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   /** Resolve once connected (or reject after `ms`). */
   async ready(ms = 20_000): Promise<EnvironmentClient> {
     if (this.client && !this.client.closed && this.state === "connected") return this.client;
+    // Stopped retrying: answer at once with the reason (tools calling in a loop never restart a failed bootstrap).
+    if (this.halted) throw this.haltError();
     this.start();
     return new Promise((resolve, reject) => {
       const t = setTimeout(() => {
@@ -218,6 +270,9 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
         if (this.state === "connected" && this.client) {
           cleanup();
           resolve(this.client);
+        } else if (this.halted) {
+          cleanup();
+          reject(this.haltError());
         }
       };
       const cleanup = (): void => {
@@ -230,13 +285,21 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   }
 
   // ── the connection loop ──────────────────────────────────────────────────────────────────────────
+  /**
+   * Connect, serve, reconnect. Every failure backs off exponentially (bounded); a permanent one (see failures.ts) stops
+   * the loop at once with one clear reason, and so do `maxAttempts` failures in a row. A connection that drops right
+   * after it was made counts as a failure too, so a server that accepts and then closes can't cause a reconnect storm.
+   */
   private async loop(): Promise<void> {
+    const t = this.lc.timings;
     while (this.running) {
+      let picked: { route: RouteConfig; target: LinkTarget } | null = null;
       try {
         this.setState(this.client || this.failures || this.wasConnected ? "reconnecting" : "connecting");
-        this.setStep("Looking for the server");
-        const picked = await this.pickRoute();
-        this.setStep("Signing in");
+        this.setStep(this.upgrading ? "Updating Melon Server" : "Looking for the server");
+        this.nextRetryAt = undefined;
+        picked = await this.pickRoute();
+        this.setStep(this.upgrading ? "Updating Melon Server" : "Signing in");
         let client: EnvironmentClient;
         try {
           client = await this.connectVia(picked.route, picked.target, this.pendingInvite);
@@ -246,37 +309,112 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
           throw e;
         }
         this.pendingInvite = undefined;
-        this.failures = 0;
         this.lastError = undefined;
+        this.forceSsh = false;
+        this.forceInstall = false;
+        const wasUpgrading = this.upgrading;
+        this.upgrading = false;
+        if (wasUpgrading) this.log("info", `Melon Server on ${this.rec.name} now runs ${client.server?.app ?? "the new version"}`);
+        const at = Date.now();
         await this.runClient(client, picked.route);
+        if (!this.running) return;
+        if (this.upgrading) {
+          // The server is restarting onto the version just installed: reconnect without counting it as a failure.
+          await this.pause(Math.min(1500, t.backoffBaseMs));
+          continue;
+        }
+        if (Date.now() - at >= t.stableMs) {
+          this.failures = 0; // a healthy session dropped (sleep, network change): reconnect right away
+          continue;
+        }
+        this.lastError = "the connection keeps dropping right after it is made";
+        this.log("warn", this.lastError);
       } catch (e) {
-        this.lastError = (e as Error).message;
+        const err = e as RpcError;
+        this.lastError = err.message;
         this.log("warn", this.lastError);
         this.setStep(undefined);
-        if ((e as RpcError).details?.kind === "key-changed") {
+        if (err.details?.kind === "key-changed") {
           // Never trust a replacement key silently: stop until the person re-verifies this server.
-          this.rec.keyChanged = { presented: (e as RpcError).details?.presented as string | undefined, at: Date.now() };
+          this.rec.keyChanged = { presented: err.details?.presented as string | undefined, at: Date.now() };
           this.emit("persist");
-          this.running = false;
-          this.setState("error");
-          return;
+          return this.halt(err, true);
         }
+        const viaSsh = picked?.route.kind === "ssh";
+        const sshRoute = this.routes().some((r) => r.kind === "ssh") && !!this.rec.sshHost;
+        if (err.code === "version_mismatch") {
+          // An older (or newer) Melon Server: over SSH it is upgraded in place; without SSH only the person can update it.
+          if (sshRoute && !(viaSsh && this.forceInstall)) {
+            this.log("info", `${this.rec.name} speaks another protocol version; updating it over SSH`);
+            this.forceSsh = true;
+            this.forceInstall = true;
+            this.tunnel?.stop();
+            this.tunnel = null;
+            this.wake = null;
+            continue; // straight to the upgrade, no backoff
+          }
+          return this.halt(
+            permanent("incompatible", `${this.rec.name} runs a Melon Server version this Melon can't talk to. Update Melon on that server (or this Mac), then connect again.`),
+            true,
+          );
+        }
+        if (err.code === "unauthenticated" && !viaSsh && sshRoute && !this.forceSsh) {
+          // Unknown to the server over the tunnel: enroll this device again over SSH.
+          this.forceSsh = true;
+          continue;
+        }
+        if (isPermanentFailure(err)) return this.halt(err, true);
         // A link that worked before is "reconnecting" (it heals by itself); one that never connected is an error.
         this.setState(this.failures === 0 && !this.client && !this.wasConnected ? "error" : "reconnecting");
-        const delay =
-          Math.min(this.lc.timings.backoffMaxMs, this.lc.timings.backoffBaseMs * 2 ** Math.min(this.failures++, 6)) *
-          (0.75 + Math.random() * 0.5);
-        await new Promise<void>((r) => {
-          const t = setTimeout(r, delay);
-          t.unref?.();
-          this.wake = () => {
-            clearTimeout(t);
-            r();
-          };
-        });
-        this.wake = null;
       }
+      if (!this.running) return;
+      if (this.failures >= t.maxAttempts) {
+        return this.halt(
+          new RpcError("unavailable", `Couldn't connect to ${this.rec.name}${this.lastError ? `: ${this.lastError}` : ""}`, { kind: "unreachable" }),
+          false,
+        );
+      }
+      const delay = backoffDelay(this.failures++, t.backoffBaseMs, t.backoffMaxMs);
+      this.nextRetryAt = Date.now() + delay;
+      this.emit("step", this.step); // the sidebar shows when the next attempt is
+      await this.pause(delay);
+      this.nextRetryAt = undefined;
     }
+  }
+
+  /** Wait `ms`, or less when woken (network change, Retry Now, stop). */
+  private pause(ms: number): Promise<void> {
+    return new Promise<void>((r) => {
+      const timer = setTimeout(done, ms);
+      timer.unref?.();
+      const self = this;
+      function done(): void {
+        clearTimeout(timer);
+        if (self.wake === done) self.wake = null;
+        r();
+      }
+      this.wake = done;
+    });
+  }
+
+  /** Stop retrying by itself and report why (state `error`); see `halted`. */
+  private halt(error: RpcError, permanentFailure: boolean): void {
+    this.halted = { error, permanent: permanentFailure };
+    this.lastError = error.message;
+    this.running = false;
+    this.nextRetryAt = undefined;
+    this.tunnel?.stop();
+    this.tunnel = null;
+    if (permanentFailure) this.lc.net?.off("change", this.onNet); // a new network doesn't fix it
+    this.log("warn", `stopped retrying${permanentFailure ? "" : " for now"}: ${error.message}`);
+    this.setStep(undefined);
+    this.setState("error");
+    this.emit("step", undefined);
+  }
+
+  private haltError(): RpcError {
+    const h = this.halted!;
+    return new RpcError(h.error.code, `${this.rec.name}: ${h.error.message}`, { ...(h.error.details ?? {}), halted: true, permanent: h.permanent });
   }
 
   private async runClient(client: EnvironmentClient, route: RouteConfig): Promise<void> {
@@ -379,6 +517,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     this.rec.devicePublicKey ??= this.lc.device.publicKey;
     this.emit("persist");
     this.emit("connected", c, gapped());
+    void this.upgradeIfBehind(c);
     // Peer discovery: whichever route we came in on, learn the server's current addresses (a new tunnel name).
     if (this.rec.edPub && this.lc.discovery)
       void c.call<SignedServerEndpoint>("remote.endpoint", {}, { deadlineMs: 10_000 }).then(
@@ -474,7 +613,10 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
 
   private async pickRoute(): Promise<{ route: RouteConfig; target: LinkTarget }> {
     await this.discover();
-    const list = this.routes();
+    const all = this.routes();
+    // Another route reached a server we can't use as is (older protocol, this device unknown): go over SSH, which can
+    // upgrade the server and enroll this device.
+    const list = this.forceSsh && all.some((r) => r.kind === "ssh") ? all.filter((r) => r.kind === "ssh") : all;
     if (!list.length) throw new RpcError("unavailable", "no enabled routes");
     // Probe the direct routes in parallel (short timeout); walk priority order, only bootstrapping SSH when it is
     // the best route still standing.
@@ -555,6 +697,11 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     this.tunnel?.stop();
     const t = new Tunnel(host, () => this.resolveRemotePort(host, plat, o, false), o);
     t.on("down", (why) => this.log("warn", `ssh tunnel down: ${why}`));
+    t.on("failed", (e) => {
+      // The tunnel stopped retrying: the next connection attempt re-bootstraps over SSH (and reports why if it can't).
+      this.log("warn", `ssh tunnel gave up: ${e.message}`);
+      if (this.tunnel === t) this.tunnel = null;
+    });
     t.on("up", (p) => this.log("info", `ssh tunnel up on 127.0.0.1:${p}`));
     this.tunnel = t;
     void port;
@@ -571,29 +718,37 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     o: SshOptions,
     allowInstall: boolean,
   ): Promise<number> {
-    if (allowInstall) this.setStep("Checking Melon on the server");
+    if (allowInstall) this.setStep("Checking Melon Server");
     let st = await remoteStatus(host, plat, o);
     const want = this.lc.coreVersion;
+    // A host whose Melon Server only speaks a NEWER protocol was set up by a newer Melon: this Mac must update, not the host.
+    const pr = st.instance?.protocol;
+    if (pr && pr.min > REMOTE_PROTOCOL_VERSION)
+      throw permanent("client-too-old", `${host} runs a newer Melon Server (${st.instance?.version ?? st.version ?? "?"}) than this Melon can talk to. Update Melon on this Mac.`);
     // T3 Code's model: a host runs the runtime released with this client. Older is upgraded on connect; a NEWER one
     // (put there by a newer Melon) is kept while its protocol still speaks ours, so two clients never flip-flop a host.
     const behind = isReleaseVersion(want) && (!isReleaseVersion(st.version) || compareVersions(st.version, want) < 0);
-    if (!isCompatible(st) || (allowInstall && st.installed && behind)) {
+    const compatible = isCompatible(st) && !this.forceInstall;
+    if (!compatible || (allowInstall && st.installed && behind)) {
       if (!allowInstall) throw new RpcError("unavailable", "remote Core missing or incompatible");
-      const installed = await this.installPinned(host, plat, o, want, isCompatible(st));
+      const installed = await this.installPinned(host, plat, o, want, compatible, st.installed);
       if (installed) st = await remoteStatus(host, plat, o);
     }
     // A Core still running an older version than the one now installed is restarted onto it, but only between agent
     // turns: with work in flight the old one keeps serving and the switch happens on a later connect.
     if (st.running && st.instance && st.version && st.instance.version !== st.version && compareVersions(st.instance.version, st.version) < 0) {
-      if (st.busy) {
+      const usable = compatible && isCompatible({ ...st, installed: true });
+      if (st.busy && usable) {
         this.log("info", `melon-service ${st.version} is installed; restart deferred while ${st.busy} agent turn(s) run on ${host}`);
       } else if (await this.restartRemote(host, plat, o, st)) {
         st = await remoteStatus(host, plat, o);
+      } else if (!usable) {
+        throw permanent("restart-needed", `Melon Server was updated on ${host}, but the old one there wasn't started by Melon, so it can't restart it. Restart it on the server (melon-service service restart), then connect again.`);
       }
     }
     if (!st.running || !st.instance) {
       // Prefer starting an INSTALLED service if there is one; otherwise launch a temporary process we own.
-      if (allowInstall) this.setStep("Starting Melon on the server");
+      if (allowInstall) this.setStep("Starting Melon Server");
       if (st.service?.installed) {
         await remoteCli(host, plat, ["service", "start"], o);
         for (let i = 0; i < 40 && !st.running; i++) {
@@ -616,10 +771,11 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   }
 
   /**
-   * Put the pinned runtime on the host: a local artifact of exactly that version (a dev build), else the released one,
-   * which the host downloads itself (falling back to downloading it here and uploading). Without either, a dev client
-   * uses its newest local artifact. Returns false when nothing newer could be installed but the host's runtime still
-   * works (`usable`); throws when the host has nothing usable at all.
+   * Put the pinned runtime on the host. A released version comes from its official install link: the host downloads
+   * it itself, and only when it can't is it fetched here (signature-verified) and sent over SSH. Without a release, a
+   * local artifact of exactly that version (a dev build) is sent, or, for a host with nothing usable, the newest local
+   * one. Returns false when nothing newer could be installed but the host's runtime still works (`usable`); throws when
+   * the host has nothing usable at all. Failed installs of a version are bounded (`maxInstallAttempts`).
    */
   private async installPinned(
     host: string,
@@ -627,54 +783,107 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     o: SshOptions,
     want: string,
     usable: boolean,
+    upgrade = false,
   ): Promise<boolean> {
+    const prior = this.installFailures.get(want);
+    if (prior && prior.count >= this.lc.timings.maxInstallAttempts) {
+      if (usable) return false; // keep using what the host has; the person can retry with Connect
+      throw isPermanentFailure(prior.last) ? prior.last : permanent("install-failed", prior.last.message);
+    }
+    const stepText = upgrade ? "Updating Melon Server" : "Setting up Melon Server";
     const progress = {
       ...o,
       onProgress: (m: string) => {
         this.log("info", `install: ${m}`);
-        this.setStep(installStep(m));
+        this.setStep(stepText);
       },
     };
-    this.setStep("Installing Melon on the server");
-    let art: RuntimeArtifact | null = findArtifact(plat, this.lc.artifactDirs, want);
+    this.setStep(stepText);
+    const preferLocal = !!this.lc.preferLocalRuntime;
+    const local = findArtifact(plat, this.lc.artifactDirs, want);
     let released: ReleasedRuntime | null = null;
-    if (!art && this.lc.releasedRuntime && isReleaseVersion(want)) {
+    if ((!local || !preferLocal) && this.lc.releasedRuntime && isReleaseVersion(want)) {
       try {
         released = await this.lc.releasedRuntime(want, plat.os, plat.arch);
       } catch (e) {
         this.log("warn", `release lookup for melon-service ${want} failed: ${(e as Error).message}`);
       }
-      if (released) art = { ...released, path: "" };
     }
+    let art: RuntimeArtifact | null = null;
+    let uploadFallback: (() => Promise<string>) | undefined;
+    if (released && !(preferLocal && local)) {
+      art = { ...released, path: "" };
+      // The same file, if this Mac already has it; else download it here (checksum + signature verified) and send it.
+      const dl = this.lc.downloadRuntime;
+      uploadFallback =
+        local && local.sha256 === released.sha256 ? async () => local.path : dl ? () => dl(released!) : undefined;
+    } else art = local;
     if (!art && !usable) art = findArtifact(plat, this.lc.artifactDirs);
     if (!art) {
       if (usable) {
         this.log("warn", `no melon-service ${want} for ${plat.os}/${plat.arch}; keeping the host's current runtime`);
         return false;
       }
-      throw new RpcError(
-        "unavailable",
-        `no melon-service runtime for ${plat.os}/${plat.arch} is available; build it with tooling/package-core.mjs or set MELON_RUNTIME_DIR`,
-        { kind: "no-artifact" },
+      throw permanent(
+        "no-artifact",
+        `No Melon Server ${isReleaseVersion(want) ? want + " " : ""}is available for ${host} (${plat.os}/${plat.arch}).${isReleaseVersion(want) ? "" : " Build it with tooling/package-core.mjs or set MELON_RUNTIME_DIR."}`,
       );
     }
-    this.log("info", `installing melon-service ${art.version} on ${host}${art.url ? " (host downloads the release)" : ""}`);
+    this.log("info", `installing melon-service ${art.version} on ${host}${art.url ? " from its install link" : " from this Mac"}`);
     try {
-      await installRuntime(host, plat, art, progress);
+      await installRuntime(host, plat, art, { ...progress, uploadFallback });
+      this.installFailures.delete(want);
+      return true;
     } catch (e) {
-      if (!released || !this.lc.downloadRuntime || (e as RpcError).details?.kind !== "host-download-failed") throw e;
-      this.log("warn", `${(e as Error).message}; downloading it here and uploading`);
-      const path = await this.lc.downloadRuntime(released);
-      await installRuntime(host, plat, { ...released, url: undefined, path }, progress);
+      const err = e as RpcError;
+      if (failureKind(err) !== "install-busy") this.installFailures.set(want, { count: (prior?.count ?? 0) + 1, last: err });
+      throw err;
     }
-    return true;
+  }
+
+  /**
+   * Connected (over any route) to a host whose Melon Server is older than this Melon: upgrade it in the background over
+   * SSH, then restart it onto the new version between agent turns. The drop that follows is expected (`upgrading`) and
+   * reconnects at once. Tried once per version per run; a failure leaves the working older server in place.
+   */
+  private async upgradeIfBehind(c: EnvironmentClient): Promise<void> {
+    const want = this.lc.coreVersion;
+    const have = c.server?.app;
+    const host = this.rec.sshHost;
+    if (!host || !isReleaseVersion(want) || this.upgradeTried.has(want)) return;
+    if (isReleaseVersion(have) && compareVersions(have, want) >= 0) return;
+    this.upgradeTried.add(want);
+    const o = this.lc.sshOptions();
+    try {
+      const plat = (this.plat ??= await detectPlatform(host, o));
+      let st = await remoteStatus(host, plat, o);
+      if (isReleaseVersion(st.version) && compareVersions(st.version, want) >= 0 && st.instance?.version === st.version) return;
+      this.log("info", `updating Melon Server on ${host} from ${have ?? "an older version"} to ${want}`);
+      const behind = !isReleaseVersion(st.version) || compareVersions(st.version, want) < 0;
+      if (behind && !(await this.installPinned(host, plat, o, want, true, true))) return;
+      st = await remoteStatus(host, plat, o);
+      if (!st.running || !st.instance || !st.version || compareVersions(st.instance.version, st.version) >= 0) return;
+      if (st.busy) {
+        this.log("info", `melon-service ${st.version} is installed on ${host}; it takes over after the ${st.busy} running agent turn(s)`);
+        this.upgradeTried.delete(want); // look again on the next connect
+        return;
+      }
+      if (this.client !== c || c.closed) return;
+      this.upgrading = true;
+      if (!(await this.restartRemote(host, plat, o, st))) this.upgrading = false;
+    } catch (e) {
+      this.upgrading = false;
+      this.log("warn", `background update of Melon Server on ${host} failed: ${(e as Error).message}`);
+    } finally {
+      if (this.state === "connected") this.setStep(undefined);
+    }
   }
 
   /** Restart the host's Core onto the installed version: our own temporary Core, or Melon's installed service. */
   private async restartRemote(host: string, plat: RemotePlatform, o: SshOptions, st: RemoteStatus): Promise<boolean> {
     const inst = st.instance!;
     const me = this.lc.device.publicKey.slice(0, 16);
-    this.setStep("Restarting Melon on the server");
+    this.setStep("Updating Melon Server");
     if (inst.managedBy === "service") {
       this.log("info", `restarting the melon-service service on ${host} onto ${st.version}`);
       const r = await remoteCli(host, plat, ["service", "restart"], o);
@@ -705,15 +914,4 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   summaryRoutes(): RouteStatus[] {
     return sortRoutes(this.rec.routes).map((r) => this.routeStatus.get(r.id) ?? { ...r, state: "unknown" });
   }
-}
-
-/** A friendly step for the sidebar from an install progress message. */
-function installStep(m: string): string {
-  if (m.startsWith("host downloading")) return "Downloading Melon on the server";
-  const up = /^uploading ([\d.]+ MB)/.exec(m);
-  if (up) return `Uploading Melon (${up[1]})`;
-  if (m.startsWith("verifying")) return "Verifying the download";
-  if (m.startsWith("extracting")) return "Unpacking Melon on the server";
-  if (m.startsWith("acquiring")) return "Preparing to install Melon";
-  return "Installing Melon on the server";
 }

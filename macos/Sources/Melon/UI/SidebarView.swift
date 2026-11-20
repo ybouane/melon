@@ -2929,7 +2929,7 @@ struct RemoteStatusPill: View {
 
     private func showMenu() {
         let menu = NSMenu()
-        menu.addItem(ClosureMenuItem(conn?.state == .connected ? "Reconnect Now" : conn?.state == .connecting || conn?.state == .reconnecting ? "Retry Now" : "Connect", connect))
+        menu.addItem(ClosureMenuItem(conn?.state == .connected ? "Reconnect Now" : conn?.stopped == true ? "Try Again" : conn?.state == .connecting || conn?.state == .reconnecting ? "Retry Now" : "Connect", connect))
         if conn?.state != .disconnected { menu.addItem(ClosureMenuItem(busyState ? "Stop Connecting" : "Disconnect", disconnect)) }
         if let d = conn?.detail, conn?.state != .connected, !d.isEmpty {
             menu.addItem(.separator())
@@ -2956,6 +2956,7 @@ struct RemoteStatusPill: View {
         case .reconnecting: return step(c) ?? "Reconnecting…"
         case .disconnected: return "Disconnected"
         case .offline:
+            if c.stopped == true { return "Couldn't connect" }
             if let at = c.retryAt {
                 let s = Int((at / 1000 - now.timeIntervalSince1970).rounded(.up))
                 if s > 0 { return "Offline · retry in \(s)s" }
@@ -2964,7 +2965,7 @@ struct RemoteStatusPill: View {
         }
     }
 
-    /// The step a connection is on ("Installing Melon on the server…"), sent by the Core while it connects.
+    /// The step a connection is on ("Setting up Melon Server…"), sent by the Core while it connects.
     private static func step(_ c: RemoteConn) -> String? {
         guard let d = c.detail?.trimmingCharacters(in: .whitespaces), !d.isEmpty, d.count <= 60 else { return nil }
         return d.hasSuffix("…") ? d : d + "…"
@@ -2978,7 +2979,8 @@ struct RemoteStatusPill: View {
         let host = fullHost.map { h in c.host.map(SSHHostNames.bare) == h ? h : "\(h) (\(c.host ?? ""))" } ?? "the host"
         var t = c.via == "environment" ? "Melon on \(host)." : "Over SSH: \(host)."
         if c.state != .connected, let d = c.detail, !d.isEmpty { t += "\n\(d)" }
-        if c.state == .reconnecting || c.state == .offline { t += "\nMelon keeps retrying by itself." }
+        if c.stopped == true { t += "\nMelon stopped retrying. Fix the problem above, then choose Try Again." }
+        else if c.state == .reconnecting || c.state == .offline { t += "\nMelon keeps retrying by itself." }
         return t
     }
 

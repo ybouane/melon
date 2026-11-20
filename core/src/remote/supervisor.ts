@@ -36,6 +36,7 @@ import { NetworkWatcher, classifyUrl, defaultPriority } from "./routes.js";
 import { displayFingerprint } from "../secure/session.js";
 import { localService } from "./service.js";
 import { sshBin, type SshOptions } from "./ssh.js";
+import { failureKind, isPermanentFailure } from "./failures.js";
 import { allowSshPrompt, sshAuthArgs, sshEnv } from "./sshAuth.js";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
@@ -87,6 +88,11 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   /** The setup step under way for each host being connected for the first time. */
   private bootSteps = new Map<string, string>();
   private unreachable = new Set<string>(); // envs whose bootstrap failed permanently -> legacy ssh fallback
+  /**
+   * The last failed first-time setup per SSH host. Tools call in a loop (search, git status…): without this every call
+   * would start the whole SSH bootstrap again. A permanent failure waits for Connect; a transient one backs off.
+   */
+  private bootFailures = new Map<string, { error: RpcError; permanent: boolean; fails: number; next: number }>();
   /** Remote Spaces the user disconnected: no probing, no auto-connect until they connect again. */
   private manual = new Set<string>();
   /** Reachability of hosts served by plain SSH (no environment), probed in the background with backoff. */
@@ -175,6 +181,8 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       coreVersion: opts.coreVersion ?? CORE_VERSION,
       releasedRuntime,
       downloadRuntime: (r) => downloadRuntime(r, join(ctx.config.home, "runtimes", "cache")),
+      // Runtime development: install the local build even when its version is also released.
+      preferLocalRuntime: process.env.MELON_RUNTIME_SOURCE === "local" || !!process.env.MELON_RUNTIME_DIR,
     };
     this.load();
   }
@@ -303,13 +311,35 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         // While connecting, the step under way; otherwise why the last attempt failed.
         const detail =
           state === "connected" ? undefined : (state === "connecting" || state === "reconnecting") && l?.step ? l.step : l?.lastError;
-        st = { spaceId: sp.id, host: f.ssh ?? this.recs.get(envId)?.sshHost, environmentId: envId, via: "environment", state, since: 0, ...(detail ? { detail } : {}) };
+        st = {
+          spaceId: sp.id,
+          host: f.ssh ?? this.recs.get(envId)?.sshHost,
+          environmentId: envId,
+          via: "environment",
+          state,
+          since: 0,
+          ...(detail ? { detail } : {}),
+          ...(l?.nextRetryAt && state !== "connected" ? { retryAt: l.nextRetryAt } : {}),
+          // Stopped retrying by itself: the sidebar offers Try Again instead of "retrying…".
+          ...(l?.halted ? { stopped: true, ...(failureKind(l.halted.error) ? { failure: failureKind(l.halted.error) } : {}) } : {}),
+        };
       } else {
         const p = f.ssh ? this.probes.get(f.ssh) : undefined;
         st = { spaceId: sp.id, host: f.ssh, via: "ssh", state: p?.state ?? "connecting", since: p?.since ?? 0, ...(p?.detail ? { detail: p.detail } : {}), ...(p?.state === "offline" ? { retryAt: p.next } : {}) };
         // First connection to this host: Melon is being set up there, so say which step it is on.
         const boot = f.ssh ? this.bootSteps.get(f.ssh) : undefined;
+        const bootFail = f.ssh ? this.bootFailures.get(f.ssh) : undefined;
         if (boot) st = { spaceId: sp.id, host: f.ssh, via: "ssh", state: "connecting", since: 0, detail: boot };
+        else if (bootFail)
+          st = {
+            spaceId: sp.id,
+            host: f.ssh,
+            via: "ssh",
+            state: "offline",
+            since: 0,
+            detail: bootFail.error.message,
+            ...(bootFail.permanent ? { stopped: true, ...(failureKind(bootFail.error) ? { failure: failureKind(bootFail.error) } : {}) } : { retryAt: bootFail.next }),
+          };
         if (f.ssh && !p) this.ensureProbing();
       }
       // Stamp when each Space entered its current state.
@@ -364,6 +394,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     const sp = await this.ctx.store.getSpace(spaceId as never);
     if (sp?.folder?.ssh) {
       allowSshPrompt(sp.folder.ssh);
+      this.bootFailures.delete(sp.folder.ssh); // the person asked: set it up again now
       const p = this.probes.get(sp.folder.ssh);
       if (p) p.next = 0;
     }
@@ -372,7 +403,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         // Disconnected again while Melon was still being set up on the host: leave the new environment idle.
         .then(async (id) => {
           if (this.manual.has(spaceId)) await this.disconnectSpace(spaceId);
-          else if (id) this.link(id).start();
+          else if (id) this.link(id).start({ manual: true });
         })
         .catch(() => {})
         .finally(() => void this.publishStatus());
@@ -498,7 +529,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   ): Promise<EnvironmentSummary> {
     const existing = [...this.recs.values()].find((r) => r.sshHost === host);
     if (existing) {
-      this.link(existing.environmentId).start();
+      this.link(existing.environmentId).start({ manual: true });
       return this.summarize(existing.environmentId);
     }
     const tmp: EnvRecord = {
@@ -522,7 +553,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       // Melon Server is a persistent background service (systemd user unit / LaunchAgent / Windows service): it keeps
       // terminals and agents running after SSH and this app go away, and comes back after a reboot.
       if ((o.service ?? this.opts.bootstrapService) !== false) {
-        l.setStep("Installing Melon as a background service");
+        l.setStep("Setting up Melon Server");
         const r = await l.remote(["service", "install", "--json"]);
         if (r.code !== 0) l.log("warn", `service install: ${r.stderr.trim().slice(-200)}`);
       }
@@ -594,7 +625,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     const l = this.link(rec.environmentId);
     Object.assign(l.rec, rec);
     l.pendingInvite = pl.invite;
-    l.start();
+    l.start({ manual: true });
     // Approval happens on another device; give the person time to accept.
     await l.ready(10 * 60_000);
     return this.summarize(rec.environmentId);
@@ -629,7 +660,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     this.save();
     const l = this.link(id);
     l.rec.routes = rec.routes;
-    l.start();
+    l.start({ manual: true });
     await l.ready(20_000).catch(() => undefined);
     return this.summarize(id);
   }
@@ -690,7 +721,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     Object.assign(l.rec, rec);
     this.discovery.forget(rec.serverId!);
     this.save();
-    l.start();
+    l.start({ manual: true });
     return this.summarize(id);
   }
 
@@ -731,10 +762,22 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     let id = known?.environmentId;
     if (!id) {
       if (this.unreachable.has(host)) return null;
+      const failed = this.bootFailures.get(host);
+      if (failed && (failed.permanent || Date.now() < failed.next)) throw failed.error;
       let p = this.bootstrapping.get(host);
       if (!p) {
         p = this.addSsh(host, { install: true })
-          .then((s) => s.environmentId)
+          .then((s) => {
+            this.bootFailures.delete(host);
+            return s.environmentId;
+          })
+          .catch((e: RpcError) => {
+            const fails = (this.bootFailures.get(host)?.fails ?? 0) + 1;
+            const perm = isPermanentFailure(e);
+            this.bootFailures.set(host, { error: e, permanent: perm, fails, next: Date.now() + Math.min(10 * 60_000, 30_000 * 2 ** Math.min(fails - 1, 5)) });
+            void this.publishStatus();
+            throw e;
+          })
           .finally(() => this.bootstrapping.delete(host));
         this.bootstrapping.set(host, p);
       }
@@ -934,7 +977,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       "remote.addSsh": ({ host, install, service }) => this.addSsh(host, { install, service }),
       "remote.pair": ({ url, name }) => this.pairUrl(url, name),
       "remote.connect": async ({ environmentId }) => {
-        this.link(environmentId).start();
+        this.link(environmentId).start({ manual: true });
         await this.link(environmentId)
           .ready()
           .catch(() => {});

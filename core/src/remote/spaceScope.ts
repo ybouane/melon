@@ -16,7 +16,13 @@ import type { Space, SpaceId } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 
 /** Methods that target no Space and are harmless for a restricted device. */
-export const NO_SPACE_ALLOW: ReadonlySet<string> = new Set(["remote.info", "agents.models"]);
+export const NO_SPACE_ALLOW: ReadonlySet<string> = new Set([
+  "remote.info",
+  "agents.models",
+  // The server's current signed addresses (no secrets): a device admitted through a grant must learn a new tunnel name
+  // over its own session, like any other device.
+  "remote.endpoint",
+]);
 
 /** Never callable by a restricted device, even with an allowed Space. */
 const DENY =
@@ -154,6 +160,8 @@ export async function authorizeSpaceCall(
   else if (method.startsWith("agents.") && params?.runId !== undefined)
     spaceId = typeof params.runId === "string" ? runSpace(ctx, params.runId) : undefined;
   else spaceId = params?.spaceId;
+  // A terminal id this server doesn't know (it exited, the server restarted): say so, not "forbidden".
+  if (PTY_BY_ID.test(method) && typeof params?.id === "string" && !spaceId) throw new RpcError("not_found", `${method}: no such terminal`);
   if (typeof spaceId !== "string" || !spaceId) throw denied(method, "no Space this device may use");
   if (!allowed.includes(spaceId)) throw denied(method, "Space not shared with this device");
 

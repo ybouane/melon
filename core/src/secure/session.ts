@@ -128,7 +128,16 @@ function nextMessage(ws: WireSocket, timeoutMs: number): Promise<Buffer> {
     };
     const onMsg = (d: Buffer | ArrayBuffer | Buffer[], isBinary: boolean) =>
       done(() => (isBinary ? resolve(toBuf(d)) : reject(new NoiseError("text frame during handshake"))));
-    const onClose = () => done(() => reject(new SessionError("closed", "connection closed during handshake")));
+    // 4426: the server speaks none of our protocol versions (an older/newer Melon Server) — a version mismatch the
+    // caller can act on (upgrade it), not a network blip to retry.
+    const onClose = (code?: number) =>
+      done(() =>
+        reject(
+          code === 4426
+            ? new SessionError("version", "the server speaks a different Melon protocol version")
+            : new SessionError("closed", "connection closed during handshake"),
+        ),
+      );
     const timer = setTimeout(() => done(() => reject(new SessionError("timeout", "handshake timed out"))), timeoutMs);
     ws.on("message", onMsg);
     ws.on("close", onClose);

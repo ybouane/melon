@@ -187,7 +187,8 @@ test("resource resolution: pty id and agent runId map to their Space", async () 
   try {
     await assert.rejects(c.call("pty.attach", { id: "pty-b" }), denied);
     await assert.rejects(c.call("pty.kill", { id: "pty-b" }), denied);
-    await assert.rejects(c.call("pty.resize", { id: "unknown", cols: 1, rows: 1 }), denied);
+    // A terminal this server doesn't know is simply not found (it exited, or the server restarted).
+    await assert.rejects(c.call("pty.resize", { id: "unknown", cols: 1, rows: 1 }), (e: RpcError) => e.code === "not_found");
     // Allowed Space: authz passes; the handler then says the terminal isn't live.
     await assert.rejects(c.call("pty.attach", { id: "pty-a" }), (e: RpcError) => e.code === "not_found");
 

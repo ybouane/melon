@@ -275,6 +275,11 @@ export interface SpaceConnection {
   since: number;
   /** When the next automatic retry happens (ms), while offline. */
   retryAt?: number;
+  /** Melon stopped retrying by itself (a problem only the person can fix, or too many failures in a row): `detail`
+   *  says why and Connect tries again. */
+  stopped?: boolean;
+  /** The failure's kind when stopped ("missing-library", "ssh-auth", "key-changed", "incompatible", …). */
+  failure?: string;
 }
 
 export interface EnvironmentSummary {
