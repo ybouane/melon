@@ -248,6 +248,10 @@ final class Diagnostics: ObservableObject {
         if includeLog, let r = Self.newestCrashReport(within: 86_400)?.report, r.data.count <= 2 << 20 {
             attachments.append(["kind": "log", "name": r.name, "contentType": "application/json", "base64": r.data.base64EncodedString()])
         }
+        // What each remote server connection did (its steps and errors live in the Core, not in Melon.log).
+        if includeLog, let remote = await Self.remoteLog() {
+            attachments.append(["kind": "log", "name": "remote.log", "contentType": "text/plain", "base64": Data(remote.utf8).base64EncodedString()])
+        }
         if !attachments.isEmpty { body["attachments"] = attachments }
         let o = try await CloudClient.shared.json("POST", "/v1/feedback", body: body, auth: CloudAccount.shared.session != nil,
                                                   progress: progress)
@@ -285,6 +289,30 @@ final class Diagnostics: ObservableObject {
     // MARK: helpers
 
     /// The last `lines` of Melon's log, scrubbed.
+    /// Every remote environment's state and its recent connection log (setup steps, retries, failures), scrubbed.
+    static func remoteLog() async -> String? {
+        let client = MelonClient()
+        guard let data = try? await client.callRaw("remote.environments", timeout: 5),
+              let envs = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]], !envs.isEmpty else { return nil }
+        var out: [String] = []
+        for e in envs {
+            guard let id = e["environmentId"] as? String else { continue }
+            let head = ["name", "state", "coreVersion", "failure", "lastError", "step"].compactMap { k -> String? in
+                guard let v = e[k], !(v is NSNull) else { return nil }
+                return "\(k)=\(v)"
+            }
+            out.append("== \(id) " + head.joined(separator: " "))
+            if let d = try? await client.callRaw("remote.diagnostics", params: ["environmentId": id], timeout: 5),
+               let lines = (try? JSONSerialization.jsonObject(with: d)) as? [[String: Any]] {
+                for l in lines.suffix(150) {
+                    let at = (l["at"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000).formatted(.iso8601) } ?? "?"
+                    out.append("\(at) \(l["level"] as? String ?? "") \(l["message"] as? String ?? "")")
+                }
+            }
+        }
+        return scrub(out.joined(separator: "\n"))
+    }
+
     static func recentLog(lines: Int) -> String? {
         guard let h = try? FileHandle(forReadingFrom: logFile) else { return nil }
         defer { try? h.close() }
