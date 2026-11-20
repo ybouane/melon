@@ -3,7 +3,8 @@
  * Build a self-contained `melon-service` runtime artifact for ONE target platform:
  *   melon-service-<version>-<os>-<arch>.tar.gz  ->  melon-service-<version>/
  *       bin/melon-service            launcher (sh) / bin/melon-service.cmd (Windows)
- *       node/                     the Node.js runtime (official binary, checksum-verified)
+ *       node/                     the Node.js runtime (official binary, checksum-verified); on Linux also node/lib/
+ *                                 with libatomic.so.1, which Node links but minimal images (Amazon Linux) lack
  *       app/                      core dist + production node_modules (incl. native addons for THIS platform)
  *       LICENSE, NOTICE           Melon's license and notices
  *       manifest.json             sha256 of every file, checked by `melon-service verify`
@@ -40,6 +41,10 @@ const arch = ({ x64: "x64", arm64: "arm64" })[opt("arch", hostArch())] ?? hostAr
 // macOS tar would add AppleDouble `._*` entries (xattrs), which then fail the manifest check on the host.
 process.env.COPYFILE_DISABLE = "1";
 const run = (cmd, args, o = {}) => execFileSync(cmd, args, { stdio: "inherit", ...o });
+// bsdtar (macOS) stores extended attributes (com.apple.provenance…) as LIBARCHIVE.xattr pax records, which GNU tar on
+// the host warns about for every file: build archives without them. GNU tar stores none unless asked.
+const isBsdTar = /bsdtar/.test(execFileSync("tar", ["--version"], { encoding: "utf8" }));
+const TAR_CLEAN = isBsdTar ? ["--no-xattrs", "--no-mac-metadata", "--no-fflags"] : [];
 const sha256 = (p) => createHash("sha256").update(readFileSync(p)).digest("hex");
 
 const pkg = JSON.parse(readFileSync(join(root, "core", "package.json"), "utf8"));
@@ -93,7 +98,8 @@ if (os !== "windows") chmodSync(join(nodeDir, "bin", "node"), 0o755);
 
 const hostOs = ({ darwin: "darwin", linux: "linux", win32: "windows" })[hostPlatform()];
 if (os !== hostOs || arch !== hostArch()) await crossTarget();
-else if (!argv.includes("--with-provider-bins")) {
+else if (os === "linux") bundleLibatomic(execFileSync("sh", ["-c", "readlink -f \"$(gcc -print-file-name=libatomic.so.1)\""], { encoding: "utf8" }).trim());
+if ((os === hostOs && arch === hostArch()) && !argv.includes("--with-provider-bins")) {
   // The provider SDKs vendor whole CLIs (Claude Code ≈ 210 MB, Codex ≈ 200 MB). As in T3 Code, the runtime drives the
   // CLIs installed where it runs (detect.ts finds claude/codex, including Codex inside ChatGPT.app), so they're left out.
   const store = join(stage, "app", "node_modules", ".pnpm");
@@ -115,7 +121,12 @@ while [ -h "$SELF" ]; do
 done
 DIR=$(cd "$(dirname "$SELF")/.." && pwd -P)
 export MELON_CORE_BIN="\${MELON_CORE_BIN:-$DIR/bin/melon-service}"
-exec "$DIR/node/bin/node" "$DIR/app/dist/cli.js" "$@"
+${os === "linux" ? `# Libraries Node needs that minimal images lack (libatomic). The Core takes this back out of its children's environment.
+if [ -d "$DIR/node/lib" ]; then
+  export MELON_RUNTIME_LIB="$DIR/node/lib" MELON_SAVED_LD_LIBRARY_PATH="\${LD_LIBRARY_PATH-}"
+  export LD_LIBRARY_PATH="$DIR/node/lib\${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+` : ""}exec "$DIR/node/bin/node" "$DIR/app/dist/cli.js" "$@"
 `, { mode: 0o755 });
 }
 
@@ -152,7 +163,7 @@ writeFileSync(join(stage, "manifest.json"), JSON.stringify(buildManifest(stage, 
 console.log(`==> archive`);
 mkdirSync(outDir, { recursive: true });
 const fileName = `${name}-${os}-${arch}.tar.gz`;
-run("tar", ["-czf", join(outDir, fileName), "-C", work, name]);
+run("tar", [...TAR_CLEAN, "-czf", join(outDir, fileName), "-C", work, name]);
 const digest = sha256(join(outDir, fileName));
 const entry = { version, os, arch, path: fileName, sha256: digest };
 const keyPath = opt("sign-key", process.env.MELON_RELEASE_KEY);
@@ -224,7 +235,7 @@ async function crossTarget() {
       cpSync(d, join(src, a.name, "node_modules", dep), { recursive: true, dereference: true });
     }
   }
-  run("tar", ["-czf", join(work, "native-src.tgz"), "-C", src, "."]);
+  run("tar", [...TAR_CLEAN, "-czf", join(work, "native-src.tgz"), "-C", src, "."]);
   const remoteDir = execFileSync("ssh", ["-o", "BatchMode=yes", nativeHost, "mktemp -d /tmp/melon-native-XXXXXX"], { encoding: "utf8" }).trim();
   if (!remoteDir.startsWith("/tmp/melon-native-")) throw new Error(`unexpected temp dir on ${nativeHost}: ${remoteDir}`);
   try {
@@ -236,10 +247,12 @@ async function crossTarget() {
       "set -e",
       `cd ${remoteDir}`,
       `tar -xzf ${nodeTar}`,
-      "mkdir src && tar -xzf native-src.tgz -C src",
+      "mkdir src && tar -xzf native-src.tgz -C src --warning=no-unknown-keyword",
       `export PATH=${nd}/bin:$PATH`,
       ...addons.map((a) => `(cd src/${a.name} && node ${gyp} rebuild --release --nodedir=${nd} -j max >/dev/null)`),
-      `cd src && tar -czf ../out.tgz ${addons.map((a) => `${a.name}/build/Release/*.node`).join(" ")}`,
+      // Node links libatomic.so.1, which minimal Linux images leave out: ship the native host's copy beside it.
+      `cp -L "$(gcc -print-file-name=libatomic.so.1)" src/libatomic.so.1`,
+      `cd src && tar -czf ../out.tgz libatomic.so.1 ${addons.map((a) => `${a.name}/build/Release/*.node`).join(" ")}`,
     ].join(" && ");
     run("ssh", ["-o", "BatchMode=yes", nativeHost, `bash -c '${script}'`]);
     run("scp", ["-q", "-o", "BatchMode=yes", `${nativeHost}:${remoteDir}/out.tgz`, join(work, "native-out.tgz")]);
@@ -249,12 +262,21 @@ async function crossTarget() {
   const out = join(work, "native-out");
   mkdirSync(out);
   run("tar", ["-xzf", join(work, "native-out.tgz"), "-C", out]);
+  bundleLibatomic(join(out, "libatomic.so.1"));
   for (const a of addons) {
     // The deployed package directory is the real one (not a link): replace the host's binaries with the target's.
     rmSync(join(a.real, "build"), { recursive: true, force: true });
     rmSync(join(a.real, "prebuilds"), { recursive: true, force: true });
     cpSync(join(out, a.name, "build"), join(a.real, "build"), { recursive: true });
   }
+}
+
+/** Put libatomic.so.1 into node/lib (the Linux launcher adds it to the library path). */
+function bundleLibatomic(from) {
+  if (!existsSync(from) || statSync(from).size < 1000) throw new Error(`no libatomic.so.1 to bundle (${from})`);
+  mkdirSync(join(stage, "node", "lib"), { recursive: true });
+  copyFileSync(from, join(stage, "node", "lib", "libatomic.so.1"));
+  chmodSync(join(stage, "node", "lib", "libatomic.so.1"), 0o644);
 }
 
 function realpath(p) {

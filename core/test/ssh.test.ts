@@ -316,7 +316,7 @@ test("a second device pairs to the SAME environment without duplicating Spaces; 
   const b = await localCore("e");
   const s2 = await b.sup.addSsh("fakehost");
   assert.equal(s1.environmentId, s2.environmentId, "same environment id from both devices");
-  assert.equal(sshCommands().filter((c) => /cat > .*\.upload/.test(c)).length, 1, "runtime was uploaded once in total");
+  assert.equal(sshCommands().filter((c) => /cat > .*\.dl-.*\.tgz/.test(c)).length, 1, "runtime was uploaded once in total");
 
   const sa = (await a.router.dispatch("spaces.create", {
     name: "Shared",

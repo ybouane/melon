@@ -91,7 +91,7 @@ export async function installArtifact(
     const part = dir + ".partial";
     rmSync(part, { recursive: true, force: true });
     mkdirSync(part, { recursive: true });
-    await exec("tar", ["-xzf", artifactPath, "-C", part, "--strip-components=1"]);
+    await exec("tar", ["-xzf", artifactPath, "-C", part, "--strip-components=1", ...(await tarQuietFlags())]);
     const v = verifyManifest(part);
     if (!v.ok) {
       rmSync(part, { recursive: true, force: true });
@@ -107,6 +107,14 @@ export async function installArtifact(
     rmSync(lock, { recursive: true, force: true });
   }
 }
+
+let quiet: Promise<string[]> | null = null;
+/** GNU tar warns about every macOS pax xattr keyword in an archive built on a Mac; bsdtar doesn't (and lacks the flag). */
+export const tarQuietFlags = (): Promise<string[]> =>
+  (quiet ??= exec("tar", ["--version"]).then(
+    (r) => (/GNU tar/.test(r.stdout) ? ["--warning=no-unknown-keyword"] : []),
+    () => [],
+  ));
 
 /** Roll `current` back to `previous` (also atomic). */
 export function rollback(root: string): string | null {

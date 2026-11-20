@@ -44,7 +44,46 @@ const defaultHome = (): string =>
     : join(homedir(), ".melon-service", "data"));
 const out = (j: boolean, human: string, data: unknown): void => console.log(j ? JSON.stringify(data) : human);
 
+/**
+ * The Linux launcher puts the runtime's own libraries (libatomic) on LD_LIBRARY_PATH so its Node can start. Take that
+ * back out right away: terminals, agents and git started by this Core must see the host's environment, not ours.
+ */
+function restoreLibraryPath(): void {
+  if (!process.env.MELON_RUNTIME_LIB) return;
+  const saved = process.env.MELON_SAVED_LD_LIBRARY_PATH;
+  if (saved) process.env.LD_LIBRARY_PATH = saved;
+  else delete process.env.LD_LIBRARY_PATH;
+  delete process.env.MELON_SAVED_LD_LIBRARY_PATH;
+  delete process.env.MELON_RUNTIME_LIB;
+}
+
+/** Load the runtime's native addons the way the server will: a too-old glibc / missing library shows up now. */
+async function nativeAddonProblems(root: string): Promise<string[]> {
+  const { createRequire } = await import("node:module");
+  const req = createRequire(join(root, "app", "package.json"));
+  const problems: string[] = [];
+  const tryLoad = (name: string, use: (m: any) => void): void => {
+    let m: unknown;
+    try {
+      m = req(name);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "MODULE_NOT_FOUND" && !String((e as Error).message).includes(".node")) return; // not shipped
+      problems.push(`${name}: ${(e as Error).message}`);
+      return;
+    }
+    try {
+      use(m);
+    } catch (e) {
+      problems.push(`${name}: ${(e as Error).message}`);
+    }
+  };
+  tryLoad("better-sqlite3", (D) => new (D as new (f: string) => { close(): void })(":memory:").close());
+  tryLoad("node-pty", () => undefined);
+  return problems;
+}
+
 async function main(): Promise<number> {
+  restoreLibraryPath();
   const args = parse(process.argv.slice(2));
   const cmd = args._[0] ?? (args.flags["version"] ? "version" : "help");
   const json = !!args.flags["json"];
@@ -161,6 +200,11 @@ async function main(): Promise<number> {
       const r = verifyManifest(root);
       if (!r.ok) {
         console.error(`integrity check FAILED:\n${r.problems.slice(0, 10).join("\n")}`);
+        return 1;
+      }
+      const native = await nativeAddonProblems(root);
+      if (native.length) {
+        console.error(`native modules can't load on this system:\n${native.join("\n")}`);
         return 1;
       }
       console.log(`ok (${r.checked} files verified, version ${r.manifest?.version})`);
