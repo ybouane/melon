@@ -268,11 +268,22 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     // Stopped retrying: answer at once with the reason (tools calling in a loop never restart a failed bootstrap).
     if (this.halted) throw this.haltError();
     this.start();
+    // While Melon Server is being set up or updated on the host (download, verify, start), keep waiting as long as that
+    // makes progress, up to `setupMs`: a terminal opened during a first setup used to fail after 20 s with "not connected".
+    const setupMs = Math.max(ms, 5 * 60_000);
+    const started = Date.now();
     return new Promise((resolve, reject) => {
-      const t = setTimeout(() => {
+      let t: ReturnType<typeof setTimeout>;
+      const expire = (): void => {
+        if (this.step && /Melon Server/.test(this.step) && Date.now() - started < setupMs) {
+          t = setTimeout(expire, ms);
+          return;
+        }
         cleanup();
-        reject(new RpcError("unavailable", `${this.rec.name}: ${this.lastError ?? "not connected"}`));
-      }, ms);
+        const why = this.lastError ?? (this.step ? `${this.step.replace(/…$/, "")} is taking longer than expected` : "couldn't connect yet");
+        reject(new RpcError("unavailable", `${this.rec.name}: ${why}`));
+      };
+      t = setTimeout(expire, ms);
       const onS = (): void => {
         if (this.state === "connected" && this.client) {
           cleanup();
