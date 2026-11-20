@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { WebSocket, WebSocketServer } from "ws";
+import { createRequire } from "node:module";
+import { WebSocket as WsWebSocket, WebSocketServer } from "ws";
 import { generateEd25519, signMessage } from "../src/remote/crypto.js";
 import { x25519Generate } from "../src/secure/noise.js";
 import {
@@ -15,6 +16,13 @@ import {
   type SecureChannel,
   type SessionIdentity,
 } from "../src/secure/session.js";
+
+// Bun answers `import "ws"` with its own built-in client, which has no `_socket` to pause (the backpressure test needs
+// it): load the npm package's client by its file path there.
+const WebSocket: typeof WsWebSocket = process.versions.bun
+  ? ((await import(createRequire(import.meta.url).resolve("ws/package.json").replace(/package\.json$/, "index.js"))) as { default: { WebSocket: typeof WsWebSocket } }).default.WebSocket
+  : WsWebSocket;
+type WebSocket = WsWebSocket;
 
 function serverIdentity(): SessionIdentity & { name: string } {
   const ed = generateEd25519();
