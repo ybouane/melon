@@ -935,10 +935,13 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       sock.pause();
       c.openForward(remotePort, { onData: (d) => sock.write(d), onClose: () => sock.destroy() }).then(
         (fw) => {
-          sockets.add(fw);
+          // Unforwarding closes both ends: the remote stream AND the local client socket (a kept-alive browser
+          // connection otherwise outlived the forward and hung its next request).
+          const entry = { close: (): void => (fw.close(), void sock.destroy()) };
+          sockets.add(entry);
           sock.on("data", (d) => fw.write(d));
           const end = (): void => {
-            if (!sockets.delete(fw)) return;
+            if (!sockets.delete(entry)) return;
             sock.destroy();
             fw.close();
           };
