@@ -9,6 +9,7 @@ import { RpcError } from "@melon/rpc-protocol";
 
 /** Failure kinds that retrying on a timer never fixes. */
 export const PERMANENT_KINDS = new Set([
+  "re-pair",
   "key-changed",
   "host-key-changed",
   "host-key-unknown",

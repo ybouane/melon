@@ -457,6 +457,8 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     // the server would refuse it. Over SSH, enroll the new key right away instead of failing forever.
     const keyChanged = !!this.rec.devicePublicKey && this.rec.devicePublicKey !== this.lc.device.publicKey;
     if (!invite && keyChanged && this.canRepairOverSsh(route)) invite = await this.repairOverSsh("this device's key changed");
+    // Paired before servers had a permanent identity: learn it over SSH (the same trust root as a first pairing).
+    if (!invite && !this.rec.serverId && this.canRepairOverSsh(route)) invite = await this.repairOverSsh("this server was paired with an older Melon");
     const c = this.newClient(target, invite);
     let gap = false;
     c.on("gap", () => (gap = true));
@@ -473,7 +475,8 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   }
 
   private newClient(target: LinkTarget, invite?: { id: string; secret: Buffer }): EnvironmentClient {
-    if (!this.rec.serverId) throw new RpcError("unavailable", `${this.rec.name} was paired with an older Melon; connect it again over SSH`);
+    if (!this.rec.serverId)
+      throw permanent("re-pair", `${this.rec.name} was paired with an older Melon and has no SSH route to pair it again: remove it and pair it again`);
     return new EnvironmentClient({
       target,
       pin: { serverId: this.rec.serverId, edPub: this.rec.edPub ?? "" },
@@ -512,6 +515,10 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     if (this.rec.serverId && inv.serverId !== this.rec.serverId) {
       // The host now has another identity: never follow it on our own.
       throw new RpcError("environment_mismatch", `${this.rec.sshHost} now has a different Melon Server identity — it must be verified again`, { kind: "key-changed", presented: inv.edPub });
+    }
+    if (!this.rec.serverId) {
+      this.rec.serverId = inv.serverId;
+      this.rec.edPub = inv.edPub;
     }
     this.rec.devicePublicKey = this.lc.device.publicKey;
     this.emit("persist");
