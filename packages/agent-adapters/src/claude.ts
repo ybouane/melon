@@ -212,6 +212,11 @@ export class ClaudePlanTracker {
   }
 }
 
+/** How long Claude Code may stay silent after a prompt before the turn is reported stuck (MELON_AGENT_START_TIMEOUT_MS). */
+function startTimeoutMs(): number {
+  return Number(process.env["MELON_AGENT_START_TIMEOUT_MS"]) || 90_000;
+}
+
 export class ClaudeAdapter implements AgentAdapter {
   readonly id: AdapterId = "claude";
   private input = new AsyncQueue<unknown>(); // the AsyncIterable<SDKUserMessage> prompt
@@ -230,6 +235,11 @@ export class ClaudeAdapter implements AgentAdapter {
   private started = false;
   private plan = new ClaudePlanTracker();
   private cwd = ".";
+  // A turn is in flight from the prompt until Claude Code's `result`. A follow-up that gets no answer at all (a hung
+  // CLI, a dead host) ends with a notice instead of "Thinking" forever; any message from Claude Code disarms it.
+  private inTurn = false;
+  private turnWatch: ReturnType<typeof setTimeout> | null = null;
+  private onTurnSilent: ((ms: number) => void) | null = null;
 
   /** A user turn with its attached images inline (local runs; a remote host reads them by path instead). */
   private turn(text: string, priority?: "now"): unknown {
@@ -364,7 +374,26 @@ export class ClaudeAdapter implements AgentAdapter {
         // Claude Code reports its session within seconds of starting. If it never does (a CLI stuck at a prompt,
         // an outdated or broken install, a host that hangs the process), say so instead of "Thinking" forever.
         let heard = false;
-        const startMs = Number(process.env["MELON_AGENT_START_TIMEOUT_MS"]) || 90_000;
+        const startMs = startTimeoutMs();
+        this.inTurn = true;
+        this.onTurnSilent = (ms) => {
+          if (this.abort.signal.aborted) return;
+          const tail = stderrTail.trim().split("\n").filter(Boolean).slice(-3).join(" — ");
+          const said = failureMessage(tail, "Claude Code", where);
+          this.out.push(
+            said.failure
+              ? said
+              : {
+                  t: "message",
+                  role: "system",
+                  text: `Claude Code stopped answering ${where}: nothing came back for ${Math.round(ms / 1000)}s after your message.${tail ? ` It said: ${/[.!?:]$/.test(tail) ? tail : tail + "."}` : ""} Resume the session to try again.`,
+                  failure: { kind: "start_timeout", action: "retry", ...(tail ? { detail: tail } : {}) },
+                },
+          );
+          this.out.push({ t: "status", state: "error" });
+          this.abort.abort();
+          this.out.close();
+        };
         const watchdog = setTimeout(() => {
           if (heard || this.abort.signal.aborted) return;
           const tail = stderrTail.trim().split("\n").filter(Boolean).slice(-3).join(" — ");
@@ -392,8 +421,10 @@ export class ClaudeAdapter implements AgentAdapter {
             heard = true;
             clearTimeout(watchdog);
           }
+          this.disarmTurnWatch();
           if (this.abort.signal.aborted) break;
           const m = msg as SdkMessage;
+          if (m.type === "result") this.inTurn = false;
           const u = m.type === "assistant" ? m.message?.usage : undefined;
           if (u) ctx = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
           for (const ev of mapClaudeMessage(msg, mapState)) {
@@ -412,6 +443,7 @@ export class ClaudeAdapter implements AgentAdapter {
         this.out.push(m.failure ? m : { ...m, text: redactSecrets(explained ?? `Claude (Agent SDK) failed: ${why}`, secrets) });
         this.out.push({ t: "status", state: "error" });
       } finally {
+        this.disarmTurnWatch();
         this.out.close();
       }
     })();
@@ -423,6 +455,25 @@ export class ClaudeAdapter implements AgentAdapter {
     // so without this the UI stayed on "done" while the next turn was actually running).
     this.out.push({ t: "status", state: "thinking" });
     this.input.push(this.turn(text));
+    this.armTurnWatch();
+  }
+
+  /** A new turn on an idle session: Claude Code streams its first event within seconds, so silence means it's stuck. */
+  private armTurnWatch(): void {
+    if (this.inTurn || !this.onTurnSilent || this.abort.signal.aborted) return;
+    this.inTurn = true;
+    const ms = startTimeoutMs();
+    const fire = this.onTurnSilent;
+    this.turnWatch = setTimeout(() => {
+      this.turnWatch = null;
+      fire(ms);
+    }, ms);
+    this.turnWatch.unref?.();
+  }
+
+  private disarmTurnWatch(): void {
+    if (this.turnWatch) clearTimeout(this.turnWatch);
+    this.turnWatch = null;
   }
 
   /** Into the running turn: Claude Code picks a `priority: "now"` message up at its next step. */
@@ -432,7 +483,10 @@ export class ClaudeAdapter implements AgentAdapter {
 
   /** Claude Code's own /compact: the CLI summarises the conversation and keeps the summary. */
   compact(): void {
-    this.send("/compact");
+    // Compaction can run a while before Claude Code reports anything, so it isn't watched like a message.
+    this.out.push({ t: "status", state: "thinking" });
+    this.input.push(this.turn("/compact"));
+    this.inTurn = true;
   }
 
   setModel(model: string): void {
@@ -462,6 +516,7 @@ export class ClaudeAdapter implements AgentAdapter {
 
   /** No more turns, and the Claude Code process is stopped. */
   close(): void {
+    this.disarmTurnWatch();
     this.input.close();
     this.abort.abort();
   }
