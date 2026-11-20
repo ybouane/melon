@@ -8,11 +8,12 @@ import test from "node:test";
 import { openDb, openSqlite } from "../src/remote/db.js";
 import { classifyRuntimeOutput } from "../src/remote/failures.js";
 import { libcFromMarkers, parseMarkers, platformRuntimeArch } from "../src/remote/ssh.js";
-import { LIBC_PROBE_SH, runtimeArchFor } from "../src/remote/target.js";
+import { LIBC_PROBE_SH, baseArch, flavorOf, flavoredArch, runtimeArchFor } from "../src/remote/target.js";
+import { installFailure } from "../src/remote/ssh.js";
 
 test("each host gets the build for its CPU and C library", () => {
-  const arch = (cpu: string, libc?: Parameters<typeof runtimeArchFor>[2]) => {
-    const r = runtimeArchFor("linux", cpu, libc);
+  const arch = (cpu: string, libc?: Parameters<typeof runtimeArchFor>[2], flavor: "bun" | "node" = "bun") => {
+    const r = runtimeArchFor("linux", cpu, libc, "box", flavor);
     return r.ok ? r.arch : r.kind;
   };
   assert.equal(arch("x64", { kind: "gnu", version: "2.36" }), "x64");
@@ -22,13 +23,46 @@ test("each host gets the build for its CPU and C library", () => {
   assert.equal(arch("x64", { kind: "gnu", version: "2.26" }), "x64-glibc217"); // Amazon Linux 2
   assert.equal(arch("x64", { kind: "gnu", version: "2.17" }), "x64-glibc217"); // CentOS 7
   assert.equal(arch("x64", { kind: "gnu", version: "2.12" }), "glibc-too-old");
-  assert.equal(arch("arm64", { kind: "gnu", version: "2.26" }), "glibc-too-old"); // no legacy arm64 Node
+  // The single Bun binary runs on glibc 2.17+ on ARM64 too (Amazon Linux 2 on Graviton); the Node build doesn't.
+  assert.equal(arch("arm64", { kind: "gnu", version: "2.26" }), "arm64");
+  assert.equal(arch("arm64", { kind: "gnu", version: "2.26" }, "node"), "glibc-too-old"); // no legacy arm64 Node
+  assert.equal(arch("x64", { kind: "gnu", version: "2.17" }, "node"), "x64-glibc217");
+  assert.equal(arch("arm64", { kind: "gnu", version: "2.12" }), "glibc-too-old");
   assert.equal(arch("x64", { kind: "musl", version: "1.2.4" }), "x64-musl");
   assert.equal(arch("arm64", { kind: "musl" }), "arm64-musl");
   assert.equal(arch("x64", { kind: "musl", version: "1.2.2" }), "unsupported-platform");
   assert.equal(arch("x64"), "x64"); // unknown C library: the glibc build (its own checks report the rest)
   assert.deepEqual(runtimeArchFor("darwin", "arm64"), { ok: true, arch: "arm64" });
-  assert.throws(() => platformRuntimeArch({ os: "linux", arch: "arm64", libc: { kind: "gnu", version: "2.26" } }, "box"), /needs glibc 2\.28 or newer on ARM64 \(the server has 2\.26\)/);
+  assert.throws(() => platformRuntimeArch({ os: "linux", arch: "arm64", libc: { kind: "gnu", version: "2.26" } }, "box", "node"), /needs glibc 2\.28 or newer on ARM64 \(the server has 2\.26\)/);
+  assert.throws(() => platformRuntimeArch({ os: "linux", arch: "arm64", libc: { kind: "gnu", version: "2.12" } }, "box"), /needs glibc 2\.17 or newer on ARM64/);
+});
+
+test("each build has a single-binary (plain name) and a Node (-node) flavor", () => {
+  assert.equal(platformRuntimeArch({ os: "linux", arch: "x64", libc: { kind: "musl", version: "1.2.4" } }, "box"), "x64-musl");
+  assert.equal(platformRuntimeArch({ os: "linux", arch: "x64", libc: { kind: "musl", version: "1.2.4" } }, "box", "node"), "x64-musl-node");
+  assert.equal(platformRuntimeArch({ os: "linux", arch: "x64", libc: { kind: "gnu", version: "2.26" } }, "box", "node"), "x64-glibc217-node");
+  assert.equal(platformRuntimeArch({ os: "darwin", arch: "arm64" }, "mac", "node"), "arm64-node");
+  assert.equal(flavorOf("x64-glibc217"), "bun");
+  assert.equal(flavorOf("arm64-musl-node"), "node");
+  assert.equal(baseArch("arm64-musl-node"), "arm64-musl");
+  assert.equal(flavoredArch("x64-node", "bun"), "x64");
+  assert.equal(flavoredArch("x64-node", "node"), "x64-node");
+});
+
+test("a runtime that arrives intact but can't run is marked for the flavor fallback; a damaged one isn't", () => {
+  const sigill = installFailure("verify", "MELON-DETAIL sh: line 1: 77 Illegal instruction (core dumped)\nexit status 132", "box");
+  assert.equal(sigill.details?.["kind"], "unsupported-cpu");
+  assert.equal(sigill.details?.["runtimeFailed"], true);
+  assert.match(sigill.message, /processor/);
+  const lib = installFailure("verify", "melon-service: error while loading shared libraries: libstdc++.so.6: cannot open shared object file", "box");
+  assert.equal(lib.details?.["kind"], "missing-library");
+  assert.equal(lib.details?.["runtimeFailed"], true);
+  const other = installFailure("verify", "Segmentation fault\nexit status 139", "box");
+  assert.equal(other.details?.["runtimeFailed"], true);
+  assert.match(other.message, /doesn't run on box/);
+  const damaged = installFailure("verify", "integrity check FAILED:\nmodified: bin/melon-service", "box");
+  assert.equal(damaged.details?.["runtimeFailed"], undefined);
+  assert.match(damaged.message, /integrity check/);
 });
 
 test("the C library is read from the probe's markers", () => {

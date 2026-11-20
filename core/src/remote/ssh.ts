@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { REMOTE_MIN_PROTOCOL_VERSION, REMOTE_PROTOCOL_VERSION, RpcError } from "@melon/rpc-protocol";
 import { compareVersions } from "./updater.js";
 import { backoffDelay, classifyRuntimeOutput, cleanDetail, isPermanentFailure, permanent } from "./failures.js";
-import { LIBC_PROBE_SH, runtimeArchFor, type Libc } from "./target.js";
+import { LIBC_PROBE_SH, baseArch, flavorOf, flavoredArch, runtimeArchFor, type Libc, type RuntimeFlavor } from "./target.js";
 import { sha256hex } from "./crypto.js";
 import type { InstanceInfo } from "./instance.js";
 import { sshAuthArgs, sshEnv, passwordWouldHelp, withSshPassword } from "./sshAuth.js";
@@ -168,11 +168,12 @@ export function libcFromMarkers(m: ReturnType<typeof parseMarkers>): Libc | unde
   return undefined;
 }
 
-/** The runtime build (`arch` of a release file) this host needs, or a permanent failure saying why there's none. */
-export function platformRuntimeArch(plat: Pick<RemotePlatform, "os" | "arch" | "libc">, host: string): string {
-  const t = runtimeArchFor(plat.os, plat.arch, plat.libc, host);
+/** The runtime build (`arch` of a release file) of one flavor this host needs, or a permanent failure saying why
+ *  there's none: the single Bun binary by default, `<arch>-node` for its Node build. */
+export function platformRuntimeArch(plat: Pick<RemotePlatform, "os" | "arch" | "libc">, host: string, flavor: RuntimeFlavor = "bun"): string {
+  const t = runtimeArchFor(plat.os, plat.arch, plat.libc, host, flavor);
   if (!t.ok) throw permanent(t.kind, t.message, plat.libc?.version ? { have: plat.libc.version } : {});
-  return t.arch;
+  return flavoredArch(t.arch, flavor);
 }
 
 /** Detect the remote OS/arch/home (and C library) with POSIX `uname`, falling back to cmd.exe for Windows OpenSSH. */
@@ -356,8 +357,8 @@ export function installScript(p: ReturnType<typeof remotePaths>, dir: string, tm
           `if [ ! -f "$PART/bin/melon-service" ]; then { echo "top level: $(ls -A "$PART" | head -5 | tr '\\n' ' ')"; } >"$LOG"; fail missing-bin; fi`,
           `[ -x "$PART/bin/melon-service" ] || chmod 755 "$PART/bin/melon-service" 2>/dev/null`,
           `[ -x "$PART/bin/melon-service" ] || fail noexec`,
-          // Runs the runtime's own Node: a missing system library or a too-old glibc shows up here, not later.
-          `"$PART/bin/melon-service" verify >"$LOG" 2>&1 || fail verify`,
+          // Runs the runtime itself: a missing system library, a too-old glibc, an unsupported CPU or kernel shows up here.
+          `"$PART/bin/melon-service" verify >"$LOG" 2>&1 || { echo "MELON-VERIFY-RC $?"; fail verify; }`,
           `rm -rf "$DIR" && mv "$PART" "$DIR" || fail activate`,
         ]
       : [`[ -x "$DIR/bin/melon-service" ] || fail missing-bin`]),
@@ -374,8 +375,15 @@ export function installScript(p: ReturnType<typeof remotePaths>, dir: string, tm
 const runScript = (host: string, script: string, o: SshOptions, timeoutMs: number): Promise<SshExecResult> =>
   sshExec(host, "sh -s", { ...o, input: script + "\n", timeoutMs });
 
-/** Why an install step failed, as one short, actionable error. */
-function installFailure(step: string, details: string, host: string, glibc?: string): RpcError {
+/** Why an install step failed, as one short, actionable error. A runtime that arrived intact but can't run on the host
+ *  is marked `runtimeFailed` (the installer can fall back to the other flavor of the same version). */
+export function installFailure(step: string, details: string, host: string, glibc?: string): RpcError {
+  const e = installFailureOf(step, details, host, glibc);
+  if (step !== "verify" || /integrity check FAILED/.test(details)) return e;
+  return new RpcError(e.code, e.message, { ...e.details, runtimeFailed: true });
+}
+
+function installFailureOf(step: string, details: string, host: string, glibc?: string): RpcError {
   const known = classifyRuntimeOutput(details, host, glibc);
   if (known) return known;
   const d = cleanDetail(details);
@@ -389,7 +397,9 @@ function installFailure(step: string, details: string, host: string, glibc?: str
     case "noexec":
       return permanent("noexec", `${host} doesn't allow running programs from the home directory (mounted noexec), so Melon Server can't start there.`);
     case "verify":
-      return permanent("install-failed", `Melon Server failed its integrity check on ${host}${d ? ` (${d})` : ""}.`);
+      return /integrity check FAILED/.test(details)
+        ? permanent("install-failed", `Melon Server failed its integrity check on ${host}${d ? ` (${d})` : ""}.`)
+        : permanent("install-failed", `Melon Server doesn't run on ${host}${d ? ` (${d})` : ""}.`);
     default:
       return permanent("install-failed", `Melon Server couldn't be activated on ${host}${d ? ` (${d})` : ""}.`);
   }
@@ -435,8 +445,8 @@ export async function installRuntime(host: string, plat: RemotePlatform, art: Ru
       );
     // The build was picked from the platform detected on connect; the host's C library is checked again here.
     if (plat.os === "linux") {
-      const fits = platformRuntimeArch({ ...plat, libc: libcFromMarkers(pm) ?? plat.libc }, host);
-      if (art.arch !== fits)
+      const fits = platformRuntimeArch({ ...plat, libc: libcFromMarkers(pm) ?? plat.libc }, host, flavorOf(art.arch));
+      if (baseArch(art.arch) !== baseArch(fits))
         throw permanent("unsupported-platform", `This Melon Server build (linux/${art.arch}) doesn't fit ${host}, which needs linux/${fits}.`);
     }
     const free = Number(pm.get("FREEKB"));
@@ -494,7 +504,8 @@ export async function installRuntime(host: string, plat: RemotePlatform, art: Ru
     const m = parseMarkers(r.stdout);
     if (m.has("OK")) return;
     if (r.code === 255 && !m.has("FAIL")) throw classifySshError(r.stderr, host);
-    throw installFailure(m.get("FAIL") ?? "activate", m.all("DETAIL").join("\n") || r.stderr, host, glibc);
+    const rc = m.get("VERIFY-RC");
+    throw installFailure(m.get("FAIL") ?? "activate", [...m.all("DETAIL"), ...(rc ? [`exit status ${rc}`] : [])].join("\n") || r.stderr, host, glibc);
   }
 }
 

@@ -14,6 +14,7 @@ export const PERMANENT_KINDS = new Set([
   "host-key-unknown",
   "ssh-auth",
   "unsupported-platform",
+  "unsupported-cpu",
   "missing-library",
   "missing-tool",
   "glibc-too-old",
@@ -93,7 +94,7 @@ export function classifyRuntimeOutput(text: string, host: string, hostGlibc?: st
     const need = [...text.matchAll(/GLIBC_([\d.]+)' not found/g)].map((m) => m[1]!).sort(compareDotted).pop()!;
     return permanent(
       "glibc-too-old",
-      `${host} is too old for Melon Server: it needs glibc ${need} or newer${hostGlibc ? ` (the server has ${hostGlibc})` : ""}. RHEL 8, Debian 10, Ubuntu 20.04 and Amazon Linux 2023 or newer work.`,
+      `${host} is too old for Melon Server: it needs glibc ${need} or newer${hostGlibc ? ` (the server has ${hostGlibc})` : ""}.${compareDotted(need, "2.28") >= 0 ? " RHEL 8, Debian 10, Ubuntu 20.04 and Amazon Linux 2023 or newer work." : ""}`,
       { need, have: hostGlibc },
     );
   }
@@ -101,6 +102,9 @@ export function classifyRuntimeOutput(text: string, host: string, hostGlibc?: st
     return permanent("libstdcxx-too-old", `${host}'s C++ runtime (libstdc++) is too old for Melon Server. Update the server's system packages, then connect again.`);
   if (/Error relocating .*symbol not found/.test(text))
     return permanent("unsupported-platform", `${host}'s musl C library is too old for Melon Server. Alpine 3.17 or newer works.`);
+  // SIGILL (the shell reports it, or the exit status 128+4): a CPU without the instructions the build was compiled for.
+  if (/Illegal instruction|exit status 132\b/i.test(text))
+    return permanent("unsupported-cpu", `Melon Server can't run on ${host}'s processor (it lacks instructions the build needs).`);
   if (/Exec format error|cannot execute binary file/i.test(text))
     return permanent("unsupported-platform", `Melon Server for this processor can't run on ${host} (wrong architecture).`);
   if (/No space left on device|Disk quota exceeded/i.test(text))

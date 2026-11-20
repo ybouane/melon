@@ -37,6 +37,7 @@ import {
 } from "./ssh.js";
 import { compareVersions, isReleaseVersion, type ReleasedRuntime } from "./releases.js";
 import { backoffDelay, failureKind, isPermanentFailure, permanent } from "./failures.js";
+import { flavorOf, type RuntimeFlavor } from "./target.js";
 export { isPermanentFailure } from "./failures.js";
 import { REMOTE_PROTOCOL_VERSION } from "@melon/rpc-protocol";
 
@@ -72,6 +73,10 @@ export interface EnvRecord {
   managedBy?: "service" | "ephemeral" | "foreground";
   coreVersion?: string;
   platform?: string;
+  /** The single Bun binary couldn't run on this host (an old CPU or kernel): install its Node build instead while one
+   *  is released. `runtimeFallback` says why, for the logs. */
+  runtimeFlavor?: "node";
+  runtimeFallback?: string;
 }
 
 export interface LinkTimings {
@@ -800,47 +805,53 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
       },
     };
     this.setStep(stepText);
-    const preferLocal = !!this.lc.preferLocalRuntime;
-    // The build for this host's CPU and C library (glibc 2.28+, legacy glibc 2.17+, or musl), or why there's none.
-    let target: { os: string; arch: string };
+    // The single Bun binary by default; its Node build on a host where the binary couldn't run (remembered per host),
+    // while that is still released. A Bun install that fails because the binary can't run here falls back once.
+    const first: RuntimeFlavor = this.rec.runtimeFlavor === "node" ? "node" : "bun";
+    let picked: { art: RuntimeArtifact; uploadFallback?: () => Promise<string> } | null;
     try {
-      target = { os: plat.os, arch: platformRuntimeArch(plat, host) };
+      picked = first === "node" ? await this.pickArtifact(host, plat, want, usable, "node").catch(() => null) : null;
+      picked ??= await this.pickArtifact(host, plat, want, usable, "bun");
     } catch (e) {
       if (usable) return false; // whatever the host runs now keeps working
       throw e;
     }
-    const local = findArtifact(target, this.lc.artifactDirs, want);
-    let released: ReleasedRuntime | null = null;
-    if ((!local || !preferLocal) && this.lc.releasedRuntime && isReleaseVersion(want)) {
+    if (!picked) {
+      let arch = "?";
       try {
-        released = await this.lc.releasedRuntime(want, target.os, target.arch);
-      } catch (e) {
-        this.log("warn", `release lookup for melon-service ${want} failed: ${(e as Error).message}`);
+        arch = platformRuntimeArch(plat, host);
+      } catch {
+        /* reported by pickArtifact when it matters */
       }
-    }
-    let art: RuntimeArtifact | null = null;
-    let uploadFallback: (() => Promise<string>) | undefined;
-    if (released && !(preferLocal && local)) {
-      art = { ...released, path: "" };
-      // The same file, if this Mac already has it; else download it here (checksum + signature verified) and send it.
-      const dl = this.lc.downloadRuntime;
-      uploadFallback =
-        local && local.sha256 === released.sha256 ? async () => local.path : dl ? () => dl(released!) : undefined;
-    } else art = local;
-    if (!art && !usable) art = findArtifact(target, this.lc.artifactDirs);
-    if (!art) {
       if (usable) {
-        this.log("warn", `no melon-service ${want} for ${target.os}/${target.arch}; keeping the host's current runtime`);
+        this.log("warn", `no melon-service ${want} for ${plat.os}/${arch}; keeping the host's current runtime`);
         return false;
       }
       throw permanent(
         "no-artifact",
-        `No Melon Server ${isReleaseVersion(want) ? want + " " : ""}is available for ${host} (${target.os}/${target.arch}).${isReleaseVersion(want) ? "" : " Build it with tooling/package-core.mjs or set MELON_RUNTIME_DIR."}`,
+        `No Melon Server ${isReleaseVersion(want) ? want + " " : ""}is available for ${host} (${plat.os}/${arch}).${isReleaseVersion(want) ? "" : " Build it with tooling/package-core.mjs or set MELON_RUNTIME_DIR."}`,
       );
     }
-    this.log("info", `installing melon-service ${art.version} on ${host}${art.url ? " from its install link" : " from this Mac"}`);
+    const install = async (p: { art: RuntimeArtifact; uploadFallback?: () => Promise<string> }): Promise<void> => {
+      this.log("info", `installing melon-service ${p.art.version} (${p.art.os}/${p.art.arch}) on ${host}${p.art.url ? " from its install link" : " from this Mac"}`);
+      await installRuntime(host, plat, p.art, { ...progress, uploadFallback: p.uploadFallback });
+    };
     try {
-      await installRuntime(host, plat, art, { ...progress, uploadFallback });
+      try {
+        await install(picked);
+      } catch (e) {
+        const err = e as RpcError;
+        // The Bun binary arrived intact but can't run on this host (illegal instruction, a kernel or loader problem):
+        // the Node build of the same version, if there is one for this host.
+        if (flavorOf(picked.art.arch) !== "bun" || err.details?.["runtimeFailed"] !== true) throw err;
+        const node = await this.pickArtifact(host, plat, picked.art.version, true, "node").catch(() => null);
+        if (!node) throw err;
+        this.log("warn", `the single-binary Melon Server can't run on ${host} (${err.message}); installing its Node build instead`);
+        await install(node);
+        this.rec.runtimeFlavor = "node";
+        this.rec.runtimeFallback = err.message;
+        this.emit("persist");
+      }
       this.installFailures.delete(want);
       return true;
     } catch (e) {
@@ -848,6 +859,43 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
       if (failureKind(err) !== "install-busy") this.installFailures.set(want, { count: (prior?.count ?? 0) + 1, last: err });
       throw err;
     }
+  }
+
+  /**
+   * The runtime file of one flavor for this host: a released version comes from its official install link (the host
+   * downloads it itself; only when it can't is it fetched here, signature-verified, and sent over SSH). Without a
+   * release, a local artifact of exactly that version (a dev build), or, for a host with nothing usable, the newest
+   * local one. Null when there is none; throws when the host can't run that flavor at all.
+   */
+  private async pickArtifact(
+    host: string,
+    plat: RemotePlatform,
+    want: string,
+    usable: boolean,
+    flavor: RuntimeFlavor,
+  ): Promise<{ art: RuntimeArtifact; uploadFallback?: () => Promise<string> } | null> {
+    const preferLocal = !!this.lc.preferLocalRuntime;
+    // The build for this host's CPU and C library (glibc 2.28+, legacy glibc 2.17+, or musl), or why there's none.
+    const target = { os: plat.os, arch: platformRuntimeArch(plat, host, flavor) };
+    const local = findArtifact(target, this.lc.artifactDirs, want);
+    let released: ReleasedRuntime | null = null;
+    if ((!local || !preferLocal) && this.lc.releasedRuntime && isReleaseVersion(want)) {
+      try {
+        released = await this.lc.releasedRuntime(want, target.os, target.arch);
+      } catch (e) {
+        this.log("warn", `release lookup for melon-service ${want} (${target.os}/${target.arch}) failed: ${(e as Error).message}`);
+      }
+    }
+    if (released && !(preferLocal && local)) {
+      // The same file, if this Mac already has it; else download it here (checksum + signature verified) and send it.
+      const dl = this.lc.downloadRuntime;
+      const r = released;
+      const uploadFallback = local && local.sha256 === r.sha256 ? async () => local.path : dl ? () => dl(r) : undefined;
+      return { art: { ...r, path: "" }, uploadFallback };
+    }
+    if (local) return { art: local };
+    const any = usable ? null : findArtifact(target, this.lc.artifactDirs);
+    return any ? { art: any } : null;
   }
 
   /**
