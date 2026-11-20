@@ -129,6 +129,9 @@ final class EngineBridge {
     /// to screenshot real engine pages (cacheDisplay can't grab the GPU surface). ObjC selector
     /// `snapshotPNGForView:`.
     @objc(snapshotPNGForView:) optional func snapshotPNG(for view: NSView) -> Data?
+    /// The same, scaled down by the compositor to at most `maxPixelWidth` pixels wide (thumbnails), so a big Retina
+    /// window isn't read back and PNG-encoded at full size on the main thread. Newer engines only.
+    @objc(snapshotPNGForView:maxPixelWidth:) optional func snapshotPNG(for view: NSView, maxPixelWidth: Int) -> Data?
     /// Run JS in the view's WebContents; stringified result on the main thread (automation/testing).
     /// ObjC selector `runJavaScript:inView:completionHandler:`.
     @objc(runJavaScript:inView:completionHandler:) optional func runJavaScript(_ js: String, in view: NSView, completionHandler: @escaping (String?) -> Void)

@@ -239,6 +239,9 @@ NS_ASSUME_NONNULL_BEGIN
 // blocking briefly on a nested run-loop until the async callback fires so the call is synchronous
 // for the caller. MUST be called on the macOS main thread (the browser UI thread).
 - (nullable NSData*)snapshotPNGForView:(NSView*)view;
+// The same, scaled by the compositor so the PNG is at most `maxPixelWidth` pixels wide (0 = full size). Thumbnails use
+// this so a large Retina window isn't read back and encoded at full resolution on the main thread.
+- (nullable NSData*)snapshotPNGForView:(NSView*)view maxPixelWidth:(NSInteger)maxPixelWidth;
 
 // VERIFICATION ONLY: resolve `profileId` to its Chromium Profile and report the profile's on-disk
 // path and off-the-record flag as a dictionary (@{ @"path": NSString, @"isOffTheRecord": NSNumber },

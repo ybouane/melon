@@ -27,6 +27,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 
+#include <algorithm>
 #include <functional>
 #include <deque>
 #include <map>
@@ -5424,6 +5425,10 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 }
 
 - (nullable NSData*)snapshotPNGForView:(NSView*)view {
+  return [self snapshotPNGForView:view maxPixelWidth:0];
+}
+
+- (nullable NSData*)snapshotPNGForView:(NSView*)view maxPixelWidth:(NSInteger)maxPixelWidth {
   // SYNCHRONOUS read-back of Chromium's rendered (GPU/software) surface for the WebContents whose
   // native view == `view`. cacheDisplay/WKWebView snapshots can't reach Chromium's compositor
   // surface, so the Swift shell calls this to grab a real frame. We reuse the proven async
@@ -5457,6 +5462,19 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     return nil;
   }
 
+  // A thumbnail is scaled down by the compositor during the read-back: copying and PNG-encoding a full Retina frame
+  // of a 5K window on the main thread took long enough to freeze the browser after every tab switch.
+  gfx::Size output_size;
+  if (maxPixelWidth > 0) {
+    const gfx::Size dip = rwhv->GetViewBounds().size();
+    const float scale = rwhv->GetDeviceScaleFactor();
+    const int px_w = static_cast<int>(dip.width() * scale);
+    if (px_w > maxPixelWidth && dip.width() > 0) {
+      const int w = static_cast<int>(maxPixelWidth);
+      output_size = gfx::Size(w, std::max(1, static_cast<int>(static_cast<int64_t>(dip.height()) * w / dip.width())));
+    }
+  }
+
   __block NSData* result_png = nil;
   __block bool done = false;
 
@@ -5472,7 +5490,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // this also terminates if the surface never arrives.)
   rwhv->CopyFromSurface(
       gfx::Rect(),  // entire surface
-      gfx::Size(),  // no rescale
+      output_size,  // empty = full size
       base::Seconds(10),
       base::BindOnce(
           [](NSData* __strong* out_png, bool* out_done,
