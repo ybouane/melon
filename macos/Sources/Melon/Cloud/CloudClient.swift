@@ -94,7 +94,10 @@ final class CloudClient {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("Melon/\(CloudConfig.appVersion) (macOS)", forHTTPHeaderField: "User-Agent")
         sign(&req, method: method)
-        let payload = try body.map { try JSONSerialization.data(withJSONObject: $0) }
+        let payload = try body.map { b -> Data in
+            guard let d = SafeJSON.data(b) else { throw CloudError(status: 0, code: "bad_body", message: "\(path): the request body isn't JSON") }
+            return d
+        }
         if payload != nil { req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if progress == nil { req.httpBody = payload }
         if auth {

@@ -85,7 +85,7 @@ enum CoreSocket {
     private static func writeRequest(_ fd: Int32, method: String, url: String, headers: [String: String], body: Data) -> Bool {
         var head: [String: Any] = ["method": method, "url": url, "bodyLen": body.count]
         if !headers.isEmpty { head["headers"] = headers }
-        guard let headData = try? JSONSerialization.data(withJSONObject: head) else { return false }
+        guard let headData = SafeJSON.data(head) else { return false }
         var frame = u32be(headData.count)
         frame.append(headData)
         return writeAll(fd, frame) && writeAll(fd, body)

@@ -233,7 +233,7 @@ enum VaultLogic {
     }
 
     static func json(_ o: Any) -> JSONValue? {
-        (try? JSONSerialization.data(withJSONObject: o)).flatMap(JSONValue.parse)
+        SafeJSON.data(o).flatMap(JSONValue.parse)
     }
 
     static func object(_ j: JSONValue) -> [String: Any]? {

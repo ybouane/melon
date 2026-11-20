@@ -233,7 +233,7 @@ final class AppModel: ObservableObject {
             }
         case "remote.status":
             if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
-               let arr = obj["spaces"], let data = try? JSONSerialization.data(withJSONObject: arr),
+               let arr = obj["spaces"], let data = SafeJSON.data(arr),
                let list = try? JSONDecoder().decode([RemoteConn].self, from: data) {
                 applyRemote(list)
             }

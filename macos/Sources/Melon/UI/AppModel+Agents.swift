@@ -111,7 +111,7 @@ extension AppModel {
     private static func describeArgs(_ args: Any?) -> String {
         guard let args else { return "" }
         if let s = args as? String { return s }
-        if let data = try? JSONSerialization.data(withJSONObject: args, options: [.sortedKeys]),
+        if let data = SafeJSON.data(args, options: [.sortedKeys]),
            let s = String(data: data, encoding: .utf8) { return s.count > 400 ? String(s.prefix(400)) + "…" : s }
         return String(describing: args)
     }

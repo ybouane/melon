@@ -52,7 +52,7 @@ final class MelonClient: NSObject {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               (obj["t"] as? String) == "evt", let event = obj["event"] as? String else { return }
         let payload = obj["payload"] ?? NSNull()
-        let payloadData = (try? JSONSerialization.data(withJSONObject: payload, options: [.fragmentsAllowed])) ?? Data()
+        let payloadData = SafeJSON.data(payload, options: [.fragmentsAllowed]) ?? Data()
         onEvent?(event, payloadData)
     }
 
@@ -81,7 +81,9 @@ final class MelonClient: NSObject {
 
     /// Invoke an RPC method, returning the raw `result` JSON bytes. Throws a typed `RPCError`.
     func callRaw(_ method: String, params: [String: Any] = [:], timeout: TimeInterval? = nil) async throws -> Data {
-        let reqBody = try JSONSerialization.data(withJSONObject: ["method": method, "params": params])
+        guard let reqBody = SafeJSON.data(["method": method, "params": params] as [String: Any]) else {
+            throw NSError(domain: "Melon.RPC", code: 2, userInfo: [NSLocalizedDescriptionKey: "\(method): parameters aren't JSON"])
+        }
         let t = timeout ?? Self.defaultTimeout(for: method)
         let resp: CoreSocket.Response
         switch await CoreSocket.requestResult(method: "POST", path: "/__melon/rpc", contentType: "application/json", body: reqBody, timeout: t) {
@@ -95,7 +97,7 @@ final class MelonClient: NSObject {
         }
         if (obj["ok"] as? Bool) == true {
             let result = obj["result"] ?? NSNull()
-            return (try? JSONSerialization.data(withJSONObject: result, options: [.fragmentsAllowed])) ?? Data("null".utf8)
+            return SafeJSON.data(result, options: [.fragmentsAllowed]) ?? Data("null".utf8)
         }
         let err = obj["error"] as? [String: Any]
         throw RPCError.server(code: err?["code"].map { "\($0)" } ?? "error", message: err?["message"] as? String ?? "rpc error")

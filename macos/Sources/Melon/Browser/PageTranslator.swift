@@ -155,7 +155,7 @@ final class PageTranslator: ObservableObject {
                     batches += 1
                     guard let out = await Self.request(batch.map { $0.1 }, to: target), out.count == batch.count else { failures += 1; continue }
                     let pairs = zip(batch, out).map { [base + $0.0, $1] as [Any] }
-                    guard let json = try? JSONSerialization.data(withJSONObject: pairs), let s = String(data: json, encoding: .utf8) else { continue }
+                    guard let json = SafeJSON.data(pairs), let s = String(data: json, encoding: .utf8) else { continue }
                     host.evaluateJS("window.__melonTrApply&&window.__melonTrApply(\(s));({})") { _ in }
                 }
                 if failures == batches, let browser {
@@ -185,7 +185,7 @@ final class PageTranslator: ObservableObject {
         req.httpMethod = "POST"
         req.setValue("application/json+protobuf", forHTTPHeaderField: "Content-Type")
         req.setValue(apiKey, forHTTPHeaderField: "X-Goog-API-Key")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: [[html, "auto", target], "te_lib"] as [Any])
+        req.httpBody = SafeJSON.data([[html, "auto", target], "te_lib"] as [Any])
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               (resp as? HTTPURLResponse)?.statusCode == 200,
               let obj = try? JSONSerialization.jsonObject(with: data) as? [Any] else { return nil }

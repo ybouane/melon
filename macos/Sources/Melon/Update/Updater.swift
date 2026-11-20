@@ -349,7 +349,7 @@ final class Updater: ObservableObject {
 
     private func writeInstallRecord(to version: String) {
         let rec = ["from": currentVersion, "to": version]
-        try? JSONSerialization.data(withJSONObject: rec).write(to: Self.recordURL, options: .atomic)
+        try? SafeJSON.data(rec)?.write(to: Self.recordURL, options: .atomic)
     }
 
     private func readInstallRecord() {

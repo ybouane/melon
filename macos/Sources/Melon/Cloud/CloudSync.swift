@@ -1044,7 +1044,7 @@ final class CloudSync: ObservableObject {
     }
 
     nonisolated static func canonical(_ d: [String: Any]) -> String {
-        (try? JSONSerialization.data(withJSONObject: d, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        SafeJSON.data(d, options: [.sortedKeys]).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
     }
     nonisolated static func object(_ s: String?) -> [String: Any]? {
         s.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }

@@ -111,7 +111,7 @@ final class Diagnostics: ObservableObject {
         let o: [String: Any] = ["name": e.name.rawValue, "reason": e.reason ?? "", "stack": e.callStackSymbols.joined(separator: "\n"),
                                 "at": Date().timeIntervalSince1970]
         NSLog("[Melon] uncaught exception %@: %@", e.name.rawValue, e.reason ?? "")
-        if let data = try? JSONSerialization.data(withJSONObject: o) { try? data.write(to: exceptionFile) }
+        if let data = SafeJSON.data(o) { try? data.write(to: exceptionFile) }
     }
 
     // MARK: recording
@@ -362,7 +362,7 @@ enum CrashReport {
                         "translated", "vmRegionInfo", "ktriageinfo", "lastExceptionBacktrace", "codeSigningID"]
         var out: [String: Any] = ["header": header.filter { keepHeader.contains($0.key) }]
         for k in keepBody { if let v = body[k] { out[k] = v } }
-        guard let data = try? JSONSerialization.data(withJSONObject: out), let s = String(data: data, encoding: .utf8) else { return nil }
+        guard let data = SafeJSON.data(out), let s = String(data: data, encoding: .utf8) else { return nil }
         return Data(Diagnostics.scrub(s).utf8)
     }
 }

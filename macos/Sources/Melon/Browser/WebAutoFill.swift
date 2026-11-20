@@ -263,13 +263,13 @@ final class WebAutoFill: NSObject {
 
     private func fill(_ host: WebTabHosting, kind: Kind, values: [String: String]) {
         guard !values.isEmpty,
-              let data = try? JSONSerialization.data(withJSONObject: values),
+              let data = SafeJSON.data(values),
               let json = String(data: data, encoding: .utf8) else { return }
         host.evaluateJSWithGesture("(\(Self.fillScript))(\(Self.jsString(kind.rawValue)), \(json))") { _ in }
     }
 
     private static func jsString(_ s: String) -> String {
-        let d = (try? JSONSerialization.data(withJSONObject: [s])) ?? Data("[\"\"]".utf8)
+        let d = SafeJSON.data([s]) ?? Data("[\"\"]".utf8)
         return String(String(data: d, encoding: .utf8)!.dropFirst().dropLast())
     }
 

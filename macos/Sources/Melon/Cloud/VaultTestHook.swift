@@ -48,7 +48,7 @@ enum VaultTestHook {
             "history": (b?.history?.items ?? []).prefix(200).map(\.url),
             "passwords": passwords,
         ]
-        if let d = try? JSONSerialization.data(withJSONObject: status, options: [.prettyPrinted, .sortedKeys]) {
+        if let d = SafeJSON.data(status, options: [.prettyPrinted, .sortedKeys]) {
             try? d.write(to: URL(fileURLWithPath: out), options: .atomic)
         }
     }

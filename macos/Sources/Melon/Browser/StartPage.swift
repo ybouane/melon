@@ -271,7 +271,7 @@ enum StartPage {
     }
 
     static func jsString(_ s: String) -> String {
-        let data = (try? JSONSerialization.data(withJSONObject: [s])) ?? Data("[\"\"]".utf8)
+        let data = SafeJSON.data([s]) ?? Data("[\"\"]".utf8)
         let arr = String(decoding: data, as: UTF8.self)
         return String(arr.dropFirst().dropLast()).replacingOccurrences(of: "</", with: "<\\/")
     }

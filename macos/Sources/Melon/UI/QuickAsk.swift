@@ -171,7 +171,7 @@ final class QuickAskController: NSObject, NSWindowDelegate {
     }
 
     private static func jsString(_ s: String) -> String {
-        let data = try? JSONSerialization.data(withJSONObject: [s])
+        let data = SafeJSON.data([s])
         let arr = data.flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
         return String(arr.dropFirst().dropLast())
     }
