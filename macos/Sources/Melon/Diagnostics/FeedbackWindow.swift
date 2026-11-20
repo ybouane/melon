@@ -54,7 +54,6 @@ final class FeedbackWindowController: NSWindowController, NSWindowDelegate {
     static func presentForScreenshot(state: String) {
         present(kind: .bug)
         guard let m = current?.model else { return }
-        m.title = "Split view loses focus after switching Spaces"
         m.comment = "I switched to another Space and back, and typing went to the other pane."
         if state == "sending" { m.sending = true; m.progress = 0.42 }
         if state == "sent" { m.sentId = "" }
@@ -79,7 +78,6 @@ final class FeedbackWindowController: NSWindowController, NSWindowDelegate {
 @MainActor
 final class FeedbackModel: ObservableObject {
     @Published var kind: FeedbackWindowController.Kind
-    @Published var title = ""
     @Published var comment = ""
     @Published var email = CloudAccount.shared.email ?? ""
     @Published var attachScreenshot = true
@@ -102,8 +100,7 @@ final class FeedbackModel: ObservableObject {
         Task {
             do {
                 let id = try await Diagnostics.shared.submitFeedback(
-                    kind: kind.rawValue, title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-                    comment: comment, email: email.trimmingCharacters(in: .whitespaces),
+                    kind: kind.rawValue, comment: comment, email: email.trimmingCharacters(in: .whitespaces),
                     screenshot: bug && attachScreenshot ? screenshot : nil, includeLog: bug && attachLog,
                     progress: { [weak self] f in self?.progress = max(self?.progress ?? 0, f) })
                 progress = 1
@@ -118,12 +115,12 @@ final class FeedbackModel: ObservableObject {
 }
 
 private struct FeedbackView: View {
-    static let size = CGSize(width: 520, height: 680)
+    static let size = CGSize(width: 520, height: 610)
     @ObservedObject var model: FeedbackModel
     var close: () -> Void
     @FocusState private var focus: Field?
     @State private var copied = false
-    private enum Field { case title, comment, email }
+    private enum Field { case comment, email }
 
     var body: some View {
         ZStack {
@@ -141,11 +138,6 @@ private struct FeedbackView: View {
             header.padding(.top, 34).padding(.bottom, 18)
             kindPicker.padding(.bottom, 18)
             VStack(alignment: .leading, spacing: 14) {
-                field("Summary") {
-                    TextField("", text: $model.title, prompt: Text(placeholderTitle).foregroundColor(DialogTheme.label))
-                        .textFieldStyle(.plain).font(.system(size: 13)).focused($focus, equals: .title)
-                        .padding(.horizontal, 12).frame(height: 36)
-                }
                 field(model.kind == .bug ? "What happened?" : "Tell us more",
                       hint: model.kind == .bug ? "What you did, what you expected, and what Melon did instead." : nil) {
                     ZStack(alignment: .topLeading) {
@@ -173,7 +165,7 @@ private struct FeedbackView: View {
         }
         .padding(.horizontal, 26).padding(.bottom, 22)
         .animation(.easeOut(duration: 0.18), value: model.kind)
-        .onAppear { DispatchQueue.main.async { focus = .title } }
+        .onAppear { DispatchQueue.main.async { focus = .comment } }
     }
 
     private var header: some View {
@@ -330,13 +322,6 @@ private struct FeedbackView: View {
         case .bug: return "Report a Problem"
         case .feature: return "Request a Feature"
         case .feedback: return "Send Feedback"
-        }
-    }
-    private var placeholderTitle: String {
-        switch model.kind {
-        case .bug: return "e.g. Split view loses focus after switching Spaces"
-        case .feature: return "e.g. Pin a tab to every Space"
-        case .feedback: return "A few words"
         }
     }
 }

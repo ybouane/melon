@@ -233,13 +233,9 @@ final class Diagnostics: ObservableObject {
     }
 
     /// A bug report, feature request or feedback the person wrote. Returns the issue's id.
-    func submitFeedback(kind: String, title: String, comment: String, email: String?, screenshot: Data?, includeLog: Bool,
+    func submitFeedback(kind: String, comment: String, email: String?, screenshot: Data?, includeLog: Bool,
                         progress: (@MainActor (Double) -> Void)? = nil) async throws -> String {
-        var body: [String: Any] = [
-            "kind": kind, "source": "user", "title": title, "comment": comment,
-            "appVersion": CloudConfig.appVersion, "locale": Locale.current.identifier, "environment": environment(),
-        ]
-        if let email, !email.isEmpty { body["email"] = email }
+        var body = feedbackBody(kind: kind, comment: comment, email: email)
         var attachments: [[String: Any]] = []
         if let screenshot, let jpeg = Self.jpeg(screenshot) {
             attachments.append(["kind": "raster", "name": "window.jpg", "contentType": "image/jpeg", "base64": jpeg.base64EncodedString()])
@@ -256,6 +252,16 @@ final class Diagnostics: ObservableObject {
         let o = try await CloudClient.shared.json("POST", "/v1/feedback", body: body, auth: CloudAccount.shared.session != nil,
                                                   progress: progress)
         return o["id"] as? String ?? ""
+    }
+
+    /// The report is just the person's message: Melon Cloud titles it from the message's first line.
+    func feedbackBody(kind: String, comment: String, email: String?) -> [String: Any] {
+        var body: [String: Any] = [
+            "kind": kind, "source": "user", "comment": comment,
+            "appVersion": CloudConfig.appVersion, "locale": Locale.current.identifier, "environment": environment(),
+        ]
+        if let email, !email.isEmpty { body["email"] = email }
+        return body
     }
 
     func environment() -> [String: Any] {
