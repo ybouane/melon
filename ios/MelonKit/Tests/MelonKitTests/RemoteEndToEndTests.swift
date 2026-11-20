@@ -356,14 +356,14 @@ struct RemoteEndToEndTests {
         let reader = collect(term, into: out)
         term.send("echo mapped-$((5*5))\r")
         try await eventually("terminal on the mapped Space") { out.has("mapped-25") }
-        // After a server restart the terminal's id is unknown there. A Space-restricted device is refused an unknown id
-        // (permission_denied, not not-found), and must still re-attach by its sid instead of ending the terminal.
+        // After a server restart the terminal's id is unknown there (not_found; older servers said permission_denied),
+        // and the phone must still re-attach by its sid instead of ending the terminal.
         let conn = try #require(session as? RemoteConnection)
         do {
             _ = try await conn.call("pty.attach", ["id": "pty-gone-after-restart"])
             Issue.record("attached an unknown terminal")
         } catch MelonKitError.server(let code, _) {
-            #expect(code == "permission_denied")
+            #expect(code == "not_found" || code == "permission_denied")
         }
         let (again, _) = try await PtyStream.attachOrCreate(conn: conn, spaceId: synced, sid: "phone-mapped", knownId: "pty-gone-after-restart",
                                                              cols: 80, rows: 24, resize: true)

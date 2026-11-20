@@ -34,6 +34,7 @@ import {
   type RemoteStatus,
   type RuntimeArtifact,
   type SshOptions,
+  sshExec,
 } from "./ssh.js";
 import { compareVersions, isReleaseVersion, type ReleasedRuntime } from "./releases.js";
 import { backoffDelay, failureKind, isPermanentFailure, permanent } from "./failures.js";
@@ -738,7 +739,10 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     if (!compatible || (allowInstall && st.installed && behind)) {
       if (!allowInstall) throw new RpcError("unavailable", "remote Core missing or incompatible");
       const installed = await this.installPinned(host, plat, o, want, compatible, st.installed);
-      if (installed) st = await remoteStatus(host, plat, o);
+      if (installed) {
+        st = await remoteStatus(host, plat, o);
+        await this.retireLegacy(host, o);
+      }
     }
     // A Core still running an older version than the one now installed is restarted onto it, but only between agent
     // turns: with work in flight the old one keeps serving and the switch happens on a later connect.
@@ -746,10 +750,10 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
       const usable = compatible && isCompatible({ ...st, installed: true });
       if (st.busy && usable) {
         this.log("info", `melon-service ${st.version} is installed; restart deferred while ${st.busy} agent turn(s) run on ${host}`);
-      } else if (await this.restartRemote(host, plat, o, st)) {
+      } else if (await this.restartRemote(host, plat, o, st, usable)) {
         st = await remoteStatus(host, plat, o);
       } else if (!usable) {
-        throw permanent("restart-needed", `Melon Server was updated on ${host}, but the old one there wasn't started by Melon, so it can't restart it. Restart it on the server (melon-service service restart), then connect again.`);
+        throw permanent("restart-needed", `Melon Server was updated on ${host}, but the old one there couldn't be restarted. Run \`melon-service service restart\` on the server, then connect again.`);
       }
     }
     if (!st.running || !st.instance) {
@@ -937,19 +941,37 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   }
 
   /** Restart the host's Core onto the installed version: our own temporary Core, or Melon's installed service. */
-  private async restartRemote(host: string, plat: RemotePlatform, o: SshOptions, st: RemoteStatus): Promise<boolean> {
+  /**
+   * Move a running older Melon Server onto the version now installed. Every Melon Server on the host runs as this SSH
+   * user and is Melon's own, so:
+   *  - an installed service is restarted; if that fails (its unit still points at an old layout), it's reinstalled first;
+   *  - a temporary one is restarted whichever device launched it (another Mac on an older Melon, typically);
+   *  - one started by hand in a terminal is stopped only when this Melon can't use it at all (`usable` false).
+   * The caller has already deferred this while agent turns run on a usable server.
+   */
+  private async restartRemote(host: string, plat: RemotePlatform, o: SshOptions, st: RemoteStatus, usable = false): Promise<boolean> {
     const inst = st.instance!;
     const me = this.lc.device.publicKey.slice(0, 16);
     this.setStep("Updating Melon Server");
     if (inst.managedBy === "service") {
       this.log("info", `restarting the melon-service service on ${host} onto ${st.version}`);
-      const r = await remoteCli(host, plat, ["service", "restart"], o);
-      if (r.code !== 0) return false;
-    } else if (inst.managedBy === "ephemeral" && inst.launchedBy === me) {
-      this.log("info", `restarting the temporary melon-service on ${host} onto ${st.version}`);
-      await stopEphemeral(host, plat, me, o);
+      let r = await remoteCli(host, plat, ["service", "restart"], o);
+      if (r.code !== 0) {
+        this.log("info", `restart failed on ${host}; reinstalling the service so it runs ${st.version}`);
+        await remoteCli(host, plat, ["service", "install"], o);
+        r = await remoteCli(host, plat, ["service", "restart"], o);
+        if (r.code !== 0) return false;
+      }
+    } else if (inst.managedBy === "ephemeral") {
+      this.log("info", `restarting the temporary melon-service on ${host} onto ${st.version}${inst.launchedBy === me ? "" : " (it was started by another device)"}`);
+      if (inst.launchedBy === me) await stopEphemeral(host, plat, me, o);
+      else if ((await remoteCli(host, plat, ["stop"], o)).code !== 0) return false;
+    } else if (!usable) {
+      this.log("info", `stopping the older melon-service ${inst.version} started by hand on ${host}: this Melon can't use it`);
+      if ((await remoteCli(host, plat, ["stop"], o)).code !== 0) return false;
     } else {
-      return false; // someone else's process: never stopped on our say-so
+      this.log("info", `melon-service ${st.version} is installed on ${host}; the running ${inst.version} was started by hand and keeps serving`);
+      return false;
     }
     for (let i = 0; i < 20; i++) {
       await new Promise((r) => setTimeout(r, 300));
@@ -957,6 +979,21 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
       if (!now.running || now.instance?.pid !== inst.pid) return true;
     }
     return true;
+  }
+
+  /**
+   * Hosts set up before the rename still run the old `melon-core` background service (~/.melon-core): it can't talk to
+   * this Melon and only holds resources. Stop and disable it once the new Melon Server is in place; its data stays.
+   */
+  private async retireLegacy(host: string, o: SshOptions): Promise<void> {
+    const script = [
+      `[ -d "$HOME/.melon-core" ] || exit 0`,
+      `if command -v systemctl >/dev/null 2>&1; then systemctl --user disable --now melon-core.service >/dev/null 2>&1 && echo MELON-LEGACY-STOPPED; fi`,
+      `if command -v launchctl >/dev/null 2>&1; then launchctl bootout "gui/$(id -u)/dev.melon.core" >/dev/null 2>&1 && echo MELON-LEGACY-STOPPED; fi`,
+      `exit 0`,
+    ].join("\n");
+    const r = await sshExec(host, "sh -s", { ...o, input: script, timeoutMs: 20_000 }).catch(() => null);
+    if (r && /MELON-LEGACY-STOPPED/.test(r.stdout)) this.log("info", `stopped the old melon-core service on ${host} (replaced by melon-service; ~/.melon-core is kept)`);
   }
 
   /** Used by the supervisor right after first install: run `melon-service <args>` on the host. */

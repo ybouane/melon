@@ -132,7 +132,13 @@ test("a host whose setup fails permanently is not set up again on every tool cal
     const sup = c.sup as unknown as { intercept(m: string, p: unknown, l: () => Promise<unknown>): Promise<unknown> };
     const n0 = (): number => readFileSync(sshLog, "utf8").split("\n").filter((l) => l.includes('"host":"denied"')).length;
     await assert.rejects(sup.intercept("fs.list", { spaceId: sp.id, path: "" }, async () => []), /authentication|Permission denied/i);
-    const first = n0();
+    // The failed setup's own SSH calls can still be landing in the log: take the baseline once it has settled.
+    let first = n0();
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      if (n0() === first) break;
+      first = n0();
+    }
     for (let i = 0; i < 5; i++) await assert.rejects(sup.intercept("search.files", { spaceId: sp.id, query: "x" }, async () => []));
     assert.equal(n0(), first, "no further SSH attempts after a permanent failure");
     const st = (await c.sup.spaceStatus()).find((x) => x.spaceId === sp.id)!;
@@ -141,5 +147,25 @@ test("a host whose setup fails permanently is not set up again on every tool cal
     assert.equal(st.failure, "ssh-auth");
   } finally {
     await c.stop();
+  }
+});
+
+test("an older temporary Melon Server started by ANOTHER device is restarted onto the new version, not refused", async () => {
+  // The previous test left a temporary Core on the host, launched by the first device.
+  const before = instance();
+  buildArtifact("1.0.0.3");
+  const otherHome = await mkdtemp(join(tmpdir(), "melon-upgrade-other-"));
+  const saved = home;
+  home = otherHome; // a different Mac: its own device key
+  const c = await supervisor("1.0.0.3");
+  try {
+    const s = await c.sup.addSsh("fakehost");
+    assert.equal(s.coreVersion, "1.0.0.3");
+    assert.equal(instance().version, "1.0.0.3", "the host now runs the new version");
+    assert.notEqual(instance().pid, before.pid, "the other device's older temporary Core was replaced");
+    assert.equal(c.sup.list()[0]?.state, "connected");
+  } finally {
+    await c.stop();
+    home = saved;
   }
 });
