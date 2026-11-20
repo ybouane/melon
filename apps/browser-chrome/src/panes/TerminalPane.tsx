@@ -714,6 +714,12 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
 }
 
 /** The card over the output when a session is no longer running. The last output stays readable above it. */
+/** "host: host: Permission denied" → "host: Permission denied" (the connection and the SSH error both name the host). */
+function dedupeHost(s: string): string {
+  const m = /^([^:\s]+): \1: /.exec(s);
+  return m ? s.slice(m[1]!.length + 2) : s;
+}
+
 function TermCard(props: {
   icon: "check" | "unplug" | "warning";
   tone: "plain" | "bad";
@@ -729,8 +735,9 @@ function TermCard(props: {
       </span>
       <span className="term-card__copy">
         <span className="term-card__title">{props.title}</span>
+        {/* The whole reason, wrapped and selectable (it used to be cut to one line, hiding why). */}
         <span className="term-card__detail" title={props.detail}>
-          {props.detail}
+          {dedupeHost(props.detail)}
         </span>
       </span>
       <button className="mln-btn mln-btn--primary term-card__btn" title="Return" onClick={props.onAction}>
@@ -767,12 +774,12 @@ const CSS = `
 .term-badge{position:absolute;bottom:10px;right:18px;z-index:5;display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:999px;background:var(--bg-raised);box-shadow:0 0 0 .5px var(--border-strong),var(--shadow-sm);color:var(--warning);font-size:12px;pointer-events:none}
 .term-badge.error{color:var(--danger)}
 
-.term-card{position:absolute;left:50%;bottom:14px;z-index:4;display:flex;align-items:center;gap:12px;width:min(440px,calc(100% - 24px));padding:10px 10px 10px 12px;border-radius:var(--radius-xl);background:var(--bg-raised);box-shadow:0 0 0 .5px var(--border-strong),var(--shadow-md);transform:translateX(-50%);animation:mln-rise var(--dur) var(--ease)}
+.term-card{position:absolute;left:50%;bottom:14px;z-index:4;display:flex;align-items:center;gap:12px;width:min(560px,calc(100% - 24px));padding:10px 10px 10px 12px;border-radius:var(--radius-xl);background:var(--bg-raised);box-shadow:0 0 0 .5px var(--border-strong),var(--shadow-md);transform:translateX(-50%);animation:mln-rise var(--dur) var(--ease)}
 .term-card__icon{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:10px;background:var(--bg-hover);color:var(--text-muted)}
 .term-card.bad .term-card__icon{background:color-mix(in srgb,var(--danger) 14%,transparent);color:var(--danger)}
 .term-card__copy{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
 .term-card__title{color:var(--text);font:600 13px/1.3 var(--font-ui)}
-.term-card__detail{color:var(--text-muted);font-size:12px;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.term-card__detail{color:var(--text-muted);font-size:12px;line-height:1.35;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:6;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;cursor:text}
 .term-card__btn{flex:none}
 
 .term-foot{flex:0 0 25px;display:flex;align-items:center;gap:2px;height:25px;padding:0 8px 0 6px;border-top:1px solid var(--border-subtle);color:var(--text-faint);font-size:11.5px;overflow:hidden}
