@@ -1,6 +1,9 @@
-# Build the self-contained melon-service runtime for each target. The runtime ships Node 22 LTS whatever Node runs the
-# packager. macOS and Windows build on a matching runner; every Linux target (glibc, legacy glibc-217, musl; x64 and
-# arm64) builds on one runner, node-pty cross-compiled with Zig. Sign with the release key to enable verified updates.
+# Build melon-service for each target. The default build is the single binary: the Core compiled with a pinned,
+# checksum-verified Bun (tooling/bun.mjs) into one executable with its ripgrep embedded; every Linux target and darwin
+# cross-compile from one runner. For one release cycle each target also gets its Node build (`<arch>-node`, Node 22 LTS
+# + node-pty cross-compiled with Zig), the installer's fallback on hosts the binary can't run on; the darwin Node build
+# is also what the Mac app bundles. Windows still ships the Node build only. The Core's tests run under Node 22 and Bun.
+# Sign with the release key to enable verified updates.
 name: melon-service runtime
 on:
   workflow_dispatch:
@@ -12,11 +15,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-14, name: darwin-arm64 }
-          - { os: macos-13, name: darwin-x64 }
-          - { os: ubuntu-22.04, name: linux-x64, targets: "x64 arm64 x64-musl arm64-musl x64-glibc217" }
-          - { os: windows-2022, name: windows-x64 }
-          - { os: windows-11-arm, name: windows-arm64 }
+          # darwin binaries are signed ad hoc here (hardened runtime + JIT); release.mjs signs them with the Developer ID.
+          - { os: macos-14, name: darwin-arm64, bun: "darwin:arm64", node: "darwin:arm64" }
+          - { os: macos-13, name: darwin-x64, bun: "darwin:x64", node: "darwin:x64" }
+          - { os: ubuntu-22.04, name: linux, bun: "linux:x64 linux:x64-glibc217 linux:arm64 linux:x64-musl linux:arm64-musl", node: "linux:x64 linux:x64-glibc217 linux:arm64 linux:x64-musl linux:arm64-musl" }
+          - { os: windows-2022, name: windows-x64, node: "windows:x64" }
+          - { os: windows-11-arm, name: windows-arm64, node: "windows:arm64" }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -25,8 +29,12 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - name: Test
+      - name: Test (Node 22)
         run: pnpm --filter @melon/core test
+        shell: bash
+      - name: Test (Bun, one file per process)
+        if: ${{ matrix.bun != '' }}
+        run: pnpm --filter @melon/core test:bun
         shell: bash
       - name: Write release signing key
         if: ${{ env.MELON_RELEASE_KEY_PEM != '' }}
@@ -36,11 +44,8 @@ jobs:
       - name: Package
         run: |
           SIGN="${{ secrets.MELON_RELEASE_KEY_PEM && format('--sign-key {0}/release.pem', runner.temp) || '' }}"
-          if [ -n "${{ matrix.targets }}" ]; then
-            for a in ${{ matrix.targets }}; do node tooling/package-core.mjs --os linux --arch "$a" --out dist/runtimes $SIGN; done
-          else
-            node tooling/package-core.mjs --out dist/runtimes $SIGN
-          fi
+          for t in ${{ matrix.bun }}; do node tooling/package-core.mjs --os "${t%%:*}" --arch "${t#*:}" --runtime bun --out dist/runtimes $SIGN; done
+          for t in ${{ matrix.node }}; do node tooling/package-core.mjs --os "${t%%:*}" --arch "${t#*:}" --runtime node --out dist/runtimes $SIGN; done
         shell: bash
       - uses: actions/upload-artifact@v4
         with: { name: "melon-service-${{ matrix.name }}", path: dist/runtimes/* }

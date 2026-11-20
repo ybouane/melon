@@ -286,15 +286,17 @@ fi
 # ── Bundle the Core + web tools (official builds, or MELON_BUNDLE_CORE=1) ───────────────────────────────────────
 # A dev build runs the repo's core/dist with the system Node. A distributed app can't: it carries a self-contained
 # melon-service runtime (official Node + the Core + its native addons, from tooling/package-core.mjs) in
-# Resources/melon-service and the built web tools in Resources/webapp. Pass MELON_CORE_ARTIFACT=<melon-service-…-darwin-*.tar.gz>
-# to embed an artifact that is already built (the release script does), otherwise one is built for this Mac.
+# Resources/melon-service and the built web tools in Resources/webapp. Pass MELON_CORE_ARTIFACT=<melon-service-…-darwin-*-node.tar.gz>
+# to embed an artifact that is already built (the release script does), otherwise one is built for this Mac. The app's Core
+# stays on Node (--runtime node: node-pty terminals, OpenSSL's ChaCha20 for every remote session, CoreProcess.swift runs
+# node app/dist/index.js); the single Bun binary is for Melon Server hosts.
 BUNDLED_CORE=0
 if [ "${MELON_BUNDLE_CORE:-${MELON_OFFICIAL:-0}}" = "1" ]; then
   ART="${MELON_CORE_ARTIFACT:-}"
   if [ -z "$ART" ]; then
     echo "==> packaging melon-service $APP_VERSION for this Mac"
     PACK_OUT="$(mktemp -d)"
-    MELON_CORE_VERSION="$APP_VERSION" node "$ROOT/tooling/package-core.mjs" --out "$PACK_OUT" >/dev/null
+    MELON_CORE_VERSION="$APP_VERSION" node "$ROOT/tooling/package-core.mjs" --runtime node --out "$PACK_OUT" >/dev/null
     ART="$(ls "$PACK_OUT"/melon-service-*-darwin-*.tar.gz | head -1)"
   fi
   [ -f "$ART" ] || { echo "error: no melon-service artifact at $ART"; exit 1; }
@@ -302,6 +304,7 @@ if [ "${MELON_BUNDLE_CORE:-${MELON_OFFICIAL:-0}}" = "1" ]; then
   echo "==> bundling $(basename "$ART") + web tools"
   mkdir -p "$APP/Contents/Resources/melon-service"
   tar -xzf "$ART" -C "$APP/Contents/Resources/melon-service" --strip-components=1
+  [ -x "$APP/Contents/Resources/melon-service/node/bin/node" ] || { echo "error: $(basename "$ART") isn't a Node build (the app bundles melon-service-…-darwin-<arch>-node.tar.gz)"; exit 1; }
   cp -R "$ROOT/apps/browser-chrome/dist" "$APP/Contents/Resources/webapp"
   find "$APP/Contents/Resources" -name '._*' -delete
   BUNDLED_CORE=1
