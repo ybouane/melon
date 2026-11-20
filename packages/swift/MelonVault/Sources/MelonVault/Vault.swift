@@ -383,9 +383,10 @@ public enum Vault {
     }
 
     /// The three words a person compares when approving a device: the first 3 groups of `displayFingerprint`, joined
-    /// by spaces (e.g. "ywd7 k3f7 7zd2"). `edPublicKey` is the raw 32-byte Ed25519 public key.
+    /// by spaces, upper case (e.g. "YWD7 K3F7 7ZD2"). `edPublicKey` is the raw 32-byte Ed25519 public key.
     public static func deviceWords(edPublicKey: Data) -> String {
-        displayFingerprint(edPublicKey: edPublicKey).split(separator: "-").prefix(3).joined(separator: " ")
+        // Upper case on every device, so the codes compared on two screens look identical.
+        displayFingerprint(edPublicKey: edPublicKey).split(separator: "-").prefix(3).joined(separator: " ").uppercased()
     }
 
     /// `deviceWords` for a key given as base64url (a `KeyRequest.publicKey`); nil when it isn't base64url.

@@ -243,7 +243,8 @@ final class DeviceIdentity: Sendable {
     /// `abcd-efgh-…` (8 groups), what the server's approval prompt shows as the fingerprint.
     var fingerprint: String { MelonSecure.displayFingerprint(publicKey) ?? "" }
     /// The first three groups, the short words an approver compares (`pairing.request.words`).
-    var fingerprintWords: String { fingerprint.split(separator: "-").prefix(3).joined(separator: " ") }
+    /// Upper case on every device, so the codes compared on two screens look identical.
+    var fingerprintWords: String { fingerprint.split(separator: "-").prefix(3).joined(separator: " ").uppercased() }
 
     /// The session identity for a handshake.
     func session(name: String, platform: String = "ios") -> SecureIdentity {

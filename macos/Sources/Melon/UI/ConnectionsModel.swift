@@ -401,7 +401,7 @@ enum PairWords {
         return stride(from: 0, to: fp.count, by: 4).map { i -> String in
             let a = fp.index(fp.startIndex, offsetBy: i)
             return String(fp[a..<fp.index(a, offsetBy: 4)])
-        }.joined(separator: " ")
+        }.joined(separator: " ").uppercased()   // upper case on every device, like the Core's and the phone's
     }
 }
 

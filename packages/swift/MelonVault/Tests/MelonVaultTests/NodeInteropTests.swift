@@ -163,6 +163,6 @@ final class NodeInteropTests: XCTestCase {
 
         let fp = try n.str("fingerprint")
         XCTAssertEqual(Vault.displayFingerprint(edPublicKey: ed.rawRepresentation), fp)
-        XCTAssertEqual(Vault.deviceWords(ed), fp.split(separator: "-").prefix(3).joined(separator: " "))
+        XCTAssertEqual(Vault.deviceWords(ed), fp.split(separator: "-").prefix(3).joined(separator: " ").uppercased())
     }
 }

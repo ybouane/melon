@@ -223,8 +223,8 @@ final class VaultTests: XCTestCase {
     func testDeviceWords() throws {
         // Expected values from core/src/secure/session.ts displayFingerprint.
         XCTAssertEqual(Vault.displayFingerprint(edPublicKey: Data(repeating: 0x11, count: 32)), "alke-tiy7-xmth-zdzv-f2mw-rj46-hzp4-sxa3")
-        XCTAssertEqual(Vault.deviceWords(edPublicKey: Data(repeating: 0x11, count: 32)), "alke tiy7 xmth")
-        XCTAssertEqual(Vault.deviceWords(edPublicKeyB64u: B64U.encode(Data(0..<32))), "mmg4 2klg yqzw")
+        XCTAssertEqual(Vault.deviceWords(edPublicKey: Data(repeating: 0x11, count: 32)), "ALKE TIY7 XMTH")
+        XCTAssertEqual(Vault.deviceWords(edPublicKeyB64u: B64U.encode(Data(0..<32))), "MMG4 2KLG YQZW")
         let key = Curve25519.Signing.PrivateKey().publicKey
         XCTAssertEqual(Vault.deviceWords(key), Vault.deviceWords(edPublicKey: key.rawRepresentation))
         XCTAssertNil(Vault.deviceWords(edPublicKeyB64u: "*"))

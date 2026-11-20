@@ -8,10 +8,10 @@ import XCTest
 @MainActor
 final class RemoteV2Tests: XCTestCase {
     func testPairWordsMatchTheCore() {
-        // core/src/secure/session.ts displayFingerprint(32 × 0x07) = "joyg-7dso-hj3r-…"; the Core shows its first 3 groups.
+        // core/src/secure/session.ts displayFingerprint(32 × 0x07) = "joyg-7dso-hj3r-…"; the Core shows its first 3 groups, upper case.
         let key = Data(repeating: 7, count: 32).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-        XCTAssertEqual(PairWords.of(publicKey: key), "joyg 7dso hj3r")
+        XCTAssertEqual(PairWords.of(publicKey: key), "JOYG 7DSO HJ3R")
     }
 
     func testNarrowingScopes() {
@@ -49,10 +49,10 @@ final class RemoteV2Tests: XCTestCase {
         """
         XCTAssertEqual(try JSONDecoder().decode(AccessInfo.self, from: Data(access.utf8)).tunnel.state, "running")
         let req = """
-        {"requestId":"r1","name":"iPhone","platform":"ios","publicKey":"k","fingerprint":"f","words":"joyg 7dso hj3r",
+        {"requestId":"r1","name":"iPhone","platform":"ios","publicKey":"k","fingerprint":"f","words":"JOYG 7DSO HJ3R",
          "scopes":["spaces","pty","agents"],"expiresAt":1700000000000}
         """
-        XCTAssertEqual(try JSONDecoder().decode(PairingRequestInfo.self, from: Data(req.utf8)).words, "joyg 7dso hj3r")
+        XCTAssertEqual(try JSONDecoder().decode(PairingRequestInfo.self, from: Data(req.utf8)).words, "JOYG 7DSO HJ3R")
     }
 
     // MARK: Renders (opt-in)

@@ -159,7 +159,7 @@ struct ApprovePhoneView: View {
                     Text("Check that it shows").font(.footnote).foregroundStyle(.secondary)
                     HStack(spacing: 14) {
                         ForEach(Array(words.split(separator: " ").enumerated()), id: \.offset) { _, w in
-                            Text(w.uppercased()).font(.system(.title2, design: .monospaced).weight(.semibold))
+                            Text(w).font(.system(.title2, design: .monospaced).weight(.semibold))
                         }
                     }
                     .accessibilityElement(children: .ignore)
@@ -325,7 +325,7 @@ struct DeviceApprovalView: View {
                 Text("Approve only if it shows").font(.footnote).foregroundStyle(.secondary)
                 HStack(spacing: 14) {
                     ForEach(Array(request.words.split(separator: " ").enumerated()), id: \.offset) { _, w in
-                        Text(w.uppercased()).font(.system(.title2, design: .monospaced).weight(.semibold))
+                        Text(w).font(.system(.title2, design: .monospaced).weight(.semibold))
                     }
                 }
                 .accessibilityElement(children: .ignore)

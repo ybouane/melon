@@ -306,7 +306,7 @@ private func grant(_ name: String) -> String { F["grants"]![name]!.string! }
     #expect(again.noiseStatic.rawRepresentation == id.noiseStatic.rawRepresentation)
     // Fingerprint words: the first three groups of the display fingerprint (what the approval prompt shows).
     let groups = id.fingerprint.split(separator: "-")
-    #expect(groups.count == 8 && id.fingerprintWords == groups.prefix(3).joined(separator: " "))
+    #expect(groups.count == 8 && id.fingerprintWords == groups.prefix(3).joined(separator: " ").uppercased())
     let s = id.session(name: "Phone")
     #expect(s.edPub == id.publicKey && s.encPub == id.encPublicKey && s.id == id.deviceId && s.platform == "ios")
     #expect(Ed25519.verify(publicKey: id.publicKey, message: "hello", signature: id.sign("hello")))

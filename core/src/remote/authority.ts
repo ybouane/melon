@@ -232,7 +232,8 @@ export class DeviceAuthority extends EventEmitter {
       platform: String(h.platform ?? "").slice(0, 32),
       publicKey: h.edPub,
       fingerprint: displayFingerprint(h.edPub),
-      words: displayFingerprint(h.edPub).split("-").slice(0, 3).join(" "),
+      // Upper case on every device (the Mac, the phone and this list all show it so).
+      words: displayFingerprint(h.edPub).split("-").slice(0, 3).join(" ").toUpperCase(),
       scopes: JSON.parse(row.scopes) as Scope[],
       ...(parseSpaces(row.spaces) ? { spaces: parseSpaces(row.spaces) } : {}),
       // A request waits until the invitation would have expired, and at least two minutes.
