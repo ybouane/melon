@@ -1,7 +1,7 @@
 import SwiftUI
 import MelonKit
 
-/// The floating Liquid Glass bar: `[▣ n] [ address ] [•••]`. Shrinks to a small URL pill while the page scrolls down;
+/// The floating Liquid Glass bar: `[•••] [ address ] [▣ n]` (Spaces and tabs on the right, under the thumb). Shrinks to a small URL pill while the page scrolls down;
 /// tap the pill to bring it back. Swipe the address horizontally to step through the Space's tabs.
 struct BottomToolbar: View {
     var page: WebPage
@@ -24,9 +24,9 @@ struct BottomToolbar: View {
                 collapsedPill
             } else {
                 HStack(spacing: 10) {
-                    tabsButton
-                    addressPill
                     menuButton
+                    addressPill
+                    tabsButton
                 }
             }
         }

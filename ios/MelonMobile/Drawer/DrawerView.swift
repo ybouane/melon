@@ -77,7 +77,7 @@ struct DrawerPanel: View {
                     .onTapGesture { model.isDrawerPresented = false }
                     .accessibilityHidden(true)
                 DrawerView()
-                    .safeAreaPadding(.top, 20)
+                    .safeAreaPadding(.top, Self.grabBand - 20)
                     .safeAreaPadding(.bottom, bottomInset)
                     .overlay(alignment: .top) { grabber }
                     .background {
@@ -96,7 +96,7 @@ struct DrawerPanel: View {
                     .shadow(color: .black.opacity(0.18), radius: 18, y: -2)
                     .padding(.top, 8)
                     .ignoresSafeArea(.container, edges: .bottom)
-                    .offset(y: drag)
+                    .modifier(RestingOffset(y: drag))
                     .accessibilityAddTraits(.isModal)
                     .accessibilityAction(.escape) { model.isDrawerPresented = false }
             }
@@ -104,13 +104,17 @@ struct DrawerPanel: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: model.selectedSpaceId)
     }
 
-    /// Apple's sheet grabber: a 36×5 capsule 5 pt from the top, inside a band tall enough to catch a thumb.
+    /// The grab region along the panel's top edge: the full width, down to just above the Space's name.
+    private static let grabBand: CGFloat = 46
+
+    /// The grabber: a 36×5 capsule 12 pt below the panel's edge, centred in a full-width band tall enough to catch a
+    /// thumb anywhere along the top.
     private var grabber: some View {
         Capsule()
             .fill(.tertiary)
             .frame(width: 36, height: 5)
-            .padding(.top, 5)
-            .frame(maxWidth: .infinity, minHeight: 24, alignment: .top)
+            .padding(.top, 12)
+            .frame(maxWidth: .infinity, minHeight: Self.grabBand, alignment: .top)
             .contentShape(Rectangle())
             .gesture(
                 // Global coordinates: the panel moves under the finger, so its own space would feed back.
@@ -121,7 +125,8 @@ struct DrawerPanel: View {
                             // Leaves from where it is (the panel goes away with its state); no snap back first.
                             model.isDrawerPresented = false
                         } else {
-                            withAnimation(.interpolatingSpring(duration: 0.4, bounce: 0.12,
+                            // No bounce: a springy return would carry the panel above where it rests.
+                            withAnimation(.interpolatingSpring(duration: 0.4, bounce: 0,
                                                                initialVelocity: Self.velocity(v))) { drag = 0 }
                         }
                     }
@@ -131,22 +136,27 @@ struct DrawerPanel: View {
             .accessibilityAction { model.isDrawerPresented = false }
     }
 
-    /// Down follows the finger 1:1. Up resists on a rubber band that leaves rest at the same speed (no kink at 0) and
-    /// tends to 18 pt, so pulling up stretches a little and never runs away.
-    static func follow(_ t: CGFloat) -> CGFloat {
-        if t >= 0 { return t }
-        let limit: CGFloat = 18
-        return -limit * tanh(-t / limit)
-    }
+    /// Down follows the finger 1:1. The panel never rises above where it rests: pulling up holds it there.
+    static func follow(_ t: CGFloat) -> CGFloat { max(0, t) }
 
     /// The release speed as a fraction of the distance left, which is what the spring's initial velocity wants.
     private static func velocity(_ v: DragGesture.Value) -> Double {
         let current = follow(v.translation.height)
-        guard abs(current) > 0.5 else { return 0 }
+        guard current > 0.5 else { return 0 }
         let speed = (v.predictedEndTranslation.height - v.translation.height) * 4  // ≈ pt/s at release
-        let felt = v.translation.height >= 0 ? speed : speed * (1 - pow(tanh(-v.translation.height / 18), 2))
-        return Double(min(max(-felt / current, -30), 30))
+        return Double(min(max(-speed / current, -30), 30))
     }
+}
+
+/// The panel's drag offset, clamped on every animation frame (not just at the target), so even a fast flick back up
+/// never carries it above where it rests.
+private struct RestingOffset: ViewModifier, Animatable {
+    var y: CGFloat
+    var animatableData: CGFloat {
+        get { y }
+        set { y = newValue }
+    }
+    func body(content: Content) -> some View { content.offset(y: max(0, y)) }
 }
 
 // MARK: - One Space
@@ -181,7 +191,7 @@ private struct SpacePage: View {
 
     // MARK: This Phone
 
-    /// This Phone: favorites and pinned tabs up top, then every other tab as a vertical carousel, newest first. The
+    /// This Phone: pinned tabs up top, then every other tab as a vertical carousel, newest first. The
     /// header stays put as a bar; the cards scroll under it through the system's soft edge.
     private var phonePage: some View {
         let tabs = model.phone.sortedTabs
@@ -189,10 +199,8 @@ private struct SpacePage: View {
         let recent = tabs.filter { !$0.pinned }.sorted { $0.lastOpened > $1.lastOpened }
         return VStack(spacing: 0) {
             pageBar(count: recent.count, showsArchive: !model.phone.archive.isEmpty)
+            // Favorites live on the New Tab page only, not in the tab switcher.
             TabCarousel(tabs: recent) {
-                if !model.phone.favorites.isEmpty {
-                    FavoritesStrip(favorites: model.phone.favorites)
-                }
                 if !pinned.isEmpty {
                     PinnedChips(tabs: pinned)
                 }
@@ -666,29 +674,7 @@ private func closeButton(_ action: @escaping () -> Void) -> some View {
     .accessibilityLabel("Close tab")
 }
 
-// MARK: - Favorites strips
-
-private struct FavoritesStrip: View {
-    var favorites: [Favorite]
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
-            ForEach(favorites.prefix(8)) { fav in
-                Button {
-                    model.isDrawerPresented = false
-                    if let url = URL(string: fav.url) { model.newTab(url: url, in: AppModel.phoneSpaceId, title: fav.title) }
-                } label: {
-                    Favicon(url: URL(string: fav.url), size: 24)
-                        .frame(maxWidth: .infinity, minHeight: 54)
-                        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 16, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(fav.title)
-            }
-        }
-    }
-}
+// MARK: - Pinned chips and synced favorites
 
 /// Pinned phone tabs as one row of glass chips above the carousel.
 private struct PinnedChips: View {

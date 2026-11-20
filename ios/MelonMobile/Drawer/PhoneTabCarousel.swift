@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// This Phone's (or Private's) tabs as a vertical carousel of page cards, most recently used first (Arc Search's tab
-/// carousel, turned on its side). `leading` scrolls above the cards (favorites, pinned tabs, a note).
+/// carousel, turned on its side). `leading` scrolls above the cards (pinned tabs, a note).
 ///
 /// Cards snap into place. One leaving at the top eases back into a strip peeking out above the current card, so there
 /// is always a sign of the tab above; a card two places up glides on under the soft edge and dissolves. Cards
