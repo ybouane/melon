@@ -3,12 +3,15 @@
  * from authentication. Every answer is a server-signed lease that the client checks against the PINNED key before using
  * it, so a provider can at worst withhold an address.
  *
- * Server side: `LeasePublisher` signs the current URL set and hands it to a sink (Melon Cloud for official builds with a
- * synced Space; nothing for self-built ones), immediately on change and every 30 minutes.
+ * Server side: `LeasePublisher` signs the current URL set and hands it to a sink (Melon Cloud once a signed-in device
+ * with credentials linked this server to its account; nothing for self-built ones), immediately on change, every 30
+ * minutes, and with backoff after a failure.
  * Client side: `DiscoveryProvider`s — `CacheDiscovery` (always), `CloudDiscovery` (official builds), and the manual /
  * peer paths, which feed `CacheDiscovery.offer`.
  */
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import type { DiscoveryStatusInfo } from "@melon/rpc-protocol";
 import { join } from "node:path";
 import { logWarn } from "../log.js";
 import { LEASE_REFRESH_MS, checkLease, signLease, type EndpointState, type SignedServerEndpoint } from "./endpoint.js";
@@ -28,39 +31,84 @@ export interface LeaseSink {
 
 // ── server side ──────────────────────────────────────────────────────────────────────────────────
 
+export type SinkState = "idle" | "ok" | "retrying" | "rejected";
+export interface SinkStatus {
+  state: SinkState;
+  lastPublished?: { generation: number; issuedAt: number; at: number; empty?: boolean };
+  lastError?: { message: string; at: number; code?: string };
+  nextRetryAt?: number;
+  failures: number;
+}
+interface SinkSlot extends SinkStatus {
+  timer: NodeJS.Timeout | null;
+  /** The sink holds a lease of ours (so a server whose transports were all turned off unpublishes it). */
+  published: boolean;
+  /** Already jumped the generation once for a `409 stale` from this sink. */
+  bumped: boolean;
+}
+
+/** A sink's error that retrying won't fix: the credential (or the registration behind it) is gone. */
+const isRejection = (e: unknown): boolean => {
+  const c = (e as { code?: string })?.code;
+  return c === "unauthenticated" || c === "permission_denied" || c === "not_found";
+};
+const isStale = (e: unknown): boolean => (e as { code?: string })?.code === "conflict";
+
+/**
+ * Signs this server's lease and keeps every sink up to date: immediately on a change, every 30 minutes (fresh expiry),
+ * and — when a sink fails — again with exponential backoff and jitter instead of waiting for the next refresh. A sink
+ * that rejects the credential is marked `rejected` (retried only at the 30-minute refresh) until it is replaced.
+ *
+ * An empty address set (the tunnel is restarting) is never published: the sink keeps the last good lease, which the
+ * new tunnel's lease (a higher generation) replaces as soon as it is up. Only when every transport is turned off
+ * (`wantsAddresses() === false`) is the lease taken down, so clients aren't sent to an address that is gone for good.
+ */
 export class LeasePublisher {
   private timer: NodeJS.Timeout | null = null;
   private last: SignedServerEndpoint | null = null;
-  private sinks = new Set<LeaseSink>();
+  private sinks = new Map<LeaseSink, SinkSlot>();
   private inflight: Promise<void> = Promise.resolve();
+  private disposed = false;
 
   constructor(
     private readonly o: {
       serverId: string;
       sign: (m: string) => string;
       state: () => EndpointState;
+      /** False when no transport is meant to be on (tunnel and direct both off): an empty set then unpublishes. */
+      wantsAddresses?: () => boolean;
+      /** Jump the persisted generation (a sink answered `409 stale`). */
+      bumpGeneration?: () => void;
+      /** Any sink's status changed. */
+      onStatus?: (sink: LeaseSink, s: SinkStatus) => void;
+      retryBaseMs?: number;
+      retryMaxMs?: number;
+      refreshMs?: number;
     },
   ) {}
 
   /** The newest lease (signed now if none yet). Also what `remote.endpoint` answers over an existing session. */
   current(): SignedServerEndpoint {
     const s = this.o.state();
-    if (!this.last || this.last.generation !== s.generation || this.last.expiresAt - Date.now() < LEASE_REFRESH_MS)
+    if (!this.last || this.last.generation !== s.generation || canonUrls(this.last.urls) !== canonUrls(s.urls) || this.last.expiresAt - Date.now() < LEASE_REFRESH_MS)
       this.last = signLease(this.o.sign, this.o.serverId, s.generation, s.urls);
     return this.last;
   }
 
   addSink(s: LeaseSink): void {
-    this.sinks.add(s);
-    this.push();
+    if (this.disposed) return;
+    this.sinks.set(s, { state: "idle", failures: 0, timer: null, published: false, bumped: false });
+    this.deliver(s);
     this.timer ??= setInterval(() => {
       this.last = null; // re-sign: refresh the lease's expiry
-      this.push();
-    }, LEASE_REFRESH_MS);
+      this.push(true);
+    }, this.o.refreshMs ?? LEASE_REFRESH_MS);
     this.timer.unref?.();
   }
 
   async removeSink(s: LeaseSink, unpublish = true): Promise<void> {
+    const slot = this.sinks.get(s);
+    if (slot?.timer) clearTimeout(slot.timer);
     this.sinks.delete(s);
     if (unpublish) await s.unpublish(this.o.serverId).catch((e) => logWarn("discovery", `unpublish via ${s.name} failed`, e));
     if (!this.sinks.size && this.timer) {
@@ -70,29 +118,140 @@ export class LeasePublisher {
   }
 
   get sinkNames(): string[] {
-    return [...this.sinks].map((s) => s.name);
+    return [...this.sinks.keys()].map((s) => s.name);
   }
 
-  /** Call when the URL set changed (new tunnel host name, LAN change). */
+  status(s: LeaseSink): SinkStatus | null {
+    const x = this.sinks.get(s);
+    if (!x) return null;
+    const { timer: _t, published: _p, bumped: _b, ...st } = x;
+    return { ...st };
+  }
+
+  /** Call when the URL set changed (new tunnel host name, tunnel gone, LAN change). */
   changed(): void {
     this.last = null;
-    this.push();
+    this.push(false);
   }
 
-  private push(): void {
-    if (!this.sinks.size) return;
+  /** Deliver the current lease to every sink now (pending retries are folded into this attempt). */
+  private push(includeRejected: boolean): void {
+    for (const [s, slot] of this.sinks) if (includeRejected || slot.state !== "rejected") this.deliver(s);
+  }
+
+  private deliver(s: LeaseSink): void {
+    const slot = this.sinks.get(s);
+    if (!slot || this.disposed) return;
+    if (slot.timer) clearTimeout(slot.timer);
+    slot.timer = null;
+    slot.nextRetryAt = undefined;
+    this.inflight = this.inflight.then(() => this.deliverNow(s)).catch((e) => logWarn("discovery", "lease delivery", e));
+  }
+
+  private async deliverNow(s: LeaseSink): Promise<void> {
+    const slot = this.sinks.get(s);
+    if (!slot || this.disposed) return;
     const lease = this.current();
-    if (!lease.urls.length) return;
-    this.inflight = this.inflight.then(async () => {
-      for (const s of this.sinks) await s.publish(lease).catch((e) => logWarn("discovery", `publishing via ${s.name} failed`, e));
-    });
+    if (!lease.urls.length) {
+      // Nothing to offer right now. While a transport is meant to be on, keep the sink's last good lease (the next one
+      // supersedes it); with every transport off, take it down.
+      if (this.o.wantsAddresses?.() === false && slot.published) {
+        try {
+          await s.unpublish(this.o.serverId);
+          slot.published = false;
+          slot.lastPublished = { generation: lease.generation, issuedAt: lease.issuedAt, at: Date.now(), empty: true };
+          this.ok(s, slot);
+        } catch (e) {
+          this.failed(s, slot, e);
+        }
+      }
+      return;
+    }
+    try {
+      await s.publish(lease);
+      slot.published = true;
+      slot.lastPublished = { generation: lease.generation, issuedAt: lease.issuedAt, at: Date.now() };
+      this.ok(s, slot);
+    } catch (e) {
+      if (isStale(e) && !slot.bumped && this.o.bumpGeneration) {
+        // The sink holds a newer lease than we remember (restored state): jump past it once and publish again.
+        slot.bumped = true;
+        logWarn("discovery", `${s.name} holds a newer lease than this server remembers; moving the generation forward`);
+        this.o.bumpGeneration();
+        this.last = null;
+        return this.deliverNow(s);
+      }
+      this.failed(s, slot, e);
+    }
+  }
+
+  private ok(s: LeaseSink, slot: SinkSlot): void {
+    slot.failures = 0;
+    slot.state = "ok";
+    slot.lastError = undefined;
+    slot.nextRetryAt = undefined;
+    this.o.onStatus?.(s, this.status(s)!);
+  }
+
+  private failed(s: LeaseSink, slot: SinkSlot, e: unknown): void {
+    const err = e as { message?: string; code?: string; details?: { retryAfterMs?: number } };
+    slot.lastError = { message: String(err?.message ?? e), at: Date.now(), ...(err?.code ? { code: err.code } : {}) };
+    slot.failures++;
+    if (isRejection(e)) {
+      // A credential the cloud no longer accepts: retrying won't help until a device links this server again (the
+      // 30-minute refresh still tries once, in case the cloud only had a bad moment).
+      if (slot.state !== "rejected") logWarn("discovery", `${s.name} rejected this server's credential: ${slot.lastError.message}`);
+      slot.state = "rejected";
+      slot.nextRetryAt = undefined;
+    } else {
+      const base = this.o.retryBaseMs ?? 2000;
+      const max = this.o.retryMaxMs ?? 5 * 60_000;
+      const exp = Math.min(max, base * 2 ** Math.min(slot.failures - 1, 16));
+      const delay = Math.max(err?.details?.retryAfterMs ?? 0, Math.round(exp / 2 + Math.random() * (exp / 2)));
+      if (slot.failures === 1 || slot.failures % 5 === 0) logWarn("discovery", `publishing via ${s.name} failed (attempt ${slot.failures}; again in ${Math.round(delay / 1000)} s)`, e);
+      slot.state = "retrying";
+      slot.nextRetryAt = Date.now() + delay;
+      slot.timer = setTimeout(() => {
+        slot.timer = null;
+        this.deliver(s);
+      }, delay);
+      slot.timer.unref?.();
+    }
+    this.o.onStatus?.(s, this.status(s)!);
+  }
+
+  /** Wait for the deliveries queued so far (tests, shutdown). */
+  async settled(): Promise<void> {
+    let p: Promise<void>;
+    do {
+      p = this.inflight;
+      await p;
+    } while (p !== this.inflight);
   }
 
   dispose(): void {
+    this.disposed = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    for (const slot of this.sinks.values()) if (slot.timer) clearTimeout(slot.timer);
     this.sinks.clear();
   }
+}
+
+const canonUrls = (u: { url: string }[]): string => u.map((x) => x.url).join("|");
+
+/** Identifies a lease key in a status answer without revealing it. */
+export const leaseKeyId = (k: string): string => createHash("sha256").update(`melon-lease-key-id/1\n${k}`).digest("hex").slice(0, 16);
+
+/**
+ * Does a server need linking (again) to this account? Not linked, linked to another cloud or account, its credential
+ * rejected, or publishing with another lease key (or unsealed) while the account's key is known.
+ */
+export function needsCloudLink(st: DiscoveryStatusInfo | null, want: { url: string; account: string; leaseKey?: string }): boolean {
+  const c = st?.cloud;
+  if (!c || st!.state === "rejected") return true;
+  if (c.url.replace(/\/$/, "") !== want.url.replace(/\/$/, "") || c.account !== want.account) return true;
+  return !!want.leaseKey && c.leaseKeyId !== leaseKeyId(want.leaseKey);
 }
 
 // ── client side ──────────────────────────────────────────────────────────────────────────────────

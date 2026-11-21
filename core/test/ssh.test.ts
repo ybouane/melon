@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -402,6 +402,51 @@ test("port forwarding: a remote dev server is previewable on a loopback port", a
   await assert.rejects(() => fetch(`http://127.0.0.1:${fwd.localPort}/`));
   dev.close();
   await a.stop();
+});
+
+test("a newly SSH-set-up server is linked to the signed-in account right away (sealed), with no Space shared", async () => {
+  const registered: string[] = [];
+  const fakeCloud = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (d) => (raw += d));
+    req.on("end", () => {
+      const u = new URL(req.url ?? "/", "http://x");
+      const send = (st: number, j: unknown) => {
+        res.writeHead(st, { "content-type": "application/json" });
+        res.end(JSON.stringify(j));
+      };
+      if (u.pathname === "/v1/account") return send(200, { account: { id: "acc_ssh" } });
+      if (req.method === "POST" && u.pathname === "/v1/servers") {
+        const b = JSON.parse(raw);
+        registered.push(b.serverId);
+        return send(200, { serverToken: `mst_${String(b.serverId).slice(4)}.t` });
+      }
+      send(404, { error: { message: "no" } });
+    });
+  });
+  await new Promise<void>((r) => fakeCloud.listen(0, "127.0.0.1", () => r()));
+  const cloudUrl = `http://127.0.0.1:${(fakeCloud.address() as { port: number }).port}`;
+  process.env.MELON_CLOUD_VERSION = "9.9.9-test";
+  process.env.MELON_CLOUD_BUILD_KEY = "k".repeat(40);
+  const a = await localCore("link");
+  try {
+    a.sup.setCloud({ base: cloudUrl, token: "user-token", discoveryKey: randomBytes(32) });
+    const s = await a.sup.addSsh("fakehost");
+    assert.equal(s.state, "connected");
+    assert.equal((await a.ctx.store.listSpaces()).length, 0, "no Space on it");
+    await until(() => registered.length > 0, 20_000, "the server registered to the account");
+    const c = (a.sup as unknown as { links: Map<string, { client: { call<T>(m: string, p: unknown): Promise<T> } }> }).links.get(s.environmentId)!.client;
+    await until(async () => (await c.call<{ cloud: { sealed: boolean; account?: string } | null }>("remote.discoveryStatus", {})).cloud?.account === "acc_ssh", 20_000, "the server holding its cloud credential");
+    const st = await c.call<{ cloud: { sealed: boolean; url: string } }>("remote.discoveryStatus", {});
+    assert.equal(st.cloud.sealed, true, "addresses sealed with the server's lease key");
+    assert.equal(st.cloud.url, cloudUrl);
+    await c.call("remote.discovery", { cloud: null }); // leave the shared remote as it was for the next tests
+  } finally {
+    delete process.env.MELON_CLOUD_VERSION;
+    delete process.env.MELON_CLOUD_BUILD_KEY;
+    await a.stop();
+    fakeCloud.close();
+  }
 });
 
 test("never terminate a persistent service: only a temporary Core Melon launched may be stopped, and only on request", async () => {

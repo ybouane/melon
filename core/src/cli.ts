@@ -705,6 +705,48 @@ async function doctor(home: string, json: boolean): Promise<number> {
   add("ssh client", !!tryRun("ssh", ["-V"]) || existsSync("/usr/bin/ssh"), "needed to reach other hosts", false);
   const cf = tryRun("cloudflared", ["--version"]);
   add("cloudflared (Melon Connect)", !!cf, cf ?? "not installed; only needed for Melon Connect", false);
+  {
+    // Address publishing to Melon Cloud (the running server writes its status; doctor runs in another process).
+    const read = (f: string): Record<string, any> | null => {
+      try {
+        return JSON.parse(readFileSync(join(home, "environment", f), "utf8"));
+      } catch {
+        return null;
+      }
+    };
+    const settings = read("remote.json");
+    const st = read("discovery-status.json");
+    const ago = (t?: number) => (t ? `${Math.max(0, Math.round((Date.now() - t) / 60_000))} min ago` : "never");
+    if (!settings?.publish) add("cloud discovery", true, "not linked to a Melon Cloud account (devices find this server over SSH, LAN or a link)", false);
+    else if (!st) add("cloud discovery", true, "linked; no publishing status yet (is the server running?)", false);
+    else if (st.state === "rejected")
+      add("cloud discovery", false, `Melon Cloud rejected this server's credential (${st.lastError?.message ?? "unauthorized"}); open Melon on a signed-in Mac connected to this server to link it again`, false);
+    else if (st.state === "retrying")
+      add("cloud discovery", false, `can't reach Melon Cloud (${st.lastError?.message ?? "error"}); retrying${st.nextRetryAt ? ` in ${Math.max(0, Math.round((st.nextRetryAt - Date.now()) / 1000))} s` : ""}; last published ${ago(st.lastPublished?.at)}`, false);
+    else
+      add("cloud discovery", true, `linked to ${st.cloud?.host ?? "Melon Cloud"}${st.cloud?.sealed ? " (sealed addresses)" : ""}; ${st.lastPublished ? `generation ${st.lastPublished.generation} published ${ago(st.lastPublished.at)}` : "nothing to publish yet (no address)"}`, false);
+  }
+  {
+    // Address publishing to Melon Cloud (the running server writes its status; doctor runs in another process).
+    const read = (f: string): Record<string, any> | null => {
+      try {
+        return JSON.parse(readFileSync(join(home, "environment", f), "utf8"));
+      } catch {
+        return null;
+      }
+    };
+    const settings = read("remote.json");
+    const st = read("discovery-status.json");
+    const ago = (t?: number) => (t ? `${Math.max(0, Math.round((Date.now() - t) / 60_000))} min ago` : "never");
+    if (!settings?.publish) add("cloud discovery", true, "not linked to a Melon Cloud account (devices find this server over SSH, LAN or a link)", false);
+    else if (!st) add("cloud discovery", true, "linked; no publishing status yet (is the server running?)", false);
+    else if (st.state === "rejected")
+      add("cloud discovery", false, `Melon Cloud rejected this server's credential (${st.lastError?.message ?? "unauthorized"}); open Melon on a signed-in Mac connected to this server to link it again`, false);
+    else if (st.state === "retrying")
+      add("cloud discovery", false, `can't reach Melon Cloud (${st.lastError?.message ?? "error"}); retrying${st.nextRetryAt ? ` in ${Math.max(0, Math.round((st.nextRetryAt - Date.now()) / 1000))} s` : ""}; last published ${ago(st.lastPublished?.at)}`, false);
+    else
+      add("cloud discovery", true, `linked to ${st.cloud?.host ?? "Melon Cloud"}${st.cloud?.sealed ? " (sealed addresses)" : ""}; ${st.lastPublished ? `generation ${st.lastPublished.generation} published ${ago(st.lastPublished.at)}` : "nothing to publish yet (no address)"}`, false);
+  }
   const { installRoot, verifyManifest } = await import("./remote/manifest.js");
   const root = installRoot();
   if (root) {

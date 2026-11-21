@@ -366,6 +366,19 @@ export interface TunnelStatusInfo {
   error?: string;
 }
 
+/** How this server's lease publishing to Melon Cloud is going (`remote.discoveryStatus`, `melon-service doctor`). */
+export interface DiscoveryStatusInfo {
+  /** Where it publishes (null = not linked to an account). `leaseKeyId` identifies the lease key (a hash, never the key). */
+  cloud: { url: string; sealed: boolean; leaseKeyId?: string; account?: string; linkedAt?: number } | null;
+  /** `idle` (nothing to publish yet: no address), `ok`, `retrying` (cloud unreachable), `rejected` (the cloud refused
+   *  the server credential: a signed-in device with credentials must link it again). */
+  state: "off" | "idle" | "ok" | "retrying" | "rejected";
+  lastPublished?: { generation: number; issuedAt: number; at: number; empty?: boolean };
+  lastError?: { message: string; at: number; code?: string };
+  nextRetryAt?: number;
+  failures?: number;
+}
+
 export interface RemoteSettingsInfo {
   tunnel: boolean;
   direct: boolean;

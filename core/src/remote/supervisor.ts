@@ -26,11 +26,11 @@ import type { CoreContext } from "../ctx.js";
 import type { Handlers } from "../modules/module.js";
 import type { RemoteClientHandlers } from "./clientHandlers.js";
 import type { EnvironmentClient } from "./connection.js";
-import { CacheDiscovery, type DiscoveryProvider } from "./discovery.js";
+import { CacheDiscovery, needsCloudLink, type DiscoveryProvider } from "./discovery.js";
 import { parsePairLink } from "./pairlink.js";
 import { CloudDiscovery, accountId as cloudAccountId, listServers, registerServer } from "./cloud.js";
 import { accessKeyFromSeed, leaseKey, type AccountAccessKey } from "../secure/vault.js";
-import type { AccountAccessInfo, DeviceBasis } from "@melon/rpc-protocol";
+import type { AccountAccessInfo, DeviceBasis, DiscoveryStatusInfo } from "@melon/rpc-protocol";
 import type { DeviceAuthority } from "./authority.js";
 import { loadOrCreateDevice, type DeviceIdentity } from "./device.js";
 import { DEFAULT_TIMINGS, EnvironmentLink, type EnvRecord, type LinkContext, type LinkTimings } from "./link.js";
@@ -113,7 +113,8 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   private cloud: { base: string; token: string; account?: string; discoveryKey?: Buffer | null } | null = null;
   setCloud(c: { base: string; token: string; discoveryKey?: Buffer | null } | null): void {
     const changed = c?.base !== this.cloud?.base || c?.token !== this.cloud?.token || !!c?.discoveryKey !== !!this.cloud?.discoveryKey;
-    this.cloud = c ? { ...c, account: c.base === this.cloud?.base ? this.cloud?.account : undefined } : null;
+    // (The account id is looked up again for a new token: it may be another account's.)
+    this.cloud = c ? { ...c, account: c.base === this.cloud?.base && c.token === this.cloud?.token ? this.cloud?.account : undefined } : null;
     // Addresses in Melon Cloud are sealed with a per-server key derived from the account keyring's discovery key.
     const lk = (sid: string) => (this.cloud?.discoveryKey ? leaseKey(this.cloud.discoveryKey, sid) : null);
     this.discovery.leaseKeyFor = c ? lk : null;
@@ -127,35 +128,99 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   }
 
   /**
-   * A server publishes its addresses to Melon Cloud only while a SYNCED Space on this device uses it (a private Space's
-   * server is never reported). Registering is proven by a statement the server signs over our authenticated session; the
-   * server gets a credential that can only update its own endpoint record.
+   * Link a server to the signed-in account so it reports its own addresses to Melon Cloud — for every server this device
+   * holds credentials on (`admin`: set up over SSH, or paired with full access), right after setup and on every connect,
+   * whether or not a Space is shared. Addresses are sealed with the server's lease key whenever the account keyring is
+   * known (Melon Cloud then only learns that the server exists); without the keyring, a server is linked only while a
+   * synced Space uses it (unsealed addresses are never reported for a private one).
+   *
+   * Registering is proven by a statement the server signs over our authenticated session; the server gets a credential
+   * that can only update its own endpoint record, keeps it across restarts and publishes by itself from then on. The
+   * server's own status decides whether to link again (another account, a new lease key, a rejected credential), so the
+   * account's devices don't keep rotating its token. Never blocks; retried with backoff while the cloud is unreachable.
    */
-  async syncServerDiscovery(envId: string): Promise<void> {
+  private discoveryRetry = new Map<string, { fails: number; timer: NodeJS.Timeout | null }>();
+  private discoveryRuns = new Map<string, Promise<void>>();
+  syncServerDiscovery(envId: string, client?: EnvironmentClient): Promise<void> {
+    const running = this.discoveryRuns.get(envId);
+    if (running) return running.then(() => this.syncServerDiscoveryOnce(envId, client));
+    const p = this.syncServerDiscoveryOnce(envId, client).finally(() => this.discoveryRuns.delete(envId));
+    this.discoveryRuns.set(envId, p);
+    return p;
+  }
+
+  private async syncServerDiscoveryOnce(envId: string, client?: EnvironmentClient): Promise<void> {
     const rec = this.recs.get(envId);
-    const c = this.links.get(envId)?.client;
-    if (!rec?.serverId || !c || c.closed) return;
-    const synced = (await this.ctx.store.listSpaces()).some((s) => s.folder?.environmentId === envId && s.sync?.enabled !== false);
+    // (`connected` fires before the link adopts the client as its own: the caller hands it over then.)
+    const cur = this.links.get(envId)?.client;
+    const c = cur && !cur.closed ? cur : client;
+    const cloud = this.cloud;
+    if (!rec?.serverId || !rec.edPub || !c || c.closed || !cloud) return;
+    const r = this.discoveryRetry.get(envId);
+    if (r?.timer) clearTimeout(r.timer);
+    if (r) r.timer = null;
     try {
-      // (Again when the account's discovery key shows up, so the server switches to sealed addresses.)
-      if (synced && this.cloud && (rec.cloudPublishing !== this.cloud.base || (!!this.cloud.discoveryKey && !rec.cloudSealed))) {
-        const a = await c.call<{ serverId: string; edPub: string; issuedAt: number; signature: string }>("remote.attest", { accountId: await this.cloudAccount() });
+      const synced = (await this.ctx.store.listSpaces()).some((s) => (s.folder?.environmentId === envId || s.folder?.environmentId === rec.serverId) && s.sync?.enabled !== false);
+      const want = synced || !!cloud.discoveryKey;
+      let st: DiscoveryStatusInfo | null = null;
+      let known = true;
+      try {
+        st = await c.call<DiscoveryStatusInfo>("remote.discoveryStatus", {}, { deadlineMs: 15_000 });
+      } catch (e) {
+        const code = (e as RpcError).code;
+        if (code === "permission_denied") return; // no credentials there (a phone-style grant): not ours to link
+        if (code !== "not_found") throw e;
+        known = false; // an older Melon Server: fall back to what we remember
+      }
+      if (!want) {
+        if ((known ? !!st?.cloud : !!rec.cloudPublishing) && (!known || st?.cloud?.url === cloud.base)) {
+          await c.call("remote.discovery", { cloud: null });
+          rec.cloudPublishing = undefined;
+          rec.cloudSealed = undefined;
+          this.save();
+        }
+        this.discoveryRetry.delete(envId);
+        return;
+      }
+      const account = await this.cloudAccount();
+      const lk = cloud.discoveryKey ? leaseKey(cloud.discoveryKey, rec.serverId).toString("base64url") : undefined;
+      const stale = known
+        ? needsCloudLink(st, { url: cloud.base, account, ...(lk ? { leaseKey: lk } : {}) })
+        : rec.cloudPublishing !== cloud.base || (!!lk && !rec.cloudSealed);
+      if (stale) {
+        const a = await c.call<{ serverId: string; edPub: string; issuedAt: number; signature: string }>("remote.attest", { accountId: account });
         if (a.serverId !== rec.serverId || a.edPub !== rec.edPub) throw new RpcError("environment_mismatch", "attestation from a different server");
-        const { serverToken } = await registerServer(this.cloud.base, this.cloud.token, { ...a, name: rec.name });
-        const lk = this.cloud.discoveryKey ? leaseKey(this.cloud.discoveryKey, rec.serverId).toString("base64url") : undefined;
-        await c.call("remote.discovery", { cloud: { url: this.cloud.base, serverToken, ...(lk ? { leaseKey: lk } : {}) } });
-        rec.cloudPublishing = this.cloud.base;
+        const { serverToken } = await registerServer(cloud.base, cloud.token, { ...a, name: rec.name });
+        if (this.cloud !== cloud) return; // signed out / another session meanwhile: that one links it
+        await c.call("remote.discovery", { cloud: { url: cloud.base, serverToken, account, ...(lk ? { leaseKey: lk } : {}) } });
+        logDebug("supervisor", `${rec.name} now reports its addresses to Melon Cloud${lk ? " (sealed)" : ""}`);
+      }
+      if (rec.cloudPublishing !== cloud.base || rec.cloudSealed !== !!lk) {
+        rec.cloudPublishing = cloud.base;
         rec.cloudSealed = !!lk;
         this.save();
-      } else if (!synced && rec.cloudPublishing) {
-        await c.call("remote.discovery", { cloud: null });
-        rec.cloudPublishing = undefined;
-        rec.cloudSealed = undefined;
-        this.save();
       }
+      this.discoveryRetry.delete(envId);
     } catch (e) {
-      // Not an admin of that server (paired from a QR code), or the cloud is down: discovery is optional.
-      logDebug("supervisor", `cloud discovery for ${rec.name}`, e);
+      const code = (e as RpcError).code;
+      // Not an admin of that server (paired from a QR code), or a wrong server: nothing to retry.
+      if (code === "permission_denied" || code === "environment_mismatch" || code === "invalid_params") {
+        logDebug("supervisor", `cloud discovery for ${rec.name}: ${(e as Error).message}`);
+        return;
+      }
+      // The cloud (or the server) is unreachable right now: again with backoff while the link stays up.
+      const slot = this.discoveryRetry.get(envId) ?? { fails: 0, timer: null };
+      slot.fails++;
+      this.discoveryRetry.set(envId, slot);
+      const base = Number(process.env.MELON_LINK_RETRY_MS) || 5000;
+      const exp = Math.min(10 * 60_000, base * 2 ** Math.min(slot.fails - 1, 10));
+      const delay = Math.round(exp / 2 + Math.random() * (exp / 2));
+      logDebug("supervisor", `cloud discovery for ${rec.name} failed (attempt ${slot.fails}; again in ${Math.round(delay / 1000)} s)`, e);
+      slot.timer = setTimeout(() => {
+        slot.timer = null;
+        if (this.links.get(envId)?.state === "connected") void this.syncServerDiscovery(envId);
+      }, delay);
+      slot.timer.unref?.();
     }
   }
 
@@ -226,6 +291,8 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   private async applyAccountAccessAll(): Promise<void> {
     await this.applyLocalAccountAccess().catch((e) => logDebug("supervisor", "account access (this Mac)", e));
     for (const [id, l] of this.links) if (l.state === "connected" && l.client) await this.applyAccountAccess(id, l.client).catch((e) => logDebug("supervisor", `account access on ${this.recs.get(id)?.name}`, e));
+    // A Space shared, moved or switched to "all my devices" may change whether (and how) a server is linked.
+    for (const [id, l] of this.links) if (l.state === "connected") void this.syncServerDiscovery(id);
   }
 
   /** Which of a server's Spaces should be in account access (`on`) and which must not (`off`), as this device sees it. */
@@ -696,7 +763,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   }
 
   private async onConnected(envId: string, client: EnvironmentClient, gap: boolean): Promise<void> {
-    void this.syncServerDiscovery(envId);
+    void this.syncServerDiscovery(envId, client);
     void this.flushRevocations(envId, client);
     void this.flushDeviceRevocations(envId, client);
     void this.applyAccountAccess(envId, client).catch((e) => logDebug("supervisor", `account access on ${this.recs.get(envId)?.name}`, e));
@@ -758,6 +825,11 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
           ...(sp ? { spaceId: sp } : { spaceId: undefined }),
           title: `${this.recs.get(envId)?.name ?? "remote"}: ${payload.title}`,
         });
+        return;
+      }
+      case "remote.server": {
+        // The cloud stopped accepting the server's credential: link it again while we're connected (if we may).
+        if (payload?.discovery?.state === "rejected") void this.syncServerDiscovery(envId);
         return;
       }
       default:
@@ -1316,6 +1388,8 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   async dispose(): Promise<void> {
     if (this.probeTimer) clearInterval(this.probeTimer);
     if (this.accessTimer) clearTimeout(this.accessTimer);
+    for (const r of this.discoveryRetry.values()) if (r.timer) clearTimeout(r.timer);
+    this.discoveryRetry.clear();
     this.unsubBus?.();
     this.net?.stop();
     for (const k of [...this.forwards.keys()]) {

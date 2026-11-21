@@ -19,6 +19,8 @@ import { CORE_VERSION } from "../version.js";
 import type { CoreContext } from "../ctx.js";
 import { DEFAULT_DEVICE_SCOPES, type AccessActor } from "../remote/authority.js";
 import type { RemoteRuntime } from "../remote/runtime.js";
+import { needsCloudLink } from "../remote/discovery.js";
+import { logWarn } from "../log.js";
 import type { RemoteClientHandlers } from "../remote/clientHandlers.js";
 import { accountId as cloudAccountId, registerServer, setCloudBuild } from "../remote/cloud.js";
 import { seal } from "../secure/hpke.js";
@@ -54,6 +56,41 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
     const online = new Map<string, number>();
     for (const s of r.servers()) for (const [k, v] of s.onlineCounts()) online.set(k, (online.get(k) ?? 0) + v);
     return r.authority.list().map((d) => ({ ...d, online: online.get(d.deviceId) ?? 0 }));
+  };
+
+  /** Linking this Mac's own server to the account: one attempt chain at a time, retried with backoff while the cloud is
+   *  unreachable; a newer session (or signing out) replaces it. */
+  const local = { seq: 0, fails: 0, timer: null as NodeJS.Timeout | null };
+  const stopLocalLink = (): void => {
+    local.seq++;
+    if (local.timer) clearTimeout(local.timer);
+    local.timer = null;
+  };
+  const linkLocal = (s: { base: string; token: string; discoveryKey: Buffer | null }): void => {
+    stopLocalLink();
+    const seq = local.seq;
+    local.fails = 0;
+    const attempt = async (): Promise<void> => {
+      const r = runtime;
+      if (!r || seq !== local.seq) return;
+      try {
+        const account = await cloudAccountId(s.base, s.token);
+        const lk = s.discoveryKey ? leaseKey(s.discoveryKey, r.identity.serverId).toString("base64url") : undefined;
+        if (!needsCloudLink(r.discoveryStatus(), { url: s.base, account, leaseKey: lk })) return;
+        const { serverToken } = await registerServer(s.base, s.token, { ...r.attest(account), name: r.identity.file.name });
+        if (seq !== local.seq) return;
+        await r.setCloudDiscovery({ url: s.base, serverToken, account, ...(lk ? { leaseKey: lk } : {}) });
+      } catch (e) {
+        if (seq !== local.seq) return;
+        // An expired user token: the shell refreshes it and hands over a new session, which starts again.
+        if ((e as RpcError).code === "unauthenticated") return logWarn("remote", "linking this Mac's server: the session expired", e);
+        const delay = Math.min(10 * 60_000, (Number(process.env.MELON_LINK_RETRY_MS) || 5000) * 2 ** Math.min(local.fails++, 10));
+        logWarn("remote", `linking this Mac's server to Melon Cloud failed; again in ${Math.round(delay / 1000)} s`, e);
+        local.timer = setTimeout(() => void attempt(), Math.round(delay / 2 + Math.random() * (delay / 2)));
+        local.timer.unref?.();
+      }
+    };
+    void attempt();
   };
 
   client?.attachLocalServer?.(
@@ -101,6 +138,7 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
       if ("signedOut" in p) {
         client?.setCloud?.(null);
         client?.setAccountAccess?.(null);
+        stopLocalLink();
         if (runtime?.settings.publish) await runtime.setCloudDiscovery(null);
         return { discovery: false, publishing: [] };
       }
@@ -110,14 +148,16 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
       const discoveryKey = dk && dk.length === 32 ? dk : null;
       client?.setCloud?.({ base, token: p.accessToken, discoveryKey });
       client?.setAccountAccess?.(p.accountAccess ?? null);
-      let publishing: string[] = runtime?.publisher.sinkNames ?? [];
+      // This Mac's own server is linked to the account whenever its addresses can be sealed (the account's discovery
+      // key is known: Melon Cloud learns nothing but that it exists), or while a synced Space runs here. In the
+      // background, with retries: the shell never waits for Melon Cloud.
       const r = runtime;
-      if (r && p.publishLocal && !r.settings.publish) {
-        const a = r.attest(await cloudAccountId(base, p.accessToken));
-        const { serverToken } = await registerServer(base, p.accessToken, { ...a, name: r.identity.file.name });
-        publishing = await r.setCloudDiscovery({ url: base, serverToken, ...(discoveryKey ? { leaseKey: leaseKey(discoveryKey, r.identity.serverId).toString("base64url") } : {}) });
-      } else if (r && !p.publishLocal && r.settings.publish) publishing = await r.setCloudDiscovery(null);
-      return { discovery: true, publishing };
+      if (r && (p.publishLocal || discoveryKey)) linkLocal({ base, token: p.accessToken, discoveryKey });
+      else if (r && r.settings.publish) {
+        stopLocalLink();
+        void r.setCloudDiscovery(null).catch((e) => logWarn("remote", "stopping cloud publishing", e));
+      } else stopLocalLink();
+      return { discovery: true, publishing: r?.publisher.sinkNames ?? [] };
     },
     /**
      * Approve a device's access request for a synced Space (Melon Mobile): authorize its key ON THE SERVER that runs the
@@ -195,7 +235,8 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
       if (!Number.isSafeInteger(p.epoch) || p.epoch < 1) throw new RpcError("invalid_params", "epoch");
       return { sig: dev.sign(Buffer.from(envelopeStatement(String(p.accountId), String(p.deviceId), p.epoch, String(p.sealed), String(p.issuer)))) };
     },
-    "remote.discovery": async ({ cloud }: { cloud: { url: string; serverToken: string; leaseKey?: string } | null }) => ({ publishing: await need().setCloudDiscovery(cloud) }),
+    "remote.discovery": async ({ cloud }: { cloud: { url: string; serverToken: string; leaseKey?: string; account?: string } | null }) => ({ publishing: await need().setCloudDiscovery(cloud) }),
+    "remote.discoveryStatus": () => need().discoveryStatus(),
     "remote.revokeSpaceAccess": (p: { spaceId: string; deviceIds?: string[] }) => need().revokeSpaceAccess(p, actor(p)),
 
     "account.access.get": (p) => {
@@ -244,5 +285,12 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
     "pairing.revokeInvitations": () => need().authority.revokeInvitations(),
   };
   if (client) Object.assign(handlers, client.handlers);
-  return { name: "remote", handlers, dispose: () => client?.dispose() };
+  return {
+    name: "remote",
+    handlers,
+    dispose: () => {
+      stopLocalLink();
+      return client?.dispose();
+    },
+  };
 }

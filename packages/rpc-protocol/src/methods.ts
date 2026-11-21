@@ -50,6 +50,7 @@ import type {
   SignedServerEndpoint,
   SpaceConnection,
   TunnelStatusInfo,
+  DiscoveryStatusInfo,
 } from "./remote.js";
 
 export interface RpcMethods {
@@ -385,9 +386,11 @@ export interface RpcMethods {
   "remote.attest": { params: { accountId: string }; result: { serverId: string; edPub: string; issuedAt: number; signature: string } };
   /** Publish this server's leases to Melon Cloud with a server-scoped credential, or stop (`cloud: null`). */
   "remote.discovery": {
-    params: { cloud: { url: string; serverToken: string; leaseKey?: string } | null };
+    params: { cloud: { url: string; serverToken: string; leaseKey?: string; account?: string } | null };
     result: { publishing: string[] };
   };
+  /** Whether (and how well) this server publishes its leases to Melon Cloud: what a linking device checks first. */
+  "remote.discoveryStatus": { params: Record<string, never>; result: DiscoveryStatusInfo };
   /** Remove a Space from the given devices (every Space-restricted device when omitted). A device left with no
    *  Space is revoked; affected sessions close at once. */
   "remote.revokeSpaceAccess": { params: { spaceId: string; deviceIds?: string[] }; result: { revoked: string[] } };

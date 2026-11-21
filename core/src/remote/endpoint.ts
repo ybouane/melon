@@ -152,3 +152,15 @@ export function updateEndpoint(home: string, urls: EndpointUrl[], now = Date.now
   saveEndpointState(home, next);
   return { state: next, changed: true };
 }
+
+/**
+ * Jump the generation past anything published before (Melon Cloud answered `409 stale`: it holds a lease with a higher
+ * generation than this server remembers, e.g. its state was restored from an old backup). Seconds since the epoch are
+ * far above any count of address changes, so the next lease wins everywhere; the URL set is kept.
+ */
+export function bumpEndpointGeneration(home: string, now = Date.now()): EndpointState {
+  const cur = loadEndpointState(home);
+  const next = { ...cur, generation: Math.max(cur.generation + 1, Math.floor(now / 1000)), updatedAt: now };
+  saveEndpointState(home, next);
+  return next;
+}

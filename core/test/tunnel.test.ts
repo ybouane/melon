@@ -79,10 +79,11 @@ test("a server's tunnel restart bumps the endpoint generation and re-signs its l
   await router.init();
   try {
     await runtime.configure({ tunnel: true });
-    await until(() => loadEndpointState(home).generation >= 2, 15_000, "two tunnel host names");
+    // Host name 1 (generation 1), the tunnel dies (its dead name leaves the set: 2), host name 2 (3).
+    await until(() => loadEndpointState(home).generation >= 3 && loadEndpointState(home).urls.length > 0, 15_000, "two tunnel host names");
     const lease = runtime.endpoint();
     assert.equal(lease.serverId, runtime.identity.serverId);
-    assert.ok(lease.generation >= 2);
+    assert.ok(lease.generation >= 3);
     assert.match(lease.urls[0]!.url, /^wss:\/\/fake-tunnel-\d+\.trycloudflare\.com$/);
     assert.equal((await import("../src/remote/endpoint.js")).checkLease(lease, runtime.identity.file.publicKey).ok, true);
   } finally {

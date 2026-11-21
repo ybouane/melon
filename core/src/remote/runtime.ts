@@ -18,11 +18,13 @@ import { deleteSecret, getSecret, setSecret } from "../secrets-store.js";
 import { logWarn } from "../log.js";
 import { DeviceAuthority, type CreatedInvitation } from "./authority.js";
 import type { Db } from "./db.js";
-import { LeasePublisher, type LeaseSink } from "./discovery.js";
-import { loadEndpointState, updateEndpoint, type EndpointUrl, type SignedServerEndpoint } from "./endpoint.js";
+import { LeasePublisher, leaseKeyId, type LeaseSink, type SinkStatus } from "./discovery.js";
+import { bumpEndpointGeneration, loadEndpointState, updateEndpoint, type EndpointUrl, type SignedServerEndpoint } from "./endpoint.js";
+import type { DiscoveryStatusInfo } from "@melon/rpc-protocol";
 import { loadOrCreateIdentity, type EnvironmentIdentityStore } from "./identity.js";
 import { removeInstance, writeInstance } from "./instance.js";
 import { lanAddresses } from "./net.js";
+import { networkSignature } from "./routes.js";
 import { startRemoteServer, type RemoteServer } from "./server.js";
 import { QuickTunnel, wsBase, type TunnelStatus } from "./tunnel.js";
 
@@ -39,11 +41,24 @@ export interface RemoteSettings {
   /** Also listen on all interfaces (LAN / Tailscale); sessions are end-to-end encrypted either way. */
   direct: boolean;
   directPort?: number;
-  /** Publish signed endpoint leases to Melon Cloud (only while a synced Space uses this server). */
+  /** Publish signed endpoint leases to Melon Cloud (set once a signed-in device linked this server to its account). */
   publish: boolean;
 }
 
+/** What a linking device hands the server (`remote.discovery`); kept in the secret store across restarts. */
+export interface CloudDiscoveryConfig {
+  url: string;
+  serverToken: string;
+  leaseKey?: string;
+  /** The Melon Cloud account it was registered to (so another account's device knows to link it again). */
+  account?: string;
+  linkedAt?: number;
+}
+
 const CLOUD_SECRET = "melon.server.cloudDiscovery";
+/** Non-secret publishing status for `melon-service doctor` (which runs in another process). */
+export const DISCOVERY_STATUS_FILE = "discovery-status.json";
+
 const DEFAULTS: RemoteSettings = { tunnel: false, direct: false, publish: false };
 export const DEFAULT_DIRECT_PORT = 43118;
 
@@ -60,7 +75,12 @@ export class RemoteRuntime {
   private router: Router | null = null;
   private lastListen: ListenOptions | null = null;
   private cloudSink: LeaseSink | null = null;
+  private cloudConfig: CloudDiscoveryConfig | null = null;
   private settingsCache: RemoteSettings | null = null;
+  private netTimer: NodeJS.Timeout | null = null;
+  private netSig = "";
+  /** Shutting down: the tunnel stopping isn't an address change worth publishing. */
+  private stopping = false;
 
   constructor(
     readonly ctx: CoreContext,
@@ -76,10 +96,24 @@ export class RemoteRuntime {
       serverId: this.identity.serverId,
       sign: (m) => this.identity.sign(m),
       state: () => loadEndpointState(ctx.config.home),
+      wantsAddresses: () => this.settings.tunnel || this.settings.direct,
+      bumpGeneration: () => {
+        bumpEndpointGeneration(ctx.config.home);
+      },
+      onStatus: (sink, st) => {
+        if (sink === this.cloudSink) this.discoveryChanged(st);
+      },
+      retryBaseMs: Number(process.env.MELON_LEASE_RETRY_MS) || undefined,
+      retryMaxMs: Number(process.env.MELON_LEASE_RETRY_MAX_MS) || undefined,
     });
     this.tunnel = new QuickTunnel({ home: ctx.config.home, port: () => this.server?.port ?? 0, serverId: this.identity.serverId });
     this.tunnel.on("url", () => this.refreshEndpoint());
-    this.tunnel.on("status", (s: TunnelStatus) => ctx.bus.emit("remote.server", { tunnel: s }));
+    this.tunnel.on("status", (s: TunnelStatus) => {
+      ctx.bus.emit("remote.server", { tunnel: s });
+      // The tunnel went away (it is restarting with backoff): its host name is dead, so it leaves the URL set now; the
+      // new one is published the moment it is up.
+      if (s.state !== "running" && !this.stopping) this.refreshEndpoint();
+    });
     // Approval prompts reach every authorized device that may approve (and this machine's own shell).
     this.authority.on("request", (r) => ctx.bus.emit("pairing.request", r));
     this.authority.on("resolved", (r) => ctx.bus.emit("pairing.resolved", r));
@@ -177,6 +211,7 @@ export class RemoteRuntime {
     if (s.direct) await this.setDirect(true, s.directPort);
     this.refreshEndpoint();
     this.restoreCloudSink();
+    this.watchNetwork();
     // `melon-service tunnel on|off` runs in another process: pick its change up here.
     watchFile(this.settingsFile(), { interval: 2000 }, () => {
       this.settingsCache = null;
@@ -223,9 +258,25 @@ export class RemoteRuntime {
     this.directServer?.setReady();
   }
 
+  /** LAN addresses come and go (Wi-Fi change, VPN up): with direct access on, a change is a new URL set. */
+  private watchNetwork(): void {
+    if (this.netTimer) return;
+    this.netSig = networkSignature();
+    this.netTimer = setInterval(() => {
+      const sig = networkSignature();
+      if (sig === this.netSig) return;
+      this.netSig = sig;
+      if (this.directServer) this.refreshEndpoint();
+    }, Number(process.env.MELON_NET_POLL_MS) || 5000);
+    this.netTimer.unref?.();
+  }
+
   async stopListening(): Promise<void> {
     unwatchFile(this.settingsFile());
-    await this.tunnel.stop();
+    if (this.netTimer) clearInterval(this.netTimer);
+    this.netTimer = null;
+    this.stopping = true;
+    await this.tunnel.stop().finally(() => (this.stopping = false));
     const d = this.directServer;
     this.directServer = null;
     await d?.close();
@@ -278,36 +329,96 @@ export class RemoteRuntime {
    * credential is kept in the secret store so a restarted service keeps publishing; it can only update this server's
    * endpoint record.
    */
-  async setCloudDiscovery(cloud: { url: string; serverToken: string; leaseKey?: string } | null): Promise<string[]> {
+  async setCloudDiscovery(cloud: CloudDiscoveryConfig | null): Promise<string[]> {
     if (cloud) {
+      if (typeof cloud.url !== "string" || typeof cloud.serverToken !== "string" || !cloud.serverToken) throw new RpcError("invalid_params", "cloud.url and cloud.serverToken required");
       if (!/^https:\/\//.test(cloud.url) && !/^http:\/\/(127\.0\.0\.1|localhost)/.test(cloud.url)) throw new RpcError("invalid_params", "cloud url must be https");
-      setSecret(this.ctx.config.home, CLOUD_SECRET, JSON.stringify(cloud));
-      await this.setCloudSink(this.sinkFor(cloud));
+      const cfg: CloudDiscoveryConfig = {
+        url: cloud.url,
+        serverToken: cloud.serverToken,
+        ...(typeof cloud.leaseKey === "string" && cloud.leaseKey ? { leaseKey: cloud.leaseKey } : {}),
+        ...(typeof cloud.account === "string" && cloud.account ? { account: cloud.account } : {}),
+        linkedAt: Date.now(),
+      };
+      setSecret(this.ctx.config.home, CLOUD_SECRET, JSON.stringify(cfg));
+      this.cloudConfig = cfg;
       this.saveSettings({ ...this.settings, publish: true });
+      await this.setCloudSink(this.sinkFor(cfg));
+      this.discoveryChanged(null);
     } else {
+      this.cloudConfig = null;
       await this.setCloudSink(null);
       deleteSecret(this.ctx.config.home, CLOUD_SECRET);
       this.saveSettings({ ...this.settings, publish: false });
+      this.discoveryChanged(null);
     }
     this.audit.write({ event: "discovery.changed", detail: cloud ? new URL(cloud.url).host : "off" });
     return this.publisher.sinkNames;
   }
 
   /** With this server's lease key (from the owner's account), addresses are published sealed: Melon Cloud never sees them. */
-  private sinkFor(c: { url: string; serverToken: string; leaseKey?: string }): CloudLeaseSink {
+  private sinkFor(c: CloudDiscoveryConfig): CloudLeaseSink {
     const key = c.leaseKey ? Buffer.from(c.leaseKey, "base64url") : null;
     return new CloudLeaseSink(c.url, c.serverToken, fetch, key && key.length === 32 ? { key, sign: (m) => this.identity.sign(m) } : undefined);
   }
 
-  private restoreCloudSink(): void {
-    if (!this.settings.publish || this.cloudSink) return;
+  /** The linked cloud (from memory, else the secret store): a server restarted with no client connected keeps publishing. */
+  private storedCloud(): CloudDiscoveryConfig | null {
+    if (this.cloudConfig) return this.cloudConfig;
+    if (!this.settings.publish) return null;
     try {
       const raw = getSecret(this.ctx.config.home, CLOUD_SECRET);
-      if (raw) {
-        void this.setCloudSink(this.sinkFor(JSON.parse(raw) as { url: string; serverToken: string; leaseKey?: string }));
-      }
+      const c = raw ? (JSON.parse(raw) as CloudDiscoveryConfig) : null;
+      if (c && typeof c.url === "string" && typeof c.serverToken === "string") return (this.cloudConfig = c);
     } catch (e) {
-      logWarn("remote", "couldn't restore cloud publishing", e);
+      logWarn("remote", "couldn't read the cloud publishing credential", e);
+    }
+    return null;
+  }
+
+  private restoreCloudSink(): void {
+    if (!this.settings.publish || this.cloudSink) return;
+    const c = this.storedCloud();
+    if (c) void this.setCloudSink(this.sinkFor(c)).then(() => this.discoveryChanged(null));
+  }
+
+  /** Is this server linked to a Melon Cloud account, and how is publishing going (no secrets: the key only as an id). */
+  discoveryStatus(): DiscoveryStatusInfo {
+    const c = this.settings.publish ? this.storedCloud() : null;
+    if (!c) return { cloud: null, state: "off" };
+    const st: SinkStatus | null = this.cloudSink ? this.publisher.status(this.cloudSink) : null;
+    return {
+      cloud: {
+        url: c.url,
+        sealed: !!c.leaseKey,
+        ...(c.leaseKey ? { leaseKeyId: leaseKeyId(c.leaseKey) } : {}),
+        ...(c.account ? { account: c.account } : {}),
+        ...(c.linkedAt ? { linkedAt: c.linkedAt } : {}),
+      },
+      state: st?.state ?? "idle",
+      ...(st?.lastPublished ? { lastPublished: st.lastPublished } : {}),
+      ...(st?.lastError ? { lastError: st.lastError } : {}),
+      ...(st?.nextRetryAt ? { nextRetryAt: st.nextRetryAt } : {}),
+      ...(st?.failures ? { failures: st.failures } : {}),
+    };
+  }
+
+  private lastDiscoveryState: string | undefined;
+  private discoveryChanged(_st: SinkStatus | null): void {
+    const info = this.discoveryStatus();
+    try {
+      mkdirSync(join(this.ctx.config.home, "environment"), { recursive: true, mode: 0o700 });
+      const f = join(this.ctx.config.home, "environment", DISCOVERY_STATUS_FILE);
+      const { cloud, ...rest } = info;
+      writeFileSync(`${f}.tmp`, JSON.stringify({ ...rest, cloud: cloud ? { host: new URL(cloud.url).host, sealed: cloud.sealed, account: cloud.account } : null, updatedAt: Date.now() }), { mode: 0o600 });
+      renameSync(`${f}.tmp`, f);
+    } catch (e) {
+      logWarn("remote", "couldn't save the discovery status", e);
+    }
+    // Connected devices hear about a rejected credential at once (one of them with credentials links the server again).
+    if (info.state !== this.lastDiscoveryState) {
+      this.lastDiscoveryState = info.state;
+      this.ctx.bus.emit("remote.server", { discovery: info });
     }
   }
 
@@ -357,6 +468,7 @@ export class RemoteRuntime {
 
   async dispose(): Promise<void> {
     if (this.sweepTimer) clearInterval(this.sweepTimer);
+    if (this.netTimer) clearInterval(this.netTimer);
     this.publisher.dispose();
     this.authority.dispose();
     await this.stopListening();

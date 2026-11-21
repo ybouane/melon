@@ -50,7 +50,15 @@ async function api<T>(base: string, method: string, path: string, token: string,
     signal: AbortSignal.timeout(15_000),
   });
   const j = (await r.json().catch(() => ({}))) as { error?: { message?: string; code?: string } } & T;
-  if (!r.ok) throw new RpcError(r.status === 401 ? "unauthenticated" : r.status === 404 ? "not_found" : "unavailable", j.error?.message ?? `Melon Cloud: HTTP ${r.status}`);
+  if (!r.ok) {
+    const code = r.status === 401 ? "unauthenticated" : r.status === 403 ? "permission_denied" : r.status === 404 ? "not_found" : r.status === 409 ? "conflict" : r.status === 429 ? "rate_limited" : "unavailable";
+    const retryAfter = Number(r.headers.get("retry-after"));
+    throw new RpcError(code, j.error?.message ?? `Melon Cloud: HTTP ${r.status}`, {
+      status: r.status,
+      ...(j.error?.code ? { cloudCode: j.error.code } : {}),
+      ...(Number.isFinite(retryAfter) && retryAfter > 0 ? { retryAfterMs: retryAfter * 1000 } : {}),
+    });
+  }
   return j;
 }
 

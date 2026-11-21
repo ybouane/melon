@@ -213,10 +213,15 @@ export class QuickTunnel extends EventEmitter {
     };
     child.stdout?.on("data", onData);
     child.stderr?.on("data", onData);
+    let gone = false;
     child.on("error", (e) => {
       this.set({ ...this.status, state: "error", error: `can't run cloudflared: ${e.message}` });
+      // It never started (ENOENT, EACCES…): Node may not send `exit`, so retry from here.
+      if (child.pid === undefined) onGone(null);
     });
-    child.on("exit", (code) => {
+    const onGone = (code: number | null) => {
+      if (gone) return;
+      gone = true;
       if (this.child !== child) return; // a stale child after stop()/restart
       this.child = null;
       if (this.health) clearInterval(this.health);
@@ -226,7 +231,8 @@ export class QuickTunnel extends EventEmitter {
       this.set({ state: "error", restarts: this.status.restarts + 1, error: why });
       if (!url) logWarn("tunnel", `quick tunnel failed before it was ready: ${tail.split("\n").filter((l) => /ERR|error/i.test(l)).slice(-2).join(" | ") || why}`);
       this.retry(rateLimited);
-    });
+    };
+    child.on("exit", (code) => onGone(code));
   }
 
   private retry(slow: boolean): void {
