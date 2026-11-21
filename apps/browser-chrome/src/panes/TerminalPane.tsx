@@ -110,6 +110,13 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       scrollback: 10000,
       macOptionIsMeta: true,
       macOptionClickForcesSelection: true,
+      // Hyperlinks printed by programs (OSC 8: Claude Code, `ls --hyperlink`, gcc…). xterm's default asks "this link could
+      // be dangerous", opens a blank window and sets its address afterwards, which in Melon left a blank tab. Open them
+      // like any other link: web pages in a new Melon tab, local files in the editor; other schemes are ignored.
+      linkHandler: {
+        allowNonHttpProtocols: true,
+        activate: (_e, uri) => openTerminalHyperlink(uri),
+      },
       allowProposedApi: true,
       drawBoldTextInBrightColors: true,
     });
@@ -141,6 +148,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
     const offResults = search.onDidChangeResults((r) => setFindResults(r));
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
+    fileLinkOpener = (path) => window.open(toolURL("editor", { spaceId, path }), "_blank");
     // Clickable web links → open in a new Melon tab.
     term.loadAddon(new WebLinksAddon((_e, uri) => window.open(uri, "_blank")));
     term.open(hostRef.current);
@@ -714,6 +722,19 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
 }
 
 /** The card over the output when a session is no longer running. The last output stays readable above it. */
+/** Where an OSC 8 hyperlink goes; set by the pane so file links open in its Space's editor. */
+let fileLinkOpener: ((path: string) => void) | null = null;
+function openTerminalHyperlink(uri: string): void {
+  let u: URL;
+  try {
+    u = new URL(uri);
+  } catch {
+    return;
+  }
+  if (u.protocol === "http:" || u.protocol === "https:") window.open(u.href, "_blank");
+  else if (u.protocol === "file:" && fileLinkOpener) fileLinkOpener(decodeURIComponent(u.pathname));
+}
+
 /** "host: host: Permission denied" → "host: Permission denied" (the connection and the SSH error both name the host). */
 function dedupeHost(s: string): string {
   const m = /^([^:\s]+): \1: /.exec(s);
