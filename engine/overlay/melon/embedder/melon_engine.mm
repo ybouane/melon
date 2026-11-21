@@ -1939,6 +1939,77 @@ static NSImage* MelonContextMenuImage(NSInteger tag) {
 
 @end
 
+// ── Page-supplied context menus (DevTools, and any page using custom menu items) ─────────────────────────────
+// DevTools' right-click menus are "custom items" its front-end hands to the browser (ContextMenuParams.custom_items):
+// Chrome shows exactly those and sends the picked item's action back (WebContents::ExecuteCustomContextMenuCommand).
+// Melon's browsing menu had no such path, so right-clicking in DevTools showed nothing.
+@interface MelonCustomMenuTarget : NSObject {
+ @public
+  base::WeakPtr<content::WebContents> webContents;
+  GURL linkFollowed;
+}
+- (void)pick:(NSMenuItem*)item;
+@end
+@implementation MelonCustomMenuTarget
+- (void)pick:(NSMenuItem*)item {
+  if (webContents) {
+    webContents->ExecuteCustomContextMenuCommand(static_cast<int>(item.tag), linkFollowed);
+  }
+}
+@end
+
+static void MelonAddCustomMenuItems(NSMenu* menu,
+                                    const std::vector<blink::mojom::CustomContextMenuItemPtr>& items,
+                                    MelonCustomMenuTarget* target) {
+  using T = blink::mojom::CustomContextMenuItemType;
+  for (const auto& it : items) {
+    if (!it) {
+      continue;
+    }
+    if (it->type == T::kSeparator) {
+      [menu addItem:[NSMenuItem separatorItem]];
+      continue;
+    }
+    NSMenuItem* mi = [[NSMenuItem alloc] initWithTitle:base::SysUTF16ToNSString(it->label)
+                                                action:nil
+                                         keyEquivalent:@""];
+    mi.enabled = it->enabled;
+    if (it->type == T::kSubMenu) {
+      NSMenu* sub = [[NSMenu alloc] initWithTitle:mi.title];
+      sub.autoenablesItems = NO;
+      MelonAddCustomMenuItems(sub, it->submenu, target);
+      mi.submenu = sub;
+    } else if (it->type == T::kGroup) {
+      mi.enabled = NO;  // a group's title
+    } else {
+      mi.target = target;
+      mi.action = @selector(pick:);
+      mi.tag = it->action;
+      if (it->type == T::kCheckableOption) {
+        mi.state = it->checked ? NSControlStateValueOn : NSControlStateValueOff;
+      }
+    }
+    [menu addItem:mi];
+  }
+}
+
+// Show `params.custom_items` as a native menu at the click; the pick goes back to the page.
+static void MelonShowCustomContextMenu(content::WebContents* wc, const content::ContextMenuParams& params,
+                                       NSView* view) {
+  NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Melon"];
+  menu.autoenablesItems = NO;
+  MelonCustomMenuTarget* target = [[MelonCustomMenuTarget alloc] init];
+  target->webContents = wc->GetWeakPtr();
+  target->linkFollowed = params.link_followed;
+  MelonAddCustomMenuItems(menu, params.custom_items, target);
+  NSPoint where = NSMakePoint(params.x, view.isFlipped ? params.y : NSHeight(view.bounds) - params.y);
+  [menu popUpMenuPositioningItem:nil atLocation:where inView:view];
+  base::WeakPtr<content::WebContents> weak = wc->GetWeakPtr();
+  if (weak) {
+    weak->NotifyContextMenuClosed(params.link_followed);
+  }
+}
+
 namespace melon {
 
 // Process-global browser-process state. The Chromium browser process is a singleton (one per OS
@@ -4067,6 +4138,10 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
       return false;
     }
     NSView* view = wc->GetNativeView().GetNativeNSView();
+    if (!params.custom_items.empty()) {
+      MelonShowCustomContextMenu(wc, params, view);  // the page's own menu (DevTools)
+      return true;
+    }
     [controller_ showForWebContents:wc
                               frame:&render_frame_host
                              params:params
@@ -4428,7 +4503,25 @@ class MelonDevToolsDelegate : public DevToolsUIBindings::Delegate,
 // MelonTab::capture_lock. The DevToolsUIBindings::Delegate is OWNED BY the bindings (SetDelegate), so
 // it is NOT stored here. Destroyed when the inspected tab is torn down (engine
 // _devToolsByInspectedView), so the front-end never outlives its inspected page.
+// The docked DevTools front-end's delegate: the tab delegate's right-click menus (DevTools' own items) and unhandled
+// shortcuts (passed on to the shell, as for tabs) — but a link DevTools opens always becomes a Melon tab: navigating
+// the front-end itself would replace DevTools. Before, the front-end had NO delegate: no right-click menu at all, and
+// shortcuts DevTools didn't take went nowhere.
+class MelonDevToolsWebContentsDelegate : public MelonWebContentsDelegate {
+ public:
+  content::WebContents* OpenURLFromTab(
+      content::WebContents* source,
+      const content::OpenURLParams& params,
+      base::OnceCallback<void(content::NavigationHandle&)> navigation_handle_callback) override {
+    if (params.url.is_valid()) {
+      MelonFireContextAction(@"open-tab", base::SysUTF8ToNSString(params.url.spec()));
+    }
+    return nullptr;
+  }
+};
+
 struct MelonDevToolsHost {
+  std::unique_ptr<MelonDevToolsWebContentsDelegate> delegate;  // outlives front_end (declared first → destroyed last).
   std::unique_ptr<content::WebContents> front_end;  // the devtools:// front-end WebContents.
   base::ScopedClosureRunner capture_lock;           // declared LAST → destroyed FIRST (see MelonTab).
 };
@@ -6100,6 +6193,8 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // MelonTab::capture_lock). Then extract its NSView for the Swift split.
   raw_front_end->UpdateWebContentsVisibility(content::Visibility::VISIBLE);
   auto host = std::make_unique<melon::MelonDevToolsHost>();
+  host->delegate = std::make_unique<melon::MelonDevToolsWebContentsDelegate>();
+  raw_front_end->SetDelegate(host->delegate.get());
   host->capture_lock = raw_front_end->IncrementCapturerCount(gfx::Size(),
                                                              /*stay_hidden=*/false,
                                                              /*stay_awake=*/true,
@@ -8150,6 +8245,13 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // formed (window() + BrowserWindowFeatures) so FindBrowserWithTab + the chrome.tabs/windows APIs work.
   // Browser takes ownership of `params.window`.
   BrowserWindowCreateParams params(BrowserWindowInterface::TYPE_NORMAL, *profile, /*from_user_gesture=*/false);
+  // Never let Chrome's SessionService restore its last session into this Browser. Each profile says "continue where
+  // you left off" (MelonEnsureSessionRestorePref, for session cookies), and on the Mac the first tabbed Browser of a
+  // profile with no other window restores the last session (SessionService::WindowOpened → RestoreIfNecessary): the
+  // tabs loaded in the previous run came back into the strip, the strip observer took them for extension-made tabs
+  // and the shell added them as new Today tabs, duplicating the Favorites and Pinned tabs opened after a relaunch.
+  // Melon restores its own session in the shell.
+  params.should_trigger_session_restore = false;
   auto* stubWindow = new melon::MelonStubBrowserWindow();
   params.window = stubWindow;
   // Browser::Create is private now; CreateBrowserWindow is the public entry point (and returns the Browser).
