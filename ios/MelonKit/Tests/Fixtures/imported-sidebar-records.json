@@ -1,0 +1,212 @@
+{
+  "arcIds" : {
+    "0B169862-F126-5F75-BA28-BF7874D2C58B" : "zN2",
+    "0E947583-6922-59D8-BAAC-6B9DC0C45A58" : "zF2",
+    "1CEFF458-3FE2-5340-AD3A-9EC8B6673BEF" : "aFt",
+    "1F9F6C5F-B348-57B3-948F-3E29D0E5E47E" : "aF",
+    "2D3C9280-4B38-54C7-A373-ADF011427285" : "zF1a",
+    "4DE5F16F-FC65-5060-9146-EBE75B4A8665" : "zN1",
+    "5FEC13CF-EF90-562E-934F-63784909D827" : "fav2",
+    "8B00AE0F-558F-5143-A9D2-50283ADC82B7" : "at1",
+    "8B66FEE8-CFC8-5FAD-956D-BB6DF4CBEAA3" : "zF1",
+    "90A92906-2382-5CCB-A1FF-648BA5DE5C4E" : "zF1b",
+    "93E9269F-A858-59F5-92CD-92A327454105" : "au2",
+    "351EBA81-7FC6-5E8D-A60C-F8A466C863A9" : "zt3",
+    "745A7F5A-97C3-5C81-8DA7-F97A613E17B6" : "zu2",
+    "2871D896-A8DA-574F-B575-45233359E8E9" : "fav1",
+    "3882E4AD-08FE-5F6E-A673-1A3FC0CE9017" : "zF1N",
+    "68053ACA-1D0B-5677-8CA8-B3D10608A298" : "zt2",
+    "434301F5-77AC-5BDE-927D-12A788D56B4A" : "zt1",
+    "A2578024-8787-52D8-8FE8-AF193427319A" : "zu3",
+    "B9EFE7D7-E449-5676-9072-4B97BD1B0C51" : "zs2",
+    "DA122540-C2D5-53FF-9C7D-4FF340F18842" : "zs1",
+    "F31AD49E-8F01-544E-AB98-5945A54D5D7C" : "au1",
+    "F00201B5-BF8A-5494-9316-4C5AAE868C8F" : "zu1"
+  },
+  "records" : {
+    "folders\/0E947583-6922-59D8-BAAC-6B9DC0C45A58" : {
+      "collapsed" : true,
+      "name" : "Empty",
+      "order" : 11,
+      "spaceId" : "space-work"
+    },
+    "folders\/1F9F6C5F-B348-57B3-948F-3E29D0E5E47E" : {
+      "collapsed" : true,
+      "name" : "Folder on top",
+      "order" : 1,
+      "spaceId" : "space-home"
+    },
+    "folders\/8B66FEE8-CFC8-5FAD-956D-BB6DF4CBEAA3" : {
+      "collapsed" : true,
+      "name" : "Alpha folder",
+      "order" : 4,
+      "spaceId" : "space-work"
+    },
+    "folders\/3882E4AD-08FE-5F6E-A673-1A3FC0CE9017" : {
+      "collapsed" : true,
+      "name" : "Nested",
+      "order" : 6,
+      "parentId" : "8B66FEE8-CFC8-5FAD-956D-BB6DF4CBEAA3",
+      "spaceId" : "space-work"
+    },
+    "spaces\/space-alpha" : {
+      "environment" : {
+        "kind" : "none"
+      },
+      "name" : "Space 2",
+      "order" : 3
+    },
+    "spaces\/space-home" : {
+      "environment" : {
+        "kind" : "none"
+      },
+      "name" : "Space 1",
+      "order" : 2
+    },
+    "spaces\/space-work" : {
+      "environment" : {
+        "kind" : "none"
+      },
+      "name" : "Space 0",
+      "order" : 1
+    },
+    "tabs\/0B169862-F126-5F75-BA28-BF7874D2C58B" : {
+      "folderId" : "3882E4AD-08FE-5F6E-A673-1A3FC0CE9017",
+      "order" : 7,
+      "pinned" : false,
+      "spaceId" : "space-work",
+      "title" : "N2",
+      "url" : "https:\/\/n2.test\/"
+    },
+    "tabs\/1CEFF458-3FE2-5340-AD3A-9EC8B6673BEF" : {
+      "folderId" : "1F9F6C5F-B348-57B3-948F-3E29D0E5E47E",
+      "order" : 2,
+      "pinned" : false,
+      "spaceId" : "space-home",
+      "title" : "Inside",
+      "url" : "https:\/\/home-in.test\/"
+    },
+    "tabs\/2D3C9280-4B38-54C7-A373-ADF011427285" : {
+      "customTitle" : "Renamed",
+      "folderId" : "8B66FEE8-CFC8-5FAD-956D-BB6DF4CBEAA3",
+      "order" : 9,
+      "pinned" : false,
+      "spaceId" : "space-work",
+      "title" : "Renamed",
+      "url" : "https:\/\/a.test\/"
+    },
+    "tabs\/4DE5F16F-FC65-5060-9146-EBE75B4A8665" : {
+      "folderId" : "3882E4AD-08FE-5F6E-A673-1A3FC0CE9017",
+      "order" : 8,
+      "pinned" : false,
+      "spaceId" : "space-work",
+      "title" : "N1",
+      "url" : "https:\/\/n1.test\/"
+    },
+    "tabs\/5FEC13CF-EF90-562E-934F-63784909D827" : {
+      "order" : 1,
+      "pinned" : true,
+      "spaceId" : "space-work",
+      "title" : "Fav B",
+      "url" : "https:\/\/fav-b.test\/"
+    },
+    "tabs\/8B00AE0F-558F-5143-A9D2-50283ADC82B7" : {
+      "listPinned" : true,
+      "order" : 3,
+      "pinned" : false,
+      "spaceId" : "space-home",
+      "title" : "Below",
+      "url" : "https:\/\/home-below.test\/"
+    },
+    "tabs\/90A92906-2382-5CCB-A1FF-648BA5DE5C4E" : {
+      "folderId" : "8B66FEE8-CFC8-5FAD-956D-BB6DF4CBEAA3",
+      "order" : 5,
+      "pinned" : false,
+      "spaceId" : "space-work",
+      "title" : "B in folder",
+      "url" : "https:\/\/b.test\/"
+    },
+    "tabs\/93E9269F-A858-59F5-92CD-92A327454105" : {
+      "order" : 4,
+      "pinned" : false,
+      "spaceId" : "space-home",
+      "title" : "Home 2",
+      "url" : "https:\/\/home-2.test\/"
+    },
+    "tabs\/351EBA81-7FC6-5E8D-A60C-F8A466C863A9" : {
+      "listPinned" : true,
+      "order" : 14,
+      "pinned" : false,
+      "spaceId" : "space-work",
+      "title" : "Last",
+      "url" : "https:\/\/last.test\/"
+    },
+    "tabs\/745A7F5A-97C3-5C81-8DA7-F97A613E17B6" : {
+      "order" : 17,
+      "pinned" : false,
+      "spaceId" : "space-work",
+      "title" : "B open",
+      "url" : "https:\/\/b-open.test\/"
+    },
+    "tabs\/2871D896-A8DA-574F-B575-45233359E8E9" : {
+      "order" : 2,
+      "pinned" : true,
+      "spaceId" : "space-work",
+      "title" : "Fav A",
+      "url" : "https:\/\/fav-a.test\/"
+    },
+    "tabs\/68053ACA-1D0B-5677-8CA8-B3D10608A298" : {
+      "listPinned" : true,
+      "order" : 10,
+      "pinned" : false,
+      "spaceId" : "space-work",
+      "title" : "A second",
+      "url" : "https:\/\/aa-second.test\/"
+    },
+    "tabs\/434301F5-77AC-5BDE-927D-12A788D56B4A" : {
+      "listPinned" : true,
+      "order" : 3,
+      "pinned" : false,
+      "spaceId" : "space-work",
+      "title" : "Z first",
+      "url" : "https:\/\/zz-first.test\/"
+    },
+    "tabs\/A2578024-8787-52D8-8FE8-AF193427319A" : {
+      "order" : 15,
+      "pinned" : false,
+      "spaceId" : "space-work",
+      "title" : "C",
+      "url" : "https:\/\/c.test\/"
+    },
+    "tabs\/B9EFE7D7-E449-5676-9072-4B97BD1B0C51" : {
+      "listPinned" : true,
+      "order" : 13,
+      "pinned" : false,
+      "spaceId" : "space-work",
+      "title" : "S2",
+      "url" : "https:\/\/split-2.test\/"
+    },
+    "tabs\/DA122540-C2D5-53FF-9C7D-4FF340F18842" : {
+      "listPinned" : true,
+      "order" : 12,
+      "pinned" : false,
+      "spaceId" : "space-work",
+      "title" : "S1",
+      "url" : "https:\/\/split-1.test\/"
+    },
+    "tabs\/F31AD49E-8F01-544E-AB98-5945A54D5D7C" : {
+      "order" : 5,
+      "pinned" : false,
+      "spaceId" : "space-home",
+      "title" : "Home 1",
+      "url" : "https:\/\/home-1.test\/"
+    },
+    "tabs\/F00201B5-BF8A-5494-9316-4C5AAE868C8F" : {
+      "order" : 16,
+      "pinned" : false,
+      "spaceId" : "space-work",
+      "title" : "A open",
+      "url" : "https:\/\/a-open.test\/"
+    }
+  }
+}
