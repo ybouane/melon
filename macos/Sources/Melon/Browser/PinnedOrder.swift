@@ -45,6 +45,28 @@ enum PinnedOrder {
         return order.filter { !moved.contains($0) } + line
     }
 
+    /// `current` with the `fresh` ids put where `source` (another browser's order, an import) has them: each one right
+    /// after the nearest id before it in `source` that's already in the line, else just before the nearest one after
+    /// it, else at the end. The other ids keep their order; fresh ids missing from `current` are left out.
+    static func adopting<ID: Hashable>(_ source: [ID], fresh: Set<ID>, in current: [ID]) -> [ID] {
+        let present = Set(current)
+        var line = current.filter { !fresh.contains($0) }
+        var placed = Set(line)
+        for (i, id) in source.enumerated() where fresh.contains(id) && present.contains(id) && !placed.contains(id) {
+            var at = line.endIndex
+            if let before = source[..<i].reversed().first(where: placed.contains), let k = line.firstIndex(of: before) {
+                at = k + 1
+            } else if let after = source[(i + 1)...].first(where: placed.contains), let k = line.firstIndex(of: after) {
+                at = k
+            }
+            line.insert(id, at: at)
+            placed.insert(id)
+        }
+        // Fresh ids `source` doesn't list stay, at the end, in their order.
+        for id in current where !placed.contains(id) { line.append(id); placed.insert(id) }
+        return line
+    }
+
     /// `order` re-sorted where synced positions are known: ids with a position take the slots such ids hold, in
     /// position order; the rest keep their places. Ids with a position that `order` lacks join at the end first.
     static func merging(synced positions: [UUID: Double], into order: [UUID]) -> [UUID] {

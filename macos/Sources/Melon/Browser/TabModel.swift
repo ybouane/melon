@@ -2167,13 +2167,15 @@ extension BrowserModel {
 
     /// Apply another device's edit to a tab. The page itself is only navigated when it isn't on screen here.
     func updateSyncedTab(id: UUID, url: String, title: String, spaceId: String?, pinned: Bool, folderId: UUID?,
-                         listPinned: Bool = false) {
+                         listPinned: Bool = false, customTitle: String? = nil) {
         guard let i = tabs.firstIndex(where: { $0.id == id }) else { return }
         if tabs[i].spaceId != spaceId, let sid = spaceId { moveTab(id, toSpace: sid) }
         guard let j = tabs.firstIndex(where: { $0.id == id }) else { return }
         tabs[j].pinned = pinned
         tabs[j].folderId = folderId.flatMap { f in folders.contains(where: { $0.id == f }) ? f : nil }
         tabs[j].listPinned = listPinned && tabs[j].folderId == nil && !pinned
+        // A rename on another device (else this Mac's next push would put the old name back).
+        tabs[j].customTitle = customTitle
         if tabs[j].url != url, let u = URL(string: url) {
             if let h = hosts[id] {
                 if !paneOrder.contains(id) { navigate(h, to: u) }
@@ -2198,6 +2200,21 @@ extension BrowserModel {
         } else {
             folders.append(TabFolder(id: id, name: name, spaceId: spaceId, collapsed: collapsed, parentId: parent))
         }
+        persistSession()
+    }
+
+    /// Lay out one container of a Space's Pinned section (nil: its top level) as `source` lists it: folder and tab ids
+    /// mixed, in another browser's order (an import). Folders and tabs live in separate lists, so without this the
+    /// container would show its folders first. Only items the person hasn't placed yet move (ids not in `pinnedOrder`),
+    /// so importing again keeps what they arranged since; ids `source` doesn't list keep their order. `moving` are ids
+    /// that move anyway (tabs just put back into this container).
+    func adoptPinnedOrder(_ source: [UUID], in parent: UUID?, space: String, moving: Set<UUID> = []) {
+        let shown = pinnedChildren(of: parent, space: space, pool: tabs.filter { $0.spaceId == space && !$0.pinned }).map(\.id)
+        let placed = Set(pinnedOrder)
+        let fresh = Set(source.filter { !placed.contains($0) || moving.contains($0) })
+        guard !fresh.isEmpty, !shown.isEmpty else { return }
+        let line = PinnedOrder.adopting(source, fresh: fresh, in: shown)
+        pinnedOrder = PinnedOrder.placing(line, among: line, before: nil, in: pinnedOrder)
         persistSession()
     }
 

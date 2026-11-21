@@ -220,6 +220,8 @@ final class ImportViewModel: ObservableObject {
     private var starterProfiles: [ProfileInfo] = []
     /// The Arc Spaces this import made or found.
     private var importedSpaces: [String] = []
+    /// The imported Spaces this import created (the others were there from an earlier one).
+    private var createdSpaces: Set<String> = []
 
     /// The Melon profile of the Space things go into by default (the chosen one, else the current, else the first);
     /// with no Space yet, the profile new Spaces join.
@@ -327,6 +329,7 @@ final class ImportViewModel: ObservableObject {
         status = ""
         profileMap = [:]
         importedSpaces = []
+        createdSpaces = []
         if let model {
             await model.refresh()
             starterSpaces = model.spaces.map(\.id)
@@ -385,6 +388,12 @@ final class ImportViewModel: ObservableObject {
                 let r = await importArc(arc, profiles: chosen)
                 // Bookmarks and the rest go into these Spaces next: wait for the Core to have them.
                 _ = await waitForSpaces(importedSpaces)
+                // In Arc's order: the Core lists Spaces it hasn't been given an order for by creation time, which ties
+                // (or races) when many are created at once.
+                if let model, let line = ArcSpaceImport.spaceOrder(current: model.spaces.map(\.id), arcOrder: importedSpaces,
+                                                                    created: createdSpaces) {
+                    model.reorderSpaces(line)
+                }
                 imported[k] = r.spaces
                 steps[k] = .done("\(r.spaces) \(r.spaces == 1 ? "Space" : "Spaces")" + (r.updated > 0 ? ", \(r.updated) refreshed" : "")
                                  + ", \(r.tabs.formatted()) tabs" + (r.moved > 0 ? ", \(r.moved.formatted()) moved out of Favorites" : ""))
@@ -594,39 +603,12 @@ final class ImportViewModel: ObservableObject {
                                       background: look?.background.raw, profileId: pid)
                     // Its tabs use the profile from the start, before the Core's answer refreshes the map.
                     if let pid { SpaceProfiles.map[sid] = pid }
+                    createdSpaces.insert(sid)
                     spaces += 1
                 }
-                @MainActor func add(_ t: ArcSidebar.Tab, favorite: Bool = false, pinned: Bool = false, folder: UUID? = nil) {
-                    let id = ProfileImport.stableUUID("arc-tab", t.id)
-                    if let had = browser.info(id) {
-                        // Melon before 2026-11-11 brought Arc's pinned tabs in as Favorites. Importing again puts a
-                        // tab that is a Favorite here but not in Arc back where Arc has it; anything else the person
-                        // moved since stays where they put it.
-                        if had.pinned && !favorite && had.spaceId == sid {
-                            if let folder { browser.setFolder(id, folder) } else { browser.setListPinned(id, pinned) }
-                            moved += 1
-                        }
-                        return
-                    }
-                    browser.insertSyncedTab(id: id, url: t.url, title: t.title, spaceId: sid, pinned: favorite, folderId: folder,
-                                            listPinned: pinned, customTitle: t.customTitle)
-                    tabs += 1
-                }
-                @MainActor func addPinned(_ items: [ArcSidebar.Item], in parent: UUID?) {
-                    for item in items {
-                        switch item {
-                        case .tab(let t): add(t, pinned: parent == nil, folder: parent)
-                        case .folder(let f):
-                            let fid = ProfileImport.stableUUID("arc-folder", f.id)
-                            browser.upsertSyncedFolder(id: fid, name: f.name, spaceId: sid, collapsed: true, parentId: parent)
-                            addPinned(f.items, in: fid)
-                        }
-                    }
-                }
                 favoritesPlaced.insert(s.profile)
-                favorites.forEach { add($0, favorite: true) }
-                addPinned(s.pinned, in: nil)
-                s.open.forEach { add($0) }
+                let r = ArcSpaceImport.place(s, favorites: favorites, into: browser, space: sid)
+                tabs += r.tabs; moved += r.moved
             }
         }
         return (spaces, updated, tabs, moved)
@@ -666,6 +648,74 @@ final class ImportViewModel: ObservableObject {
         steps = [:]; imported = [:]
         phase = .choosing
         loadPreview()
+    }
+}
+
+
+/// One Arc Space's tabs and folders into its Melon Space, organized as in Arc: the profile's Favorites in the Favorites
+/// grid, the pinned tabs and folders (nested, with their custom names) in the Pinned section in exactly Arc's order
+/// (folders and tabs mixed, as Arc lists them), and Today's tabs in Arc's order, all asleep until opened.
+@MainActor
+enum ArcSpaceImport {
+    static func tabId(_ t: ArcSidebar.Tab) -> UUID { ProfileImport.stableUUID("arc-tab", t.id) }
+    static func folderId(_ f: ArcSidebar.Folder) -> UUID { ProfileImport.stableUUID("arc-folder", f.id) }
+
+    /// Ids come from Arc's, so importing again adds only what's new. How many tabs were added, and how many were moved
+    /// back out of the Favorites.
+    static func place(_ s: ArcSidebar.Space, favorites: [ArcSidebar.Tab], into browser: BrowserModel, space sid: String) -> (tabs: Int, moved: Int) {
+        var tabs = 0, moved = 0
+        var restored = Set<UUID>()
+        func add(_ t: ArcSidebar.Tab, favorite: Bool = false, pinned: Bool = false, folder: UUID? = nil) {
+            let id = tabId(t)
+            if let had = browser.info(id) {
+                // Melon before 2026-11-11 brought Arc's pinned tabs in as Favorites. Importing again puts a
+                // tab that is a Favorite here but not in Arc back where Arc has it; anything else the person
+                // moved since stays where they put it.
+                if had.pinned && !favorite && had.spaceId == sid {
+                    if let folder { browser.setFolder(id, folder) } else { browser.setListPinned(id, pinned) }
+                    moved += 1
+                } else if had.spaceId == sid, !had.pinned, !had.listPinned, had.folderId == nil, folder != nil || pinned {
+                    // Sync used to drop pinned tabs out of their folder into Today (a device that hadn't received the
+                    // folder yet pushed them out of it): importing again puts them back where Arc has them.
+                    if let folder { browser.setFolder(id, folder) } else { browser.setListPinned(id, true) }
+                    restored.insert(id)
+                    moved += 1
+                }
+                return
+            }
+            browser.insertSyncedTab(id: id, url: t.url, title: t.title, spaceId: sid, pinned: favorite, folderId: folder,
+                                    listPinned: pinned, customTitle: t.customTitle)
+            tabs += 1
+        }
+        /// A container of the Pinned section: its folders and tabs, then their order among each other as Arc has it
+        /// (folders and tabs sit in separate lists, so without it the folders would all come first).
+        func addPinned(_ items: [ArcSidebar.Item], in parent: UUID?) {
+            var line: [UUID] = []
+            for item in items {
+                switch item {
+                case .tab(let t):
+                    add(t, pinned: parent == nil, folder: parent)
+                    line.append(tabId(t))
+                case .folder(let f):
+                    let fid = folderId(f)
+                    browser.upsertSyncedFolder(id: fid, name: f.name, spaceId: sid, collapsed: true, parentId: parent)
+                    line.append(fid)
+                    addPinned(f.items, in: fid)
+                }
+            }
+            browser.adoptPinnedOrder(line, in: parent, space: sid, moving: restored)
+        }
+        favorites.forEach { add($0, favorite: true) }
+        addPinned(s.pinned, in: nil)
+        s.open.forEach { add($0) }
+        return (tabs, moved)
+    }
+
+    /// The Spaces' order once an import's Spaces are in: the ones it created (`created`) go where Arc has them among the
+    /// imported ones (`arcOrder`); every other Space keeps its place. nil when nothing changes.
+    static func spaceOrder(current: [String], arcOrder: [String], created: Set<String>) -> [String]? {
+        guard !created.isEmpty else { return nil }
+        return PinnedOrder.adopting(arcOrder, fresh: created, in: current)
     }
 }
 
