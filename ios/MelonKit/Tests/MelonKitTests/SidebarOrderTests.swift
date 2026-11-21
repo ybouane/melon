@@ -85,3 +85,16 @@ private func lines(_ rows: [SpaceSidebar.Row], _ name: (String) -> String, depth
     #expect(lines(s.pinned, { $0 }) == ["f:E", "t:p1", "f:F", "  t:inF", "  f:G", "    t:inG", "  t:inF2", "t:ptool"])
     #expect(lines(s.tabs, { $0 }) == ["t:lost", "t:t1", "t:term", "s:sa+sb", "t:t2", "t:tie-b", "t:tie-a"])
 }
+
+/// Favorites after a drag on the Mac and a tie between two devices (the Mac's FavoritesOrderTests writes the fixture with
+/// the order the Mac shows): the phone shows the same, ties by id.
+@Test func favoritesShowInTheMacsOrderOnThePhone() throws {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Fixtures/favorites-order-records.json")
+    struct Doc: Decodable { var records: [String: JSON]; var favorites: [String]; var today: [String] }
+    let doc = try JSONDecoder().decode(Doc.self, from: Data(contentsOf: url))
+    let snap = SyncMapper.build(records: doc.records, shares: [:])
+    let s = sidebar(snap, "space-fav")
+    #expect(s.favorites.map(\.id) == doc.favorites)
+    #expect(lines(s.tabs, { $0 }) == doc.today.map { "t:" + $0 })
+}

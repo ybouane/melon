@@ -751,6 +751,22 @@ final class CloudSync: ObservableObject {
     /// `record` is the agreed record for a key (after this apply).
     static func applyBrowserRecords(_ changed: [(col: String, id: String, data: [String: Any]?)], to browser: BrowserModel,
                                     order: (String) -> Double?, record: (String) -> [String: Any]? = { _ in nil }) {
+        // Where this Mac has its rows now, as `order` values: what its next scan would push. A move made here that no
+        // scan has taken in yet (the scan waits 1.5 s, a pull can land first) differs from the agreed values, and sorting
+        // by those put the row back where it was: a Favorite dragged here jumped back. Only the records that came in
+        // take their new places; every other row stays where this Mac has it.
+        let incoming = Set(changed.map { "\($0.col)/\($0.id)" })
+        let local = localOrders(browser, agreed: { incoming.contains($0) ? nil : order($0) })
+        // A row that changes group in this apply (a folder that arrived takes back its tab) goes by its agreed value.
+        func group(_ t: TabInfo) -> String {
+            "\(t.spaceId ?? "")|\(t.pinned)|\(t.listPinned)|\(t.folderId?.uuidString ?? "")"
+        }
+        let groupBefore = Dictionary(browser.tabs.map { ($0.id, group($0)) }, uniquingKeysWith: { a, _ in a })
+        let parentBefore = Dictionary(browser.folders.map { ($0.id, "\($0.spaceId ?? "")|\($0.parentId?.uuidString ?? "")") },
+                                      uniquingKeysWith: { a, _ in a })
+        func position(_ key: String, stayed: Bool) -> Double? {
+            incoming.contains(key) || !stayed ? order(key) : local[key] ?? order(key)
+        }
         for c in changed where c.col == "folders" {
             guard let fid = UUID(uuidString: c.id) else { continue }
             if let d = c.data {
@@ -787,9 +803,55 @@ final class CloudSync: ObservableObject {
             }
         }
         var tabOrder: [UUID: Double] = [:], folderOrder: [UUID: Double] = [:]
-        for t in browser.tabs { if let o = order("tabs/\(t.id.uuidString)") { tabOrder[t.id] = o } }
-        for f in browser.folders { if let o = order("folders/\(f.id.uuidString)") { folderOrder[f.id] = o } }
+        for t in browser.tabs {
+            if let o = position(rowKey(t), stayed: groupBefore[t.id] == group(t)) { tabOrder[t.id] = o }
+        }
+        for f in browser.folders {
+            let stayed = parentBefore[f.id] == "\(f.spaceId ?? "")|\(f.parentId?.uuidString ?? "")"
+            if let o = position("folders/\(f.id.uuidString)", stayed: stayed) { folderOrder[f.id] = o }
+        }
         browser.applySyncedOrder(tabOrder: tabOrder, folderOrder: folderOrder)
+    }
+
+    /// A tab's record key (tool tabs have their own collection).
+    static func rowKey(_ t: TabInfo) -> String { "\(t.kind == .tool ? "tooltabs" : "tabs")/\(t.id.uuidString)" }
+
+    /// `order` values for every tab and folder where the browser has it now, group by group (a Space's Favorites, each
+    /// container of its Pinned section, its Today), the way `browserRecords` numbers them: agreed values stay wherever
+    /// they're still in order, rows moved here since get values that fit their new place. Only rows with an agreed value
+    /// get one: a row without (no record yet, a page that never syncs) keeps its slot when the others are sorted, rather
+    /// than a made-up value that could tie with one that just came in.
+    static func localOrders(_ browser: BrowserModel, agreed: (String) -> Double?) -> [String: Double] {
+        var groups: [[String]] = []
+        var spaces: [String?] = []
+        for sid in browser.tabs.map(\.spaceId) + browser.folders.map(\.spaceId) where !spaces.contains(sid) { spaces.append(sid) }
+        for sid in spaces {
+            groups.append(browser.tabs.filter { $0.spaceId == sid && $0.pinned }.map(rowKey))
+            let pool = browser.tabs.filter { $0.spaceId == sid && !$0.pinned }
+            let byId = Dictionary(pool.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            let rank = PinnedOrder.rank(browser.pinnedOrder)
+            var listed = Set<UUID>()
+            func walk(_ parent: UUID?, _ depth: Int) {
+                var line: [String] = [], inner: [UUID] = []
+                for item in browser.pinnedChildren(of: parent, space: sid, pool: pool, rank: rank) where !listed.contains(item.id) {
+                    listed.insert(item.id)
+                    switch item {
+                    case .folder(let f): line.append("folders/\(f.uuidString)"); inner.append(f)
+                    case .tab(let t): if let tab = byId[t] { line.append(rowKey(tab)) }
+                    }
+                }
+                groups.append(line)
+                if depth < 24 { for f in inner { walk(f, depth + 1) } }
+            }
+            walk(nil, 0)
+            groups.append(browser.folders.filter { $0.spaceId == sid && !listed.contains($0.id) }.map { "folders/\($0.id.uuidString)" })
+            groups.append(pool.filter { !listed.contains($0.id) }.map(rowKey))
+        }
+        var out: [String: Double] = [:]
+        for g in groups where !g.isEmpty {
+            for (k, v) in orders(g, agreed: agreed) where agreed(k) != nil && out[k] == nil { out[k] = v }
+        }
+        return out
     }
 
     /// Spaces in their synced order: the ones with an agreed position take the places such Spaces hold, in position

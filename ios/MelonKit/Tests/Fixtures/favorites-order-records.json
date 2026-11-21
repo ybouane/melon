@@ -1,0 +1,159 @@
+{
+  "favorites" : [
+    "00000000-0000-4000-8000-000000000007",
+    "00000000-0000-4000-8000-000000000004",
+    "00000000-0000-4000-8000-000000000009",
+    "00000000-0000-4000-8000-000000000001",
+    "00000000-0000-4000-8000-000000000003",
+    "00000000-0000-4000-8000-000000000005",
+    "00000000-0000-4000-8000-000000000006",
+    "00000000-0000-4000-8000-000000000008",
+    "00000000-0000-4000-8000-000000000002"
+  ],
+  "records" : {
+    "spaces\/space-fav" : {
+      "environment" : {
+        "kind" : "none"
+      },
+      "name" : "Space 0",
+      "order" : 1
+    },
+    "tabs\/00000000-0000-4000-8000-000000000001" : {
+      "order" : 1,
+      "pinned" : true,
+      "spaceId" : "space-fav",
+      "title" : "Fav 1",
+      "url" : "https:\/\/fav1.test\/"
+    },
+    "tabs\/00000000-0000-4000-8000-000000000002" : {
+      "order" : 10,
+      "pinned" : true,
+      "spaceId" : "space-fav",
+      "title" : "Fav 2",
+      "url" : "https:\/\/fav2.test\/"
+    },
+    "tabs\/00000000-0000-4000-8000-000000000003" : {
+      "order" : 3,
+      "pinned" : true,
+      "spaceId" : "space-fav",
+      "title" : "Fav 3",
+      "url" : "https:\/\/fav3.test\/"
+    },
+    "tabs\/00000000-0000-4000-8000-000000000004" : {
+      "order" : 0.25,
+      "pinned" : true,
+      "spaceId" : "space-fav",
+      "title" : "Fav 4",
+      "url" : "https:\/\/fav4.test\/"
+    },
+    "tabs\/00000000-0000-4000-8000-000000000005" : {
+      "order" : 5,
+      "pinned" : true,
+      "spaceId" : "space-fav",
+      "title" : "Fav 5",
+      "url" : "https:\/\/fav5.test\/"
+    },
+    "tabs\/00000000-0000-4000-8000-000000000006" : {
+      "order" : 6,
+      "pinned" : true,
+      "spaceId" : "space-fav",
+      "title" : "Fav 6",
+      "url" : "https:\/\/fav6.test\/"
+    },
+    "tabs\/00000000-0000-4000-8000-000000000007" : {
+      "order" : 0,
+      "pinned" : true,
+      "spaceId" : "space-fav",
+      "title" : "Fav 7",
+      "url" : "https:\/\/fav7.test\/"
+    },
+    "tabs\/00000000-0000-4000-8000-000000000008" : {
+      "order" : 8,
+      "pinned" : true,
+      "spaceId" : "space-fav",
+      "title" : "Fav 8",
+      "url" : "https:\/\/fav8.test\/"
+    },
+    "tabs\/00000000-0000-4000-8000-000000000009" : {
+      "order" : 0.25,
+      "pinned" : true,
+      "spaceId" : "space-fav",
+      "title" : "Fav 9",
+      "url" : "https:\/\/fav9.test\/"
+    },
+    "tabs\/00000000-0000-4000-8000-000000000101" : {
+      "order" : 10,
+      "pinned" : false,
+      "spaceId" : "space-fav",
+      "title" : "Today 1",
+      "url" : "https:\/\/today1.test\/"
+    },
+    "tabs\/00000000-0000-4000-8000-000000000102" : {
+      "order" : 11,
+      "pinned" : false,
+      "spaceId" : "space-fav",
+      "title" : "Today 2",
+      "url" : "https:\/\/today2.test\/"
+    },
+    "tabs\/00000000-0000-4000-8000-000000000103" : {
+      "order" : 12,
+      "pinned" : false,
+      "spaceId" : "space-fav",
+      "title" : "Today 3",
+      "url" : "https:\/\/today3.test\/"
+    },
+    "tabs\/00000000-0000-4000-8000-000000000104" : {
+      "order" : 13,
+      "pinned" : false,
+      "spaceId" : "space-fav",
+      "title" : "Today 4",
+      "url" : "https:\/\/today4.test\/"
+    },
+    "tabs\/00000000-0000-4000-8000-000000000105" : {
+      "order" : 14,
+      "pinned" : false,
+      "spaceId" : "space-fav",
+      "title" : "Today 5",
+      "url" : "https:\/\/today5.test\/"
+    },
+    "tabs\/00000000-0000-4000-8000-000000000106" : {
+      "order" : 15,
+      "pinned" : false,
+      "spaceId" : "space-fav",
+      "title" : "Today 6",
+      "url" : "https:\/\/today6.test\/"
+    },
+    "tabs\/00000000-0000-4000-8000-000000000107" : {
+      "order" : 16,
+      "pinned" : false,
+      "spaceId" : "space-fav",
+      "title" : "Today 7",
+      "url" : "https:\/\/today7.test\/"
+    },
+    "tabs\/00000000-0000-4000-8000-000000000108" : {
+      "order" : 17,
+      "pinned" : false,
+      "spaceId" : "space-fav",
+      "title" : "Today 8",
+      "url" : "https:\/\/today8.test\/"
+    },
+    "tabs\/00000000-0000-4000-8000-000000000109" : {
+      "order" : 18,
+      "pinned" : false,
+      "spaceId" : "space-fav",
+      "title" : "Today 9",
+      "url" : "https:\/\/today9.test\/"
+    }
+  },
+  "today" : [
+    "00000000-0000-4000-8000-000000000101",
+    "00000000-0000-4000-8000-000000000102",
+    "00000000-0000-4000-8000-000000000103",
+    "00000000-0000-4000-8000-000000000104",
+    "00000000-0000-4000-8000-000000000105",
+    "00000000-0000-4000-8000-000000000106",
+    "00000000-0000-4000-8000-000000000107",
+    "00000000-0000-4000-8000-000000000108",
+    "00000000-0000-4000-8000-000000000109"
+  ]
+}
