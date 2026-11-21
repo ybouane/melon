@@ -8,6 +8,10 @@ export interface RemoteClientHandlers {
   serverForSpace?(spaceId: string): Promise<{ client: { call<T>(m: string, p: unknown, o?: { deadlineMs?: number }): Promise<T> }; envId: string; serverId: string; edPub: string; name: string; remoteSpaceId: string } | null>;
   queueRevocation?(envId: string, r: { spaceId: string; edPub?: string }): void;
   pendingRevocations?(): { environmentId: string; name: string; spaceId: string; edPub?: string; at: number }[];
+  /** Account access (docs/ACCOUNT-ACCESS.md): the per-server access key seeds from the shell (null = none). */
+  setAccountAccess?(a: { epoch: number; keys: Record<string, string> } | null): void;
+  /** This machine's own Melon Server, whose account access this device applies directly. */
+  attachLocalServer?(s: { serverId: string; authority: import("./authority.js").DeviceAuthority } | null): void;
   /** This device's identity (signs grants it issues). */
   readonly deviceIdentity?: { id: string; publicKey: string; sign(m: string | Buffer): string; encPrivateKey?: () => Buffer };
   dispose(): void | Promise<void>;

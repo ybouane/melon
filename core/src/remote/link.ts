@@ -78,6 +78,12 @@ export interface EnvRecord {
    *  is released. `runtimeFallback` says why, for the logs. */
   runtimeFlavor?: "node";
   runtimeFallback?: string;
+  /** Found through account access (docs/ACCOUNT-ACCESS.md): no pairing, admitted by the account's access key. */
+  account?: boolean;
+  /** When this device last proved its SSH login to the server (`melon-service auth refresh`). */
+  sshProvenAt?: number;
+  /** Devices removed from the account whose keys are still to be revoked on this server (applied on the next connect). */
+  pendingDeviceRevocations?: string[];
 }
 
 export interface LinkTimings {
@@ -129,7 +135,12 @@ export interface LinkContext {
   downloadRuntime?: (r: ReleasedRuntime) => Promise<string>;
   /** Install a local artifact of the pinned version even when that version is released (runtime development). */
   preferLocalRuntime?: boolean;
+  /** The account's access key for a server (docs/ACCOUNT-ACCESS.md), when this device holds the account keyring. */
+  accountKey?: (serverId: string) => { epoch: number; sign(message: Buffer): string } | null;
 }
+
+/** Refresh the SSH credential proof at least daily while the SSH route works (the server downgrades after 14 days). */
+const SSH_REFRESH_MS = 20 * 3600_000;
 
 export class EnvironmentLink extends EventEmitter<LinkEvents> {
   state: EnvironmentConnectionState = "disconnected";
@@ -167,6 +178,8 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   private failures = 0;
   private wasConnected = false;
   private failbackTimer: NodeJS.Timeout | null = null;
+  private sshRefreshTimer: NodeJS.Timeout | null = null;
+  private sshRefreshTried = 0;
   private onNet = (): void => {
     this.log("info", "network changed; re-probing routes");
     // A link that gave up after transient failures tries again on a new network; a permanent failure waits for the person.
@@ -239,6 +252,8 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     this.nextRetryAt = undefined;
     this.lc.net?.off("change", this.onNet);
     if (this.failbackTimer) clearTimeout(this.failbackTimer);
+    if (this.sshRefreshTimer) clearInterval(this.sshRefreshTimer);
+    this.sshRefreshTimer = null;
     this.wake?.();
     this.client?.close();
     this.client = null;
@@ -381,7 +396,9 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
           this.forceSsh = true;
           continue;
         }
-        if (isPermanentFailure(err)) return this.halt(err, true);
+        // Found through account access and refused: the account may not have turned it on there yet (or a credential
+        // holder hasn't pushed the new key): keep retrying with backoff instead of waiting for the person.
+        if (isPermanentFailure(err) && !(this.rec.account && failureKind(err) === "denied")) return this.halt(err, true);
         // A link that worked before is "reconnecting" (it heals by itself); one that never connected is an error.
         this.setState(this.failures === 0 && !this.client && !this.wasConnected ? "error" : "reconnecting");
       }
@@ -443,6 +460,11 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     this.setState("connected");
     this.log("info", `connected via ${route.kind}`);
     this.armFailback();
+    // Credential holders prove their SSH login at least daily while it works (docs/ACCOUNT-ACCESS.md §4).
+    if (this.rec.sshHost && !this.sshRefreshTimer) {
+      this.sshRefreshTimer = setInterval(() => void this.refreshSshCredentials(), 3600_000);
+      this.sshRefreshTimer.unref?.();
+    }
     await new Promise<void>((resolve) => client.once("close", () => resolve()));
     if (this.client === client) {
       this.client = null;
@@ -477,11 +499,15 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   private newClient(target: LinkTarget, invite?: { id: string; secret: Buffer }): EnvironmentClient {
     if (!this.rec.serverId)
       throw permanent("re-pair", `${this.rec.name} was paired with an older Melon and has no SSH route to pair it again: remove it and pair it again`);
+    // The account's access key, when this device holds the keyring: the server uses it only when it doesn't already
+    // know this device (or its account epoch is stale). Bound to the handshake, useless on replay.
+    const account = this.lc.accountKey?.(this.rec.serverId) ?? undefined;
     return new EnvironmentClient({
       target,
       pin: { serverId: this.rec.serverId, edPub: this.rec.edPub ?? "" },
       device: this.lc.device,
       invite,
+      ...(account ? { account } : {}),
       resumeFromSeq: this.rec.lastSeq,
       epoch: this.rec.epoch,
       clientName: "melon-service",
@@ -521,6 +547,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
       this.rec.edPub = inv.edPub;
     }
     this.rec.devicePublicKey = this.lc.device.publicKey;
+    this.rec.sshProvenAt = Date.now(); // enrolled through our own SSH login: a credential holder again
     this.emit("persist");
     return { id: inv.id, secret: Buffer.from(inv.secret, "base64url") };
   }
@@ -543,6 +570,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     this.emit("persist");
     this.emit("connected", c, gapped());
     void this.upgradeIfBehind(c);
+    void this.refreshSshCredentials();
     // Peer discovery: whichever route we came in on, learn the server's current addresses (a new tunnel name).
     if (this.rec.edPub && this.lc.discovery)
       void c.call<SignedServerEndpoint>("remote.endpoint", {}, { deadlineMs: 10_000 }).then(
@@ -1015,12 +1043,37 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   }
 
   /** Used by the supervisor right after first install: run `melon-service <args>` on the host. */
-  async remote(args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+  async remote(args: string[], opts: Partial<SshOptions> = {}): Promise<{ code: number; stdout: string; stderr: string }> {
     const host = this.rec.sshHost;
     if (!host) throw new RpcError("invalid_params", "not an ssh environment");
-    const o = this.lc.sshOptions();
+    const o = { ...this.lc.sshOptions(), ...opts };
     const plat = (this.plat ??= await detectPlatform(host, o));
     return remoteCli(host, plat, args, o);
+  }
+
+  /**
+   * `melon-service auth refresh --bind <this device's key>` through this device's own SSH login: it still holds
+   * credentials to the host, so the server keeps it a credential holder (docs/ACCOUNT-ACCESS.md §4). At most every 20 h
+   * (tried at most hourly when it fails); never prompts — a device whose SSH login stopped working simply stops
+   * refreshing and the server downgrades it after 14 days.
+   */
+  async refreshSshCredentials(force = false): Promise<boolean> {
+    if (!this.rec.sshHost || this.rec.environmentId.startsWith("pending:")) return false;
+    const now = Date.now();
+    if (!force && (now - (this.rec.sshProvenAt ?? 0) < SSH_REFRESH_MS || now - this.sshRefreshTried < 3600_000)) return false;
+    this.sshRefreshTried = now;
+    try {
+      const r = await this.remote(["auth", "refresh", "--json", "--bind", this.lc.device.publicKey], { promptPassword: false });
+      if (r.code === 0) {
+        this.rec.sshProvenAt = Date.now();
+        this.emit("persist");
+        return true;
+      }
+      this.log("info", r.code === 3 ? "the server doesn't know this device's key yet; it is enrolled again on the next SSH connection" : `couldn't refresh this device's SSH credentials: ${r.stderr.trim().slice(-160) || `exit ${r.code}`}`);
+    } catch (e) {
+      this.log("info", `couldn't refresh this device's SSH credentials: ${(e as Error).message}`);
+    }
+    return false;
   }
 
   summaryRoutes(): RouteStatus[] {

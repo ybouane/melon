@@ -193,10 +193,23 @@ const ED25519_PKCS8_PREFIX = Buffer.from("302e020100300506032b657004220420", "he
  * keyring (seed = HKDF(AK[e], "access\n" ‖ serverId)). The server stores only its public key and admits a device that signs
  * its handshake with it. Null when the keyring lacks that epoch.
  */
-export function accountAccessKey(k: Keyring, serverId: string, epoch = k.epoch): { epoch: number; publicKey: string; sign(m: string | Buffer): string } | null {
+export function accountAccessKey(k: Keyring, serverId: string, epoch = k.epoch): AccountAccessKey | null {
   const ak = k.keys[String(epoch)];
   if (!ak) return null;
-  const seed = hkdf(Buffer.from(ak, "base64url"), `access\n${serverId}`);
+  return accessKeyFromSeed(accountAccessSeed(Buffer.from(ak, "base64url"), serverId), epoch);
+}
+
+export interface AccountAccessKey {
+  epoch: number;
+  publicKey: string;
+  sign(m: string | Buffer): string;
+}
+
+/** seed = HKDF(AK[e], "access\n" ‖ serverId, 32): what a device's shell hands its Core per server (never the keyring). */
+export const accountAccessSeed = (accountKey: Buffer, serverId: string): Buffer => hkdf(accountKey, `access\n${serverId}`);
+
+/** The Ed25519 account access key from its 32-byte seed. */
+export function accessKeyFromSeed(seed: Buffer, epoch: number): AccountAccessKey {
   const priv = createPrivateKey({ key: Buffer.concat([ED25519_PKCS8_PREFIX, seed]), format: "der", type: "pkcs8" });
   const spki = createPublicKey(priv).export({ format: "der", type: "spki" });
   return {
@@ -207,4 +220,4 @@ export function accountAccessKey(k: Keyring, serverId: string, epoch = k.epoch):
 }
 
 /** What an account device signs in ClientHello: bound to this handshake (h2) and this device key. */
-export const accountProofMessage = (h2: Buffer, edPub: string): Buffer => Buffer.concat([Buffer.from("melon-account-access/1\n"), h2, Buffer.from(edPub)]);
+export { accountProofMessage } from "./session.js";

@@ -9,6 +9,10 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { b64u, fromB64u, verifyMessage } from "../remote/crypto.js";
 import { MAX_MESSAGE, NoiseError, XXHandshake, type CipherState, type KeyPair } from "./noise.js";
 
+/** What an account device signs in ClientHello (docs/ACCOUNT-ACCESS.md §3). Kept here (not vault.ts) so the session
+ *  layer doesn't import the vault; vault.ts re-exports it. */
+export const accountProofMessage = (h2: Buffer, edPub: string): Buffer => Buffer.concat([Buffer.from("melon-account-access/1\n"), h2, Buffer.from(edPub)]);
+
 export const PROTOCOL_VERSION = 2;
 export const WS_PATH = "/v2/connect";
 export const WS_SUBPROTOCOL = "melon.v2";
@@ -368,6 +372,8 @@ export interface ClientHello {
   app: string;
   resume?: { connectionId?: string };
   invite?: { id: string; proof: string };
+  /** Account access (docs/ACCOUNT-ACCESS.md): Ed25519(accessPriv[epoch], "melon-account-access/1\n" ‖ h2 ‖ edPub). */
+  account?: { epoch: number; proof: string };
 }
 
 export const inviteProof = (secret: Buffer, h2: Buffer, edPub: string): string =>
@@ -399,6 +405,8 @@ export interface ClientHandshakeOptions {
   pinnedEdPub?: string;
   app: string;
   invite?: { id: string; secret: Buffer };
+  /** This device holds the account's access key for this server: prove it (bound to this handshake and device key). */
+  account?: { epoch: number; sign(message: Buffer): string };
   resume?: ClientHello["resume"];
   timeoutMs?: number;
   channel?: ChannelOptions;
@@ -457,6 +465,7 @@ async function clientHandshakeInner(ws: WireSocket, o: ClientHandshakeOptions): 
     app: o.app,
     resume: o.resume,
     invite: o.invite ? { id: o.invite.id, proof: inviteProof(o.invite.secret, h2, o.identity.edPub) } : undefined,
+    account: o.account ? { epoch: o.account.epoch, proof: o.account.sign(accountProofMessage(h2, o.identity.edPub)) } : undefined,
   };
   ws.send(hs.writeMessage(Buffer.from(canon(hello))));
   const r = hs.finish();

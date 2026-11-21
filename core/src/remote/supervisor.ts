@@ -28,12 +28,14 @@ import type { RemoteClientHandlers } from "./clientHandlers.js";
 import type { EnvironmentClient } from "./connection.js";
 import { CacheDiscovery, type DiscoveryProvider } from "./discovery.js";
 import { parsePairLink } from "./pairlink.js";
-import { CloudDiscovery, accountId as cloudAccountId, registerServer } from "./cloud.js";
-import { leaseKey } from "../secure/vault.js";
+import { CloudDiscovery, accountId as cloudAccountId, listServers, registerServer } from "./cloud.js";
+import { accessKeyFromSeed, leaseKey, type AccountAccessKey } from "../secure/vault.js";
+import type { AccountAccessInfo, DeviceBasis } from "@melon/rpc-protocol";
+import type { DeviceAuthority } from "./authority.js";
 import { loadOrCreateDevice, type DeviceIdentity } from "./device.js";
 import { DEFAULT_TIMINGS, EnvironmentLink, type EnvRecord, type LinkContext, type LinkTimings } from "./link.js";
 import { NetworkWatcher, classifyUrl, defaultPriority } from "./routes.js";
-import { displayFingerprint } from "../secure/session.js";
+import { displayFingerprint, serverIdOf } from "../secure/session.js";
 import { localService } from "./service.js";
 import { sshBin, type SshOptions } from "./ssh.js";
 import { failureKind, isPermanentFailure } from "./failures.js";
@@ -157,6 +159,262 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     }
   }
 
+  // ── account access (docs/ACCOUNT-ACCESS.md) ─────────────────────────────────────────────────────────
+  /**
+   * Per server, the seed of its account access key at the keyring's current epoch — handed over by the shell (which holds
+   * the keyring) with the cloud session. Kept in memory only; never the keyring itself.
+   */
+  private access: { epoch: number; keys: Map<string, Buffer>; stamp: string } | null = null;
+  /** This machine's own Melon Server (local Spaces): its authority is applied directly, as the credential holder. */
+  private localServer: { serverId: string; authority: DeviceAuthority } | null = null;
+  /** Server Space id of each Space last seen, so a deleted Space can still be taken out of account access. */
+  private accessSeen = new Map<string, { server: string; remoteId: string }>();
+  private accessTimer: NodeJS.Timeout | null = null;
+  private accessEnvs = new Map<string, Promise<string | null>>();
+  private unsubBus: (() => void) | null = null;
+
+  attachLocalServer(s: { serverId: string; authority: DeviceAuthority } | null): void {
+    this.localServer = s;
+  }
+
+  accountKeyFor(serverId: string): AccountAccessKey | null {
+    const seed = this.access?.keys.get(serverId);
+    return seed ? accessKeyFromSeed(seed, this.access!.epoch) : null;
+  }
+
+  /** From the shell: the access key seeds of the servers this device may need (`null` = signed out / no keyring). */
+  setAccountAccess(a: { epoch: number; keys: Record<string, string> } | null): void {
+    let next: typeof this.access = null;
+    if (a && Number.isSafeInteger(a.epoch) && a.epoch >= 1 && a.keys && typeof a.keys === "object") {
+      const keys = new Map<string, Buffer>();
+      for (const [sid, k] of Object.entries(a.keys)) {
+        const b = typeof k === "string" ? Buffer.from(k, "base64url") : null;
+        if (b && b.length === 32 && /^ms2_[a-z2-7]{32}$/.test(sid)) keys.set(sid, b);
+      }
+      const stamp = `${a.epoch}|${[...keys.keys()].sort().join(",")}|${[...keys.values()].map((b) => b.toString("base64url")).sort().join(",")}`;
+      next = { epoch: a.epoch, keys, stamp };
+    }
+    if ((next?.stamp ?? "") === (this.access?.stamp ?? "")) return;
+    this.access = next;
+    // A server that refused this device before may admit it now (new key, or account access just arrived).
+    for (const [id, l] of this.links) if (this.recs.get(id)?.account && l.state !== "connected") l.start({ manual: true });
+    this.scheduleAccountAccess(0);
+  }
+
+  /** "Available on all my devices" for a Space: explicit, else on for a Space on a remote server, off for a local folder. */
+  private static accountOn(s: Space): boolean {
+    if (s.sync?.enabled === false) return false;
+    return s.sync?.accountAccess ?? !!(s.folder?.environmentId || s.folder?.ssh);
+  }
+
+  /** The environment record a Space's `environmentId` names: its key, or (account access) the server id it carries. */
+  private envIdOf(id: string | undefined): string | undefined {
+    if (!id) return undefined;
+    if (this.recs.has(id)) return id;
+    return [...this.recs.values()].find((r) => r.serverId === id)?.environmentId;
+  }
+
+  private scheduleAccountAccess(ms = 800): void {
+    if (this.accessTimer) clearTimeout(this.accessTimer);
+    this.accessTimer = setTimeout(() => {
+      this.accessTimer = null;
+      void this.applyAccountAccessAll();
+    }, ms);
+    this.accessTimer.unref?.();
+  }
+
+  private async applyAccountAccessAll(): Promise<void> {
+    await this.applyLocalAccountAccess().catch((e) => logDebug("supervisor", "account access (this Mac)", e));
+    for (const [id, l] of this.links) if (l.state === "connected" && l.client) await this.applyAccountAccess(id, l.client).catch((e) => logDebug("supervisor", `account access on ${this.recs.get(id)?.name}`, e));
+  }
+
+  /** Which of a server's Spaces should be in account access (`on`) and which must not (`off`), as this device sees it. */
+  private async accessPlan(server: string, client?: EnvironmentClient, credential = false): Promise<{ on: Set<string>; off: Set<string> }> {
+    const on = new Set<string>();
+    const off = new Set<string>();
+    const present = new Set<string>();
+    for (const sp of await this.ctx.store.listSpaces()) {
+      const f = sp.folder;
+      const here = server === "local" ? !!f?.path && !f.environmentId && !f.ssh : !!f && (this.envIdOf(f.environmentId) === server || (!!f.ssh && this.recs.get(server)?.sshHost === f.ssh));
+      if (!here) continue;
+      present.add(sp.id);
+      const copy = sp.sync?.origin === "remote";
+      let rid = server === "local" ? sp.id : f?.remoteSpaceId;
+      const want = EnvironmentSupervisor.accountOn(sp);
+      // A credential holder makes sure the Space exists on the server before listing it.
+      if (!rid && want && credential && client && !copy) rid = await this.ensureRemoteSpace(server, sp, client).catch(() => undefined);
+      if (!rid) continue;
+      this.accessSeen.set(sp.id, { server, remoteId: rid });
+      if (copy) {
+        // A copy speaks for the account only when someone switched it off explicitly (its owner, through the record).
+        if (sp.sync?.enabled !== false && sp.sync?.accountAccess === false) off.add(rid);
+        else if (want && credential) on.add(rid);
+        continue;
+      }
+      (want ? on : off).add(rid);
+    }
+    // Deleted here since: out of account access too.
+    for (const [sid, v] of [...this.accessSeen]) {
+      if (v.server !== server || present.has(sid)) continue;
+      if (!on.has(v.remoteId)) off.add(v.remoteId);
+      this.accessSeen.delete(sid);
+    }
+    for (const x of on) off.delete(x);
+    return { on, off };
+  }
+
+  private static nextSpaces(cur: AccountAccessInfo | null, plan: { on: Set<string>; off: Set<string> }): string[] {
+    return [...new Set([...(cur?.spaces ?? []).filter((x) => !plan.off.has(x)), ...plan.on])];
+  }
+  private static sameSet = (a: string[], b: string[]): boolean => a.length === b.length && a.every((x) => b.includes(x));
+
+  /** This Mac's own server: it is the only credential holder for its local Spaces. */
+  private async applyLocalAccountAccess(): Promise<void> {
+    const ls = this.localServer;
+    if (!ls) return;
+    const key = this.accountKeyFor(ls.serverId);
+    const cur = ls.authority.accountAccess();
+    if (!cur && !key) return;
+    const plan = await this.accessPlan("local");
+    const next = EnvironmentSupervisor.nextSpaces(cur, plan);
+    if (!next.length) {
+      if (cur) ls.authority.clearAccountAccess({ kind: "local" });
+      return;
+    }
+    if (!key) {
+      // Signed out / no keyring: this Mac can still take Spaces out, never add or re-key.
+      if (cur && !EnvironmentSupervisor.sameSet(next.filter((x) => cur.spaces.includes(x)), cur.spaces))
+        ls.authority.setAccountAccess({ epoch: cur.epoch, accessPub: cur.accessPub, spaces: next.filter((x) => cur.spaces.includes(x)) }, { kind: "local" });
+      return;
+    }
+    if (cur && cur.epoch > key.epoch) return; // this Mac's keyring is behind; another device already moved on
+    if (!cur || cur.epoch !== key.epoch || cur.accessPub !== key.publicKey || !EnvironmentSupervisor.sameSet(next, cur.spaces))
+      ls.authority.setAccountAccess({ epoch: key.epoch, accessPub: key.publicKey, spaces: next }, { kind: "local" });
+  }
+
+  /**
+   * Bring a remote server's account access in line with this device's Spaces (docs/ACCOUNT-ACCESS.md §5): a credential
+   * holder sets it (and re-keys it after a rotation); any other device only takes out Spaces switched off. Runs on every
+   * connect, so a change made while the server was unreachable is applied on first contact.
+   */
+  private async applyAccountAccess(envId: string, c: EnvironmentClient): Promise<void> {
+    const rec = this.recs.get(envId);
+    if (!rec?.serverId || c.closed) return;
+    let g: { access: AccountAccessInfo | null; caller: { basis: DeviceBasis; credential: boolean } };
+    try {
+      g = await c.call("account.access.get", {}, { deadlineMs: 15_000 });
+    } catch (e) {
+      if ((e as RpcError).code === "not_found") return; // an older Melon Server: no account access there yet
+      throw e;
+    }
+    const cur = g.access;
+    // Nothing to do without the account's key, unless account access is on there and may need narrowing.
+    if (!cur && !this.accountKeyFor(rec.serverId)) return;
+    const plan = await this.accessPlan(envId, c, g.caller.credential && !!this.accountKeyFor(rec.serverId));
+    if (g.caller.credential) {
+      const key = this.accountKeyFor(rec.serverId);
+      const next = EnvironmentSupervisor.nextSpaces(cur, plan);
+      if (!next.length) {
+        if (cur) await c.call("account.access.clear", {});
+        return;
+      }
+      if (!key || (cur && cur.epoch > key.epoch)) {
+        const narrowed = cur ? next.filter((x) => cur.spaces.includes(x)) : [];
+        if (cur && !EnvironmentSupervisor.sameSet(narrowed, cur.spaces))
+          await c.call("account.access.set", { epoch: cur.epoch, accessPub: cur.accessPub, spaces: narrowed });
+        return;
+      }
+      if (!cur || cur.epoch !== key.epoch || cur.accessPub !== key.publicKey || !EnvironmentSupervisor.sameSet(next, cur.spaces))
+        await c.call("account.access.set", { epoch: key.epoch, accessPub: key.publicKey, spaces: next });
+      return;
+    }
+    if (!cur) return;
+    const next = cur.spaces.filter((x) => !plan.off.has(x));
+    if (next.length === cur.spaces.length) return;
+    await c.call("account.access.remove", { spaces: cur.spaces.filter((x) => plan.off.has(x)) });
+  }
+
+  /**
+   * A synced Space on a server this device never paired with: find it through account access. The server id comes from
+   * the Space's encrypted record; its key from Melon Cloud's server list, accepted only when it derives that id; its
+   * address from the (sealed) lease. No grant and no other device are needed.
+   */
+  private ensureAccountEnv(serverId: string): Promise<string | null> {
+    const known = this.envIdOf(serverId);
+    if (known) return Promise.resolve(known);
+    if (!this.accountKeyFor(serverId) || !this.cloud) return Promise.resolve(null);
+    let p = this.accessEnvs.get(serverId);
+    if (p) return p;
+    p = (async () => {
+      const c = this.cloud!;
+      const s = (await listServers(c.base, c.token)).find((x) => x.serverId === serverId);
+      if (!s) return null;
+      if (serverIdOf(s.edPub) !== serverId) throw new RpcError("environment_mismatch", "Melon Cloud gave a key that isn't this server's");
+      const rec: EnvRecord = {
+        environmentId: serverId,
+        serverId,
+        edPub: s.edPub,
+        name: s.name || "Melon Server",
+        fingerprint: displayFingerprint(s.edPub),
+        deviceId: "",
+        devicePublicKey: this.device.publicKey,
+        routes: [],
+        createdAt: Date.now(),
+        account: true,
+      };
+      this.recs.set(serverId, rec);
+      this.save();
+      if (s.lease) this.discovery.offer(s.edPub, s.lease);
+      return serverId;
+    })().finally(() => this.accessEnvs.delete(serverId));
+    this.accessEnvs.set(serverId, p);
+    return p;
+  }
+
+  /** A device left the account (vault rotation): revoke its key on every server this device manages. */
+  async accountDeviceRemoved(edPub: string): Promise<{ revoked: string[]; pending: string[] }> {
+    if (typeof edPub !== "string" || Buffer.from(edPub, "base64url").length !== 32) throw new RpcError("invalid_params", "edPub must be a raw Ed25519 key");
+    const out = { revoked: [] as string[], pending: [] as string[] };
+    const ls = this.localServer;
+    if (ls) {
+      const row = ls.authority.byKey(edPub);
+      if (row) {
+        ls.authority.revoke(row.deviceId, "local");
+        out.revoked.push(ls.serverId);
+      }
+    }
+    for (const [id, rec] of this.recs) {
+      if (rec.account) continue; // not a server this device manages
+      rec.pendingDeviceRevocations = [...new Set([...(rec.pendingDeviceRevocations ?? []), edPub])];
+      const c = this.links.get(id)?.client;
+      if (c && !c.closed && (await this.flushDeviceRevocations(id, c))) out.revoked.push(rec.serverId ?? id);
+      else if (rec.pendingDeviceRevocations?.length) out.pending.push(rec.serverId ?? id);
+    }
+    this.save();
+    return out;
+  }
+
+  private async flushDeviceRevocations(envId: string, c: EnvironmentClient): Promise<boolean> {
+    const rec = this.recs.get(envId);
+    if (!rec?.pendingDeviceRevocations?.length) return true;
+    try {
+      const devices = await c.call<{ deviceId: string; publicKey: string; revokedAt?: number }[]>("devices.list", {});
+      for (const k of rec.pendingDeviceRevocations) for (const d of devices) if (d.publicKey === k && !d.revokedAt) await c.call("devices.revoke", { deviceId: d.deviceId });
+      rec.pendingDeviceRevocations = undefined;
+      this.save();
+      return true;
+    } catch (e) {
+      // Not allowed to manage devices there (no credentials): the new account key already keeps the removed device out.
+      if ((e as RpcError).code === "permission_denied") {
+        rec.pendingDeviceRevocations = undefined;
+        this.save();
+        return false;
+      }
+      logDebug("supervisor", `revoking a removed device on ${rec.name} still failing`, e);
+      return false;
+    }
+  }
+
   constructor(
     private ctx: CoreContext,
     private opts: SupervisorOptions = {},
@@ -183,8 +441,13 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       downloadRuntime: (r) => downloadRuntime(r, join(ctx.config.home, "runtimes", "cache")),
       // Runtime development: install the local build even when its version is also released.
       preferLocalRuntime: process.env.MELON_RUNTIME_SOURCE === "local" || !!process.env.MELON_RUNTIME_DIR,
+      accountKey: (sid) => this.accountKeyFor(sid),
     };
     this.load();
+    // "Available on all my devices" changed (here, or synced in from another device): apply it to the servers.
+    this.unsubBus = ctx.bus.subscribe((event) => {
+      if (event === "space.updated" || event === "space.removed") this.scheduleAccountAccess();
+    });
   }
 
   // ── persistence ──────────────────────────────────────────────────────────────────────────────────
@@ -297,10 +560,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     for (const sp of await this.ctx.store.listSpaces()) {
       const f = sp.folder;
       if (!f?.ssh && !f?.environmentId) continue;
-      const envId =
-        f.environmentId && this.recs.has(f.environmentId)
-          ? f.environmentId
-          : [...this.recs.values()].find((r) => f.ssh && r.sshHost === f.ssh)?.environmentId;
+      const envId = this.envIdOf(f.environmentId) ?? [...this.recs.values()].find((r) => f.ssh && r.sshHost === f.ssh)?.environmentId;
       let st: SpaceConnection;
       if (this.manual.has(sp.id)) st = { spaceId: sp.id, host: f.ssh, environmentId: envId, via: envId ? "environment" : "ssh", state: "disconnected", since: 0 };
       else if (envId) {
@@ -429,6 +689,8 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   private async onConnected(envId: string, client: EnvironmentClient, gap: boolean): Promise<void> {
     void this.syncServerDiscovery(envId);
     void this.flushRevocations(envId, client);
+    void this.flushDeviceRevocations(envId, client);
+    void this.applyAccountAccess(envId, client).catch((e) => logDebug("supervisor", `account access on ${this.recs.get(envId)?.name}`, e));
     // Rebuild ownership maps and resynchronise: after a gap (or a Core restart) re-announce agent runs so views refetch.
     try {
       await this.rebuildReverse(envId);
@@ -574,6 +836,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         fingerprint: displayFingerprint(inv.edPub),
         deviceId: "",
         devicePublicKey: this.device.publicKey,
+        sshProvenAt: Date.now(),
       };
       l.off("step", step);
       await l.stop();
@@ -754,7 +1017,12 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   private async envForSpace(space: Space): Promise<string | null> {
     const f = space.folder;
     if (!f) return null;
-    if (f.environmentId) return this.recs.has(f.environmentId) ? f.environmentId : null;
+    if (f.environmentId) {
+      const known = this.envIdOf(f.environmentId);
+      if (known) return known;
+      // A server this device never paired with (a Space synced from another device): account access, if it's on.
+      return f.environmentId.startsWith("ms2_") ? this.ensureAccountEnv(f.environmentId) : null;
+    }
     if (!f.ssh) return null;
     // Legacy SSH Space: map (once) to the environment bootstrapped for that host, then remember it.
     const host = f.ssh;
@@ -801,7 +1069,21 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     return id;
   }
 
-  private async ensureRemoteSpace(envId: string, space: Space, client: EnvironmentClient): Promise<string> {
+  /** One lookup/creation per Space at a time (a tool call and the account access pass can ask at once). */
+  private remoteSpaceInflight = new Map<string, Promise<string>>();
+  private ensureRemoteSpace(envId: string, space: Space, client: EnvironmentClient): Promise<string> {
+    const k = `${envId}:${space.id}`;
+    let p = this.remoteSpaceInflight.get(k);
+    if (!p) {
+      p = this.ensureRemoteSpaceNow(envId, space, client).finally(() => this.remoteSpaceInflight.delete(k));
+      this.remoteSpaceInflight.set(k, p);
+    }
+    return p;
+  }
+
+  private async ensureRemoteSpaceNow(envId: string, space0: Space, client: EnvironmentClient): Promise<string> {
+    // Re-read: another caller may have just bound it.
+    const space = (await this.ctx.store.getSpace(space0.id)) ?? space0;
     const f = space.folder!;
     if (f.remoteSpaceId && f.environmentId === envId) {
       this.reverse.set(`${envId}:${f.remoteSpaceId}`, space.id);
@@ -1017,12 +1299,15 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       "remote.deviceIdentity": () => ({ clientId: this.device.id, publicKey: this.device.publicKey, encPublicKey: this.device.encPublicKey, name: this.device.name, ...(this.device.regenerated ? { regenerated: this.device.regenerated } : {}) }),
       "remote.acceptIdentity": ({ environmentId, edPub }: { environmentId: string; edPub: string }) => this.acceptIdentity(environmentId, edPub),
       "remote.forwardPort": ({ spaceId, remotePort, localPort }) => this.forwardPort(spaceId, remotePort, localPort),
+      "remote.accountDeviceRemoved": ({ edPub }) => this.accountDeviceRemoved(edPub),
       "remote.unforwardPort": ({ spaceId, localPort }) => this.unforwardPort(spaceId, localPort),
     };
   }
 
   async dispose(): Promise<void> {
     if (this.probeTimer) clearInterval(this.probeTimer);
+    if (this.accessTimer) clearTimeout(this.accessTimer);
+    this.unsubBus?.();
     this.net?.stop();
     for (const k of [...this.forwards.keys()]) {
       const [s, p] = k.split(":");

@@ -95,6 +95,8 @@ export interface ConnectOptions {
   device: DeviceIdentity;
   /** First contact through an invitation (QR / link / SSH bootstrap). */
   invite?: { id: string; secret: Buffer };
+  /** The account's access key for this server (docs/ACCOUNT-ACCESS.md): proven in the handshake. */
+  account?: { epoch: number; sign(message: Buffer): string };
   resumeFromSeq?: number;
   epoch?: string;
   connectTimeoutMs?: number;
@@ -171,6 +173,7 @@ export class EnvironmentClient extends EventEmitter<ClientEvents> {
         pinnedEdPub: this.o.pin.edPub || undefined,
         app: this.o.app ?? "melon-service",
         invite: this.o.invite,
+        account: this.o.account,
         timeoutMs: timeout,
       });
       let welcome: Record<string, unknown> = s.status;

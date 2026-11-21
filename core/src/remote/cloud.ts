@@ -118,3 +118,11 @@ export async function unregisterServer(base: string, userToken: string, serverId
 export async function accountId(base: string, userToken: string, f: typeof fetch = fetch): Promise<string> {
   return (await api<{ account: { id: string } }>(base, "GET", "/v1/account", userToken, undefined, f)).account.id;
 }
+
+/** The servers registered to the signed-in account (`GET /v1/servers`): what an account device needs to find a server it
+ *  has never paired with. `edPub` is checked against the server id by the caller (the id comes from the encrypted Space
+ *  record, so Melon Cloud can't substitute a key). */
+export async function listServers(base: string, userToken: string, f: typeof fetch = fetch): Promise<{ serverId: string; name?: string; edPub: string; lease: SignedServerEndpoint | null }[]> {
+  const j = await api<{ servers?: { serverId: string; name?: string; edPub: string; lease?: SignedServerEndpoint | null }[] }>(base, "GET", "/v1/servers", userToken, undefined, f);
+  return (j.servers ?? []).filter((s) => typeof s?.serverId === "string" && typeof s.edPub === "string").map((s) => ({ ...s, lease: s.lease ?? null }));
+}
