@@ -27,7 +27,7 @@
     "folders\/0E947583-6922-59D8-BAAC-6B9DC0C45A58" : {
       "collapsed" : true,
       "name" : "Empty",
-      "order" : 11,
+      "order" : 6,
       "spaceId" : "space-work"
     },
     "folders\/1F9F6C5F-B348-57B3-948F-3E29D0E5E47E" : {
@@ -45,7 +45,7 @@
     "folders\/3882E4AD-08FE-5F6E-A673-1A3FC0CE9017" : {
       "collapsed" : true,
       "name" : "Nested",
-      "order" : 6,
+      "order" : 11,
       "parentId" : "8B66FEE8-CFC8-5FAD-956D-BB6DF4CBEAA3",
       "spaceId" : "space-work"
     },
@@ -72,7 +72,7 @@
     },
     "tabs\/0B169862-F126-5F75-BA28-BF7874D2C58B" : {
       "folderId" : "3882E4AD-08FE-5F6E-A673-1A3FC0CE9017",
-      "order" : 7,
+      "order" : 13,
       "pinned" : false,
       "spaceId" : "space-work",
       "title" : "N2",
@@ -80,7 +80,7 @@
     },
     "tabs\/1CEFF458-3FE2-5340-AD3A-9EC8B6673BEF" : {
       "folderId" : "1F9F6C5F-B348-57B3-948F-3E29D0E5E47E",
-      "order" : 2,
+      "order" : 3,
       "pinned" : false,
       "spaceId" : "space-home",
       "title" : "Inside",
@@ -89,7 +89,7 @@
     "tabs\/2D3C9280-4B38-54C7-A373-ADF011427285" : {
       "customTitle" : "Renamed",
       "folderId" : "8B66FEE8-CFC8-5FAD-956D-BB6DF4CBEAA3",
-      "order" : 9,
+      "order" : 12,
       "pinned" : false,
       "spaceId" : "space-work",
       "title" : "Renamed",
@@ -97,7 +97,7 @@
     },
     "tabs\/4DE5F16F-FC65-5060-9146-EBE75B4A8665" : {
       "folderId" : "3882E4AD-08FE-5F6E-A673-1A3FC0CE9017",
-      "order" : 8,
+      "order" : 14,
       "pinned" : false,
       "spaceId" : "space-work",
       "title" : "N1",
@@ -112,7 +112,7 @@
     },
     "tabs\/8B00AE0F-558F-5143-A9D2-50283ADC82B7" : {
       "listPinned" : true,
-      "order" : 3,
+      "order" : 2,
       "pinned" : false,
       "spaceId" : "space-home",
       "title" : "Below",
@@ -120,7 +120,7 @@
     },
     "tabs\/90A92906-2382-5CCB-A1FF-648BA5DE5C4E" : {
       "folderId" : "8B66FEE8-CFC8-5FAD-956D-BB6DF4CBEAA3",
-      "order" : 5,
+      "order" : 10,
       "pinned" : false,
       "spaceId" : "space-work",
       "title" : "B in folder",
@@ -135,7 +135,7 @@
     },
     "tabs\/351EBA81-7FC6-5E8D-A60C-F8A466C863A9" : {
       "listPinned" : true,
-      "order" : 14,
+      "order" : 9,
       "pinned" : false,
       "spaceId" : "space-work",
       "title" : "Last",
@@ -157,7 +157,7 @@
     },
     "tabs\/68053ACA-1D0B-5677-8CA8-B3D10608A298" : {
       "listPinned" : true,
-      "order" : 10,
+      "order" : 5,
       "pinned" : false,
       "spaceId" : "space-work",
       "title" : "A second",
@@ -180,7 +180,7 @@
     },
     "tabs\/B9EFE7D7-E449-5676-9072-4B97BD1B0C51" : {
       "listPinned" : true,
-      "order" : 13,
+      "order" : 8,
       "pinned" : false,
       "spaceId" : "space-work",
       "title" : "S2",
@@ -188,7 +188,7 @@
     },
     "tabs\/DA122540-C2D5-53FF-9C7D-4FF340F18842" : {
       "listPinned" : true,
-      "order" : 12,
+      "order" : 7,
       "pinned" : false,
       "spaceId" : "space-work",
       "title" : "S1",

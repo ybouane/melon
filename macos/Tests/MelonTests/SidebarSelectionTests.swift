@@ -220,7 +220,7 @@ final class SidebarSelectionTests: XCTestCase {
         }, to: .pinned(parent: f, before: t["F1"]!))
         XCTAssertEqual(layout(m), "{} F[P1 T1 T5 F1 F2] | T2 T3 T4")
         let recs = CloudSync.browserRecords(m, space: "s", toolsSync: false, splitsSync: false,
-                                            orders: { CloudSync.orders($0, agreed: { _ in nil }) }, prior: { _ in nil })
+                                            agreed: { _ in nil }, prior: { _ in nil })
         func rec(_ n: String) throws -> [String: Any] { try XCTUnwrap(CloudSync.object(recs["tabs/\(t[n]!.uuidString)"])) }
         for n in ["P1", "T1", "T5"] {
             XCTAssertEqual(try rec(n)["folderId"] as? String, f.uuidString)
@@ -241,7 +241,7 @@ final class SidebarSelectionTests: XCTestCase {
                                          "order": 3.0, "folderId": unknown.uuidString])
         m.moveTabs([t["T2"]!, t["T3"]!], to: .today(before: nil))
         let recs = CloudSync.browserRecords(m, space: "s", toolsSync: false, splitsSync: false,
-                                            orders: { CloudSync.orders($0, agreed: { _ in nil }) },
+                                            agreed: { _ in nil },
                                             prior: { $0 == key ? CloudSync.object(prior) : nil })
         XCTAssertEqual(CloudSync.object(recs[key])?["folderId"] as? String, unknown.uuidString)
     }

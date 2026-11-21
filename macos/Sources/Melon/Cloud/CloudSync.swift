@@ -196,6 +196,8 @@ final class CloudSync: ObservableObject {
     }
 
     private var keyring: Keyring? { CloudVault.shared.keyring }
+    /// Per tab record, the address this Mac's tab had at the last scan (see `browserRecords`).
+    private var localSeen: [String: String] = [:]
     private var legacyMerged = false
 
     private func push() async throws {
@@ -359,6 +361,9 @@ final class CloudSync: ObservableObject {
         for (key, rec) in state.base where rec.data != nil && snap[key] == nil {
             // History, extensions and passwords say for themselves which missing records really are gone.
             if SyncExtras.collections.contains(Self.split(key).0), !extras.covers(key, Self.object(rec.data)) { continue }
+            // Another device's tool tabs and split layouts never become tabs here: missing from this Mac is how they
+            // always look, not a deletion. Only their own device removes them.
+            if !Self.ownsWhenMissing(key, hlc: rec.hlc, device: CloudAccount.shared.session?.deviceId ?? "local") { continue }
             // A Space whose sync was switched off leaves quietly: its copies elsewhere are the user's call (keep/remove).
             if let sid = spaceOf(key, rec), model?.spaces.contains(where: { $0.id == sid }) == true, !isSynced(sid) {
                 state.base[key] = nil; state.outbox[key] = nil; changed = true
@@ -415,33 +420,39 @@ final class CloudSync: ObservableObject {
         }
 
         for sid in spaceIds {
-            out.merge(Self.browserRecords(browser, space: sid, toolsSync: toolsSync, splitsSync: splitsSync, orders: orders,
-                                          prior: { Self.object(self.state.base[$0]?.data) })) { a, _ in a }
+            out.merge(Self.browserRecords(browser, space: sid, toolsSync: toolsSync, splitsSync: splitsSync, agreed: baseOrder,
+                                          prior: { Self.object(self.state.base[$0]?.data) }, seen: &localSeen)) { a, _ in a }
         }
         return out
     }
 
-    /// One Space's folders, tabs, tool tabs and split layouts as records, with `order` values from `orders` (see
-    /// `orders(_:agreed:)`) in sidebar order.
-    /// `prior` is the agreed record for a key (what this Mac last pushed or pulled).
+    /// One Space's folders, tabs, tool tabs and split layouts as records.
+    ///
+    /// `agreed` is a key's agreed `order`, `prior` its agreed record (what this Mac last pushed or pulled). `seen` holds,
+    /// per tab, the address this Mac's own tab had at the previous call: a record takes this Mac's address and title only
+    /// when the tab navigated HERE since then. Everything else (another device's address or title, a title that changed on
+    /// its own like an unread count, a field this Mac doesn't keep such as a split it never received) stays as agreed, so
+    /// two devices never push each other's records back and forth. That ping-pong kept rewriting busy pages' records
+    /// (two Macs with the same Favorites loaded) with each device's `order` values, and a stale one could win over a move
+    /// made on the other Mac: the Favorites reordered on their own.
     static func browserRecords(_ browser: BrowserModel, space sid: String, toolsSync: Bool, splitsSync: Bool,
-                               orders: ([String]) -> [String: Double],
-                               prior: (String) -> [String: Any]? = { _ in nil }) -> [String: String] {
+                               agreed: (String) -> Double?,
+                               prior: (String) -> [String: Any]? = { _ in nil },
+                               seen: inout [String: String]) -> [String: String] {
         var out: [String: String] = [:]
         let fs = browser.folders.filter { $0.spaceId == sid }
+        func isWeb(_ u: String) -> Bool { let s = URL(string: u)?.scheme; return s == "https" || s == "http" }
+        // A web tab showing something else for now (an error page, a PDF viewer, a blank page while it starts) keeps
+        // its record as agreed rather than leaving it out, which would delete it on every device.
         let ts = browser.tabs.filter { t in
-            guard t.spaceId == sid, t.kind == .web, !t.incognito, let s = URL(string: t.url)?.scheme else { return false }
-            return s == "https" || s == "http"
+            guard t.spaceId == sid, t.kind == .web, !t.incognito else { return false }
+            return isWeb(t.url) || prior("tabs/\(t.id.uuidString)") != nil
         }
         // Tool tabs travel only to clients that know them (the phone opens the same terminal/agent/files live).
         let tools = toolsSync ? browser.tabs.filter { t in
             guard t.spaceId == sid, t.kind == .tool, !t.incognito, let k = t.toolKind ?? BrowserModel.toolKind(for: t.url) else { return false }
             return !["screenshot", "videostudio"].contains(k)
         } : []
-        let toolIds = Set(tools.map(\.id))
-        // One sequence for the whole sidebar, top to bottom: the Favorites, the Pinned section as shown (folders and tabs
-        // mix there, a folder's contents right after it), then Today with web and tool tabs as they sit. Sorting a
-        // Space's records by `order` gives its sidebar back, on the phone too.
         var kinds: [UUID: String] = [:]
         for t in ts { kinds[t.id] = "tabs" }
         for t in tools { kinds[t.id] = "tooltabs" }
@@ -455,38 +466,58 @@ final class CloudSync: ObservableObject {
             if let p = prior("tabs/\(t.id.uuidString)"), let f = (p["folderId"] as? String).flatMap(UUID.init(uuidString:)),
                !folderIds.contains(f) { waiting[t.id] = p }
         }
-        var keys: [String] = [], listed = Set<UUID>(waiting.keys)
+        // The sidebar's lines, top to bottom, in groups whose rows are ordered among themselves only: the Favorites, each
+        // container of the Pinned section (folders and tabs mix there), then Today with web and tool tabs as they sit.
+        // Within a group the `order` values follow the rows; across groups they don't have to (see `groupedOrders`).
+        var groups: [[String]] = [], listed = Set<UUID>(waiting.keys)
+        var favorites: [String] = []
         for t in browser.tabs where t.spaceId == sid && t.pinned {
-            if let k = key(t.id) { keys.append(k); listed.insert(t.id) }
+            if let k = key(t.id) { favorites.append(k); listed.insert(t.id) }
         }
+        groups.append(favorites)
         let rank = PinnedOrder.rank(browser.pinnedOrder), pool = browser.tabs.filter { $0.spaceId == sid && !$0.pinned }
         func walk(_ parent: UUID?, _ depth: Int) {
+            var line: [String] = [], inner: [UUID] = []
             for item in browser.pinnedChildren(of: parent, space: sid, pool: pool, rank: rank) where !listed.contains(item.id) {
                 listed.insert(item.id)
                 switch item {
-                case .folder(let f): keys.append("folders/\(f.uuidString)"); if depth < 24 { walk(f, depth + 1) }
-                case .tab(let t): if let k = key(t) { keys.append(k) }
+                case .folder(let f): line.append("folders/\(f.uuidString)"); inner.append(f)
+                case .tab(let t): if let k = key(t) { line.append(k) }
                 }
             }
+            groups.append(line)
+            if depth < 24 { for f in inner { walk(f, depth + 1) } }
         }
         walk(nil, 0)
-        for f in fs where !listed.contains(f.id) { keys.append("folders/\(f.id.uuidString)") }
-        for t in browser.tabs where t.spaceId == sid && !listed.contains(t.id) { if let k = key(t.id) { keys.append(k) } }
-        let order = orders(keys)
+        groups.append(fs.filter { !listed.contains($0.id) }.map { "folders/\($0.id.uuidString)" })
+        groups.append(browser.tabs.filter { $0.spaceId == sid && !listed.contains($0.id) }.compactMap { key($0.id) })
+        let order = groupedOrders(groups, agreed: agreed)
+
         for f in fs {
             var d: [String: Any] = ["spaceId": sid, "name": f.name, "collapsed": f.collapsed, "order": order["folders/\(f.id.uuidString)"]!]
             if let p = f.parentId { d["parentId"] = p.uuidString }
             out["folders/\(f.id.uuidString)"] = Self.canonical(d)
         }
         for t in ts {
+            let k = "tabs/\(t.id.uuidString)", p = prior(k)
             var d: [String: Any] = ["spaceId": sid, "url": t.url, "title": t.title, "pinned": t.pinned,
-                                    "order": order["tabs/\(t.id.uuidString)"] ?? (waiting[t.id]?["order"] as? Double) ?? 0]
+                                    "order": order[k] ?? (waiting[t.id]?["order"] as? Double) ?? 0]
+            // The page: this Mac's when the tab navigated here since the last time, else as agreed.
+            let mine = t.url
+            let changedHere = isWeb(t.url) && seen[k].map { $0 != mine } ?? (p == nil)
+            if isWeb(t.url) { seen[k] = mine }
+            if let p, !changedHere {
+                if let u = p["url"] { d["url"] = u }
+                if let ti = p["title"] { d["title"] = ti }
+            }
             if let f = t.folderId { d["folderId"] = f.uuidString }
             if t.listPinned { d["listPinned"] = true }
             if let f = waiting[t.id]?["folderId"] { d["folderId"] = f }
             if let c = t.customTitle, !c.isEmpty { d["customTitle"] = c }
             if toolsSync, let g = t.splitId { d["splitId"] = g.uuidString }
-            out["tabs/\(t.id.uuidString)"] = Self.canonical(d)
+            // A split this Mac never received (it doesn't rebuild other devices' splits) stays as agreed.
+            else if t.splitId == nil, let g = p?["splitId"] { d["splitId"] = g }
+            out[k] = Self.canonical(d)
         }
         for t in tools {
             let kind = t.toolKind ?? BrowserModel.toolKind(for: t.url) ?? "terminal"
@@ -514,6 +545,39 @@ final class CloudSync: ObservableObject {
                 if let f = l?.fractions { d["fractions"] = f }
                 out["splits/\(gid.uuidString)"] = Self.canonical(d)
             }
+        }
+        return out
+    }
+
+    /// Whether this Mac may read a record missing from its snapshot as deleted: always, except tool tabs and split
+    /// layouts last written by another device (this Mac doesn't make them into tabs, so they're never in its snapshot).
+    static func ownsWhenMissing(_ key: String, hlc: String, device: String) -> Bool {
+        let col = split(key).0
+        guard col == "tooltabs" || col == "splits" else { return true }
+        return hlc.hasSuffix("-" + device)
+    }
+
+    /// The same with nothing seen before (every page as agreed where a record exists).
+    static func browserRecords(_ browser: BrowserModel, space sid: String, toolsSync: Bool, splitsSync: Bool,
+                               agreed: (String) -> Double?, prior: (String) -> [String: Any]? = { _ in nil }) -> [String: String] {
+        var seen: [String: String] = [:]
+        return browserRecords(browser, space: sid, toolsSync: toolsSync, splitsSync: splitsSync, agreed: agreed, prior: prior, seen: &seen)
+    }
+
+    /// `order` values for the sidebar's groups of rows (`browserRecords`). Inside a group, agreed values stay wherever
+    /// they're still in order (`orders(_:agreed:)`); a group without any agreed value is numbered after everything
+    /// before it, so a first push is in sidebar order top to bottom. Only the order inside a group is checked: a device
+    /// that lays the groups out differently (an older Melon put the Favorites after the Pinned section and tool tabs
+    /// after web tabs) is never "corrected" back and forth.
+    static func groupedOrders(_ groups: [[String]], agreed: (String) -> Double?) -> [String: Double] {
+        var out: [String: Double] = [:]
+        var top = 0.0
+        for g in groups where !g.isEmpty {
+            let o = g.contains(where: { agreed($0) != nil })
+                ? orders(g, agreed: agreed)
+                : Dictionary(g.enumerated().map { ($1, top + Double($0 + 1)) }, uniquingKeysWith: { a, _ in a })
+            out.merge(o) { a, _ in a }
+            top = max(top, o.values.max() ?? top)
         }
         return out
     }

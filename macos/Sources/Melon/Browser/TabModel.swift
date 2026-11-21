@@ -2384,6 +2384,12 @@ extension BrowserModel {
         persistSession()
     }
 
+    /// What a tab's page reports (address and title), as the engine would: for tests of what sync does with it.
+    func setPageForTesting(_ id: UUID, url: String, title: String) {
+        guard let i = tabs.firstIndex(where: { $0.id == id }) else { return }
+        tabs[i].url = url; tabs[i].title = title
+    }
+
     /// A page's title, for a sleeping tab that was saved without one (an imported bookmark named from its page).
     func setTitle(_ title: String, forUntitled id: UUID) {
         guard let i = tabs.firstIndex(where: { $0.id == id }), hosts[id] == nil,

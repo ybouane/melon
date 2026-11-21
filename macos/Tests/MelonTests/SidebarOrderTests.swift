@@ -196,7 +196,7 @@ final class SidebarOrderTests: XCTestCase {
         for (i, sid) in spaces.enumerated() {
             out["spaces/\(sid)"] = CloudSync.canonical(["name": "Space \(i)", "order": spaceOrder["spaces/\(sid)"]!,
                                                         "environment": ["kind": "none"]])
-            out.merge(CloudSync.browserRecords(b, space: sid, toolsSync: true, splitsSync: true, orders: orders,
+            out.merge(CloudSync.browserRecords(b, space: sid, toolsSync: true, splitsSync: true, agreed: { agreed[$0] },
                                                prior: { CloudSync.object(prior[$0]) })) { a, _ in a }
         }
         return out
