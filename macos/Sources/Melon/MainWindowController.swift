@@ -549,6 +549,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // Dev: --melon-test-split-dnd drives splits into/out of the Pinned section and folders through the sidebar's drop
         // code, plus the split view menu's actions (see SplitSidebarTest.swift).
         if CommandLine.arguments.contains("--melon-test-split-dnd") { runSplitDnDTest() }
+        // Dev: --melon-test-multi-select selects several tabs (⌘/⇧-click) and moves them together (MultiSelectTest.swift).
+        if CommandLine.arguments.contains("--melon-test-multi-select") { runMultiSelectTest() }
         // Dev: --melon-test-vsplit stacks two tabs (A over B) to inspect the vertical gap + top spacing.
         if CommandLine.arguments.contains("--melon-test-vsplit") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
