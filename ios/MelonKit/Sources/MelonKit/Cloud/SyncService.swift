@@ -348,6 +348,46 @@ final class SyncService: SyncImpl {
         return shares[spaceId]?.environmentId
     }
 
+    // MARK: Account access (docs/ACCOUNT-ACCESS.md)
+
+    /// "Available on all my devices" for a synced Space: its record's `access.account`, else the default (on for a Space
+    /// on an SSH host, off for one in a folder of its computer).
+    func accountAccess(for spaceId: String) -> Bool {
+        guard let d = cache.records["spaces/\(spaceId)"]?.data else { return false }
+        return SyncMapper.accountAccess(d)
+    }
+
+    /// The Space's id on its server: the record's `serverSpaceId` (a Space on an SSH host has its own id there), else the
+    /// synced id (a Space on its computer's own server).
+    func serverSpaceId(for spaceId: String) -> String {
+        let d = cache.records["spaces/\(spaceId)"]?.data
+        return SyncMapper.nonEmpty(d?["serverSpaceId"]) ?? spaceId
+    }
+
+    /// The synced Spaces whose record names `serverId` as their server.
+    func spaceIds(onServer serverId: String) -> [String] {
+        cache.records.compactMap { key, rec in
+            guard key.hasPrefix("spaces/"), let d = rec.data, d["environmentId"]?.string == serverId else { return nil }
+            return String(key.dropFirst("spaces/".count))
+        }.sorted()
+    }
+
+    /// Told when this phone switched a Space's account access (the environment service narrows the server's access).
+    var onAccountAccessChanged: ((_ spaceId: String, _ on: Bool) -> Void)?
+
+    /// Turn "Available on all my devices" on or off: written into the Space's (encrypted) record, so every device and
+    /// the owner computer see it.
+    func setAccountAccess(spaceId: String, on: Bool) {
+        let key = "spaces/\(spaceId)"
+        guard active, var d = cache.records[key]?.data, d.object != nil else { return }
+        if d["access"]?["account"]?.bool == on { return }
+        var access = d["access"]?.object ?? [:]
+        access["account"] = .bool(on)
+        d[set: "access"] = .object(access)
+        write(key, d)
+        onAccountAccessChanged?(spaceId, on)
+    }
+
     // MARK: Shares, grants, purges
 
     func refreshShares() async throws {
@@ -443,6 +483,8 @@ final class SyncService: SyncImpl {
         d[set: "title"] = .string(title)
         write(key, d)
     }
+
+    func setAvailableOnAllDevices(spaceId: String, _ on: Bool, store: SyncedSpacesStore) { setAccountAccess(spaceId: spaceId, on: on) }
 
     func closeTab(id: String, store: SyncedSpacesStore) {
         let key = "tabs/\(id)"          // tool tabs are the owner desktop's: never closed from the phone

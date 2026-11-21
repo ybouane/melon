@@ -169,9 +169,14 @@ public final class SyncedSpacesStore {
     public func openWebTab(spaceId: String, url: String, title: String) -> SyncedTab? { impl?.openWebTab(spaceId: spaceId, url: url, title: title, store: self) }
     public func updateWebTab(id: String, url: String, title: String) { impl?.updateWebTab(id: id, url: url, title: title, store: self) }
     public func closeTab(id: String) { impl?.closeTab(id: id, store: self) }
+
+    /// Switch a synced Space's "Available on all my devices" (docs/ACCOUNT-ACCESS.md). Written into its encrypted record;
+    /// turning it off also narrows the server's account access, signing out the devices that were let in that way.
+    public func setAvailableOnAllDevices(spaceId: String, _ on: Bool) { impl?.setAvailableOnAllDevices(spaceId: spaceId, on, store: self) }
 }
 
 @MainActor protocol SyncImpl: AnyObject {
+    func setAvailableOnAllDevices(spaceId: String, _ on: Bool, store: SyncedSpacesStore)
     func refresh(store: SyncedSpacesStore) async
     func openWebTab(spaceId: String, url: String, title: String, store: SyncedSpacesStore) -> SyncedTab?
     func updateWebTab(id: String, url: String, title: String, store: SyncedSpacesStore)

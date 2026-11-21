@@ -25,6 +25,7 @@ import Foundation
     env.cloud = api
     sync.onSharesChanged = { [weak env] in env?.sharesChanged() }
     sync.onEndpoint = { [weak env] serverId in env?.endpointChanged(serverId: serverId) }
+    sync.onAccountAccessChanged = { [weak env] spaceId, on in env?.accountAccessChanged(spaceId: spaceId, on: on) }
     account.onChange = { [weak sync, weak env] in
         Task { @MainActor in
             await sync?.accountChanged()

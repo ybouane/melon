@@ -26,9 +26,17 @@ final class EnvironmentService: EnvironmentImpl {
     /// Sealed grants the server refused (revoked there since): ask for access again instead of retrying them.
     private var refusedGrants = Set<String>()
 
+    /// Servers this phone is narrowing account access on right now (the account proof is offered even though the Space
+    /// that was switched off no longer asks for it).
+    private var narrowing = Set<String>()
+    /// Account access narrowings not applied yet (server unreachable): server id → server Space ids to remove.
+    private var pendingNarrow: [String: [String]] = [:]
+    private var flushing = Set<String>()
+
     /// How long a pending grant is waited for before giving up.
     var grantTimeout: Duration = .seconds(120)
     static let recordsAccount = "environments"
+    static let narrowAccount = "account-access-narrow"
 
     init(device: DeviceIdentity, secure: SecureStore, hub: EnvironmentHub) {
         self.device = device
@@ -38,6 +46,7 @@ final class EnvironmentService: EnvironmentImpl {
         let raw = secure.data(Self.recordsAccount)
         for r in ServerRecord.decodeAll(raw) { records[r.serverId] = r }
         if raw != nil { saveRecords() } // rewrite migrated v1 records in the current shape
+        pendingNarrow = secure.codable([String: [String]].self, Self.narrowAccount) ?? [:]
         hub.deviceFingerprint = device.fingerprint
         hub.deviceFingerprintWords = device.fingerprintWords
         for r in records.values {
@@ -91,6 +100,7 @@ final class EnvironmentService: EnvironmentImpl {
         let sid = record.serverId
         let hub = EventHub()
         let core = ConnectionCore(record: record, identity: identity, hub: hub, invite: invite, fetchLease: leaseFetcher,
+                                  accountProofs: { [weak self] serverId in await self?.accountProofs(serverId: serverId) ?? [] },
                                   onState: { [weak self] s in Task { @MainActor in progress?(s); self?.linkChanged(sid, s) } },
                                   onRecord: { [weak self] r in Task { @MainActor in self?.recordChanged(r) } })
         return (core, hub)
@@ -112,6 +122,7 @@ final class EnvironmentService: EnvironmentImpl {
 
     private func linkChanged(_ serverId: String, _ s: LinkState) {
         linkStates[serverId] = s
+        if case .connected = s, pendingNarrow[serverId] != nil { Task { await flushNarrowing(serverId) } }
         let status = Self.status(s)
         hub?.environmentStatuses[serverId] = status
         for sid in records[serverId]?.spaceIds ?? [] where hub?.statuses[sid] != nil || records[serverId] != nil {
@@ -151,14 +162,29 @@ final class EnvironmentService: EnvironmentImpl {
 
     private func openSession(for spaceId: String) async throws -> RemoteSession {
         let share = sync?.shares[spaceId]
-        // A server this phone already holds a pinned key for admits it by that key: no cloud round trip needed.
-        if let r = record(forSpace: spaceId, serverId: sync?.environmentId(for: spaceId) ?? share?.environmentId) {
+        let serverId = sync?.environmentId(for: spaceId) ?? share?.environmentId
+        // "Available on all my devices": this phone (holding the account keyring) proves it belongs to the account.
+        let byAccount = accountAccessUsable(spaceId: spaceId, serverId: serverId)
+        // A server this phone already holds a pinned key for admits it by that key (or, refused as unknown, by the
+        // account proof): no cloud round trip needed.
+        let known = record(forSpace: spaceId, serverId: serverId)
+        if let r = known {
             if r.keyChanged == true { setStatus(spaceId, .keyChanged); throw MelonKitError.identityMismatch }
             if r.isPinned {
+                if byAccount { await mapAccountSpace(spaceId, on: r.serverId) }
                 do { return try await connect(r, spaceId: spaceId) } catch let e as MelonKitError {
                     // Not (or no longer) authorized there: fall through to asking the owner for access.
                     guard case .noAccess = e, sync != nil else { throw e }
                 }
+            }
+        }
+        // No pinned server yet: find it through Melon Cloud's sealed lease and connect with the account proof.
+        var accountRefusal: MelonKitError?
+        if byAccount, let serverId, known?.isPinned != true {
+            do { return try await connectByAccount(spaceId: spaceId, serverId: serverId) } catch let e as MelonKitError {
+                // An older server (no account access) or a Space not covered there yet: ask the owner instead.
+                guard case .noAccess = e else { throw e }
+                accountRefusal = e
             }
         }
         guard let sync else { throw MelonKitError.cloudUnavailable }
@@ -168,6 +194,8 @@ final class EnvironmentService: EnvironmentImpl {
         // A kept copy keeps the access it was given (stopping with "keep" revokes nothing); it just can't ask for new access.
         let keptWithAccess = current?.state == .detached && sync.grant(for: spaceId)?.state == .active
         guard let current, current.state == .active || keptWithAccess else {
+            // Refused by the server and nobody to ask: say what the server said.
+            if let accountRefusal { setStatus(spaceId, .revoked); throw accountRefusal }
             setStatus(spaceId, .notShared)
             throw MelonKitError.noAccess("This Space isn't shared from its computer.")
         }
@@ -270,6 +298,146 @@ final class EnvironmentService: EnvironmentImpl {
         return c
     }
 
+    // MARK: Account access (docs/ACCOUNT-ACCESS.md)
+
+    /// The Space is available to every device of the account, its server is known, and this phone holds the keyring.
+    private func accountAccessUsable(spaceId: String, serverId: String?) -> Bool {
+        guard let sync, let serverId, !serverId.isEmpty, vault?.keyring != nil else { return false }
+        if case .detached? = sync.shares[spaceId]?.state { return false }
+        if case .removed? = sync.shares[spaceId]?.state { return false }
+        return sync.accountAccess(for: spaceId)
+    }
+
+    /// The account's access keys for `serverId`, newest epoch first (at most two: a server may not have the rotated key
+    /// yet), when one of its Spaces is available to the account's devices or this phone is narrowing access there.
+    func accountProofs(serverId: String) -> [SecureAccountProof] {
+        guard let keyring = vault?.keyring, let sync else { return [] }
+        let wanted = narrowing.contains(serverId) || sync.spaceIds(onServer: serverId).contains { sync.accountAccess(for: $0) }
+        guard wanted else { return [] }
+        let epochs = keyring.keys.keys.compactMap(Int.init).filter { $0 <= keyring.epoch }.sorted(by: >).prefix(2)
+        return epochs.compactMap { e in Vault.accountAccessKey(keyring, serverId: serverId, epoch: e).map { SecureAccountProof(epoch: e, key: $0) } }
+    }
+
+    /// Account access names server Space ids: map the synced id to its server id (they differ for a Space on an SSH host).
+    private func mapAccountSpace(_ spaceId: String, on serverId: String) async {
+        guard let sync, var r = records[serverId] else { return }
+        let entry = [spaceId: sync.serverSpaceId(for: spaceId)]
+        var map = SpaceMap(r.spaceMap)
+        map.merge(entry)
+        guard map.toServer != r.spaceMap || !r.spaceIds.contains(spaceId) else { return }
+        r.spaceMap = map.toServer
+        if !r.spaceIds.contains(spaceId) { r.spaceIds.append(spaceId) }
+        records[serverId] = r
+        saveRecords()
+        if let c = connections[serverId] {
+            await c.core.mergeSpaceMap(entry)
+            await c.core.noteSpace(spaceId)
+            c.spaceMap.set(map)
+        }
+    }
+
+    /// Pin a server this phone has never reached, from Melon Cloud's discovery: `GET /v1/servers/:id/endpoint` gives its
+    /// identity key and newest sealed lease. The key is trusted only because the server id derives from it and the lease
+    /// (opened with the keyring's lease key) verifies against it, as a grant's server is.
+    private func pinFromCloud(serverId: String) async throws -> ServerRecord {
+        if let r = records[serverId], r.isPinned { return r }
+        guard let cloud else { throw MelonKitError.cloudUnavailable }
+        guard await cloud.tokens != nil else { throw MelonKitError.notSignedIn }
+        let found: JSON
+        do { found = try await cloud.request("GET", "/v1/servers/\(serverId)/endpoint") } catch let e as CloudError {
+            if e.status == 404 { throw MelonKitError.offline("This Space's server isn't published to your account yet.") }
+            throw e.kitError
+        }
+        guard let edPub = found["edPub"]?.string, MelonSecure.serverId(of: edPub) == serverId else {
+            throw MelonKitError.protocolError("Melon Cloud named another server for this Space.")
+        }
+        guard let lease = found["lease"], lease != .null else {
+            throw MelonKitError.offline("This Space's server hasn't said where it can be reached yet. Check that it's on and online.")
+        }
+        let key = vault?.keyring.flatMap { Vault.leaseKey($0, serverId: serverId) }
+        guard case .success = EndpointLease.check(lease, edPub: edPub, newest: nil, leaseKey: key) else {
+            throw MelonKitError.offline("This Space's server address couldn't be verified.")
+        }
+        // A connection made for an unpinned (older) record is stopped as "needs pairing": start a fresh one.
+        if connections[serverId] != nil { await dropConnection(serverId) }
+        var r = records[serverId] ?? ServerRecord(serverId: serverId, edPub: edPub, name: nil)
+        r.edPub = edPub
+        r.keyChanged = nil
+        r.accountAdmitted = true
+        records[serverId] = r
+        saveRecords()
+        let conn = connection(for: r)
+        await conn.core.acceptLease(lease, leaseKey: key)
+        return records[serverId] ?? r
+    }
+
+    private func connectByAccount(spaceId: String, serverId: String) async throws -> RemoteSession {
+        setStatus(spaceId, .connecting)
+        let r: ServerRecord
+        do { r = try await pinFromCloud(serverId: serverId) } catch {
+            if case MelonKitError.offline(let why) = error { setStatus(spaceId, .offline(why)) }
+            throw error
+        }
+        await mapAccountSpace(spaceId, on: serverId)
+        return try await connect(records[serverId] ?? r, spaceId: spaceId)
+    }
+
+    /// The phone switched a Space's "Available on all my devices". Off: narrow the server's account access (allowed to an
+    /// account device, §3) so the devices let in that way are signed out; queued until the server can be reached. On:
+    /// nothing to do on the server from here (only a device with credentials there may widen it).
+    func accountAccessChanged(spaceId: String, on: Bool) {
+        guard let sync, let serverId = sync.environmentId(for: spaceId) else { return }
+        let serverSpace = sync.serverSpaceId(for: spaceId)
+        var list = pendingNarrow[serverId] ?? []
+        if on {
+            list.removeAll { $0 == serverSpace }
+        } else if !list.contains(serverSpace) {
+            list.append(serverSpace)
+        }
+        pendingNarrow[serverId] = list.isEmpty ? nil : list
+        secure.setCodable(pendingNarrow, for: Self.narrowAccount)
+        if !on { Task { await flushNarrowing(serverId) } }
+    }
+
+    /// Narrowings waiting for a server (tests).
+    var pendingNarrowings: [String: [String]] { pendingNarrow }
+
+    /// Apply the queued narrowing for one server: `account.access.remove {spaces}` with exactly the Spaces switched off.
+    /// Finished (or dropped) when applied, on a server without account access support, or when the server doesn't let
+    /// this phone in at all any more (then there's nothing this phone could narrow).
+    @discardableResult
+    func flushNarrowing(_ serverId: String) async -> Bool {
+        guard let remove = pendingNarrow[serverId], !remove.isEmpty, !flushing.contains(serverId) else { return pendingNarrow[serverId] == nil }
+        flushing.insert(serverId)
+        narrowing.insert(serverId)
+        defer { flushing.remove(serverId); narrowing.remove(serverId) }
+        func done() {
+            // Spaces switched back on meanwhile stay queued only if still listed.
+            let left = (pendingNarrow[serverId] ?? []).filter { !remove.contains($0) }
+            pendingNarrow[serverId] = left.isEmpty ? nil : left
+            secure.setCodable(pendingNarrow, for: Self.narrowAccount)
+        }
+        do {
+            let r = try await pinFromCloud(serverId: serverId)
+            let core = connection(for: r).core
+            // Server Space ids as they are (no synced-id translation). `remove` can only narrow; removing the last Space
+            // turns account access off.
+            _ = try await core.call("account.access.remove", ["spaces": .array(remove.map { .string($0) })])
+            done()
+            return true
+        } catch MelonKitError.noAccess {
+            done()
+            return true
+        } catch MelonKitError.server(let code, _) where code == "permission_denied" || code == "not_found" {
+            // Not allowed here (a grant-only device), or an older server without account access (`not_found`): drop it,
+            // the owner computer applies the setting (§5).
+            done()
+            return true
+        } catch {
+            return false
+        }
+    }
+
     // MARK: Pairing
 
     func pair(url: String, progress: @escaping @MainActor (PairingProgress) -> Void) async throws -> PairedServer {
@@ -351,6 +519,7 @@ final class EnvironmentService: EnvironmentImpl {
         await withTaskGroup(of: Void.self) { g in
             for c in cores { g.addTask { await c.reconnectNow() } }
         }
+        for serverId in pendingNarrow.keys.sorted() { await flushNarrowing(serverId) }
     }
 
     /// The live sync socket says a server published a new lease.

@@ -27,6 +27,12 @@
  *                         authorize the key on the server for the Space, then seal a signed grant to `encPub`
  *                         → `OK {"sealed","issuerEdPub","serverId"}` (the issuer is a fixed "desktop" key). With
  *                         `syncedSpaceId`, the grant's `spaceMap` maps it to the server's Space id (a Space on an SSH host).
+ *   accountaccess <epoch> <accessPub> <spaceId,…>
+ *                         set the server's account access as its local CLI would (docs/ACCOUNT-ACCESS.md §3;
+ *                         `authority.setAccountAccess`, actor local) → `OK {access}`; `ERR unsupported` on a Core without it
+ *   accountaccessget      → `OK {access | null}`
+ *   device <edPub>        the live (unrevoked) device row with that key → `OK {device | null}` (basis, spaces, accountEpoch)
+ *   has <method>          whether the server's router handles that RPC method → `OK {has}`
  * The process exits when stdin closes.
  */
 import { mkdtemp, writeFile } from "node:fs/promises";
@@ -141,6 +147,24 @@ rl.on("line", (line) => {
         const sealed = seal(Buffer.from(encPub, "base64url"), "melon-grant/1", Buffer.from(canon({ ...body, sig })));
         return console.log("OK " + JSON.stringify({ sealed: sealed.toString("base64url"), issuerEdPub, serverId: id.serverId }));
       }
+      case "accountaccess": {
+        const [epoch, accessPub, spaces = ""] = line.trim().split(/\s+/).slice(1);
+        const a = runtime.authority as unknown as { setAccountAccess?: (n: unknown, actor: unknown) => unknown };
+        if (typeof a.setAccountAccess !== "function") throw new Error("unsupported");
+        const access = a.setAccountAccess({ epoch: Number(epoch), accessPub, spaces: spaces.split(",").filter(Boolean) }, { kind: "local" });
+        return console.log("OK " + JSON.stringify({ access }));
+      }
+      case "accountaccessget": {
+        const a = runtime.authority as unknown as { accountAccess?: () => unknown };
+        if (typeof a.accountAccess !== "function") throw new Error("unsupported");
+        return console.log("OK " + JSON.stringify({ access: a.accountAccess() ?? null }));
+      }
+      case "has": {
+        const handlers = (router as unknown as { handlers?: Record<string, unknown> }).handlers ?? {};
+        return console.log("OK " + JSON.stringify({ has: Object.hasOwn(handlers, arg) }));
+      }
+      case "device":
+        return console.log("OK " + JSON.stringify({ device: runtime.authority.byKey(arg) ?? null }));
       case "lease":
         return console.log("OK " + JSON.stringify(lease([{ kind: "tunnel", url: arg }])));
       case "sealedlease": {

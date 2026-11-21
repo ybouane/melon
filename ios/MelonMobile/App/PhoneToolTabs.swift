@@ -43,6 +43,7 @@ final class PhoneToolDirectory: SpaceDirectory {
         if local.contains(where: { $0.id == id }) { local.removeAll { $0.id == id } } else { base.closeTab(id: id) }
     }
     func refresh() async { await base.refresh() }
+    func setAvailableOnAllDevices(spaceId: String, _ on: Bool) { base.setAvailableOnAllDevices(spaceId: spaceId, on) }
 
     func status(for spaceId: String) -> EnvironmentStatus { base.status(for: spaceId) }
     func session(for spaceId: String) async throws -> RemoteSession { try await base.session(for: spaceId) }

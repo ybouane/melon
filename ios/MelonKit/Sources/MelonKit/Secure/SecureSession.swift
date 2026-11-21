@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import MelonVault
 import Synchronization
 
 // The Melon secure session (docs/REMOTE-PROTOCOL.md §1, §3–4), client side: a Noise XX handshake over one WebSocket that
@@ -586,6 +587,27 @@ public struct ClientSession: Sendable {
     public let approval: Task<JSON, Error>?
 }
 
+/// Account access (docs/ACCOUNT-ACCESS.md §3): the account's access key for this server and epoch
+/// (`Vault.accountAccessKey`). Its ClientHello proof is bound to the session (`h2`) and this device's key.
+public struct SecureAccountProof: Sendable {
+    public let epoch: Int
+    public let key: Curve25519.Signing.PrivateKey
+    public init(epoch: Int, key: Curve25519.Signing.PrivateKey) {
+        self.epoch = epoch
+        self.key = key
+    }
+
+    /// `b64u(Ed25519.sign(accessPriv, "melon-account-access/1\n" ‖ h2 ‖ utf8(edPub b64u)))`
+    public func proof(h2: Data, edPub: String) -> String {
+        B64U.encode((try? key.signature(for: Vault.accountProofMessage(h2: h2, edPub: edPub))) ?? Data())
+    }
+
+    /// The ClientHello `account` member.
+    func hello(h2: Data, edPub: String) -> JSON {
+        ["epoch": .number(Double(epoch)), "proof": .string(proof(h2: h2, edPub: edPub))]
+    }
+}
+
 public struct SecureInvite: Sendable {
     public let id: String
     public let secret: Data
@@ -607,12 +629,12 @@ extension MelonSecure {
     /// The checks and error codes are session.ts `clientHandshake`'s; on any failure the socket is closed.
     public static func clientHandshake(task: URLSessionWebSocketTask, identity: SecureIdentity, serverId: String,
                                        pinnedEdPub: String? = nil, app: String, invite: SecureInvite? = nil,
-                                       resume: JSON? = nil, timeout: Duration = .seconds(15),
+                                       account: SecureAccountProof? = nil, resume: JSON? = nil, timeout: Duration = .seconds(15),
                                        options: SecureChannel.Options = .init()) async throws -> ClientSession {
         var channel: SecureChannel?
         do {
             return try await clientHandshakeInner(task: task, identity: identity, serverId: serverId, pinnedEdPub: pinnedEdPub,
-                                                  app: app, invite: invite, resume: resume, timeout: timeout,
+                                                  app: app, invite: invite, account: account, resume: resume, timeout: timeout,
                                                   options: options, channelOut: &channel)
         } catch {
             // Never leave a half-open socket behind a refused server: close it so neither side waits out a timeout.
@@ -624,7 +646,7 @@ extension MelonSecure {
     }
 
     private static func clientHandshakeInner(task: URLSessionWebSocketTask, identity: SecureIdentity, serverId: String,
-                                             pinnedEdPub: String?, app: String, invite: SecureInvite?, resume: JSON?,
+                                             pinnedEdPub: String?, app: String, invite: SecureInvite?, account: SecureAccountProof?, resume: JSON?,
                                              timeout: Duration, options: SecureChannel.Options,
                                              channelOut: inout SecureChannel?) async throws -> ClientSession {
         if task.state == .suspended { task.resume() }
@@ -672,6 +694,7 @@ extension MelonSecure {
         if let invite {
             ch["invite"] = ["id": .string(invite.id), "proof": .string(inviteProof(secret: invite.secret, h2: h2, edPub: identity.edPub))]
         }
+        if let account { ch["account"] = account.hello(h2: h2, edPub: identity.edPub) }
         try await sendWS(task, try hs.writeMessage(Data(canonicalJSON(.object(ch)).utf8)))
         let r = try hs.finish()
 

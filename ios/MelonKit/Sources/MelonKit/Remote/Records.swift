@@ -24,6 +24,9 @@ struct ServerRecord: Codable, Equatable, Sendable {
     var environmentId: String?
     /// Synced Space id → its id on this server (from grants); absent entries map to themselves.
     var spaceMap: [String: String] = [:]
+    /// Admitted through account access (docs/ACCOUNT-ACCESS.md §3): every handshake carries the account proof, so the
+    /// server can refresh the row's epoch (a row of an older epoch isn't admitted by key alone).
+    var accountAdmitted: Bool?
 
     init(serverId: String, edPub: String?, name: String?, routes: [Route] = [], lease: JSON? = nil, leaseMark: LeaseMark? = nil,
          lastGoodRoute: String? = nil, lastSeq: Int? = nil, epoch: String? = nil, spaceIds: [String] = [], keyChanged: Bool? = nil,
@@ -58,6 +61,7 @@ struct ServerRecord: Codable, Equatable, Sendable {
 
     private enum K: String, CodingKey {
         case serverId, edPub, name, routes, lease, leaseMark, lastGoodRoute, lastSeq, epoch, spaceIds, keyChanged, environmentId, spaceMap
+        case accountAdmitted
     }
 
     init(from decoder: Decoder) throws {
@@ -79,6 +83,7 @@ struct ServerRecord: Codable, Equatable, Sendable {
         spaceIds = (try? c.decodeIfPresent([String].self, forKey: .spaceIds)) ?? []
         keyChanged = (try? c.decodeIfPresent(Bool.self, forKey: .keyChanged)) ?? nil
         spaceMap = (try? c.decodeIfPresent([String: String].self, forKey: .spaceMap)) ?? [:]
+        accountAdmitted = (try? c.decodeIfPresent(Bool.self, forKey: .accountAdmitted)) ?? nil
         environmentId = sid != nil ? env : nil
         if !isPinned {
             // A v1 record (environment id + key fingerprint + TLS pin): its resume state belongs to the old protocol.
@@ -104,6 +109,7 @@ struct ServerRecord: Codable, Equatable, Sendable {
         try c.encodeIfPresent(keyChanged, forKey: .keyChanged)
         try c.encodeIfPresent(environmentId, forKey: .environmentId)
         if !spaceMap.isEmpty { try c.encode(spaceMap, forKey: .spaceMap) }
+        try c.encodeIfPresent(accountAdmitted, forKey: .accountAdmitted)
     }
 
     /// The `environments` item: never fails as a whole (a record it can't read is skipped, the rest are kept).

@@ -1,6 +1,8 @@
 import CryptoKit
 import Foundation
 import Synchronization
+import struct MelonVault.Keyring
+import enum MelonVault.Vault
 import Testing
 @testable import MelonKit
 
@@ -227,5 +229,49 @@ struct SecureSessionInteropTests {
             _ = try await MelonSecure.clientHandshake(task: server.socket(), identity: device(), serverId: server.ready.serverId,
                                                       app: "t", invite: SecureInvite(id: "inv1", secret: Data(count: 16)))
         }
+    }
+
+    /// Account access (docs/ACCOUNT-ACCESS.md §3): the ClientHello `account` proof made with MelonVault's access key is
+    /// verified by the Node reference (`accountAccessKey` + `accountProofMessage` in core/src/secure/vault.ts) over the
+    /// session's h2 — the Swift and Node keys, message and encoding agree. A proof from another account, for another
+    /// epoch, or none at all is refused as an unknown device.
+    @Test func accountProofIsVerifiedByTheNodeReference() async throws {
+        let keyring = Keyring.new(accountId: "acc-interop", recoveryKey: Vault.newRecoveryKey()).rotated()
+        #expect(keyring.epoch == 2)
+        let env = ["MELON_INTEROP_KEYRING": String(decoding: keyring.canonicalData, as: UTF8.self)]
+        let server = try await InteropServer(env: env)
+        defer { server.stop() }
+        let sid = server.ready.serverId
+        func proof(_ k: Keyring, epoch: Int? = nil) throws -> SecureAccountProof {
+            let e = epoch ?? k.epoch
+            return SecureAccountProof(epoch: e, key: try #require(Vault.accountAccessKey(k, serverId: sid, epoch: e)))
+        }
+
+        let s = try await MelonSecure.clientHandshake(task: server.socket(), identity: device(), serverId: sid,
+                                                      pinnedEdPub: server.ready.edPub, app: "t", account: try proof(keyring))
+        #expect(s.status == .welcome)
+        #expect(s.statusMessage["account"]?.int == 2)
+        await s.channel.close()
+
+        // Another account's keyring, the previous epoch (the server holds epoch 2), or no proof: unknown device.
+        let other = Keyring.new(accountId: "acc-interop", recoveryKey: Vault.newRecoveryKey()).rotated()
+        for p in [try proof(other), try proof(keyring, epoch: 1)] {
+            await expectError(.denied(reason: "unknown-device")) {
+                _ = try await MelonSecure.clientHandshake(task: server.socket(), identity: device(), serverId: sid,
+                                                          pinnedEdPub: server.ready.edPub, app: "t", account: p)
+            }
+        }
+        await expectError(.denied(reason: "unknown-device")) {
+            _ = try await MelonSecure.clientHandshake(task: server.socket(), identity: device(), serverId: sid,
+                                                      pinnedEdPub: server.ready.edPub, app: "t")
+        }
+
+        // A server still on the previous epoch (not given the rotated key yet) accepts epoch 1's proof.
+        let old = try await InteropServer(env: env.merging(["MELON_INTEROP_ACCOUNT_EPOCH": "1"]) { $1 })
+        defer { old.stop() }
+        let s1 = try await MelonSecure.clientHandshake(task: old.socket(), identity: device(), serverId: sid,
+                                                       pinnedEdPub: old.ready.edPub, app: "t", account: try proof(keyring, epoch: 1))
+        #expect(s1.statusMessage["account"]?.int == 1)
+        await s1.channel.close()
     }
 }

@@ -19,6 +19,8 @@ protocol SpaceDirectory: AnyObject {
     func updateWebTab(id: String, url: String, title: String)
     func closeTab(id: String)
     func refresh() async
+    /// "Available on all my devices" (docs/ACCOUNT-ACCESS.md), written into the Space's encrypted record.
+    func setAvailableOnAllDevices(spaceId: String, _ on: Bool)
 
     func status(for spaceId: String) -> EnvironmentStatus
     func session(for spaceId: String) async throws -> RemoteSession
@@ -49,6 +51,7 @@ final class LiveSpaceDirectory: SpaceDirectory {
     func updateWebTab(id: String, url: String, title: String) { services.spaces.updateWebTab(id: id, url: url, title: title) }
     func closeTab(id: String) { services.spaces.closeTab(id: id) }
     func refresh() async { await services.spaces.refresh() }
+    func setAvailableOnAllDevices(spaceId: String, _ on: Bool) { services.spaces.setAvailableOnAllDevices(spaceId: spaceId, on) }
 
     func status(for spaceId: String) -> EnvironmentStatus { services.environments.status(for: spaceId) }
     func session(for spaceId: String) async throws -> RemoteSession { try await services.environments.session(for: spaceId) }
@@ -73,7 +76,7 @@ final class DemoSpaceDirectory: SpaceDirectory {
             SyncedSpace(id: "web", name: "Research", icon: "book.closed", accent: "#6C7BFF", background: "aurora dark see=0.5",
                         order: 2, ownerDeviceId: "mac", environment: .local),
             SyncedSpace(id: "server", name: "Server", icon: "server.rack", accent: "#E0864A", background: "flat light noise=0.3",
-                        order: 3, ownerDeviceId: "mac", environment: .ssh),
+                        order: 3, ownerDeviceId: "mac", environment: .ssh, availableOnAllDevices: true),
         ]
         allFolders = [
             SyncedFolder(id: "f1", spaceId: "melon", name: "Docs", order: 3),
@@ -120,6 +123,10 @@ final class DemoSpaceDirectory: SpaceDirectory {
     }
     func closeTab(id: String) { allTabs.removeAll { $0.id == id } }
     func refresh() async {}
+    func setAvailableOnAllDevices(spaceId: String, _ on: Bool) {
+        guard let i = spaces.firstIndex(where: { $0.id == spaceId }) else { return }
+        spaces[i].availableOnAllDevices = on
+    }
 
     func status(for spaceId: String) -> EnvironmentStatus { statuses[spaceId] ?? .notShared }
     func session(for spaceId: String) async throws -> RemoteSession {

@@ -391,6 +391,14 @@ struct SpaceMenu: View {
                     }
                     Label("Running on \(model.directory.ownerName(of: space) ?? "your computer")", systemImage: "desktopcomputer")
                     Label(EnvironmentStatusText.short(model.directory.status(for: spaceId)), systemImage: statusSymbol)
+                    if !space.isDetached, space.environment != .none {
+                        // Any device signed in to the account opens this Space's terminals, agents and files directly.
+                        // Switching it off here signs out the devices that were let in that way.
+                        Toggle(isOn: Binding(get: { space.availableOnAllDevices },
+                                             set: { model.directory.setAvailableOnAllDevices(spaceId: spaceId, $0) })) {
+                            Label("Available on all my devices", systemImage: "laptopcomputer.and.iphone")
+                        }
+                    }
                     Button("Reconnect", systemImage: "arrow.clockwise") { Task { await model.directory.reconnectAll() } }
                 }
             }

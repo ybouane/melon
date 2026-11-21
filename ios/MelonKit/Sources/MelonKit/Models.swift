@@ -70,11 +70,20 @@ public struct SyncedSpace: Identifiable, Hashable, Codable, Sendable {
     /// Its owner stopped syncing it and kept the copies: this is now an independent copy (no further updates).
     public var detached: Bool?
     public var isDetached: Bool { detached == true }
+    /// "Available on all my devices" (docs/ACCOUNT-ACCESS.md): any device signed in to the account opens it directly.
+    public var availableOnAllDevices: Bool {
+        get { accountAccess ?? false }
+        set { accountAccess = newValue }
+    }
+    /// Optional in storage so a Space encoded by an older build still decodes.
+    var accountAccess: Bool?
 
     public init(id: String, name: String, icon: String? = nil, accent: String? = nil, accent2: String? = nil,
-                background: String? = nil, order: Double = 0, ownerDeviceId: String? = nil, environment: EnvironmentKind = .none) {
+                background: String? = nil, order: Double = 0, ownerDeviceId: String? = nil, environment: EnvironmentKind = .none,
+                availableOnAllDevices: Bool = false) {
         self.id = id; self.name = name; self.icon = icon; self.accent = accent; self.accent2 = accent2
         self.background = background; self.order = order; self.ownerDeviceId = ownerDeviceId; self.environment = environment
+        self.accountAccess = availableOnAllDevices
     }
 }
 

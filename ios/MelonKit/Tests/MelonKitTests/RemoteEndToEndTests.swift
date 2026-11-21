@@ -498,3 +498,121 @@ struct RemoteEndToEndTests {
         await core.close()
     }
 }
+
+// MARK: - Account access (docs/ACCOUNT-ACCESS.md)
+
+/// A phone signed in to the account and holding its keyring, whose Melon Cloud serves `records` (plain: the legacy sync
+/// path keeps the test independent of record sealing), no shares or grants, and the server's sealed lease.
+@MainActor private func accountPhone(_ name: String, server r: ServerReady, keyring: Keyring, lease: JSON, records: [JSON],
+                                     device: DeviceIdentity = .ephemeral(), pinned: ServerRecord? = nil) async
+    -> (hub: EnvironmentHub, svc: EnvironmentService, sync: SyncService, vault: VaultService, host: String) {
+    let host = "account-\(name)-\(UUID().uuidString.prefix(6).lowercased()).test"
+    MockCloud.routes.withLock {
+        $0[host] = ["GET /v1/servers/\(r.serverId)/endpoint": ["lease": lease, "edPub": .string(r.edPub)],
+                    "GET /v1/sync/pull": ["records": .array(records), "cursor": 1, "more": false],
+                    "GET /v1/shares": ["shares": [], "grants": [], "purges": [], "pending": []],
+                    "GET /v1/account": ["account": ["id": .string(keyring.accountId)], "devices": []]]
+    }
+    let store = SecureStore(.memory)
+    let tokens = CloudTokens(accessToken: "t", refreshToken: "r", expiresAt: Date().addingTimeInterval(3600), accountId: keyring.accountId,
+                             email: "a@b.c", deviceId: "dev_\(name)")
+    store.setCodable(tokens, for: "cloud-session")
+    store.set(keyring.canonicalData, for: VaultService.keyringAccount(keyring.accountId))
+    if let pinned { store.setCodable([pinned], for: EnvironmentService.recordsAccount) }
+    let conf = URLSessionConfiguration.ephemeral
+    conf.protocolClasses = [MockCloud.self]
+    let api = CloudAPI(config: CloudConfig(baseURL: URL(string: "https://\(host)")!, buildKey: nil, version: "ios-0.1"), store: store,
+                       configuration: conf)
+    let vault = VaultService(api: api, device: device, secure: store, facade: SyncVault())
+    vault.accountChanged(tokens)
+    let cache = FileManager.default.temporaryDirectory.appendingPathComponent("melonkit-account-\(UUID().uuidString.prefix(6)).json")
+    let sync = SyncService(api: api, store: SyncedSpacesStore(), cacheFile: cache)
+    await sync.accountChanged()
+    sync.apply(records, keyring: nil)
+    let (hub, svc) = service(store, device: device)
+    svc.sync = sync
+    svc.cloud = api
+    svc.vault = vault
+    sync.onAccountAccessChanged = { [weak svc] sid, on in svc?.accountAccessChanged(spaceId: sid, on: on) }
+    return (hub, svc, sync, vault, host)
+}
+
+/// End to end against the REAL server's account access (core/src/remote/authority.ts). The server side is being built
+/// alongside this client: while the Core under test has no account access yet (`accountaccess` → `ERR unsupported`), or
+/// no `account.access.*` RPC methods (narrowing), those parts return early and say so on stdout.
+@MainActor
+@Suite(.enabled(if: available, "node + core/node_modules required"), .serialized, .timeLimit(.minutes(3)))
+struct AccountAccessEndToEndTests {
+    @Test func anAccountDeviceOpensTheSpaceWithoutAGrantAndTurningItOffNarrowsTheServer() async throws {
+        let server = try await MelonServer.start()
+        defer { server.stop() }
+        let r = server.ready!
+        let keyring = Keyring.new(accountId: "acc-access", recoveryKey: Vault.newRecoveryKey())
+        let accessPub = try #require(Vault.accountAccessKey(keyring, serverId: r.serverId)).publicKey.rawRepresentation
+        do {
+            try await server.command("accountaccess \(keyring.epoch) \(MelonSecure.b64u(accessPub)) \(r.spaceId)")
+        } catch MelonKitError.protocolError(let why) where why.contains("unsupported") {
+            print("PENDING (server): this Core has no account access yet (docs/ACCOUNT-ACCESS.md §3)")
+            return
+        }
+        let lease = try #require(try await server.command("sealedlease \(keyring.discoveryKey)")["lease"])
+        // The Space lives on an SSH host: its synced id differs from its id on the server, given by the record.
+        let synced = "desk-account-space"
+        let space: JSON = ["collection": "spaces", "id": .string(synced), "hlc": "001-0000-dev_mac", "deviceId": "dev_mac", "seq": 1,
+                           "data": ["name": "Devbox", "order": 0, "ownerDeviceId": "dev_mac", "environment": ["kind": "ssh"],
+                                    "environmentId": .string(r.serverId), "serverSpaceId": .string(r.spaceId)]]
+
+        // 1. A phone that never reached this server: Melon Cloud's sealed lease pins it, the account proof admits it.
+        let device = DeviceIdentity.ephemeral()
+        let a = await accountPhone("a", server: r, keyring: keyring, lease: lease, records: [space], device: device)
+        #expect(a.sync.accountAccess(for: synced))                          // default on for a Space on an SSH host
+        let session = try await a.hub.session(for: synced)
+        #expect(a.hub.status(for: synced) == .connected(route: .direct))
+        let rec = try #require(a.svc.record(r.serverId))
+        #expect(rec.edPub == r.edPub && rec.accountAdmitted == true && rec.spaceMap == [synced: r.spaceId])
+        let spaces = try await session.call("spaces.list", [:]).array ?? []
+        #expect(spaces.map { $0["id"]?.string } == [synced])
+        let row = try await server.command("device \(device.publicKey)")["device"]
+        #expect(row?["basis"]?.string == "account")
+        #expect(row?["spaces"]?.array?.compactMap(\.string) == [r.spaceId])
+        let seen = MockCloud.seen.withLock { $0.filter { $0.host == a.host } }
+        #expect(!seen.contains { $0.path.hasSuffix("/access") })            // no grant was asked for
+
+        // 2. A phone that knows the server (pinned, e.g. from before) but has no row there: refused as unknown, it
+        //    proves account access on the next handshake and is admitted.
+        let device2 = DeviceIdentity.ephemeral()
+        let known = ServerRecord(serverId: r.serverId, edPub: r.edPub, name: "Interop Server",
+                                 routes: [Route(kind: .direct, url: "ws://127.0.0.1:\(r.port)", source: .pairing)])
+        let b = await accountPhone("b", server: r, keyring: keyring, lease: lease, records: [space], device: device2, pinned: known)
+        let session2 = try await b.hub.session(for: synced)
+        #expect(try await session2.call("spaces.list", [:]).array?.count == 1)
+        #expect(b.svc.record(r.serverId)?.accountAdmitted == true)
+        #expect(try await server.command("device \(device2.publicKey)")["device"]?["basis"]?.string == "account")
+
+        // 3. Without the account's keyring (another account), the proof fails and there is no grant to fall back on.
+        let stranger = Keyring.new(accountId: "acc-access", recoveryKey: Vault.newRecoveryKey())
+        let strangerLease = try #require(try await server.command("sealedlease \(stranger.discoveryKey)")["lease"])
+        let c = await accountPhone("c", server: r, keyring: stranger, lease: strangerLease, records: [space])
+        await #expect(throws: MelonKitError.self) { _ = try await c.hub.session(for: synced) }
+
+        // 4. Turning "Available on all my devices" off on phone A writes the record and narrows the server: the account
+        //    devices let in for that Space are signed out.
+        guard try await server.command("has account.access.remove")["has"]?.bool == true else {
+            print("PENDING (server): this Core has no account.access.* RPC methods yet (docs/ACCOUNT-ACCESS.md §3–4)")
+            for p in [a, b, c] { p.sync.stop(clear: true) }
+            return
+        }
+        a.sync.setAccountAccess(spaceId: synced, on: false)
+        #expect(a.sync.accountAccess(for: synced) == false)
+        #expect(a.sync.cache.outbox["spaces/\(synced)"]?.data?["access"]?["account"]?.bool == false)
+        try await eventually("account access narrowed on the server") {
+            (try? await server.command("accountaccessget"))?["access"]?["spaces"]?.array?.isEmpty ?? true
+        }
+        try await eventually("phone B signed out") { b.hub.status(for: synced) == .revoked }
+        #expect(try await server.command("device \(device2.publicKey)")["device"] == .null)
+        _ = await a.svc.flushNarrowing(r.serverId)
+        #expect(a.svc.pendingNarrowings.isEmpty)
+        for p in [a, b, c] { p.sync.stop(clear: true) }
+        withExtendedLifetime([a.vault, b.vault, c.vault]) {}
+    }
+}

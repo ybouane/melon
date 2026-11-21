@@ -49,7 +49,15 @@ enum SyncMapper {
         let kind: EnvironmentKind = share == nil ? .none : d["environment"]?["kind"]?.string.flatMap(EnvironmentKind.init(rawValue:)) ?? .none
         return SyncedSpace(id: id, name: d["name"]?.string ?? "Space", icon: nonEmpty(d["icon"]), accent: nonEmpty(d["accent"]),
                            accent2: nonEmpty(d["accent2"]), background: nonEmpty(d["background"]), order: d["order"]?.number ?? 0,
-                           ownerDeviceId: nonEmpty(d["ownerDeviceId"]) ?? share?.ownerDeviceId, environment: kind)
+                           ownerDeviceId: nonEmpty(d["ownerDeviceId"]) ?? share?.ownerDeviceId, environment: kind,
+                           availableOnAllDevices: accountAccess(d))
+    }
+
+    /// A Space record's "Available on all my devices" (docs/ACCOUNT-ACCESS.md §1, §5): `access.account`, or when absent
+    /// on for a Space on a remote server (SSH host) and off for a local-folder one.
+    static func accountAccess(_ d: JSON) -> Bool {
+        if let on = d["access"]?["account"]?.bool { return on }
+        return d["environment"]?["kind"]?.string == "ssh"
     }
 
     static func folder(id: String, data d: JSON) -> SyncedFolder? {
@@ -138,7 +146,7 @@ enum SyncMapper {
         return (String(key[..<i]), String(key[key.index(after: i)...]))
     }
 
-    private static func nonEmpty(_ j: JSON?) -> String? {
+    static func nonEmpty(_ j: JSON?) -> String? {
         guard let s = j?.string, !s.isEmpty else { return nil }
         return s
     }

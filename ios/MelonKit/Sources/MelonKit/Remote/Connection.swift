@@ -170,6 +170,9 @@ actor ConnectionCore {
     private let onRecord: @Sendable (ServerRecord) -> Void
     /// First contact through an invitation: used once.
     private var invite: SecureInvite?
+    /// The account's access keys for a server, newest epoch first (docs/ACCOUNT-ACCESS.md §2), or none when no Space of
+    /// that server is available to the account's devices (or this phone has no keyring).
+    private let accountProofs: (@Sendable (String) async -> [SecureAccountProof])?
 
     private struct Link {
         let channel: SecureChannel
@@ -202,6 +205,7 @@ actor ConnectionCore {
 
     init(record: ServerRecord, identity: SecureIdentity, hub: EventHub, app: String = "melon-ios/1", clientName: String = "Melon iOS",
          invite: SecureInvite? = nil, fetchLease: (@Sendable (String) async -> CloudLease?)? = nil,
+         accountProofs: (@Sendable (String) async -> [SecureAccountProof])? = nil,
          onState: @escaping @Sendable (LinkState) -> Void, onRecord: @escaping @Sendable (ServerRecord) -> Void) {
         self.record = record
         self.identity = identity
@@ -210,6 +214,7 @@ actor ConnectionCore {
         self.clientName = clientName
         self.invite = invite
         self.fetchLease = fetchLease
+        self.accountProofs = accountProofs
         self.onState = onState
         self.onRecord = onRecord
         if record.keyChanged == true { stopped = .keyChanged; state = .keyChanged }
@@ -386,18 +391,33 @@ actor ConnectionCore {
     }
 
     /// The secure session over one opened socket, then the app hello/welcome.
-    private func session(on socket: Transport.Socket, edPub: String) async throws {
+    /// Account access (docs/ACCOUNT-ACCESS.md §5): a device admitted that way proves it on every handshake; any other
+    /// device first tries its own row and, refused as unknown (or revoked), retries with the account's proof — newest
+    /// epoch first, then the previous one (a server that hasn't been given the rotated key yet).
+    private func session(on first: Transport.Socket, edPub: String) async throws {
+        var socket = first
         let direct = socket.route.kind == .direct
+        let proofs = invite == nil ? (await accountProofs?(record.serverId) ?? []) : []
+        var next = record.accountAdmitted == true ? 0 : -1
+        var used: SecureAccountProof?
         let s: ClientSession
-        do {
-            s = try await MelonSecure.clientHandshake(task: socket.task, identity: identity, serverId: record.serverId, pinnedEdPub: edPub,
-                                                      app: app, invite: invite, timeout: .seconds(direct ? 8 : 15))
-        } catch let e as SecureSessionError {
-            socket.discard()
-            throw Self.map(e, route: socket.route)
-        } catch {
-            socket.discard()
-            throw error
+        while true {
+            used = next >= 0 && next < proofs.count ? proofs[next] : nil
+            do {
+                s = try await MelonSecure.clientHandshake(task: socket.task, identity: identity, serverId: record.serverId, pinnedEdPub: edPub,
+                                                          app: app, invite: invite, account: used, timeout: .seconds(direct ? 8 : 15))
+                break
+            } catch SecureSessionError.denied(let reason) where (reason == "unknown-device" || reason == "revoked") && next + 1 < proofs.count {
+                socket.discard()
+                next += 1
+                socket = try await Transport.race([socket.route], lastGood: socket.route.url)
+            } catch let e as SecureSessionError {
+                socket.discard()
+                throw Self.map(e, route: socket.route)
+            } catch {
+                socket.discard()
+                throw error
+            }
         }
         generation += 1
         let gen = generation
@@ -426,6 +446,10 @@ actor ConnectionCore {
                 throw MelonKitError.protocolError("Welcome from a different server.")
             }
             adopt(welcome: welcome, hello: s.serverHello, route: socket.route)
+            if used != nil, record.accountAdmitted != true {
+                record.accountAdmitted = true
+                save()
+            }
         } catch {
             opening = nil
             for t in l.tasks { t.cancel() }

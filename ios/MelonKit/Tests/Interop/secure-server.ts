@@ -9,16 +9,22 @@
  *      MELON_INTEROP_REKEY=<n> (server rekeys its send side every n messages).
  * Invitations: a ClientHello `invite` with id "inv1" is checked against the fixed secret 000102…0f; valid → `pending`, then
  * `welcome` 300 ms later; invalid → `denied {reason:"invite-invalid"}`.
+ * Account access (docs/ACCOUNT-ACCESS.md §3): with MELON_INTEROP_KEYRING=<keyring JSON>, a ClientHello `account
+ * {epoch, proof}` is checked with the REAL Node `accountAccessKey` / `accountProofMessage` (core/src/secure/vault.ts):
+ * the epoch must be MELON_INTEROP_ACCOUNT_EPOCH (default the keyring's) and the proof must verify with that epoch's access
+ * key over this session's h2 → `welcome {account: epoch}`; otherwise `denied {reason:"unknown-device"}`. In this mode a
+ * ClientHello without `account` is denied as unknown too.
  * RPC frames: `{method:"hpke.open", params:{box}}` opens a Swift-sealed box with the fixed recipient key → `{result:{plaintext}}`;
  * `{method:"hpke.seal", params:{plaintext}}` seals to the fixed recipient → `{result:{box}}`; anything else is echoed back
  * byte for byte on the same frame type.
  */
-import { createPrivateKey, createPublicKey, sign } from "node:crypto";
+import { createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { canon, inviteProofValid, serverHandshake, serverIdOf, type SessionIdentity } from "../../../../core/src/secure/session.ts";
 import { x25519FromPrivate } from "../../../../core/src/secure/noise.ts";
 import { open as hpkeOpen, seal as hpkeSeal } from "../../../../core/src/secure/hpke.ts";
+import { accountAccessKey, accountProofMessage, type Keyring } from "../../../../core/src/secure/vault.ts";
 
 const require = createRequire(fileURLToPath(new URL("../../../../core/package.json", import.meta.url)));
 const { WebSocketServer } = require("ws") as typeof import("ws");
@@ -43,6 +49,14 @@ const identity: SessionIdentity & { name: string } = {
 };
 const inviteSecret = seed(0).subarray(0, 16);
 const hpkeKey = x25519FromPrivate(seed(0x60));
+const keyring: Keyring | null = process.env.MELON_INTEROP_KEYRING ? JSON.parse(process.env.MELON_INTEROP_KEYRING) : null;
+const accountEpoch = Number(process.env.MELON_INTEROP_ACCOUNT_EPOCH ?? keyring?.epoch ?? 0);
+const accessPub = keyring ? accountAccessKey(keyring, serverId, accountEpoch)?.publicKey ?? null : null;
+const accountProofValid = (h2: Buffer, edPub: string, a: { epoch?: unknown; proof?: unknown } | undefined): boolean => {
+  if (!accessPub || !a || a.epoch !== accountEpoch || typeof a.proof !== "string") return false;
+  const key = createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), Buffer.from(accessPub, "base64url")]), format: "der", type: "spki" });
+  return verify(null, accountProofMessage(h2, edPub), key, Buffer.from(a.proof, "base64url"));
+};
 
 const wss = new WebSocketServer({ host: "127.0.0.1", port: 0, path: "/v2/connect" });
 wss.on("connection", async (ws) => {
@@ -54,6 +68,16 @@ wss.on("connection", async (ws) => {
       channel: rekeyMessages ? { rekeyMessages } : undefined,
     });
     const hello = client.hello;
+    let account: number | undefined;
+    if (keyring) {
+      const a = (hello as { account?: { epoch?: unknown; proof?: unknown } }).account;
+      if (!accountProofValid(client.h2, hello.edPub, a)) {
+        channel.control({ t: "denied", reason: "unknown-device" });
+        channel.close(1000, "denied");
+        return;
+      }
+      account = accountEpoch;
+    }
     if (hello.invite) {
       const ok = hello.invite.id === "inv1" && inviteProofValid(inviteSecret, client.h2, hello.edPub, hello.invite.proof);
       if (!ok) {
@@ -68,7 +92,7 @@ wss.on("connection", async (ws) => {
       channel.close(1000, "denied");
       return;
     }
-    channel.control({ t: "welcome", deviceId: hello.deviceId, name: hello.name, encPub: hello.encPub ?? null });
+    channel.control({ t: "welcome", deviceId: hello.deviceId, name: hello.name, encPub: hello.encPub ?? null, ...(account !== undefined ? { account } : {}) });
     channel.on("frame", (f: { type: number; channel: number; body: Buffer }) => {
       if (f.type !== 0x02) return;
       let msg: { id?: unknown; method?: string; params?: Record<string, string> } = {};
