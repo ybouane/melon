@@ -104,6 +104,8 @@ final class CloudSync: ObservableObject {
                           browser.$splitLayouts.map { _ in () })
             .sink { [weak self] _ in self?.scheduleScan() }
             .store(in: &bag)
+        // A remote Space that just connected: its record learns its server link right away.
+        model.$remoteConn.removeDuplicates().sink { [weak self] c in self?.remoteConnectionsChanged(c) }.store(in: &bag)
         // A restarted Core has forgotten the cloud session it was handed.
         model.$connected.removeDuplicates().sink { [weak self] up in
             guard let self else { return }
@@ -405,17 +407,27 @@ final class CloudSync: ObservableObject {
             if let v = s.accent { d["accent"] = v }
             if let v = s.accent2 { d["accent2"] = v }
             if let v = s.background { d["background"] = v }
-            // The server running the Space, inside the encrypted record (Melon Cloud's share no longer names it). A copy
-            // keeps what its owner wrote.
-            if s.sync?.isOwnedHere != false, let env = serverIds[s.id] { d["environmentId"] = env }
-            else if let env = prior?["environmentId"] as? String { d["environmentId"] = env }
+            // The Space's server, inside its encrypted record — the one source of truth for where it runs: the server
+            // (`environmentId`, ms2_…), the Space's id there (`serverSpaceId`, differs for an SSH host) and the server's
+            // name (`serverName`, so every device says "On <server>" without asking anyone). The owner writes them when
+            // the Space is created on or moved to a server; no device drops them; a device that reached the Space's
+            // server itself (a copy over its own SSH login) fills in what's missing, never overwriting (a different
+            // server is reported).
+            let owned = s.sync?.isOwnedHere != false
+            let known = serverIds[s.id]
+            let fields = Self.serverFields(owned: owned, known: known?.id,
+                                           knownSpace: owned ? (s.isOnRemoteServer ? s.folder?.remoteSpaceId : s.id) : s.folder?.remoteSpaceId,
+                                           knownName: known?.name, prior: prior)
+            if let env = fields.env { d["environmentId"] = env }
+            if let sp = fields.space { d["serverSpaceId"] = sp }
+            if let n = fields.name { d["serverName"] = n }
+            if let c = fields.conflict, !reportedConflicts.contains("\(s.id)|\(c)") {
+                reportedConflicts.insert("\(s.id)|\(c)")
+                NSLog("[Melon] Space %@: its record names server %@, but this Mac reaches it on %@; keeping the record's", s.id, fields.env ?? "?", c)
+            }
             // Account access (docs/ACCOUNT-ACCESS.md §5): always explicit (the record's environment kind can't tell a
-            // remote Melon Server from a local folder), plus the Space's id on its server (differs for an SSH host).
+            // remote Melon Server from a local folder).
             d["access"] = ["account": Self.accountAccess(s, record: prior)]
-            if s.sync?.isOwnedHere != false {
-                if d["environmentId"] != nil { d["serverSpaceId"] = s.isOnRemoteServer ? (s.folder?.remoteSpaceId ?? prior?["serverSpaceId"] as? String) : s.id }
-            } else if let v = prior?["serverSpaceId"] as? String { d["serverSpaceId"] = v }
-            if d["serverSpaceId"] == nil { d.removeValue(forKey: "serverSpaceId") }
             out["spaces/\(s.id)"] = Self.canonical(d)
         }
 
@@ -580,6 +592,30 @@ final class CloudSync: ObservableObject {
             top = max(top, o.values.max() ?? top)
         }
         return out
+    }
+
+    /// A Space record's link to its server: `environmentId` (the server, `ms2_…`), `serverSpaceId` (its id there) and
+    /// `serverName`.
+    ///
+    /// The owner writes the server it runs the Space on (`known`, with its name), keeping the record's link while it
+    /// doesn't know yet. Any other device never rewrites a link that's there; it fills in a missing one (a record
+    /// damaged by an older build) from a server it reached itself for that Space (its own SSH login to the Space's
+    /// host), and reports a server that disagrees with the record (`conflict`). `serverSpaceId` and `serverName` go
+    /// with their server: filled only next to the server they belong to.
+    static func serverFields(owned: Bool, known: String?, knownSpace: String?, knownName: String? = nil, prior: [String: Any]?)
+        -> (env: String?, space: String?, name: String?, conflict: String?) {
+        let known = known.flatMap { $0.hasPrefix("ms2_") ? $0 : nil }
+        let str = { (k: String) in (prior?[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+        let priorEnv = str("environmentId"), priorSpace = str("serverSpaceId"), priorName = str("serverName")
+        let knownName = knownName.flatMap { $0.isEmpty ? nil : $0 }
+        if owned {
+            guard let env = known ?? priorEnv else { return (nil, nil, nil, nil) }
+            let same = env == priorEnv
+            return (env, knownSpace ?? (same ? priorSpace : nil), (known != nil ? knownName : nil) ?? (same ? priorName : nil), nil)
+        }
+        guard let env = priorEnv ?? known else { return (nil, nil, nil, nil) }
+        let mine = env == known
+        return (env, priorSpace ?? (mine ? knownSpace : nil), priorName ?? (mine ? knownName : nil), known != nil && !mine ? known : nil)
     }
 
     /// "Available on all my devices" for a Space's record: the model's explicit value, else what the record says (a copy
@@ -790,8 +826,17 @@ final class CloudSync: ObservableObject {
         for s in model.spaces where s.sync?.isOwnedHere == false && s.folder?.environmentId == nil && s.folder?.ssh == nil {
             guard let d = Self.object(state.base["spaces/\(s.id)"]?.data) else { continue }
             if let b = Self.accountBinding(s.id, record: d) { model.updateSpace(s.id, ["folder": b]) }
-            else if let r = Self.sshBinding(record: d) { model.updateSpace(s.id, ["folder": ["path": r.path, "ssh": r.ssh]]) }
+            else if let b = Self.sshFolder(record: d) { model.updateSpace(s.id, ["folder": b]) }
         }
+    }
+
+    /// The folder a copy of a Space on an SSH server gets: host, path and — so two Spaces in one folder of one server
+    /// stay two — its id on that server.
+    static func sshFolder(record d: [String: Any]) -> [String: Any]? {
+        guard let r = sshBinding(record: d) else { return nil }
+        var f: [String: Any] = ["path": r.path, "ssh": r.ssh]
+        if let sid = d["serverSpaceId"] as? String, !sid.isEmpty { f["remoteSpaceId"] = sid }
+        return f
     }
 
     /// A Space on an SSH server, as its record describes it: the SSH host and the path on that server.
@@ -924,7 +969,7 @@ final class CloudSync: ObservableObject {
                 switch op.mode {
                 case "enable":
                     // Which server runs the Space travels inside its encrypted record, not in the share.
-                    if let env = await serverId(forSpace: spaceId), serverIds[spaceId] != env { serverIds[spaceId] = env; again = true }
+                    if let info = await serverInfo(forSpace: spaceId), serverIds[spaceId]?.id != info.id { serverIds[spaceId] = info; again = true }
                     _ = try await CloudClient.shared.json("PUT", "/v1/shares/\(spaceId)", body: [:], auth: true)
                 case "keep":
                     _ = try await CloudClient.shared.json("DELETE", "/v1/shares/\(spaceId)", body: ["mode": "keep"], auth: true)
@@ -965,11 +1010,12 @@ final class CloudSync: ObservableObject {
         state.shares = shares
         save()
 
+        await learnServerIds()
+
         for s in model.spaces where s.isSynced && s.sync?.isOwnedHere != false && serverIds[s.id] == nil {
-            if let env = await serverId(forSpace: s.id) { serverIds[s.id] = env; scheduleScan() }
-            else if s.isOnRemoteServer, s.accountAccessOn, !connectingForId.contains(s.id) {
-                // Its server's id is only known once this Mac has connected there; the account's other devices need it to
-                // reach the Space directly. Connect in the background (once per run), then a later round writes it.
+            if s.isOnRemoteServer, !connectingForId.contains(s.id) {
+                // A remote Space always carries its server link: it's known once this Mac has connected there. Connect in
+                // the background (once per run); the connection's status change (`remoteConnectionsChanged`) writes it.
                 connectingForId.insert(s.id)
                 _ = try? await MelonClient().callRaw("remote.connectSpace", params: ["spaceId": s.id], timeout: 60)
             }
@@ -1116,8 +1162,32 @@ final class CloudSync: ObservableObject {
         }
     }
 
+    /// The server of every synced Space this Mac runs itself, or reached with its own SSH login (a copy on an SSH host).
+    private func learnServerIds() async {
+        guard let model else { return }
+        var changed = false
+        for s in model.spaces where s.isSynced && serverIds[s.id] == nil {
+            guard s.sync?.isOwnedHere != false || s.folder?.ssh != nil else { continue }
+            if let info = await serverInfo(forSpace: s.id) { serverIds[s.id] = info; changed = true }
+        }
+        if changed { scheduleScan() }
+    }
+
+    private var reportedConflicts: Set<String> = []
+
+    /// A remote Space connected: its record gets its server link now rather than on a later round.
+    func remoteConnectionsChanged(_ conns: [String: RemoteConn]) {
+        guard active, let model else { return }
+        if conns.values.contains(where: { c in c.state == .connected && serverIds[c.spaceId] == nil && model.spaces.contains { $0.id == c.spaceId && $0.isSynced } }) {
+            Task { await learnServerIds() }
+        }
+    }
+
     /// The server id (`ms2_…`) a share records: the remote server's for a Space running on one, else this Mac's.
-    private func serverId(forSpace spaceId: String) async -> String? {
+    private func serverId(forSpace spaceId: String) async -> String? { await serverInfo(forSpace: spaceId)?.id }
+
+    /// The server (id and name) a Space runs on as this Mac knows it: a remote server it connected to, else this Mac's.
+    private func serverInfo(forSpace spaceId: String) async -> (id: String, name: String?)? {
         let client = MelonClient()
         if let f = model?.spaces.first(where: { $0.id == spaceId })?.folder, f.environmentId != nil || f.ssh != nil {
             guard let data = try? await client.callRaw("remote.environments"),
@@ -1129,20 +1199,21 @@ final class CloudSync: ObservableObject {
             // Only a real server id: an environment that never connected has a provisional id, which another device
             // couldn't use (it would show the Space as local).
             let id = env?["serverId"] as? String ?? env?["environmentId"] as? String
-            return id?.hasPrefix("ms2_") == true ? id : nil
+            guard let id, id.hasPrefix("ms2_") else { return nil }
+            return (id, env?["name"] as? String)
         }
-        if let localServerId { return localServerId }
+        if let localServerId { return (localServerId, nil) }
         guard let data = try? await client.callRaw("remote.info"),
               let d = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let id = d["serverId"] as? String ?? d["environmentId"] as? String else { return nil }
         localServerId = id
-        return id
+        return (id, nil)
     }
     private var localServerId: String?
     /// Remote Spaces this run already connected to learn their server's id.
     private var connectingForId: Set<String> = []
-    /// The server each synced Space this Mac owns runs on (for its record's `environmentId`).
-    private var serverIds: [String: String] = [:]
+    /// The server each synced Space runs on, as this Mac reached it (for its record's link): id and name.
+    private var serverIds: [String: (id: String, name: String?)] = [:]
 
     // MARK: Core ↔ Melon Cloud session
 
@@ -1189,7 +1260,7 @@ final class CloudSync: ObservableObject {
         var ids = Set<String>()
         if let own = await serverId(forSpace: "") { ids.insert(own) }
         for s in model.spaces where s.isSynced {
-            if let e = serverIds[s.id] { ids.insert(e) }
+            if let e = serverIds[s.id]?.id { ids.insert(e) }
             if let e = s.folder?.environmentId, e.hasPrefix("ms2_") { ids.insert(e) }
             if let e = Self.object(state.base["spaces/\(s.id)"]?.data)?["environmentId"] as? String, e.hasPrefix("ms2_") { ids.insert(e) }
         }
