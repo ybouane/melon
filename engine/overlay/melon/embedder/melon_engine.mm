@@ -94,6 +94,7 @@
 #include "content/public/browser/render_process_host.h"    // ending a hung page's renderer
 #include "content/public/browser/render_widget_host.h"
 #include "content/public/common/result_codes.h"
+#include "chrome/browser/file_system_access/file_system_access_permission_request_manager.h"
 #include "chrome/browser/ui/unload_controller.h"        // keep an emptied host Browser alive
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
@@ -845,9 +846,45 @@ class MelonTrustedPrompt : public permissions::PermissionPrompt {
   base::WeakPtrFactory<MelonTrustedPrompt> weak_factory_{this};
 };
 
+// File System Access requests (a site asking to read or edit files and folders it was given, e.g. "Reconnect" after a
+// restart). Chrome shows them in Views bubbles anchored to a BrowserView that Mode B doesn't have ( crashed),
+// so FileSystemAccessPermissionRequestManager hands them here (patch 0014) and they use the same native card as the
+// other permissions: kinds "files-read" / "files-edit". The callback answers the manager (it's bound to a weak ptr, so a
+// closed tab makes it a no-op).
+inline std::map<std::string, base::OnceCallback<void(permissions::PermissionAction)>>& PendingFileAccessPrompts() {
+  static base::NoDestructor<std::map<std::string, base::OnceCallback<void(permissions::PermissionAction)>>> m;
+  return *m;
+}
+
+inline void ShowFileAccessPrompt(const FileSystemAccessPermissionRequestManager::RequestData& request,
+                                 base::OnceCallback<void(permissions::PermissionAction)> callback,
+                                 content::WebContents* web_contents) {
+  if (!g_permissionObserver) {
+    std::move(callback).Run(permissions::PermissionAction::DISMISSED);
+    return;
+  }
+  bool edit = false;
+  for (const auto& file : request.file_request_data) {
+    if (file.access != FileSystemAccessPermissionRequestManager::Access::kRead) {
+      edit = true;
+    }
+  }
+  std::string request_id = "fsa-" + base::NumberToString(++PermissionRequestCounter());
+  PendingFileAccessPrompts()[request_id] = std::move(callback);
+  g_permissionObserver(base::SysUTF8ToNSString(request_id), base::SysUTF8ToNSString(request.origin.GetURL().spec()),
+                       edit ? @"files-edit" : @"files-read");
+}
+
 // Resolve a pending permission request by its opaque id. Returns false if the request is gone
 // (already decided, or its tab navigated/closed).
 inline bool RespondToPermission(const std::string& request_id, bool allow) {
+  auto& files = PendingFileAccessPrompts();
+  if (auto fit = files.find(request_id); fit != files.end()) {
+    auto callback = std::move(fit->second);
+    files.erase(fit);
+    std::move(callback).Run(allow ? permissions::PermissionAction::GRANTED : permissions::PermissionAction::DENIED);
+    return true;
+  }
   auto& pending = PendingPermissionPrompts();
   auto it = pending.find(request_id);
   if (it == pending.end()) {
@@ -6275,6 +6312,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 // -respondToPermission:allow:. Pass nil to clear.
 - (void)setPermissionObserver:(void (^)(NSString* requestId, NSString* origin, NSString* kinds))handler {
   melon::g_permissionObserver = [handler copy];
+  FileSystemAccessPermissionRequestManager::SetEmbedderPrompt(handler ? &melon::ShowFileAccessPrompt : nullptr);
   NSLog(@"[MelonEngine] PERMISSION_OBSERVER %@", handler ? @"installed" : @"cleared");
 }
 

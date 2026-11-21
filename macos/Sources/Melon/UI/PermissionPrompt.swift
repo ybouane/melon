@@ -104,6 +104,9 @@ enum PermissionMeta {
         case "local_fonts": return ("see the fonts on your device", "Fonts", "textformat")
         case "idle_detection": return ("know when you're idle", "Idle detection", "moon.zzz")
         case "file_system": return ("edit files on your device", "File editing", "folder")
+        // File System Access requests (engine "fsa-" ids): reopening or editing files and folders you gave the site.
+        case "files-read": return ("view the files and folders you opened with it", "File access", "folder")
+        case "files-edit": return ("edit the files and folders you opened with it", "File editing", "folder")
         case "hand_tracking": return ("track your hand movements", "Hand tracking", "hand.raised.fingers.spread")
         case "window_management": return ("manage windows on your displays", "Window management", "macwindow")
         case "sensors": return ("use your device's motion sensors", "Motion sensors", "gyroscope")

@@ -1,0 +1,58 @@
+diff --git a/chrome/browser/file_system_access/file_system_access_permission_request_manager.cc b/chrome/browser/file_system_access/file_system_access_permission_request_manager.cc
+index d55873f6f1..8e2664c5c7 100644
+--- a/chrome/browser/file_system_access/file_system_access_permission_request_manager.cc
++++ b/chrome/browser/file_system_access/file_system_access_permission_request_manager.cc
+@@ -51,8 +51,17 @@ bool NewPermissionRequestsAreForSamePath(const RequestData& a,
+              b.file_request_data[0].handle_type;
+ }
+ 
++// Melon: see SetEmbedderPrompt().
++FileSystemAccessPermissionRequestManager::EmbedderPrompt g_embedder_prompt = nullptr;
++
+ }  // namespace
+ 
++// static
++void FileSystemAccessPermissionRequestManager::SetEmbedderPrompt(
++    EmbedderPrompt prompt) {
++  g_embedder_prompt = prompt;
++}
++
+ struct FileSystemAccessPermissionRequestManager::Request {
+   Request(
+       RequestData data,
+@@ -163,6 +172,16 @@ void FileSystemAccessPermissionRequestManager::DequeueAndShowRequest() {
+     return;
+   }
+ 
++  if (g_embedder_prompt) {
++    g_embedder_prompt(
++        current_request_->data,
++        base::BindOnce(
++            &FileSystemAccessPermissionRequestManager::OnPermissionDialogResult,
++            weak_factory_.GetWeakPtr()),
++        web_contents());
++    return;
++  }
++
+   switch (current_request_->data.request_type) {
+     case RequestType::kNewPermission:
+       ShowFileSystemAccessPermissionDialog(
+diff --git a/chrome/browser/file_system_access/file_system_access_permission_request_manager.h b/chrome/browser/file_system_access/file_system_access_permission_request_manager.h
+index 95e21485ec..35d5938fa2 100644
+--- a/chrome/browser/file_system_access/file_system_access_permission_request_manager.h
++++ b/chrome/browser/file_system_access/file_system_access_permission_request_manager.h
+@@ -95,6 +95,14 @@ class FileSystemAccessPermissionRequestManager
+   // JavaScript. Your test needs to call this before permission is requested,
+   // and then the bubble will proceed as desired as soon as it would have been
+   // shown.
++  // Melon (Mode B): the embedder shows these requests with its own native prompt. Chrome's dialogs are Views
++  // bubbles anchored to a BrowserView, which an embedder without one doesn't have. The callback must run once.
++  using EmbedderPrompt = void (*)(
++      const RequestData& request,
++      base::OnceCallback<void(permissions::PermissionAction result)> callback,
++      content::WebContents* web_contents);
++  static void SetEmbedderPrompt(EmbedderPrompt prompt);
++
+   void set_auto_response_for_test(
+       std::optional<permissions::PermissionAction> response) {
+     auto_response_for_test_ = response;
