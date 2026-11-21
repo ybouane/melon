@@ -1,0 +1,26 @@
+diff --git a/chrome/browser/ui/views/file_system_access/file_system_access_restore_permission_bubble_view.cc b/chrome/browser/ui/views/file_system_access/file_system_access_restore_permission_bubble_view.cc
+index 3484f0a193..f27a2d8813 100644
+--- a/chrome/browser/ui/views/file_system_access/file_system_access_restore_permission_bubble_view.cc
++++ b/chrome/browser/ui/views/file_system_access/file_system_access_restore_permission_bubble_view.cc
+@@ -10,6 +10,7 @@
+ #include "chrome/browser/ui/file_system_access/file_system_access_ui_helpers.h"
+ #include "chrome/browser/ui/views/bubble_anchor_util_views.h"
+ #include "chrome/browser/ui/views/file_system_access/file_system_access_scroll_panel.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/title_origin_label.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "components/permissions/permission_util.h"
+@@ -141,6 +142,13 @@ FileSystemAccessRestorePermissionBubbleView::CreateAndShow(
+       browser->GetActiveTabInterface()->GetContents() != web_contents) {
+     return nullptr;
+   }
++  // Melon (Mode B): the tab's window is an embedder BrowserWindow, not a BrowserView, so there is no page-info
++  // anchor and the bubble crashed (GetIsPictureInPictureType on a null BrowserView). Answer the request (the site
++  // asks again with a regular permission prompt) so the manager moves on to the next one.
++  if (!BrowserView::GetBrowserViewForBrowser(browser)) {
++    std::move(callback).Run(permissions::PermissionAction::DISMISSED);
++    return nullptr;
++  }
+ 
+   Profile* profile =
+       web_contents

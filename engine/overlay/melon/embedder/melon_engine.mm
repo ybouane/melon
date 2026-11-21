@@ -314,6 +314,9 @@
 #include "components/favicon/content/content_favicon_driver.h"
 #include "components/favicon/core/favicon_driver.h"
 #include "components/favicon/core/favicon_driver_observer.h"
+#include "ui/gfx/codec/png_codec.h"
+#include "ui/gfx/image/image_skia.h"
+#include "ui/gfx/image/image_skia_rep.h"
 #include "base/base64.h"
 #include "base/memory/ref_counted_memory.h"
 #include "ui/gfx/image/image.h"
@@ -814,15 +817,17 @@ class MelonTrustedPrompt : public permissions::PermissionPrompt {
   static std::unique_ptr<permissions::PermissionPrompt> Create(content::WebContents*, Delegate* delegate) {
     return std::make_unique<MelonTrustedPrompt>(delegate);
   }
-  explicit MelonTrustedPrompt(Delegate* delegate) {
+  // Accepts on the next task, and only while THIS prompt is still the one shown with a request in it: by then the
+  // manager may have settled the requests another way (a second ⌘V, the tab hidden or navigated) and destroyed this
+  // prompt, and Accept() on an empty request list is a CHECK (crash on paste into a terminal).
+  explicit MelonTrustedPrompt(Delegate* delegate) : delegate_(delegate->GetWeakPtr()) {
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE, base::BindOnce(
-                       [](base::WeakPtr<Delegate> d) {
-                         if (d) {
-                           d->Accept(PromptOptions(std::monostate{}));
-                         }
-                       },
-                       delegate->GetWeakPtr()));
+        FROM_HERE, base::BindOnce(&MelonTrustedPrompt::AcceptIfPending, weak_factory_.GetWeakPtr()));
+  }
+  void AcceptIfPending() {
+    if (delegate_ && !delegate_->Requests().empty()) {
+      delegate_->Accept(PromptOptions(std::monostate{}));
+    }
   }
   bool UpdateAnchor() override { return true; }
   TabSwitchingBehavior GetTabSwitchingBehavior() override { return TabSwitchingBehavior::kKeepPromptAlive; }
@@ -835,6 +840,9 @@ class MelonTrustedPrompt : public permissions::PermissionPrompt {
   std::optional<permissions::feature_params::PermissionElementPromptPosition> GetPromptPosition() const override {
     return std::nullopt;
   }
+ private:
+  base::WeakPtr<Delegate> delegate_;
+  base::WeakPtrFactory<MelonTrustedPrompt> weak_factory_{this};
 };
 
 // Resolve a pending permission request by its opaque id. Returns false if the request is gone
@@ -3276,15 +3284,35 @@ function inject(){var page=findAbout(document.documentElement);if(!page||!page.s
 
   // Encode a decoded favicon gfx::Image as a `data:image/png;base64,...` URL (the Swift shell's
   // AsyncImage renders a data: URL directly). Returns nil if the image is empty/unencodable.
+  // The sharpest representation the driver decoded (2x on Retina: 32 px), not the 1x one — a 16 px
+  // bitmap drawn at 16–18 pt on a Retina screen (sidebar, command bar, history) looks blurry.
   static NSString* EncodeFaviconDataURL(const gfx::Image& image) {
     if (image.IsEmpty()) {
       return nil;
     }
-    scoped_refptr<base::RefCountedMemory> png = image.As1xPNGBytes();
-    if (!png || png->size() == 0) {
-      return nil;
+    const gfx::ImageSkia* skia = image.ToImageSkia();
+    const SkBitmap* best = nullptr;
+    if (skia) {
+      for (const gfx::ImageSkiaRep& rep : skia->image_reps()) {
+        if (!rep.is_null() && (!best || rep.GetBitmap().width() > best->width())) {
+          best = &rep.GetBitmap();
+        }
+      }
     }
-    std::string b64 = base::Base64Encode(*png);
+    std::string b64;
+    if (best && best->width() > 16) {
+      std::optional<std::vector<uint8_t>> png = gfx::PNGCodec::EncodeBGRASkBitmap(*best, false);
+      if (png && !png->empty()) {
+        b64 = base::Base64Encode(*png);
+      }
+    }
+    if (b64.empty()) {
+      scoped_refptr<base::RefCountedMemory> png = image.As1xPNGBytes();
+      if (!png || png->size() == 0) {
+        return nil;
+      }
+      b64 = base::Base64Encode(*png);
+    }
     return base::SysUTF8ToNSString("data:image/png;base64," + b64);
   }
 
@@ -6337,6 +6365,8 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
       @"name" : base::SysUTF16ToNSString(t->short_name()),
       @"keyword" : base::SysUTF16ToNSString(t->keyword()),
       @"faviconURL" : base::SysUTF8ToNSString(t->favicon_url().is_valid() ? t->favicon_url().spec() : std::string()),
+      // The results-page template, so the command bar can tell which site an engine searches (Tab on a site's row).
+      @"url" : base::SysUTF8ToNSString(t->url()),
       @"isDefault" : @(t == def),
       @"active" : @(t->is_active() == TemplateURLData::ActiveStatus::kTrue),
       @"detected" : @(t->safe_for_autoreplace() && t->prepopulate_id() == 0),
