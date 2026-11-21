@@ -166,14 +166,14 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
    */
   private access: { epoch: number; keys: Map<string, Buffer>; stamp: string } | null = null;
   /** This machine's own Melon Server (local Spaces): its authority is applied directly, as the credential holder. */
-  private localServer: { serverId: string; authority: DeviceAuthority } | null = null;
+  private localServer: { serverId: string; authority: DeviceAuthority; ensureReachable?: () => Promise<void> } | null = null;
   /** Server Space id of each Space last seen, so a deleted Space can still be taken out of account access. */
   private accessSeen = new Map<string, { server: string; remoteId: string }>();
   private accessTimer: NodeJS.Timeout | null = null;
   private accessEnvs = new Map<string, Promise<string | null>>();
   private unsubBus: (() => void) | null = null;
 
-  attachLocalServer(s: { serverId: string; authority: DeviceAuthority } | null): void {
+  attachLocalServer(s: { serverId: string; authority: DeviceAuthority; ensureReachable?: () => Promise<void> } | null): void {
     this.localServer = s;
   }
 
@@ -290,6 +290,8 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     if (cur && cur.epoch > key.epoch) return; // this Mac's keyring is behind; another device already moved on
     if (!cur || cur.epoch !== key.epoch || cur.accessPub !== key.publicKey || !EnvironmentSupervisor.sameSet(next, cur.spaces))
       ls.authority.setAccountAccess({ epoch: key.epoch, accessPub: key.publicKey, spaces: next }, { kind: "local" });
+    // The account's other devices reach this Mac through its tunnel: turn remote access on (as approving a grant does).
+    await ls.ensureReachable?.();
   }
 
   /**
@@ -326,6 +328,13 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       }
       if (!cur || cur.epoch !== key.epoch || cur.accessPub !== key.publicKey || !EnvironmentSupervisor.sameSet(next, cur.spaces))
         await c.call("account.access.set", { epoch: key.epoch, accessPub: key.publicKey, spaces: next });
+      // The account's devices reach the server through its tunnel: make sure remote access is on there (the grant flow
+      // turned it on when approving a phone; account access never did, so a phone fell back to waiting for this Mac).
+      const ra = await c.call<{ settings: { tunnel?: boolean; direct?: boolean } }>("remote.access", {}, { deadlineMs: 15_000 }).catch(() => null);
+      if (ra && !ra.settings.tunnel && !ra.settings.direct) {
+        this.recs.get(envId) && logDebug("supervisor", `turning on remote access on ${this.recs.get(envId)!.name} for the account's devices`);
+        await c.call("remote.access", { tunnel: true }, { deadlineMs: 30_000 }).catch((e) => logDebug("supervisor", "remote.access", e));
+      }
       return;
     }
     if (!cur) return;

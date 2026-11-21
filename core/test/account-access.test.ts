@@ -303,7 +303,13 @@ test("schema v4 → v5: SSH-enrolled rows become ssh (proven now), everything el
 test("end to end: the server's own Core applies the setting; a fresh device with only the keyring opens the Space with no grant", async () => {
   // A second Core = the server's own app (credential holder for its local Spaces), sharing this server.
   const serverSup = new EnvironmentSupervisor(ctx, { watchNetwork: false });
-  serverSup.attachLocalServer({ serverId: sid(), authority: runtime.authority });
+  serverSup.attachLocalServer({
+    serverId: sid(),
+    authority: runtime.authority,
+    ensureReachable: async () => {
+      if (!runtime.settings.tunnel && !runtime.settings.direct) await runtime.configure({ tunnel: true });
+    },
+  });
   runtime.authority.clearAccountAccess({ kind: "local" });
   // Rotations above moved the keyring on: use the current one.
   const seed = (k: Keyring, serverId: string) => accountAccessSeed(Buffer.from(k.keys[String(k.epoch)]!, "base64url"), serverId).toString("base64url");
@@ -311,6 +317,8 @@ test("end to end: the server's own Core applies the setting; a fresh device with
   serverSup.setAccountAccess({ epoch: keyring.epoch, keys: { [sid()]: seed(keyring, sid()) } });
   await until(() => !!runtime.authority.accountAccess()?.spaces.includes(A.id), 5000, "the server to list A");
   assert.ok(!runtime.authority.accountAccess()!.spaces.includes(B.id), "a local folder is off by default");
+  // The account's devices reach this server through its tunnel: setting account access turns remote access on.
+  await until(() => !!runtime.settings.tunnel, 5000, "remote access (tunnel) to be on");
 
   // Melon Cloud (mocked): the account's servers with their key and lease. It never decides access.
   updateEndpoint(ctx.config.home, [{ kind: "direct", url: base }]);

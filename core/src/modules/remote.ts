@@ -56,7 +56,17 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
     return r.authority.list().map((d) => ({ ...d, online: online.get(d.deviceId) ?? 0 }));
   };
 
-  client?.attachLocalServer?.(runtime ? { serverId: runtime.identity.serverId, authority: runtime.authority } : null);
+  client?.attachLocalServer?.(
+    runtime
+      ? {
+          serverId: runtime.identity.serverId,
+          authority: runtime.authority,
+          ensureReachable: async () => {
+            if (!runtime.settings.tunnel && !runtime.settings.direct) await runtime.configure({ tunnel: true });
+          },
+        }
+      : null,
+  );
   const handlers: Handlers = {
     "remote.info": () => ({
       home: homedir(),
