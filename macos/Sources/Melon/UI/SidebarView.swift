@@ -18,17 +18,24 @@ enum TabDragState {   // touched only on the main thread
     static var draggedGroup: UUID? { dragged == nil ? group : nil }
     /// The Pinned-section folder being dragged by its row.
     nonisolated(unsafe) static var folder: UUID?
+    /// The sidebar's selection being dragged (a selected row was grabbed): every selected tab, in sidebar order.
+    /// `dragged` is the grabbed one meanwhile.
+    nonisolated(unsafe) static var many: [UUID]?
 }
 
 /// What is being dragged over the sidebar. The drag's own types say which kind it is, so a drag state left over from an
 /// earlier, cancelled drag can't be mistaken for this one.
 enum SidebarDragged: Equatable {
-    case tab(UUID), folder(UUID), group(UUID)
-    var id: UUID { switch self { case .tab(let i), .folder(let i), .group(let i): return i } }
+    /// Several selected tabs, in sidebar order (a selected split's tabs among them).
+    case tab(UUID), folder(UUID), group(UUID), tabs([UUID])
+    var id: UUID { switch self { case .tab(let i), .folder(let i), .group(let i): return i; case .tabs(let ids): return ids[0] } }
+    /// Whether the drag carries `id` (a row can't take what's being dragged off it).
+    func carries(_ id: UUID) -> Bool { if case .tabs(let ids) = self { return ids.contains(id) }; return self.id == id }
 
     @MainActor static func current(_ has: (UTType) -> Bool) -> SidebarDragged? {
         if has(.melonFolder), let f = TabDragState.folder { return .folder(f) }
         if has(.melonSplitGroup), let g = TabDragState.group { return .group(g) }
+        if has(.melonTab), let ids = TabDragState.many, !ids.isEmpty { return .tabs(ids) }
         if let t = TabDragState.dragged { return .tab(t) }
         return nil
     }
@@ -37,7 +44,7 @@ enum SidebarDragged: Equatable {
         current { t in providers.contains { $0.hasItemConformingToTypeIdentifier(t.identifier) } }
     }
     /// The drag is over: forget it.
-    static func finish() { TabDragState.dragged = nil; TabDragState.group = nil; TabDragState.folder = nil }
+    static func finish() { TabDragState.dragged = nil; TabDragState.group = nil; TabDragState.folder = nil; TabDragState.many = nil }
 }
 
 /// What a sidebar row does with a drop. The top and bottom bands of the row put the dragged item before or after it;
@@ -181,6 +188,8 @@ struct SidebarView: View {
         .ignoresSafeArea(.container, edges: .top)
         .environment(\.spaceAccentHex, spaceAccent)   // rows auto-adapt text contrast (§11)
         .environment(\.tabPillNamespace, tabPillNS)
+        // Esc ends a selection of several tabs (the key still goes on to whatever has focus).
+        .background(EscapeKeyWatcher(active: !browser.sidebarSelection.isEmpty) { browser.clearSidebarSelection() })
         .frame(minWidth: 230)
     }
 
@@ -278,6 +287,7 @@ struct SidebarView: View {
                                        remove: { browser.requestCloseTab(tab.id, force: true) },
                                        menu: { AnyView(favoriteMenu(tab)) })
                                 .onDrop(of: [.melonTab], delegate: PinnedDropDelegate(targetId: tab.id, browser: browser))
+                                .simultaneousGesture(TapGesture().onEnded { browser.clearSidebarSelection() })
                         }
                     }
                     // The margin sits inside the scroll view, so the active tile's shadow isn't cut off at the sides.
@@ -300,7 +310,10 @@ struct SidebarView: View {
         )
         .contentShape(Rectangle())
         .onDrop(of: [.melonTab], isTargeted: $pinDropTargeted) { providers in
-            TabRow.loadDraggedID(providers) { browser.setPinned($0, true) }
+            if case .tabs(let ids)? = SidebarDragged.current(providers) {
+                SidebarDragged.finish(); browser.moveTabs(ids, to: .favorites); return true
+            }
+            return TabRow.loadDraggedID(providers) { browser.setPinned($0, true) }
         }
     }
 
@@ -482,6 +495,8 @@ struct SidebarView: View {
                 switch d {
                 case .group(let g): return browser.info(id)?.splitId != g
                 case .tab: return true
+                // Not onto a row that's part of the selection being dragged.
+                case .tabs(let ids): return !ids.contains(id)
                 // A folder can't go inside itself or anything in it.
                 case .folder(let f): return !browser.folder(container, isInside: f) && !(isFolder && browser.folder(id, isInside: f))
                 }
@@ -495,14 +510,27 @@ struct SidebarView: View {
             perform: { d, zone, x, leading in
                 guard d.id != id else { return }
                 // The tabs that move: a split's all go together.
-                let moving: Set<UUID> = { if case .group(let g) = d { return Set(browser.splitGroupTabs(g)) }; return [d.id] }()
+                let moving: Set<UUID> = {
+                    switch d {
+                    case .group(let g): return Set(browser.splitGroupTabs(g))
+                    case .tabs(let ids): return Set(ids)
+                    default: return [d.id]
+                    }
+                }()
                 @MainActor func place(in parent: UUID?, before sibling: UUID?) {
-                    if case .group(let g) = d { browser.placeSplitGroupInPinned(g, in: parent, before: sibling) }
-                    else { browser.placeInPinned(d.id, in: parent, before: sibling) }
+                    switch d {
+                    case .group(let g): browser.placeSplitGroupInPinned(g, in: parent, before: sibling)
+                    case .tabs(let ids): browser.moveTabs(ids, to: .pinned(parent: parent, before: sibling))
+                    default: browser.placeInPinned(d.id, in: parent, before: sibling)
+                    }
                 }
                 @MainActor func place(in parent: UUID?, after sibling: UUID) {
-                    if case .group(let g) = d { browser.placeSplitGroupInPinned(g, in: parent, after: sibling) }
-                    else { browser.placeInPinned(d.id, in: parent, after: sibling) }
+                    switch d {
+                    case .group(let g): browser.placeSplitGroupInPinned(g, in: parent, after: sibling)
+                    case .tabs(let ids):
+                        browser.moveTabs(ids, to: .pinned(parent: parent, before: browser.pinnedItem(after: sibling, in: parent, ignoring: moving)))
+                    default: browser.placeInPinned(d.id, in: parent, after: sibling)
+                    }
                 }
                 Motion.with(.spring(response: 0.3, dampingFraction: 0.86)) {
                     if case .tab(let t) = d, zone == .middle, !isFolder { browser.splitTabs(t, with: id, leading: leading); return }
@@ -527,7 +555,13 @@ struct SidebarView: View {
     /// What a drop on a Today row (a tab, or a split by its first tab) does.
     private func todayDrop(_ id: UUID, splits: Bool = true) -> RowDrop {
         RowDrop(
-            accepts: { d in if case .folder = d { return false }; return true },
+            accepts: { d in
+                switch d {
+                case .folder: return false
+                case .tabs(let ids): return !ids.contains(id)
+                default: return true
+                }
+            },
             middle: { d in if splits, case .tab = d { return .split }; return nil },
             perform: { d, zone, _, leading in
                 let line = todayLine
@@ -536,6 +570,7 @@ struct SidebarView: View {
                 switch d {
                 case .tab(let t): if zone == .middle { browser.splitTabs(t, with: id, leading: leading) } else { browser.placeInToday(t, before: target) }
                 case .group(let g): browser.placeSplitGroupInToday(g, before: target)
+                case .tabs(let ids): browser.moveTabs(ids, to: .today(before: target))
                 case .folder: break
                 }
             })
@@ -598,8 +633,11 @@ struct SidebarView: View {
     /// A drop on the line: last in the Pinned section's top level (a split stays a split).
     private func dropOnDivider(_ d: SidebarDragged) {
         Motion.with(.spring(response: 0.3, dampingFraction: 0.86)) {
-            if case .group(let g) = d { browser.placeSplitGroupInPinned(g, in: nil, before: nil) }
-            else { browser.placeInPinned(d.id, in: nil, before: nil) }
+            switch d {
+            case .group(let g): browser.placeSplitGroupInPinned(g, in: nil, before: nil)
+            case .tabs(let ids): browser.moveTabs(ids, to: .pinned(parent: nil, before: nil))
+            default: browser.placeInPinned(d.id, in: nil, before: nil)
+            }
         }
     }
 
@@ -610,6 +648,7 @@ struct SidebarView: View {
         switch d {
         case .tab(let id): browser.placeInToday(id, before: nil)
         case .group(let g): browser.placeSplitGroupInToday(g, before: nil)
+        case .tabs(let ids): browser.moveTabs(ids, to: .today(before: nil))
         case .folder: return false
         }
         return true
@@ -625,11 +664,15 @@ struct SidebarView: View {
 
     /// Scroll ids for the rows, so the list can bring the active tab into view.
     static func rowID(tab: UUID) -> String { "tab-\(tab.uuidString)" }
-    static func rowID(split: UUID) -> String { "split-\(split.uuidString)" }
+    /// A split's pill has its own id in the Pinned section: with the one it had in Today, a pill moved from Today into the
+    /// Pinned section (or back) kept its old, frozen look (no indent, a stale selection ring) until the next launch.
+    static func rowID(split: UUID, pinned: Bool = false) -> String { "\(pinned ? "psplit" : "split")-\(split.uuidString)" }
 
     /// The row showing `id`: its split's pill when it's in one, else its own row.
     private func revealRowID(_ id: UUID) -> String {
-        if let gid = browser.info(id)?.splitId, browser.splitGroupTabs(gid).count >= 2 { return Self.rowID(split: gid) }
+        if let t = browser.info(id), let gid = t.splitId, browser.splitGroupTabs(gid).count >= 2 {
+            return Self.rowID(split: gid, pinned: t.listPinned || t.folderId != nil)
+        }
         return Self.rowID(tab: id)
     }
 
@@ -654,8 +697,8 @@ struct SidebarView: View {
                                     splitGroupPill(members, gid: gid, depth: depth, inPinned: true,
                                                    drop: pinnedDrop(lead, in: members[0].folderId, depth: depth, isFolder: false,
                                                                     expanded: false, isSplit: true))
-                                        .id(Self.rowID(split: gid))
-                                        .activeRowProbe(activeRow == Self.rowID(split: gid), report: reportActiveRow)
+                                        .id(Self.rowID(split: gid, pinned: true))
+                                        .activeRowProbe(activeRow == Self.rowID(split: gid, pinned: true), report: reportActiveRow)
                                 }
                             }
                             .transition(line.depth > 0 ? .opacity.combined(with: .move(edge: .top)) : .identity)
@@ -685,6 +728,7 @@ struct SidebarView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .frame(minHeight: 40)
                         .contentShape(Rectangle())
+                        .onTapGesture { browser.clearSidebarSelection() }   // a click on empty space ends a selection
                         .contextMenu { sidebarMenu }
                         .overlay(alignment: .top) {
                             if endDropTargeted {
@@ -803,6 +847,7 @@ struct SidebarView: View {
         let ids = Set(members.map(\.id))
         let focused = browser.mru.first(where: ids.contains) ?? tree?.readingOrder.first ?? members[0].id
         let name = browser.splitGroupName(gid), icon = browser.splitGroupIcon(gid)
+        let selected = members.contains { browser.sidebarSelection.contains($0.id) }
         VStack(alignment: .leading, spacing: 2) {
             // A split the user named or gave an icon shows them above its panes.
             if name != nil || icon != nil {
@@ -818,13 +863,16 @@ struct SidebarView: View {
             if let tree { SplitGroupBody(tree: tree, focused: focused, browser: browser) }
         }
         .padding(3)
-        .background(RoundedRectangle(cornerRadius: 11).fill(Theme.framePill(spaceAccent, active: isActiveSplit)))
+        .background(RoundedRectangle(cornerRadius: 11).fill(Theme.framePill(spaceAccent, active: isActiveSplit || selected)))
+        .overlay { if selected { SelectedRowRing(accentHex: spaceAccent, radius: 11) } }
         .contentShape(Rectangle())
         // Nested under its folders, like a tab row.
         .padding(.leading, CGFloat(depth) * 14)
         // Clicking the pill WRAPPER (anywhere not on a chip) switches to this split — restoring it + focusing
         // a member. Chips keep their own tap (the inner gesture wins), so a chip still focuses just that pane.
+        // ⌘/⇧-click selects the whole split with other rows.
         .onTapGesture {
+            if browser.sidebarClick(focused) { return }
             if !members.contains(where: { $0.id == browser.activeTabId }) { browser.select(focused) }
         }
         // Dropping a tab or another split here puts it just above this split.
@@ -836,16 +884,27 @@ struct SidebarView: View {
         // Dragging the pill moves the whole split up or down the list, into the Pinned section or a folder; dragging a
         // pane's icon (in the pill) takes just that tab.
         .onDrag {
-            TabDragState.dragged = nil; TabDragState.group = gid
+            SidebarDragged.finish()
+            // A selected split drags the whole selection, as one of the selected tabs would.
+            if let ids = dragSelection(grabbing: focused) {
+                TabDragState.dragged = focused; TabDragState.many = ids
+                return TabRow.dragProvider(for: focused)
+            }
+            TabDragState.group = gid
             return Self.groupDragProvider(gid)
         } preview: {
-            if let tab = browser.info(focused) { TabEntryDragView(tab: tab, accentHex: spaceAccent, extra: members.count - 1) }
+            if let tab = browser.info(focused) {
+                TabEntryDragView(tab: tab, accentHex: spaceAccent, extra: members.count - 1,
+                                 count: selected ? browser.sidebarSelection.ids.count : 0)
+            }
         }
         .onDrop(of: TabDropDelegate.types, delegate: TabDropDelegate(rowHeight: 0, targetId: gid, drop: drop))
         .padding(.vertical, 3)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(name.map { "Split view \($0) with \(members.count) tabs" } ?? "Split view with \(members.count) tabs")
-        .contextMenu { splitMenu(gid: gid, tree: tree, members: members, inPinned: inPinned) }
+        .contextMenu {
+            if selected { selectionMenu() } else { splitMenu(gid: gid, tree: tree, members: members, inPinned: inPinned) }
+        }
     }
 
     /// A split's right-click menu, as in Arc: the split as a whole, then each of its tabs in a submenu.
@@ -980,6 +1039,7 @@ struct SidebarView: View {
 
     @ViewBuilder private func tabRow(_ tab: TabInfo, depth: Int) -> some View {
         let inPinned = tab.listPinned || tab.folderId != nil
+        let selected = browser.sidebarSelection.contains(tab.id)
         TabRow(tab: tab, active: tab.id == browser.activeTabId, depth: depth, inPinnedSection: inPinned,
                canMoveUp: browser.canMoveTab(tab.id, by: -1),
                canMoveDown: browser.canMoveTab(tab.id, by: 1),
@@ -1003,6 +1063,11 @@ struct SidebarView: View {
                addToNewFolder: { browser.newFolder(containing: tab.id) },
                moveToFolder: { browser.setFolder(tab.id, $0) },
                rename: { browser.renameTab(tab.id, to: $0) },
+               selected: selected,
+               selectionCount: selected ? browser.sidebarSelection.ids.count : 0,
+               modifierClick: { browser.sidebarClick(tab.id) },
+               dragSelection: { dragSelection(grabbing: tab.id) },
+               selectionMenu: selected ? { AnyView(selectionMenu()) } : nil,
                selectNeighbor: { d in
                    let list = open
                    guard let i = list.firstIndex(where: { $0.id == tab.id }), list.indices.contains(i + d) else { return }
@@ -1010,6 +1075,65 @@ struct SidebarView: View {
                    browser.select(list[i + d].id)
                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { TabKeyNav.pending = nil }
                })
+    }
+
+    /// A drag starting on `id`: the selection when `id` is in it, else just that row (and the selection goes, as in
+    /// Finder and Arc).
+    private func dragSelection(grabbing id: UUID) -> [UUID]? {
+        if let ids = browser.selectedTabs(including: id) { return ids }
+        browser.clearSidebarSelection()
+        return nil
+    }
+
+    /// The right-click menu of a row in the selection: it acts on every selected tab (a selected split's too).
+    @ViewBuilder private func selectionMenu() -> some View {
+        let ids = browser.selectedTabsInOrder
+        let n = ids.count
+        let tabs = ids.compactMap { browser.info($0) }
+        let allPinned = !tabs.isEmpty && tabs.allSatisfy { $0.listPinned || $0.folderId != nil }
+        let archivable = tabs.filter { $0.kind == .web && $0.url.hasPrefix("http") && !$0.incognito && !$0.listPinned && $0.folderId == nil }
+        let noun = n == 1 ? "Tab" : "\(n) Tabs"
+        Button(allPinned ? "Unpin \(noun)" : "Pin \(noun)") {
+            Motion.with(.spring(response: 0.3, dampingFraction: 0.86)) {
+                if allPinned { browser.moveTabs(ids, to: .today(before: todayLine.first)) }
+                else { browser.moveTabs(ids, to: .pinned(parent: nil, before: nil)) }
+            }
+        }
+        Button("Add \(noun) to Favorites") { browser.moveTabs(ids, to: .favorites) }
+        Menu("Move to Folder") {
+            Button("New Folder…") {
+                let f = browser.newFolder()
+                browser.moveTabs(ids, to: .pinned(parent: f, before: nil))
+            }
+            if !browser.visibleFolders.isEmpty { Divider() }
+            ForEach(browser.visibleFolders) { f in
+                Button(f.name) { browser.moveTabs(ids, to: .pinned(parent: f.id, before: nil)) }
+                    .disabled(tabs.allSatisfy { $0.folderId == f.id })
+            }
+            if tabs.contains(where: { $0.folderId != nil }) {
+                Divider()
+                Button("Remove from Folder") {
+                    browser.moveTabs(tabs.filter { $0.folderId != nil }.map(\.id), to: .pinned(parent: nil, before: nil))
+                }
+            }
+        }
+        let others = model.spaces.filter { $0.id != browser.currentSpaceId }
+        if !others.isEmpty {
+            Menu("Move to Space") {
+                ForEach(others, id: \.id) { sp in Button(sp.name) { browser.moveTabs(ids, toSpace: sp.id) } }
+            }
+        }
+        Button("Duplicate \(noun)") { browser.performBatch { for id in ids { browser.duplicate(id) } } }
+        Divider()
+        if !archivable.isEmpty {
+            Button(archivable.count == 1 ? "Archive Tab" : "Archive \(archivable.count) Tabs") {
+                browser.performBatch { for t in archivable { browser.archiveTab(t.id) } }
+                browser.clearSidebarSelection()
+            }
+        }
+        Button("Close \(noun)") { browser.closeTabsFromSidebar(ids) }
+        Divider()
+        Button("Deselect All") { browser.clearSidebarSelection() }
     }
 
     /// A Favorite's right-click menu: what a tab row offers, minus what only makes sense in a list (moving up and down,
@@ -1082,6 +1206,7 @@ struct SidebarView: View {
             switch SidebarDragged.current(providers) {
             case .tab(let id)?: SidebarDragged.finish(); browser.placeInToday(id, before: first); return true
             case .group(let g)?: SidebarDragged.finish(); browser.placeSplitGroupInToday(g, before: first); return true
+            case .tabs(let ids)?: SidebarDragged.finish(); browser.moveTabs(ids, to: .today(before: first)); return true
             case .folder?: return false
             case nil: return TabRow.loadDraggedID(providers) { browser.placeInToday($0, before: first) }
             }
@@ -1705,10 +1830,10 @@ private struct TabDropDelegate: DropDelegate {
 
     private func zone(_ info: DropInfo, _ d: SidebarDragged) -> SidebarDropZone {
         // A row can't take itself in its middle (a tab can't split with itself, a folder can't go into itself).
-        SidebarDropZone.at(y: info.location.y, height: rowHeight, hasMiddle: d.id != targetId && drop.middle(d) != nil)
+        SidebarDropZone.at(y: info.location.y, height: rowHeight, hasMiddle: !d.carries(targetId) && drop.middle(d) != nil)
     }
     private func show(_ info: DropInfo) {
-        guard let d = SidebarDragged.current(info), drop.accepts(d), d.id != targetId else { TabDropIndicator.shared.clear(); return }
+        guard let d = SidebarDragged.current(info), drop.accepts(d), !d.carries(targetId) else { TabDropIndicator.shared.clear(); return }
         switch zone(info, d) {
         case .before: TabDropIndicator.shared.set(targetId, .reorder)
         case .after: TabDropIndicator.shared.set(targetId, .after, depth: drop.afterDepth(info.location.x))
@@ -1728,7 +1853,7 @@ private struct TabDropDelegate: DropDelegate {
         }
         let z = zone(info, d)
         SidebarDragged.finish()
-        guard drop.accepts(d), d.id != targetId else { return false }
+        guard drop.accepts(d), !d.carries(targetId) else { return false }
         drop.perform(d, z, info.location.x, leading(info))
         return true
     }
@@ -1751,6 +1876,60 @@ private struct SplitDropHint: View {
         }
         .shadow(color: Color.black.opacity(0.2), radius: 2)
         .allowsHitTesting(false)
+    }
+}
+
+/// While `active`, sees Esc pressed in this view's window and runs `onEscape`, without taking the key from anyone.
+private struct EscapeKeyWatcher: NSViewRepresentable {
+    var active: Bool
+    var onEscape: () -> Void
+    func makeNSView(context: Context) -> Watcher { Watcher() }
+    func updateNSView(_ v: Watcher, context: Context) { v.onEscape = onEscape; v.setActive(active) }
+    static func dismantleNSView(_ v: Watcher, coordinator: ()) { v.setActive(false) }
+
+    final class Watcher: NSView {
+        var onEscape: () -> Void = {}
+        private var monitor: Any?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        func setActive(_ on: Bool) {
+            if on, monitor == nil {
+                monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+                    if e.keyCode == 53, let self, e.window != nil, e.window === self.window { self.onEscape() }
+                    return e
+                }
+            } else if !on, let m = monitor {
+                NSEvent.removeMonitor(m); monitor = nil
+            }
+        }
+    }
+}
+
+/// A selected row that isn't the active one: a fill between hover and the active pill, so the selection reads apart
+/// from the active tab on any Space color.
+private struct SelectedRowFill: View {
+    @ObservedObject private var a11y = A11yState.shared   // re-render on Increase Contrast
+    var accentHex: String?
+    var hover = false
+    var body: some View {
+        let light = Theme.frameIsLight(accentHex)
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill((light ? Color.black : Color.white).opacity((light ? 0.05 : 0.07) + (hover ? 0.03 : 0)))
+    }
+}
+
+/// The ring every selected row wears (the active one too, when it's part of the selection).
+private struct SelectedRowRing: View {
+    @ObservedObject private var a11y = A11yState.shared   // re-render on Increase Contrast
+    var accentHex: String?
+    var radius: CGFloat = 8
+    /// Over the white solid pill, where a light ring wouldn't show.
+    var onSolid = false
+    var body: some View {
+        let hc = A11y.increaseContrast
+        let ink: Color = onSolid || Theme.frameIsLight(accentHex) ? .black : .white
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .strokeBorder(ink.opacity(hc ? 0.7 : 0.38), lineWidth: hc ? 1.5 : 1)
+            .allowsHitTesting(false)
     }
 }
 
@@ -1803,6 +1982,16 @@ private struct TabRow: View {
     var addToNewFolder: () -> Void = {}
     var moveToFolder: (UUID?) -> Void = { _ in }
     var rename: (String) -> Void = { _ in }
+    /// Part of the sidebar's selection of several tabs (⌘/⇧-click).
+    var selected = false
+    /// How many tabs a drag of this row takes along (the selection's size when the row is in it).
+    var selectionCount = 0
+    /// A ⌘/⇧-click: changes the selection and returns true (the row isn't opened); a plain click clears it.
+    var modifierClick: () -> Bool = { false }
+    /// When a drag starts on this row: the selection it drags (nil: just this tab; any selection is dropped).
+    var dragSelection: () -> [UUID]? = { nil }
+    /// The menu for the whole selection, used when this row is in it.
+    var selectionMenu: (() -> AnyView)? = nil
     @State private var hover = false
     @State private var rowHeight: CGFloat = 32
     @State private var rowWidth: CGFloat = 0
@@ -1830,6 +2019,7 @@ private struct TabRow: View {
         if tab.isLoading { parts.append("loading") }
         if tab.audible { parts.append(tab.muted ? "muted" : "playing audio") } else if tab.muted { parts.append("muted") }
         if tab.isCapturing { parts.append("using camera, microphone or screen") }
+        if selected { parts.append("selected") }
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
     private var tabA11yActions: [A11yAction] {
@@ -1933,12 +2123,17 @@ private struct TabRow: View {
                     if let ns = pillNamespace {
                         ActiveTabPill(accentHex: accentHex).matchedGeometryEffect(id: "activeTabPill-\(tab.spaceId ?? "")", in: ns)
                     } else { ActiveTabPill(accentHex: accentHex) }
+                } else if selected {
+                    SelectedRowFill(accentHex: accentHex, hover: hover)
                 } else if hover {
                     RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.framePill(accentHex, active: false))
                 }
             }
             .padding(.leading, CGFloat(depth) * 14)
         )
+        // The selection's ring, also on the active row when it's selected with others.
+        .overlay { if selected { SelectedRowRing(accentHex: accentHex, onSolid: onSolidPill).padding(.leading, CGFloat(depth) * 14) } }
+        .animation(Motion.anim(.easeOut(duration: 0.12)), value: selected)
         .animation(Motion.anim(.spring(response: 0.28, dampingFraction: 0.86)), value: active)   // the pill slides between rows
         .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
         .background(GeometryReader { g in
@@ -1965,13 +2160,26 @@ private struct TabRow: View {
                       grabFocus: active && TabKeyNav.pending == tab.id)
         .overlay(MiddleClick(action: close))   // middle-click closes the tab (Chrome parity)
         // First click selects; clicking the ALREADY-active tab again enters rename (Arc/Finder style).
-        .onTapGesture { if editing { return } else if active { startRename() } else { select() } }
+        // ⌘-click adds the tab to the selection (or takes it out), ⇧-click selects the rows up to it.
+        .onTapGesture {
+            if editing { return }
+            if modifierClick() { return }
+            if active { startRename() } else { select() }
+        }
         .onHover { hover = $0 }
-        .onDrag { SidebarDragged.finish(); TabDragState.dragged = tab.id; return Self.dragProvider(for: tab.id) } preview: {
-            TabEntryDragView(tab: tab, accentHex: accentHex)
+        // A selected row drags the whole selection; any other row drags just itself (and drops the selection, as Finder).
+        .onDrag {
+            SidebarDragged.finish(); TabDragState.dragged = tab.id
+            TabDragState.many = dragSelection()
+            return Self.dragProvider(for: tab.id)
+        } preview: {
+            TabEntryDragView(tab: tab, accentHex: accentHex, count: selected ? selectionCount : 0)
         }
         .onDrop(of: TabDropDelegate.types, delegate: TabDropDelegate(rowHeight: rowHeight, rowWidth: rowWidth, targetId: tab.id, drop: drop))
         .contextMenu {
+          if selected, let selectionMenu {
+            selectionMenu()
+          } else {
             Button("Rename…") { startRename() }
             Button(inPinnedSection ? "Unpin" : "Pin", action: pin)
             Button(tab.pinned ? "Remove from Favorites" : "Add to Favorites", action: favorite)
@@ -2007,6 +2215,7 @@ private struct TabRow: View {
                 Button("Close Tab", action: close)
             }
             Button("Close Other Tabs", action: closeOthers)
+          }
         }
     }
 
@@ -2164,7 +2373,7 @@ private struct PinnedDropDelegate: DropDelegate {
     func validateDrop(info: DropInfo) -> Bool { TabDragState.dragged != nil || info.hasItemsConforming(to: [.melonTab]) }
 
     func dropEntered(info: DropInfo) {
-        guard let id = TabDragState.dragged, id != targetId, browser.info(id)?.pinned == true else { return }
+        guard TabDragState.many == nil, let id = TabDragState.dragged, id != targetId, browser.info(id)?.pinned == true else { return }
         let pinned = browser.visibleTabs.filter(\.pinned).map(\.id)
         guard let from = pinned.firstIndex(of: id), let to = pinned.firstIndex(of: targetId) else { return }
         Motion.with(.spring(response: 0.3, dampingFraction: 0.82)) {
@@ -2177,6 +2386,13 @@ private struct PinnedDropDelegate: DropDelegate {
 
     func performDrop(info: DropInfo) -> Bool {
         let target = targetId
+        if let ids = TabDragState.many, !ids.isEmpty, info.hasItemsConforming(to: [.melonTab]) {
+            // The selection becomes Favorites, just before this one.
+            SidebarDragged.finish()
+            browser.moveTabs(ids, to: .favorites)
+            for id in ids where id != target { browser.moveTab(id, before: target) }
+            return true
+        }
         return TabRow.loadDraggedID(info.itemProviders(for: [.melonTab])) { id in
             guard browser.info(id)?.pinned != true else { return }   // already placed while dragging
             browser.setPinned(id, true)
@@ -2237,7 +2453,7 @@ private struct PinnedTile: View {
                         activate: select, actions: [A11yAction("Unpin Tab", unpin), A11yAction("Remove Pinned Tab", remove)])
             .a11yKeyboard(cornerRadius: 12, activate: select)
             .onHover { hover = $0 }
-            .onDrag { TabDragState.dragged = tab.id; return TabRow.dragProvider(for: tab.id) } preview: {
+            .onDrag { SidebarDragged.finish(); TabDragState.dragged = tab.id; return TabRow.dragProvider(for: tab.id) } preview: {
                 TabEntryDragView(tab: tab, accentHex: accentHex)
             }
             .help(tab.shownTitle.isEmpty ? "Pinned" : tab.shownTitle)
@@ -2280,7 +2496,7 @@ private struct PaneIconDrag: ViewModifier {
         content
             .padding(3).contentShape(Rectangle()).padding(-3)   // a slightly bigger grab target than the 13–15 pt icon
             .onDrag {
-                TabDragState.group = nil; TabDragState.dragged = tab.id
+                SidebarDragged.finish(); TabDragState.dragged = tab.id
                 return TabRow.dragProvider(for: tab.id)
             } preview: { TabEntryDragView(tab: tab, accentHex: accentHex) }
     }
@@ -2301,7 +2517,7 @@ private struct SplitMapView: View {
                 ForEach(tree.leafRects(in: CGRect(origin: .zero, size: geo.size), gap: 2), id: \.id) { cell in
                     if let tab = browser.info(cell.id) {
                         SplitPaneChip(tab: tab, active: cell.id == browser.activeTabId, height: cell.rect.height, compact: compact,
-                                      focus: { browser.select(cell.id) }, closePane: { browser.closePane(cell.id) })
+                                      focus: { if !browser.sidebarClick(cell.id) { browser.select(cell.id) } }, closePane: { browser.closePane(cell.id) })
                             .frame(width: cell.rect.width, height: cell.rect.height)
                             .offset(x: cell.rect.minX, y: cell.rect.minY)
                     }
@@ -2386,7 +2602,7 @@ private struct SplitRowsView: View {
             ForEach(order, id: \.self) { id in
                 if let tab = browser.info(id) {
                     SplitPaneRow(tab: tab, tree: tree, active: id == browser.activeTabId,
-                                 focus: { browser.select(id) }, closePane: { browser.closePane(id) })
+                                 focus: { if !browser.sidebarClick(id) { browser.select(id) } }, closePane: { browser.closePane(id) })
                 }
             }
         }
@@ -2449,7 +2665,7 @@ private struct SplitCardView: View {
             ZStack(alignment: .topLeading) {
                 ForEach(tree.leafRects(in: CGRect(x: 0, y: 0, width: 46, height: 34), gap: 2), id: \.id) { cell in
                     if let tab = browser.info(cell.id) {
-                        SplitCardCell(tab: tab, size: cell.rect.size, on: cell.id == focused, focus: { browser.select(cell.id) })
+                        SplitCardCell(tab: tab, size: cell.rect.size, on: cell.id == focused, focus: { if !browser.sidebarClick(cell.id) { browser.select(cell.id) } })
                             .offset(x: cell.rect.minX, y: cell.rect.minY)
                     }
                 }
@@ -2465,7 +2681,7 @@ private struct SplitCardView: View {
         }
         .padding(.leading, 4).padding(.trailing, 8).frame(height: 44)
         .contentShape(Rectangle())
-        .onTapGesture { browser.select(focused) }
+        .onTapGesture { if !browser.sidebarClick(focused) { browser.select(focused) } }
     }
 }
 
@@ -2572,6 +2788,8 @@ struct TabEntryDragView: View {
     var accentHex: String?
     /// The other tabs coming along (a split dragged by its pill): shown as "+N".
     var extra = 0
+    /// Several selected tabs dragged together: their number, in a badge on the corner.
+    var count = 0
 
     var body: some View {
         HStack(spacing: 9) {
@@ -2580,7 +2798,15 @@ struct TabEntryDragView: View {
                 .font(.system(size: 13))
                 .foregroundStyle(Theme.frameText(accentHex))
                 .lineLimit(1).truncationMode(.tail)
-            if extra > 0 {
+            if count > 1 {
+                Spacer(minLength: 0)
+                Text("\(count)")
+                    .font(.system(size: 11, weight: .bold)).monospacedDigit()
+                    .foregroundStyle(Theme.frameIsLight(accentHex) ? Color.white : Color.black.opacity(0.85))
+                    .padding(.horizontal, 6).frame(minWidth: 20, minHeight: 18)
+                    .background(Capsule().fill(Theme.frameIsLight(accentHex) ? Color.black.opacity(0.78) : Color.white.opacity(0.92)))
+                    .accessibilityLabel("\(count) tabs")
+            } else if extra > 0 {
                 Spacer(minLength: 0)
                 Text("+\(extra)").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.frameTextMuted(accentHex))
             }
@@ -3144,7 +3370,7 @@ extension SidebarView {
             else if ungrouped.contains(where: { $0.id == target }) { drop = todayDrop(target) }
         }
         // As TabDropDelegate: no middle band unless the row has one for this item; a split pill is all "before".
-        guard let drop, drop.accepts(dragged), dragged.id != target else { return false }
+        guard let drop, drop.accepts(dragged), !dragged.carries(target) else { return false }
         var z = zone
         if z == .middle && drop.middle(dragged) == nil { z = .before }
         if splitGroups[target] != nil || pinnedSplitGroups[target] != nil { z = .before }

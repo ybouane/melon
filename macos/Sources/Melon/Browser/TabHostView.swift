@@ -145,6 +145,8 @@ final class TabHostView: NSView {
     /// blocked) so the user never drags into an illegal layout.
     private func hint(for sender: NSDraggingInfo) -> NSDragOperation {
         guard let (id, edge) = paneAndEdge(sender) else { hideSplitHint(); return [] }
+        // Several selected sidebar tabs don't split into one pane: they only move within the sidebar.
+        if isSelectionDrag(sender) { hideSplitHint(); return [] }
         if let dragged = TabDragState.dragged,
            dragged == id || browser?.canPlacePane(dragged, onEdgeOf: id, edge: edge) == false {
             hideSplitHint()
@@ -153,10 +155,17 @@ final class TabHostView: NSView {
         showSplitHint((id, edge))
         return .copy
     }
+    /// The drag is the sidebar's selection of several tabs (its grabbed tab is the one on the pasteboard).
+    private func isSelectionDrag(_ sender: NSDraggingInfo) -> Bool {
+        guard TabDragState.many != nil, let d = TabDragState.dragged,
+              let data = sender.draggingPasteboard.data(forType: Self.tabDragType) else { return false }
+        return String(data: data, encoding: .utf8) == d.uuidString
+    }
     override func draggingExited(_ sender: NSDraggingInfo?) { hideSplitHint() }
     override func draggingEnded(_ sender: NSDraggingInfo) { hideSplitHint() }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         hideSplitHint()
+        guard !isSelectionDrag(sender) else { return false }
         guard let data = sender.draggingPasteboard.data(forType: Self.tabDragType),
               let s = String(data: data, encoding: .utf8), let id = UUID(uuidString: s) else { return false }
         if let (target, edge) = paneAndEdge(sender), target != id {
@@ -1037,7 +1046,7 @@ final class DragHostingView<V: View>: NSHostingView<V> {
     /// rearrange, sidebar → reorder/detach/combine), with the tab's sidebar-entry image as the placeholder.
     /// Esc or a drop on nothing animates it back (only a committed drop moves it).
     private func beginTabDrag(_ id: UUID, with event: NSEvent) {
-        TabDragState.dragged = id
+        SidebarDragged.finish(); TabDragState.dragged = id
         let pb = NSPasteboardItem()
         pb.setData(Data(id.uuidString.utf8), forType: NSPasteboard.PasteboardType("surf.melon.tab"))
         let item = NSDraggingItem(pasteboardWriter: pb)

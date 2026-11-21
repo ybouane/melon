@@ -298,6 +298,7 @@ final class BrowserModel: ObservableObject {
             // Remember the tab that was active in the Space we're LEAVING, so returning to it restores
             // that tab instead of jumping to the list's first tab.
             if let old = oldValue, let a = activeTabId { lastActiveTabBySpace[old] = a }
+            clearSidebarSelection() // a selection belongs to the Space it was made in
             // The active Space arrives ASYNC from the Core, after the launch flow already opened the
             // initial tab(s) with spaceId == nil. The first time we learn a real Space, ADOPT those
             // unscoped tabs/folders into it — otherwise they have no Space and `visibleTabs` (now
@@ -1120,6 +1121,169 @@ final class BrowserModel: ObservableObject {
         pullPaneOut(id, before: target)
     }
 
+    // MARK: - Several tabs selected in the sidebar (⌘-click, ⇧-click)
+
+    /// The sidebar's selection of several tabs (see `SidebarSelection`). Switching Space clears it.
+    @Published var sidebarSelection = SidebarSelection()
+
+    /// The sidebar's rows in the order it shows them, each as the tabs it holds: the Pinned section top to bottom (a
+    /// closed folder's tabs aren't rows), then Today. A split shown as one pill is one row of all its tabs.
+    func sidebarUnits() -> [[UUID]] {
+        let pool = visibleTabs.filter { !$0.pinned }
+        let byId = Dictionary(pool.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var units: [[UUID]] = []
+        var splitsShown = Set<UUID>()
+        let rank = PinnedOrder.rank(pinnedOrder)
+        func walk(_ parent: UUID?, _ depth: Int) {
+            for item in pinnedChildren(of: parent, rank: rank) {
+                switch item {
+                case .folder(let f):
+                    if depth < 24, folders.first(where: { $0.id == f })?.collapsed == false { walk(f, depth + 1) }
+                case .tab(let id):
+                    guard let t = byId[id] else { continue }
+                    if let g = t.splitId {
+                        guard !splitsShown.contains(g) else { continue }
+                        let members = splitGroupTabs(g).filter { m in byId[m].map { $0.folderId == t.folderId && ($0.listPinned || $0.folderId != nil) } ?? false }
+                        if members.count >= 2 { splitsShown.insert(g); units.append(members); continue }
+                    }
+                    units.append([id])
+                }
+            }
+        }
+        walk(nil, 0)
+        let today = pool.filter { $0.folderId == nil && !$0.listPinned }
+        let todaySplits = Dictionary(grouping: today.filter { $0.splitId != nil }, by: { $0.splitId! }).filter { $0.value.count >= 2 }
+        for t in today {
+            if let g = t.splitId, let members = todaySplits[g] {
+                if splitsShown.insert(g).inserted { units.append(members.map(\.id)) }
+            } else {
+                units.append([t.id])
+            }
+        }
+        return units
+    }
+
+    /// A click on a sidebar row (`id`, or any tab of a split pill) with ⌘ or ⇧ held changes the selection and returns
+    /// true; the row isn't opened then. A plain click clears the selection and returns false (the caller opens the row).
+    @discardableResult
+    func sidebarClick(_ id: UUID, _ click: SidebarSelection.Click? = nil) -> Bool {
+        let kind = click ?? SidebarSelection.currentClick
+        guard kind != .plain else {
+            if !sidebarSelection.isEmpty { sidebarSelection.clear() }
+            return false
+        }
+        var s = sidebarSelection
+        s.click(id, kind, units: sidebarUnits(), active: activeTabId)
+        if s != sidebarSelection { sidebarSelection = s }
+        return true
+    }
+
+    /// The selected tabs in sidebar order (empty: no selection).
+    var selectedTabsInOrder: [UUID] { sidebarSelection.isEmpty ? [] : sidebarSelection.ordered(units: sidebarUnits()) }
+
+    /// The selection, in sidebar order, when it holds `id` (a right-click or drag on a selected row acts on all of
+    /// it); else nil.
+    func selectedTabs(including id: UUID) -> [UUID]? {
+        guard sidebarSelection.contains(id) else { return nil }
+        let ids = selectedTabsInOrder
+        return ids.contains(id) ? ids : nil
+    }
+
+    func clearSidebarSelection() { if !sidebarSelection.isEmpty { sidebarSelection.clear() } }
+
+    /// Drop selected tabs that aren't sidebar rows any more (closed, gone to the Favorites, another Space or a closed
+    /// folder), so the selection's count stays true.
+    func pruneSidebarSelection() {
+        guard !sidebarSelection.isEmpty else { return }
+        var s = sidebarSelection
+        s.prune(units: sidebarUnits(), active: activeTabId)
+        if s != sidebarSelection { sidebarSelection = s }
+    }
+
+    /// Move several tabs at once (a drag of the selection, or its menu), keeping their order, with ONE save, so sync
+    /// sends one round with the new places. A split whose tabs all move stays a split (except into the Favorites, which
+    /// hold no splits); a tab that leaves its split's other tabs behind leaves the split.
+    func moveTabs(_ ids: [UUID], to dest: SidebarDestination) {
+        var seen = Set<UUID>()
+        let moving = ids.filter { info($0) != nil && seen.insert($0).inserted }
+        guard !moving.isEmpty else { return }
+        if case .pinned(let parent?, _) = dest, !isFolder(parent) { return }
+        let set = Set(moving)
+        performBatch {
+            for id in moving {
+                guard let g = info(id)?.splitId else { continue }
+                let whole = tabs.filter { $0.splitId == g }.allSatisfy { set.contains($0.id) }
+                if whole && dest != .favorites { continue }
+                if paneOrder.contains(id) && paneOrder.count >= 2 { closePane(id) } else { unbindFromSplit([id]) }
+            }
+            for i in tabs.indices where set.contains(tabs[i].id) {
+                switch dest {
+                case .pinned(let parent, _):
+                    tabs[i].pinned = false; tabs[i].folderId = parent; tabs[i].listPinned = parent == nil
+                case .today:
+                    tabs[i].pinned = false; tabs[i].folderId = nil; tabs[i].listPinned = false
+                case .favorites:
+                    tabs[i].pinned = true; tabs[i].folderId = nil; tabs[i].listPinned = false
+                }
+            }
+            switch dest {
+            case .pinned(let parent, let before):
+                let line = pinnedChildren(of: parent).map(\.id)
+                pinnedOrder = PinnedOrder.placing(moving, among: line, before: MultiMove.resolve(before, in: line, moving: set),
+                                                  in: pinnedOrder)
+            case .today(let before):
+                // Today's order is the tab list's: put them together where the drop was.
+                let all = tabs.map(\.id)
+                let at = MultiMove.resolve(before, in: all, moving: set)
+                let byId = Dictionary(tabs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                tabs = MultiMove.line(all, moving: moving, before: at).compactMap { byId[$0] }
+            case .favorites:
+                let byId = Dictionary(tabs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                tabs = MultiMove.line(tabs.map(\.id), moving: moving, before: nil).compactMap { byId[$0] }
+            }
+        }
+    }
+
+    /// Close several sidebar tabs (Close N Tabs): each page is asked first, once for all; Pinned-section tabs go to
+    /// sleep as the ✕ does (an asleep one is removed).
+    func closeTabsFromSidebar(_ ids: [UUID]) {
+        let pages = ids.compactMap { id -> (view: NSView, title: String)? in
+            guard let t = info(id), let h = hosts[id], t.kind != .tool else { return nil }
+            return (h.view, t.displayTitle)
+        }
+        let go = { [weak self] in
+            guard let self else { return }
+            self.performBatch {
+                for id in ids {
+                    guard let t = self.info(id) else { continue }
+                    if t.kind == .tool { self.requestCloseTab(id); continue }   // an editor with unsaved changes asks
+                    let pinnedRow = t.listPinned || t.folderId != nil
+                    self.closeTab(id, force: pinnedRow && self.isAsleep(id) && self.activeTabId != id)
+                }
+            }
+            self.clearSidebarSelection()
+        }
+        if pages.isEmpty { go(); return }
+        PageCloser.ask(pages) { ok in if ok { go() } }
+    }
+
+    /// Move several tabs to another Space; a split whose tabs all go keeps being a split there.
+    func moveTabs(_ ids: [UUID], toSpace spaceId: String) {
+        let set = Set(ids)
+        var splitsMoved = Set<UUID>()
+        performBatch {
+            for id in ids {
+                guard let t = info(id) else { continue }
+                if let g = t.splitId, tabs.filter({ $0.splitId == g }).allSatisfy({ set.contains($0.id) }) {
+                    if splitsMoved.insert(g).inserted { moveSplitGroup(g, toSpace: spaceId) }
+                } else {
+                    moveTab(id, toSpace: spaceId)
+                }
+            }
+        }
+        clearSidebarSelection()
+    }
+
     /// Open a folder and every folder above it, so a tab inside can be seen.
     func openFolders(containing folderId: UUID?) {
         var next = folderId, guardCount = 0
@@ -1134,6 +1298,7 @@ final class BrowserModel: ObservableObject {
     func toggleFolder(_ id: UUID) {
         guard let i = folders.firstIndex(where: { $0.id == id }) else { return }
         folders[i].collapsed.toggle()
+        pruneSidebarSelection()   // a closed folder's tabs aren't rows to select
     }
     func renameFolder(_ id: UUID, to name: String) {
         guard let i = folders.firstIndex(where: { $0.id == id }), !name.isEmpty else { return }
@@ -1829,6 +1994,7 @@ final class BrowserModel: ObservableObject {
     private var restoring = false
 
     func persistSession() {
+        pruneSidebarSelection()
         guard !restoring else { return }
         healSplitGroups()   // drop any split-group id whose partner tab is gone before saving
         let saved = tabs.compactMap { t -> SavedTab? in
