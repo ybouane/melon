@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import MelonVault
 import Network
 
@@ -348,6 +349,7 @@ final class SyncService: SyncImpl {
         return shares[spaceId]?.environmentId
     }
 
+
     // MARK: Account access (docs/ACCOUNT-ACCESS.md)
 
     /// "Available on all my devices" for a synced Space: its record's `access.account`, else the default (on for a Space
@@ -363,6 +365,36 @@ final class SyncService: SyncImpl {
         let d = cache.records["spaces/\(spaceId)"]?.data
         return SyncMapper.nonEmpty(d?["serverSpaceId"]) ?? spaceId
     }
+
+    /// The SSH host the Space's owner reaches its server by, as a display name (never an address).
+    func hostLabel(for spaceId: String) -> String? {
+        SpacePlace.displayName(SyncMapper.nonEmpty(cache.records["spaces/\(spaceId)"]?.data?["ssh"]))
+    }
+
+    /// The Space's folder on its server, as its record gives it.
+    func folderPath(for spaceId: String) -> String? {
+        SyncMapper.nonEmpty(cache.records["spaces/\(spaceId)"]?.data?["folderPath"])
+    }
+
+    /// The Space's link to its server (server id, its id there, the server's name), known to this phone because it
+    /// connected to that server for this Space (a signed grant naming it, or the pinned key): written into a record that
+    /// lacks it (an older build dropped it) so every device of the account has it. Never replaces a link that's there:
+    /// a different server there is reported, and the record's is kept.
+    func fillServer(spaceId: String, serverId: String, serverSpaceId: String?, serverName: String? = nil) {
+        let key = "spaces/\(spaceId)"
+        guard active, serverId.hasPrefix("ms2_"), var d = cache.records[key]?.data, d.object != nil else { return }
+        let env = SyncMapper.nonEmpty(d["environmentId"])
+        if let env, env != serverId {
+            Self.log.warning("Space \(spaceId, privacy: .public): its record names server \(env, privacy: .public), this phone reached \(serverId, privacy: .public); keeping the record's")
+            return
+        }
+        var changed = false
+        if env == nil { d[set: "environmentId"] = .string(serverId); changed = true }
+        if let sp = serverSpaceId, !sp.isEmpty, SyncMapper.nonEmpty(d["serverSpaceId"]) == nil { d[set: "serverSpaceId"] = .string(sp); changed = true }
+        if let n = serverName, !n.isEmpty, SyncMapper.nonEmpty(d["serverName"]) == nil { d[set: "serverName"] = .string(n); changed = true }
+        if changed { write(key, d) }
+    }
+    private static let log = Logger(subsystem: "surf.melon.mobile", category: "sync")
 
     /// The synced Spaces whose record names `serverId` as their server.
     func spaceIds(onServer serverId: String) -> [String] {

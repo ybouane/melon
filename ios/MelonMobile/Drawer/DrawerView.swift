@@ -360,6 +360,7 @@ enum EnvironmentStatusText {
         case .notShared: "Not available on this phone"
         case .notConnected: "Not connected"
         case .requestingAccess: "Waiting for access"
+        case .waitingForServer: "Waiting for this Space's server"
         case .connecting: "Connecting…"
         case .connected(let route):
             switch route {
@@ -400,7 +401,7 @@ struct SpaceMenu: View {
                     let status = model.directory.status(for: spaceId)
                     Label(place.title, systemImage: place.isServer ? "server.rack" : "desktopcomputer")
                     Label(EnvironmentStatusText.short(status), systemImage: statusSymbol)
-                    if !space.isDetached, space.environment != .none {
+                    if !space.isDetached, space.environment != .none || space.onRemoteServer {
                         // Any device signed in to the account opens this Space's terminals, agents and files directly.
                         // Switching it off here signs out the devices that were let in that way.
                         Toggle(isOn: Binding(get: { space.availableOnAllDevices },
@@ -408,7 +409,7 @@ struct SpaceMenu: View {
                             Label("Available on all my devices", systemImage: "laptopcomputer.and.iphone")
                         }
                     }
-                    if space.environment != .none, status != .notShared {
+                    if space.environment != .none || space.onRemoteServer, status != .notShared {
                         Button(EnvironmentStatusText.connectTitle(status), systemImage: "arrow.clockwise") {
                             Task {
                                 await model.directory.reconnectAll()
@@ -470,7 +471,7 @@ struct SpaceMenu: View {
     private var statusSymbol: String {
         switch model.directory.status(for: spaceId) {
         case .connected: "checkmark.circle"
-        case .connecting, .requestingAccess: "clock"
+        case .connecting, .requestingAccess, .waitingForServer: "clock"
         case .offline: "moon.zzz"
         case .revoked, .notShared: "xmark.circle"
         case .notConnected: "circle.dashed"

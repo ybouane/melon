@@ -68,7 +68,7 @@ extension AppModel {
     /// The selected Space runs on a computer whose tools the phone can open.
     var selectedSpaceHasTools: Bool {
         guard !isPrivateSelected, let s = selectedSyncedSpace else { return false }
-        return s.environment != .none && !s.isDetached && directory is PhoneToolDirectory
+        return (s.environment != .none || s.onRemoteServer) && !s.isDetached && directory is PhoneToolDirectory
     }
 
     /// Opens a new tool tab in a Space: a fresh terminal, Files, Git, Notes, or an agent run that has started.

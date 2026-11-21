@@ -95,7 +95,7 @@ function link(inv: { id: string; secret: Buffer }): string {
 const pre = runtime.authority.createInvitation({ preApproved: true, scopes: ["*"] as never, createdBy: "admin-cli" });
 console.log(
   "READY " +
-    JSON.stringify({ port: s.port, serverId: id.serverId, edPub: id.file.publicKey, name: id.file.name, spaceId: space.id, link: link(pre), lease: lease([{ kind: "direct", url: base }]) }),
+    JSON.stringify({ port: s.port, serverId: id.serverId, edPub: id.file.publicKey, name: id.file.name, spaceId: space.id, path: repo, link: link(pre), lease: lease([{ kind: "direct", url: base }]) }),
 );
 
 // The owner desktop's device identity (its Ed25519 key is what GET /v1/account lists as `publicKey`).
@@ -170,6 +170,15 @@ rl.on("line", (line) => {
       case "sealedlease": {
         const key = leaseKey(Buffer.from(arg, "base64url"), id.serverId);
         return console.log("OK " + JSON.stringify({ lease: sealLease(sign, lease([{ kind: "direct", url: base }]), key) }));
+      }
+      case "space": {
+        // Another Space on this server: `space <name> [path]` (default: the same folder as the first one).
+        const [, name, path] = line.trim().split(/\s+/);
+        void router.dispatch("spaces.create" as never, { name: name ?? "Another", folder: { path: path ?? repo } } as never).then(
+          (sp) => console.log("OK " + JSON.stringify({ space: sp })),
+          (e: Error) => console.log("ERR " + e.message),
+        );
+        return;
       }
       case "refuser": {
         const wss = new WebSocketServer({ host: "127.0.0.1", port: 0, handleProtocols: (p: Set<string>) => (p.has("melon.v2") ? "melon.v2" : false) });

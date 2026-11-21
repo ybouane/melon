@@ -46,10 +46,13 @@ enum EndpointLease {
         var opened: JSON?
         if let b = body["box"] {
             guard let box = SealedBox(json: b.vaultValue) else { return .failure(.malformed) }
-            guard let leaseKey, let urls = Vault.openLeaseUrls(key: leaseKey, serverId: serverId, generation: Int(gen), box: box)
+            guard let leaseKey, let content = Vault.openLeaseUrls(key: leaseKey, serverId: serverId, generation: Int(gen), box: box)
             else { return .failure(.badSignature) }
-            opened = JSON(urls)
-            if let given = body["urls"], given.vaultValue.canonical != urls.canonical { return .failure(.badSignature) }
+            // The box holds the address list. (Builds of 2026-11-21 sealed `{urls, spaces}`: its urls are read.)
+            let c = JSON(content)
+            let urls = c.array != nil ? c : (c["urls"] ?? .null)
+            opened = urls
+            if let given = body["urls"], given.vaultValue.canonical != urls.vaultValue.canonical { return .failure(.badSignature) }
             body["urls"] = nil
         }
         guard let urls = (opened ?? body["urls"])?.array else { return .failure(.malformed) }

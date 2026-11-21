@@ -45,16 +45,19 @@ enum SyncMapper {
 
     static func space(id: String, data d: JSON, share: SpaceShare?) -> SyncedSpace? {
         guard d.object != nil else { return nil }
+        // Its server, as its record names it (the one source of truth), else the share's (older data).
         let serverId = nonEmpty(d["environmentId"]) ?? share?.environmentId.flatMap { $0.isEmpty ? nil : $0 }
         // A legacy Space (no share doc and no server in its record: written by an older desktop) shows, but has no
         // environment to reach. One whose record names its server is reachable through account access, share or not.
-        let kind: EnvironmentKind = share == nil && serverId == nil
+        var kind: EnvironmentKind = share == nil && serverId == nil
             ? .none : d["environment"]?["kind"]?.string.flatMap(EnvironmentKind.init(rawValue:)) ?? .none
+        let remote = onRemoteServer(id: id, d)
+        if kind == .none, remote { kind = .ssh }        // it runs on a server, whatever else the record lost
         return SyncedSpace(id: id, name: d["name"]?.string ?? "Space", icon: nonEmpty(d["icon"]), accent: nonEmpty(d["accent"]),
                            accent2: nonEmpty(d["accent2"]), background: nonEmpty(d["background"]), order: d["order"]?.number ?? 0,
                            ownerDeviceId: nonEmpty(d["ownerDeviceId"]) ?? share?.ownerDeviceId, environment: kind,
-                           availableOnAllDevices: accountAccess(d), serverId: serverId, onRemoteServer: onRemoteServer(id: id, d),
-                           hostLabel: SpacePlace.displayName(nonEmpty(d["ssh"])))
+                           availableOnAllDevices: accountAccess(d), serverId: serverId, onRemoteServer: remote,
+                           hostLabel: SpacePlace.displayName(nonEmpty(d["ssh"])), serverName: SpacePlace.displayName(nonEmpty(d["serverName"])))
     }
 
     /// The Space runs on a remote server, not in a folder of its owner computer: an SSH Space, or one whose id on its
@@ -62,6 +65,8 @@ enum SyncMapper {
     static func onRemoteServer(id: String, _ d: JSON) -> Bool {
         if d["environment"]?["kind"]?.string == "ssh" || nonEmpty(d["ssh"]) != nil { return true }
         if let sid = nonEmpty(d["serverSpaceId"]), sid != id { return true }
+        // Linked to a server, with nothing saying it's a folder of its computer (a record older builds damaged).
+        if nonEmpty(d["environmentId"]) != nil, nonEmpty(d["serverSpaceId"]) == nil, d["environment"]?["kind"] == nil { return true }
         return false
     }
 

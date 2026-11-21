@@ -87,14 +87,17 @@ public struct SyncedSpace: Identifiable, Hashable, Codable, Sendable {
     var remote: Bool?
     /// The SSH host the owner reaches the server by, as a display name (never an IP address, no user or port).
     public var hostLabel: String?
+    /// The name of the server the Space runs on, from its record (written with its server id).
+    public var serverName: String?
 
     public init(id: String, name: String, icon: String? = nil, accent: String? = nil, accent2: String? = nil,
                 background: String? = nil, order: Double = 0, ownerDeviceId: String? = nil, environment: EnvironmentKind = .none,
-                availableOnAllDevices: Bool = false, serverId: String? = nil, onRemoteServer: Bool = false, hostLabel: String? = nil) {
+                availableOnAllDevices: Bool = false, serverId: String? = nil, onRemoteServer: Bool = false, hostLabel: String? = nil,
+                serverName: String? = nil) {
         self.id = id; self.name = name; self.icon = icon; self.accent = accent; self.accent2 = accent2
         self.background = background; self.order = order; self.ownerDeviceId = ownerDeviceId; self.environment = environment
         self.accountAccess = availableOnAllDevices
-        self.serverId = serverId; self.remote = onRemoteServer; self.hostLabel = hostLabel
+        self.serverId = serverId; self.remote = onRemoteServer; self.hostLabel = hostLabel; self.serverName = serverName
     }
 }
 
@@ -108,7 +111,10 @@ public enum SpacePlace: Equatable, Sendable {
     /// The Space's place: a remote server's name comes from the pinned server / Melon Cloud registration, else the SSH
     /// host it's reached by; a local Space runs on its owner computer.
     public static func of(_ space: SyncedSpace, ownerName: String?, serverName: String?) -> SpacePlace {
-        if space.onRemoteServer { return .server(displayName(serverName) ?? displayName(space.hostLabel)) }
+        // A Space on a server is named after the server (its registered name, else the SSH host), never its owner computer.
+        if space.onRemoteServer {
+            return .server(displayName(space.serverName) ?? displayName(serverName) ?? displayName(space.hostLabel))
+        }
         return .computer(displayName(ownerName))
     }
 

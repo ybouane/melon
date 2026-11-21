@@ -317,7 +317,10 @@ public enum EnvironmentStatus: Equatable, Sendable {
     case notShared
     /// The phone can open the Space (account access, a grant, a pinned server) and hasn't connected yet.
     case notConnected
-    case requestingAccess               // grant pending on the owner computer
+    case requestingAccess               // grant pending on the owner computer (Spaces not available to all devices)
+    /// Available on all the account's devices, but no server lists it yet and its record has no link to one: nothing
+    /// to connect to until its server publishes it (or a device repairs the record).
+    case waitingForServer
     case connecting
     case connected(route: Route.Kind)
     case offline(String)                // owner unreachable (asleep, no route)

@@ -77,6 +77,8 @@ struct ToolShell: View {
     }
 
     private var spaceName: String { model.directory.space(id: tab.spaceId)?.name ?? "this Space" }
+    /// Opened straight on its server by any device of the account: no other device is involved (or named).
+    private var availableToAll: Bool { model.directory.space(id: tab.spaceId)?.availableOnAllDevices ?? false }
 
     private func retry() { error = nil; attempt += 1 }
 
@@ -109,6 +111,10 @@ struct ToolShell: View {
         case .requestingAccess:
             StateView(symbol: "lock.open", title: "Waiting for \(owner)",
                       message: "Melon on \(owner) is giving this phone access to \(spaceName). Keep Melon open there.", progress: true)
+        case .waitingForServer:
+            StateView(symbol: "server.rack", title: "Waiting for This Space's Server",
+                      message: "\(spaceName)'s server hasn't published it to your account yet. Once it does, this phone connects to it directly.",
+                      actionTitle: "Try Again") { retry() }
         case .connecting:
             StateView(symbol: "antenna.radiowaves.left.and.right", title: "Connecting to \(computer)…", progress: true)
         case .offline(let why):
@@ -116,7 +122,9 @@ struct ToolShell: View {
                       actionTitle: "Try Again") { retry() }
         case .revoked:
             StateView(symbol: "hand.raised", title: "Access Removed",
-                      message: "This phone no longer has access to \(spaceName). Turn on sync for it again on \(owner).",
+                      message: availableToAll
+                          ? "\(computerTitle) doesn't let this phone into \(spaceName). Check that “Available on all my devices” is on for it."
+                          : "This phone no longer has access to \(spaceName). Turn on sync for it again on \(owner).",
                       actionTitle: "Try Again") { retry() }
         case .keyChanged:
             StateView(symbol: "exclamationmark.shield", title: "Server Identity Changed",
@@ -180,6 +188,7 @@ private struct ConnectionBanner: View {
         case .connected, .notShared, .notConnected: nil
         case .connecting: "Reconnecting to \(computer)…"
         case .requestingAccess: "Waiting for access…"
+        case .waitingForServer: "Waiting for this Space's server"
         case .offline: "\(computer.prefix(1).uppercased() + computer.dropFirst()) is offline"
         case .revoked: "Access removed"
         case .keyChanged: "Server identity changed"

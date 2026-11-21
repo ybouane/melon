@@ -22,6 +22,7 @@ private let available = findNode() != nil && FileManager.default.fileExists(atPa
 private struct ServerReady: Sendable {
     let port: Int
     let serverId, edPub, spaceId, link: String
+    var path: String = ""
     let lease: JSON
 }
 
@@ -65,7 +66,7 @@ private final class MelonServer: @unchecked Sendable {
         let line = try await waitLine(timeout: 30) { $0.hasPrefix("READY ") }
         let j = try JSON.parse(String(line.dropFirst(6)))
         ready = ServerReady(port: j["port"]!.int!, serverId: j["serverId"]!.string!, edPub: j["edPub"]!.string!,
-                            spaceId: j["spaceId"]!.string!, link: j["link"]!.string!, lease: j["lease"]!)
+                            spaceId: j["spaceId"]!.string!, link: j["link"]!.string!, path: j["path"]?.string ?? "", lease: j["lease"]!)
     }
 
     func waitLine(timeout: Double, _ match: (String) -> Bool) async throws -> String {
@@ -509,6 +510,7 @@ struct RemoteEndToEndTests {
     let host = "account-\(name)-\(UUID().uuidString.prefix(6).lowercased()).test"
     MockCloud.routes.withLock {
         $0[host] = ["GET /v1/servers/\(r.serverId)/endpoint": ["lease": lease, "edPub": .string(r.edPub)],
+                    "GET /v1/servers": ["servers": [["serverId": .string(r.serverId), "edPub": .string(r.edPub), "name": "devbox", "lease": lease]]],
                     "GET /v1/sync/pull": ["records": .array(records), "cursor": 1, "more": false],
                     "GET /v1/shares": ["shares": [], "grants": [], "purges": [], "pending": []],
                     "GET /v1/account": ["account": ["id": .string(keyring.accountId)], "devices": []]]
@@ -614,5 +616,126 @@ struct AccountAccessEndToEndTests {
         #expect(a.svc.pendingNarrowings.isEmpty)
         for p in [a, b, c] { p.sync.stop(clear: true) }
         withExtendedLifetime([a.vault, b.vault, c.vault]) {}
+    }
+}
+
+/// A Space owns its server (docs/REMOTE-PROTOCOL.md §7.1): its encrypted record names the server (`environmentId`), the
+/// Space's id there (`serverSpaceId`) and the server's name (`serverName`). A phone holding only the account keyring
+/// resolves Space → server id → Melon Cloud's sealed lease → the server's address → the account proof: no grant, no
+/// computer. Several Spaces may share one server (and one folder) and stay distinct.
+@MainActor
+@Suite(.enabled(if: available, "node + core/node_modules required"), .serialized, .timeLimit(.minutes(3)))
+struct SpaceServerEndToEndTests {
+    private func record(_ id: String, server r: ServerReady, serverSpaceId: String, name: String = "Space", extra: [String: JSON] = [:]) -> JSON {
+        var data: [String: JSON] = ["name": .string(name), "order": 0, "ownerDeviceId": "dev_mac", "environmentId": .string(r.serverId),
+                                    "serverSpaceId": .string(serverSpaceId), "serverName": "webyze-old", "access": ["account": true]]
+        for (k, v) in extra { data[k] = v }
+        return ["collection": "spaces", "id": .string(id), "hlc": "001-0000-dev_mac", "deviceId": "dev_mac", "seq": 1, "data": .object(data)]
+    }
+
+    @Test func aPhoneWithOnlyTheKeyringOpensTheSpaceItsRecordNames() async throws {
+        let server = try await MelonServer.start()
+        defer { server.stop() }
+        let r = server.ready!
+        let keyring = Keyring.new(accountId: "acc-owns", recoveryKey: Vault.newRecoveryKey())
+        let accessPub = try #require(Vault.accountAccessKey(keyring, serverId: r.serverId)).publicKey.rawRepresentation
+        try await server.command("accountaccess \(keyring.epoch) \(MelonSecure.b64u(accessPub)) \(r.spaceId)")
+        let lease = try #require(try await server.command("sealedlease \(keyring.discoveryKey)")["lease"])
+        // Just the Space's server link: no environment kind, no SSH host, nothing about its owner computer.
+        let synced = "desk-owned-space"
+        let device = DeviceIdentity.ephemeral()
+        let p = await accountPhone("owns", server: r, keyring: keyring, lease: lease, records: [record(synced, server: r, serverSpaceId: r.spaceId, name: "Old S1")], device: device)
+        let s = try #require(SyncMapper.build(records: p.sync.cache.records.compactMapValues(\.data), shares: [:]).spaces.first)
+        #expect(s.onRemoteServer && s.serverId == r.serverId)
+        // Named after its server, from its own record (no cloud lookup), never after the computer that owns it.
+        #expect(SpacePlace.of(s, ownerName: "Yassine's MacBook Air (2)", serverName: nil).title == "On webyze-old")
+
+        let session = try await p.hub.session(for: synced)
+        #expect(p.hub.status(for: synced) == .connected(route: .direct))
+        #expect(try await session.call("spaces.list", [:]).array?.map { $0["id"]?.string } == [synced])
+        #expect(try await server.command("device \(device.publicKey)")["device"]?["basis"]?.string == "account")
+        let seen = MockCloud.seen.withLock { $0.filter { $0.host == p.host } }
+        #expect(!seen.contains { $0.path.hasSuffix("/access") }, "no grant was asked for")
+        p.sync.stop(clear: true)
+        withExtendedLifetime(p.vault) {}
+    }
+
+    @Test func aSpaceWhoseRecordHasNoServerWaitsForItWithoutAskingAnyone() async throws {
+        let server = try await MelonServer.start()
+        defer { server.stop() }
+        let r = server.ready!
+        let keyring = Keyring.new(accountId: "acc-wait", recoveryKey: Vault.newRecoveryKey())
+        let lease = try #require(try await server.command("sealedlease \(keyring.discoveryKey)")["lease"])
+        let bare: JSON = ["collection": "spaces", "id": "desk-bare", "hlc": "001-0000-dev_mac", "deviceId": "dev_mac", "seq": 1,
+                          "data": ["name": "Old S1", "order": 0, "ownerDeviceId": "dev_mac", "environment": ["kind": "ssh"], "ssh": "s-1.example-OLD"]]
+        let p = await accountPhone("wait", server: r, keyring: keyring, lease: lease, records: [bare])
+        #expect(p.hub.status(for: "desk-bare") == .waitingForServer)
+        await #expect(throws: MelonKitError.self) { _ = try await p.hub.session(for: "desk-bare") }
+        #expect(p.hub.status(for: "desk-bare") == .waitingForServer)
+        let seen = MockCloud.seen.withLock { $0.filter { $0.host == p.host } }
+        #expect(!seen.contains { $0.path.hasSuffix("/access") }, "no grant, no computer asked")
+        let s = try #require(SyncMapper.build(records: p.sync.cache.records.compactMapValues(\.data), shares: [:]).spaces.first)
+        #expect(SpacePlace.of(s, ownerName: "Yassine's MacBook Air (2)", serverName: nil).title == "On s-1.example-OLD")
+        p.sync.stop(clear: true)
+        withExtendedLifetime(p.vault) {}
+    }
+
+    @Test func twoSpacesOnOneServerInOneFolderStayDistinct() async throws {
+        let server = try await MelonServer.start()
+        defer { server.stop() }
+        let r = server.ready!
+        let second = try #require(try await server.command("space Second")["space"]?["id"]?.string)   // the same folder
+        #expect(second != r.spaceId)
+        let keyring = Keyring.new(accountId: "acc-two", recoveryKey: Vault.newRecoveryKey())
+        let accessPub = try #require(Vault.accountAccessKey(keyring, serverId: r.serverId)).publicKey.rawRepresentation
+        try await server.command("accountaccess \(keyring.epoch) \(MelonSecure.b64u(accessPub)) \(r.spaceId),\(second)")
+        let lease = try #require(try await server.command("sealedlease \(keyring.discoveryKey)")["lease"])
+        let (a, b) = ("desk-space-a", "desk-space-b")
+        let p = await accountPhone("two", server: r, keyring: keyring, lease: lease,
+                                   records: [record(a, server: r, serverSpaceId: r.spaceId, name: "A"), record(b, server: r, serverSpaceId: second, name: "B")])
+        let sa = try await p.hub.session(for: a)
+        let sb = try await p.hub.session(for: b)
+        #expect((sa as AnyObject) === (sb as AnyObject), "one connection to the server, shared by its Spaces")
+        let ids = Set((try await sa.call("spaces.list", [:]).array ?? []).compactMap { $0["id"]?.string })
+        #expect(ids == [a, b])
+        // A terminal in each, each listed under its own Space only.
+        let ta = try await sa.terminal(spaceId: a, sid: "two-a", cols: 80, rows: 24, resize: true)
+        let tb = try await sb.terminal(spaceId: b, sid: "two-b", cols: 80, rows: 24, resize: true)
+        let listA = (try await sa.call("pty.list", ["spaceId": .string(a)]).array ?? []).compactMap { $0["sid"]?.string ?? $0["id"]?.string }
+        let listB = (try await sb.call("pty.list", ["spaceId": .string(b)]).array ?? []).compactMap { $0["sid"]?.string ?? $0["id"]?.string }
+        #expect(listA.count == 1 && listB.count == 1 && listA != listB)
+        _ = (ta, tb)
+        // Turning B's "Available on all my devices" off takes only B out; A keeps working.
+        p.sync.setAccountAccess(spaceId: b, on: false)
+        try await eventually("B out of account access") {
+            (try? await server.command("accountaccessget"))?["access"]?["spaces"]?.array?.compactMap(\.string) == [r.spaceId]
+        }
+        try await eventually("A still open") { (try? await p.hub.session(for: a).call("spaces.list", [:]).array?.count) == 1 }
+        p.sync.stop(clear: true)
+        withExtendedLifetime(p.vault) {}
+    }
+
+    @Test func aRecordGetsWhatItLacksOfItsServerAndIsNeverOverwritten() async throws {
+        let server = try await MelonServer.start()
+        defer { server.stop() }
+        let r = server.ready!
+        let keyring = Keyring.new(accountId: "acc-fill", recoveryKey: Vault.newRecoveryKey())
+        let lease = try #require(try await server.command("sealedlease \(keyring.discoveryKey)")["lease"])
+        let theirs = "ms2_" + String(repeating: "b", count: 32)
+        let lacking: JSON = ["collection": "spaces", "id": "desk-lacking", "hlc": "001-0000-dev_mac", "deviceId": "dev_mac", "seq": 1,
+                             "data": ["name": "L", "order": 0, "environment": ["kind": "ssh"], "ssh": "h"]]
+        let linked = record("desk-linked", server: r, serverSpaceId: "srv-x", extra: ["environmentId": .string(theirs)])
+        let p = await accountPhone("fill", server: r, keyring: keyring, lease: lease, records: [lacking, linked])
+        // A device that knows the Space's server (a signed grant, its pinned connection) fills in what's missing…
+        p.sync.fillServer(spaceId: "desk-lacking", serverId: r.serverId, serverSpaceId: "srv-1", serverName: "devbox")
+        let l = p.sync.cache.records["spaces/desk-lacking"]?.data
+        #expect(l?["environmentId"]?.string == r.serverId && l?["serverSpaceId"]?.string == "srv-1" && l?["serverName"]?.string == "devbox")
+        #expect(l?["ssh"]?.string == "h", "the rest of the record stays")
+        // …and never rewrites a Space's server: a different one is reported, the record kept.
+        p.sync.fillServer(spaceId: "desk-linked", serverId: r.serverId, serverSpaceId: "srv-1", serverName: "devbox")
+        let k = p.sync.cache.records["spaces/desk-linked"]?.data
+        #expect(k?["environmentId"]?.string == theirs && k?["serverSpaceId"]?.string == "srv-x" && k?["serverName"]?.string == "webyze-old")
+        p.sync.stop(clear: true)
+        withExtendedLifetime(p.vault) {}
     }
 }

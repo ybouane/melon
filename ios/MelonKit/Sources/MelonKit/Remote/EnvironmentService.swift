@@ -118,6 +118,9 @@ final class EnvironmentService: EnvironmentImpl {
         publishServerNames()
     }
 
+    /// The server a Space runs on: its record names it (the one source of truth; a share for older data).
+    func serverId(forSpace spaceId: String) -> String? { sync?.environmentId(for: spaceId) }
+
     /// Melon Cloud discovery: the server's newest lease (`GET /v1/servers/:id/endpoint`), when signed in.
     private var leaseFetcher: (@Sendable (String) async -> CloudLease?)? {
         guard let cloud else { return nil }
@@ -192,8 +195,11 @@ final class EnvironmentService: EnvironmentImpl {
     /// keyring and a known server, a pinned server that lists it, an active share or a kept copy with its grant), else
     /// `.notShared`.
     func idleStatus(spaceId: String) -> EnvironmentStatus {
-        let serverId = sync?.environmentId(for: spaceId)
+        let serverId = serverId(forSpace: spaceId)
         if accountAccessUsable(spaceId: spaceId, serverId: serverId) { return .notConnected }
+        // Available on all the account's devices, but nobody wrote its server into the record yet: no Mac to ask, the
+        // phone waits for the server id (or tries the account's one server registered under the Space's host name).
+        if serverId == nil, accountAccessWanted(spaceId: spaceId) { return .waitingForServer }
         if let r = record(forSpace: spaceId, serverId: serverId) {
             if r.keyChanged == true { return .keyChanged }
             if r.isPinned, r.spaceIds.contains(spaceId) { return .notConnected }
@@ -216,9 +222,11 @@ final class EnvironmentService: EnvironmentImpl {
     }
 
     private func openSession(for spaceId: String) async throws -> RemoteSession {
+        // "Available on all my devices": straight to the Space's server with the account proof. Never through another
+        // device: no grant, no waiting for the computer that owns the Space.
+        if accountAccessWanted(spaceId: spaceId) { return try await openByAccount(spaceId: spaceId) }
         let share = sync?.shares[spaceId]
-        let serverId = sync?.environmentId(for: spaceId) ?? share?.environmentId
-        // "Available on all my devices": this phone (holding the account keyring) proves it belongs to the account.
+        let serverId = serverId(forSpace: spaceId) ?? share?.environmentId
         let byAccount = accountAccessUsable(spaceId: spaceId, serverId: serverId)
         // A server this phone already holds a pinned key for admits it by that key (or, refused as unknown, by the
         // account proof): no cloud round trip needed.
@@ -314,6 +322,9 @@ final class EnvironmentService: EnvironmentImpl {
         for s in Array(g.spaceMap.keys).sorted() + [spaceId] where !r.spaceIds.contains(s) { r.spaceIds.append(s) }
         records[g.serverId] = r
         saveRecords()
+        // The grant is signed by a device of the account and names this Space's server: the Space's record gets that link
+        // where it lacks it (an older build dropped it), for every device. Never overwritten.
+        sync?.fillServer(spaceId: spaceId, serverId: g.serverId, serverSpaceId: g.spaceMap[spaceId], serverName: SpacePlace.displayName(g.name))
         let conn = connection(for: r)
         await conn.core.mergeSpaceMap(g.spaceMap)
         conn.spaceMap.set(map)
@@ -332,6 +343,11 @@ final class EnvironmentService: EnvironmentImpl {
         if let s = linkStates[record.serverId] { linkChanged(record.serverId, s) } else { setStatus(spaceId, .connecting) }
         try await conn.core.ensureConnected()
         await ensureVisible(spaceId, on: conn)
+        // Connected to the Space's server: its record gets the server's name if it lacks it (only next to that server).
+        let r = records[record.serverId] ?? record
+        if let name = SpacePlace.displayName(r.name) ?? cloudServerNames[r.serverId], sync?.environmentId(for: spaceId) == r.serverId {
+            sync?.fillServer(spaceId: spaceId, serverId: r.serverId, serverSpaceId: nil, serverName: name)
+        }
         return conn
     }
 
@@ -363,6 +379,41 @@ final class EnvironmentService: EnvironmentImpl {
         if case .detached? = sync.shares[spaceId]?.state { return false }
         if case .removed? = sync.shares[spaceId]?.state { return false }
         return sync.accountAccess(for: spaceId)
+    }
+
+    /// "Available on all my devices" is on for a synced Space (its record says so) and its share wasn't stopped.
+    func accountAccessWanted(spaceId: String) -> Bool {
+        guard let sync else { return false }
+        if case .detached? = sync.shares[spaceId]?.state { return false }
+        if case .removed? = sync.shares[spaceId]?.state { return false }
+        return sync.accountAccess(for: spaceId)
+    }
+
+    /// A Space available to all the account's devices: its server id (record, else a verified host-name match) → the
+    /// pinned server or Melon Cloud's sealed lease → Noise over its tunnel with the account proof. Nothing else: a refusal
+    /// is the server's answer, not a reason to ask another device.
+    private func openByAccount(spaceId: String) async throws -> RemoteSession {
+        guard vault?.keyring != nil else {
+            setStatus(spaceId, .offline("Approve this phone for your Melon account first (Settings › Sync)."))
+            throw MelonKitError.noAccess("This phone needs your account's key to open this Space: approve it from another device, or use your recovery words.")
+        }
+        // The Space's record names its server; until a device that knows it writes it there, there's nothing to reach.
+        guard let serverId = serverId(forSpace: spaceId) else {
+            setStatus(spaceId, .waitingForServer)
+            throw MelonKitError.offline("This Space doesn't name its server yet. It will once a device that reaches the server syncs it.")
+        }
+        if let r = record(forSpace: spaceId, serverId: serverId), r.isPinned, r.serverId == serverId {
+            if r.keyChanged == true { setStatus(spaceId, .keyChanged); throw MelonKitError.identityMismatch }
+            await mapAccountSpace(spaceId, on: r.serverId)
+            do { return try await connect(r, spaceId: spaceId) } catch let e as MelonKitError {
+                if case .noAccess = e { setStatus(spaceId, .revoked) }
+                throw e
+            }
+        }
+        do { return try await connectByAccount(spaceId: spaceId, serverId: serverId) } catch let e as MelonKitError {
+            if case .noAccess = e { setStatus(spaceId, .revoked) }
+            throw e
+        }
     }
 
     /// The account's access keys for `serverId`, newest epoch first (at most two: a server may not have the rotated key
@@ -593,7 +644,7 @@ final class EnvironmentService: EnvironmentImpl {
         defer { refreshServerNames() }
         guard let sync, let hub else { return }
         for (sid, _) in hub.statuses {
-            if accountAccessUsable(spaceId: sid, serverId: sync.environmentId(for: sid)) { continue }
+            if accountAccessWanted(spaceId: sid) { continue }
             let share = sync.shares[sid]
             let grant = sync.grant(for: sid)
             let shared = share?.state == .active || (share?.state == .detached && grant?.state == .active)
