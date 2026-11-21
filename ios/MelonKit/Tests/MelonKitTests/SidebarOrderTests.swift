@@ -45,6 +45,9 @@ private func lines(_ rows: [SpaceSidebar.Row], _ name: (String) -> String, depth
     #expect(lines(work.pinned, name) == ["t:zt1", "f:zF1", "  t:zF1b", "  f:zF1N", "    t:zN2", "    t:zN1", "  t:zF1a",
                                          "t:zt2", "f:zF2", "t:zs1", "t:zs2", "t:zt3"])
     #expect(lines(work.tabs, name) == ["t:zu3", "t:zu1", "t:zu2"])
+    // Swiping walks the same order: Favorites, Pinned (folder tabs in place), Today.
+    #expect(work.tabsInDisplayOrder.map { name($0.id) }.prefix(4) == ["fav2", "fav1", "zt1", "zF1b"])
+    #expect(work.tabsInDisplayOrder.map { name($0.id) }.suffix(3) == ["zu3", "zu1", "zu2"])
 
     let home = sidebar(snap, "space-home")
     #expect(lines(home.pinned, name) == ["f:aF", "  t:aFt", "t:at1"])

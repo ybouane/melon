@@ -167,7 +167,9 @@ final class AppModel {
             return TabRecency.order(privateTabs, id: { TabRef.privateTab($0.id) }, pinned: { _ in false }, manualOrder: \.order,
                                     lastUsed: \.lastOpened)
         default:
-            return directory.tabs(in: spaceId).filter { $0.webURL != nil && $0.splitId == nil }.map { .synced($0.id) }
+            // The drawer's order (Favorites, Pinned with folders, Today): sorting by raw `order` interleaved those groups.
+            return DrawerSections.build(directory: directory, spaceId: spaceId).tabsInDisplayOrder
+                .filter { $0.webURL != nil && $0.splitId == nil }.map { .synced($0.id) }
         }
     }
 

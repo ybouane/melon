@@ -35,6 +35,21 @@ public struct SpaceSidebar: Equatable, Sendable {
     /// Rows a user would count as tabs (a split group is one).
     public var rowCount = 0
 
+    /// Single tabs in the order the drawer shows them: Favorites, the Pinned section (folders' tabs in place, nested
+    /// folders included), then Today. Split groups are left out (they open as a split, not by swiping).
+    public var tabsInDisplayOrder: [SyncedTab] {
+        func walk(_ rows: [Row]) -> [SyncedTab] {
+            rows.flatMap { r -> [SyncedTab] in
+                switch r {
+                case .tab(let t): [t]
+                case .split: []
+                case .folder(_, let children): walk(children)
+                }
+            }
+        }
+        return favorites + walk(pinned) + walk(tabs)
+    }
+
     public init() {}
 
     /// One positioned entry before it's placed into a section/folder.
