@@ -43,8 +43,9 @@ final class WebPage: NSObject {
     private(set) var hasLoaded = false
     /// A host-local URL this synced tab points at, shown as "Running on <computer>" instead of loading.
     var blockedHostLocalURL: URL?
-    /// The toolbar shrinks to a URL pill while the page scrolls down.
-    var chromeCollapsed = false
+    /// The toolbar shrinks to a URL pill while the page scrolls down; swiping that pill away hides it until the person
+    /// scrolls back up, reaches the top, navigates or taps the bottom edge (`ToolbarGestures.Scroll`).
+    var chrome: ToolbarGestures.ChromeState = .full
     var lastError: String?
     @ObservationIgnored private var recentCrashes: [Date] = []
 
@@ -144,7 +145,11 @@ final class WebPage: NSObject {
     }
 
     private func syncFromWebView() {
-        if let u = webView.url, u != url { url = u }
+        if let u = webView.url, u != url {
+            // A same-document navigation (pushState, #anchor) doesn't commit; a discarded bar still comes back for it.
+            if url != nil, chrome == .hidden { chrome = .full }
+            url = u
+        }
         let t = webView.title ?? ""
         if t != title { title = t }
     }
@@ -153,14 +158,11 @@ final class WebPage: NSObject {
         let y = sv.contentOffset.y + sv.adjustedContentInset.top
         defer { lastOffsetY = y }
         guard sv.isTracking || sv.isDecelerating else { return }
-        let dy = y - lastOffsetY
-        if y <= 4 {
-            if chromeCollapsed { chromeCollapsed = false }
-        } else if dy > 6, !chromeCollapsed, sv.contentSize.height > sv.bounds.height + 120 {
-            chromeCollapsed = true
-        } else if dy < -10, chromeCollapsed {
-            chromeCollapsed = false
-        }
+        let maxY = sv.contentSize.height + sv.adjustedContentInset.top + sv.adjustedContentInset.bottom - sv.bounds.height
+        let sample = ToolbarGestures.ScrollSample(y: y, dy: y - lastOffsetY, maxY: max(0, maxY),
+                                                  isScrollable: sv.contentSize.height > sv.bounds.height + 120)
+        let next = ToolbarGestures.Scroll.next(chrome, sample)
+        if next != chrome { chrome = next }
     }
 
     // MARK: Find, Reader
@@ -209,7 +211,7 @@ extension WebPage: WKNavigationDelegate {
         blockedHostLocalURL = nil
         lastError = nil
         syncFromWebView()
-        chromeCollapsed = false
+        chrome = .full
         host?.pageDidCommit(self)
     }
 

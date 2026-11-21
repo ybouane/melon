@@ -26,8 +26,14 @@ struct BrowserScreen: View {
         .overlay(alignment: .bottom) {
             BottomToolbar(page: page)
         }
-        .onAppear { page.loadIfNeeded(model.url(for: ref)) }
-        .onChange(of: ref) { page.loadIfNeeded(model.url(for: ref)) }
+        .onAppear { showTab(page) }
+        .onChange(of: ref) { showTab(model.page(for: ref)) }
+    }
+
+    /// Loads a tab the first time it is shown; a bar swiped away on it earlier comes back when the tab is shown again.
+    private func showTab(_ page: WebPage) {
+        page.loadIfNeeded(model.url(for: ref))
+        if page.chrome == .hidden { page.chrome = .full }
     }
 
     private var computerName: String {

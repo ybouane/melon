@@ -7,7 +7,7 @@ import XCTest
 ///       xcodebuild test -project MelonMobile.xcodeproj -scheme MelonMobile -destination … -only-testing:MelonMobileUITests
 ///
 /// One step per line: `launch [KEY=VALUE…]`, `tap <label or identifier>`, `tapat <x> <y>` (fractions of the window),
-/// `type <text>`, `drag x1 y1 x2 y2 [speed]`, `swipe up|down|left|right`, `rotate portrait|left|right`, `wait <seconds>`, `shot <name>` (PNG), `tree <name>` (accessibility
+/// `type <text>`, `drag x1 y1 x2 y2 [speed]`, `holddrag x1 y1 x2 y2 hold [speed]`, `swipe up|down|left|right`, `rotate portrait|left|right`, `wait <seconds>`, `film <name> <frames> <interval>` (background screenshots during the next steps), `shot <name>` (PNG), `tree <name>` (accessibility
 /// hierarchy). `#` starts a comment. A step that can't find its element is logged and the tour goes on.
 @MainActor
 final class ScriptedTour: XCTestCase {
@@ -73,6 +73,28 @@ final class ScriptedTour: XCTestCase {
                     let b = app.coordinate(withNormalizedOffset: CGVector(dx: n[2], dy: n[3]))
                     let speed = n.count > 4 ? XCUIGestureVelocity(CGFloat(n[4])) : .fast
                     a.press(forDuration: 0.15, thenDragTo: b, withVelocity: speed, thenHoldForDuration: n.count > 4 ? 0.4 : 0)
+                }
+            case "holddrag":
+                // holddrag x1 y1 x2 y2 hold [points per second] (normalized): press and hold, then slide to the second point.
+                let n = arg.split(separator: " ").compactMap { Double($0) }
+                if n.count >= 5 {
+                    let a = app.coordinate(withNormalizedOffset: CGVector(dx: n[0], dy: n[1]))
+                    let b = app.coordinate(withNormalizedOffset: CGVector(dx: n[2], dy: n[3]))
+                    let speed = n.count > 5 ? XCUIGestureVelocity(CGFloat(n[5])) : .slow
+                    a.press(forDuration: n[4], thenDragTo: b, withVelocity: speed, thenHoldForDuration: 0.3)
+                }
+            case "film":
+                // film <name> <frames> <interval>: screenshots in the background while the next steps run (mid-gesture frames).
+                let p = arg.split(separator: " ").map(String.init)
+                if p.count == 3, let count = Int(p[1]), let interval = Double(p[2]) {
+                    let name = p[0], dir = out
+                    Thread.detachNewThread {
+                        for i in 0..<count {
+                            let png = XCUIScreen.main.screenshot().pngRepresentation
+                            try? png.write(to: dir.appendingPathComponent(String(format: "%@-%02d.png", name, i)))
+                            Thread.sleep(forTimeInterval: interval)
+                        }
+                    }
                 }
             case "rotate":
                 XCUIDevice.shared.orientation = arg == "left" ? .landscapeLeft : arg == "right" ? .landscapeRight : .portrait
