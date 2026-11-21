@@ -2924,7 +2924,6 @@ struct RemoteStatusPill: View {
     var disconnect: () -> Void
     @State private var now = Date()
     @State var hover = false
-    @ObservedObject private var hostNames = SSHHostNames.shared
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     private func showMenu() {
@@ -2971,12 +2970,13 @@ struct RemoteStatusPill: View {
         return d.hasSuffix("…") ? d : d + "…"
     }
 
-    /// The server's full host name (the SSH alias resolved).
-    private var fullHost: String? { conn?.host.map { hostNames.name(for: $0) } }
+    /// The name the person knows the server by: the SSH config entry (without `user@`), or the Melon Server's name —
+    /// never the address it resolves to.
+    private var fullHost: String? { conn?.host.map(SSHHostNames.bare).flatMap { $0.isEmpty ? nil : $0 } }
 
     private var tooltip: String {
         guard let c = conn else { return "Checking the connection…" }
-        let host = fullHost.map { h in c.host.map(SSHHostNames.bare) == h ? h : "\(h) (\(c.host ?? ""))" } ?? "the host"
+        let host = fullHost ?? "the host"
         var t = c.via == "environment" ? "Melon on \(host)." : "Over SSH: \(host)."
         if c.state != .connected, let d = c.detail, !d.isEmpty { t += "\n\(d)" }
         if c.stopped == true { t += "\nMelon stopped retrying. Fix the problem above, then choose Try Again." }
