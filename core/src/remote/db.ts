@@ -117,7 +117,7 @@ export function openSqlite(path: string): Db {
   return new SqliteDb(new DatabaseSync(path));
 }
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 export function openDb(home: string, file = "state.db"): Db {
   mkdirSync(join(home, "environment"), { recursive: true, mode: 0o700 });
@@ -200,6 +200,33 @@ function migrate(db: Db): void {
     db.prepare("INSERT INTO meta(key,value) VALUES('schema','4') ON CONFLICT(key) DO UPDATE SET value=excluded.value").run();
     })();
     v = 4;
+  }
+  if (v < 5) {
+    // Account access (docs/ACCOUNT-ACCESS.md): every row says why it exists (`basis`): `ssh` = administrative enrollment
+    // through the device's own SSH login (real credentials, refreshed over SSH), `account` = admitted by the account's
+    // access key, `grant` = approved by another device or an invitation, `local` = the server's own Mac. Existing rows:
+    // SSH-enrolled (pre-approved by `pair --new-device`, never a phone) → `ssh`, proven now (so they have the full 14 days
+    // to refresh); everything else keeps working as a `grant`. The server's own device is marked `local` at startup.
+    const now = Date.now();
+    db.transaction(() => {
+      db.exec(`
+        ALTER TABLE devices ADD COLUMN basis TEXT;
+        ALTER TABLE devices ADD COLUMN account_epoch INTEGER;
+        ALTER TABLE devices ADD COLUMN ssh_proven_at INTEGER;
+        ALTER TABLE devices ADD COLUMN revoke_reason TEXT;
+        CREATE TABLE account_access (
+          id INTEGER PRIMARY KEY CHECK (id = 1), epoch INTEGER NOT NULL, access_pub TEXT NOT NULL, spaces TEXT NOT NULL,
+          set_by TEXT NOT NULL, set_at INTEGER NOT NULL
+        );
+      `);
+      db.prepare(
+        "UPDATE devices SET basis='ssh', ssh_proven_at=? WHERE approved_by='admin-cli' AND lower(COALESCE(platform,'')) NOT IN ('ios','ipados','iphoneos')",
+      ).run(now);
+      db.exec("UPDATE devices SET basis='grant' WHERE basis IS NULL");
+      db.exec("UPDATE devices SET revoke_reason='explicit' WHERE revoked_at IS NOT NULL");
+      db.prepare("INSERT INTO meta(key,value) VALUES('schema','5') ON CONFLICT(key) DO UPDATE SET value=excluded.value").run();
+    })();
+    v = 5;
   }
   db.prepare("INSERT INTO meta(key,value) VALUES('schema',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(
     String(Math.max(v, SCHEMA_VERSION)),

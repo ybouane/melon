@@ -83,7 +83,25 @@ export class RemoteRuntime {
     // Approval prompts reach every authorized device that may approve (and this machine's own shell).
     this.authority.on("request", (r) => ctx.bus.emit("pairing.request", r));
     this.authority.on("resolved", (r) => ctx.bus.emit("pairing.resolved", r));
+    // This machine's own device key (when its Core also acts as a client): basis `local` on its own server.
+    try {
+      const f = join(ctx.config.home, "environment", "device.json");
+      if (existsSync(f)) this.authority.markLocal(String(JSON.parse(readFileSync(f, "utf8")).publicKey ?? ""));
+    } catch {
+      /* no device identity yet */
+    }
+    // SSH-enrolled devices that stopped proving their SSH login lose credential status (docs/ACCOUNT-ACCESS.md §4).
+    this.authority.sweepCredentials();
+    this.sweepTimer = setInterval(() => {
+      try {
+        this.authority.sweepCredentials();
+      } catch (e) {
+        logWarn("remote", "credential sweep failed", e);
+      }
+    }, 3600_000);
+    this.sweepTimer.unref?.();
   }
+  private sweepTimer: NodeJS.Timeout | null = null;
 
   attachRouter(r: Router): void {
     this.router = r;
@@ -338,6 +356,7 @@ export class RemoteRuntime {
   }
 
   async dispose(): Promise<void> {
+    if (this.sweepTimer) clearInterval(this.sweepTimer);
     this.publisher.dispose();
     this.authority.dispose();
     await this.stopListening();

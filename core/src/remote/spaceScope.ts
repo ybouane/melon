@@ -22,6 +22,12 @@ export const NO_SPACE_ALLOW: ReadonlySet<string> = new Set([
   // The server's current signed addresses (no secrets): a device admitted through a grant must learn a new tunnel name
   // over its own session, like any other device.
   "remote.endpoint",
+  // Account access: an account device may read it and narrow it (turning "Available on all my devices" off); the handler
+  // enforces what each device may change.
+  "account.access.get",
+  "account.access.set",
+  "account.access.remove",
+  "account.access.clear",
 ]);
 
 /** Never callable by a restricted device, even with an allowed Space. */

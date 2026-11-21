@@ -6,6 +6,8 @@
  *               discovery publishing, cloud registration statement, per-Space revocation.
  *   devices.*   authorized devices: list / rename / permissions / revoke / pre-authorize. Needs `devices`.
  *   pairing.*   invitations and approvals. Needs `devices`.
+ *   account.access.*  account access (docs/ACCOUNT-ACCESS.md): any device reads it; credential holders (SSH-enrolled
+ *               devices, this machine) set or widen it; every other device may only narrow or clear it.
  *
  * Remote callers reach `devices.*` / `pairing.*` with `__caller` set by the transport (their device row id), so every
  * change is attributed. The local shell has no `__caller` and acts as `local`.
@@ -15,7 +17,7 @@ import { RpcError, type Scope } from "@melon/rpc-protocol";
 import QRCode from "qrcode";
 import { CORE_VERSION } from "../version.js";
 import type { CoreContext } from "../ctx.js";
-import { DEFAULT_DEVICE_SCOPES } from "../remote/authority.js";
+import { DEFAULT_DEVICE_SCOPES, type AccessActor } from "../remote/authority.js";
 import type { RemoteRuntime } from "../remote/runtime.js";
 import type { RemoteClientHandlers } from "../remote/clientHandlers.js";
 import { accountId as cloudAccountId, registerServer, setCloudBuild } from "../remote/cloud.js";
@@ -26,9 +28,13 @@ import { fromB64u } from "../remote/crypto.js";
 import type { SignedServerEndpoint } from "../remote/endpoint.js";
 import type { CoreModule, Handlers } from "./module.js";
 
-type Caller = { rowId: string; scopes: Scope[] } | undefined;
+type Caller = { rowId: string; scopes: Scope[]; basis?: string } | undefined;
 const callerOf = (p: unknown): Caller => (p && typeof p === "object" ? ((p as { __caller?: Caller }).__caller ?? undefined) : undefined);
 const actor = (p: unknown): string => callerOf(p)?.rowId ?? "local";
+const accessActor = (p: unknown): AccessActor => {
+  const c = callerOf(p);
+  return c ? { kind: "device", rowId: c.rowId } : { kind: "local" };
+};
 const defaultScopes = (): Scope[] => [...DEFAULT_DEVICE_SCOPES];
 
 export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, client: RemoteClientHandlers | null, runtimeError?: string | null): CoreModule {
@@ -50,6 +56,7 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
     return r.authority.list().map((d) => ({ ...d, online: online.get(d.deviceId) ?? 0 }));
   };
 
+  client?.attachLocalServer?.(runtime ? { serverId: runtime.identity.serverId, authority: runtime.authority } : null);
   const handlers: Handlers = {
     "remote.info": () => ({
       home: homedir(),
@@ -80,9 +87,10 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
     "remote.attest": ({ accountId }: { accountId: string }) => need().attest(accountId),
     /** The app's Melon Cloud session: discovery for every server, and publishing for this machine while it serves a
      *  synced Space (`publishLocal`). Signing out stops both. */
-    "remote.cloudSession": async (p: { url: string; accessToken: string; version: string; buildKey?: string; publishLocal: boolean; discoveryKey?: string } | { signedOut: true }) => {
+    "remote.cloudSession": async (p: { url: string; accessToken: string; version: string; buildKey?: string; publishLocal: boolean; discoveryKey?: string; accountAccess?: { epoch: number; keys: Record<string, string> } } | { signedOut: true }) => {
       if ("signedOut" in p) {
         client?.setCloud?.(null);
+        client?.setAccountAccess?.(null);
         if (runtime?.settings.publish) await runtime.setCloudDiscovery(null);
         return { discovery: false, publishing: [] };
       }
@@ -91,6 +99,7 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
       const dk = p.discoveryKey ? Buffer.from(p.discoveryKey, "base64url") : null;
       const discoveryKey = dk && dk.length === 32 ? dk : null;
       client?.setCloud?.({ base, token: p.accessToken, discoveryKey });
+      client?.setAccountAccess?.(p.accountAccess ?? null);
       let publishing: string[] = runtime?.publisher.sinkNames ?? [];
       const r = runtime;
       if (r && p.publishLocal && !r.settings.publish) {
@@ -178,6 +187,21 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
     },
     "remote.discovery": async ({ cloud }: { cloud: { url: string; serverToken: string; leaseKey?: string } | null }) => ({ publishing: await need().setCloudDiscovery(cloud) }),
     "remote.revokeSpaceAccess": (p: { spaceId: string; deviceIds?: string[] }) => need().revokeSpaceAccess(p, actor(p)),
+
+    "account.access.get": (p) => {
+      const a = need().authority;
+      const who = accessActor(p);
+      const basis = who.kind === "local" ? "local" : (a.info(who.rowId)?.basis ?? "grant");
+      return { access: a.accountAccess(), caller: { basis, credential: a.isCredentialHolder(who) } };
+    },
+    "account.access.set": (p) => ({
+      access: need().authority.setAccountAccess({ epoch: p?.epoch, accessPub: p?.accessPub, spaces: p?.spaces }, accessActor(p)),
+    }),
+    "account.access.remove": (p) => ({ access: need().authority.removeAccountSpaces(p?.spaces, accessActor(p)) }),
+    "account.access.clear": (p) => {
+      need().authority.clearAccountAccess(accessActor(p));
+      return { access: null };
+    },
 
     "devices.list": () => withOnline(),
     "devices.rename": (p: { deviceId: string; name: string }) => need().authority.rename(p.deviceId, p.name, actor(p)),

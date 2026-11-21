@@ -238,8 +238,8 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     if (restricted) await authorizeSpaceCall(o.ctx, restricted, method, params ?? {});
     if (isSensitive(method)) o.audit.write({ event: "rpc", method, deviceId: c.device.rowId, sessionId: c.ch.id, ip: c.source });
     // Remote-only handlers (device management, pairing) get the calling device.
-    const p = (method.startsWith("devices.") || method.startsWith("pairing.")) && params && typeof params === "object"
-      ? { ...(params as object), __caller: { rowId: c.device.rowId, scopes: c.device.scopes } }
+    const p = (method.startsWith("devices.") || method.startsWith("pairing.") || method.startsWith("account.")) && params && typeof params === "object"
+      ? { ...(params as object), __caller: { rowId: c.device.rowId, scopes: c.device.scopes, basis: c.device.basis } }
       : params ?? {};
     const work = Promise.resolve().then(() => o.router.dispatch(method as never, p as never));
     work.catch(() => {});
@@ -272,11 +272,14 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     c.ch.close(reason === "revoked" ? 4401 : reason === "shutdown" ? 1001 : 4012, reason);
   }
 
-  // Revocation and permission changes reach live sessions at once.
-  const onRevoked = (rowId: string) => {
-    for (const c of conns) if (c.device.rowId === rowId) dropConn(c, "revoked");
-  };
-  const onChanged = (rowId: string) => {
+  // Revocation and permission changes reach live sessions at once — after the current tick, so a device that changed
+  // its own access (narrowing account access) still gets the answer to that call. Every later call re-reads the row.
+  const onRevoked = (rowId: string) =>
+    setImmediate(() => {
+      for (const c of conns) if (c.device.rowId === rowId) dropConn(c, "revoked");
+    });
+  const onChanged = (rowId: string) => setImmediate(() => changedNow(rowId));
+  const changedNow = (rowId: string) => {
     for (const c of conns) {
       if (c.device.rowId !== rowId) continue;
       const now = o.authority.current(rowId);
@@ -285,8 +288,14 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
       else c.device = now;
     }
   };
+  // Account access was re-keyed (a device left the account): account devices reconnect and prove the new key.
+  const onReauth = (rowId: string) =>
+    setImmediate(() => {
+      for (const c of conns) if (c.device.rowId === rowId) dropConn(c, "access changed");
+    });
   o.authority.on("revoked", onRevoked);
   o.authority.on("changed", onChanged);
+  o.authority.on("reauth", onReauth);
   // Belt and braces: a periodic re-check catches changes made by another process (the CLI) on the same database.
   const recheck = setInterval(() => {
     for (const c of conns) {
@@ -537,6 +546,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
       clearInterval(recheck);
       o.authority.off("revoked", onRevoked);
       o.authority.off("changed", onChanged);
+      o.authority.off("reauth", onReauth);
       streamClosed = true;
       if (o.ctx.streamOut === ourStream) o.ctx.streamOut = prevStream;
       for (const c of conns) dropConn(c, "shutdown");

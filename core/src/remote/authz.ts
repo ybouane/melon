@@ -55,6 +55,9 @@ const PREFIX_SCOPE: Record<string, Scope> = {
 export function scopeForMethod(method: string): Scope {
   // Harmless facts every paired device needs: where it is and where it can be reached next time.
   if (method === "remote.info" || method === "remote.endpoint") return "spaces";
+  // Account access (docs/ACCOUNT-ACCESS.md): every device may read it; the handler decides who may change what
+  // (credential holders anything, everyone else only narrowing).
+  if (method === "account.access.get" || method === "account.access.set" || method === "account.access.remove" || method === "account.access.clear") return "spaces";
   const prefix = method.split(".")[0] ?? "";
   return PREFIX_SCOPE[prefix] ?? "admin";
 }

@@ -467,17 +467,32 @@ async function auth(args: Args, home: string, json: boolean): Promise<number> {
       out(
         json,
         d.length
-          ? d.map((x) => `${x.deviceId}  ${x.name}  ${x.platform ?? ""}  ${x.fingerprint}  ${x.revokedAt ? "REVOKED" : "active"}  approved by ${x.approvedBy ?? "?"}  last seen ${new Date(x.lastSeenAt).toISOString()}`).join("\n")
+          ? d.map((x) => `${x.deviceId}  ${x.name}  ${x.platform ?? ""}  ${x.fingerprint}  ${x.revokedAt ? "REVOKED" : "active"}  ${x.basis ?? ""}  approved by ${x.approvedBy ?? "?"}  last seen ${new Date(x.lastSeenAt).toISOString()}`).join("\n")
           : "no devices authorized",
         d,
       );
     } else if (sub === "revoke" && args._[2]) {
       authority.revoke(args._[2], "admin-cli");
       console.log("revoked (the running server closes its sessions within seconds)");
+    } else if (sub === "refresh") {
+      // Run by a device through its own SSH login (docs/ACCOUNT-ACCESS.md §4): it still holds credentials to this host.
+      const key = str(args, "bind");
+      if (!key) {
+        console.error("usage: melon-service auth refresh --bind <device edPub>");
+        return 2;
+      }
+      const r = authority.refreshSsh(key);
+      out(json, r.refreshed ? `credentials refreshed for ${r.deviceId}` : "no device with that key on this server", r);
+      return r.refreshed ? 0 : 3;
+    } else if (sub === "access") {
+      // Account access as this server holds it; `--clear` turns it off (this shell holds credentials).
+      if (args.flags["clear"]) authority.clearAccountAccess({ kind: "local" });
+      const a = authority.accountAccess();
+      out(json, a ? `account access: epoch ${a.epoch}, Spaces ${a.spaces.join(", ")} (set by ${a.setBy} ${new Date(a.setAt).toISOString()})` : "account access is off", { access: a });
     } else if (sub === "identity") {
       out(json, `${identity.serverId}  ${identity.displayFingerprint}  ${identity.file.name}`, { serverId: identity.serverId, edPub: identity.file.publicKey, fingerprint: identity.displayFingerprint, name: identity.file.name, environmentId: identity.file.environmentId });
     } else {
-      console.error("usage: melon-service auth devices | revoke <deviceId> | identity | reset --yes");
+      console.error("usage: melon-service auth devices | revoke <deviceId> | refresh --bind <edPub> | access [--clear] | identity | reset --yes");
       return 2;
     }
     return 0;
