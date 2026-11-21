@@ -29,9 +29,11 @@ enum ApprovalPanels {
         hosting.layer?.cornerRadius = 16
         hosting.layer?.cornerCurve = .continuous
         hosting.layer?.masksToBounds = true
-        let p = ChooserPanel(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        // Non-activating so it can show over another app's full-screen window (and on any desktop) without pulling Melon
+        // forward; above floating windows, since an approval is time-limited.
+        let p = ChooserPanel(contentRect: hosting.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isFloatingPanel = true
-        p.level = .floating
+        p.level = .modalPanel
         p.hidesOnDeactivate = false
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.backgroundColor = .clear

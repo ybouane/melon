@@ -757,7 +757,10 @@ final class CloudVault: ObservableObject {
     // MARK: Approving other devices
 
     private var prompting: [String: DispatchWorkItem] = [:]
+    /// Requests the person closed without answering, by device AND request time: the same device asking again (a new
+    /// request) prompts again — before, a dismissed device was never prompted again.
     private var deferred: Set<String> = []
+    private static func requestKey(_ r: VaultKeyRequest) -> String { "\(r.deviceId)@\(Int(r.requestedAt))" }
 
     private func updatePrompts(_ list: [VaultKeyRequest]) {
         let now = Date()
@@ -765,9 +768,9 @@ final class CloudVault: ObservableObject {
         requests = live
         let ids = Set(live.map(\.deviceId))
         for id in prompting.keys where !ids.contains(id) { closePrompt(id) }
-        for r in live where prompting[r.deviceId] == nil && !deferred.contains(r.deviceId) {
+        for r in live where prompting[r.deviceId] == nil && !deferred.contains(Self.requestKey(r)) {
             if VaultTestHook.enabled {      // an isolated test run approves key requests itself
-                deferred.insert(r.deviceId)
+                deferred.insert(Self.requestKey(r))
                 Task { do { try await approve(r) } catch { Log.warn("test approve", error) } }
                 continue
             }
@@ -797,7 +800,11 @@ final class CloudVault: ObservableObject {
                                      close: { ApprovalPanels.dismiss(id: "vault:\(id)", byUser: true) })
         ApprovalPanels.show(id: "vault:\(id)", view) { [weak self] in
             self?.prompting.removeValue(forKey: id)?.cancel()
-            self?.deferred.insert(id)
+            self?.deferred.insert(Self.requestKey(r))
+        }
+        // Melon in the background, full screen on another desktop, or the Mac locked: a notification too.
+        if !NSApp.isActive {
+            Notifier.post(title: "Approve \(r.name)?", body: "It wants to sync with your Melon account. Open Melon to compare the codes: \(words)")
         }
     }
 
@@ -842,7 +849,10 @@ final class CloudVault: ObservableObject {
               let type = d["type"] as? String, type.hasPrefix("vault-") else { return false }
         switch type {
         case "vault-request", "vault-envelope", "vault-rotated":
+            // Check now: only marking it left a new device waiting until the next sync round, which an idle Mac might
+            // not have for a long time.
             dirty = true
+            CloudSync.shared.syncSoon()
         case "vault-declined":
             updateMeta { $0.declined = true }
             phase = .declined
