@@ -747,6 +747,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// Read a `--flag value` pair from the launch arguments (dev helper).
+    /// When the middle mouse button was last pressed: a page's "open in a background tab" right after it came from a
+    /// middle-click (the engine can't tell it from ⌘-click), which opens the tab in front.
+    private static var lastMiddleClick = Date.distantPast
+    private static var middleMonitor: Any?
+    static var middleClickedRecently: Bool { Date().timeIntervalSince(lastMiddleClick) < 1.5 }
+    static func watchMiddleClicks() {
+        guard middleMonitor == nil else { return }
+        middleMonitor = NSEvent.addLocalMonitorForEvents(matching: [.otherMouseDown]) { ev in
+            if ev.buttonNumber == 2 { lastMiddleClick = Date() }
+            return ev
+        }
+    }
+
     static func argValue(_ flag: String) -> String? {
         let args = CommandLine.arguments
         guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
@@ -945,6 +958,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             DispatchQueue.main.async { ExtensionPopupWindow.unpinAfterInspect() }
         }
         installExtensionCommandMonitor()
+        Self.watchMiddleClicks()
         // Keys a page didn't use come back from the engine: Prefer Websites / Use Both shortcuts run then.
         EngineBridge.shared.engine?.setUnhandledKeyObserver? { event in
             let target = (event.window?.windowController as? MainWindowController) ?? Self.frontmost
@@ -1065,7 +1079,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private func handleContextAction(_ action: String, _ url: String) {
         switch action {
         case "open-tab":      if let u = URL(string: url) { if !openToolURL(u) { browser.newTab(url: u) } }
-        case "open-bg-tab":   if let u = URL(string: url) { if !openToolURL(u, activate: false) { browser.newTab(url: u, activate: false) } }
+        case "open-bg-tab":
+            // A middle-click opens the link in a new tab AND switches to it; ⌘-click (same request from the page) stays
+            // in the background, as in Chrome.
+            let front = Self.middleClickedRecently
+            if let u = URL(string: url) { if !openToolURL(u, activate: front) { browser.newTab(url: u, activate: front) } }
         // A web page opened a NEW browsing context (target=_blank / window.open) — peek it in a Little
         // Melon window (Arc parity) rather than cluttering the tab strip; "Open as Tab" promotes it.
         // EXCEPT a per-tool origin `melon://<tool>/…` URL (an editor/files/… opened via window.open): that
