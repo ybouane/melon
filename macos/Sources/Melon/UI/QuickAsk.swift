@@ -32,6 +32,7 @@ final class QuickAskController: NSObject, NSWindowDelegate {
         if !incognito { Telemetry.shared.track("quick_ask", ["provider": provider]) }
         zoomedURL = ""; zoomedWhileLoading = true
         self.provider = provider
+        self.question = question
         self.onHandoff = onHandoff
         let id = UUID()
         hostId = id
@@ -43,6 +44,7 @@ final class QuickAskController: NSObject, NSWindowDelegate {
             model?.loading = info.isLoading
             self?.rezoom(info)
             self?.restyle()
+            if !info.isLoading { self?.submitIfPrefilled() }
         }
 
         let header = NSHostingView(rootView: QuickAskHeader(
@@ -147,12 +149,37 @@ final class QuickAskController: NSObject, NSWindowDelegate {
         host.setIsolatedZoom(Self.contentZoom)
     }
 
+    /// The question, for sending it once the chat has loaded.
+    private var question = ""
+
+    /// Claude (and ChatGPT) only PREFILL the composer from `?q=`: the question sat there unsent. Once the page shows our
+    /// question in its composer on a NEW chat, press its Send button. Idempotent per document (a flag on window), gives up
+    /// after 15 s, never sends anything but the question, and leaves a conversation (or Perplexity's search, which already
+    /// ran) alone.
+    private func submitIfPrefilled() {
+        guard let host, !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let js = """
+        (()=>{if(window.__melonQuickAsk)return {ok:true};window.__melonQuickAsk=1;const q=\(Self.jsString(question)).trim();const t0=Date.now();
+        const tick=()=>{if(Date.now()-t0>15000)return;const p=location.pathname;if(!(p==='/'||p.startsWith('/new')))return;
+        const ed=document.querySelector('#prompt-textarea,div.ProseMirror[contenteditable="true"],[contenteditable="true"][role="textbox"],div[contenteditable="true"],textarea');
+        if(!ed){setTimeout(tick,300);return}const txt=((ed.value!==undefined?ed.value:ed.innerText)||'').trim();
+        if(!txt){setTimeout(tick,300);return}if(!txt.includes(q.slice(0,40)))return;
+        const b=document.querySelector('#composer-submit-button,button[data-testid="send-button"],button[aria-label="Send message"],button[aria-label="Send prompt"],button[aria-label*="Send" i]');
+        if(b&&!b.disabled&&b.getAttribute('aria-disabled')!=='true'){b.click();return}setTimeout(tick,300)};
+        setTimeout(tick,500);return {ok:true}})()
+        """
+        host.evaluateJS(js) { _ in }
+    }
+
     private func handoff(_ kind: Handoff) {
         guard let host, let onHandoff else { return }
         let url = URL(string: host.info.url) ?? URL(string: "about:blank")!
         // The page leaves the panel alive: detach it first so the panel's teardown doesn't take it along. As a tab it
         // gets the site's full layout back.
         host.onChange = nil
+        // Back to full size: set 100% while the zoom is still this page's alone (so nothing is saved for the site),
+        // then hand the page back to the site's zoom. Only switching the mode left it at the panel's 85%.
+        host.setZoom(1.0)
         host.setIsolatedZoom(0)
         host.evaluateJS("(()=>{document.getElementById('melon-quick-ask')?.remove();return {ok:true}})()") { _ in }
         host.view.removeFromSuperview()
