@@ -255,6 +255,14 @@ struct SidebarView: View {
 
     @State private var pinDropTargeted = false
     @ObservedObject private var favoritesDrop = FavoritesDropIndicator.shared
+    @ObservedObject private var favoritesReorder = FavoritesReorderState.shared
+    @State private var favoritesGridWidth: CGFloat = 0
+    /// The Favorites as the grid shows them: a drag's live order while a Favorite is dragged over it.
+    private var shownPinned: [TabInfo] {
+        let tabs = pinned
+        let byId = Dictionary(tabs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return favoritesReorder.shown(model: tabs.map(\.id)).compactMap { byId[$0] }
+    }
 
     private static let pinTileHeight: CGFloat = 47   // Arc's
     private static let pinTileSpacing: CGFloat = 8
@@ -281,8 +289,8 @@ struct SidebarView: View {
             if !pinned.isEmpty {
                 ScrollView(.vertical, showsIndicators: false) {
                     LazyVGrid(columns: cols, spacing: 0) {
-                        ForEach(pinned) { tab in
-                            FavoriteCell(id: tab.id, browser: browser, gap: Self.pinTileSpacing) {
+                        ForEach(shownPinned) { tab in
+                            FavoriteCell(id: tab.id, gap: Self.pinTileSpacing) {
                                 PinnedTile(tab: tab, active: tab.id == browser.activeTabId,
                                            live: browser.awakeTabs.contains(tab.id),
                                            select: { browser.select(tab.id) },
@@ -293,6 +301,13 @@ struct SidebarView: View {
                             .simultaneousGesture(TapGesture().onEnded { browser.clearSidebarSelection() })
                         }
                     }
+                    .background(GeometryReader { g in
+                        Color.clear.onAppear { favoritesGridWidth = g.size.width }.onChange(of: g.size.width) { favoritesGridWidth = $0 }
+                    })
+                    // One drop target for the whole grid: which tile the pointer is over comes from where it is.
+                    .onDrop(of: [.melonTab], delegate: FavoritesGridDropDelegate(browser: browser, geometry: FavoritesGridGeometry(
+                        columns: pinnedColumns, count: pinned.count, width: favoritesGridWidth,
+                        rowHeight: Self.pinTileHeight + Self.pinTileSpacing)))
                     // The margin sits inside the scroll view, so the active tile's shadow isn't cut off at the sides.
                     .padding(.horizontal, 4)
                 }
@@ -306,6 +321,9 @@ struct SidebarView: View {
         }
         // The grid keeps the tab list's 8-point margin, so the tiles' edges line up with the rows' pills.
         .padding(.top, 1)
+        .onChange(of: pinDropTargeted) { over in
+            if over { favoritesReorder.entered("zone") } else { favoritesReorder.exited("zone") }
+        }
         // Outlined while a tab from the list is over the grid (over a tile too, so it doesn't blink between tiles).
         .background(
             RoundedRectangle(cornerRadius: 10)
@@ -319,7 +337,12 @@ struct SidebarView: View {
             if case .tabs(let ids)? = SidebarDragged.current(providers) {
                 SidebarDragged.finish(); browser.moveTabs(ids, to: .favorites); return true
             }
-            // Past the tiles: a tab from the list becomes the last Favorite (a Favorite being reordered is already placed).
+            // A Favorite being reordered, dropped in the grid's margin: the order the grid shows.
+            if TabDragState.many == nil, let d = TabDragState.dragged, favoritesReorder.session?.dragged == d,
+               let order = favoritesReorder.commit(model: pinned.map(\.id)) {
+                SidebarDragged.finish(); browser.setFavoritesOrder(order); return true
+            }
+            // Past the tiles: a tab from the list becomes the last Favorite.
             return TabRow.loadDraggedID(providers) { id in
                 SidebarDragged.finish()
                 guard browser.info(id)?.pinned != true else { return }
@@ -2384,34 +2407,6 @@ private struct FolderRow: View {
     }
 }
 
-/// Drag-to-reorder in the pinned grid: tiles make room as a pinned tile passes over them (the move happens on entry,
-/// animated, like Arc's favorites), and a regular tab dropped on a tile is pinned at that spot.
-/// Where a drop on the Favorites grid lands. Pure, so the index math is unit-tested.
-enum FavoritesDrop {
-    /// A tile's left half puts the dropped tab before it, the right half after it.
-    static func after(x: CGFloat, width: CGFloat) -> Bool { width > 0 && x >= width / 2 }
-
-    /// The tab a drop on `target` goes before (nil: the end), skipping the tabs being moved.
-    static func before(_ target: UUID, after: Bool, in order: [UUID], moving: Set<UUID>) -> UUID? {
-        guard after else { return moving.contains(target) ? next(after: target, in: order, moving: moving) : target }
-        return next(after: target, in: order, moving: moving)
-    }
-
-    /// Live reorder of a Favorite dragged over `target`: the tab it moves before (`.some(nil)`: the end), or nil when
-    /// nothing moves. Moving forward lands after the target, moving back before it, so the dragged tile takes the
-    /// target's place and the pointer ends up over the dragged tile itself (no ping-pong between two tiles).
-    static func liveMove(_ dragged: UUID, over target: UUID, in order: [UUID]) -> UUID?? {
-        guard dragged != target, let from = order.firstIndex(of: dragged), let to = order.firstIndex(of: target) else { return nil }
-        if from < to { return .some(to + 1 < order.count ? order[to + 1] : nil) }
-        return .some(target)
-    }
-
-    private static func next(after target: UUID, in order: [UUID], moving: Set<UUID>) -> UUID? {
-        guard let i = order.firstIndex(of: target) else { return nil }
-        return order[(i + 1)...].first { !moving.contains($0) }
-    }
-}
-
 /// The insertion bar on a Favorite tile while a tab from the list is dragged over the grid (a Favorite being reordered
 /// moves live instead).
 @MainActor
@@ -2429,13 +2424,86 @@ final class FavoritesDropIndicator: ObservableObject {
     }
 }
 
-private struct PinnedDropDelegate: DropDelegate {
-    let targetId: UUID
+/// The live reorder of a Favorite dragged over the grid (`FavoritesReorder`: a preview, the model only takes it on
+/// drop). The preview ends when the pointer leaves the grid (the grid shows the model's order again; a drop on the tab
+/// list unpins as usual), on ⎋, or when the mouse button is up without a drop on the grid.
+@MainActor
+final class FavoritesReorderState: ObservableObject {
+    static let shared = FavoritesReorderState()
+    @Published private(set) var session: FavoritesReorder?
+    /// The grid's drop targets the pointer is over (the grid itself, its margin).
+    private var over: Set<String> = []
+    private var generation = 0
+    private var watchdog: Timer?
+
+    func shown(model: [UUID]) -> [UUID] { FavoritesOrder.shown(model: model, preview: session?.order) }
+
+    /// The Favorite `dragged` is over the tile at `index` of the grid as it shows now.
+    func hover(_ dragged: UUID, at index: Int, model: [UUID]) {
+        entered("grid")
+        let current = session?.dragged == dragged ? session?.reconciled(with: model) : nil
+        guard var next = current ?? FavoritesReorder(dragged: dragged, order: model) else { return }
+        next.hover(at: index)
+        if next != session { Motion.with(.spring(response: 0.3, dampingFraction: 0.82)) { session = next } }
+        startWatchdog()
+    }
+
+    /// The order to save for a drop now (nil: no Favorite is being reordered); the preview ends.
+    func commit(model: [UUID]) -> [UUID]? {
+        defer { reset() }
+        guard let s = session?.reconciled(with: model) else { return nil }
+        return s.order
+    }
+
+    func reset() {
+        generation += 1
+        over = []
+        watchdog?.invalidate(); watchdog = nil
+        if session != nil { session = nil }
+    }
+
+    func entered(_ target: String) { over.insert(target) }
+
+    /// Left one of the grid's targets: once it's over none of them (moving between two fires exit and entry in either
+    /// order), the preview ends and the tiles slide back.
+    func exited(_ target: String) {
+        over.remove(target)
+        let g = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            guard let self, g == self.generation, self.over.isEmpty, self.session != nil else { return }
+            self.cancel()
+        }
+    }
+
+    private func cancel() {
+        generation += 1
+        watchdog?.invalidate(); watchdog = nil
+        Motion.with(.spring(response: 0.3, dampingFraction: 0.86)) { session = nil }
+    }
+
+    /// A drag cancelled with ⎋ (or dropped where nothing takes it) over the grid may not report leaving it: the mouse
+    /// button being up with the preview still showing ends it.
+    private func startWatchdog() {
+        guard watchdog == nil else { return }
+        watchdog = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if NSEvent.pressedMouseButtons & 1 == 0, self.session != nil { self.cancel() }
+                if self.session == nil { self.watchdog?.invalidate(); self.watchdog = nil }
+            }
+        }
+    }
+}
+
+/// Drops on the Favorites grid. A Favorite dragged by itself reorders live (tiles make room as it passes, like Arc's
+/// favorites) and is placed on drop as shown; a tab or a selection from the list shows an insertion bar and is made a
+/// Favorite on the side of the tile the pointer is on.
+private struct FavoritesGridDropDelegate: DropDelegate {
     let browser: BrowserModel
-    /// The cell's width, for which half of the tile the pointer is over.
-    var width: CGFloat
+    let geometry: FavoritesGridGeometry
 
     private var favorites: [UUID] { browser.visibleTabs.filter(\.pinned).map(\.id) }
+    private var shown: [UUID] { FavoritesReorderState.shared.shown(model: favorites) }
     /// A Favorite dragged by itself reorders live; anything else (a tab from the list, a selection) shows the bar.
     private var reordering: UUID? {
         guard TabDragState.many == nil, let id = TabDragState.dragged, browser.info(id)?.pinned == true else { return nil }
@@ -2444,45 +2512,61 @@ private struct PinnedDropDelegate: DropDelegate {
 
     func validateDrop(info: DropInfo) -> Bool { TabDragState.dragged != nil || info.hasItemsConforming(to: [.melonTab]) }
 
-    func dropEntered(info: DropInfo) {
-        guard let id = reordering else { show(info); return }
-        guard case .some(let before) = FavoritesDrop.liveMove(id, over: targetId, in: favorites) else { return }
-        Motion.with(.spring(response: 0.3, dampingFraction: 0.82)) { browser.moveTab(id, before: before) }
-    }
+    func dropEntered(info: DropInfo) { FavoritesReorderState.shared.entered("grid"); update(info) }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        if reordering == nil { show(info) }
+        update(info)
         return DropProposal(operation: .move)
     }
 
-    func dropExited(info: DropInfo) { FavoritesDropIndicator.shared.clear(targetId) }
+    func dropExited(info: DropInfo) {
+        FavoritesDropIndicator.shared.clear()
+        FavoritesReorderState.shared.exited("grid")
+    }
 
-    private func show(_ info: DropInfo) {
-        if let ids = TabDragState.many, ids == [targetId] { FavoritesDropIndicator.shared.clear(); return }
-        if TabDragState.many == nil, TabDragState.dragged == targetId { FavoritesDropIndicator.shared.clear(); return }
+    private func update(_ info: DropInfo) {
+        guard let i = geometry.index(at: info.location) else { return }
+        if let id = reordering {
+            FavoritesDropIndicator.shared.clear()
+            FavoritesReorderState.shared.hover(id, at: i, model: favorites)
+            return
+        }
+        let order = shown
+        guard order.indices.contains(i) else { return }
+        let target = order[i]
+        if let ids = TabDragState.many, ids == [target] { FavoritesDropIndicator.shared.clear(); return }
+        if TabDragState.many == nil, TabDragState.dragged == target { FavoritesDropIndicator.shared.clear(); return }
         Motion.with(.easeOut(duration: 0.1)) {
-            FavoritesDropIndicator.shared.set(targetId, after: FavoritesDrop.after(x: info.location.x, width: width))
+            FavoritesDropIndicator.shared.set(target, after: geometry.after(at: info.location))
         }
     }
 
     func performDrop(info: DropInfo) -> Bool {
         FavoritesDropIndicator.shared.clear()
-        let target = targetId, after = FavoritesDrop.after(x: info.location.x, width: width)
+        if reordering != nil {
+            // Exactly the order the grid shows (the live preview), saved once.
+            SidebarDragged.finish()
+            if let order = FavoritesReorderState.shared.commit(model: favorites) { browser.setFavoritesOrder(order) }
+            return true
+        }
+        FavoritesReorderState.shared.reset()
+        let order = favorites
+        guard let i = geometry.index(at: info.location), order.indices.contains(i) else { return false }
+        let target = order[i], after = geometry.after(at: info.location)
         if let ids = TabDragState.many, !ids.isEmpty, info.hasItemsConforming(to: [.melonTab]) {
             // The selection becomes Favorites, together, on the side of this one the pointer was on.
             SidebarDragged.finish()
-            let before = FavoritesDrop.before(target, after: after, in: favorites, moving: Set(ids))
+            let before = FavoritesDrop.before(target, after: after, in: order, moving: Set(ids))
             Motion.with(.spring(response: 0.3, dampingFraction: 0.86)) {
                 browser.moveTabs(ids, to: .favorites)
                 for id in ids { browser.moveTab(id, before: before) }
             }
             return true
         }
-        let wasReordering = reordering != nil
         return TabRow.loadDraggedID(info.itemProviders(for: [.melonTab])) { id in
             SidebarDragged.finish()
-            guard !wasReordering, browser.info(id)?.pinned != true else { return }   // already placed while dragging
-            let before = FavoritesDrop.before(target, after: after, in: favorites, moving: [id])
+            guard browser.info(id)?.pinned != true else { return }
+            let before = FavoritesDrop.before(target, after: after, in: order, moving: [id])
             Motion.with(.spring(response: 0.3, dampingFraction: 0.86)) {
                 browser.setPinned(id, true)
                 browser.moveTab(id, before: before)
@@ -2491,24 +2575,18 @@ private struct PinnedDropDelegate: DropDelegate {
     }
 }
 
-/// One cell of the Favorites grid: the tile, with the grid's gap around it counted as the tile's for drops (a pointer
-/// in a gap fell through to the grid and back, so the drop target flickered and a drop there went to the end), and the
-/// insertion bar in the gap beside it.
+/// One cell of the Favorites grid: the tile, with the grid's gap around it counted as the tile's (the grid's drop
+/// target has no dead spots between tiles), and the insertion bar in the gap beside it.
 private struct FavoriteCell<Tile: View>: View {
     let id: UUID
-    let browser: BrowserModel
     let gap: CGFloat
     @ViewBuilder var tile: Tile
-    @State private var width: CGFloat = 0
     @ObservedObject private var indicator = FavoritesDropIndicator.shared
     @Environment(\.spaceAccentHex) private var accentHex
 
     var body: some View {
         tile
             .padding(gap / 2)
-            .background(GeometryReader { g in
-                Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { width = $0 }
-            })
             .overlay(alignment: indicator.after ? .trailing : .leading) {
                 if indicator.target == id {
                     Capsule().fill(Theme.frameText(accentHex).opacity(0.9))
@@ -2520,7 +2598,6 @@ private struct FavoriteCell<Tile: View>: View {
                 }
             }
             .contentShape(Rectangle())
-            .onDrop(of: [.melonTab], delegate: PinnedDropDelegate(targetId: id, browser: browser, width: width))
     }
 }
 
@@ -2576,7 +2653,10 @@ private struct PinnedTile: View {
                         activate: select, actions: [A11yAction("Unpin Tab", unpin), A11yAction("Remove Pinned Tab", remove)])
             .a11yKeyboard(cornerRadius: 12, activate: select)
             .onHover { hover = $0 }
-            .onDrag { SidebarDragged.finish(); TabDragState.dragged = tab.id; return TabRow.dragProvider(for: tab.id) } preview: {
+            .onDrag {
+                SidebarDragged.finish(); FavoritesReorderState.shared.reset(); TabDragState.dragged = tab.id
+                return TabRow.dragProvider(for: tab.id)
+            } preview: {
                 TabEntryDragView(tab: tab, accentHex: accentHex)
             }
             .help(tab.shownTitle.isEmpty ? "Pinned" : tab.shownTitle)

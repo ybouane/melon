@@ -943,14 +943,41 @@ final class BrowserModel: ObservableObject {
     func togglePin(_ id: UUID) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
         tabs[idx].pinned.toggle()
-        if tabs[idx].pinned { tabs[idx].listPinned = false; tabs[idx].folderId = nil; wakeIfNeeded(id) }   // pinned ⇒ always loaded
+        if tabs[idx].pinned {
+            tabs[idx].listPinned = false; tabs[idx].folderId = nil
+            joinFavoritesAtEnd(id)
+            wakeIfNeeded(id)   // pinned ⇒ always loaded
+        }
         persistSession()
     }
     /// Set a tab's pinned state explicitly (drag a tab into / out of the pinned area).
     func setPinned(_ id: UUID, _ pinned: Bool) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }), tabs[idx].pinned != pinned else { return }
         tabs[idx].pinned = pinned
-        if pinned { tabs[idx].listPinned = false; tabs[idx].folderId = nil }   // a sleeping tab stays asleep until opened
+        if pinned { tabs[idx].listPinned = false; tabs[idx].folderId = nil; joinFavoritesAtEnd(id) }   // a sleeping tab stays asleep until opened
+        persistSession()
+    }
+
+    /// A tab that just became a Favorite goes to the end of its Space's grid, as in Arc, not wherever it happened to sit
+    /// in the tab list (between two Favorites, when it was opened next to one).
+    private func joinFavoritesAtEnd(_ id: UUID) {
+        guard let sid = info(id).map({ $0.spaceId }) else { return }
+        let members = Set(tabs.filter { $0.spaceId == sid && $0.pinned }.map(\.id))
+        let ids = FavoritesOrder.appending(id, in: tabs.map(\.id), members: members)
+        guard ids != tabs.map(\.id) else { return }
+        let byId = Dictionary(tabs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        tabs = ids.compactMap { byId[$0] }
+    }
+
+    /// The current Space's Favorites in `order` (a drag in the grid, dropped): only the slots Favorites hold change, so
+    /// Today and other Spaces keep their order; saved once. Favorites `order` leaves out keep their order after it.
+    func setFavoritesOrder(_ order: [UUID]) {
+        let sid = currentSpaceId
+        let members = Set(tabs.filter { $0.spaceId == sid && $0.pinned }.map(\.id))
+        let ids = FavoritesOrder.placing(order, in: tabs.map(\.id), members: members)
+        guard ids != tabs.map(\.id) else { return }
+        let byId = Dictionary(tabs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        tabs = ids.compactMap { byId[$0] }
         persistSession()
     }
 
@@ -2407,21 +2434,24 @@ extension BrowserModel {
         tabs[i].title = title
     }
 
-    /// Reorder tabs and folders by the synced `order` values; anything without one keeps its relative place.
+    /// Reorder tabs and folders by the synced `order` values, within each sidebar group (a Space's Favorites, its Today,
+    /// one container of its Pinned section) only: the values of different groups aren't comparable, and sorting the
+    /// whole tab list by them moved a Favorite without a value past others whenever other tabs sat between them. Ties go
+    /// by id, as on Melon Mobile; anything without a value keeps its place.
     func applySyncedOrder(tabOrder: [UUID: Double], folderOrder: [UUID: Double]) {
-        func sorted<T>(_ items: [T], _ id: (T) -> UUID, _ order: [UUID: Double]) -> [T] {
-            // Stable merge: ordered items take the ordered slots, in order; unordered ones stay put.
-            let slots = items.indices.filter { order[id(items[$0])] != nil }
-            let ranked = slots.map { items[$0] }.enumerated()
-                .sorted { (order[id($0.element)]!, $0.offset) < (order[id($1.element)]!, $1.offset) }.map(\.element)
-            var out = items
-            for (slot, item) in zip(slots, ranked) { out[slot] = item }
-            return out
-        }
-        let newTabs = sorted(tabs, { $0.id }, tabOrder)
-        if newTabs.map(\.id) != tabs.map(\.id) { tabs = newTabs }
-        let newFolders = sorted(folders, { $0.id }, folderOrder)
-        if newFolders.map(\.id) != folders.map(\.id) { folders = newFolders }
+        let tabById = Dictionary(tabs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let tabIds = FavoritesOrder.sortedInGroups(tabs.map(\.id), group: { id in
+            let t = tabById[id]!
+            let section = t.pinned ? "favorites" : t.folderId.map { "folder:\($0.uuidString)" } ?? (t.listPinned ? "pinned" : "today")
+            return AnyHashable([t.spaceId ?? "", section])
+        }, value: { tabOrder[$0] }, tie: { $0.uuidString })
+        if tabIds != tabs.map(\.id) { tabs = tabIds.compactMap { tabById[$0] } }
+        let folderById = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let folderIds = FavoritesOrder.sortedInGroups(folders.map(\.id), group: { id in
+            let f = folderById[id]!
+            return AnyHashable([f.spaceId ?? "", f.parentId?.uuidString ?? ""])
+        }, value: { folderOrder[$0] }, tie: { $0.uuidString })
+        if folderIds != folders.map(\.id) { folders = folderIds.compactMap { folderById[$0] } }
         // Folders and tabs share one sequence of positions, which is how they mix in the Pinned section.
         let mixed = PinnedOrder.merging(synced: tabOrder.merging(folderOrder) { a, _ in a }, into: pinnedOrder)
         if mixed != pinnedOrder { pinnedOrder = mixed }
