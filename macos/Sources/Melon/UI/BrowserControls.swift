@@ -100,8 +100,8 @@ private struct BrowserControlsPopover: View {
             extensionsGrid
                 .padding(.horizontal, 12).padding(.bottom, 10)
 
-            Divider().overlay(Theme.separator)
-            sectionLabel("Page").padding(.top, 4)
+            sectionDivider
+            sectionLabel("Page").padding(.top, 2)
             settingRow("textformat.size", "Zoom") {
                 HStack(spacing: 8) {
                     miniBtn("minus") { browser.zoomOut() }
@@ -126,8 +126,9 @@ private struct BrowserControlsPopover: View {
             // editable inline — the same per-Space content settings the prompt writes to.
             PermissionSettingsSection(browser: browser, tabId: tabId)
             ContentBlockingRow(browser: browser, tabId: tabId)
+                .padding(.bottom, 4)
 
-            Divider().overlay(Theme.separator)
+            sectionDivider
             HStack(spacing: 8) {
                 // Opens the connection-security / certificate details in a standalone modal window.
                 Button { if hasPage { SecurityInfoWindow.show(info: browser.securityInfo(tabId)) } } label: {
@@ -155,8 +156,9 @@ private struct BrowserControlsPopover: View {
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 26)
             }
-            .padding(.horizontal, 12).padding(.vertical, 10)
+            .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 12)
         }
+        .padding(.bottom, 2)
         .frame(width: 320)
     }
 
@@ -201,6 +203,11 @@ private struct BrowserControlsPopover: View {
     }
 
     // MARK: - Row builders
+
+    /// Separators between sections: inset from the edges, with room above and below (they sat flush on the rows).
+    private var sectionDivider: some View {
+        Divider().overlay(Theme.separator).padding(.horizontal, 12).padding(.vertical, 6)
+    }
 
     private func sectionLabel(_ s: String) -> some View {
         Text(s.uppercased()).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textFaint)
@@ -340,7 +347,7 @@ private struct PermissionSettingsSection: View {
 
     var body: some View {
         if let url, let view = browser.host(for: tabId)?.view {
-            Divider().overlay(Theme.separator)
+            Divider().overlay(Theme.separator).padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 4)
             Button { Motion.with(.easeOut(duration: 0.16)) { showAll.toggle() } } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "hand.raised").font(.system(size: 13)).foregroundStyle(Theme.textMuted).frame(width: 22)

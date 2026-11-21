@@ -24,7 +24,8 @@ final class InWindowPanel {
         let x = opensBeside ? a.maxX + margin : min(a.maxX - width, root.bounds.width - width - margin)
         // An anchor in the lower half (the sidebar's bottom bar) grows the panel UPWARD, so it never runs off the window.
         let growsUp = a.midY < root.bounds.midY
-        let anchorEdge: CGFloat = opensBeside ? (growsUp ? a.minY : a.maxY) : (growsUp ? a.maxY + 6 : a.minY - 6)
+        // A little air between the button and the panel, so it doesn't sit on the toolbar's edge.
+        let anchorEdge: CGFloat = opensBeside ? (growsUp ? a.minY : a.maxY) : (growsUp ? a.maxY + 10 : a.minY - 10)
         let originY: (CGFloat) -> CGFloat = { h in growsUp ? anchorEdge : anchorEdge - h }
         let maxHeight = max(160, growsUp ? root.bounds.height - anchorEdge - margin : anchorEdge - margin)
 
