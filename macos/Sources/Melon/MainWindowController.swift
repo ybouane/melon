@@ -961,6 +961,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         Self.watchMiddleClicks()
         // Keys a page didn't use come back from the engine: Prefer Websites / Use Both shortcuts run then.
         EngineBridge.shared.engine?.setUnhandledKeyObserver? { event in
+            // ⎋ the peeked page didn't use closes its Little Melon window (the peek is a child of its browser window).
+            if let owner = event.window?.parent?.windowController as? MainWindowController,
+               owner.littleArc.handleUnhandledPageKey(event, pageFullscreen: owner.htmlFullscreenActive) { return true }
             let target = (event.window?.windowController as? MainWindowController) ?? Self.frontmost
             if target?.handleUnhandledKey(event) == true { return true }
             return Self.runEditCommand(for: event)

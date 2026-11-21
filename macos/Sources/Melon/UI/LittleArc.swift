@@ -189,6 +189,27 @@ final class LittleArcController: NSObject, NSWindowDelegate {
         }, completionHandler: { MainActor.assumeIsolated { remove() } })
     }
     func windowDidResignKey(_ notification: Notification) { if autoCloseOnBlur { dismiss() } }
+
+    /// A key the peeked PAGE let through (it didn't preventDefault, no open <dialog>, menu or IME took it) comes back
+    /// from the engine. ⎋ then closes the peek, as in Arc; a page that uses ⎋ itself keeps it. While the page is
+    /// full screen ⎋ belongs to leaving full screen, never to closing the peek under it.
+    func handleUnhandledPageKey(_ event: NSEvent, pageFullscreen: Bool) -> Bool {
+        guard let panel, event.window === panel,
+              PeekEscape.shouldClose(keyCode: event.keyCode, modifiers: event.modifierFlags,
+                                     isRepeat: event.isARepeat, pageFullscreen: pageFullscreen) else { return false }
+        dismiss()
+        return true
+    }
+}
+
+/// When ⎋ closes a Little Melon window. Keys typed outside the page (the peek's own bar) close it directly
+/// (`KeyPeekPanel`); keys typed in the page only reach this when the page didn't handle them.
+enum PeekEscape {
+    static func shouldClose(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, isRepeat: Bool, pageFullscreen: Bool) -> Bool {
+        guard keyCode == 53, !isRepeat, !pageFullscreen else { return false }
+        // Plain ⎋ only: ⌘⎋, ⌥⎋ … are other commands.
+        return modifiers.intersection([.command, .option, .control, .shift]).isEmpty
+    }
 }
 
 /// The actions beside a peek: close, keep as a tab, put in a split, copy the link.
@@ -264,7 +285,8 @@ private final class KeyPeekPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) { onCancel?() }
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { onCancel?() } else { super.keyDown(with: event) }
+        if PeekEscape.shouldClose(keyCode: event.keyCode, modifiers: event.modifierFlags, isRepeat: event.isARepeat,
+                                  pageFullscreen: false) { onCancel?() } else { super.keyDown(with: event) }
     }
 }
 
