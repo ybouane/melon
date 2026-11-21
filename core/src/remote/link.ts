@@ -97,6 +97,10 @@ export interface LinkTimings {
   stableMs: number;
   /** Failed installs of one runtime version before the link stops trying to install it. */
   maxInstallAttempts: number;
+  /** While on SSH because the tunnel didn't answer, ask the server to repair its tunnel at most this often. */
+  tunnelRepairMs: number;
+  /** Failback probes back off up to this interval while the better routes keep failing. */
+  failbackMaxMs: number;
 }
 export const DEFAULT_TIMINGS: LinkTimings = {
   probeTimeoutMs: 3500,
@@ -106,7 +110,13 @@ export const DEFAULT_TIMINGS: LinkTimings = {
   maxAttempts: 10,
   stableMs: 10_000,
   maxInstallAttempts: 2,
+  tunnelRepairMs: 5 * 60_000,
+  failbackMaxMs: 5 * 60_000,
 };
+
+/** A tunnel/direct route that reached the server but failed to make a session this many times in a row is skipped in
+ *  favour of SSH until it works again (failback keeps trying it), so a half-broken tunnel can't stall the link. */
+const ROUTE_FAIL_LIMIT = 2;
 
 export interface LinkEvents {
   state: [state: EnvironmentConnectionState];
@@ -137,6 +147,8 @@ export interface LinkContext {
   preferLocalRuntime?: boolean;
   /** The account's access key for a server (docs/ACCOUNT-ACCESS.md), when this device holds the account keyring. */
   accountKey?: (serverId: string) => { epoch: number; sign(message: Buffer): string } | null;
+  /** Tests: the address actually dialed for a route's URL (a stand-in for a Quick Tunnel's public name). */
+  dialUrl?: (url: string) => string;
 }
 
 /** Refresh the SSH credential proof at least daily while the SSH route works (the server downgrades after 14 days). */
@@ -180,8 +192,17 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   private failbackTimer: NodeJS.Timeout | null = null;
   private sshRefreshTimer: NodeJS.Timeout | null = null;
   private sshRefreshTried = 0;
+  /** Session failures in a row per tunnel/direct route (see ROUTE_FAIL_LIMIT). */
+  private routeFails = new Map<string, number>();
+  /** Failback attempts in a row that found no better route working (the failback interval backs off). */
+  private failbackFails = 0;
+  /** The last route pick fell back to SSH although a tunnel/direct route was enabled (it didn't answer). */
+  private sshFallback = false;
+  private tunnelRepairAt = 0;
   private onNet = (): void => {
     this.log("info", "network changed; re-probing routes");
+    this.routeFails.clear();
+    this.failbackFails = 0;
     // A link that gave up after transient failures tries again on a new network; a permanent failure waits for the person.
     if (this.halted && !this.halted.permanent) return this.start({ manual: true });
     this.wake?.();
@@ -343,6 +364,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
         }
         this.pendingInvite = undefined;
         this.lastError = undefined;
+        this.routeFails.delete(picked.route.id);
         this.forceSsh = false;
         this.forceInstall = false;
         const wasUpgrading = this.upgrading;
@@ -367,6 +389,9 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
         this.lastError = err.message;
         this.log("warn", this.lastError);
         this.setStep(undefined);
+        // A tunnel/direct route that answers its probe but can't hold a session counts against that route: after a
+        // couple of those, SSH (when there is one) takes over until failback finds the route working again.
+        if (picked && picked.route.kind !== "ssh") this.routeFails.set(picked.route.id, (this.routeFails.get(picked.route.id) ?? 0) + 1);
         if (err.details?.kind === "key-changed") {
           // Never trust a replacement key silently: stop until the person re-verifies this server.
           this.rec.keyChanged = { presented: err.details?.presented as string | undefined, at: Date.now() };
@@ -459,18 +484,63 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     this.setStep(undefined);
     this.setState("connected");
     this.log("info", `connected via ${route.kind}`);
+    this.failbackFails = 0;
     this.armFailback();
+    // Tunnel first: SSH is the session route only while nothing better answers. Off it, its forward isn't kept open;
+    // on it because the tunnel didn't answer, the server is asked to repair its tunnel (and the new address comes back).
+    if (route.kind !== "ssh") this.closeSshForward();
+    else if (this.sshFallback || !this.rec.routes.some((r) => r.kind === "tunnel" && r.enabled)) void this.repairTunnel(client);
     // Credential holders prove their SSH login at least daily while it works (docs/ACCOUNT-ACCESS.md §4).
     if (this.rec.sshHost && !this.sshRefreshTimer) {
       this.sshRefreshTimer = setInterval(() => void this.refreshSshCredentials(), 3600_000);
       this.sshRefreshTimer.unref?.();
     }
-    await new Promise<void>((resolve) => client.once("close", () => resolve()));
-    if (this.client === client) {
+    // Serve until the link's client closes — following a failback, which swaps in a client on a better route.
+    let cur = client;
+    for (;;) {
+      await new Promise<void>((resolve) => (cur.closed ? resolve() : cur.once("close", () => resolve())));
+      const next = this.client;
+      if (next && next !== cur && !next.closed) {
+        cur = next;
+        continue;
+      }
+      break;
+    }
+    if (this.client === cur || this.client?.closed) {
       this.client = null;
       this.active = null;
       this.log("warn", "connection lost");
       if (this.running) this.setState("reconnecting");
+    }
+  }
+
+  /** The SSH `-L` forward, when the session runs over another route (it's opened again if SSH is needed). */
+  private closeSshForward(): void {
+    if (!this.tunnel) return;
+    this.tunnel.stop();
+    this.tunnel = null;
+    this.log("info", "closed the SSH forward (the session runs over the tunnel)");
+  }
+
+  /**
+   * On SSH because the server's tunnel didn't answer (or this device doesn't know its address yet): ask the server to
+   * repair its tunnel (`remote.access {repairTunnel}`, a credential holder's call; it never turns a tunnel on) and take
+   * the lease it answers with. The new address arrives as a lease, which fails the link back to the tunnel. At most
+   * every `tunnelRepairMs`.
+   */
+  private async repairTunnel(c: EnvironmentClient): Promise<void> {
+    if (Date.now() - this.tunnelRepairAt < this.lc.timings.tunnelRepairMs) return;
+    this.tunnelRepairAt = Date.now();
+    try {
+      const r = await c.call<{ settings?: { tunnel?: boolean }; repair?: string; endpoint?: SignedServerEndpoint }>(
+        "remote.access",
+        { repairTunnel: true },
+        { deadlineMs: 30_000 },
+      );
+      this.log("info", r.settings?.tunnel ? `asked ${this.rec.name} to repair its tunnel: ${r.repair ?? "an older server"}` : `${this.rec.name} has its tunnel turned off; staying on SSH`);
+      if (r.endpoint && this.rec.edPub && this.lc.discovery) this.lc.discovery.cache.offer(this.rec.edPub, r.endpoint);
+    } catch (e) {
+      this.log("info", `couldn't ask ${this.rec.name} to repair its tunnel: ${(e as Error).message}`);
     }
   }
 
@@ -661,7 +731,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
       return this.openSshTarget();
     }
     if (!route.url) throw new RpcError("invalid_params", "route has no url");
-    return { baseUrl: route.url };
+    return { baseUrl: this.lc.dialUrl?.(route.url) ?? route.url };
   }
 
   private async pickRoute(): Promise<{ route: RouteConfig; target: LinkTarget }> {
@@ -669,8 +739,12 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     const all = this.routes();
     // Another route reached a server we can't use as is (older protocol, this device unknown): go over SSH, which can
     // upgrade the server and enroll this device.
-    const list = this.forceSsh && all.some((r) => r.kind === "ssh") ? all.filter((r) => r.kind === "ssh") : all;
+    const hasSsh = all.some((r) => r.kind === "ssh");
+    let list = this.forceSsh && hasSsh ? all.filter((r) => r.kind === "ssh") : all;
+    // Routes that answered but couldn't hold a session lately wait behind SSH (failback retries them).
+    if (hasSsh) list = list.filter((r) => r.kind === "ssh" || (this.routeFails.get(r.id) ?? 0) < ROUTE_FAIL_LIMIT);
     if (!list.length) throw new RpcError("unavailable", "no enabled routes");
+    this.sshFallback = false;
     // Probe the direct routes in parallel (short timeout); walk priority order, only bootstrapping SSH when it is
     // the best route still standing.
     const direct = list.filter((r) => r.kind !== "ssh");
@@ -686,6 +760,9 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     let lastErr: Error | null = null;
     for (const r of list) {
       if (r.kind === "ssh") {
+        // Reaching for SSH although a tunnel/direct route is configured: it didn't answer (or keeps failing).
+        this.sshFallback = !this.forceSsh && all.some((x) => x.kind !== "ssh");
+        if (this.sshFallback) this.log("info", "the tunnel didn't answer; falling back to SSH");
         try {
           return { route: r, target: await this.probe(r, true) };
         } catch (e) {
@@ -700,40 +777,55 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     throw lastErr ?? new RpcError("unavailable", "no route is reachable");
   }
 
+  /** Re-check better routes every `failbackMs`, backing off (to `failbackMaxMs`) while they keep failing. */
   private armFailback(): void {
     if (this.failbackTimer) clearTimeout(this.failbackTimer);
+    const t = this.lc.timings;
+    const delay = Math.min(t.failbackMaxMs, t.failbackMs * 2 ** Math.min(this.failbackFails, 8));
     this.failbackTimer = setTimeout(() => {
       void this.maybeFailback().finally(() => this.running && this.client && this.armFailback());
-    }, this.lc.timings.failbackMs);
+    }, delay);
     this.failbackTimer.unref?.();
   }
 
-  /** While on a less-preferred route, return to a better one as soon as it is healthy (new link first, then swap). */
-  async maybeFailback(): Promise<void> {
+  private failingBack = false;
+  /**
+   * While on a less-preferred route (SSH, typically), return to a better one as soon as it is healthy: a new session
+   * first, then the swap (terminals and agents resume on it). True when it moved.
+   */
+  async maybeFailback(): Promise<boolean> {
     const cur = this.active;
     const live = this.client;
-    if (!cur || !live || live.closed) return;
+    if (!cur || !live || live.closed || this.failingBack) return false;
     const better = this.routes().filter((r) => r.priority < cur.priority && r.kind !== "ssh");
-    for (const r of better) {
-      try {
-        const target = await this.probe(r, false);
-        const next = await this.connectVia(r, target);
-        this.client = next;
-        this.active = r;
-        this.log("info", `returned to preferred route ${r.kind}`);
-        live.close();
-        void new Promise<void>((resolve) => next.once("close", () => resolve())).then(() => {
-          if (this.client === next) {
-            this.client = null;
-            this.active = null;
-            if (this.running) this.setState("reconnecting");
+    if (!better.length) return false;
+    this.failingBack = true;
+    try {
+      for (const r of better) {
+        try {
+          const target = await this.probe(r, false);
+          const next = await this.connectVia(r, target);
+          if (this.client !== live || live.closed || !this.running) {
+            next.close(); // the link moved on meanwhile (reconnected, stopped)
+            return false;
           }
-        });
-        this.emit("state", this.state);
-        return;
-      } catch {
-        /* try the next preferred route */
+          this.routeFails.delete(r.id);
+          this.failbackFails = 0;
+          this.client = next;
+          this.active = r;
+          this.log("info", `returned to preferred route ${r.kind}`);
+          live.close();
+          if (cur.kind === "ssh") this.closeSshForward();
+          this.emit("state", this.state);
+          return true;
+        } catch {
+          /* try the next preferred route */
+        }
       }
+      this.failbackFails++;
+      return false;
+    } finally {
+      this.failingBack = false;
     }
   }
 

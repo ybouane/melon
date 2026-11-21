@@ -32,6 +32,8 @@ import { verifyMessage } from "../src/remote/crypto.js";
 import { canon } from "../src/secure/session.js";
 
 process.env.MELON_LEASE_RETRY_MS = "100";
+// The fake tunnels' host names don't exist: no public-URL health checks (they would restart tunnels in a slow run).
+process.env.MELON_TUNNEL_HEALTH_MS = "0";
 process.env.MELON_LEASE_RETRY_MAX_MS = "400";
 process.env.MELON_LINK_RETRY_MS = "100";
 process.env.MELON_CLOUD_VERSION = "9.9.9-test";
@@ -214,7 +216,8 @@ test("a linked server publishes every new tunnel host name at once (higher gener
   assert.match(url1, /^wss:\/\/pub-tunnel-\d+\.trycloudflare\.com$/);
   const opened = openSealedLease(first.lease, key)!;
   assert.equal(checkLease(opened, r.identity.file.publicKey, undefined, Date.now(), key).ok, true);
-  assert.equal(r.discoveryStatus().state, "ok");
+  // (The fake cloud records a PUT as it arrives; the server's status changes once it has read the answer.)
+  await until(() => r.discoveryStatus().state === "ok", 5000, "status ok");
 
   // The tunnel dies (a crash, or the health check gave up on it): it comes back with a new host name, published at once.
   const n0 = cloud.okPuts(sidS()).length;
@@ -229,9 +232,9 @@ test("a linked server publishes every new tunnel host name at once (higher gener
   assert.ok(next.at - upAt < 2000, `published right when the tunnel came up (${next.at - upAt} ms)`);
   // While it was down, nothing empty was published: clients kept the last good lease.
   assert.ok(cloud.okPuts(sidS()).every((p) => (openSealedLease(p.lease, key)?.urls.length ?? 0) > 0));
-  const st = JSON.parse(readFileSync(join(S.home, "environment", "discovery-status.json"), "utf8"));
-  assert.equal(st.state, "ok");
-  assert.equal(st.lastPublished.generation, next.lease.generation);
+  const statusFile = (): any => JSON.parse(readFileSync(join(S.home, "environment", "discovery-status.json"), "utf8"));
+  await until(() => statusFile().state === "ok" && statusFile().lastPublished?.generation === next.lease.generation, 5000, "the status file to follow");
+  const st = statusFile();
   assert.equal(JSON.stringify(st).includes(key.toString("base64url")), false, "the status file holds no secrets");
 });
 
@@ -267,7 +270,7 @@ test("a rejected credential stops the retries, shows in the status, and is annou
   const n0 = cloud.okPuts(sidS()).length;
   await r.setCloudDiscovery({ url: cloud.url, serverToken, leaseKey: key.toString("base64url"), account: cloud.account });
   await until(() => cloud.okPuts(sidS()).length > n0, 5000, "publishing again");
-  assert.equal(r.discoveryStatus().state, "ok");
+  await until(() => r.discoveryStatus().state === "ok", 5000, "status ok");
 });
 
 test("a restarted server keeps publishing by itself (restored credential and tunnel, no client connected)", async () => {

@@ -106,7 +106,14 @@ export class RemoteRuntime {
       retryBaseMs: Number(process.env.MELON_LEASE_RETRY_MS) || undefined,
       retryMaxMs: Number(process.env.MELON_LEASE_RETRY_MAX_MS) || undefined,
     });
-    this.tunnel = new QuickTunnel({ home: ctx.config.home, port: () => this.server?.port ?? 0, serverId: this.identity.serverId });
+    const healthMs = process.env.MELON_TUNNEL_HEALTH_MS;
+    this.tunnel = new QuickTunnel({
+      home: ctx.config.home,
+      port: () => this.server?.port ?? 0,
+      serverId: this.identity.serverId,
+      // Tests with a fake cloudflared turn the public-URL health check off (its host names don't exist).
+      ...(healthMs !== undefined && Number.isFinite(Number(healthMs)) ? { healthMs: Number(healthMs) } : {}),
+    });
     this.tunnel.on("url", () => this.refreshEndpoint());
     this.tunnel.on("status", (s: TunnelStatus) => {
       ctx.bus.emit("remote.server", { tunnel: s });
@@ -136,7 +143,6 @@ export class RemoteRuntime {
     this.sweepTimer.unref?.();
   }
   private sweepTimer: NodeJS.Timeout | null = null;
-
   attachRouter(r: Router): void {
     this.router = r;
   }
@@ -315,6 +321,42 @@ export class RemoteRuntime {
 
   endpoint(): SignedServerEndpoint {
     return this.publisher.current();
+  }
+
+  private lastTunnelRestart = 0;
+  /**
+   * A client reached this server over SSH because the tunnel didn't answer it (docs/MELON-REMOTE.md, tunnel first): get
+   * the tunnel working again and hand out its address. Off stays off (that's the person's choice). A stopped tunnel is
+   * started, one waiting out a backoff tries again now, and a running one whose public URL doesn't reach this server
+   * either is replaced — at most once a minute, and never in its first seconds (a fresh host name can take a moment to
+   * resolve). Every case re-publishes the lease (Melon Cloud, and connected clients), so devices pick up the address.
+   */
+  async repairTunnel(): Promise<"off" | "started" | "retried" | "starting" | "restarted" | "healthy"> {
+    if (!this.settings.tunnel) return "off";
+    if (!this.server) await this.ensureListening();
+    const st = this.tunnel.status;
+    let action: "started" | "retried" | "starting" | "restarted" | "healthy";
+    if (st.state === "stopped") {
+      this.tunnel.start();
+      action = "started";
+    } else if (st.state === "error" || st.state === "restarting") {
+      action = this.tunnel.retryNow() ? "retried" : "starting";
+    } else if (st.state === "starting") {
+      action = "starting";
+    } else {
+      const grace = Number(process.env.MELON_TUNNEL_REPAIR_GRACE_MS ?? 20_000);
+      const young = Date.now() - (st.since ?? 0) < grace;
+      const ok = young || (await this.tunnel.reachable(8000));
+      if (!ok && Date.now() - this.lastTunnelRestart >= 60_000) {
+        this.lastTunnelRestart = Date.now();
+        this.audit.write({ event: "exposure.changed", detail: "tunnel restarted: a client couldn't reach it and neither could this server" });
+        this.tunnel.restart("a client couldn't reach it and neither could this server");
+        action = "restarted";
+      } else action = "healthy";
+    }
+    this.publisher.republish();
+    this.ctx.bus.emit("remote.server", { endpoint: this.publisher.current() });
+    return action;
   }
 
   /** Publish leases through `sink` (Melon Cloud) or stop (`null`). */

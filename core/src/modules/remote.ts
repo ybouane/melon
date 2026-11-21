@@ -121,12 +121,14 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
         : {}),
     }),
     /** Remote access for this machine: `{tunnel?, direct?, directPort?}` → settings + live status. */
-    "remote.access": async (p: { tunnel?: boolean; direct?: boolean; directPort?: number } = {}) => {
+    "remote.access": async (p: { tunnel?: boolean; direct?: boolean; directPort?: number; repairTunnel?: boolean } = {}) => {
       const r = need();
       const patch: Record<string, unknown> = {};
       for (const k of ["tunnel", "direct", "directPort"] as const) if (p[k] !== undefined) patch[k] = p[k];
       const settings = Object.keys(patch).length ? await r.configure(patch) : r.settings;
-      return { settings, tunnel: r.tunnel.status, endpoint: r.endpoint(), listening: !!r.server };
+      // A client fell back to SSH because the tunnel didn't answer: get it working again (never turns it on).
+      const repair = p.repairTunnel ? await r.repairTunnel() : undefined;
+      return { settings, tunnel: r.tunnel.status, endpoint: r.endpoint(), listening: !!r.server, ...(repair ? { repair } : {}) };
     },
     /** The current signed lease (also how a peer — an SSH or LAN session — learns a new tunnel address). */
     "remote.endpoint": () => need().endpoint(),

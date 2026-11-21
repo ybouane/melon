@@ -57,6 +57,8 @@ export interface SupervisorOptions {
   bootstrapService?: boolean;
   /** SSH bootstrap turns the server's Quick Tunnel on (default true; tests turn it off). */
   bootstrapTunnel?: boolean;
+  /** Tests: the address actually dialed for a route URL (stands in for a Quick Tunnel's public name). */
+  dialUrl?: (url: string) => string;
 }
 
 const LOCAL_ONLY = /^(spaces\.|profiles\.|ssh\.|secrets\.|activity\.|remote\.)|^agents\.models$/;
@@ -342,16 +344,24 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     const key = this.accountKeyFor(ls.serverId);
     const cur = ls.authority.accountAccess();
     if (!cur && !key) return;
+    if (!key) {
+      // No account key here: a Mac signed out, or a Melon Server on a remote host, whose Spaces were put there by the
+      // account's devices (they set its account access over their own sessions, as credential holders). Never read
+      // "not switched on here" as off — that wiped the access they set every time a Space changed on the server. Only
+      // Spaces explicitly switched off (or no longer synced) here are taken out; nothing is added or re-keyed.
+      const off = new Set(
+        (await this.ctx.store.listSpaces()).filter((s) => s.sync?.enabled === false || s.sync?.accountAccess === false).map((s) => s.id as string),
+      );
+      const keep = cur!.spaces.filter((x) => !off.has(x));
+      if (keep.length === cur!.spaces.length) return;
+      if (!keep.length) ls.authority.clearAccountAccess({ kind: "local" });
+      else ls.authority.setAccountAccess({ epoch: cur!.epoch, accessPub: cur!.accessPub, spaces: keep }, { kind: "local" });
+      return;
+    }
     const plan = await this.accessPlan("local");
     const next = EnvironmentSupervisor.nextSpaces(cur, plan);
     if (!next.length) {
       if (cur) ls.authority.clearAccountAccess({ kind: "local" });
-      return;
-    }
-    if (!key) {
-      // Signed out / no keyring: this Mac can still take Spaces out, never add or re-key.
-      if (cur && !EnvironmentSupervisor.sameSet(next.filter((x) => cur.spaces.includes(x)), cur.spaces))
-        ls.authority.setAccountAccess({ epoch: cur.epoch, accessPub: cur.accessPub, spaces: next.filter((x) => cur.spaces.includes(x)) }, { kind: "local" });
       return;
     }
     if (cur && cur.epoch > key.epoch) return; // this Mac's keyring is behind; another device already moved on
@@ -518,6 +528,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       // Runtime development: install the local build even when its version is also released.
       preferLocalRuntime: process.env.MELON_RUNTIME_SOURCE === "local" || !!process.env.MELON_RUNTIME_DIR,
       accountKey: (sid) => this.accountKeyFor(sid),
+      ...(opts.dialUrl ? { dialUrl: opts.dialUrl } : {}),
     };
     this.load();
     // "Available on all my devices" changed (here, or synced in from another device): apply it to the servers.
@@ -830,6 +841,14 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       case "remote.server": {
         // The cloud stopped accepting the server's credential: link it again while we're connected (if we may).
         if (payload?.discovery?.state === "rejected") void this.syncServerDiscovery(envId);
+        // A new address (the tunnel came up or got a new host name), told over whatever route we're on — typically
+        // SSH right after setting the server up: take it (verified against the pinned key), so the link moves to the
+        // tunnel instead of staying on SSH until the next reconnect.
+        const rec = this.recs.get(envId);
+        if (payload?.endpoint && rec?.edPub) {
+          const why = this.discovery.offer(rec.edPub, payload.endpoint);
+          if (why && why !== "stale") logDebug("supervisor", `ignored an address from ${rec.name}: ${why}`);
+        }
         return;
       }
       default:
@@ -1175,9 +1194,29 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       const info = await client.call<{ home: string }>("remote.info", {});
       path = path === "~" ? info.home : info.home + path.slice(1);
     }
-    // Idempotent across devices/routes: reuse an existing Space for this path instead of duplicating it.
-    const existing = (await client.call<Space[]>("spaces.list", {})).find((s) => s.folder?.path === path);
-    const remote = existing ?? (await client.call<Space>("spaces.create", { name: space.name, folder: { path } }));
+    // One server Space per synced Space — several may share a server and even a folder, and stay distinct:
+    //  1. the id the Space's record gives it on this server (a copy on another device, a Space moved here);
+    //  2. the server Space created for it, which takes the synced id (`spaces.create {id}`), so every device of the
+    //     account lands on the same one;
+    //  3. for a copy whose record lost its server Space id (older builds created them under random ids): the one Space
+    //     with that folder that no other Space here uses, if there is exactly one;
+    //  4. a new one, with the synced id.
+    const list = await client.call<Space[]>("spaces.list", {});
+    const taken = new Set(
+      (await this.ctx.store.listSpaces())
+        .filter((s) => s.id !== space.id && this.envIdOf(s.folder?.environmentId) === envId && s.folder?.remoteSpaceId)
+        .map((s) => s.folder!.remoteSpaceId!),
+    );
+    // Only a copy whose record lost its server Space id falls back on the folder: a Space created here never adopts
+    // another Space's server Space, even in the same folder.
+    const copy = space.sync?.origin === "remote";
+    const byId = (id: string | undefined) => (id ? list.find((s) => s.id === id) : undefined);
+    const legacy = list.filter((s) => s.folder?.path === path && !taken.has(s.id) && s.id !== space.id);
+    const existing =
+      byId(f.remoteSpaceId && !taken.has(f.remoteSpaceId) ? f.remoteSpaceId : undefined) ??
+      byId(space.id) ??
+      (copy && !f.remoteSpaceId && legacy.length === 1 ? legacy[0] : undefined);
+    const remote = existing ?? (await client.call<Space>("spaces.create", { id: space.id, name: space.name, folder: { path } }));
     await this.ctx.store.updateSpace(space.id, { folder: { ...f, environmentId: envId, remoteSpaceId: remote.id } });
     this.reverse.set(`${envId}:${remote.id}`, space.id);
     return remote.id;

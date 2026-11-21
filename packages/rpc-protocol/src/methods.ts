@@ -377,8 +377,16 @@ export interface RpcMethods {
   // ── this Core as a Melon Server (shell only) ─────────────────────────────────────────────────────────
   /** Remote access to this machine: Cloudflare Quick Tunnel and/or direct LAN listening (persisted). */
   "remote.access": {
-    params: { tunnel?: boolean; direct?: boolean; directPort?: number };
-    result: { settings: RemoteSettingsInfo; tunnel: TunnelStatusInfo; endpoint: SignedServerEndpoint; listening: boolean };
+    /** `repairTunnel`: a client reached this server over SSH because its tunnel didn't answer — restart / retry it now
+     *  if it's on (never turns it on) and re-publish the lease. */
+    params: { tunnel?: boolean; direct?: boolean; directPort?: number; repairTunnel?: boolean };
+    result: {
+      settings: RemoteSettingsInfo;
+      tunnel: TunnelStatusInfo;
+      endpoint: SignedServerEndpoint;
+      listening: boolean;
+      repair?: "off" | "started" | "retried" | "starting" | "restarted" | "healthy";
+    };
   };
   /** This server's current signed endpoint lease (also answered to paired devices: peer discovery). */
   "remote.endpoint": { params: Record<string, never>; result: SignedServerEndpoint };

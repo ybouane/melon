@@ -168,6 +168,29 @@ export class QuickTunnel extends EventEmitter {
     this.child?.kill("SIGTERM");
   }
 
+  /** Waiting out a backoff after a failure: try again now (a client asked for the tunnel, so it's needed). */
+  retryNow(): boolean {
+    if (this.stopped || !this.timer || this.child) return false;
+    clearTimeout(this.timer);
+    this.timer = null;
+    void this.spawnOnce();
+    return true;
+  }
+
+  /** Does the public URL reach this server right now? (One probe, the same one the health check makes.) */
+  async reachable(timeoutMs = 10_000): Promise<boolean> {
+    const url = this.url;
+    if (!url) return false;
+    try {
+      await probeHello(wsBase(url), this.o.serverId ?? "", timeoutMs).catch((e) => {
+        if (this.o.serverId || (e as { code?: string }).code !== "environment_mismatch") throw e;
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private set(s: TunnelStatus): void {
     this.status = s;
     this.emit("status", s);

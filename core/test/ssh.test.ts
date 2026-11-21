@@ -310,7 +310,7 @@ test("SSH tunnel self-heals after the connection is killed, and the remote Core 
   await a.stop();
 });
 
-test("a second device pairs to the SAME environment without duplicating Spaces; routes fail back and identity is enforced", async () => {
+test("a second device pairs to the SAME environment and lands on the same server Space for the same synced Space; routes fail back and identity is enforced", async () => {
   const a = await localCore("d");
   const s1 = await a.sup.addSsh("fakehost");
   const b = await localCore("e");
@@ -322,17 +322,22 @@ test("a second device pairs to the SAME environment without duplicating Spaces; 
     name: "Shared",
     folder: { path: repo, ssh: "fakehost" },
   })) as Space;
+  // The same synced Space on the second device (a synced copy keeps its id).
   const sb = (await b.router.dispatch("spaces.create", {
+    id: sa.id,
     name: "Shared",
     folder: { path: repo, ssh: "fakehost" },
   })) as Space;
+  assert.equal(sb.id, sa.id);
   await a.router.dispatch("fs.tree", { spaceId: sa.id, dir: "." });
   await b.router.dispatch("fs.tree", { spaceId: sb.id, dir: "." });
-  // Only ONE remote Space for the path on the environment.
+  // Only ONE server Space for that synced Space (it carries the synced id), whichever device got there first.
   const dev = (await import("../src/remote/device.js")).loadOrCreateDevice(a.home);
   void dev;
   const remoteSpaces = readdirJson(join(remoteData(), "spaces"));
-  assert.equal(remoteSpaces.filter((s) => s.folder?.path === repo).length, 1, "no duplicate Space across devices");
+  assert.equal((remoteSpaces as { id?: string }[]).filter((s) => s.id === sa.id).length, 1, "no duplicate Space across devices");
+  assert.equal((await a.ctx.store.getSpace(sa.id as never))?.folder?.remoteSpaceId, sa.id);
+  assert.equal((await b.ctx.store.getSpace(sb.id as never))?.folder?.remoteSpaceId, sa.id);
 
   // Route failback: start with a dead LAN route (higher priority) + working ssh; fix the LAN route; expect to return to it.
   const inst = remoteInstance();
@@ -490,6 +495,51 @@ test("never terminate a persistent service: only a temporary Core Melon launched
   process.kill(svcPid, "SIGTERM");
   await a.router.dispose();
   a.ctx.getDb()?.close();
+});
+
+test("several Spaces on one server — the same folder or not — stay distinct: own server Spaces, own terminals, each in account access on its own", async () => {
+  const a = await localCore("multi");
+  const env = (await a.sup.addSsh("fakehost")).environmentId;
+  const other = join(remoteHome, "proj-other");
+  mkdirSync(other, { recursive: true });
+  const mk = async (name: string, path: string) => (await a.router.dispatch("spaces.create", { name, folder: { path, ssh: "fakehost" } })) as Space;
+  const s1 = await mk("One", repo);
+  const s2 = await mk("Two", repo); // the same folder as One
+  const s3 = await mk("Three", other);
+  for (const s of [s1, s2, s3]) await a.router.dispatch("fs.tree", { spaceId: s.id, dir: "." });
+  const rid = async (s: Space) => (await a.ctx.store.getSpace(s.id as never))!.folder!.remoteSpaceId!;
+  const ids = [await rid(s1), await rid(s2), await rid(s3)];
+  assert.equal(new Set(ids).size, 3, "three server Spaces");
+  assert.deepEqual(ids, [s1.id, s2.id, s3.id], "each server Space takes its synced id");
+  const onServer = readdirJson(join(remoteData(), "spaces")) as { id?: string; folder?: { path: string } }[];
+  for (const s of [s1, s2]) assert.equal(onServer.find((x) => x.id === s.id)?.folder?.path, repo);
+
+  // Terminals belong to their own Space.
+  const t1 = (await a.router.dispatch("pty.create", { spaceId: s1.id, cols: 80, rows: 24 })) as { id: string };
+  const t2 = (await a.router.dispatch("pty.create", { spaceId: s2.id, cols: 80, rows: 24 })) as { id: string };
+  assert.notEqual(t1.id, t2.id);
+  const listed = async (s: Space) => ((await a.router.dispatch("pty.list", { spaceId: s.id })) as { id: string }[]).map((t) => t.id);
+  assert.ok((await listed(s1)).includes(t1.id) && !(await listed(s1)).includes(t2.id));
+  assert.ok((await listed(s2)).includes(t2.id) && !(await listed(s2)).includes(t1.id));
+
+  // Account access (this device holds credentials and the account's key for the server) lists each of them.
+  const serverId = a.sup.list().find((x) => x.environmentId === env)!.serverId!;
+  a.sup.setAccountAccess({ epoch: 1, keys: { [serverId]: randomBytes(32).toString("base64url") } });
+  const client = () => (a.sup as unknown as { links: Map<string, { client: { call<T>(m: string, p: object): Promise<T> } }> }).links.get(env)!.client;
+  const accessSpaces = async () => ((await client().call<{ access: { spaces: string[] } | null }>("account.access.get", {})).access?.spaces ?? []).slice().sort();
+  await until(async () => (await accessSpaces()).length === 3, 15_000, "account access to list the three Spaces");
+  assert.deepEqual(await accessSpaces(), [...ids].sort());
+
+  // Switching one off takes only that one out; the other Space in the same folder keeps working.
+  await a.ctx.store.updateSpace(s2.id as never, { sync: { enabled: true, accountAccess: false } } as never);
+  a.ctx.bus.emit("space.updated", { space: (await a.ctx.store.getSpace(s2.id as never))! });
+  await until(async () => !(await accessSpaces()).includes(s2.id), 15_000, "Two out of account access");
+  assert.deepEqual(await accessSpaces(), [s1.id, s3.id].sort());
+  assert.ok((await listed(s1)).includes(t1.id), "One's terminal is untouched");
+  assert.ok(Array.isArray(await a.router.dispatch("fs.tree", { spaceId: s1.id, dir: "." })));
+  await a.router.dispatch("pty.kill", { id: t1.id });
+  await a.router.dispatch("pty.kill", { id: t2.id });
+  await a.stop();
 });
 
 function readdirJson(dir: string): { folder?: { path: string } }[] {

@@ -134,6 +134,12 @@ export class LeasePublisher {
     this.push(false);
   }
 
+  /** Re-sign and deliver the current lease to every sink now, even unchanged (a client found the server hard to reach). */
+  republish(): void {
+    this.last = null;
+    this.push(true);
+  }
+
   /** Deliver the current lease to every sink now (pending retries are folded into this attempt). */
   private push(includeRejected: boolean): void {
     for (const [s, slot] of this.sinks) if (includeRejected || slot.state !== "rejected") this.deliver(s);

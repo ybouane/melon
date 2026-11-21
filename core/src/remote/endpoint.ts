@@ -18,6 +18,17 @@ export interface EndpointUrl {
   url: string;
 }
 
+/**
+ * The addresses a sealed lease's box opens to: `canon(urls)`. A box written by a build of 2026-11-21 may instead hold
+ * `{urls, spaces}` (a list of Spaces the server hosted, since dropped: a Space names its server, not the other way
+ * round); its `urls` are read and the rest ignored, so such leases keep working until they expire.
+ */
+export function parseLeaseBox(opened: unknown): EndpointUrl[] | null {
+  if (Array.isArray(opened)) return opened as EndpointUrl[];
+  const o = opened as { urls?: unknown } | null;
+  return o && typeof o === "object" && Array.isArray(o.urls) ? (o.urls as EndpointUrl[]) : null;
+}
+
 export interface SignedServerEndpoint {
   v: 1;
   serverId: string;
@@ -63,8 +74,8 @@ export function sealLease(
 export function openSealedLease(lease: unknown, key: Buffer): SignedServerEndpoint | null {
   const l = lease as SignedServerEndpoint;
   if (!l?.box) return null;
-  const urls = openLeaseUrls(key, l.serverId, l.generation, l.box);
-  return Array.isArray(urls) ? { ...l, urls: urls as EndpointUrl[] } : null;
+  const urls = parseLeaseBox(openLeaseUrls(key, l.serverId, l.generation, l.box));
+  return urls ? { ...l, urls } : null;
 }
 
 export type LeaseCheck =
@@ -104,7 +115,7 @@ export function checkLease(
   if (!verifyMessage(edPub, leaseMessage(body as Omit<SignedServerEndpoint, "sig">), sig)) return { ok: false, reason: "bad-signature" };
   if (l.box) {
     // The signature covers the box only: the urls next to it count only if they are exactly what the box opens to.
-    const opened = leaseKey ? openLeaseUrls(leaseKey, l.serverId, l.generation, l.box) : null;
+    const opened = leaseKey ? parseLeaseBox(openLeaseUrls(leaseKey, l.serverId, l.generation, l.box)) : null;
     if (!opened || canon(opened) !== canon(l.urls)) return { ok: false, reason: "bad-signature" };
   }
   if (l.expiresAt <= now || l.issuedAt > now + 5 * 60_000) return { ok: false, reason: "expired" };
