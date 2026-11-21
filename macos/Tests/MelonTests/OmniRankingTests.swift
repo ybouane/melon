@@ -5,8 +5,14 @@ final class OmniRankingTests: XCTestCase {
     let now = 1_800_000_000.0
     let day = 86_400.0
 
-    func tab(_ title: String, _ url: String, mru: Int?, active: Bool = false) -> CommandCandidate {
-        CommandCandidate(icon: "", title: title, subtitle: "Switch to tab", kind: .tab, url: url, mruRank: mru, isActive: active, run: {})
+    /// A tab; unless told otherwise it was last selected `mru` × 10 minutes ago (never shown → three days ago).
+    func tab(_ title: String, _ url: String, mru: Int?, active: Bool = false, hoursAgo: Double? = nil,
+             space: String? = nil) -> CommandCandidate {
+        let age = hoursAgo.map { $0 * 3600 } ?? mru.map { Double($0) * 600 } ?? 3 * day
+        var t = CommandCandidate(icon: "", title: title, subtitle: "Switch to tab", kind: .tab, url: url, mruRank: mru,
+                                 isActive: active, lastActive: now - age, otherSpace: space != nil, run: {})
+        t.spaceName = space
+        return t
     }
     func page(_ title: String, _ url: String, visits: Int = 1, daysAgo: Double = 1) -> CommandCandidate {
         CommandCandidate(icon: "", title: title, subtitle: url, kind: .history, url: url, visits: visits,
@@ -68,7 +74,8 @@ final class OmniRankingTests: XCTestCase {
         let r = titles("g")
         XCTAssertEqual(r.first, "tab:GitHub")           // github.com is open: switch to it
         XCTAssertEqual(r[1], "search:g")                 // the typed search right under the top hit, as in Arc
-        XCTAssertEqual(r[2], "tab:Old tab about gardening")   // its host starts with g too (not recent: after GitHub)
+        // Its host starts with g too, but it's days old: under the history page that matches as well.
+        XCTAssertLessThan(r.firstIndex(of: "history:anthropics/claude-code")!, r.firstIndex(of: "tab:Old tab about gardening")!)
         XCTAssertFalse(r.contains("tab:Hacker News"))   // "https" doesn't make every page match
     }
 
@@ -138,6 +145,86 @@ final class OmniRankingTests: XCTestCase {
     func testTheActiveTabIsNeverOffered() {
         XCTAssertFalse(titles("iana").contains("tab:IANA"))
         XCTAssertFalse(titles("").contains("tab:IANA"))
+    }
+
+    // MARK: Fresh tabs vs. stale and other-Space tabs (owner report 2026-11-21: "chat" offered an old ChatGPT tab
+    // in another Space first).
+
+    lazy var chatHistory = [
+        page("ChatGPT", "https://chatgpt.com/", visits: 40, daysAgo: 0.1),
+        page("Shopify App — Brainstormer", "https://chatgpt.com/c/6a520f98", visits: 6, daysAgo: 2),
+        page("Chatwoot", "https://www.chatwoot.com/", visits: 1, daysAgo: 20),
+    ]
+    func chat(_ chatTabs: [CommandCandidate], history extra: [CommandCandidate]? = nil) -> [String] {
+        OmniRanking.rank(.init(query: "chat", tabs: tabs + chatTabs, history: extra ?? chatHistory, now: now)).map(describe)
+    }
+
+    func testFreshTabHereIsTheTopHit() {
+        let r = chat([tab("ChatGPT", "https://chatgpt.com/", mru: 6)])
+        XCTAssertEqual(r.first, "tab:ChatGPT")
+        // Its page isn't listed again from history.
+        XCTAssertFalse(r.contains("history:ChatGPT"))
+    }
+
+    func testTabInAnotherSpaceIsNeverTheTopHit() {
+        // Even one used a minute ago: switching Spaces is a bigger jump than opening the page here.
+        let r = chat([tab("ChatGPT", "https://chatgpt.com/", mru: 7, hoursAgo: 0.02, space: "Work")])
+        XCTAssertEqual(r.first, "history:ChatGPT")
+        XCTAssertEqual(r[1], "search:chat")
+        // Still listed, after the history pages that match as strongly.
+        XCTAssertTrue(r.contains("tab:ChatGPT"))
+        XCTAssertLessThan(r.firstIndex(of: "history:Shopify App — Brainstormer")!, r.firstIndex(of: "tab:ChatGPT")!)
+    }
+
+    func testStaleTabHereIsNotTheTopHit() {
+        let r = chat([tab("ChatGPT", "https://chatgpt.com/", mru: 30, hoursAgo: 50)])
+        XCTAssertEqual(r.first, "history:ChatGPT")
+        XCTAssertTrue(r.contains("tab:ChatGPT"))
+    }
+
+    func testFreshTabHereBeatsTheSameTabInAnotherSpace() {
+        let r = chat([tab("ChatGPT — old", "https://chatgpt.com/c/old", mru: 7, hoursAgo: 0.1, space: "Work"),
+                      tab("ChatGPT", "https://chatgpt.com/", mru: 8, hoursAgo: 3)])
+        XCTAssertEqual(r.first, "tab:ChatGPT")
+        XCTAssertGreaterThan(r.firstIndex(of: "tab:ChatGPT — old")!, 2)
+    }
+
+    func testFreshnessDecaysOverADay() {
+        let t = tab("x", "https://x.com/", mru: 3)
+        XCTAssertEqual(OmniRanking.freshness(t, lastUsed: now - 600, now: now), 1)
+        let mid = OmniRanking.freshness(t, lastUsed: now - 6 * 3600, now: now)
+        XCTAssertGreaterThan(mid, 0.2); XCTAssertLessThan(mid, 0.5)
+        XCTAssertEqual(OmniRanking.freshness(t, lastUsed: now - 25 * 3600, now: now), 0)
+        XCTAssertEqual(OmniRanking.freshness(tab("x", "https://x.com/", mru: 3, space: "Work"), lastUsed: now, now: now), 0)
+    }
+
+    func testAFewHoursOldTabLosesToAMuchVisitedOtherSite() {
+        // "chat" → a chatwoot.com tab from 20 hours ago vs. chatgpt.com visited all the time: the site wins.
+        let r = chat([tab("Chatwoot", "https://www.chatwoot.com/", mru: 9, hoursAgo: 20)])
+        XCTAssertEqual(r.first, "history:ChatGPT")
+        // …but a tab used an hour ago wins even so.
+        XCTAssertEqual(chat([tab("Chatwoot", "https://www.chatwoot.com/", mru: 9, hoursAgo: 1)]).first, "tab:Chatwoot")
+    }
+
+    func testATabYouSatOnIsFreshWhenYouJustLeftIt() {
+        // Selected two days ago, but it was the active tab until the current one took over five minutes ago.
+        let current = tab("IANA", "https://www.iana.org/", mru: 0, active: true, hoursAgo: 0.08)
+        let r = OmniRanking.rank(.init(query: "chat", tabs: [current, tab("ChatGPT", "https://chatgpt.com/", mru: 1, hoursAgo: 48)],
+                                       history: chatHistory, now: now)).map(describe)
+        XCTAssertEqual(r.first, "tab:ChatGPT")
+    }
+
+    func testOtherSpaceTitleMatchIsNotTheTopHit() {
+        tabs.append(tab("Hackathon ideas", "https://notes.example.com/h", mru: 6, space: "Side"))
+        XCTAssertEqual(titles("hackat").first, "search:hackat")
+        XCTAssertTrue(titles("hackat").contains("tab:Hackathon ideas"))
+    }
+
+    func testEmptyQueryListsThisSpaceFirst() {
+        tabs.append(tab("Elsewhere", "https://elsewhere.example.com/", mru: 6, space: "Side"))
+        let r = titles("")
+        XCTAssertEqual(r.first, "tab:Hacker News")
+        XCTAssertEqual(r.firstIndex(of: "tab:Elsewhere"), 4)
     }
 
     func testCaps() {

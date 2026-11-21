@@ -30,34 +30,45 @@ enum OmniRow {
 /// The FIRST row is what Return runs, and it never comes from a result that arrives late (suggestions, files), so
 /// typing then pressing Return always does the same thing:
 ///
-///   • empty query (⌘T launcher) — no top hit: the most recently used tabs (up to 5, the current one left out),
-///     then the commands (up to 5).
+///   • empty query (⌘T launcher) — no top hit: the most recently used tabs (up to 5, this Space's first, the current
+///     one left out), then the commands (up to 5).
 ///   • an address ("github.com/x", "localhost:3000", "chrome://flags") — go to it; Peek follows.
 ///   • a question (five or more words, or ending in "?") with Quick Ask on — ask it; the plain search follows.
-///   • one word that starts a known site's host ("gi" → github.com) — that site: Switch to Tab when it is open
-///     (recently used tabs first), otherwise open it from history (most visited, then most recent, shortest URL).
-///   • three or more letters that start a recently used tab's title ("hack" → "Hacker News") — Switch to Tab.
+///   • one word that starts a known site's host ("gi" → github.com) — that site: Switch to Tab when a FRESH tab has it
+///     (see below), otherwise open it from history (most visited, then most recent, shortest URL).
+///   • three or more letters that start a fresh tab's title ("hack" → "Hacker News") — Switch to Tab.
 ///   • three or more letters that start a command's name or one of its words ("term" → New Terminal) — the command.
 ///   • anything else — search the web for the query.
 ///
+/// A tab is FRESH when it is in the window's current Space and was in use within the last day (`freshness`, which
+/// decays from 1 at an hour to 0 at a day). Only a fresh tab can be the top hit: a tab in another Space or one left
+/// alone for a day is still listed, but under the history pages that match as well, with its Space's chip.
+///
 /// After the top hit, in this order (measured against Arc, 2026-11):
 ///   1. the typed search, unless it is the top hit (Arc keeps it second too);
-///   2. matching open tabs, up to 3 — the 10 most recently used tabs outrank the rest; the current tab is left out;
-///   3. for one word: matching history pages (up to 4, by match strength then visits and recency), then the engine's
-///      suggestions (up to 4); for several words the other way round (2 suggestions for a question);
+///   2. matching fresh tabs, up to 3, the most recently used first; the current tab is left out;
+///   3. for one word: matching history pages (up to 4) mixed with stale or other-Space tabs (up to 2, each ranked as
+///      one match-strength below a page), then the engine's suggestions (up to 4); for several words the other way
+///      round (2 suggestions for a question);
 ///   4. Quick Ask, when the query is two or more words and not already asked at the top;
 ///   5. matching commands (up to 3) and project files (up to 4).
+///
+/// A history page that a fresh tab already shows is left out (the tab is the way back to it); one that only a stale or
+/// other-Space tab shows stays, so the site still opens here in this Space.
 ///
 /// Matching: a one- or two-letter query only matches the start of a host or of a word (so "g" doesn't pull in every
 /// title with a g in it); from three letters on, anywhere in the title or address also counts, weakest.
 enum OmniRanking {
     static let recentTabWindow = 10
-    static let maxTabs = 3, maxSuggestions = 4, maxHistory = 4, maxCommands = 3, maxFiles = 4
+    static let maxTabs = 3, maxSuggestions = 4, maxHistory = 4, maxCommands = 3, maxFiles = 4, maxStaleTabs = 2
     static let maxRecentTabsEmpty = 5, maxCommandsEmpty = 5
+    /// A tab used within this long (seconds) counts fully as fresh; after `freshWindow` not at all.
+    static let fullyFresh: Double = 3600, freshWindow: Double = 86_400
 
     struct Input {
         var query: String
-        /// Open tabs (`kind == .tab`), each with its `mruRank` (0 = the active tab) and `isActive`.
+        /// Open tabs (`kind == .tab`), each with its `mruRank` (0 = the active tab), `isActive`, `lastActive` and
+        /// `otherSpace`.
         var tabs: [CommandCandidate] = []
         var history: [CommandCandidate] = []
         var commands: [CommandCandidate] = []
@@ -68,63 +79,111 @@ enum OmniRanking {
         var now: Double = Date().timeIntervalSince1970
     }
 
+    /// When each tab was last in use: when it was selected, or — when it stayed the active tab for a while — when the
+    /// tab after it in the tab history took over (a tab you sat on all day is fresh when you just left it).
+    static func lastUsed(_ tabs: [CommandCandidate]) -> [UUID: Double] {
+        var byRank: [Int: Double] = [:]
+        for t in tabs { if let r = t.mruRank { byRank[r] = t.lastActive } }
+        var out: [UUID: Double] = [:]
+        for t in tabs {
+            var used = t.lastActive
+            if let r = t.mruRank, r > 0, let next = byRank[r - 1] { used = max(used, next) }
+            if t.isActive { used = .greatestFiniteMagnitude }
+            out[t.id] = used
+        }
+        return out
+    }
+
+    /// 0…1: 1 for a tab in this Space used within the hour, decaying (by the log of its age) to 0 at a day; always 0
+    /// for a tab in another Space or one never used.
+    static func freshness(_ t: CommandCandidate, lastUsed: Double, now: Double) -> Double {
+        guard !t.otherSpace, t.spaceName == nil, lastUsed > 0 else { return 0 }
+        let age = max(0, now - lastUsed)
+        if age <= fullyFresh { return 1 }
+        if age >= freshWindow { return 0 }
+        return 1 - log(age / fullyFresh) / log(freshWindow / fullyFresh)
+    }
+
     static func rank(_ input: Input) -> [OmniRow] {
         let q = input.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let used = lastUsed(input.tabs)
         let tabs = input.tabs.filter { !$0.isActive }
+        func fresh(_ t: CommandCandidate) -> Double { freshness(t, lastUsed: used[t.id] ?? 0, now: input.now) }
         if q.isEmpty {
-            let recent = tabs.filter { $0.mruRank != nil }.sorted { $0.mruRank! < $1.mruRank! }
+            let recent = tabs.filter { $0.mruRank != nil }
+                .sorted { a, b in
+                    let ah = !(a.otherSpace || a.spaceName != nil), bh = !(b.otherSpace || b.spaceName != nil)
+                    return ah != bh ? ah : a.mruRank! < b.mruRank!
+                }
             return recent.prefix(maxRecentTabsEmpty).map(OmniRow.item) + input.commands.prefix(maxCommandsEmpty).map(OmniRow.item)
         }
         let lc = q.lowercased()
         let isURL = looksLikeURL(q)
         let asks = input.canAsk && !isURL && isQuestion(q)
 
+        let freshTabs = tabs.filter { fresh($0) > 0 }
+        let freshIds = Set(freshTabs.map(\.id))
+        // A page a fresh tab already shows is reached through the tab.
+        let freshPages = Set(freshTabs.compactMap { $0.url.map(CommandCandidate.pageKey) })
+        let history = input.history.filter { !freshPages.contains(CommandCandidate.pageKey($0.url ?? "")) }
+
         // Matches, best first.
-        let tabHits = tabs.compactMap { t -> (CommandCandidate, Int)? in
+        let freshHits = freshTabs.compactMap { t -> (CommandCandidate, Double)? in
             let s = strength(lc, title: t.title, url: t.url)
             guard s > 0 else { return nil }
-            let recency = t.mruRank.map { $0 < recentTabWindow ? (recentTabWindow - $0) * 15 : 0 } ?? 0
-            return (t, s * 100 + recency)
+            return (t, Double(s * 100) + fresh(t) * 60)
         }.sorted { $0.1 > $1.1 }.map(\.0)
-        let historyHits = input.history.compactMap { h -> (CommandCandidate, Int)? in
+        // Pages and the tabs that aren't fresh, in one list: such a tab counts as one strength below a page.
+        let pageHits = history.compactMap { h -> (CommandCandidate, Int)? in
             let s = strength(lc, title: h.title, url: h.url)
             guard s > 0 else { return nil }
             return (h, s * 100 + frecency(h, now: input.now))
-        }.sorted { $0.1 > $1.1 }.map(\.0)
+        } + tabs.filter { !freshIds.contains($0.id) }.compactMap { t -> (CommandCandidate, Int)? in
+            let s = strength(lc, title: t.title, url: t.url)
+            guard s > 0 else { return nil }
+            let recency = t.mruRank.map { $0 < recentTabWindow ? (recentTabWindow - $0) * 2 : 0 } ?? 0
+            return (t, (s - 1) * 100 + recency)
+        }
+        let rankedPages = pageHits.sorted { $0.1 > $1.1 }.map(\.0)
         let commandHits = input.commands.filter { strength(lc, title: $0.title, url: nil) >= 2 }
 
         // The top hit.
         var top: OmniRow
-        var used = Set<String>()
+        var keys = Set<String>()
         if isURL {
             top = .go(q)
         } else if asks {
             top = .ask(q)
-        } else if let site = siteHit(lc, tabs: tabs, history: input.history, now: input.now) {
+        } else if let site = siteHit(lc, tabs: freshTabs, freshness: fresh, history: history, now: input.now) {
             top = .item(site)
-        } else if q.count >= 3, let t = tabs.filter({ ($0.mruRank ?? .max) < recentTabWindow && $0.title.lowercased().hasPrefix(lc)
-                                                     // A matching command beats jumping to another Space ("terminal" in a
-                                                     // new Space makes a terminal here, not a trip to an old one).
-                                                     && !($0.spaceName != nil && !commandHits.isEmpty) })
-                    .min(by: { $0.mruRank! < $1.mruRank! }) {
+        } else if q.count >= 3, let t = freshTabs.filter({ $0.title.lowercased().hasPrefix(lc) })
+                    .max(by: { (fresh($0), -($0.mruRank ?? .max)) < (fresh($1), -($1.mruRank ?? .max)) }) {
             top = .item(t)
         } else if q.count >= 3, let c = commandHits.first {
             top = .item(c)
         } else {
             top = .search(q, suggested: false)
         }
-        used.insert(top.key)
+        keys.insert(top.key)
 
         var rows: [OmniRow] = [top]
-        @discardableResult func add(_ r: OmniRow) -> Bool { if used.insert(r.key).inserted { rows.append(r); return true }; return false }
+        @discardableResult func add(_ r: OmniRow) -> Bool { if keys.insert(r.key).inserted { rows.append(r); return true }; return false }
         if isURL { add(.peek(q)) }
         // As in Arc: the typed search is always right under the top hit, so "search for exactly this" is one ↓ away.
         add(.search(q, suggested: false))
         var n = 0
-        for t in tabHits where n < maxTabs { if add(.item(t)) { n += 1 } }
-        func history() {
-            var n = 0
-            for h in historyHits where n < maxHistory { if add(.item(h)) { n += 1 } }
+        for t in freshHits where n < maxTabs { if add(.item(t)) { n += 1 } }
+        func pages() {
+            var n = 0, stale = 0
+            for p in rankedPages where n < maxHistory + maxStaleTabs {
+                if p.kind == .tab {
+                    guard stale < maxStaleTabs else { continue }
+                    if add(.item(p)) { stale += 1; n += 1 }
+                } else {
+                    guard n - stale < maxHistory else { continue }
+                    if add(.item(p)) { n += 1 }
+                }
+            }
         }
         func suggestions() {
             guard !isURL else { return }
@@ -137,7 +196,7 @@ enum OmniRanking {
         // One word is usually a place you've been (Arc lists the pages before the suggestions); several words are
         // usually a search, where the engine's suggestions are worth more than pages that merely contain the words.
         let multiWord = q.contains(where: { $0.isWhitespace })
-        if multiWord { suggestions(); history() } else { history(); suggestions() }
+        if multiWord { suggestions(); pages() } else { pages(); suggestions() }
         // A single word is rarely a question: an Ask row under it is noise.
         if input.canAsk, !isURL, multiWord { add(.ask(q)) }
         for c in commandHits.prefix(maxCommands) { add(.item(c)) }
@@ -147,21 +206,31 @@ enum OmniRanking {
 
     private static func same(_ s: String) -> String { words(s.lowercased()).joined(separator: " ") }
 
-    /// A known site whose host starts with the (one-word) query: an open tab first (most recently used), otherwise the
-    /// history page of the best host (visits, then recency), preferring its shortest URL (usually the home page).
-    static func siteHit(_ lc: String, tabs: [CommandCandidate], history: [CommandCandidate], now: Double) -> CommandCandidate? {
+    /// A known site whose host starts with the (one-word) query. A fresh tab on it (`tabs` are the fresh ones) wins when
+    /// it shows the site history likes best, when it was used in the last few hours, or when history barely knows the
+    /// other site; otherwise the history page of the best host (visits, then recency), its shortest URL (usually the
+    /// home page).
+    static func siteHit(_ lc: String, tabs: [CommandCandidate], freshness: (CommandCandidate) -> Double,
+                        history: [CommandCandidate], now: Double) -> CommandCandidate? {
         guard !lc.contains(where: { $0.isWhitespace }), !lc.contains(".") else { return nil }
         // Sites only: a tool tab's melon://terminal/… isn't a site the word "terminal" names.
-        let tabHits = tabs.filter { !($0.url ?? "").hasPrefix("melon:") && host($0.url).hasPrefix(lc) }
-        if let t = tabHits.min(by: { ($0.mruRank ?? .max) < ($1.mruRank ?? .max) }) { return t }
+        let tab = tabs.filter { !($0.url ?? "").hasPrefix("melon:") && host($0.url).hasPrefix(lc) }
+            .max { (freshness($0), -($0.mruRank ?? .max)) < (freshness($1), -($1.mruRank ?? .max)) }
         let pages = history.filter { host($0.url).hasPrefix(lc) }
-        guard !pages.isEmpty else { return nil }
         var byHost: [String: [CommandCandidate]] = [:]
         for p in pages { byHost[host(p.url), default: []].append(p) }
+        func score(_ ps: [CommandCandidate]) -> Int { ps.map { frecency($0, now: now) }.reduce(0, +) }
         let best = byHost.max { a, b in
-            let fa = a.value.map { frecency($0, now: now) }.reduce(0, +), fb = b.value.map { frecency($0, now: now) }.reduce(0, +)
+            let fa = score(a.value), fb = score(b.value)
             return fa != fb ? fa < fb : a.key.count > b.key.count   // tie → the shorter host
-        }!
+        }
+        if let tab {
+            let f = freshness(tab)
+            if best == nil || best!.key == host(tab.url) || f >= 0.5 || f * 100 >= Double(min(100, score(best!.value))) {
+                return tab
+            }
+        }
+        guard let best else { return nil }
         return best.value.min { ($0.url ?? "").count < ($1.url ?? "").count }
     }
 
