@@ -560,6 +560,7 @@ final class CloudSync: ObservableObject {
             changed.append((col, id, data))
         }
         SyncExtras.shared.finishApply()
+        defer { repairRemoteCopies() }
         guard !changed.isEmpty else { return }
 
         // Spaces first (tabs and folders point at them), then folders, then tabs, then the order of everything.
@@ -575,19 +576,23 @@ final class CloudSync: ObservableObject {
                     if !patch.isEmpty { model.updateSpace(c.id, patch) }
                     applyAccess(s, record: d)
                 } else {
-                    // A project folder only binds when that path exists on this device.
-                    let path = (d["folderPath"] as? String).flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
+                    // A local project folder only binds when that path exists on this device; a Space on an SSH server
+                    // keeps its server and remote path (the path is on the server, never on this Mac: it used to be
+                    // dropped, so a remote Space arrived here as a plain local one).
+                    let remoteSSH = Self.sshBinding(record: d)
+                    let path = remoteSSH?.path ?? (d["folderPath"] as? String).flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
                     // A copy of a Space another device owns: synced, but never this computer's to share or revoke.
                     let mine = (d["ownerDeviceId"] as? String).map { $0 == me } ?? false
                     var sync = SpaceSync(enabled: true, ownerDeviceId: d["ownerDeviceId"] as? String,
                                          enabledAt: Date().timeIntervalSince1970 * 1000, origin: mine ? "local" : "remote")
                     sync.accountAccess = (d["access"] as? [String: Any])?["account"] as? Bool
                     syncOverride[c.id] = true
-                    // Available on all my devices: the copy runs on its server directly (account access), no grant needed.
+                    // Available on all my devices: the copy runs on its server directly (account access), no grant needed;
+                    // otherwise an SSH Space connects over the same SSH host (this Mac's own SSH config and keys).
                     let binding = mine ? nil : Self.accountBinding(c.id, record: d)
                     model.createSpace(id: c.id, name: d["name"] as? String ?? "Space", folder: binding == nil ? path : nil, icon: d["icon"] as? String,
                                       accent: d["accent"] as? String, accent2: d["accent2"] as? String,
-                                      background: d["background"] as? String, ssh: path == nil ? nil : d["ssh"] as? String, sync: sync,
+                                      background: d["background"] as? String, ssh: binding == nil ? remoteSSH?.ssh : nil, sync: sync,
                                       folderBinding: binding)
                 }
             } else if model.spaces.count > 1, model.spaces.contains(where: { $0.id == c.id }) {
@@ -635,6 +640,24 @@ final class CloudSync: ObservableObject {
         guard (d["access"] as? [String: Any])?["account"] as? Bool == true,
               let env = d["environmentId"] as? String, env.hasPrefix("ms2_") else { return nil }
         return ["path": d["folderPath"] as? String ?? "~", "environmentId": env, "remoteSpaceId": d["serverSpaceId"] as? String ?? spaceId]
+    }
+
+    /// Copies of other devices' remote Spaces that an older build created as plain local Spaces (it dropped the SSH host
+    /// because the server's path doesn't exist on this Mac): give them back their server, from the last synced record.
+    private func repairRemoteCopies() {
+        guard let model else { return }
+        for s in model.spaces where s.sync?.isOwnedHere == false && s.folder?.environmentId == nil && s.folder?.ssh == nil {
+            guard let d = Self.object(state.base["spaces/\(s.id)"]?.data) else { continue }
+            if let b = Self.accountBinding(s.id, record: d) { model.updateSpace(s.id, ["folder": b]) }
+            else if let r = Self.sshBinding(record: d) { model.updateSpace(s.id, ["folder": ["path": r.path, "ssh": r.ssh]]) }
+        }
+    }
+
+    /// A Space on an SSH server, as its record describes it: the SSH host and the path on that server.
+    static func sshBinding(record d: [String: Any]) -> (ssh: String, path: String)? {
+        guard (d["environment"] as? [String: Any])?["kind"] as? String == "ssh",
+              let ssh = d["ssh"] as? String, !ssh.isEmpty else { return nil }
+        return (ssh, (d["folderPath"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "~")
     }
 
     /// A pulled Space record changed "Available on all my devices" (another device, or the phone): take it into the model
