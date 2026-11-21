@@ -384,16 +384,24 @@ final class CloudSync: ObservableObject {
         for s in synced {
             var d: [String: Any] = ["name": s.name, "order": spaceOrder["spaces/\(s.id)"]!]
             if let owner = s.sync?.ownerDeviceId ?? me { d["ownerDeviceId"] = owner }
-            d["environment"] = ["kind": s.folder?.ssh != nil ? "ssh" : s.folder?.path != nil ? "local" : "none"]
+            let prior = Self.object(state.base["spaces/\(s.id)"]?.data)
+            if s.sync?.isOwnedHere == false {
+                // A copy never rewrites where its Space lives: only the owner knows (its SSH host and folder stay on the
+                // owner). Before, a copy that ran here differently (or not at all) wrote kind "none" and no path, erasing
+                // the Space's server for every device.
+                for k in ["environment", "folderPath", "ssh"] { if let v = prior?[k] { d[k] = v } }
+                if d["environment"] == nil { d["environment"] = ["kind": s.folder?.ssh != nil ? "ssh" : s.folder?.path != nil ? "local" : "none"] }
+            } else {
+                d["environment"] = ["kind": s.folder?.ssh != nil ? "ssh" : s.folder?.path != nil ? "local" : "none"]
+                if let v = s.folder?.path { d["folderPath"] = v }
+                if let v = s.folder?.ssh { d["ssh"] = v }
+            }
             if let v = s.icon { d["icon"] = v }
             if let v = s.accent { d["accent"] = v }
             if let v = s.accent2 { d["accent2"] = v }
             if let v = s.background { d["background"] = v }
-            if let v = s.folder?.path { d["folderPath"] = v }
-            if let v = s.folder?.ssh { d["ssh"] = v }
             // The server running the Space, inside the encrypted record (Melon Cloud's share no longer names it). A copy
             // keeps what its owner wrote.
-            let prior = Self.object(state.base["spaces/\(s.id)"]?.data)
             if s.sync?.isOwnedHere != false, let env = serverIds[s.id] { d["environmentId"] = env }
             else if let env = prior?["environmentId"] as? String { d["environmentId"] = env }
             // Account access (docs/ACCOUNT-ACCESS.md §5): always explicit (the record's environment kind can't tell a
@@ -407,75 +415,104 @@ final class CloudSync: ObservableObject {
         }
 
         for sid in spaceIds {
-            let fs = browser.folders.filter { $0.spaceId == sid }
-            let ts = browser.tabs.filter { t in
-                guard t.spaceId == sid, t.kind == .web, !t.incognito, let s = URL(string: t.url)?.scheme else { return false }
-                return s == "https" || s == "http"
-            }
-            // Tool tabs travel only to clients that know them (the phone opens the same terminal/agent/files live).
-            let tools = toolsSync ? browser.tabs.filter { t in
-                guard t.spaceId == sid, t.kind == .tool, !t.incognito, let k = t.toolKind ?? BrowserModel.toolKind(for: t.url) else { return false }
-                return !["screenshot", "videostudio"].contains(k)
-            } : []
-            let toolIds = Set(tools.map(\.id))
-            // One sequence for folders and tabs: the Pinned section as shown (they mix there), then everything else.
-            let syncable = Set(ts.map(\.id)).union(toolIds)
-            var keys: [String] = [], listed = Set<UUID>()
-            let rank = PinnedOrder.rank(browser.pinnedOrder), pool = browser.tabs.filter { $0.spaceId == sid && !$0.pinned }
-            func walk(_ parent: UUID?, _ depth: Int) {
-                for item in browser.pinnedChildren(of: parent, space: sid, pool: pool, rank: rank) where !listed.contains(item.id) {
-                    listed.insert(item.id)
-                    switch item {
-                    case .folder(let f): keys.append("folders/\(f.uuidString)"); if depth < 24 { walk(f, depth + 1) }
-                    case .tab(let t): if syncable.contains(t) { keys.append("\(toolIds.contains(t) ? "tooltabs" : "tabs")/\(t.uuidString)") }
-                    }
+            out.merge(Self.browserRecords(browser, space: sid, toolsSync: toolsSync, splitsSync: splitsSync, orders: orders,
+                                          prior: { Self.object(self.state.base[$0]?.data) })) { a, _ in a }
+        }
+        return out
+    }
+
+    /// One Space's folders, tabs, tool tabs and split layouts as records, with `order` values from `orders` (see
+    /// `orders(_:agreed:)`) in sidebar order.
+    /// `prior` is the agreed record for a key (what this Mac last pushed or pulled).
+    static func browserRecords(_ browser: BrowserModel, space sid: String, toolsSync: Bool, splitsSync: Bool,
+                               orders: ([String]) -> [String: Double],
+                               prior: (String) -> [String: Any]? = { _ in nil }) -> [String: String] {
+        var out: [String: String] = [:]
+        let fs = browser.folders.filter { $0.spaceId == sid }
+        let ts = browser.tabs.filter { t in
+            guard t.spaceId == sid, t.kind == .web, !t.incognito, let s = URL(string: t.url)?.scheme else { return false }
+            return s == "https" || s == "http"
+        }
+        // Tool tabs travel only to clients that know them (the phone opens the same terminal/agent/files live).
+        let tools = toolsSync ? browser.tabs.filter { t in
+            guard t.spaceId == sid, t.kind == .tool, !t.incognito, let k = t.toolKind ?? BrowserModel.toolKind(for: t.url) else { return false }
+            return !["screenshot", "videostudio"].contains(k)
+        } : []
+        let toolIds = Set(tools.map(\.id))
+        // One sequence for the whole sidebar, top to bottom: the Favorites, the Pinned section as shown (folders and tabs
+        // mix there, a folder's contents right after it), then Today with web and tool tabs as they sit. Sorting a
+        // Space's records by `order` gives its sidebar back, on the phone too.
+        var kinds: [UUID: String] = [:]
+        for t in ts { kinds[t.id] = "tabs" }
+        for t in tools { kinds[t.id] = "tooltabs" }
+        func key(_ id: UUID) -> String? { kinds[id].map { "\($0)/\(id.uuidString)" } }
+        // A tab another device keeps in a folder this Mac doesn't have (yet: it comes in a later page of the pull, or a
+        // later sync) shows in Today here meanwhile. Its record keeps that folder and its agreed place: "the tab left its
+        // folder" is a change this Mac never made, and pushing it would empty the folder on every device.
+        let folderIds = Set(browser.folders.map(\.id))
+        var waiting: [UUID: [String: Any]] = [:]
+        for t in ts where t.folderId == nil && !t.listPinned && !t.pinned {
+            if let p = prior("tabs/\(t.id.uuidString)"), let f = (p["folderId"] as? String).flatMap(UUID.init(uuidString:)),
+               !folderIds.contains(f) { waiting[t.id] = p }
+        }
+        var keys: [String] = [], listed = Set<UUID>(waiting.keys)
+        for t in browser.tabs where t.spaceId == sid && t.pinned {
+            if let k = key(t.id) { keys.append(k); listed.insert(t.id) }
+        }
+        let rank = PinnedOrder.rank(browser.pinnedOrder), pool = browser.tabs.filter { $0.spaceId == sid && !$0.pinned }
+        func walk(_ parent: UUID?, _ depth: Int) {
+            for item in browser.pinnedChildren(of: parent, space: sid, pool: pool, rank: rank) where !listed.contains(item.id) {
+                listed.insert(item.id)
+                switch item {
+                case .folder(let f): keys.append("folders/\(f.uuidString)"); if depth < 24 { walk(f, depth + 1) }
+                case .tab(let t): if let k = key(t) { keys.append(k) }
                 }
             }
-            walk(nil, 0)
-            for f in fs where !listed.contains(f.id) { keys.append("folders/\(f.id.uuidString)") }
-            for t in ts where !listed.contains(t.id) { keys.append("tabs/\(t.id.uuidString)") }
-            for t in tools where !listed.contains(t.id) { keys.append("tooltabs/\(t.id.uuidString)") }
-            let order = orders(keys)
-            for f in fs {
-                var d: [String: Any] = ["spaceId": sid, "name": f.name, "collapsed": f.collapsed, "order": order["folders/\(f.id.uuidString)"]!]
-                if let p = f.parentId { d["parentId"] = p.uuidString }
-                out["folders/\(f.id.uuidString)"] = Self.canonical(d)
+        }
+        walk(nil, 0)
+        for f in fs where !listed.contains(f.id) { keys.append("folders/\(f.id.uuidString)") }
+        for t in browser.tabs where t.spaceId == sid && !listed.contains(t.id) { if let k = key(t.id) { keys.append(k) } }
+        let order = orders(keys)
+        for f in fs {
+            var d: [String: Any] = ["spaceId": sid, "name": f.name, "collapsed": f.collapsed, "order": order["folders/\(f.id.uuidString)"]!]
+            if let p = f.parentId { d["parentId"] = p.uuidString }
+            out["folders/\(f.id.uuidString)"] = Self.canonical(d)
+        }
+        for t in ts {
+            var d: [String: Any] = ["spaceId": sid, "url": t.url, "title": t.title, "pinned": t.pinned,
+                                    "order": order["tabs/\(t.id.uuidString)"] ?? (waiting[t.id]?["order"] as? Double) ?? 0]
+            if let f = t.folderId { d["folderId"] = f.uuidString }
+            if t.listPinned { d["listPinned"] = true }
+            if let f = waiting[t.id]?["folderId"] { d["folderId"] = f }
+            if let c = t.customTitle, !c.isEmpty { d["customTitle"] = c }
+            if toolsSync, let g = t.splitId { d["splitId"] = g.uuidString }
+            out["tabs/\(t.id.uuidString)"] = Self.canonical(d)
+        }
+        for t in tools {
+            let kind = t.toolKind ?? BrowserModel.toolKind(for: t.url) ?? "terminal"
+            var d: [String: Any] = ["spaceId": sid, "kind": kind, "title": t.title, "order": order["tooltabs/\(t.id.uuidString)"]!]
+            if let f = t.folderId { d["folderId"] = f.uuidString }
+            if t.listPinned { d["listPinned"] = true }
+            if let c = t.customTitle, !c.isEmpty { d["customTitle"] = c }
+            if let g = t.splitId { d["splitId"] = g.uuidString }
+            // Which live session the tab shows: the terminal's PTY, the agent's run, the editor's file.
+            let q = URLComponents(string: t.url)?.queryItems ?? []
+            for (field, param) in [("sid", "sid"), ("runId", "run"), ("path", "path")] {
+                if let v = q.first(where: { $0.name == param })?.value, !v.isEmpty { d[field] = v }
             }
-            for t in ts {
-                var d: [String: Any] = ["spaceId": sid, "url": t.url, "title": t.title, "pinned": t.pinned,
-                                        "order": order["tabs/\(t.id.uuidString)"]!]
-                if let f = t.folderId { d["folderId"] = f.uuidString }
-                if t.listPinned { d["listPinned"] = true }
-                if let c = t.customTitle, !c.isEmpty { d["customTitle"] = c }
-                if toolsSync, let g = t.splitId { d["splitId"] = g.uuidString }
-                out["tabs/\(t.id.uuidString)"] = Self.canonical(d)
-            }
-            for t in tools {
-                let kind = t.toolKind ?? BrowserModel.toolKind(for: t.url) ?? "terminal"
-                var d: [String: Any] = ["spaceId": sid, "kind": kind, "title": t.title, "order": order["tooltabs/\(t.id.uuidString)"]!]
-                if let f = t.folderId { d["folderId"] = f.uuidString }
-                if t.listPinned { d["listPinned"] = true }
-                if let c = t.customTitle, !c.isEmpty { d["customTitle"] = c }
-                if let g = t.splitId { d["splitId"] = g.uuidString }
-                // Which live session the tab shows: the terminal's PTY, the agent's run, the editor's file.
-                let q = URLComponents(string: t.url)?.queryItems ?? []
-                for (field, param) in [("sid", "sid"), ("runId", "run"), ("path", "path")] {
-                    if let v = q.first(where: { $0.name == param })?.value, !v.isEmpty { d[field] = v }
-                }
-                out["tooltabs/\(t.id.uuidString)"] = Self.canonical(d)
-            }
-            // Split layouts, so another device shows a split as one tab and lists its views in layout order.
-            if splitsSync {
-                let members = Dictionary(grouping: ts + tools, by: { $0.splitId })
-                for (gid, group) in members {
-                    guard let gid, group.count > 1, let tree = browser.paneTreeForGroup(gid, members: group.map(\.id)) else { continue }
-                    let saved = tree.saved
-                    let l = browser.splitLayouts[gid]
-                    var d: [String: Any] = ["spaceId": sid, "tree": Self.treeDict(saved),
-                                            "axisVertical": l?.axisVertical ?? false]
-                    if let f = l?.fractions { d["fractions"] = f }
-                    out["splits/\(gid.uuidString)"] = Self.canonical(d)
-                }
+            out["tooltabs/\(t.id.uuidString)"] = Self.canonical(d)
+        }
+        // Split layouts, so another device shows a split as one tab and lists its views in layout order.
+        if splitsSync {
+            let members = Dictionary(grouping: ts + tools, by: { $0.splitId })
+            for (gid, group) in members {
+                guard let gid, group.count > 1, let tree = browser.paneTreeForGroup(gid, members: group.map(\.id)) else { continue }
+                let saved = tree.saved
+                let l = browser.splitLayouts[gid]
+                var d: [String: Any] = ["spaceId": sid, "tree": Self.treeDict(saved),
+                                        "axisVertical": l?.axisVertical ?? false]
+                if let f = l?.fractions { d["fractions"] = f }
+                out["splits/\(gid.uuidString)"] = Self.canonical(d)
             }
         }
         return out
@@ -524,6 +561,11 @@ final class CloudSync: ObservableObject {
             for (k, idx) in (i..<j).enumerated() { out[keys[idx]] = lo + (hi - lo) * Double(k + 1) / n }
             prev = out[keys[j - 1]]
             i = j
+        }
+        // After many moves into the same gap the values can run out of precision and touch: number everything afresh
+        // (every record rewrites once) rather than let two share a value, which other devices would order differently.
+        for k in keys.indices.dropFirst() where !(out[keys[k - 1]]! < out[keys[k]]!) {
+            return Dictionary(keys.enumerated().map { ($1, Double($0 + 1)) }, uniquingKeysWith: { a, _ in a })
         }
         return out
     }
@@ -593,13 +635,22 @@ final class CloudSync: ObservableObject {
                     model.createSpace(id: c.id, name: d["name"] as? String ?? "Space", folder: binding == nil ? path : nil, icon: d["icon"] as? String,
                                       accent: d["accent"] as? String, accent2: d["accent2"] as? String,
                                       background: d["background"] as? String, ssh: binding == nil ? remoteSSH?.ssh : nil, sync: sync,
-                                      folderBinding: binding)
+                                      folderBinding: binding, created: { [weak self] _ in self?.rankSpaces() })
                 }
             } else if model.spaces.count > 1, model.spaces.contains(where: { $0.id == c.id }) {
                 for t in browser.tabs where t.spaceId == c.id { browser.closeTab(t.id, force: true) }
                 model.deleteSpace(c.id)
             }
         }
+        if changed.contains(where: { $0.col == "spaces" }) { rankSpaces() }
+        Self.applyBrowserRecords(changed, to: browser, order: baseOrder, record: { Self.object(self.state.base[$0]?.data) })
+    }
+
+    /// Pulled folders and tabs into the browser (folders first: tabs point at them), then the order of everything from
+    /// the agreed `order` values.
+    /// `record` is the agreed record for a key (after this apply).
+    static func applyBrowserRecords(_ changed: [(col: String, id: String, data: [String: Any]?)], to browser: BrowserModel,
+                                    order: (String) -> Double?, record: (String) -> [String: Any]? = { _ in nil }) {
         for c in changed where c.col == "folders" {
             guard let fid = UUID(uuidString: c.id) else { continue }
             if let d = c.data {
@@ -615,7 +666,7 @@ final class CloudSync: ObservableObject {
                 if browser.info(tid) != nil {
                     browser.updateSyncedTab(id: tid, url: url, title: d["title"] as? String ?? url, spaceId: d["spaceId"] as? String,
                                             pinned: d["pinned"] as? Bool ?? false, folderId: fid,
-                                            listPinned: d["listPinned"] as? Bool ?? false)
+                                            listPinned: d["listPinned"] as? Bool ?? false, customTitle: d["customTitle"] as? String)
                 } else {
                     browser.insertSyncedTab(id: tid, url: url, title: d["title"] as? String ?? url, spaceId: d["spaceId"] as? String,
                                             pinned: d["pinned"] as? Bool ?? false, folderId: fid,
@@ -625,14 +676,40 @@ final class CloudSync: ObservableObject {
                 browser.closeTab(tid, force: true)
             }
         }
-        if changed.contains(where: { $0.col == "spaces" }) {
-            let ranked = model.spaces.map(\.id).sorted { (baseOrder("spaces/\($0)") ?? .infinity) < (baseOrder("spaces/\($1)") ?? .infinity) }
-            if ranked != model.spaces.map(\.id) { model.reorderSpaces(ranked) }
+        // Folders that just arrived take back the tabs their records put there, which came first (an earlier page of
+        // the pull, an earlier sync) and waited in Today.
+        let arrived = Set(changed.filter { $0.col == "folders" && $0.data != nil }.compactMap { UUID(uuidString: $0.id) })
+        if !arrived.isEmpty {
+            for t in browser.tabs where t.folderId == nil && !t.listPinned && !t.pinned {
+                guard let f = (record("tabs/\(t.id.uuidString)")?["folderId"] as? String).flatMap(UUID.init(uuidString:)),
+                      arrived.contains(f), browser.folders.contains(where: { $0.id == f && $0.spaceId == t.spaceId }) else { continue }
+                browser.setFolder(t.id, f)
+            }
         }
         var tabOrder: [UUID: Double] = [:], folderOrder: [UUID: Double] = [:]
-        for t in browser.tabs { if let o = baseOrder("tabs/\(t.id.uuidString)") { tabOrder[t.id] = o } }
-        for f in browser.folders { if let o = baseOrder("folders/\(f.id.uuidString)") { folderOrder[f.id] = o } }
+        for t in browser.tabs { if let o = order("tabs/\(t.id.uuidString)") { tabOrder[t.id] = o } }
+        for f in browser.folders { if let o = order("folders/\(f.id.uuidString)") { folderOrder[f.id] = o } }
         browser.applySyncedOrder(tabOrder: tabOrder, folderOrder: folderOrder)
+    }
+
+    /// Spaces in their synced order: the ones with an agreed position take the places such Spaces hold, in position
+    /// order; any other (not synced, not pushed yet) stays where it is. Also run once a Space created from a record is
+    /// in the model, since creating it is asynchronous (several at once could otherwise land in any order).
+    private func rankSpaces() {
+        guard let model else { return }
+        let ids = model.spaces.map(\.id)
+        let ranked = Self.ranked(ids) { self.baseOrder("spaces/\($0)") }
+        if ranked != ids { model.reorderSpaces(ranked) }
+    }
+
+    /// `ids` with those that have a position re-sorted among their own slots (ties keep their current order).
+    static func ranked<ID>(_ ids: [ID], by position: (ID) -> Double?) -> [ID] {
+        let pos = ids.map(position)
+        let slots = ids.indices.filter { pos[$0] != nil }
+        let sorted = slots.sorted { (pos[$0]!, $0) < (pos[$1]!, $1) }
+        var out = ids
+        for (slot, from) in zip(slots, sorted) { out[slot] = ids[from] }
+        return out
     }
 
     /// The folder a copy gets when its Space is available on all the account's devices: on its server, by server id.
@@ -826,6 +903,12 @@ final class CloudSync: ObservableObject {
 
         for s in model.spaces where s.isSynced && s.sync?.isOwnedHere != false && serverIds[s.id] == nil {
             if let env = await serverId(forSpace: s.id) { serverIds[s.id] = env; scheduleScan() }
+            else if s.isOnRemoteServer, s.accountAccessOn, !connectingForId.contains(s.id) {
+                // Its server's id is only known once this Mac has connected there; the account's other devices need it to
+                // reach the Space directly. Connect in the background (once per run), then a later round writes it.
+                connectingForId.insert(s.id)
+                _ = try? await MelonClient().callRaw("remote.connectSpace", params: ["spaceId": s.id], timeout: 60)
+            }
         }
 
         for s in model.spaces where s.isSynced {
@@ -979,7 +1062,10 @@ final class CloudSync: ObservableObject {
                 if let id = f.environmentId { return e["environmentId"] as? String == id }
                 return e["sshHost"] as? String == f.ssh
             }
-            return env?["serverId"] as? String ?? env?["environmentId"] as? String
+            // Only a real server id: an environment that never connected has a provisional id, which another device
+            // couldn't use (it would show the Space as local).
+            let id = env?["serverId"] as? String ?? env?["environmentId"] as? String
+            return id?.hasPrefix("ms2_") == true ? id : nil
         }
         if let localServerId { return localServerId }
         guard let data = try? await client.callRaw("remote.info"),
@@ -989,6 +1075,8 @@ final class CloudSync: ObservableObject {
         return id
     }
     private var localServerId: String?
+    /// Remote Spaces this run already connected to learn their server's id.
+    private var connectingForId: Set<String> = []
     /// The server each synced Space this Mac owns runs on (for its record's `environmentId`).
     private var serverIds: [String: String] = [:]
 
