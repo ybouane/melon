@@ -13,6 +13,8 @@ struct FolderBinding: Codable, Hashable {
     var ssh: String?
     /// The Melon environment (a Core on the host) serving this space, once one is bound.
     var environmentId: String?
+    /// The Space's id on that server (differs from this Space's id for a Space on an SSH host).
+    var remoteSpaceId: String?
 }
 
 /// A named web profile (cookies/cache/website-data/extensions) that spaces can SHARE (PLAN.md §1.2).
@@ -88,6 +90,10 @@ struct Space: Codable, Identifiable, Hashable {
     var sync: SpaceSync?
 
     var isSynced: Bool { sync?.enabled != false }
+    /// Runs on a remote server (an SSH host or a Melon Server environment), not on this Mac's own.
+    var isOnRemoteServer: Bool { folder?.ssh != nil || folder?.environmentId != nil }
+    /// "Available on all my devices" as it applies now: explicit, else on for a remote server, off for a local folder.
+    var accountAccessOn: Bool { sync?.accountAccess ?? isOnRemoteServer }
 }
 
 /// A Space's sync configuration. `origin` "local" = this computer owns the Space and its environment; "remote" = a copy
@@ -98,6 +104,9 @@ struct SpaceSync: Codable, Hashable {
     var enabledAt: Double?
     var origin: String?
     var detachedAt: Double?
+    /// "Available on all my devices" (docs/ACCOUNT-ACCESS.md). nil = the default: on for a Space on a remote server,
+    /// off for a local folder (`Space.accountAccessDefault`).
+    var accountAccess: Bool?
 
     var isOwnedHere: Bool { origin != "remote" }
     var dict: [String: Any] {
@@ -106,6 +115,7 @@ struct SpaceSync: Codable, Hashable {
         if let enabledAt { d["enabledAt"] = enabledAt }
         if let origin { d["origin"] = origin }
         if let detachedAt { d["detachedAt"] = detachedAt }
+        if let accountAccess { d["accountAccess"] = accountAccess }
         return d
     }
 }

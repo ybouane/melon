@@ -393,8 +393,16 @@ final class CloudSync: ObservableObject {
             if let v = s.folder?.ssh { d["ssh"] = v }
             // The server running the Space, inside the encrypted record (Melon Cloud's share no longer names it). A copy
             // keeps what its owner wrote.
+            let prior = Self.object(state.base["spaces/\(s.id)"]?.data)
             if s.sync?.isOwnedHere != false, let env = serverIds[s.id] { d["environmentId"] = env }
-            else if let env = Self.object(state.base["spaces/\(s.id)"]?.data)?["environmentId"] as? String { d["environmentId"] = env }
+            else if let env = prior?["environmentId"] as? String { d["environmentId"] = env }
+            // Account access (docs/ACCOUNT-ACCESS.md §5): always explicit (the record's environment kind can't tell a
+            // remote Melon Server from a local folder), plus the Space's id on its server (differs for an SSH host).
+            d["access"] = ["account": Self.accountAccess(s, record: prior)]
+            if s.sync?.isOwnedHere != false {
+                if d["environmentId"] != nil { d["serverSpaceId"] = s.isOnRemoteServer ? (s.folder?.remoteSpaceId ?? prior?["serverSpaceId"] as? String) : s.id }
+            } else if let v = prior?["serverSpaceId"] as? String { d["serverSpaceId"] = v }
+            if d["serverSpaceId"] == nil { d.removeValue(forKey: "serverSpaceId") }
             out["spaces/\(s.id)"] = Self.canonical(d)
         }
 
@@ -471,6 +479,15 @@ final class CloudSync: ObservableObject {
             }
         }
         return out
+    }
+
+    /// "Available on all my devices" for a Space's record: the model's explicit value, else what the record says (a copy
+    /// follows its owner, and the phone may have changed it), else the default for where it runs.
+    static func accountAccess(_ s: Space, record: [String: Any]?) -> Bool {
+        if let v = s.sync?.accountAccess { return v }
+        if let v = (record?["access"] as? [String: Any])?["account"] as? Bool { return v }
+        if s.sync?.isOwnedHere == false { return (record?["environment"] as? [String: Any])?["kind"] as? String == "ssh" }
+        return s.isOnRemoteServer
     }
 
     /// Order values for `keys` in their on-screen order, reusing the agreed value wherever it's still in order so a move
@@ -556,17 +573,22 @@ final class CloudSync: ObservableObject {
                         if let v, v != cur { patch[k] = v }
                     }
                     if !patch.isEmpty { model.updateSpace(c.id, patch) }
+                    applyAccess(s, record: d)
                 } else {
                     // A project folder only binds when that path exists on this device.
                     let path = (d["folderPath"] as? String).flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
                     // A copy of a Space another device owns: synced, but never this computer's to share or revoke.
                     let mine = (d["ownerDeviceId"] as? String).map { $0 == me } ?? false
-                    let sync = SpaceSync(enabled: true, ownerDeviceId: d["ownerDeviceId"] as? String,
+                    var sync = SpaceSync(enabled: true, ownerDeviceId: d["ownerDeviceId"] as? String,
                                          enabledAt: Date().timeIntervalSince1970 * 1000, origin: mine ? "local" : "remote")
+                    sync.accountAccess = (d["access"] as? [String: Any])?["account"] as? Bool
                     syncOverride[c.id] = true
-                    model.createSpace(id: c.id, name: d["name"] as? String ?? "Space", folder: path, icon: d["icon"] as? String,
+                    // Available on all my devices: the copy runs on its server directly (account access), no grant needed.
+                    let binding = mine ? nil : Self.accountBinding(c.id, record: d)
+                    model.createSpace(id: c.id, name: d["name"] as? String ?? "Space", folder: binding == nil ? path : nil, icon: d["icon"] as? String,
                                       accent: d["accent"] as? String, accent2: d["accent2"] as? String,
-                                      background: d["background"] as? String, ssh: path == nil ? nil : d["ssh"] as? String, sync: sync)
+                                      background: d["background"] as? String, ssh: path == nil ? nil : d["ssh"] as? String, sync: sync,
+                                      folderBinding: binding)
                 }
             } else if model.spaces.count > 1, model.spaces.contains(where: { $0.id == c.id }) {
                 for t in browser.tabs where t.spaceId == c.id { browser.closeTab(t.id, force: true) }
@@ -606,6 +628,30 @@ final class CloudSync: ObservableObject {
         for t in browser.tabs { if let o = baseOrder("tabs/\(t.id.uuidString)") { tabOrder[t.id] = o } }
         for f in browser.folders { if let o = baseOrder("folders/\(f.id.uuidString)") { folderOrder[f.id] = o } }
         browser.applySyncedOrder(tabOrder: tabOrder, folderOrder: folderOrder)
+    }
+
+    /// The folder a copy gets when its Space is available on all the account's devices: on its server, by server id.
+    static func accountBinding(_ spaceId: String, record d: [String: Any]) -> [String: Any]? {
+        guard (d["access"] as? [String: Any])?["account"] as? Bool == true,
+              let env = d["environmentId"] as? String, env.hasPrefix("ms2_") else { return nil }
+        return ["path": d["folderPath"] as? String ?? "~", "environmentId": env, "remoteSpaceId": d["serverSpaceId"] as? String ?? spaceId]
+    }
+
+    /// A pulled Space record changed "Available on all my devices" (another device, or the phone): take it into the model
+    /// (the Core then applies it to the server: as credential holder here, or narrowing as any device). A copy also binds
+    /// to (or leaves) its server.
+    private func applyAccess(_ s: Space, record d: [String: Any]) {
+        guard let model, let v = (d["access"] as? [String: Any])?["account"] as? Bool else { return }
+        if v != s.accountAccessOn || s.sync?.accountAccess == nil {
+            var sync = s.sync ?? SpaceSync(enabled: true)
+            if sync.accountAccess != v { sync.accountAccess = v; model.updateSpace(s.id, ["sync": sync.dict]) }
+        }
+        guard s.sync?.isOwnedHere == false else { return }
+        if let b = Self.accountBinding(s.id, record: d) {
+            if s.folder?.environmentId == nil { model.updateSpace(s.id, ["folder": b]) }
+        } else if !v, let env = s.folder?.environmentId, env == d["environmentId"] as? String {
+            model.updateSpace(s.id, ["folder": NSNull()])     // no longer reachable from here: signed out of that server
+        }
     }
 
     // MARK: Per-Space sync + sharing
@@ -659,10 +705,11 @@ final class CloudSync: ObservableObject {
     enum StopMode { case keepCopies, removeEverywhere, detachHere }
 
     /// Undo a Space's opt-out (this computer becomes its owner) — clearing the Space editor's "Don't sync this Space".
-    func enableSync(_ spaceId: String) {
+    func enableSync(_ spaceId: String, accountAccess: Bool? = nil) {
         guard let model else { return }
-        let sync = SpaceSync(enabled: true, ownerDeviceId: CloudAccount.shared.session?.deviceId,
+        var sync = SpaceSync(enabled: true, ownerDeviceId: CloudAccount.shared.session?.deviceId,
                              enabledAt: Date().timeIntervalSince1970 * 1000, origin: "local")
+        sync.accountAccess = accountAccess ?? model.spaces.first(where: { $0.id == spaceId })?.sync?.accountAccess
         objectWillChange.send()
         syncOverride[spaceId] = true
         model.updateSpace(spaceId, ["sync": sync.dict])
@@ -941,12 +988,16 @@ final class CloudSync: ObservableObject {
             s.isSynced && s.sync?.isOwnedHere != false && s.folder?.environmentId == nil && s.folder?.ssh == nil
         }
         let dk = keyring?.discoveryKey
-        let stamp = "\(publishLocal)|\(token)|\(dk.map { B64U.encode(Data(SHA256.hash(data: Data($0.utf8)))) } ?? "-")"
+        let access = await accountAccessKeys()
+        let accessStamp = access.map { a in "\(a.epoch):" + (a.keys.keys.sorted().joined(separator: ",")) } ?? "-"
+        let stamp = "\(publishLocal)|\(token)|\(dk.map { B64U.encode(Data(SHA256.hash(data: Data($0.utf8)))) } ?? "-")|\(accessStamp)"
         if stamp == handedSession { return }
         var p: [String: Any] = ["url": base.absoluteString, "accessToken": token, "version": CloudConfig.appVersion, "publishLocal": publishLocal]
         if let k = CloudConfig.buildKey { p["buildKey"] = k }
         // The account's discovery key, so this Mac's server seals the addresses it publishes and others' open (§6).
         if let dk { p["discoveryKey"] = dk }
+        // Account access: one derived key per server (never the keyring), at the keyring's current epoch.
+        if let access { p["accountAccess"] = ["epoch": access.epoch, "keys": access.keys] }
         do {
             _ = try await client.callRaw("remote.cloudSession", params: p, timeout: 60)
             handedSession = stamp
@@ -955,6 +1006,24 @@ final class CloudSync: ObservableObject {
         }
     }
     private var handedSession: String?
+
+    /// The account access key seeds (docs/ACCOUNT-ACCESS.md §2) of every server a synced Space here runs on, plus this
+    /// Mac's own: what the Core needs to prove itself to them and, where it holds credentials, to set their access key.
+    private func accountAccessKeys() async -> (epoch: Int, keys: [String: String])? {
+        guard let keyring, let model else { return nil }
+        var ids = Set<String>()
+        if let own = await serverId(forSpace: "") { ids.insert(own) }
+        for s in model.spaces where s.isSynced {
+            if let e = serverIds[s.id] { ids.insert(e) }
+            if let e = s.folder?.environmentId, e.hasPrefix("ms2_") { ids.insert(e) }
+            if let e = Self.object(state.base["spaces/\(s.id)"]?.data)?["environmentId"] as? String, e.hasPrefix("ms2_") { ids.insert(e) }
+        }
+        var keys: [String: String] = [:]
+        for id in ids where id.hasPrefix("ms2_") {
+            if let k = Vault.accountAccessKey(keyring, serverId: id) { keys[id] = B64U.encode(k.rawRepresentation) }
+        }
+        return keys.isEmpty ? nil : (keyring.epoch, keys)
+    }
 
     /// Register this device's keys with the account so the owner of a synced Space can seal a grant to it
     /// (`PUT /v1/account/device-key {publicKey, encPublicKey, clientId}`, from the Core's `remote.deviceIdentity`).

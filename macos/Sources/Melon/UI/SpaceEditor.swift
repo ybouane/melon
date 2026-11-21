@@ -65,7 +65,7 @@ enum SpaceEditor {
             onLivePreview: { hex, hex2, background in
                 if let id = space?.id ?? model.activeSpaceId { model.previewAccent(id, hex, hex2: hex2, background: background) }
             },
-            onSave: { name, icon, accent, hex2, background, folder, ssh, profileId, importExtensions, sync in
+            onSave: { name, icon, accent, hex2, background, folder, ssh, profileId, importExtensions, sync, accountAccess in
                 if let space {
                     var patch: [String: Any] = ["name": name, "accent": accent, "icon": icon,
                                                 "accent2": hex2 ?? NSNull(), "background": background ?? NSNull()]
@@ -80,9 +80,15 @@ enum SpaceEditor {
                     model.updateSpace(space.id, patch)
                     model.showSavedIcon(space.id, icon)
                     switch sync {
-                    case .enable: CloudSync.shared.enableSync(space.id)
+                    case .enable: CloudSync.shared.enableSync(space.id, accountAccess: accountAccess)
                     case .stop(let mode): CloudSync.shared.stopSync(space.id, mode: mode)
-                    case .unchanged, .optOutNew: break
+                    case .unchanged, .optOutNew:
+                        // "Available on all my devices" changed: the Core applies it to the Space's server.
+                        if let accountAccess, accountAccess != space.accountAccessOn || space.sync?.accountAccess == nil {
+                            var s = space.sync ?? SpaceSync(enabled: true)
+                            s.accountAccess = accountAccess
+                            model.updateSpace(space.id, ["sync": s.dict])
+                        }
                     }
                     // Existing space: the profileId is already resolved (own == the space id), so import now.
                     if importExtensions, let pid = profileId ?? (space.profileId.isEmpty ? nil : space.profileId) {
@@ -92,7 +98,8 @@ enum SpaceEditor {
                     // A new Space syncs by default; one created with "Don't sync this Space" starts opted out.
                     model.createSpace(name: name, folder: folder, icon: icon, accent: accent, accent2: hex2, background: background, ssh: ssh,
                                       profileId: profileId, importExtensionsFromDefault: importExtensions,
-                                      sync: sync == .optOutNew ? SpaceSync(enabled: false) : nil,
+                                      sync: sync == .optOutNew ? SpaceSync(enabled: false)
+                                          : accountAccess.map { var s = SpaceSync(enabled: true); s.accountAccess = $0; return s },
                                       created: { made in created?(made) })
                 }
                 model.endLivePreview()
@@ -207,7 +214,7 @@ private struct SpaceEditorView: View {
     let space: Space?
     @ObservedObject var model: AppModel
     var onLivePreview: (_ hex: String, _ hex2: String?, _ background: String?) -> Void
-    var onSave: (_ name: String, _ icon: String, _ accent: String, _ hex2: String?, _ background: String?, _ folder: String?, _ ssh: String?, _ profileId: String?, _ importExtensions: Bool, _ sync: SpaceSyncChange) -> Void
+    var onSave: (_ name: String, _ icon: String, _ accent: String, _ hex2: String?, _ background: String?, _ folder: String?, _ ssh: String?, _ profileId: String?, _ importExtensions: Bool, _ sync: SpaceSyncChange, _ accountAccess: Bool?) -> Void
     var onCancel: () -> Void
 
     /// Whether this Space syncs: the inverse of "Don't sync this Space". New Spaces sync.
@@ -215,6 +222,8 @@ private struct SpaceEditorView: View {
     /// The answer to "Stop syncing?" (applied on Save, like every other field).
     @State private var stopMode: CloudSync.StopMode?
     @State private var confirmingStop = false
+    /// "Available on all my devices", when the person set it here; nil follows the default (on for a remote server).
+    @State private var accountOverride: Bool?
     @ObservedObject private var account = CloudAccount.shared
     @ObservedObject private var subDialog = SpaceSubDialogState.shared
     @FocusState private var nameFocused: Bool
@@ -242,8 +251,9 @@ private struct SpaceEditorView: View {
     @State private var bg: SpaceBackground
 
     init(space: Space?, model: AppModel, onLivePreview: @escaping (String, String?, String?) -> Void,
-         onSave: @escaping (String, String, String, String?, String?, String?, String?, String?, Bool, SpaceSyncChange) -> Void, onCancel: @escaping () -> Void) {
+         onSave: @escaping (String, String, String, String?, String?, String?, String?, String?, Bool, SpaceSyncChange, Bool?) -> Void, onCancel: @escaping () -> Void) {
         _syncOn = State(initialValue: space?.isSynced ?? true)
+        _accountOverride = State(initialValue: space?.sync?.accountAccess)
         _hex2 = State(initialValue: space?.accent2?.replacingOccurrences(of: "#", with: ""))
         // A new Space starts as Glass (the Settings default's tone and amounts); an existing one shows its own.
         _bg = State(initialValue: SpaceBackground(raw: space?.background) ?? {
@@ -347,7 +357,8 @@ private struct SpaceEditorView: View {
                     if profileId == "__own__" { pid = space?.id ?? "__own__" }
                     else if profileId.isEmpty { pid = defaultProfileId }
                     else { pid = profileId }
-                    onSave(nm, icon, accentHex, hex2, bg.raw, f.folder, f.ssh, pid, importExt && profileIsScoped, syncChange)
+                    onSave(nm, icon, accentHex, hex2, bg.raw, f.folder, f.ssh, pid, importExt && profileIsScoped, syncChange,
+                           syncOn ? accountOverride : nil)
                 } label: { Text(space == nil ? "Create Space" : "Save").frame(minWidth: 96) }
                     .buttonStyle(SoftButton(prominent: true)).keyboardShortcut(.defaultAction)
             }
@@ -498,6 +509,36 @@ private struct SpaceEditorView: View {
             Text(syncFootnote(signedIn: signedIn))
                 .font(.system(size: 11.5)).foregroundStyle(DialogTheme.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if syncOn { accountAccessRow }
+        }
+    }
+
+    /// Where the Space runs as edited now: a remote server (SSH host or Melon Server environment) or this Mac.
+    private var runsOnRemoteServer: Bool {
+        if isRemote { return !sshHost.isEmpty }
+        // A Melon Server environment paired without SSH, location unchanged.
+        return space?.folder?.environmentId != nil && space?.folder?.ssh == nil && folder == (space?.folder?.path ?? "")
+    }
+    /// "Available on all my devices" (docs/ACCOUNT-ACCESS.md §1): on by default for a remote server, off for a local folder.
+    private var accountOn: Bool { accountOverride ?? runsOnRemoteServer }
+
+    private var accountAccessRow: some View {
+        DialogCard {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "laptopcomputer.and.iphone").font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(DialogTheme.secondary).frame(width: 18).padding(.top, 1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Available on all my devices").font(.system(size: 13)).foregroundStyle(DialogTheme.text)
+                    Text("Any device signed in to your Melon account can open its terminals, agents and files.")
+                        .font(.system(size: 11.5)).foregroundStyle(DialogTheme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Toggle("", isOn: Binding(get: { accountOn }, set: { accountOverride = $0 }))
+                    .toggleStyle(.switch).controlSize(.small).labelsHidden()
+                    .accessibilityLabel("Available on all my devices")
+            }
+            .padding(.horizontal, 12).padding(.vertical, 10)
         }
     }
 

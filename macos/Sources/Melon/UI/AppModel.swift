@@ -268,7 +268,7 @@ final class AppModel: ObservableObject {
 
     func createSpace(id: String? = nil, name: String, folder: String?, icon: String? = nil, accent: String? = nil, accent2: String? = nil, background: String? = nil, ssh: String? = nil,
                      profileId: String? = nil, importExtensionsFromDefault: Bool = false, sync: SpaceSync? = nil,
-                     created: ((Space) -> Void)? = nil) {
+                     folderBinding: [String: Any]? = nil, created: ((Space) -> Void)? = nil) {
         var params: [String: Any] = ["name": name]
         if let sync { params["sync"] = sync.dict }
         if let id { params["id"] = id }
@@ -277,6 +277,8 @@ final class AppModel: ObservableObject {
             if let ssh, !ssh.isEmpty { fb["ssh"] = ssh }
             params["folder"] = fb
         }
+        // A whole binding (a synced copy that runs on its server through account access).
+        if let folderBinding { params["folder"] = folderBinding }
         if let icon, !icon.isEmpty { params["icon"] = icon }
         if let accent, !accent.isEmpty { params["accent"] = accent }
         if let accent2, !accent2.isEmpty { params["accent2"] = accent2 }

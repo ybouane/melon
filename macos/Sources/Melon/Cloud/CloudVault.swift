@@ -673,13 +673,19 @@ final class CloudVault: ObservableObject {
     // MARK: Rotation
 
     /// This Mac signed another device out: a new account key for everyone else.
-    func deviceRemoved(_ id: String) async {
+    func deviceRemoved(_ id: String, publicKey: String? = nil) async {
         guard let k = keyring else { return }
         updateMeta { $0.holders.removeAll { $0 == id } }
         do { try await rotate(k.rotated(), removed: id) }
         catch {
             Log.warn("rotate the sync key", error)
             notice = "Couldn't change the sync key after signing the device out: \(error.localizedDescription)"
+        }
+        // Account access (docs/ACCOUNT-ACCESS.md §4): the new epoch's key reaches the servers with the next cloud session
+        // (the Core pushes it where this Mac holds credentials); its device row is revoked there too, queued when offline.
+        if let publicKey {
+            do { _ = try await MelonClient().callRaw("remote.accountDeviceRemoved", params: ["edPub": publicKey], timeout: 60) }
+            catch { Log.warn("revoke the removed device on its servers", error) }
         }
     }
 

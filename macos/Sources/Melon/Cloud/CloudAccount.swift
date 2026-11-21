@@ -107,10 +107,13 @@ final class CloudAccount: ObservableObject {
     func signOutDevice(_ id: String) {
         Task {
             do {
+                // Its device key, read before it's gone: its access to the account's servers is revoked there too.
+                let acct = try? await CloudClient.shared.json("GET", "/v1/account", auth: true)
+                let publicKey = (acct?["devices"] as? [[String: Any]])?.first { $0["id"] as? String == id }?["publicKey"] as? String
                 _ = try await CloudClient.shared.call("DELETE", "/v1/account/devices/\(id)", auth: true)
                 devices.removeAll { $0.id == id }
                 // It may hold the sync key: everyone else moves to a new one it doesn't have.
-                await CloudVault.shared.deviceRemoved(id)
+                await CloudVault.shared.deviceRemoved(id, publicKey: publicKey)
             } catch { self.error = error.localizedDescription }
         }
     }
