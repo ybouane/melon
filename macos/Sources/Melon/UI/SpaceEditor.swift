@@ -872,6 +872,9 @@ private struct EmojiCaptureField: NSViewRepresentable {
         context.coordinator.lastTrigger = trigger
         // Defer so the field is in a window; focus it, then open the palette so the emoji lands here.
         DispatchQueue.main.async {
+            // The editor floats (.floating); the Emoji & Symbols picker opens at normal level, i.e. BEHIND it, so the
+            // button seemed to do nothing. As a child of the browser window the editor stays in front of it at .normal.
+            if let w = nsView.window, w.level != .normal { w.level = .normal }
             nsView.window?.makeFirstResponder(nsView)
             NSApp.orderFrontCharacterPalette(nsView)
         }
