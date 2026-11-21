@@ -805,6 +805,38 @@ class MelonPermissionPrompt : public permissions::PermissionPrompt {
   std::string request_id_;
 };
 
+// The prompt for Melon's OWN tool views (melon://terminal, editor, …): trusted UI never asks itself, so every request
+// is accepted on the next task. Their PermissionRequestManager is set to auto-accept, but in this Chromium the manager
+// still builds a prompt view first; without a factory that was Chrome's Views bubble, which anchors to a Browser window
+// Mode B doesn't have and crashed (pasting into a terminal asks for clipboard-read).
+class MelonTrustedPrompt : public permissions::PermissionPrompt {
+ public:
+  static std::unique_ptr<permissions::PermissionPrompt> Create(content::WebContents*, Delegate* delegate) {
+    return std::make_unique<MelonTrustedPrompt>(delegate);
+  }
+  explicit MelonTrustedPrompt(Delegate* delegate) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(
+                       [](base::WeakPtr<Delegate> d) {
+                         if (d) {
+                           d->Accept(PromptOptions(std::monostate{}));
+                         }
+                       },
+                       delegate->GetWeakPtr()));
+  }
+  bool UpdateAnchor() override { return true; }
+  TabSwitchingBehavior GetTabSwitchingBehavior() override { return TabSwitchingBehavior::kKeepPromptAlive; }
+  permissions::PermissionPromptDisposition GetPromptDisposition() const override {
+    return permissions::PermissionPromptDisposition::ANCHORED_BUBBLE;
+  }
+  bool IsAskPrompt() const override { return true; }
+  std::optional<gfx::Rect> GetViewBoundsInScreen() const override { return std::nullopt; }
+  std::vector<permissions::ElementAnchoredBubbleVariant> GetPromptVariants() const override { return {}; }
+  std::optional<permissions::feature_params::PermissionElementPromptPosition> GetPromptPosition() const override {
+    return std::nullopt;
+  }
+};
+
 // Resolve a pending permission request by its opaque id. Returns false if the request is gone
 // (already decided, or its tab navigated/closed).
 inline bool RespondToPermission(const std::string& request_id, bool allow) {
@@ -6518,6 +6550,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     permissions::PermissionRequestManager::CreateForWebContents(raw);
     if (auto* prm = permissions::PermissionRequestManager::FromWebContents(raw)) {
       prm->set_auto_response_for_test(permissions::PermissionRequestManager::ACCEPT_ALL);
+      prm->set_view_factory_for_testing(base::BindRepeating(&melon::MelonTrustedPrompt::Create));
     }
   }
 
@@ -6576,8 +6609,14 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     }
     tab->contents_ref = raw;
   } else {
-    // No host Browser (creation disallowed) — fall back to bare so the tab still renders.
+    // No host Browser (creation disallowed) — fall back to bare so the tab still renders. Its permission requests must
+    // never reach Chrome's Views bubble either.
     raw->SetDelegate(tab->delegate.get());
+    if (auto* prm = permissions::PermissionRequestManager::FromWebContents(raw)) {
+      prm->set_view_factory_for_testing(
+          isInternal ? base::BindRepeating(&melon::MelonTrustedPrompt::Create)
+                     : base::BindRepeating(&melon::MelonPermissionPrompt::Create));
+    }
     tab->web_contents = std::move(contents);
   }
 
