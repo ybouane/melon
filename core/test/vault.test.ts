@@ -25,6 +25,8 @@ import {
   sealRecovery,
   recoveryKeyPair,
   withNewRecovery,
+  accountAccessKey,
+  accountProofMessage,
   type Keyring,
 } from "../src/secure/vault.js";
 
@@ -135,6 +137,7 @@ function makeVectors() {
       sealed: sealEnvelope(keyring, "dev_phone", recipient.publicKey),
     },
     recovery: { recoveryKey: recoveryKey.toString("base64url"), publicKey: keyring.recoveryPublicKey, box: sealRecovery(keyring) },
+    accountAccess: { serverId: "ms2_vectorsvectorsvectorsvectors", epoch: 2, publicKey: accountAccessKey(keyring, "ms2_vectorsvectorsvectorsvectors")!.publicKey, epoch1PublicKey: accountAccessKey(keyring, "ms2_vectorsvectorsvectorsvectors", 1)!.publicKey },
     lease: { serverId: "ms2_vectorsvectorsvectorsvectors", generation: 7, urls: [{ kind: "tunnel", url: "wss://x-y.trycloudflare.com" }], nonce: b(12, 10).toString("base64url") },
   };
 }
@@ -160,6 +163,8 @@ test("shared vectors match (deterministic parts) and open (envelope)", () => {
   const lk = leaseKey(Buffer.from(k.discoveryKey, "base64url"), v.lease.serverId);
   assert.equal(lk.toString("base64url"), v.lease.leaseKey);
   assert.deepEqual(sealLeaseUrls(lk, v.lease.serverId, v.lease.generation, v.lease.urls, Buffer.from(v.lease.nonce, "base64url")), v.lease.box);
+  assert.equal(accountAccessKey(k, v.accountAccess.serverId)!.publicKey, v.accountAccess.publicKey);
+  assert.equal(accountAccessKey(k, v.accountAccess.serverId, 1)!.publicKey, v.accountAccess.epoch1PublicKey);
 });
 
 test("sealed leases: the cloud gets no addresses, a device with the key gets a lease that verifies; a forged box doesn't", async () => {
@@ -183,4 +188,20 @@ test("sealed leases: the cloud gets no addresses, a device with the key gets a l
   assert.equal(openSealedLease(evil, key), null);
   // Forged urls next to a genuine box: refused, the urls must be exactly what the box opens to.
   assert.equal(checkLease({ ...sealed, urls: [{ kind: "tunnel", url: "wss://evil.trycloudflare.com" }] }, ed.publicKey, undefined, Date.now(), key).ok, false);
+});
+
+test("account access key: every device derives the same key per server and epoch; a removed device can't derive the next one", async () => {
+  const { verifyMessage } = await import("../src/remote/crypto.js");
+  const k = newKeyring("acc_1", randomBytes(32));
+  const a = accountAccessKey(k, "ms2_a")!;
+  assert.equal(a.publicKey, accountAccessKey(JSON.parse(JSON.stringify(k)), "ms2_a")!.publicKey, "deterministic");
+  assert.notEqual(a.publicKey, accountAccessKey(k, "ms2_b")!.publicKey, "per server");
+  const h2 = randomBytes(32);
+  const sig = a.sign(accountProofMessage(h2, "devKey"));
+  assert.ok(verifyMessage(a.publicKey, accountProofMessage(h2, "devKey"), sig));
+  assert.ok(!verifyMessage(a.publicKey, accountProofMessage(h2, "otherDev"), sig), "bound to the device key");
+  assert.ok(!verifyMessage(a.publicKey, accountProofMessage(randomBytes(32), "devKey"), sig), "bound to the handshake");
+  const k2 = rotate(k);
+  assert.notEqual(accountAccessKey(k2, "ms2_a")!.publicKey, a.publicKey, "a new epoch, a new key");
+  assert.equal(accountAccessKey(k, "ms2_a", 2), null, "the old keyring can't derive epoch 2");
 });

@@ -184,6 +184,21 @@ public enum Vault {
         Crypto.hkdf(ikm: ikm, salt: salt, info: Data(info.utf8), len: n)
     }
 
+    // MARK: Account access (docs/ACCOUNT-ACCESS.md)
+
+    /// The account access key for one server at one epoch: Ed25519 from seed `HKDF(AK[e], "access\n" ‖ serverId)`. Every
+    /// device of the account derives the same key; the server stores its public key and admits a device that signs its
+    /// handshake with it. nil when the keyring lacks that epoch.
+    public static func accountAccessKey(_ keyring: Keyring, serverId: String, epoch: Int? = nil) -> Curve25519.Signing.PrivateKey? {
+        guard let ak = keyring.accountKey(epoch: epoch ?? keyring.epoch) else { return nil }
+        return try? Curve25519.Signing.PrivateKey(rawRepresentation: hkdf(ak, "access\n\(serverId)"))
+    }
+
+    /// What an account device signs in ClientHello: `"melon-account-access/1\n" ‖ h2 ‖ edPub` (edPub as its b64u text).
+    public static func accountProofMessage(h2: Data, edPub: String) -> Data {
+        Data("melon-account-access/1\n".utf8) + h2 + Data(edPub.utf8)
+    }
+
     // MARK: Records
 
     static func recordAad(_ collection: String, _ id: String, _ e: Int) -> Data {

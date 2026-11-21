@@ -53,6 +53,12 @@ final class VaultTests: XCTestCase {
                                            nonce: try b64u(lease["nonce"]?.stringValue))
         XCTAssertEqual(lbox.jsonValue, try lease.obj("box"))
         XCTAssertEqual(Vault.openLeaseUrls(key: lk, serverId: serverId, generation: generation, box: lbox), try lease.obj("urls"))
+
+        let acc = try v.obj("accountAccess")
+        let accServer = try acc.str("serverId")
+        XCTAssertEqual(B64U.encode(try XCTUnwrap(Vault.accountAccessKey(k, serverId: accServer)).publicKey.rawRepresentation), try acc.str("publicKey"))
+        XCTAssertEqual(B64U.encode(try XCTUnwrap(Vault.accountAccessKey(k, serverId: accServer, epoch: 1)).publicKey.rawRepresentation), try acc.str("epoch1PublicKey"))
+        XCTAssertNil(Vault.accountAccessKey(k, serverId: accServer, epoch: 9))
     }
 
     // MARK: Records

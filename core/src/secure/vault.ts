@@ -5,7 +5,7 @@
  * Primitives from Node's crypto (OpenSSL): HKDF-SHA256, HMAC-SHA256, SHA-256, Ed25519; ChaCha20-Poly1305 from aead.ts (OpenSSL,
  * or @noble/ciphers under Bun); HPKE from hpke.ts.
  */
-import { createHash, createHmac, hkdfSync, randomBytes } from "node:crypto";
+import { createHash, createHmac, createPrivateKey, createPublicKey, hkdfSync, randomBytes, sign as nodeSign } from "node:crypto";
 import { chachaOpen, chachaSeal } from "./aead.js";
 import { open as hpkeOpen, seal as hpkeSeal } from "./hpke.js";
 import { canon } from "./session.js";
@@ -182,3 +182,29 @@ export function openLeaseUrls(key: Buffer, serverId: string, generation: number,
     return null;
   }
 }
+
+// ── account access (docs/ACCOUNT-ACCESS.md) ───────────────────────────────────────────────────────────────
+
+/** RFC 8410 PKCS#8 prefix for an Ed25519 private key from its 32-byte seed. */
+const ED25519_PKCS8_PREFIX = Buffer.from("302e020100300506032b657004220420", "hex");
+
+/**
+ * The account access key for one server at one epoch: an Ed25519 key every device of the account can derive from the
+ * keyring (seed = HKDF(AK[e], "access\n" ‖ serverId)). The server stores only its public key and admits a device that signs
+ * its handshake with it. Null when the keyring lacks that epoch.
+ */
+export function accountAccessKey(k: Keyring, serverId: string, epoch = k.epoch): { epoch: number; publicKey: string; sign(m: string | Buffer): string } | null {
+  const ak = k.keys[String(epoch)];
+  if (!ak) return null;
+  const seed = hkdf(Buffer.from(ak, "base64url"), `access\n${serverId}`);
+  const priv = createPrivateKey({ key: Buffer.concat([ED25519_PKCS8_PREFIX, seed]), format: "der", type: "pkcs8" });
+  const spki = createPublicKey(priv).export({ format: "der", type: "spki" });
+  return {
+    epoch,
+    publicKey: Buffer.from(spki.subarray(spki.length - 32)).toString("base64url"),
+    sign: (m) => nodeSign(null, Buffer.from(m), priv).toString("base64url"),
+  };
+}
+
+/** What an account device signs in ClientHello: bound to this handshake (h2) and this device key. */
+export const accountProofMessage = (h2: Buffer, edPub: string): Buffer => Buffer.concat([Buffer.from("melon-account-access/1\n"), h2, Buffer.from(edPub)]);
