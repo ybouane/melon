@@ -73,6 +73,9 @@ export interface SpaceSync {
   origin?: "local" | "remote";
   /** Set when the owner stopped sharing and this copy became independent. */
   detachedAt?: number;
+  /** "Available on all my devices" (docs/ACCOUNT-ACCESS.md): every device of the account may open this Space through its
+   *  server, no grant needed. Absent = the default: on for a Space on a remote server, off for a local folder. */
+  accountAccess?: boolean;
 }
 
 export interface Space {

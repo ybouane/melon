@@ -164,6 +164,25 @@ export interface DeviceInfo {
   approvedBy?: string;
   /** Live secure sessions right now. */
   online?: number;
+  /** Why the row exists (docs/ACCOUNT-ACCESS.md): `ssh` and `local` hold real credentials; `account`, `grant` don't. */
+  basis?: DeviceBasis;
+  /** For `account` rows: the account epoch it last proved. */
+  accountEpoch?: number;
+  /** For `ssh` rows: when it last proved its SSH login (`melon-service auth refresh`). */
+  sshProvenAt?: number;
+}
+
+export type DeviceBasis = "ssh" | "account" | "grant" | "local";
+
+/** A server's account access: every device of the account (holding the keyring) may open these Spaces. */
+export interface AccountAccessInfo {
+  epoch: number;
+  /** Ed25519 public key derived from the account key of `epoch` for this server. */
+  accessPub: string;
+  /** Server Space ids. */
+  spaces: string[];
+  setBy: string;
+  setAt: number;
 }
 
 /** A device waiting for approval (it used a valid invitation; an authorized device must accept or deny it). */

@@ -38,6 +38,8 @@ import type {
   TerminalSession,
 } from "@melon/types";
 import type {
+  AccountAccessInfo,
+  DeviceBasis,
   DeviceInfo,
   EnvironmentSummary,
   Invitation,
@@ -334,7 +336,19 @@ export interface RpcMethods {
   /** Local shell only: the app's Melon Cloud session (official builds). Enables cloud discovery of servers and, while a
    *  synced Space uses them, registering and publishing their addresses. `null` = signed out / sync off. */
   "remote.cloudSession": {
-    params: { url: string; accessToken: string; version: string; buildKey?: string; publishLocal: boolean; discoveryKey?: string } | { signedOut: true };
+    params:
+      | {
+          url: string;
+          accessToken: string;
+          version: string;
+          buildKey?: string;
+          publishLocal: boolean;
+          discoveryKey?: string;
+          /** Account access (docs/ACCOUNT-ACCESS.md): the account access key SEED (32 bytes, b64u) of each server this
+           *  device may need, at the keyring's current epoch. Never the keyring itself. */
+          accountAccess?: { epoch: number; keys: Record<string, string> };
+        }
+      | { signedOut: true };
     result: { discovery: boolean; publishing: string[] };
   };
 
@@ -351,6 +365,9 @@ export interface RpcMethods {
   "vault.signEnvelope": { params: { accountId: string; deviceId: string; epoch: number; sealed: string; issuer: string }; result: { sig: string } };
   /** This installation's device identity (public parts): what the shell registers with Melon Cloud. */
   "remote.deviceIdentity": { params: Record<string, never>; result: { clientId: string; publicKey: string; encPublicKey: string; name: string; regenerated?: { previousPublicKey: string; at: number } } };
+  /** A device was removed from the account (vault rotation): revoke its key on every server this device can manage,
+   *  queued for servers that can't be reached now. Local shell only. */
+  "remote.accountDeviceRemoved": { params: { edPub: string }; result: { revoked: string[]; pending: string[] } };
   "remote.pendingRevocations": {
     params: Record<string, never>;
     result: { environmentId: string; name: string; spaceId: string; edPub?: string; at: number }[];
@@ -374,6 +391,13 @@ export interface RpcMethods {
   /** Remove a Space from the given devices (every Space-restricted device when omitted). A device left with no
    *  Space is revoked; affected sessions close at once. */
   "remote.revokeSpaceAccess": { params: { spaceId: string; deviceIds?: string[] }; result: { revoked: string[] } };
+
+  // ── account access (docs/ACCOUNT-ACCESS.md): any device may read; credential holders set, others only narrow ──
+  "account.access.get": { params: Record<string, never>; result: { access: AccountAccessInfo | null; caller: { basis: DeviceBasis; credential: boolean } } };
+  "account.access.set": { params: { epoch: number; accessPub: string; spaces: string[] }; result: { access: AccountAccessInfo | null } };
+  /** Narrowing that can't widen by construction: take these Spaces out (the last one out turns it off). Any device. */
+  "account.access.remove": { params: { spaces: string[] }; result: { access: AccountAccessInfo | null } };
+  "account.access.clear": { params: Record<string, never>; result: { access: null } };
 
   // ── device authorization (the server is the only authority; needs the `devices` permission) ──────────
   "devices.list": { params: Record<string, never>; result: DeviceInfo[] };
