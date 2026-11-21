@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Melon's Settings: a floating dialog over the browser window in the Space editor's style, with the panes in a
 /// sidebar. Every change applies right away, so a click on the window behind simply closes it. The full Chromium
@@ -255,42 +256,144 @@ private struct GeneralPane: View {
 /// Whether Melon opens links from other apps, with the button to make it so.
 struct DefaultBrowserCard: View {
     @State private var isDefault = DefaultBrowser.isMelon
+    @State private var current = DefaultBrowser.currentName
+    @State private var asking = false
 
     var body: some View {
         DialogSection(title: "Default browser") {
             DialogCard {
                 DialogRow(icon: "link", iconTint: isDefault ? DialogTheme.accent : DialogTheme.secondary,
-                          title: isDefault ? "Melon is your default browser" : "Open links from other apps in Melon") {
+                          title: isDefault ? "Melon is your default browser" : "Make Melon the default browser",
+                          detail: isDefault ? "Links from Mail, Messages and other apps open in Melon."
+                              : "Links from other apps open in \(current ?? "another browser") now. macOS asks you to confirm.") {
                     if isDefault {
                         Image(systemName: "checkmark.circle.fill").foregroundStyle(DialogTheme.accent).font(.system(size: 16))
                     } else {
-                        Button("Make Default") {
-                            DefaultBrowser.makeMelon { ok in isDefault = ok || DefaultBrowser.isMelon }
+                        Button(asking ? "Waiting…" : "Make Default") {
+                            asking = true
+                            DefaultBrowser.makeMelon { _ in asking = false; refresh() }
                         }
+                        .disabled(asking)
                         .buttonStyle(SoftButton(prominent: false))
                     }
                 }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in isDefault = DefaultBrowser.isMelon }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
+    }
+
+    private func refresh() {
+        isDefault = DefaultBrowser.isMelon
+        current = DefaultBrowser.currentName
+    }
+}
+
+/// Where the default browser is set. The live one is NSWorkspace (macOS shows its own confirmation); tests and
+/// `MELON_TEST_DEFAULT_BROWSER_DRYRUN=1` record the calls instead, so the Mac's real default never changes.
+protocol DefaultAppSetting {
+    func defaultApp(forScheme scheme: String) -> URL?
+    func defaultApp(forType type: UTType) -> URL?
+    func setDefault(_ app: URL, scheme: String, done: @escaping (Error?) -> Void)
+    func setDefault(_ app: URL, type: UTType, done: @escaping (Error?) -> Void)
+}
+
+struct LiveDefaultAppSetting: DefaultAppSetting {
+    func defaultApp(forScheme scheme: String) -> URL? {
+        URL(string: "\(scheme)://example.com").flatMap { NSWorkspace.shared.urlForApplication(toOpen: $0) }
+    }
+    func defaultApp(forType type: UTType) -> URL? { NSWorkspace.shared.urlForApplication(toOpen: type) }
+    func setDefault(_ app: URL, scheme: String, done: @escaping (Error?) -> Void) {
+        NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: scheme, completion: done)
+    }
+    func setDefault(_ app: URL, type: UTType, done: @escaping (Error?) -> Void) {
+        NSWorkspace.shared.setDefaultApplication(at: app, toOpen: type, completion: done)
+    }
+}
+
+/// Records what would be set, and answers as if it had been (dry runs and unit tests).
+final class RecordingDefaultAppSetting: DefaultAppSetting {
+    private(set) var calls: [String] = []
+    var schemes: [String: URL] = [:]
+    var types: [String: URL] = [:]
+    var failing: Set<String> = []
+    func defaultApp(forScheme scheme: String) -> URL? { schemes[scheme] }
+    func defaultApp(forType type: UTType) -> URL? { types[type.identifier] }
+    func setDefault(_ app: URL, scheme: String, done: @escaping (Error?) -> Void) {
+        calls.append(scheme)
+        NSLog("[Melon] default browser (dry run): %@ → %@", scheme, app.path)
+        if failing.contains(scheme) { done(CocoaError(.userCancelled)); return }
+        schemes[scheme] = app
+        // macOS's confirmation for http sets https with it.
+        if scheme == "http" { schemes["https"] = app }
+        done(nil)
+    }
+    func setDefault(_ app: URL, type: UTType, done: @escaping (Error?) -> Void) {
+        calls.append(type.identifier)
+        NSLog("[Melon] default browser (dry run): %@ → %@", type.identifier, app.path)
+        if failing.contains(type.identifier) { done(CocoaError(.userCancelled)); return }
+        types[type.identifier] = app
+        done(nil)
     }
 }
 
 /// Asking macOS to make Melon the default browser (macOS confirms it with its own prompt).
 enum DefaultBrowser {
-    static var isMelon: Bool {
-        guard let url = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!) else { return false }
-        return Bundle(url: url)?.bundleIdentifier == Bundle.main.bundleIdentifier
+    @MainActor static var setting: DefaultAppSetting =
+        ProcessInfo.processInfo.environment["MELON_TEST_DEFAULT_BROWSER_DRYRUN"] == "1" ? RecordingDefaultAppSetting() : LiveDefaultAppSetting()
+
+    /// The web schemes and the files a default browser opens.
+    static let schemes = ["http", "https"]
+    static let types: [UTType] = [.html] + (UTType("public.xhtml").map { [$0] } ?? [])
+
+    static func isApp(_ url: URL?, bundleId: String? = Bundle.main.bundleIdentifier) -> Bool {
+        guard let url, let bundleId else { return false }
+        return Bundle(url: url)?.bundleIdentifier == bundleId
     }
 
-    @MainActor static func makeMelon(_ done: @escaping (Bool) -> Void) {
-        let app = Bundle.main.bundleURL
-        NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: "http") { error in
-            DispatchQueue.main.async {
-                Telemetry.shared.track("default_browser_set", ["ok": error == nil])
-                done(error == nil)
+    /// Melon opens both http and https links.
+    @MainActor static var isMelon: Bool { schemes.allSatisfy { isApp(setting.defaultApp(forScheme: $0)) } }
+
+    /// The app links open in now ("Safari"), when it isn't Melon.
+    @MainActor static var currentName: String? {
+        guard let url = setting.defaultApp(forScheme: "https"), !isApp(url) else { return nil }
+        return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+    }
+
+    /// Sets http first (that is the call macOS confirms, and confirming it sets https too), then whatever is still not
+    /// Melon's: https, then HTML files. Stops at the first refusal so a declined prompt never asks again in a row.
+    /// `done(true)` when Melon now opens web links.
+    @MainActor static func makeMelon(app: URL = Bundle.main.bundleURL, bundleId: String? = Bundle.main.bundleIdentifier,
+                                     _ done: @escaping (Bool) -> Void) {
+        let s = setting
+        var steps: [(@escaping (Error?) -> Void) -> Void] = []
+        for scheme in schemes {
+            steps.append { next in
+                if isApp(s.defaultApp(forScheme: scheme), bundleId: bundleId) { next(nil); return }
+                s.setDefault(app, scheme: scheme, done: next)
             }
         }
+        for type in types {
+            steps.append { next in
+                if isApp(s.defaultApp(forType: type), bundleId: bundleId) { next(nil); return }
+                s.setDefault(app, type: type, done: next)
+            }
+        }
+        func run(_ i: Int) {
+            guard i < steps.count else { finish(nil); return }
+            let step = steps[i]
+            step { error in
+                DispatchQueue.main.async {
+                    // Only the web schemes decide; a refused HTML file type still leaves links working.
+                    if let error, i < schemes.count { finish(error) } else { run(i + 1) }
+                }
+            }
+        }
+        func finish(_ error: Error?) {
+            let ok = error == nil && schemes.allSatisfy { isApp(s.defaultApp(forScheme: $0), bundleId: bundleId) }
+            Telemetry.shared.track("default_browser_set", ["ok": ok])
+            done(ok)
+        }
+        run(0)
     }
 }
 

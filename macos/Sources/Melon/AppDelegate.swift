@@ -39,17 +39,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func openExternal(_ urls: [URL]) {
         let urls = urls.filter { ["http", "https", "file"].contains($0.scheme?.lowercased() ?? "") }
         guard !urls.isEmpty else { return }
-        guard browserShown, let wc = MainWindowController.all.first(where: { !$0.isPrivate && $0.window?.isVisible == true }) ?? active else {
+        guard browserShown, let wc = linkTargetWindow else {
             pendingLinks += urls
             return
         }
         NSApp.activate(ignoringOtherApps: true)
+        if wc.window?.isMiniaturized == true { wc.window?.deminiaturize(nil) }
         wc.window?.makeKeyAndOrderFront(nil)
         for url in urls {
             if Prefs.shared.linksInLittleMelon, url.scheme != "file", urls.count == 1 { wc.openLittleArc(url) }
             else { wc.browser.newTab(url: url) }
         }
         Telemetry.shared.track("external_link_open", ["little": Prefs.shared.linksInLittleMelon])
+    }
+
+    /// The window a link from another app opens in: the frontmost normal (not private) browser window — Melon is in
+    /// the background then, so there's no key window to ask — else a minimized one, else any browser window.
+    private var linkTargetWindow: MainWindowController? {
+        let ordered = NSApp.orderedWindows.compactMap { $0.windowController as? MainWindowController }
+        let normal = ordered.filter { !$0.isPrivate }
+        return normal.first(where: { $0.window?.isVisible == true })
+            ?? MainWindowController.all.first(where: { !$0.isPrivate && $0.window?.isMiniaturized == true })
+            ?? normal.first ?? active
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
