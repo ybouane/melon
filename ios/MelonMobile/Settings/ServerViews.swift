@@ -12,7 +12,7 @@ enum ServerList {
         if model.isDemo { return DemoServers.status(server.id) }
         if server.keyChanged { return .keyChanged }
         if server.needsPairing { return .needsPairing }
-        return model.services?.environments.environmentStatuses[server.id] ?? .offline("Not connected")
+        return model.services?.environments.environmentStatuses[server.id] ?? .notConnected
     }
 }
 

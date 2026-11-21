@@ -313,7 +313,10 @@ public final class SyncVault {
 // MARK: - Environments
 
 public enum EnvironmentStatus: Equatable, Sendable {
-    case notShared                      // Space has no active share
+    /// This phone has no way into the Space's server: not available to all the account's devices, no share, no grant.
+    case notShared
+    /// The phone can open the Space (account access, a grant, a pinned server) and hasn't connected yet.
+    case notConnected
     case requestingAccess               // grant pending on the owner computer
     case connecting
     case connected(route: Route.Kind)
@@ -366,6 +369,8 @@ public final class EnvironmentHub {
     public internal(set) var environmentStatuses: [String: EnvironmentStatus] = [:]
     /// Every paired server, by name.
     public internal(set) var servers: [PairedServer] = []
+    /// Server names by server id: the pinned servers' and the account's registrations in Melon Cloud (`GET /v1/servers`).
+    public internal(set) var serverNames: [String: String] = [:]
     /// This phone's identity fingerprint, and its first three groups (what an approval prompt shows).
     public internal(set) var deviceFingerprint = ""
     public internal(set) var deviceFingerprintWords = ""
@@ -374,7 +379,17 @@ public final class EnvironmentHub {
 
     public init() {}
 
-    public func status(for spaceId: String) -> EnvironmentStatus { statuses[spaceId] ?? .notShared }
+    /// The Space's live status, else what it is before connecting: `.notConnected` when the phone can open it, else
+    /// `.notShared`. A stored `.notShared` is looked at again (access may have been turned on since).
+    public func status(for spaceId: String) -> EnvironmentStatus {
+        if let s = statuses[spaceId], s != .notShared { return s }
+        return impl?.idleStatus(spaceId: spaceId) ?? statuses[spaceId] ?? .notShared
+    }
+
+    /// Where the Space runs: its server (by the name this phone knows for it) or its owner computer.
+    public func place(of space: SyncedSpace, ownerName: String?) -> SpacePlace {
+        SpacePlace.of(space, ownerName: ownerName, serverName: space.serverId.flatMap { serverNames[$0] })
+    }
 
     /// The live session for a Space's environment: requests access if needed, connects over the best route, resumes events.
     public func session(for spaceId: String) async throws -> RemoteSession {
@@ -414,6 +429,7 @@ public final class EnvironmentHub {
 }
 
 @MainActor protocol EnvironmentImpl: AnyObject {
+    func idleStatus(spaceId: String) -> EnvironmentStatus
     func session(for spaceId: String, hub: EnvironmentHub) async throws -> RemoteSession
     func session(environmentId: String) async throws -> RemoteSession
     func pair(url: String, progress: @escaping @MainActor (PairingProgress) -> Void) async throws -> PairedServer

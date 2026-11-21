@@ -13,6 +13,8 @@ protocol SpaceDirectory: AnyObject {
     func split(of tab: SyncedTab) -> SplitLayout?
     func leaves(of split: SplitLayout) -> [SyncedTab]
     func ownerName(of space: SyncedSpace) -> String?
+    /// Where the Space's tools run: its remote server (by name when known) or its owner computer.
+    func place(of space: SyncedSpace) -> SpacePlace
     func tab(id: String) -> SyncedTab?
 
     func openWebTab(spaceId: String, url: String, title: String) -> SyncedTab?
@@ -29,6 +31,8 @@ protocol SpaceDirectory: AnyObject {
 
 extension SpaceDirectory {
     func space(id: String) -> SyncedSpace? { spaces.first { $0.id == id } }
+    /// The place of a Space by id ("your computer" when it isn't a synced Space).
+    func place(ofSpace spaceId: String) -> SpacePlace { space(id: spaceId).map { place(of: $0) } ?? .computer(nil) }
 }
 
 /// The real thing: MelonKit's SyncedSpacesStore + EnvironmentHub. Reads go straight through, so SwiftUI observation
@@ -45,6 +49,7 @@ final class LiveSpaceDirectory: SpaceDirectory {
     func split(of tab: SyncedTab) -> SplitLayout? { services.spaces.split(of: tab) }
     func leaves(of split: SplitLayout) -> [SyncedTab] { services.spaces.leaves(of: split) }
     func ownerName(of space: SyncedSpace) -> String? { services.spaces.ownerName(of: space) }
+    func place(of space: SyncedSpace) -> SpacePlace { services.environments.place(of: space, ownerName: ownerName(of: space)) }
     func tab(id: String) -> SyncedTab? { services.spaces.tabs.first { $0.id == id } }
 
     func openWebTab(spaceId: String, url: String, title: String) -> SyncedTab? { services.spaces.openWebTab(spaceId: spaceId, url: url, title: title) }
@@ -76,7 +81,8 @@ final class DemoSpaceDirectory: SpaceDirectory {
             SyncedSpace(id: "web", name: "Research", icon: "book.closed", accent: "#6C7BFF", background: "aurora dark see=0.5",
                         order: 2, ownerDeviceId: "mac", environment: .local),
             SyncedSpace(id: "server", name: "Server", icon: "server.rack", accent: "#E0864A", background: "flat light noise=0.3",
-                        order: 3, ownerDeviceId: "mac", environment: .ssh, availableOnAllDevices: true),
+                        order: 3, ownerDeviceId: "mac", environment: .ssh, availableOnAllDevices: true,
+                        serverId: "ms2_devbox", onRemoteServer: true),
         ]
         allFolders = [
             SyncedFolder(id: "f1", spaceId: "melon", name: "Docs", order: 3),
@@ -102,7 +108,8 @@ final class DemoSpaceDirectory: SpaceDirectory {
             SyncedTab(id: "w6", spaceId: "web", content: .web(url: "https://en.wikipedia.org/wiki/Watermelon"), title: "Watermelon — Wikipedia", order: 2),
         ]
         splits = ["sp1": SplitLayout(id: "sp1", spaceId: "melon", tree: .split(vertical: false, children: [.leaf(tabId: "t3"), .leaf(tabId: "w2")], fractions: [0.5, 0.5]))]
-        statuses = ["melon": .connected(route: .direct), "web": .connected(route: .tunnel), "server": .keyChanged]
+        // The remote Space ("server") has no status yet: available on all devices, not connected before its first open.
+        statuses = ["melon": .connected(route: .direct), "web": .connected(route: .tunnel)]
     }
 
     func tabs(in spaceId: String) -> [SyncedTab] { allTabs.filter { $0.spaceId == spaceId }.sorted { $0.order < $1.order } }
@@ -110,6 +117,9 @@ final class DemoSpaceDirectory: SpaceDirectory {
     func split(of tab: SyncedTab) -> SplitLayout? { tab.splitId.flatMap { splits[$0] } }
     func leaves(of split: SplitLayout) -> [SyncedTab] { split.tree.leaves.compactMap { id in allTabs.first { $0.id == id } } }
     func ownerName(of space: SyncedSpace) -> String? { "Yassine's MacBook Pro" }
+    func place(of space: SyncedSpace) -> SpacePlace {
+        SpacePlace.of(space, ownerName: ownerName(of: space), serverName: space.serverId == "ms2_devbox" ? "devbox" : nil)
+    }
     func tab(id: String) -> SyncedTab? { allTabs.first { $0.id == id } }
 
     func openWebTab(spaceId: String, url: String, title: String) -> SyncedTab? {
@@ -128,7 +138,7 @@ final class DemoSpaceDirectory: SpaceDirectory {
         spaces[i].availableOnAllDevices = on
     }
 
-    func status(for spaceId: String) -> EnvironmentStatus { statuses[spaceId] ?? .notShared }
+    func status(for spaceId: String) -> EnvironmentStatus { statuses[spaceId] ?? .notConnected }
     func session(for spaceId: String) async throws -> RemoteSession {
         switch status(for: spaceId) {
         case .offline(let why): throw MelonKitError.offline(why)

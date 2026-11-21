@@ -80,6 +80,42 @@ final class EnvironmentService: EnvironmentImpl {
             PairedServer(id: r.serverId, name: r.name ?? "Melon Server", fingerprint: r.isPinned ? r.edPub.flatMap(MelonSecure.displayFingerprint) : nil,
                          needsPairing: r.needsPairing, keyChanged: r.keyChanged == true, addresses: r.routes, spaceIds: r.spaceIds)
         }.sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) }
+        publishServerNames()
+    }
+
+    /// Server names as registered with Melon Cloud (`GET /v1/servers`), by server id.
+    private var cloudServerNames: [String: String] = [:]
+    private var serverNamesFetchedAt: ContinuousClock.Instant?
+    private var serverNamesTask: Task<Void, Never>?
+
+    /// A pinned server's own name (from its grant or pairing link) wins over its cloud registration's.
+    private func publishServerNames() {
+        var names = cloudServerNames
+        for r in records.values { if let n = SpacePlace.displayName(r.name) { names[r.serverId] = n } }
+        if hub?.serverNames != names { hub?.serverNames = names }
+    }
+
+    /// Fetch the account's server registrations for their names (at most every few minutes unless `force`).
+    func refreshServerNames(force: Bool = false) {
+        guard let cloud, serverNamesTask == nil else { return }
+        if !force, let at = serverNamesFetchedAt, ContinuousClock.now - at < .seconds(300) { return }
+        serverNamesTask = Task { [weak self] in
+            defer { self?.serverNamesTask = nil }
+            guard await cloud.tokens != nil, let list = try? await cloud.request("GET", "/v1/servers")["servers"]?.array else { return }
+            self?.applyServerList(list)
+        }
+    }
+
+    /// `GET /v1/servers` → names by server id (only names fit to show: never an address).
+    func applyServerList(_ list: [JSON]) {
+        var names: [String: String] = [:]
+        for s in list {
+            guard let id = s["serverId"]?.string, let n = SpacePlace.displayName(s["name"]?.string) else { continue }
+            names[id] = n
+        }
+        cloudServerNames = names
+        serverNamesFetchedAt = .now
+        publishServerNames()
     }
 
     /// Melon Cloud discovery: the server's newest lease (`GET /v1/servers/:id/endpoint`), when signed in.
@@ -152,6 +188,25 @@ final class EnvironmentService: EnvironmentImpl {
 
     // MARK: EnvironmentImpl
 
+    /// What a Space with no live status is: `.notConnected` when this phone can open it (account access with the
+    /// keyring and a known server, a pinned server that lists it, an active share or a kept copy with its grant), else
+    /// `.notShared`.
+    func idleStatus(spaceId: String) -> EnvironmentStatus {
+        let serverId = sync?.environmentId(for: spaceId)
+        if accountAccessUsable(spaceId: spaceId, serverId: serverId) { return .notConnected }
+        if let r = record(forSpace: spaceId, serverId: serverId) {
+            if r.keyChanged == true { return .keyChanged }
+            if r.isPinned, r.spaceIds.contains(spaceId) { return .notConnected }
+        }
+        guard let sync else { return .notShared }
+        let grant = sync.grant(for: spaceId)
+        switch sync.shares[spaceId]?.state {
+        case .active?: return grant?.state == .revoked ? .revoked : .notConnected
+        case .detached?: return grant?.state == .active ? .notConnected : .notShared
+        default: return .notShared
+        }
+    }
+
     func session(for spaceId: String, hub: EnvironmentHub) async throws -> RemoteSession {
         if let t = inflight[spaceId] { return try await t.value }
         let t = Task { try await self.openSession(for: spaceId) }
@@ -168,6 +223,8 @@ final class EnvironmentService: EnvironmentImpl {
         // A server this phone already holds a pinned key for admits it by that key (or, refused as unknown, by the
         // account proof): no cloud round trip needed.
         let known = record(forSpace: spaceId, serverId: serverId)
+        // The server refused this phone although it offered the account proof: what to say if there's no one to ask.
+        var accountRefusal: MelonKitError?
         if let r = known {
             if r.keyChanged == true { setStatus(spaceId, .keyChanged); throw MelonKitError.identityMismatch }
             if r.isPinned {
@@ -175,11 +232,11 @@ final class EnvironmentService: EnvironmentImpl {
                 do { return try await connect(r, spaceId: spaceId) } catch let e as MelonKitError {
                     // Not (or no longer) authorized there: fall through to asking the owner for access.
                     guard case .noAccess = e, sync != nil else { throw e }
+                    if byAccount { accountRefusal = e }
                 }
             }
         }
         // No pinned server yet: find it through Melon Cloud's sealed lease and connect with the account proof.
-        var accountRefusal: MelonKitError?
         if byAccount, let serverId, known?.isPinned != true {
             do { return try await connectByAccount(spaceId: spaceId, serverId: serverId) } catch let e as MelonKitError {
                 // An older server (no account access) or a Space not covered there yet: ask the owner instead.
@@ -515,6 +572,7 @@ final class EnvironmentService: EnvironmentImpl {
     func reconnectAll(hub: EnvironmentHub) async { await reconnectAll() }
 
     func reconnectAll() async {
+        refreshServerNames()
         let cores = connections.values.map(\.core)
         await withTaskGroup(of: Void.self) { g in
             for c in cores { g.addTask { await c.reconnectNow() } }
@@ -528,13 +586,19 @@ final class EnvironmentService: EnvironmentImpl {
         Task { await c.core.leaseChanged() }
     }
 
-    /// Shares or grants changed: Spaces whose share stopped or whose grant was revoked lose their status.
+    /// Shares or grants changed: Spaces reached through a share whose share stopped (a kept copy keeps an active grant)
+    /// or whose grant was revoked lose their status. A Space available to all the account's devices doesn't depend on
+    /// shares or grants: its link decides.
     func sharesChanged() {
+        defer { refreshServerNames() }
         guard let sync, let hub else { return }
         for (sid, _) in hub.statuses {
+            if accountAccessUsable(spaceId: sid, serverId: sync.environmentId(for: sid)) { continue }
             let share = sync.shares[sid]
-            if share == nil || share?.state != .active { hub.statuses[sid] = .notShared; continue }
-            if sync.grant(for: sid)?.state == .revoked { hub.statuses[sid] = .revoked }
+            let grant = sync.grant(for: sid)
+            let shared = share?.state == .active || (share?.state == .detached && grant?.state == .active)
+            if !shared { hub.statuses[sid] = .notShared; continue }
+            if grant?.state == .revoked { hub.statuses[sid] = .revoked }
         }
     }
 }

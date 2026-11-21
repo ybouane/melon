@@ -10,6 +10,7 @@ final class PhoneToolDirectory: SpaceDirectory {
     let base: any SpaceDirectory
     private(set) var local: [SyncedTab] = [] { didSet { save() } }
     private static let key = "melon.phoneToolTabs"
+    static let idPrefix = "phone-"
 
     init(base: any SpaceDirectory) {
         self.base = base
@@ -35,6 +36,7 @@ final class PhoneToolDirectory: SpaceDirectory {
     func split(of tab: SyncedTab) -> SplitLayout? { base.split(of: tab) }
     func leaves(of split: SplitLayout) -> [SyncedTab] { base.leaves(of: split) }
     func ownerName(of space: SyncedSpace) -> String? { base.ownerName(of: space) }
+    func place(of space: SyncedSpace) -> SpacePlace { base.place(of: space) }
     func tab(id: String) -> SyncedTab? { local.first { $0.id == id } ?? base.tab(id: id) }
 
     func openWebTab(spaceId: String, url: String, title: String) -> SyncedTab? { base.openWebTab(spaceId: spaceId, url: url, title: title) }
@@ -48,6 +50,11 @@ final class PhoneToolDirectory: SpaceDirectory {
     func status(for spaceId: String) -> EnvironmentStatus { base.status(for: spaceId) }
     func session(for spaceId: String) async throws -> RemoteSession { try await base.session(for: spaceId) }
     func reconnectAll() async { await base.reconnectAll() }
+}
+
+extension SyncedTab {
+    /// A tool tab this phone opened itself (kept on the phone, never synced to the Space's other devices).
+    var isPhoneOnly: Bool { id.hasPrefix(PhoneToolDirectory.idPrefix) }
 }
 
 /// The agents the address field can start a conversation with.
@@ -68,7 +75,7 @@ extension AppModel {
     func openNewTool(_ kind: ToolKind, in spaceId: String, sid: String? = nil, runId: String? = nil, title: String? = nil) {
         guard let dir = directory as? PhoneToolDirectory else { return }
         let order = (dir.tabs(in: spaceId).map(\.order).max() ?? 0) + 1
-        let id = "phone-\(UUID().uuidString)"
+        let id = "\(PhoneToolDirectory.idPrefix)\(UUID().uuidString)"
         let tab = SyncedTab(id: id, spaceId: spaceId,
                             content: .tool(kind: kind, sid: kind == .terminal ? (sid ?? "\(phoneTerminalSidPrefix)\(UUID().uuidString)") : nil,
                                            runId: runId, path: nil),

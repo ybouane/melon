@@ -45,12 +45,24 @@ enum SyncMapper {
 
     static func space(id: String, data d: JSON, share: SpaceShare?) -> SyncedSpace? {
         guard d.object != nil else { return nil }
-        // A legacy Space (no share doc: written by an older desktop) shows, but has no environment to reach.
-        let kind: EnvironmentKind = share == nil ? .none : d["environment"]?["kind"]?.string.flatMap(EnvironmentKind.init(rawValue:)) ?? .none
+        let serverId = nonEmpty(d["environmentId"]) ?? share?.environmentId.flatMap { $0.isEmpty ? nil : $0 }
+        // A legacy Space (no share doc and no server in its record: written by an older desktop) shows, but has no
+        // environment to reach. One whose record names its server is reachable through account access, share or not.
+        let kind: EnvironmentKind = share == nil && serverId == nil
+            ? .none : d["environment"]?["kind"]?.string.flatMap(EnvironmentKind.init(rawValue:)) ?? .none
         return SyncedSpace(id: id, name: d["name"]?.string ?? "Space", icon: nonEmpty(d["icon"]), accent: nonEmpty(d["accent"]),
                            accent2: nonEmpty(d["accent2"]), background: nonEmpty(d["background"]), order: d["order"]?.number ?? 0,
                            ownerDeviceId: nonEmpty(d["ownerDeviceId"]) ?? share?.ownerDeviceId, environment: kind,
-                           availableOnAllDevices: accountAccess(d))
+                           availableOnAllDevices: accountAccess(d), serverId: serverId, onRemoteServer: onRemoteServer(id: id, d),
+                           hostLabel: SpacePlace.displayName(nonEmpty(d["ssh"])))
+    }
+
+    /// The Space runs on a remote server, not in a folder of its owner computer: an SSH Space, or one whose id on its
+    /// server differs from the synced id (the owner writes `serverSpaceId` = its own id for a Space on its own server).
+    static func onRemoteServer(id: String, _ d: JSON) -> Bool {
+        if d["environment"]?["kind"]?.string == "ssh" || nonEmpty(d["ssh"]) != nil { return true }
+        if let sid = nonEmpty(d["serverSpaceId"]), sid != id { return true }
+        return false
     }
 
     /// A Space record's "Available on all my devices" (docs/ACCOUNT-ACCESS.md §1, §5): `access.account`, or when absent

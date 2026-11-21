@@ -118,7 +118,7 @@ enum SuggestionEngine {
                           tab.shownTitle.lowercased().contains(q) || kind.title.lowercased().hasPrefix(q) {
                     // The Space's open tools: its terminals, agents and files.
                     add(Suggestion(id: "stab-\(tab.id)", kind: .syncedTab(tab.id), title: tab.shownTitle,
-                                   subtitle: "Switch to \(kind.title) · \(space.name)", symbol: kind.symbol))
+                                   subtitle: "Switch to \(kind.title) · \(tab.isPhoneOnly ? "Opened on this phone" : space.name)", symbol: kind.symbol))
                 }
             }
         }
@@ -171,6 +171,8 @@ struct AddressEntryView: View {
     /// A tool being started on the computer ("Starting Claude…"), or why it didn't start.
     @State private var working: String?
     @State private var failure: String?
+    /// Terminals already open in the Space (synced from its computer), offered before starting a new one here.
+    @State private var openTerminals: [SyncedTab] = []
     @Environment(\.scenePhase) private var scenePhase
 
     /// The home screen's animation rests while something covers it or the app is in the background.
@@ -199,6 +201,16 @@ struct AddressEntryView: View {
             focused = !model.isDrawerPresented
         }
         .onChange(of: text) { highlighted = 0; failure = nil }
+        .confirmationDialog("Open a Terminal", isPresented: Binding(get: { !openTerminals.isEmpty }, set: { if !$0 { openTerminals = [] } }),
+                            titleVisibility: .visible, presenting: openTerminals) { terminals in
+            ForEach(terminals) { t in
+                Button("Open “\(t.shownTitle)”") { openTerminals = []; model.open(synced: t) }
+            }
+            Button("New Terminal on This Phone") { openTerminals = []; model.openNewTool(.terminal, in: model.selectedSpaceId) }
+            Button("Cancel", role: .cancel) { openTerminals = [] }
+        } message: { _ in
+            Text("This Space already has a terminal open. Pick it up, or start a new one that only this phone lists.")
+        }
         .onChange(of: model.selectedSpaceId) { agentMode = false }
         .onChange(of: model.addressFocusToken) {
             if model.addressOpensNewTab { text = "" }
@@ -359,7 +371,7 @@ struct AddressEntryView: View {
                     HStack(spacing: 8) {
                         ForEach(SuggestionEngine.tools, id: \.kind) { tool in
                             Button {
-                                if tool.kind == .agents { agentMode = true; focused = true } else { model.openNewTool(tool.kind, in: model.selectedSpaceId) }
+                                if tool.kind == .agents { agentMode = true; focused = true } else { openTool(tool.kind) }
                             } label: {
                                 Label(tool.kind == .agents ? "Agent" : (tool.kind == .terminal ? "Terminal" : tool.kind.title),
                                       systemImage: tool.kind.symbol)
@@ -381,6 +393,17 @@ struct AddressEntryView: View {
         }
     }
 
+    /// A new tool in the selected Space. A Terminal first offers the Space's terminals already open on its computer, so
+    /// the phone picks up that shell instead of listing a second "Terminal" next to it.
+    private func openTool(_ kind: ToolKind) {
+        let spaceId = model.selectedSpaceId
+        if kind == .terminal {
+            let open = model.directory.tabs(in: spaceId).filter { $0.toolKind == .terminal && !$0.isPhoneOnly && $0.content.terminalSid != nil }
+            if !open.isEmpty { openTerminals = Array(open.prefix(4)); return }
+        }
+        model.openNewTool(kind, in: spaceId)
+    }
+
     private func submit(_ suggestions: [Suggestion]) {
         if suggestions.indices.contains(highlighted) { choose(suggestions[highlighted]); return }
         guard !agentMode else { return }
@@ -393,7 +416,7 @@ struct AddressEntryView: View {
         case .search(let q): model.go(to: model.phone.settings.searchEngine.url(for: q))
         case .switchTo(let ref): model.open(ref)
         case .syncedTab(let id): if let t = model.directory.tab(id: id) { model.open(synced: t) }
-        case .newTool(let kind): model.openNewTool(kind, in: model.selectedSpaceId)
+        case .newTool(let kind): openTool(kind)
         case .agentMode:
             text = ""
             agentMode = true

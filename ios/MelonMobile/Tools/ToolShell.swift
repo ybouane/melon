@@ -68,7 +68,11 @@ struct ToolShell: View {
         }
     }
 
-    private var computer: String {
+    /// Where the Space's tools run, as sentences name it: its server ("devbox", "the server") or its owner computer.
+    private var computer: String { model.directory.place(ofSpace: tab.spaceId).subject }
+    private var computerTitle: String { computer.prefix(1).uppercased() + computer.dropFirst() }
+    /// The computer that owns the Space (it gives out access), wherever the Space runs.
+    private var owner: String {
         model.directory.space(id: tab.spaceId).flatMap { model.directory.ownerName(of: $0) } ?? "your computer"
     }
 
@@ -103,16 +107,16 @@ struct ToolShell: View {
     @ViewBuilder private func connectionState(_ status: EnvironmentStatus) -> some View {
         switch status {
         case .requestingAccess:
-            StateView(symbol: "lock.open", title: "Waiting for \(computer)",
-                      message: "Melon on \(computer) is giving this phone access to \(spaceName). Keep Melon open there.", progress: true)
+            StateView(symbol: "lock.open", title: "Waiting for \(owner)",
+                      message: "Melon on \(owner) is giving this phone access to \(spaceName). Keep Melon open there.", progress: true)
         case .connecting:
             StateView(symbol: "antenna.radiowaves.left.and.right", title: "Connecting to \(computer)…", progress: true)
         case .offline(let why):
-            StateView(symbol: "moon.zzz", title: "\(computer) Is Offline", message: why.isEmpty ? "Wake it or check its network, then try again." : why,
+            StateView(symbol: "moon.zzz", title: "\(computerTitle) Is Offline", message: why.isEmpty ? "Wake it or check its network, then try again." : why,
                       actionTitle: "Try Again") { retry() }
         case .revoked:
             StateView(symbol: "hand.raised", title: "Access Removed",
-                      message: "This phone no longer has access to \(spaceName). Turn on sync for it again on \(computer).",
+                      message: "This phone no longer has access to \(spaceName). Turn on sync for it again on \(owner).",
                       actionTitle: "Try Again") { retry() }
         case .keyChanged:
             StateView(symbol: "exclamationmark.shield", title: "Server Identity Changed",
@@ -122,7 +126,7 @@ struct ToolShell: View {
             StateView(symbol: "qrcode.viewfinder", title: "Pair Again",
                       message: "This phone was paired with \(computer) by an older Melon. Create a new pairing code there and scan it.",
                       actionTitle: "Pair") { model.sheet = .pair(nil) }
-        case .notShared:
+        case .notShared, .notConnected:
             if let error {
                 StateView(symbol: "icloud.slash", title: "Not Available", message: error, actionTitle: "Try Again") { retry() }
             } else {
@@ -173,10 +177,10 @@ private struct ConnectionBanner: View {
 
     private var text: String? {
         switch status {
-        case .connected, .notShared: nil
+        case .connected, .notShared, .notConnected: nil
         case .connecting: "Reconnecting to \(computer)…"
         case .requestingAccess: "Waiting for access…"
-        case .offline: "\(computer) is offline"
+        case .offline: "\(computer.prefix(1).uppercased() + computer.dropFirst()) is offline"
         case .revoked: "Access removed"
         case .keyChanged: "Server identity changed"
         case .needsPairing: "Pair this phone again"

@@ -350,15 +350,15 @@ private struct SpaceHeader: View {
         guard let space = model.directory.space(id: spaceId) else {
             return spaceId == AppModel.privateSpaceId ? "Not saved or synced" : "On this phone only"
         }
-        let owner = model.directory.ownerName(of: space) ?? "your computer"
-        return "\(owner) · \(EnvironmentStatusText.short(model.directory.status(for: spaceId)))"
+        return "\(model.directory.place(of: space).title) · \(EnvironmentStatusText.short(model.directory.status(for: spaceId)))"
     }
 }
 
 enum EnvironmentStatusText {
     static func short(_ s: EnvironmentStatus) -> String {
         switch s {
-        case .notShared: "Not shared"
+        case .notShared: "Not available on this phone"
+        case .notConnected: "Not connected"
         case .requestingAccess: "Waiting for access"
         case .connecting: "Connecting…"
         case .connected(let route):
@@ -371,6 +371,12 @@ enum EnvironmentStatusText {
         case .keyChanged: "Identity changed"
         case .needsPairing: "Pair again"
         }
+    }
+
+    /// The menu's connect action: "Connect" before the first connection, "Reconnect" after.
+    static func connectTitle(_ s: EnvironmentStatus) -> String {
+        if case .notConnected = s { return "Connect" }
+        return "Reconnect"
     }
 }
 
@@ -389,8 +395,11 @@ struct SpaceMenu: View {
                         // Its owner stopped syncing it and kept the copies: this one no longer updates.
                         Label("No longer synced — kept as a copy", systemImage: "link.badge.plus")
                     }
-                    Label("Running on \(model.directory.ownerName(of: space) ?? "your computer")", systemImage: "desktopcomputer")
-                    Label(EnvironmentStatusText.short(model.directory.status(for: spaceId)), systemImage: statusSymbol)
+                    // Where it runs, how this phone is connected to it, who may open it, then the way to (re)connect.
+                    let place = model.directory.place(of: space)
+                    let status = model.directory.status(for: spaceId)
+                    Label(place.title, systemImage: place.isServer ? "server.rack" : "desktopcomputer")
+                    Label(EnvironmentStatusText.short(status), systemImage: statusSymbol)
                     if !space.isDetached, space.environment != .none {
                         // Any device signed in to the account opens this Space's terminals, agents and files directly.
                         // Switching it off here signs out the devices that were let in that way.
@@ -399,7 +408,15 @@ struct SpaceMenu: View {
                             Label("Available on all my devices", systemImage: "laptopcomputer.and.iphone")
                         }
                     }
-                    Button("Reconnect", systemImage: "arrow.clockwise") { Task { await model.directory.reconnectAll() } }
+                    if space.environment != .none, status != .notShared {
+                        Button(EnvironmentStatusText.connectTitle(status), systemImage: "arrow.clockwise") {
+                            Task {
+                                await model.directory.reconnectAll()
+                                // A Space never connected has no link to re-probe yet: open one.
+                                _ = try? await model.directory.session(for: spaceId)
+                            }
+                        }
+                    }
                 }
             }
             Section {
@@ -456,6 +473,7 @@ struct SpaceMenu: View {
         case .connecting, .requestingAccess: "clock"
         case .offline: "moon.zzz"
         case .revoked, .notShared: "xmark.circle"
+        case .notConnected: "circle.dashed"
         case .keyChanged: "exclamationmark.shield"
         case .needsPairing: "qrcode.viewfinder"
         }
@@ -530,6 +548,7 @@ private struct SyncedTabRow: View {
                 TabGlyph(tab: tab)
             } trailing: {
                 if tab.toolKind == nil { closeButton { model.close(.synced(tab.id)) } }
+                else if tab.isPhoneOnly { closeButton { closePhoneTool() } }
                 else if tab.toolKind?.hasMobileView == false {
                     Image(systemName: "desktopcomputer").font(.caption).foregroundStyle(.tertiary)
                 }
@@ -541,8 +560,18 @@ private struct SyncedTabRow: View {
                 ShareLink(item: url)
                 Button("Copy Link", systemImage: "doc.on.doc") { UIPasteboard.general.url = url }
                 Button("Close Tab", systemImage: "xmark", role: .destructive) { model.close(.synced(tab.id)) }
+            } else if tab.isPhoneOnly {
+                Button("Close Tab", systemImage: "xmark", role: .destructive) { closePhoneTool() }
             }
         }
+        .accessibilityHint(tab.isPhoneOnly ? "Opened on this phone, not synced" : "")
+    }
+
+    /// A tool tab the phone opened itself: closes here only (the shell it ran keeps running on the server).
+    private func closePhoneTool() {
+        let showing = model.route == .tool(tabId: tab.id)
+        model.close(.synced(tab.id))
+        if showing { model.goHome() }
     }
 
     private var isSelected: Bool {
@@ -551,6 +580,8 @@ private struct SyncedTabRow: View {
 
     private var subtitle: String? {
         if let url = tab.webURL, HostLocalURL.isHostLocal(url) { return URLInput.display(url) }
+        // Phone-only tool tabs sit with the synced ones: say so, or a phone Terminal reads as a duplicate of the Mac's.
+        if tab.isPhoneOnly { return "Opened on this phone" }
         return nil
     }
 }

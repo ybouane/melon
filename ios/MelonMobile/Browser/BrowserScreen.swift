@@ -34,7 +34,7 @@ struct BrowserScreen: View {
         guard case .synced(let id) = ref, let tab = model.directory.tab(id: id), let space = model.directory.space(id: tab.spaceId) else {
             return "your computer"
         }
-        return model.directory.ownerName(of: space) ?? "your computer"
+        return model.directory.place(of: space).subject
     }
 }
 

@@ -77,13 +77,77 @@ public struct SyncedSpace: Identifiable, Hashable, Codable, Sendable {
     }
     /// Optional in storage so a Space encoded by an older build still decodes.
     var accountAccess: Bool?
+    /// The Melon Server (`ms2_…`) the Space runs on, from its encrypted record (or its share).
+    public var serverId: String?
+    /// The Space runs on a remote server (an SSH host / Melon Server environment), not in a folder of its owner computer.
+    public var onRemoteServer: Bool {
+        get { remote ?? false }
+        set { remote = newValue }
+    }
+    var remote: Bool?
+    /// The SSH host the owner reaches the server by, as a display name (never an IP address, no user or port).
+    public var hostLabel: String?
 
     public init(id: String, name: String, icon: String? = nil, accent: String? = nil, accent2: String? = nil,
                 background: String? = nil, order: Double = 0, ownerDeviceId: String? = nil, environment: EnvironmentKind = .none,
-                availableOnAllDevices: Bool = false) {
+                availableOnAllDevices: Bool = false, serverId: String? = nil, onRemoteServer: Bool = false, hostLabel: String? = nil) {
         self.id = id; self.name = name; self.icon = icon; self.accent = accent; self.accent2 = accent2
         self.background = background; self.order = order; self.ownerDeviceId = ownerDeviceId; self.environment = environment
         self.accountAccess = availableOnAllDevices
+        self.serverId = serverId; self.remote = onRemoteServer; self.hostLabel = hostLabel
+    }
+}
+
+/// Where a synced Space's tools run, as the drawer, its menu and the tools name it.
+public enum SpacePlace: Equatable, Sendable {
+    /// A folder of its owner computer (named when the account's device list knows it).
+    case computer(String?)
+    /// A remote server (named when the phone knows the server's name).
+    case server(String?)
+
+    /// The Space's place: a remote server's name comes from the pinned server / Melon Cloud registration, else the SSH
+    /// host it's reached by; a local Space runs on its owner computer.
+    public static func of(_ space: SyncedSpace, ownerName: String?, serverName: String?) -> SpacePlace {
+        if space.onRemoteServer { return .server(displayName(serverName) ?? displayName(space.hostLabel)) }
+        return .computer(displayName(ownerName))
+    }
+
+    /// "On Yassine's MacBook", "On devbox", "On a remote server".
+    public var title: String {
+        switch self {
+        case .computer(let n): "On \(n ?? "your computer")"
+        case .server(let n): n.map { "On \($0)" } ?? "On a remote server"
+        }
+    }
+
+    /// The name used in sentences: "Connecting to devbox…", "Runs on the server".
+    public var subject: String {
+        switch self {
+        case .computer(let n): n ?? "your computer"
+        case .server(let n): n ?? "the server"
+        }
+    }
+
+    public var isServer: Bool { if case .server = self { true } else { false } }
+
+    /// A name fit to show: trimmed, non-empty, and never an IP address (a host label also loses its `user@` and `:port`).
+    public static func displayName(_ raw: String?) -> String? {
+        guard var s = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return nil }
+        if let at = s.lastIndex(of: "@") { s = String(s[s.index(after: at)...]) }
+        if s.hasPrefix("["), let end = s.firstIndex(of: "]") { s = String(s[s.index(after: s.startIndex)..<end]) }   // [v6]:port
+        else if s.filter({ $0 == ":" }).count == 1, let colon = s.firstIndex(of: ":"), s[s.index(after: colon)...].allSatisfy(\.isNumber) {
+            s = String(s[..<colon])                                                                               // host:port
+        }
+        guard !s.isEmpty, !isIPAddress(s) else { return nil }
+        return s
+    }
+
+    static func isIPAddress(_ s: String) -> Bool {
+        let parts = s.split(separator: ".", omittingEmptySubsequences: false)
+        if parts.count == 4, parts.allSatisfy({ !$0.isEmpty && $0.count <= 3 && $0.allSatisfy(\.isNumber) }) { return true }
+        // IPv6: hex groups and colons only (at least two colons), optionally with a zone.
+        let core = s.split(separator: "%", maxSplits: 1).first.map(String.init) ?? s
+        return core.filter { $0 == ":" }.count >= 2 && core.allSatisfy { $0 == ":" || $0 == "." || $0.isHexDigit }
     }
 }
 
