@@ -1831,6 +1831,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 subtitle: crossSpace ? "Switch to tab in \(space?.name ?? "another space")" : "Switch to tab",
                 spaceName: space?.name, spaceIcon: space?.icon,
                 kind: .tab, url: t.url, mruRank: mruRank[id], isActive: id == browser.activeTabId,
+                lastActive: t.lastActiveAt.timeIntervalSince1970, otherSpace: crossSpace,
                 run: { [weak self] in
                     guard let self else { return }
                     if let sid = t.spaceId, sid != self.browser.currentSpaceId {
@@ -1840,9 +1841,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     self.browser.select(id)
                 }))
         }
-        // A page that's already open offers "Switch to Tab" only, and http/https/www/trailing-slash variants count as one.
-        // The current tab's page stays in history, so typing its site still offers it.
-        var seen = Set(browser.tabs.filter { $0.id != browser.activeTabId }.map { CommandCandidate.pageKey($0.url) })
+        // http/https/www/trailing-slash variants of a page count as one. Pages open in tabs stay: the ranking drops the
+        // ones a fresh tab in this Space shows (OmniRanking), and keeps those only a stale or other-Space tab has.
+        var seen = Set<String>()
         // All of history (capped at 2000 by the store), not just the latest pages: the ranking needs a site's visits.
         for h in history.items where !seen.contains(CommandCandidate.pageKey(h.url)) {
             seen.insert(CommandCandidate.pageKey(h.url))
@@ -1921,7 +1922,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if let engine = EngineBridge.shared.engine, engine.searchEngines != nil {
             let sid = browser.currentSpaceId ?? model.activeSpaceId
             let pid = sid.flatMap { SpaceProfiles.map[$0] } ?? sid ?? "default"
-            omni.engines = KeywordEngine.list(chrome: engine.searchEngines?(forProfileId: pid) ?? [])
+            omni.engines = KeywordEngine.list(chrome: engine.searchEngines?(forProfileId: pid) ?? [],
+                                              discovered: isPrivate ? [] : OpenSearchDiscovery.shared.engines)
+            // Sites Chrome has no engine for get theirs looked up from the history's own pages (never in private).
+            omni.discoversEngines = !isPrivate
             let remember = !isPrivate
             omni.engineSearchURL = { e, q in
                 if e.fallbackTemplate != nil { return e.fallbackURL(q) }

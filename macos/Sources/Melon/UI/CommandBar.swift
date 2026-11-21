@@ -20,6 +20,10 @@ struct CommandCandidate: Identifiable {
     /// Open tabs: place in the tab history (0 = the active tab), nil when never shown.
     var mruRank: Int? = nil
     var isActive = false
+    /// Open tabs: when it was last selected (epoch seconds, 0 = unknown), and whether it lives in another Space than
+    /// the window's current one. A tab is only a top hit when it's in this Space and was used recently.
+    var lastActive: Double = 0
+    var otherSpace = false
     /// History: visit count and the last visit (epoch seconds).
     var visits = 1
     var lastVisit: Double = 0
@@ -51,8 +55,21 @@ final class OmniSearch: ObservableObject {
     /// Host-supplied search suggestions (nil when they are off, e.g. in a private window).
     var suggest: ((String) async -> [String])?
     /// The Space's search engines for tab-to-search, and how to search one of them (nil when unavailable).
-    var engines: [KeywordEngine] = []
+    @Published var engines: [KeywordEngine] = []
     var engineSearchURL: ((KeywordEngine, String) -> URL?)?
+    /// Look up the search engine of sites Chrome hasn't got one for (OpenSearchDiscovery); off in private windows.
+    var discoversEngines = false
+
+    /// The highlighted result leads to `pageURL` (a tab or a history page): when no engine searches that site yet,
+    /// look for its OpenSearch description, so Tab can search it once found.
+    func siteHighlighted(_ pageURL: String?) {
+        guard discoversEngines, let pageURL, let u = URL(string: pageURL), u.scheme == "https", let host = u.host,
+              KeywordEngine.forSite(pageURL, in: engines) == nil else { return }
+        OpenSearchDiscovery.shared.discover(host: host) { [weak self] e in
+            guard let self, KeywordEngine.forSite(pageURL, in: self.engines) == nil else { return }
+            self.engines.append(e)
+        }
+    }
     private var task: Task<Void, Never>?
     private var suggestTask: Task<Void, Never>?
 
@@ -91,8 +108,11 @@ struct KeywordEngine: Equatable {
     var isDefault = false
     /// Found by Chrome on a site (OpenSearch or a search form) rather than built in or added by you.
     var detected = false
-    /// Melon's own results page (`%s` = the query) for an engine Chrome doesn't list (ungoogled Chromium has no Google).
+    /// Melon's own results page (`%s` = the query) for an engine Chrome doesn't list (ungoogled Chromium has no Google,
+    /// and OpenSearchDiscovery finds sites Chrome didn't).
     var fallbackTemplate: String? = nil
+    /// Chrome's results-page template (`{searchTerms}` …), when the engine build reports it.
+    var searchURL: String? = nil
 
     init(name: String, keyword: String, faviconURL: String? = nil, isDefault: Bool = false, detected: Bool = false) {
         self.name = name; self.keyword = keyword; self.faviconURL = faviconURL; self.isDefault = isDefault; self.detected = detected
@@ -102,12 +122,55 @@ struct KeywordEngine: Equatable {
         guard let name = d["name"] as? String, let kw = d["keyword"] as? String, !name.isEmpty, !kw.isEmpty else { return nil }
         self.init(name: name, keyword: kw, faviconURL: (d["faviconURL"] as? String).flatMap { $0.isEmpty ? nil : $0 },
                   isDefault: d["isDefault"] as? Bool ?? false, detected: d["detected"] as? Bool ?? false)
+        searchURL = (d["url"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// The site the engine searches (without "www."): its results page's host, else a keyword that is a host
+    /// (Chrome names the engines it finds after the site: "github.com").
+    var host: String? {
+        if let t = searchURL ?? fallbackTemplate {
+            let plain = t.replacingOccurrences(of: "\\{[^}]*\\}", with: "x", options: .regularExpression)
+                .replacingOccurrences(of: "%s", with: "x")
+            if let h = URLComponents(string: plain)?.host, !h.isEmpty { return OpenSearchDiscovery.bare(h) }
+        }
+        let k = keyword.lowercased()
+        guard k.contains("."), !k.contains(where: { $0 == " " || $0 == "/" || $0 == ":" }) else { return nil }
+        return OpenSearchDiscovery.bare(k)
+    }
+
+    /// The engine that searches the site `pageURL` is on (the same host, or one a subdomain of the other: en.wikipedia.org
+    /// ↔ wikipedia.org). The exact host wins, then the site's own engine over a built-in one, then the shortest keyword.
+    static func forSite(_ pageURL: String?, in engines: [KeywordEngine]) -> KeywordEngine? {
+        guard let pageURL, let u = URL(string: pageURL), ["http", "https"].contains(u.scheme?.lowercased() ?? ""),
+              let h = u.host.map(OpenSearchDiscovery.bare), !h.isEmpty else { return nil }
+        let hits = engines.filter { e in e.host.map { OpenSearchDiscovery.sameSite($0, h) } ?? false }
+        return hits.min { a, b in
+            let ax = a.host == h, bx = b.host == h
+            if ax != bx { return ax }
+            if a.detected != b.detected { return a.detected }
+            return a.keyword.count < b.keyword.count
+        }
+    }
+
+    /// What Tab searches: an engine whose keyword is typed exactly, else the engine of the site the highlighted result
+    /// leads to ("hack" → Hacker News → its search), else an engine whose keyword or name the text starts.
+    static func tabTarget(text: String, siteURL: String?, in engines: [KeywordEngine]) -> KeywordEngine? {
+        let q = text.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !q.isEmpty else { return nil }
+        if let exact = engines.first(where: {
+            $0.keyword.lowercased() == q || OpenSearchDiscovery.bare($0.keyword) == q }) { return exact }
+        return forSite(siteURL, in: engines) ?? match(text, in: engines)
     }
 
     /// Chrome's list for tab-to-search: its placeholder "No Search" left out, and the engines Melon's settings offer added
     /// when Chrome doesn't have them.
-    static func list(chrome: [[String: Any]]) -> [KeywordEngine] {
+    static func list(chrome: [[String: Any]], discovered: [KeywordEngine] = []) -> [KeywordEngine] {
         var out = chrome.compactMap(KeywordEngine.init).filter { $0.keyword != "nosearch" }
+        // Sites Melon found a search for that Chrome doesn't have (yet).
+        for e in discovered where !out.contains(where: { o in
+            o.keyword.lowercased() == e.keyword.lowercased() || (o.host != nil && o.host == e.host) }) {
+            out.append(e)
+        }
         let melon: [(String, String, String)] = [
             ("Google", "google.com", "https://www.google.com/search?q=%s"),
             ("Bing", "bing.com", "https://www.bing.com/search?q=%s"),
@@ -293,6 +356,8 @@ private struct CommandBarView: View {
     @ObservedObject private var searchObserver: OmniSearch
 
     private let tabs: [CommandCandidate], history: [CommandCandidate], commands: [CommandCandidate]
+    /// The open tabs' live favicons by host, so every row of a site shows its best icon (SiteIcon).
+    private let liveIcons: [String: [String]]
 
     init(mode: CommandBarMode, initialText: String, candidates: [CommandCandidate], search: OmniSearch?,
          onRun: @escaping (URL) -> Void, onPeek: @escaping (URL) -> Void, onAsk: ((String) -> Void)?,
@@ -303,6 +368,12 @@ private struct CommandBarView: View {
         tabs = candidates.filter { $0.kind == .tab }
         history = candidates.filter { $0.kind == .history }
         commands = candidates.filter { $0.kind == .command }
+        var icons: [String: [String]] = [:]
+        for t in tabs {
+            let h = SiteIconChoice.host(t.url)
+            if !h.isEmpty, let f = t.faviconURL, !(icons[h]?.contains(f) ?? false) { icons[h, default: []].append(f) }
+        }
+        liveIcons = icons
     }
 
     /// Arc's command bar, measured: 764 points wide, a 63-point input row with 20-point text, 45-point rows 5 apart.
@@ -325,7 +396,7 @@ private struct CommandBarView: View {
             text = initialText
             // Test: "duc\tcats" = type "duc", press Tab (tab-to-search), type "cats".
             if CommandLine.arguments.contains("--melon-test-cmdbar"), let tab = initialText.firstIndex(of: "\t") {
-                engineMode = KeywordEngine.match(String(initialText[..<tab]), in: search?.engines ?? [])
+                engineMode = tabEngine(String(initialText[..<tab]), sel: nil)
                 text = String(initialText[initialText.index(after: tab)...])
             }
             search?.query(text)
@@ -335,7 +406,7 @@ private struct CommandBarView: View {
                 let engines = search?.engines ?? []
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                     let line = "cmdbar-rows: [\(initialText.replacingOccurrences(of: "\t", with: "⇥"))] engines=\(engines.map { "\($0.name)/\($0.keyword)\($0.detected ? "*" : "")" }.joined(separator: ",")) "
-                        + "tabHint=\(KeywordEngine.match(t.wrappedValue, in: engines)?.name ?? "-") mode=\(em.wrappedValue?.name ?? "-") "
+                        + "tabHint=\(self.tabEngine(t.wrappedValue, sel: s.wrappedValue)?.name ?? "-") mode=\(em.wrappedValue?.name ?? "-") "
                         + self.rows(for: t.wrappedValue).map { "\($0.role):\($0.candidate.title)\($0.candidate.url.map { " <\($0)>" } ?? "")" }
                             .joined(separator: " · ")
                     NSLog("[Melon] %@", line)
@@ -351,7 +422,7 @@ private struct CommandBarView: View {
                 // query goes back to the usual results.
                 let plain = e.modifierFlags.intersection([.option, .command, .shift, .control]).isEmpty
                 if e.keyCode == 48, plain, em.wrappedValue == nil,
-                   let engine = KeywordEngine.match(t.wrappedValue, in: self.search?.engines ?? []) {
+                   let engine = self.tabEngine(t.wrappedValue, sel: s.wrappedValue) {
                     em.wrappedValue = engine
                     t.wrappedValue = ""
                     A11y.announce("Search \(engine.name)")
@@ -374,6 +445,8 @@ private struct CommandBarView: View {
             }
         }
         .onDisappear { if let m = keyMonitor { NSEvent.removeMonitor(m); keyMonitor = nil } }
+        // A site without a known search engine is looked up while it's highlighted, so Tab can search it.
+        .onChange(of: highlightedPage) { search?.siteHighlighted($0) }
         .onChange(of: text) { _ in
             selKey = nil
             // Typing a whole keyword and a space picks that engine, as in Chrome.
@@ -416,12 +489,13 @@ private struct CommandBarView: View {
     }
 
     private var commandBox: some View {
-        VStack(spacing: 0) {
+        let rows = allRows
+        return VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.textMuted)
                     .frame(width: 22)
                 if let engine = engineMode {
-                    EngineChip(engine: engine)
+                    EngineChip(engine: engine, liveIcons: liveIcons)
                         .transition(.scale(scale: 0.85).combined(with: .opacity))
                 }
                 TextField(engineMode == nil ? "Search or enter address…" : "Search…", text: $text)   // only shown while empty
@@ -431,7 +505,7 @@ private struct CommandBarView: View {
                     .accessibilityHint(engineMode == nil
                         ? "Type, then use Up and Down to choose a suggestion and Return to open it. Tab searches a site you name. Escape closes."
                         : "Type, then Return to search. Delete on an empty field goes back.")
-                if engineMode == nil, let engine = KeywordEngine.match(text, in: search?.engines ?? []) {
+                if engineMode == nil, let engine = tabEngine(text, rows: rows, sel: selKey) {
                     HStack(spacing: 8) {
                         Text("Search \(engine.name)").font(.system(size: 14)).foregroundStyle(Theme.textFaint).lineLimit(1)
                         Text("Tab").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textMuted)
@@ -446,7 +520,6 @@ private struct CommandBarView: View {
             .animation(.snappy(duration: 0.18), value: engineMode)
             .padding(.horizontal, 20).frame(height: 62)
 
-            let rows = allRows
             if !rows.isEmpty {
                 Rectangle().fill(Theme.separator).frame(height: 0.5)
                 let sel = Self.index(of: selKey, in: rows)
@@ -458,7 +531,7 @@ private struct CommandBarView: View {
                                 if let title = e.header {
                                     SectionHeader(title: title)
                                 } else if let i = e.index {
-                                    Row(row: rows[i], highlighted: i == sel) { activate(rows[i]) }.id(rows[i].key)
+                                    Row(row: rows[i], highlighted: i == sel, liveIcons: liveIcons) { activate(rows[i]) }.id(rows[i].key)
                                 }
                             }
                         }.padding(Row.inset)
@@ -522,6 +595,26 @@ private struct CommandBarView: View {
 
     private var allRows: [BarRow] { rows(for: text) }
 
+    /// The page the highlighted row opens, when it's a tab or a history page (a site you've been to).
+    private var highlightedPage: String? {
+        guard engineMode == nil, !text.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        let r = allRows
+        guard !r.isEmpty else { return nil }
+        let row = r[Self.index(of: selKey, in: r)]
+        return row.role == .tab || row.role == .history ? row.candidate.url : nil
+    }
+
+    /// The engine Tab searches for this text and the highlighted row (KeywordEngine.tabTarget). Takes the query and
+    /// selection as parameters for the key monitor, like `rows(for:)`.
+    private func tabEngine(_ query: String, rows ranked: [BarRow]? = nil, sel: String?) -> KeywordEngine? {
+        let engines = search?.engines ?? []
+        guard !engines.isEmpty, !query.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        let r = ranked ?? rows(for: query)
+        let row = r.isEmpty ? nil : r[Self.index(of: sel, in: r)]
+        let site = row.flatMap { $0.role == .tab || $0.role == .history || $0.role == .go ? $0.candidate.url : nil }
+        return KeywordEngine.tabTarget(text: query, siteURL: site, in: engines)
+    }
+
     /// The ranked rows for a query (OmniRanking has the rules), made into runnable rows. Takes the query as a parameter
     /// (not `self.text`) so the ⌥⏎/⌘⏎ key monitor can recompute them with the LIVE text without a stale `self`.
     private func rows(for query: String) -> [BarRow] {
@@ -578,11 +671,14 @@ private struct CommandBarView: View {
 /// The engine a tab-to-search query goes to, in the input row (Arc's chip).
 private struct EngineChip: View {
     let engine: KeywordEngine
+    let liveIcons: [String: [String]]
     var body: some View {
         HStack(spacing: 6) {
-            if let s = engine.faviconURL, let url = URL(string: s) {
-                AsyncImage(url: url) { $0.resizable().scaledToFit() } placeholder: { Color.clear }
-                    .frame(width: 14, height: 14).clipShape(RoundedRectangle(cornerRadius: 3))
+            // The site's own icon, shared with its rows (SiteIcon); the stored one only for sites you've been to.
+            if engine.host != nil || engine.faviconURL != nil {
+                SiteIcon(url: engine.host.map { "https://\($0)/" }, own: engine.faviconURL, liveIcons: liveIcons,
+                         useStore: engine.detected, onDark: !Theme.isLight, fallback: AnyView(Color.clear))
+                    .frame(width: 16, height: 16).clipShape(RoundedRectangle(cornerRadius: 3))
             }
             Text(engine.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
         }
@@ -610,6 +706,7 @@ private struct Row: View {
     static let inset: CGFloat = 8
     let row: BarRow
     let highlighted: Bool
+    let liveIcons: [String: [String]]
     var run: () -> Void
     @State private var hover = false
 
@@ -660,12 +757,12 @@ private struct Row: View {
             .foregroundStyle(titleColor).lineLimit(1)
     }
 
+    /// A site's rows share its best icon (SiteIcon): the stored one, an open tab's, or the row's own, the sharpest.
     @ViewBuilder private var leading: some View {
-        if let s = c.faviconURL, let url = URL(string: s) {
-            AsyncImage(url: url) { $0.resizable().scaledToFit() } placeholder: { symbol }
-                .frame(width: 18, height: 18).clipShape(RoundedRectangle(cornerRadius: 4))
-        } else if let u = c.url, row.role == .tab || row.role == .history, let n = FaviconStore.shared.native(pageURL: u) {
-            Image(nsImage: n.image).resizable().scaledToFit()
+        let site = row.role == .tab || row.role == .history || row.role == .go
+        if (site && !(c.url ?? "").hasPrefix("melon:")) || c.faviconURL != nil {
+            SiteIcon(url: site ? c.url : nil, own: c.faviconURL, liveIcons: site ? liveIcons : [:],
+                     useStore: row.role != .go, onDark: highlighted || !Theme.isLight, fallback: AnyView(symbol))
                 .frame(width: 18, height: 18).clipShape(RoundedRectangle(cornerRadius: 4))
         } else { symbol }
     }
