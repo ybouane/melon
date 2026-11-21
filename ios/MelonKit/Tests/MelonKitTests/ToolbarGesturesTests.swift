@@ -3,7 +3,6 @@ import Testing
 
 @Suite("Toolbar gestures")
 struct ToolbarGesturesTests {
-    typealias H = ToolbarGestures.History
     typealias D = ToolbarGestures.Discard
     typealias S = ToolbarGestures.Scroll
 
@@ -20,38 +19,6 @@ struct ToolbarGesturesTests {
         // Small drags follow closely-ish, never past the finger.
         #expect(ToolbarGestures.rubberBand(10, limit: 44) > 4)
         #expect(ToolbarGestures.rubberBand(10, limit: 44) < 10)
-    }
-
-    @Test func swipeRightIsBackLeftIsForward() {
-        #expect(H.direction(30) == .back)
-        #expect(H.direction(-30) == .forward)
-        #expect(H.direction(0) == nil)
-    }
-
-    @Test func commitsPastDistanceOnlyWhenAvailable() {
-        #expect(H.decide(dx: 60, predictedDx: 60, canGoBack: true, canGoForward: false) == .back)
-        #expect(H.decide(dx: -60, predictedDx: -60, canGoBack: true, canGoForward: false) == nil)
-        #expect(H.decide(dx: -60, predictedDx: -60, canGoBack: false, canGoForward: true) == .forward)
-        #expect(H.decide(dx: 60, predictedDx: 60, canGoBack: false, canGoForward: true) == nil)
-        #expect(H.decide(dx: 40, predictedDx: 50, canGoBack: true, canGoForward: true) == nil)
-    }
-
-    @Test func flickCommitsWithLessTravelInTheSameDirection() {
-        #expect(H.decide(dx: 30, predictedDx: 180, canGoBack: true, canGoForward: true) == .back)
-        // Reversed at release: no step.
-        #expect(H.decide(dx: 30, predictedDx: -180, canGoBack: true, canGoForward: true) == nil)
-        // Too little travel even for a flick.
-        #expect(H.decide(dx: 12, predictedDx: 300, canGoBack: true, canGoForward: true) == nil)
-    }
-
-    @Test func pillBarelyMovesTowardAnUnavailableStep() {
-        let open = H.offset(200, canGoBack: true, canGoForward: false)
-        let blocked = H.offset(-200, canGoBack: true, canGoForward: false)
-        #expect(open > 30 && open < H.followLimit)
-        #expect(blocked < 0 && -blocked < H.blockedLimit)
-        #expect(H.isArmed(H.commitDistance, canGoBack: true, canGoForward: false))
-        #expect(!H.isArmed(-H.commitDistance, canGoBack: true, canGoForward: false))
-        #expect(!H.isArmed(H.commitDistance - 1, canGoBack: true, canGoForward: true))
     }
 
     @Test func discardNeedsAClearlyHorizontalSwipe() {

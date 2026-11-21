@@ -48,10 +48,14 @@ final class AppModel {
     var selectedSpaceId: String = AppModel.phoneSpaceId
     private(set) var route: Route? {
         willSet { if route != newValue { snapshotCurrentPage() } }
+        // Any switch but an address-bar swipe drops a pending swipe run (its tab isn't moved up).
+        didSet { if route != oldValue, !isSwipeSwitching { cancelSwipeRun() } }
     }
     var isDrawerPresented = false {
         willSet {
             guard newValue && !isDrawerPresented else { return }
+            // The person stopped swiping to look at the list: the tab they settled on moves up now, not 4 s later.
+            finishSwipeRun()
             snapshotCurrentPage()
             // A mini app's keyboard (terminal, agent composer, a page's field) goes away with the switcher up. After
             // this change has landed: resigning inside it lets the start page's field take the open back.
@@ -86,6 +90,10 @@ final class AppModel {
     @ObservationIgnored private var lru: [TabRef] = []
     @ObservationIgnored private var backgroundedAt: Date?
     @ObservationIgnored private var lastSyncedWrite: [String: (url: String, title: String)] = [:]
+    /// Address-bar swipes in progress: tabs passed on the way aren't moved up, only the one settled on (`TabSwipeRun`).
+    @ObservationIgnored private var swipeRun = TabSwipeRun<TabRef>()
+    @ObservationIgnored private var swipeSettleTask: Task<Void, Never>?
+    @ObservationIgnored private var isSwipeSwitching = false
 
     init(services: MelonServices?, directory: any SpaceDirectory, phone: PhoneStore, isDemo: Bool = false) {
         self.services = services
@@ -149,14 +157,15 @@ final class AppModel {
 
     // MARK: - Tabs of a Space
 
-    /// Web tabs a horizontal swipe on the address bar steps through, in drawer order.
-    func swipeOrder(spaceId: String) -> [TabRef] {
+    /// Web tabs in the order the drawer lists them. This Phone and Private are most recently used first (pinned tabs on
+    /// top, in their own order); a synced Space keeps its desktop sidebar order, which the phone never rewrites.
+    func tabOrder(spaceId: String) -> [TabRef] {
         switch spaceId {
         case Self.phoneSpaceId:
-            let tabs = phone.sortedTabs
-            return (tabs.filter(\.pinned) + tabs.filter { !$0.pinned }).map { .phone($0.id) }
+            return TabRecency.order(phone.tabs, id: { TabRef.phone($0.id) }, pinned: \.pinned, manualOrder: \.order, lastUsed: \.lastOpened)
         case Self.privateSpaceId:
-            return privateTabs.map { .privateTab($0.id) }
+            return TabRecency.order(privateTabs, id: { TabRef.privateTab($0.id) }, pinned: { _ in false }, manualOrder: \.order,
+                                    lastUsed: \.lastOpened)
         default:
             return directory.tabs(in: spaceId).filter { $0.webURL != nil && $0.splitId == nil }.map { .synced($0.id) }
         }
@@ -329,7 +338,7 @@ final class AppModel {
     }
 
     func close(_ ref: TabRef) {
-        let order = swipeOrder(spaceId: spaceId(of: ref))
+        let order = tabOrder(spaceId: spaceId(of: ref))
         switch ref {
         case .phone(let id): phone.closeTab(id: id); snapshots.remove(id)
         case .privateTab(let id): privateTabs.removeAll { $0.id == id }; snapshots.remove(id)
@@ -403,23 +412,54 @@ final class AppModel {
         }
     }
 
-    /// Swipe on the address bar: the next (+1) or previous (-1) tab of the current Space.
+    /// Swipe on the address bar: the next (+1, further down the list) or previous (-1) tab of the current Space.
+    /// The tabs stay where they are while the person keeps swiping; the one they settle on moves up
+    /// `TabSwipeRun.settleDelay` seconds after the last swipe (or as soon as the drawer opens).
     @discardableResult
     func switchTab(by offset: Int) -> Bool {
         guard let ref = currentRef else { return false }
-        let order = swipeOrder(spaceId: spaceId(of: ref))
-        guard let i = order.firstIndex(of: ref) else { return false }
-        let j = i + offset
-        guard order.indices.contains(j) else { return false }
-        open(order[j])
+        let live = tabOrder(spaceId: spaceId(of: ref))
+        guard let target = swipeRun.swipe(from: ref, by: offset, live: live, now: .now) else {
+            scheduleSwipeSettle()
+            return false
+        }
+        isSwipeSwitching = true
+        open(target, touch: false)
+        isSwipeSwitching = false
+        scheduleSwipeSettle()
         return true
     }
 
     func neighbor(by offset: Int) -> TabRef? {
         guard let ref = currentRef else { return nil }
-        let order = swipeOrder(spaceId: spaceId(of: ref))
-        guard let i = order.firstIndex(of: ref), order.indices.contains(i + offset) else { return nil }
-        return order[i + offset]
+        return swipeRun.neighbor(of: ref, by: offset, live: tabOrder(spaceId: spaceId(of: ref)))
+    }
+
+    private func scheduleSwipeSettle() {
+        swipeSettleTask?.cancel()
+        guard let deadline = swipeRun.run?.deadline else { return }
+        swipeSettleTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow)))
+            guard !Task.isCancelled, let self else { return }
+            if let ref = self.swipeRun.settle(now: .now) {
+                if self.exists(ref) { withAnimation(.snappy) { self.touch(ref) } }
+            } else if self.swipeRun.isActive {
+                self.scheduleSwipeSettle()  // woke a hair early
+            }
+        }
+    }
+
+    private func finishSwipeRun() {
+        swipeSettleTask?.cancel()
+        swipeSettleTask = nil
+        if let ref = swipeRun.finish(), exists(ref) { touch(ref) }
+    }
+
+    private func cancelSwipeRun() {
+        guard swipeRun.isActive else { return }
+        swipeSettleTask?.cancel()
+        swipeSettleTask = nil
+        swipeRun.cancel()
     }
 
     // MARK: - Private browsing
@@ -453,6 +493,7 @@ final class AppModel {
     // MARK: - Lifecycle
 
     func didEnterBackground() {
+        finishSwipeRun()
         backgroundedAt = .now
         phone.flush()
     }

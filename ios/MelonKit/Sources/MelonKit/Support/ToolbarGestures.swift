@@ -1,7 +1,8 @@
 import Foundation
 
-/// The browser bar's gesture decisions, kept free of UI so they can be tested: the history scrub on the full address pill,
-/// the discard fling on the minimized pill, and when the bar collapses, hides and comes back while the page scrolls.
+/// The browser bar's gesture decisions, kept free of UI so they can be tested: the discard fling on the minimized pill, and
+/// when the bar collapses, hides and comes back while the page scrolls. (Back and forward are a swipe on the page itself:
+/// `PageSwipe`; tab switching runs are `TabSwipeRun`.)
 public enum ToolbarGestures {
     /// Resistance that never quite reaches `limit`: small drags move almost 1:1, long drags flatten out.
     public static func rubberBand(_ x: Double, limit: Double) -> Double {
@@ -9,57 +10,6 @@ public enum ToolbarGestures {
         let d = abs(x)
         let banded = limit * (1 - 1 / (d * 0.55 / limit + 1))
         return x < 0 ? -banded : banded
-    }
-
-    // MARK: History scrub (press and hold the address, then slide)
-
-    public enum HistoryStep: Equatable, Sendable {
-        case back, forward
-    }
-
-    public enum History {
-        /// How long the address must be held before sliding scrubs history instead of switching tabs.
-        public static let holdDuration: Double = 0.35
-        /// Travel (points) that commits a step on release.
-        public static let commitDistance: Double = 56
-        /// A quick flick commits with less travel: the release velocity's projected end must pass this…
-        public static let flickProjectedDistance: Double = 140
-        /// …and the finger must still have moved at least this far.
-        public static let flickMinimumDistance: Double = 24
-        /// The furthest the pill follows the finger when the step is available, and when it is not.
-        public static let followLimit: Double = 44
-        public static let blockedLimit: Double = 10
-
-        /// Sliding right goes back (the page behind comes in from the left, as in Safari), left goes forward.
-        public static func direction(_ dx: Double) -> HistoryStep? {
-            dx > 0 ? .back : dx < 0 ? .forward : nil
-        }
-
-        public static func isAvailable(_ step: HistoryStep, canGoBack: Bool, canGoForward: Bool) -> Bool {
-            step == .back ? canGoBack : canGoForward
-        }
-
-        /// Where the pill sits while the finger is `dx` away from where it started.
-        public static func offset(_ dx: Double, canGoBack: Bool, canGoForward: Bool) -> Double {
-            guard let step = direction(dx) else { return 0 }
-            let limit = isAvailable(step, canGoBack: canGoBack, canGoForward: canGoForward) ? followLimit : blockedLimit
-            return rubberBand(dx, limit: limit)
-        }
-
-        /// Whether the drag has gone far enough that letting go now would step (drives the arrow and the haptic tick).
-        public static func isArmed(_ dx: Double, canGoBack: Bool, canGoForward: Bool) -> Bool {
-            guard let step = direction(dx) else { return false }
-            return abs(dx) >= commitDistance && isAvailable(step, canGoBack: canGoBack, canGoForward: canGoForward)
-        }
-
-        /// The step to take when the finger lifts, if any.
-        public static func decide(dx: Double, predictedDx: Double, canGoBack: Bool, canGoForward: Bool) -> HistoryStep? {
-            guard let step = direction(dx), isAvailable(step, canGoBack: canGoBack, canGoForward: canGoForward) else { return nil }
-            if abs(dx) >= commitDistance { return step }
-            // A flick counts only when it keeps going the same way.
-            let flick = abs(dx) >= flickMinimumDistance && abs(predictedDx) >= flickProjectedDistance && (predictedDx > 0) == (dx > 0)
-            return flick ? step : nil
-        }
     }
 
     // MARK: Discard (swipe the minimized pill away)

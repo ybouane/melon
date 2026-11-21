@@ -31,6 +31,8 @@ protocol WebPageHost: AnyObject {
 final class WebPage: NSObject {
     let ref: TabRef
     let webView: WKWebView
+    /// Back and forward by swiping anywhere on the page (WebKit's edge swipe stays on for the edges).
+    let pageSwipe: PageSwipeController
     /// For synced tabs: the URL never loads on the phone if it is the desktop's own machine.
     let blocksHostLocal: Bool
 
@@ -64,7 +66,9 @@ final class WebPage: NSObject {
         config.mediaTypesRequiringUserActionForPlayback = .audio
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.dataDetectorTypes = [.phoneNumber, .link, .calendarEvent, .address]
+        config.userContentController.addUserScript(PageSwipeController.userScript)
         webView = WKWebView(frame: .zero, configuration: config)
+        pageSwipe = PageSwipeController(webView: webView)
         super.init()
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsLinkPreview = true
@@ -149,6 +153,7 @@ final class WebPage: NSObject {
             // A same-document navigation (pushState, #anchor) doesn't commit; a discarded bar still comes back for it.
             if url != nil, chrome == .hidden { chrome = .full }
             url = u
+            pageSwipe.pageNavigated(sameDocument: true)
         }
         let t = webView.title ?? ""
         if t != title { title = t }
@@ -181,6 +186,10 @@ extension WebPage: WKNavigationDelegate {
             return .cancel
         }
         if navigationAction.shouldPerformDownload { return .download }
+        // Leaving this page: keep a picture of it to show behind the page when swiping back (or forward) to it.
+        if navigationAction.targetFrame?.isMainFrame == true, navigationAction.navigationType != .reload {
+            pageSwipe.captureCurrentPage()
+        }
         // Hand non-web schemes (tel:, mailto:, App Store, maps) to the system.
         if let scheme = url.scheme?.lowercased(), !["http", "https", "about", "data", "blob", "file", "javascript"].contains(scheme) {
             if navigationAction.navigationType == .linkActivated || navigationAction.targetFrame == nil || scheme == "itms-apps" {
@@ -212,6 +221,7 @@ extension WebPage: WKNavigationDelegate {
         lastError = nil
         syncFromWebView()
         chrome = .full
+        pageSwipe.pageNavigated()
         host?.pageDidCommit(self)
     }
 
@@ -221,6 +231,7 @@ extension WebPage: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        pageSwipe.pageNavigated()
         let e = error as NSError
         guard e.code != NSURLErrorCancelled, !(e.domain == "WebKitErrorDomain" && e.code == 102) else { return }
         lastError = e.localizedDescription

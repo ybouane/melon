@@ -3,7 +3,7 @@ import MelonKit
 
 /// The floating Liquid Glass bar: `[•••] [ address ] [▣ n]` (Spaces and tabs on the right, under the thumb). Shrinks to a small URL pill while the page scrolls down;
 /// tap the pill to bring it back, or swipe it sideways to put it away until the page is scrolled back up (`ToolbarGestures`).
-/// Swipe the address horizontally to step through the Space's tabs; press and hold it, then slide, to go back or forward.
+/// Swipe the address horizontally to step through the Space's tabs (back and forward are a swipe on the page: `PageSwipe`).
 struct BottomToolbar: View {
     var page: WebPage
     @Environment(AppModel.self) private var model
@@ -14,12 +14,6 @@ struct BottomToolbar: View {
     /// What is on screen: follows `page.chrome`, but through `onChange` so a bar coming back from hidden can rise in.
     @State private var shown: ToolbarGestures.ChromeState
     @State private var risingFromHidden = false
-    /// Tab swipe for the current touch: nil until it first moves, then whether it may switch tabs (not after a history hold).
-    @State private var tabSwipeAllowed: Bool?
-    // History scrub (hold, then slide the address).
-    @State private var historyActive = false
-    @State private var historyX: CGFloat = 0
-    @State private var historyArmed = false
     // Discard fling (swipe the minimized pill away).
     @State private var discardX: CGFloat = 0
     @State private var discardOpacity: Double = 1
@@ -32,7 +26,6 @@ struct BottomToolbar: View {
         _shown = State(initialValue: page.chrome)
     }
 
-    private typealias History = ToolbarGestures.History
     private typealias Discard = ToolbarGestures.Discard
 
     private var tint: Color? {
@@ -86,12 +79,9 @@ struct BottomToolbar: View {
     }
 
     private func resetDrags() {
-        historyActive = false
-        historyX = 0
-        historyArmed = false
+        dragX = 0
         discardX = 0
         discardOpacity = 1
-        tabSwipeAllowed = nil
     }
 
     /// Lets the drag that just ended swallow the button action its release may trigger, then clears.
@@ -147,38 +137,28 @@ struct BottomToolbar: View {
             .contentShape(.capsule)
             .offset(x: dragX)
             .opacity(1 - min(0.6, abs(dragX) / 240))
-            .opacity(historyActive ? 0.55 : 1)
-            .overlay { historyArrow }
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.tint(tint).interactive(), in: .capsule)
         .glassEffectID("address", in: glass)
-        .offset(x: historyX)
         .simultaneousGesture(swipe)
-        .simultaneousGesture(historyScrub)
         .accessibilityLabel("Address, \(page.displayHost.isEmpty ? "empty" : page.displayHost)")
         .accessibilityHint("Double-tap to search or enter an address. Swipe left or right to switch tabs.")
         .accessibilityAction(named: "Next tab") { model.switchTab(by: 1) }
         .accessibilityAction(named: "Previous tab") { model.switchTab(by: -1) }
     }
 
-    /// The tab swipe: a quick horizontal swipe across the address (unchanged; a touch that first held still belongs to
-    /// the history scrub instead).
+    /// The tab swipe: a quick horizontal swipe across the address steps through the Space's tabs (`AppModel.switchTab`).
     private var swipe: some Gesture {
         DragGesture(minimumDistance: 18)
             .onChanged { v in
-                if tabSwipeAllowed == nil { tabSwipeAllowed = !historyActive }
-                guard tabSwipeAllowed == true, abs(v.translation.width) > abs(v.translation.height) else { return }
+                guard abs(v.translation.width) > abs(v.translation.height) else { return }
                 suppressTap = true
                 let canGo = model.neighbor(by: v.translation.width < 0 ? 1 : -1) != nil
                 dragX = canGo ? v.translation.width : v.translation.width / 4
             }
             .onEnded { v in
-                defer {
-                    tabSwipeAllowed = nil
-                    releaseTapSuppression()
-                }
-                guard tabSwipeAllowed == true else { return }
+                defer { releaseTapSuppression() }
                 let dx = v.translation.width
                 let switched = abs(dx) > 70 && model.switchTab(by: dx < 0 ? 1 : -1)
                 if switched {
@@ -187,62 +167,6 @@ struct BottomToolbar: View {
                 }
                 withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) { dragX = 0 }
             }
-    }
-
-    /// Press and hold the address, then slide: right goes back, left goes forward. The pill follows with rubber-band
-    /// resistance (barely at all toward a step that isn't available), an arrow shows where letting go will take you.
-    private var historyScrub: some Gesture {
-        LongPressGesture(minimumDuration: History.holdDuration, maximumDistance: 8)
-            .sequenced(before: DragGesture(minimumDistance: 0))
-            .onChanged { value in
-                guard case .second(true, let drag) = value else { return }
-                if !historyActive {
-                    historyActive = true
-                    Haptics.select()
-                }
-                let dx = Double(drag?.translation.width ?? 0)
-                if abs(dx) > 6 { suppressTap = true }
-                historyX = History.offset(dx, canGoBack: page.canGoBack, canGoForward: page.canGoForward)
-                let armed = History.isArmed(dx, canGoBack: page.canGoBack, canGoForward: page.canGoForward)
-                if armed != historyArmed {
-                    withAnimation(.snappy(duration: 0.18)) { historyArmed = armed }
-                }
-            }
-            .onEnded { value in
-                defer {
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.72)) {
-                        historyActive = false
-                        historyX = 0
-                        historyArmed = false
-                    }
-                    releaseTapSuppression()
-                }
-                guard case .second(true, let drag?) = value else { return }
-                let step = History.decide(dx: drag.translation.width, predictedDx: drag.predictedEndTranslation.width,
-                                          canGoBack: page.canGoBack, canGoForward: page.canGoForward)
-                switch step {
-                case .back: page.goBack()
-                case .forward: page.goForward()
-                case nil: return
-                }
-                Haptics.tap()
-            }
-    }
-
-    /// The arrow at the edge the pill is being pulled toward: faint while sliding, solid once letting go would step.
-    @ViewBuilder private var historyArrow: some View {
-        if historyActive, let step = History.direction(Double(historyX)) {
-            let available = History.isAvailable(step, canGoBack: page.canGoBack, canGoForward: page.canGoForward)
-            Image(systemName: step == .back ? "chevron.backward" : "chevron.forward")
-                .font(.body.weight(.bold))
-                .foregroundStyle(historyArmed ? AnyShapeStyle(model.activeTheme.accent) : AnyShapeStyle(.secondary))
-                .scaleEffect(historyArmed ? 1.15 : 0.9)
-                .opacity(available ? 1 : 0.3)
-                .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity, alignment: step == .back ? .leading : .trailing)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
     }
 
     private var menuButton: some View {

@@ -22,6 +22,8 @@ struct WebViewContainer: UIViewRepresentable {
         func host(_ webView: WKWebView) {
             guard hosted !== webView else { return }
             hosted?.removeFromSuperview()
+            // Whatever the last page's swipe left over it (the picture held until its step commits) goes with it.
+            subviews.forEach { $0.removeFromSuperview() }
             webView.removeFromSuperview()
             webView.translatesAutoresizingMaskIntoConstraints = false
             webView.isFindInteractionEnabled = true
