@@ -334,7 +334,12 @@ final class BrowserModel: ObservableObject {
     /// URL under the cursor in the active page (Arc-style hover preview); "" when none.
     @Published var hoveredLink: String = ""
 
-    private var hosts: [UUID: WebTabHosting] = [:]
+    private var hosts: [UUID: WebTabHosting] = [:] {
+        didSet { let k = Set(hosts.keys); if k != awakeTabs { awakeTabs = k } }
+    }
+    /// The tabs whose page is loaded (`hosts`' keys), published so the sidebar redraws a row that goes to sleep or
+    /// wakes (its hover button unloads a loaded Pinned tab and removes a sleeping one).
+    @Published private(set) var awakeTabs: Set<UUID> = []
     /// The live host for `id` (nil while it sleeps); for test hooks.
     func lifecycleHost(_ id: UUID) -> WebTabHosting? { hosts[id] }
     /// The last active tab per Space (keyed by spaceId), so returning to a Space restores its tab.
@@ -893,11 +898,17 @@ final class BrowserModel: ObservableObject {
     /// The tab's page isn't loaded (a restored tab not opened yet, or a pinned one closed).
     func isAsleep(_ id: UUID) -> Bool { hosts[id] == nil }
 
-    /// The sidebar's ✕: a Pinned-section tab goes to sleep, and one already asleep is removed.
+    /// What the sidebar row's hover button does for `id`.
+    func sidebarCloseAction(_ id: UUID) -> SidebarCloseAction {
+        guard let t = info(id) else { return .close }
+        return SidebarCloseAction.of(inPinnedSection: t.listPinned || t.folderId != nil, asleep: isAsleep(id), active: activeTabId == id)
+    }
+
+    /// The sidebar's hover button: a Today tab closes, a loaded Pinned-section tab goes to sleep, and one already asleep
+    /// is removed.
     func closeFromSidebar(_ id: UUID) {
-        guard let t = info(id) else { return }
-        let pinnedRow = t.listPinned || t.folderId != nil
-        requestCloseTab(id, force: pinnedRow && isAsleep(id) && activeTabId != id)
+        guard info(id) != nil else { return }
+        requestCloseTab(id, force: sidebarCloseAction(id) == .remove)
     }
 
     /// Hibernate a (pinned) tab: drop its live host but KEEP the favorite TabInfo. Focus moves to a
@@ -1257,8 +1268,7 @@ final class BrowserModel: ObservableObject {
                 for id in ids {
                     guard let t = self.info(id) else { continue }
                     if t.kind == .tool { self.requestCloseTab(id); continue }   // an editor with unsaved changes asks
-                    let pinnedRow = t.listPinned || t.folderId != nil
-                    self.closeTab(id, force: pinnedRow && self.isAsleep(id) && self.activeTabId != id)
+                    self.closeTab(id, force: self.sidebarCloseAction(id) == .remove)
                 }
             }
             self.clearSidebarSelection()
@@ -2472,6 +2482,38 @@ extension BrowserModel {
                 let gone = EngineBridge.shared.engine?.isViewDiscarded?(h.view) ?? true
                 NSLog("[Melon] lifecycle-test: reopened tab discarded=%@ title=%@", gone ? "yes" : "no", h.info.title)
             }
+        }
+    }
+}
+
+/// The sidebar row's hover button. A Pinned-section tab is kept when it's closed, so its button only puts the page to
+/// sleep (−); once it's asleep the button removes it from the sidebar (✕), like closing a Today tab.
+enum SidebarCloseAction: Equatable {
+    /// A Today tab: closed (it can be archived or reopened).
+    case close
+    /// A loaded Pinned-section tab: its page is unloaded, the row stays.
+    case unload
+    /// A sleeping Pinned-section tab: removed from the sidebar.
+    case remove
+
+    static func of(inPinnedSection: Bool, asleep: Bool, active: Bool) -> SidebarCloseAction {
+        guard inPinnedSection else { return .close }
+        return asleep && !active ? .remove : .unload
+    }
+
+    var symbol: String { self == .unload ? "minus" : "xmark" }
+    var title: String {
+        switch self {
+        case .close: return "Close Tab"
+        case .unload: return "Unload Tab"
+        case .remove: return "Remove from Sidebar"
+        }
+    }
+    var help: String {
+        switch self {
+        case .close: return "Close Tab"
+        case .unload: return "Unload Tab (it stays in the sidebar)"
+        case .remove: return "Remove from Sidebar"
         }
     }
 }
