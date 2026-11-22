@@ -118,6 +118,7 @@ enum OmniRanking {
             return recent.prefix(maxRecentTabsEmpty).map(OmniRow.item) + input.commands.prefix(maxCommandsEmpty).map(OmniRow.item)
         }
         let lc = q.lowercased()
+        let pq = Query(lc)
         let isURL = looksLikeURL(q)
         let asks = input.canAsk && !isURL && isQuestion(q)
 
@@ -125,27 +126,27 @@ enum OmniRanking {
         let freshIds = Set(freshTabs.map(\.id))
         // A page a fresh tab already shows is reached through the tab.
         let freshPages = Set(freshTabs.compactMap { $0.url.map(CommandCandidate.pageKey) })
-        let history = input.history.filter { !freshPages.contains(CommandCandidate.pageKey($0.url ?? "")) }
+        let history = input.history.filter { !freshPages.contains(OmniRanking.pageKey($0.url ?? "")) }
 
         // Matches, best first.
         let freshHits = freshTabs.compactMap { t -> (CommandCandidate, Double)? in
-            let s = strength(lc, title: t.title, url: t.url)
+            let s = strength(pq, title: t.title, url: t.url)
             guard s > 0 else { return nil }
             return (t, Double(s * 100) + fresh(t) * 60)
         }.sorted { $0.1 > $1.1 }.map(\.0)
         // Pages and the tabs that aren't fresh, in one list: such a tab counts as one strength below a page.
         let pageHits = history.compactMap { h -> (CommandCandidate, Int)? in
-            let s = strength(lc, title: h.title, url: h.url)
+            let s = strength(pq, title: h.title, url: h.url)
             guard s > 0 else { return nil }
             return (h, s * 100 + frecency(h, now: input.now))
         } + tabs.filter { !freshIds.contains($0.id) }.compactMap { t -> (CommandCandidate, Int)? in
-            let s = strength(lc, title: t.title, url: t.url)
+            let s = strength(pq, title: t.title, url: t.url)
             guard s > 0 else { return nil }
             let recency = t.mruRank.map { $0 < recentTabWindow ? (recentTabWindow - $0) * 2 : 0 } ?? 0
             return (t, (s - 1) * 100 + recency)
         }
         let rankedPages = pageHits.sorted { $0.1 > $1.1 }.map(\.0)
-        let commandHits = input.commands.filter { strength(lc, title: $0.title, url: nil) >= 2 }
+        let commandHits = input.commands.filter { strength(pq, title: $0.title, url: nil) >= 2 }
 
         // The top hit.
         var top: OmniRow
@@ -237,18 +238,40 @@ enum OmniRanking {
     /// How well a query matches: 4 host starts with it · 3 title starts with it · 2 every query word starts a word of the
     /// title or address · 1 found anywhere (three letters or more) · 0 no match.
     static func strength(_ lc: String, title: String, url: String?) -> Int {
-        let t = title.lowercased()
-        let h = host(url)
+        strength(Query(lc), title: title, url: url)
+    }
+
+    /// The query's own pieces, worked out once per ranking instead of once per tab or page.
+    struct Query {
+        let lc: String
+        let words: [Substring]
+        let squeezed: String
+        let long: Bool       // three characters or more
+        let squeezedLong: Bool
+        init(_ lc: String) {
+            self.lc = lc
+            words = lc.split(whereSeparator: { $0.isWhitespace })
+            squeezed = lc.filter { !$0.isWhitespace }
+            long = lc.count >= 3
+            squeezedLong = squeezed.count >= 3 && squeezed != lc
+        }
+    }
+
+    static func strength(_ q: Query, title: String, url: String?) -> Int {
+        let lc = q.lc
+        let ti = Parsed.title(title)
+        let ui = url.map(Parsed.url)
+        let t = ti.lower
+        let h = ui?.host ?? ""
         if !h.isEmpty, h.hasPrefix(lc) { return 4 }
         if t.hasPrefix(lc) { return 3 }
         // The address counts from its host on: "https" or "www" would otherwise match every "h" or "w".
-        let tokens = words(t) + words(h) + words(path(url))
-        let qWords = lc.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-        if !qWords.isEmpty, qWords.allSatisfy({ w in tokens.contains { $0.hasPrefix(w) } }) { return 2 }
-        if lc.count >= 3, t.contains(lc) || (url?.lowercased().contains(lc) ?? false) { return 1 }
+        if !q.words.isEmpty, q.words.allSatisfy({ w in
+            ti.words.contains { $0.hasPrefix(w) } || (ui?.words.contains { $0.hasPrefix(w) } ?? false)
+        }) { return 2 }
+        if q.long, t.contains(lc) || (ui?.lower.contains(lc) ?? false) { return 1 }
         // "swift ui" finds "SwiftUI".
-        let squeezed = lc.filter { !$0.isWhitespace }
-        if squeezed.count >= 3, squeezed != lc, t.filter({ !$0.isWhitespace }).contains(squeezed) { return 1 }
+        if q.squeezedLong, ti.squeezed.contains(q.squeezed) { return 1 }
         return 0
     }
 
@@ -261,16 +284,55 @@ enum OmniRanking {
 
     /// The host without "www." (empty when there is none).
     static func host(_ url: String?) -> String {
-        guard let url, let h = URLComponents(string: url)?.host?.lowercased() else { return "" }
-        return h.hasPrefix("www.") ? String(h.dropFirst(4)) : h
+        guard let url else { return "" }
+        return Parsed.url(url).host
     }
 
     private static func path(_ url: String?) -> String {
-        guard let url, let c = URLComponents(string: url) else { return "" }
-        return c.path.lowercased()
+        guard let url else { return "" }
+        return Parsed.url(url).path
     }
 
-    private static func words(_ s: String) -> [String] {
+    /// A page's address as one page (CommandCandidate.pageKey), remembered like the rest.
+    static func pageKey(_ url: String) -> String { Parsed.url(url).pageKey }
+
+    /// Per-string work the ranking repeats on every keystroke for every tab and history page (parsing addresses,
+    /// lowercasing and splitting titles), done once per string and remembered. A query re-ranks everything several
+    /// times a keystroke, so without this a long query made typing lag. Bounded: cleared past `limit` entries.
+    enum Parsed {
+        struct URLInfo { let host: String; let path: String; let lower: String; let words: [String]; let pageKey: String }
+        struct TitleInfo { let lower: String; let squeezed: String; let words: [String] }
+        private static let lock = NSLock()
+        nonisolated(unsafe) private static var urls: [String: URLInfo] = [:]
+        nonisolated(unsafe) private static var titles: [String: TitleInfo] = [:]
+        private static let limit = 20_000
+
+        static func url(_ raw: String) -> URLInfo {
+            lock.lock(); defer { lock.unlock() }
+            if let hit = urls[raw] { return hit }
+            let c = URLComponents(string: raw)
+            let h0 = c?.host?.lowercased() ?? ""
+            let host = h0.hasPrefix("www.") ? String(h0.dropFirst(4)) : h0
+            let path = c?.path.lowercased() ?? ""
+            let info = URLInfo(host: host, path: path, lower: raw.lowercased(),
+                               words: OmniRanking.words(host) + OmniRanking.words(path), pageKey: CommandCandidate.pageKey(raw))
+            if urls.count >= limit { urls.removeAll(keepingCapacity: true) }
+            urls[raw] = info
+            return info
+        }
+
+        static func title(_ raw: String) -> TitleInfo {
+            lock.lock(); defer { lock.unlock() }
+            if let hit = titles[raw] { return hit }
+            let lower = raw.lowercased()
+            let info = TitleInfo(lower: lower, squeezed: lower.filter { !$0.isWhitespace }, words: OmniRanking.words(lower))
+            if titles.count >= limit { titles.removeAll(keepingCapacity: true) }
+            titles[raw] = info
+            return info
+        }
+    }
+
+    fileprivate static func words(_ s: String) -> [String] {
         s.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
     }
 
