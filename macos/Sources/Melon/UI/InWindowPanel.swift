@@ -12,6 +12,8 @@ final class InWindowPanel {
     private static var onClose: (() -> Void)?
 
     static func isShowing(_ owner: AnyHashable) -> Bool { ownerID == owner }
+    /// The panel's corner radius (its glass, clip and shadow share it).
+    static let radius: CGFloat = 14
 
     /// Shows `content` next to `anchor`: under it when there's room to line up with its right edge, else beside it (the sidebar's field).
     static func show<Content: View>(owner: AnyHashable, from anchor: NSView, width: CGFloat = 320, onClose: (() -> Void)? = nil,
@@ -40,14 +42,24 @@ final class InWindowPanel {
         box.layer?.shadowOpacity = 0.32
         box.layer?.shadowRadius = 22
         box.layer?.shadowOffset = NSSize(width: 0, height: -8)
+        box.layer?.shadowPath = CGPath(roundedRect: box.bounds, cornerWidth: Self.radius, cornerHeight: Self.radius, transform: nil)
+        // The content is clipped to the rounded shape by its own layer: unclipped, the glass and its backdrop drew past
+        // the corners and the shadow (on the outer box, which can't clip without losing it) showed them as square corners.
+        let clip = NSView(frame: box.bounds)
+        clip.wantsLayer = true
+        clip.layer?.cornerRadius = Self.radius
+        clip.layer?.cornerCurve = .continuous
+        clip.layer?.masksToBounds = true
+        clip.autoresizingMask = [.width, .height]
         let host = NSHostingView(rootView: PanelChrome(width: width, maxHeight: maxHeight, content: content()) { [weak box] h in
             guard let box else { return }
             box.frame = NSRect(x: x, y: originY(h), width: width, height: h)
-            box.layer?.shadowPath = CGPath(roundedRect: box.bounds, cornerWidth: 14, cornerHeight: 14, transform: nil)
+            box.layer?.shadowPath = CGPath(roundedRect: box.bounds, cornerWidth: Self.radius, cornerHeight: Self.radius, transform: nil)
         })
-        host.frame = box.bounds
+        host.frame = clip.bounds
         host.autoresizingMask = [.width, .height]
-        box.addSubview(host)
+        clip.addSubview(host)
+        box.addSubview(clip)
         root.addSubview(box)
 
         self.catcher = catcher
@@ -114,7 +126,7 @@ private struct PanelChrome<Content: View>: View {
         }
         .scrollDisabled(natural <= maxHeight)
         .frame(width: width, height: natural > 0 ? min(natural, maxHeight) : nil)
-        .glassSurface(cornerRadius: 14, veil: 0.72, shadow: false)
+        .glassSurface(cornerRadius: InWindowPanel.radius, veil: 0.72, shadow: false)
         .onPreferenceChange(PanelHeightKey.self) { h in
             guard h > 0, h != natural else { return }
             natural = h
