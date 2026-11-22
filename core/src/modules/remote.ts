@@ -20,7 +20,8 @@ import type { CoreContext } from "../ctx.js";
 import { DEFAULT_DEVICE_SCOPES, type AccessActor } from "../remote/authority.js";
 import type { RemoteRuntime } from "../remote/runtime.js";
 import { needsCloudLink } from "../remote/discovery.js";
-import { logWarn } from "../log.js";
+import { logDebug, logWarn } from "../log.js";
+import { selfUpdate } from "../remote/selfUpdate.js";
 import type { RemoteClientHandlers } from "../remote/clientHandlers.js";
 import { accountId as cloudAccountId, registerServer, setCloudBuild } from "../remote/cloud.js";
 import { seal } from "../secure/hpke.js";
@@ -129,6 +130,21 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
       // A client fell back to SSH because the tunnel didn't answer: get it working again (never turns it on).
       const repair = p.repairTunnel ? await r.repairTunnel() : undefined;
       return { settings, tunnel: r.tunnel.status, endpoint: r.endpoint(), listening: !!r.server, ...(repair ? { repair } : {}) };
+    },
+    /**
+     * Update this Melon Server to a signed release and restart onto it (docs/MELON-REMOTE.md, "Updates"): what a client
+     * asks for over its session — through the tunnel — instead of reaching the host over SSH. `{version, feed?}`; the
+     * release's signature is checked against this server's own release key, so neither the client nor the feed is
+     * trusted. Needs `admin` (a credential holder), like setting the server up.
+     */
+    "remote.selfUpdate": (p: { version?: string; feed?: string } = {}) => {
+      need();
+      return selfUpdate(p, {
+        busy: () => [...ctx.runtime.agentRuns.values()].filter((x) => x.state === "thinking" || x.state === "running" || x.state === "waiting").length,
+        // boot() handles SIGTERM: dispose (flush terminal scrollback), then exit.
+        stop: () => process.kill(process.pid, "SIGTERM"),
+        log: (m) => logDebug("remote", `self-update: ${m}`),
+      });
     },
     /** The current signed lease (also how a peer — an SSH or LAN session — learns a new tunnel address). */
     "remote.endpoint": () => need().endpoint(),

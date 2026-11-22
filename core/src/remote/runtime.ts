@@ -131,18 +131,7 @@ export class RemoteRuntime {
     } catch {
       /* no device identity yet */
     }
-    // SSH-enrolled devices that stopped proving their SSH login lose credential status (docs/ACCOUNT-ACCESS.md §4).
-    this.authority.sweepCredentials();
-    this.sweepTimer = setInterval(() => {
-      try {
-        this.authority.sweepCredentials();
-      } catch (e) {
-        logWarn("remote", "credential sweep failed", e);
-      }
-    }, 3600_000);
-    this.sweepTimer.unref?.();
   }
-  private sweepTimer: NodeJS.Timeout | null = null;
   attachRouter(r: Router): void {
     this.router = r;
   }
@@ -509,7 +498,6 @@ export class RemoteRuntime {
   }
 
   async dispose(): Promise<void> {
-    if (this.sweepTimer) clearInterval(this.sweepTimer);
     if (this.netTimer) clearInterval(this.netTimer);
     this.publisher.dispose();
     this.authority.dispose();

@@ -12,7 +12,8 @@ enum SshPasswordPrompt {
     private static var settledEarly = Set<String>()
 
     /// `answer` gets the password (nil = cancelled) and whether to remember it in the Keychain.
-    static func present(id: String, host: String, attempt: Int, model: AppModel, answer: @escaping (String?, Bool) -> Void) {
+    /// `reason`: why Melon needs to sign in over SSH right now (e.g. the tunnel can't be reached), shown first.
+    static func present(id: String, host: String, attempt: Int, reason: String? = nil, model: AppModel, answer: @escaping (String?, Bool) -> Void) {
         guard showing.insert(host).inserted else { return }
         Task {
             let name = host.hasPrefix("ssh://") ? String(host.dropFirst(6)) : host
@@ -20,7 +21,8 @@ enum SshPasswordPrompt {
 
             let alert = NSAlert()
             alert.messageText = attempt > 1 ? "That password wasn't accepted" : "Sign in to \(name)"
-            alert.informativeText = (attempt > 1 ? "Try the password for \(dest) again." : "Enter the password or verification code for \(dest).")
+            let why = reason.map { $0 + "\n\n" } ?? ""
+            alert.informativeText = why + (attempt > 1 ? "Try the password for \(dest) again." : "Enter the password or verification code for \(dest).")
                 + " Unless you remember it, Melon keeps it only until you quit."
             alert.icon = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)
             let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))

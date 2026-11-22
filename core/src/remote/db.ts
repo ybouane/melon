@@ -203,10 +203,10 @@ function migrate(db: Db): void {
   }
   if (v < 5) {
     // Account access (docs/ACCOUNT-ACCESS.md): every row says why it exists (`basis`): `ssh` = administrative enrollment
-    // through the device's own SSH login (real credentials, refreshed over SSH), `account` = admitted by the account's
+    // through the device's own SSH login (real credentials, kept until revoked), `account` = admitted by the account's
     // access key, `grant` = approved by another device or an invitation, `local` = the server's own Mac. Existing rows:
-    // SSH-enrolled (pre-approved by `pair --new-device`, never a phone) → `ssh`, proven now (so they have the full 14 days
-    // to refresh); everything else keeps working as a `grant`. The server's own device is marked `local` at startup.
+    // SSH-enrolled (pre-approved by `pair --new-device`, never a phone) → `ssh` (`ssh_proven_at` is legacy: servers of
+    // the 14-day era expired SSH enrollment; no longer read); everything else keeps working as a `grant`. The server's own device is marked `local` at startup.
     const now = Date.now();
     db.transaction(() => {
       db.exec(`

@@ -2,7 +2,7 @@
  * Account access (docs/ACCOUNT-ACCESS.md): every device of the account (it holds the keyring) may open the Spaces a
  * server's account access lists, by proving the account access key in the handshake. Covers admission by proof, wrong and
  * stale epochs, re-keying after a device left the account, narrow-only changes by non-credential devices, turning a Space
- * off (account/grant rows revoked, ssh rows kept), the 14-day SSH credential expiry, the v4 → v5 migration, and an
+ * off (account/grant rows revoked, ssh rows kept), SSH enrollment that never expires, the v4 → v5 migration, and an
  * end-to-end run with two Cores (the server applies the setting as credential holder; a fresh device that only has the
  * keyring finds the server through the cloud and opens the Space with no grant).
  */
@@ -25,7 +25,7 @@ import { EnvironmentSupervisor } from "../src/remote/supervisor.js";
 import { loadOrCreateDevice, type DeviceIdentity } from "../src/remote/device.js";
 import { EnvironmentClient } from "../src/remote/connection.js";
 import { AuditLog } from "../src/remote/audit.js";
-import { ACCOUNT_DEVICE_SCOPES, DEFAULT_DEVICE_SCOPES, DeviceAuthority, SSH_PROOF_TTL_MS } from "../src/remote/authority.js";
+import { ACCOUNT_DEVICE_SCOPES, DEFAULT_DEVICE_SCOPES, DeviceAuthority } from "../src/remote/authority.js";
 import { openDb, openSqlite } from "../src/remote/db.js";
 import { updateEndpoint } from "../src/remote/endpoint.js";
 import { generateEd25519 } from "../src/remote/crypto.js";
@@ -218,7 +218,6 @@ test("turning account access off revokes account and grant rows, keeps ssh-enrol
   const cm = new EnvironmentClient({ target: { baseUrl: base }, pin: pin(), device: mac, invite: { id: inv.id, secret: Buffer.from(inv.secret, "base64url") } });
   await cm.connect();
   assert.equal(rowOf(mac.publicKey).basis, "ssh");
-  assert.ok(rowOf(mac.publicKey).sshProvenAt);
   const g = await cm.call<{ caller: { credential: boolean } }>("account.access.get", {});
   assert.equal(g.caller.credential, true);
   // The credential holder turns it off.
@@ -238,7 +237,7 @@ test("turning account access off revokes account and grant rows, keeps ssh-enrol
   cm.close();
 });
 
-test("an ssh row not refreshed for 14 days becomes an account device (or is revoked); auth refresh restores it", async () => {
+test("ssh enrollment doesn't expire; auth refresh (older clients) is harmless and restores a row an older server downgraded", async () => {
   const home = await mkdtemp(join(tmpdir(), "melon-acct-sweep-"));
   const db = openDb(home);
   let now = Date.now();
@@ -246,30 +245,29 @@ test("an ssh row not refreshed for 14 days becomes an account device (or is revo
   const k1 = generateEd25519().publicKey;
   const k2 = generateEd25519().publicKey;
   db.prepare("INSERT INTO devices(id,name,public_key,scopes,created_at,last_seen_at,basis,ssh_proven_at) VALUES('m1','Mac 1',?,'[\"*\"]',?,?,'ssh',?)").run(k1, now, now, now);
-  db.prepare("INSERT INTO devices(id,name,public_key,scopes,created_at,last_seen_at,basis,ssh_proven_at) VALUES('m2','Mac 2',?,'[\"*\"]',?,?,'ssh',?)").run(k2, now, now, now);
+  // Mac 2 was downgraded to an account device by a server of the 14-day era.
+  db.prepare("INSERT INTO devices(id,name,public_key,scopes,created_at,last_seen_at,basis,account_epoch,spaces) VALUES('m2','Mac 2',?,'[\"fs\"]',?,?,'account',0,'[\"S1\"]')").run(k2, now, now);
   const kr = newKeyring("acc_s", randomBytes(32));
   a.setAccountAccess({ epoch: 1, accessPub: accountAccessKey(kr, "ms2_x")!.publicKey, spaces: ["S1"] }, { kind: "local" });
-  now += SSH_PROOF_TTL_MS - 60_000;
-  assert.equal(a.refreshSsh(k2).refreshed, true, "Mac 2 still reaches the host over SSH");
-  assert.deepEqual(a.sweepCredentials(), { downgraded: [], revoked: [] });
-  now += 2 * 60_000;
-  const r = a.sweepCredentials();
-  assert.deepEqual(r.downgraded, ["m1"]);
+  // A year without any SSH contact: still a credential holder.
+  now += 365 * 24 * 3600_000;
   const m1 = a.info("m1")!;
-  assert.equal(m1.basis, "account");
-  assert.deepEqual(m1.spaces, ["S1"]);
-  assert.ok(!m1.scopes.includes("*") && !m1.scopes.includes("admin"));
-  assert.ok(!m1.accountEpoch, "must prove the account key like any account device");
-  // Without account access the expired row is revoked.
-  a.clearAccountAccess({ kind: "local" });
-  now += SSH_PROOF_TTL_MS;
-  assert.deepEqual(a.sweepCredentials().revoked, ["m2"]);
-  // SSH works again: refresh restores credential status.
+  assert.equal(m1.basis, "ssh");
+  assert.ok(!m1.revokedAt);
+  assert.deepEqual(m1.scopes, ["*"]);
+  // An older client still calls `auth refresh`: harmless for an ssh row…
+  assert.equal(a.refreshSsh(k1).refreshed, true);
+  assert.equal(a.info("m1")!.basis, "ssh");
+  // …and it brings a downgraded row back to ssh (it just proved its SSH login).
   assert.equal(a.refreshSsh(k2).refreshed, true);
   assert.equal(a.info("m2")!.basis, "ssh");
-  assert.ok(!a.info("m2")!.revokedAt);
   assert.deepEqual(a.info("m2")!.scopes, ["*"]);
   assert.equal(a.refreshSsh(generateEd25519().publicKey).refreshed, false, "unknown key: nothing enrolled");
+  // A device someone revokes after the system had (an `ssh-expired` row from an older server): the explicit decision
+  // sticks, so an account proof can't bring it back.
+  db.prepare("UPDATE devices SET revoked_at=?, revoke_reason='ssh-expired' WHERE id='m1'").run(now);
+  a.revoke("m1", "test");
+  assert.equal((db.prepare("SELECT revoke_reason FROM devices WHERE id='m1'").get() as { revoke_reason: string }).revoke_reason, "explicit");
   db.close();
 });
 

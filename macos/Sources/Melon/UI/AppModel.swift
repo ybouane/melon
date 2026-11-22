@@ -250,7 +250,7 @@ final class AppModel: ObservableObject {
             // A connection to a host was refused and a password would get in: ask for it, the way ssh would in Terminal.
             if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
                let id = obj["requestId"] as? String, let host = obj["host"] as? String {
-                askSshPassword(id: id, host: host, attempt: (obj["attempt"] as? Int) ?? 1)
+                askSshPassword(id: id, host: host, attempt: (obj["attempt"] as? Int) ?? 1, reason: obj["reason"] as? String)
             }
         case "ssh.passwordSettled":
             if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any], let id = obj["requestId"] as? String {
@@ -348,7 +348,7 @@ final class AppModel: ObservableObject {
     func signOutSsh(_ host: String) async {
         _ = await client.tryCall("ssh.signOut", params: ["host": host], as: [String: Bool].self)
     }
-    private func askSshPassword(id: String, host: String, attempt: Int) {
+    private func askSshPassword(id: String, host: String, attempt: Int, reason: String? = nil) {
         let client = client
         let reply: (String?) -> Void = { pw in
             Task { _ = await client.tryCall("ssh.answerPassword", params: ["requestId": id, "password": pw ?? NSNull()], as: [String: Bool].self) }
@@ -359,7 +359,7 @@ final class AppModel: ObservableObject {
                 if attempt == 1, let pw = await SshPasswordStore.load(host) { reply(pw); return }
                 if attempt > 1 { SshPasswordStore.delete(host) }
             }
-            SshPasswordPrompt.present(id: id, host: host, attempt: attempt, model: self) { pw, remember in
+            SshPasswordPrompt.present(id: id, host: host, attempt: attempt, reason: reason, model: self) { pw, remember in
                 if let pw {
                     if remember { SshPasswordStore.save(host, pw) } else { SshPasswordStore.delete(host) }
                 }
@@ -369,9 +369,9 @@ final class AppModel: ObservableObject {
     }
     /// A request made while the event stream was down would otherwise wait unseen until it timed out.
     private func showPendingSshPasswords() async {
-        struct Req: Decodable { var requestId: String; var host: String; var attempt: Int }
+        struct Req: Decodable { var requestId: String; var host: String; var attempt: Int; var reason: String? }
         for r in await client.tryCall("ssh.pendingPasswords", as: [Req].self) ?? [] {
-            askSshPassword(id: r.requestId, host: r.host, attempt: r.attempt)
+            askSshPassword(id: r.requestId, host: r.host, attempt: r.attempt, reason: r.reason)
         }
     }
     func listRemoteDir(_ host: String, _ path: String) async -> RemoteDirListing? {

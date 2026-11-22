@@ -14,8 +14,8 @@
  *  - Account access (docs/ACCOUNT-ACCESS.md): a device of the person's Melon account proves it holds the account's access
  *    key for this server (derived from the account keyring, per epoch) and is admitted to the Spaces the account access
  *    lists. Every row keeps its `basis` (ssh / account / grant / local); only credential holders (ssh, local, this
- *    machine's shell) may set or widen account access, everyone else may only narrow it. An `ssh` row not refreshed
- *    over SSH for 14 days loses credential status.
+ *    machine's shell) may set or widen account access, everyone else may only narrow it. An `ssh` row keeps credential
+ *    status until it is revoked explicitly (`devices.revoke`, the CLI, or removing the device from the account).
  *  - Every change is in the audit log.
  */
 import { EventEmitter } from "node:events";
@@ -34,14 +34,13 @@ export const DEFAULT_DEVICE_SCOPES: Scope[] = ALL_REMOTE_SCOPES.filter((s) => s 
 /** What a device admitted through account access gets (a Space-restricted device: never admin/secrets/ports/devices). */
 export const ACCOUNT_DEVICE_SCOPES: Scope[] = DEFAULT_DEVICE_SCOPES.filter((s) => s !== "devices");
 export const MAX_INVITE_TTL_MS = 10 * 60_000;
-/** An `ssh` row not refreshed over SSH for this long stops being a credential holder (docs/ACCOUNT-ACCESS.md §4). */
-export const SSH_PROOF_TTL_MS = 14 * 24 * 3600_000;
 const MAX_FAILURES = 5;
 const MAX_ACCESS_SPACES = 1000;
 
 /** Why a row exists. `ssh` and `local` hold real credentials to the server; `account` and `grant` don't. */
 export type DeviceBasis = "ssh" | "account" | "grant" | "local";
-/** Revocations the system made by itself (access turned off, SSH proof expired): an account proof may bring the row back. */
+/** Revocations the system made by itself (access turned off; `ssh-expired` from servers that still expired SSH
+ *  enrollment after 14 days): an account proof may bring the row back. */
 const AUTOMATIC_REVOCATIONS = new Set(["access-off", "ssh-expired"]);
 
 /** The account access this server holds (one per server: a server serves one account). */
@@ -223,7 +222,6 @@ export class DeviceAuthority extends EventEmitter {
   admit(client: VerifiedClient, source: string): Admission {
     const h = client.hello;
     if (!validKey(h.edPub)) return { kind: "denied", reason: "unknown-device" };
-    this.sweepCredentials();
     let known = this.o.db.prepare("SELECT * FROM devices WHERE public_key=?").get(h.edPub) as DeviceRow | undefined;
     const live = known && !known.revoked_at ? known : undefined;
     // An account device: admitted by key while its epoch is current; a newer epoch (a device was removed from the
@@ -535,6 +533,9 @@ export class DeviceAuthority extends EventEmitter {
   /** `reason`: `explicit` (someone revoked it; an account proof never undoes that) or a revocation the system made. */
   revoke(rowId: string, by: string, reason: "explicit" | "access-off" | "ssh-expired" = "explicit"): void {
     const r = this.o.db.prepare("UPDATE devices SET revoked_at=?, revoke_reason=? WHERE id=? AND revoked_at IS NULL").run(this.now(), reason, rowId);
+    // Revoked explicitly after the system had already revoked it: that decision stands (an account proof can't undo it).
+    if (!r.changes && reason === "explicit")
+      this.o.db.prepare("UPDATE devices SET revoke_reason='explicit' WHERE id=? AND revoked_at IS NOT NULL AND revoke_reason<>'explicit'").run(rowId);
     if (r.changes) this.o.audit.write({ event: "device.revoked", deviceId: rowId, detail: `by ${by}${reason === "explicit" ? "" : ` (${reason})`}` });
     this.emit("revoked", rowId);
   }
@@ -680,36 +681,10 @@ export class DeviceAuthority extends EventEmitter {
   }
 
   /**
-   * `ssh` rows not refreshed over SSH for 14 days lose credential status: they become account devices when account access
-   * is on (and must prove it like any other), otherwise they are revoked. Cheap; run at admission and periodically.
-   */
-  sweepCredentials(): { downgraded: string[]; revoked: string[] } {
-    const cutoff = this.now() - SSH_PROOF_TTL_MS;
-    const rows = this.o.db.prepare("SELECT * FROM devices WHERE basis='ssh' AND revoked_at IS NULL AND COALESCE(ssh_proven_at,0) < ?").all(cutoff) as DeviceRow[];
-    const out = { downgraded: [] as string[], revoked: [] as string[] };
-    if (!rows.length) return out;
-    const acc = this.accountAccess();
-    for (const r of rows) {
-      if (acc && acc.spaces.length) {
-        this.o.db
-          .prepare("UPDATE devices SET basis='account', account_epoch=0, spaces=?, scopes=? WHERE id=?")
-          .run(JSON.stringify(acc.spaces), JSON.stringify(restrictScopes(ACCOUNT_DEVICE_SCOPES, acc.spaces)), r.id);
-        this.o.audit.write({ event: "device.credentials.expired", deviceId: r.id, detail: "not refreshed over SSH for 14 days; now an account device" });
-        out.downgraded.push(r.id);
-        this.emit("changed", r.id);
-      } else {
-        this.o.audit.write({ event: "device.credentials.expired", deviceId: r.id, detail: "not refreshed over SSH for 14 days; revoked" });
-        this.revoke(r.id, "credential-expiry", "ssh-expired");
-        out.revoked.push(r.id);
-      }
-    }
-    return out;
-  }
-
-  /**
-   * `melon-service auth refresh --bind <edPub>`, run through the device's own SSH login: it still holds credentials.
-   * Restores credential status (basis `ssh`, everything this server offers) on the row with that key, and stamps the
-   * proof. A key with no row isn't enrolled here by this (enrollment goes through `pair --new-device --bind`).
+   * `melon-service auth refresh --bind <edPub>`, run through a device's own SSH login (older clients ran it daily; SSH
+   * enrollment no longer expires, so current clients never do). Kept for compatibility, and as a way back for a row that
+   * a server of the 14-day era downgraded: it restores credential status (basis `ssh`) on the row with that key. A key
+   * with no row isn't enrolled by this (enrollment goes through `pair --new-device --bind`).
    */
   refreshSsh(edPub: string): { refreshed: boolean; deviceId?: string } {
     if (!validKey(edPub)) throw new RpcError("invalid_params", "edPub must be a raw Ed25519 key");

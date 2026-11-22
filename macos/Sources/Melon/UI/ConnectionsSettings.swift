@@ -474,6 +474,18 @@ private struct EnvironmentCard: View {
                     }
                 }.font(.system(size: 10.5)).foregroundStyle(.secondary)
                 if let e = env.lastError, env.state != "connected", env.keyChanged == nil { Text(e).font(.system(size: 11)).foregroundStyle(.red).lineLimit(3) }
+                if let u = env.serverUpdate {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.down.circle").foregroundStyle(.orange)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Update available for Melon Server on \(env.name): \(u.from.map { "\($0) → " } ?? "")\(u.to)").font(.system(size: 11))
+                            Text(u.reason ?? (u.needsSignIn ? "Updating it signs in over SSH (Melon asks for the password)." : "It keeps working until then."))
+                                .font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                        Spacer()
+                        Button("Update…") { Task { await model.updateEnv(env.id) } }.disabled(model.busy.contains("u:\(env.id)"))
+                    }
+                }
                 Divider()
                 Text("Routes — tried in this order; Melon returns to a preferred route when it recovers").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
                 ForEach(Array(env.routes.enumerated()), id: \.element.id) { idx, r in

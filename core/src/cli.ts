@@ -133,47 +133,8 @@ async function bunRuntimeProblems(): Promise<string[]> {
   return problems;
 }
 
-/**
- * The release build this machine runs: what the installed runtime was built as (its manifest names e.g. x64-musl or
- * x64-glibc217), else what fits this CPU and C library.
- */
-async function runtimeArch(): Promise<string> {
-  const { installRoot } = await import("./remote/manifest.js");
-  const root = installRoot();
-  if (root) {
-    try {
-      const m = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8")) as { arch?: string };
-      if (m.arch) return m.arch;
-    } catch {
-      /* no manifest: a development checkout */
-    }
-  }
-  const { flavoredArch, localLibc, runtimeArchFor } = await import("./remote/target.js");
-  const flavor = isBun ? "bun" : "node";
-  const t = runtimeArchFor(platform(), arch(), localLibc(), "this machine", flavor);
-  return flavoredArch(t.ok ? t.arch : arch(), flavor);
-}
-
-/**
- * The just-installed version (`dir`, already `current`) must run here, not just unpack: a single Bun binary this CPU or
- * kernel can't run is rolled back at once, so the service never restarts into it. Returns why it failed, or null.
- */
-async function checkInstalled(root: string, dir: string): Promise<string | null> {
-  const { execFile } = await import("node:child_process");
-  const { promisify } = await import("node:util");
-  try {
-    await promisify(execFile)(join(dir, "bin", platform() === "win32" ? "melon-service.cmd" : "melon-service"), ["verify"], {
-      timeout: 120_000,
-      env: { ...process.env, MELON_CORE_BIN: "" },
-    });
-    return null;
-  } catch (e) {
-    const { rollback } = await import("./remote/updater.js");
-    rollback(root);
-    const err = e as { stderr?: string; code?: number | string; signal?: string; message: string };
-    return (err.stderr?.trim().split("\n").slice(-2).join(" ") || err.signal || err.message).slice(0, 300);
-  }
-}
+const runtimeArch = async (): Promise<string> => (await import("./remote/selfUpdate.js")).runtimeArch();
+const checkInstalled = async (root: string, dir: string): Promise<string | null> => (await import("./remote/selfUpdate.js")).checkInstalled(root, dir);
 
 async function main(): Promise<number> {
   restoreLibraryPath();
@@ -324,6 +285,14 @@ async function serve(args: Args, home: string): Promise<number> {
   const port = Number(str(args, "port") ?? process.env.MELON_PORT ?? 0);
   // Bound to loopback by default: Quick Tunnels and SSH forwards reach it there. `--host 0.0.0.0` (or `tunnel` settings'
   // direct access) is fine too: every session is end-to-end encrypted and authenticated, so there is no TLS to configure.
+  // How this process was started: a temporary server that updates itself (`remote.selfUpdate`) starts its successor so.
+  (await import("./remote/selfUpdate.js")).setServeArgs({
+    managed,
+    home,
+    ...(str(args, "host") ? { host: str(args, "host") } : {}),
+    ...(str(args, "launched-by") ? { launchedBy: str(args, "launched-by") } : {}),
+    ...(Number(str(args, "idle-exit-min")) > 0 ? { idleExitMin: Number(str(args, "idle-exit-min")) } : {}),
+  });
   const r = await boot({
     noLocalListener: true,
     remote: { host, port, managedBy: managed, launchedBy: str(args, "launched-by") },
@@ -542,54 +511,44 @@ async function update(args: Args, home: string, json: boolean): Promise<number> 
   return 0;
 }
 
-/** `melon-service update [--version <v>] [--channel beta] [--check]`: install a signed release from updates.melon.surf. */
+/** `melon-service update [--version <v>] [--channel beta] [--check]`: install a signed release from updates.melon.surf
+ *  (the same code a running server uses for `remote.selfUpdate`). */
 async function updateFromRelease(args: Args, root: string, json: boolean): Promise<number> {
-  const { compareVersions, downloadRuntime, latestRuntime, releasedRuntime } = await import("./remote/releases.js");
-  const { installArtifact } = await import("./remote/updater.js");
+  const { compareVersions, latestRuntime, releasedRuntime } = await import("./remote/releases.js");
+  const { installRelease } = await import("./remote/selfUpdate.js");
   process.env.MELON_UPDATE_URL ||= str(args, "feed") ?? process.env.MELON_CLOUD_URL ?? "https://melon.surf";
   const os = platform() === "win32" ? "windows" : platform();
   const want = str(args, "version");
-  const { baseArch, flavorOf, flavoredArch } = await import("./remote/target.js");
-  let target = await runtimeArch();
-  const find = (a: string) => (want ? releasedRuntime(want, os, a) : latestRuntime(os, a, str(args, "channel") ?? "stable"));
-  let r = await find(target);
-  // A host on the Node build (the single binary didn't run here) moves to the single binary once no Node build of the
-  // release exists any more.
-  if (!r && flavorOf(target) === "node") r = await find((target = baseArch(target)));
-  if (!r) {
-    console.error(want ? `melon-service ${want} isn't released for ${os}/${target}` : `no release for ${os}/${target}`);
-    return 1;
-  }
-  if (!args.flags["force"] && !want && compareVersions(r.version, CORE_VERSION) <= 0) {
-    out(json, `already up to date (${CORE_VERSION})`, { updated: false, version: CORE_VERSION });
-    return 0;
-  }
-  if (args.flags["check"]) {
-    out(json, `update available: ${CORE_VERSION} -> ${r.version}`, { updated: false, available: r.version });
-    return 0;
-  }
-  let done = await installArtifact(root, await downloadRuntime(r, join(root, "cache")), r);
-  let broken = done.changed ? await checkInstalled(root, done.dir) : null;
-  if (broken && flavorOf(r.arch) === "bun") {
-    // The single binary can't run on this machine: the Node build of the same version, while one is released.
-    const node = await releasedRuntime(r.version, os, flavoredArch(r.arch, "node")).catch(() => null);
-    if (node) {
-      console.error(`the single-binary melon-service doesn't run here (${broken}); installing its Node build`);
-      r = node;
-      done = await installArtifact(root, await downloadRuntime(r, join(root, "cache")), r);
-      broken = done.changed ? await checkInstalled(root, done.dir) : null;
+  if (!args.flags["force"] && !want || args.flags["check"]) {
+    const { baseArch, flavorOf } = await import("./remote/target.js");
+    const target = await runtimeArch();
+    const find = (a: string) => (want ? releasedRuntime(want, os, a) : latestRuntime(os, a, str(args, "channel") ?? "stable"));
+    const r = (await find(target)) ?? (flavorOf(target) === "node" ? await find(baseArch(target)) : null);
+    if (!r) {
+      console.error(want ? `melon-service ${want} isn't released for ${os}/${target}` : `no release for ${os}/${target}`);
+      return 1;
+    }
+    if (!args.flags["force"] && !want && compareVersions(r.version, CORE_VERSION) <= 0) {
+      out(json, `already up to date (${CORE_VERSION})`, { updated: false, version: CORE_VERSION });
+      return 0;
+    }
+    if (args.flags["check"]) {
+      out(json, `update available: ${CORE_VERSION} -> ${r.version}`, { updated: false, available: r.version });
+      return 0;
     }
   }
-  if (broken) {
-    console.error(`melon-service ${r.version} (${r.arch}) doesn't run here, kept the current version: ${broken}`);
+  try {
+    const done = await installRelease(root, { version: want, channel: str(args, "channel"), onProgress: (m) => !json && console.error(m) });
+    out(json, `installed ${done.version} at ${done.dir}; restart the service to run it (data untouched)`, {
+      updated: done.changed,
+      version: done.version,
+      dir: done.dir,
+    });
+    return 0;
+  } catch (e) {
+    console.error((e as Error).message);
     return 1;
   }
-  out(json, `installed ${r.version} at ${done.dir}; restart the service to run it (data untouched)`, {
-    updated: done.changed,
-    version: r.version,
-    dir: done.dir,
-  });
-  return 0;
 }
 
 async function doctor(home: string, json: boolean): Promise<number> {

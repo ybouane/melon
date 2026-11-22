@@ -27,8 +27,11 @@ export const releaseFeed = (): string | null => {
   return /^https:\/\/|^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?/.test(u) ? u.replace(/\/+$/, "") : null;
 };
 
-async function lookup(path: string, os: string, arch: string, extra: Record<string, string> = {}): Promise<ReleasedRuntime | null> {
-  const feed = releaseFeed();
+/** A release URL a host may download: https, or plain http on loopback (a development feed). */
+const okUrl = (u: string): boolean => /^https:\/\//.test(u) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(u);
+
+async function lookup(path: string, os: string, arch: string, extra: Record<string, string> = {}, feedOverride?: string): Promise<ReleasedRuntime | null> {
+  const feed = feedOverride ?? releaseFeed();
   if (!feed || !RELEASE_PUBKEY) return null; // without a pinned key no downloaded runtime is trusted
   const q = new URLSearchParams({ os, arch, ...extra });
   const res = await fetch(`${feed}/v1/updates/melon-service/${path}?${q}`, {
@@ -38,7 +41,7 @@ async function lookup(path: string, os: string, arch: string, extra: Record<stri
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`release lookup failed (HTTP ${res.status})`);
   const r = (await res.json()) as Partial<ReleasedRuntime>;
-  if (!r.version || !r.url || !r.sha256 || !r.sig || !/^https:\/\//.test(r.url) || !/^[0-9a-f]{64}$/.test(r.sha256))
+  if (!r.version || !r.url || !r.sha256 || !r.sig || !okUrl(r.url) || !/^[0-9a-f]{64}$/.test(r.sha256))
     throw new Error("the release feed returned an incomplete entry");
   const entry: ReleasedRuntime = {
     version: r.version,
@@ -55,12 +58,12 @@ async function lookup(path: string, os: string, arch: string, extra: Record<stri
 }
 
 /** The runtime released with exactly `version` (what a client pins its hosts to). */
-export const releasedRuntime = (version: string, os: string, arch: string): Promise<ReleasedRuntime | null> =>
-  isReleaseVersion(version) ? lookup(encodeURIComponent(version), os, arch) : Promise.resolve(null);
+export const releasedRuntime = (version: string, os: string, arch: string, feed?: string): Promise<ReleasedRuntime | null> =>
+  isReleaseVersion(version) ? lookup(encodeURIComponent(version), os, arch, {}, feed) : Promise.resolve(null);
 
 /** The newest released runtime on a channel (`melon-service update --latest` on a headless host). */
-export const latestRuntime = (os: string, arch: string, channel = "stable"): Promise<ReleasedRuntime | null> =>
-  lookup("latest", os, arch, { channel });
+export const latestRuntime = (os: string, arch: string, channel = "stable", feed?: string): Promise<ReleasedRuntime | null> =>
+  lookup("latest", os, arch, { channel }, feed);
 
 const fileSha256 = (p: string): Promise<string> =>
   new Promise((resolve, reject) => {

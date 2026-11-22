@@ -38,6 +38,7 @@ import { runtimeFacts } from "./identity.js";
 import { RateLimiter } from "./ratelimit.js";
 import { authorizeSpaceCall, eventSpace, filterSpaceResult } from "./spaceScope.js";
 import { logWarn } from "../log.js";
+import { selfUpdateEnabled } from "./selfUpdate.js";
 import {
   FrameType,
   PROTOCOL_VERSION,
@@ -120,6 +121,8 @@ interface Conn {
 }
 
 export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteServer> {
+  // `MELON_SELF_UPDATE=0`: clients may not update this server over a session (it is updated over SSH or by hand).
+  const advertised = (): string[] => o.capabilities ?? CORE_CAPABILITIES.filter((c) => c !== "service.update" || selfUpdateEnabled());
   const host = o.host ?? "127.0.0.1";
   const wantPort = o.port ?? 0;
   const started = Date.now();
@@ -141,7 +144,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     ...runtimeFacts(),
     coreVersion: o.coreVersion,
     protocol: { version: REMOTE_PROTOCOL_VERSION, min: REMOTE_MIN_PROTOCOL_VERSION },
-    capabilities: o.capabilities ?? [...CORE_CAPABILITIES],
+    capabilities: advertised(),
     managedBy: o.managedBy ?? "foreground",
     epoch,
   });
@@ -364,7 +367,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
       hs = await serverHandshake(ws, {
         identity: o.identity.session(),
         app: o.coreVersion,
-        features: o.capabilities ?? [...CORE_CAPABILITIES],
+        features: advertised(),
       });
     } catch (e) {
       if (!(e instanceof SessionError) || (e.code !== "closed" && e.code !== "timeout")) logWarn("remote", `handshake from ${source} failed: ${(e as Error).message}`);
@@ -439,7 +442,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
           protocol: REMOTE_PROTOCOL_VERSION,
           environmentId: o.identity.file.environmentId,
           serverId: o.identity.serverId,
-          capabilities: o.capabilities ?? [...CORE_CAPABILITIES],
+          capabilities: advertised(),
           headSeq: seq,
           gap,
           epoch,

@@ -34,6 +34,8 @@ export interface SshOptions {
   /** When a password would get in, ask the person for it (in the app) and retry. Off for the setup checks, which
    *  show the refusal in place instead. */
   promptPassword?: boolean;
+  /** Why the password is needed now, shown in the dialog ("The tunnel to X can't be reached; …"). */
+  promptReason?: string;
 }
 
 /** Reject ssh destinations that could be parsed as options (`-oProxyCommand=…`) or smuggle shell/metacharacters. */
@@ -99,6 +101,7 @@ export function sshExec(host: string, command: string, o: ExecOptions = {}): Pro
     host,
     () => sshExecOnce(host, command, o),
     (r) => (r.code === 255 ? r.stderr : null),
+    o.promptReason,
   );
 }
 
@@ -426,7 +429,7 @@ export async function installRuntime(host: string, plat: RemotePlatform, art: Ru
   const p = remotePaths(plat.home);
   const dir = `${p.versions}/${art.version}-${art.sha256.slice(0, 12)}`;
   const log = o.onProgress ?? (() => {});
-  const so: SshOptions = { acceptNewHostKey: o.acceptNewHostKey, connectTimeoutSec: o.connectTimeoutSec, promptPassword: o.promptPassword };
+  const so: SshOptions = { acceptNewHostKey: o.acceptNewHostKey, connectTimeoutSec: o.connectTimeoutSec, promptPassword: o.promptPassword, promptReason: o.promptReason };
   log("preparing");
   const prep = await runScript(host, prepareScript(p, dir), so, 5 * 60_000);
   const pm = parseMarkers(prep.stdout);

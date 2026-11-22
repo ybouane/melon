@@ -45,7 +45,16 @@ struct EnvironmentInfo: Codable, Identifiable, Hashable {
     var keyChanged: KeyChangeInfo?
     var pendingRevocations: Int?
     var addressSource: String?
+    /// An older Melon Server that couldn't be updated in the background: offered as "Update…" (may ask for the SSH password).
+    var serverUpdate: ServerUpdateInfo?
     var id: String { environmentId }
+}
+
+struct ServerUpdateInfo: Codable, Hashable {
+    var from: String?
+    var to: String
+    var needsSignIn: Bool
+    var reason: String?
 }
 
 /// A device this Mac (as a Melon Server) has authorized (`devices.list`).
@@ -292,6 +301,11 @@ final class ConnectionsModel: ObservableObject {
 
     func connectEnv(_ id: String) async { await run("c:\(id)") { _ = await rpc("remote.connect", ["environmentId": id], as: EnvironmentInfo.self) } }
     func disconnectEnv(_ id: String) async { await run("c:\(id)") { _ = await rpc("remote.disconnect", ["environmentId": id], as: EnvironmentInfo.self) } }
+    /// The person asked to update a server's Melon Server: over its session when it can update itself, else over SSH
+    /// (which may ask for the SSH password, saying why).
+    func updateEnv(_ id: String) async {
+        await run("u:\(id)") { _ = await rpc("remote.updateEnvironment", ["environmentId": id], timeout: 20 * 60, as: EnvironmentInfo.self) }
+    }
     func removeEnv(_ id: String) async { await run("c:\(id)") { await rpcVoid("remote.remove", ["environmentId": id]) } }
     func loadDiagnostics(_ id: String) async {
         if let d = await rpc("remote.diagnostics", ["environmentId": id], as: [DiagLine].self) { diagnostics = d }

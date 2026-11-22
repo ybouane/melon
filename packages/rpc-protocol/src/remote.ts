@@ -22,6 +22,8 @@ export const CORE_CAPABILITIES = [
   "ports.forward",
   "pty.flow",
   "endpoint.lease",
+  /** `remote.selfUpdate`: the server updates itself to a signed release over the session (no SSH needed). */
+  "service.update",
 ] as const;
 export type CoreCapability = (typeof CORE_CAPABILITIES)[number];
 
@@ -168,7 +170,7 @@ export interface DeviceInfo {
   basis?: DeviceBasis;
   /** For `account` rows: the account epoch it last proved. */
   accountEpoch?: number;
-  /** For `ssh` rows: when it last proved its SSH login (`melon-service auth refresh`). */
+  /** Legacy: when an `ssh` row last proved its SSH login (older servers expired it after 14 days; no longer used). */
   sshProvenAt?: number;
 }
 
@@ -324,6 +326,9 @@ export interface EnvironmentSummary {
   pendingRevocations?: number;
   /** Where its current addresses come from. */
   addressSource?: "lease" | "pairing" | "manual" | "ssh";
+  /** This server runs an older Melon Server than this Melon and couldn't be updated by itself: offer "Update…"
+   *  (`remote.updateEnvironment`). `needsSignIn`: that update goes over SSH and will ask for the SSH password. */
+  serverUpdate?: { from?: string; to: string; needsSignIn: boolean; reason?: string };
 }
 
 export interface ServiceStatus {

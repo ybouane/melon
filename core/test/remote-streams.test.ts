@@ -64,6 +64,7 @@ function fakeCloudflared(): string {
     bin,
     `#!/bin/sh
 n=$(cat "${cfDir}/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "${cfDir}/n"
+echo $$ > "${cfDir}/fake-tunnel-$n.pid"
 echo "INF |  https://fake-tunnel-$n.trycloudflare.com  |" >&2
 echo "INF Registered tunnel connection connIndex=0 location=test protocol=quic" >&2
 trap 'exit 0' TERM
@@ -81,13 +82,32 @@ const remoteInstance = (): { pid: number; port: number } =>
 class FakeEdge {
   private proxies = new Map<string, { port: number; server: net.Server; sockets: Set<net.Socket> }>();
   readonly dead = new Set<string>();
+  private watch: NodeJS.Timeout | null = null;
+
+  /** A tunnel host name answers only while the cloudflared that made it runs (the server restarts its tunnel on a repair
+   *  or a restart: the old name dies with it, as at Cloudflare), and until the test kills it. */
+  private live(host: string): boolean {
+    if (this.dead.has(host)) return false;
+    try {
+      const pid = Number(readFileSync(join(cfDir, `${host}.pid`), "utf8").trim());
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
 
   async ensure(host: string): Promise<number> {
     const have = this.proxies.get(host);
     if (have) return have.port;
     const sockets = new Set<net.Socket>();
+    // Connections through a tunnel whose cloudflared went away drop, as they would at Cloudflare.
+    this.watch ??= setInterval(() => {
+      for (const [h, p] of this.proxies) if (!this.live(h)) for (const x of p.sockets) x.destroy();
+    }, 200);
+    this.watch.unref?.();
     const server = net.createServer((c) => {
-      if (this.dead.has(host)) return c.destroy();
+      if (!this.live(host)) return c.destroy();
       let port: number;
       try {
         port = remoteInstance().port;
@@ -123,6 +143,7 @@ class FakeEdge {
   }
 
   close(): void {
+    if (this.watch) clearInterval(this.watch);
     for (const p of this.proxies.values()) {
       for (const s of p.sockets) s.destroy();
       p.server.close();

@@ -36,7 +36,7 @@ import {
   type SshOptions,
   sshExec,
 } from "./ssh.js";
-import { compareVersions, isReleaseVersion, type ReleasedRuntime } from "./releases.js";
+import { compareVersions, isReleaseVersion, releaseFeed, type ReleasedRuntime } from "./releases.js";
 import { backoffDelay, failureKind, isPermanentFailure, permanent } from "./failures.js";
 import { flavorOf, type RuntimeFlavor } from "./target.js";
 export { isPermanentFailure } from "./failures.js";
@@ -80,7 +80,7 @@ export interface EnvRecord {
   runtimeFallback?: string;
   /** Found through account access (docs/ACCOUNT-ACCESS.md): no pairing, admitted by the account's access key. */
   account?: boolean;
-  /** When this device last proved its SSH login to the server (`melon-service auth refresh`). */
+  /** Legacy: when this device last ran `melon-service auth refresh` (no longer used: SSH enrollment doesn't expire). */
   sshProvenAt?: number;
   /** Devices removed from the account whose keys are still to be revoked on this server (applied on the next connect). */
   pendingDeviceRevocations?: string[];
@@ -149,10 +149,13 @@ export interface LinkContext {
   accountKey?: (serverId: string) => { epoch: number; sign(message: Buffer): string } | null;
   /** Tests: the address actually dialed for a route's URL (a stand-in for a Quick Tunnel's public name). */
   dialUrl?: (url: string) => string;
+  /** Where a server updating itself (`remote.selfUpdate`) looks up the release: this Melon's own release feed. */
+  releaseFeed?: () => string | null;
 }
 
-/** Refresh the SSH credential proof at least daily while the SSH route works (the server downgrades after 14 days). */
-const SSH_REFRESH_MS = 20 * 3600_000;
+/** After a server restarts onto an update it applied itself, its new address arrives as a lease: wait this long for it
+ *  (tunnel/direct only) before SSH may be used, so an update over the tunnel never ends in an SSH sign-in. */
+const SELF_UPDATE_WAIT_MS = 120_000;
 
 export class EnvironmentLink extends EventEmitter<LinkEvents> {
   state: EnvironmentConnectionState = "disconnected";
@@ -181,6 +184,14 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   private upgradeTried = new Set<string>();
   /** The host's Melon Server is restarting onto a new version: the drop that follows is expected. */
   private upgrading = false;
+  /** Until then, the link reconnects without SSH: the server is restarting onto an update it applied itself. */
+  private noSshUntil = 0;
+  /**
+   * The server runs an older Melon Server and couldn't be updated in the background (the update would need an SSH
+   * sign-in, or the server can't update itself): offered as "Update…" in its connection details, never as a prompt.
+   */
+  serverUpdate?: { from?: string; to: string; needsSignIn: boolean; reason?: string };
+
   /** A single-use invitation for the first connection (QR link or SSH enrollment); dropped once used. */
   pendingInvite?: { id: string; secret: Buffer };
   private unsubDiscovery: (() => void) | null = null;
@@ -190,8 +201,6 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   private failures = 0;
   private wasConnected = false;
   private failbackTimer: NodeJS.Timeout | null = null;
-  private sshRefreshTimer: NodeJS.Timeout | null = null;
-  private sshRefreshTried = 0;
   /** Session failures in a row per tunnel/direct route (see ROUTE_FAIL_LIMIT). */
   private routeFails = new Map<string, number>();
   /** Failback attempts in a row that found no better route working (the failback interval backs off). */
@@ -273,8 +282,6 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     this.nextRetryAt = undefined;
     this.lc.net?.off("change", this.onNet);
     if (this.failbackTimer) clearTimeout(this.failbackTimer);
-    if (this.sshRefreshTimer) clearInterval(this.sshRefreshTimer);
-    this.sshRefreshTimer = null;
     this.wake?.();
     this.client?.close();
     this.client = null;
@@ -292,7 +299,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
         this.rec.sshHost,
         this.plat,
         this.lc.device.publicKey.slice(0, 16),
-        this.lc.sshOptions(),
+        this.sshOpts(),
       ).catch(() => false);
       this.log("info", ok ? "stopped the temporary remote Core Melon launched" : "left the remote Core running");
     }
@@ -369,6 +376,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
         this.forceInstall = false;
         const wasUpgrading = this.upgrading;
         this.upgrading = false;
+        this.noSshUntil = 0; // back: SSH is the fallback again
         if (wasUpgrading) this.log("info", `Melon Server on ${this.rec.name} now runs ${client.server?.app ?? "the new version"}`);
         const at = Date.now();
         await this.runClient(client, picked.route);
@@ -428,6 +436,11 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
         this.setState(this.failures === 0 && !this.client && !this.wasConnected ? "error" : "reconnecting");
       }
       if (!this.running) return;
+      if (this.upgrading && Date.now() < this.noSshUntil) {
+        // Restarting onto an update it applied itself: its new address is on the way (a lease). Not a failure.
+        await this.pause(Math.min(1500, t.backoffBaseMs * 2));
+        continue;
+      }
       if (this.failures >= t.maxAttempts) {
         return this.halt(
           new RpcError("unavailable", `Couldn't connect to ${this.rec.name}${this.lastError ? `: ${this.lastError}` : ""}`, { kind: "unreachable" }),
@@ -490,11 +503,6 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     // on it because the tunnel didn't answer, the server is asked to repair its tunnel (and the new address comes back).
     if (route.kind !== "ssh") this.closeSshForward();
     else if (this.sshFallback || !this.rec.routes.some((r) => r.kind === "tunnel" && r.enabled)) void this.repairTunnel(client);
-    // Credential holders prove their SSH login at least daily while it works (docs/ACCOUNT-ACCESS.md §4).
-    if (this.rec.sshHost && !this.sshRefreshTimer) {
-      this.sshRefreshTimer = setInterval(() => void this.refreshSshCredentials(), 3600_000);
-      this.sshRefreshTimer.unref?.();
-    }
     // Serve until the link's client closes — following a failback, which swaps in a client on a better route.
     let cur = client;
     for (;;) {
@@ -617,7 +625,6 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
       this.rec.edPub = inv.edPub;
     }
     this.rec.devicePublicKey = this.lc.device.publicKey;
-    this.rec.sshProvenAt = Date.now(); // enrolled through our own SSH login: a credential holder again
     this.emit("persist");
     return { id: inv.id, secret: Buffer.from(inv.secret, "base64url") };
   }
@@ -640,7 +647,6 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     this.emit("persist");
     this.emit("connected", c, gapped());
     void this.upgradeIfBehind(c);
-    void this.refreshSshCredentials();
     // Peer discovery: whichever route we came in on, learn the server's current addresses (a new tunnel name).
     if (this.rec.edPub && this.lc.discovery)
       void c.call<SignedServerEndpoint>("remote.endpoint", {}, { deadlineMs: 10_000 }).then(
@@ -664,6 +670,8 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     // A route the person switched off stays off when its address changes.
     const off = new Set(this.rec.routes.filter((r) => r.source === "lease" && !r.enabled).map((r) => r.kind));
     this.rec.routes = [...keep, ...fromLease.map((r) => (off.has(r.kind) ? { ...r, enabled: false } : r))];
+    // A new address gets a fresh chance (route ids stay the same across addresses).
+    for (const r of fromLease) this.routeFails.delete(r.id);
     this.log("info", `new address from the server (generation ${lease.generation})`);
     this.emit("persist");
     return true;
@@ -743,6 +751,11 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     let list = this.forceSsh && hasSsh ? all.filter((r) => r.kind === "ssh") : all;
     // Routes that answered but couldn't hold a session lately wait behind SSH (failback retries them).
     if (hasSsh) list = list.filter((r) => r.kind === "ssh" || (this.routeFails.get(r.id) ?? 0) < ROUTE_FAIL_LIMIT);
+    // The server is restarting onto an update it applied itself: wait for its tunnel and new address, never SSH.
+    if (!this.forceSsh && Date.now() < this.noSshUntil) {
+      list = all.filter((r) => r.kind !== "ssh");
+      if (!list.length) throw new RpcError("unavailable", `waiting for ${this.rec.name} to come back after its update`);
+    }
     if (!list.length) throw new RpcError("unavailable", "no enabled routes");
     this.sshFallback = false;
     // Probe the direct routes in parallel (short timeout); walk priority order, only bootstrapping SSH when it is
@@ -834,7 +847,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     const host = this.rec.sshHost;
     if (!host) throw new RpcError("invalid_params", "ssh route without a host");
     if (this.tunnel?.isUp) return { baseUrl: `ws://127.0.0.1:${this.tunnel.localPort}` };
-    const o = this.lc.sshOptions();
+    const o = this.sshOpts();
     if (!this.plat) this.setStep("Reaching the server over SSH");
     const plat = (this.plat ??= await detectPlatform(host, o));
     this.rec.remoteHome = plat.home;
@@ -1041,41 +1054,117 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   }
 
   /**
-   * Connected (over any route) to a host whose Melon Server is older than this Melon: upgrade it in the background over
-   * SSH, then restart it onto the new version between agent turns. The drop that follows is expected (`upgrading`) and
-   * reconnects at once. Tried once per version per run; a failure leaves the working older server in place.
+   * Connected (over any route) to a host whose Melon Server is older than this Melon: update it in the background, then
+   * it restarts onto the new version between agent turns. The drop that follows is expected (`upgrading`) and reconnects
+   * at once. Tried once per version per run; a failure leaves the working older server in place.
+   *
+   * Over the session first: a server that can update itself (`service.update`) downloads and verifies the release and
+   * restarts — no SSH at all, whichever route this session uses. Otherwise over SSH, but in the background only when SSH
+   * works without asking (a key, the agent, or a password already given in this run): a host that would need a password
+   * is never prompted for here; the update is offered in its connection details instead (`serverUpdate`).
    */
-  private async upgradeIfBehind(c: EnvironmentClient): Promise<void> {
+  private async upgradeIfBehind(c: EnvironmentClient, interactive = false): Promise<void> {
     const want = this.lc.coreVersion;
     const have = c.server?.app;
-    const host = this.rec.sshHost;
-    if (!host || !isReleaseVersion(want) || this.upgradeTried.has(want)) return;
-    if (isReleaseVersion(have) && compareVersions(have, want) >= 0) return;
+    if (!isReleaseVersion(want) || (!interactive && this.upgradeTried.has(want))) return;
+    if (isReleaseVersion(have) && compareVersions(have, want) >= 0) {
+      this.serverUpdate = undefined;
+      return;
+    }
     this.upgradeTried.add(want);
-    const o = this.lc.sshOptions();
+    if (c.has("service.update") && (await this.selfUpdate(c, want))) return;
+    const host = this.rec.sshHost;
+    if (!host) {
+      this.offerUpdate(have, want, false, `${this.rec.name} can't update itself; update Melon Server on it with its installer`);
+      return;
+    }
+    const o: SshOptions = interactive
+      ? { ...this.lc.sshOptions(), promptPassword: true, promptReason: `Melon needs to sign in over SSH to update Melon Server on ${this.rec.name} to ${want}.` }
+      : { ...this.lc.sshOptions(), promptPassword: false };
     try {
-      const plat = (this.plat ??= await detectPlatform(host, o));
-      let st = await remoteStatus(host, plat, o);
-      if (isReleaseVersion(st.version) && compareVersions(st.version, want) >= 0 && st.instance?.version === st.version) return;
-      this.log("info", `updating Melon Server on ${host} from ${have ?? "an older version"} to ${want}`);
-      const behind = !isReleaseVersion(st.version) || compareVersions(st.version, want) < 0;
-      if (behind && !(await this.installPinned(host, plat, o, want, true, true))) return;
-      st = await remoteStatus(host, plat, o);
-      if (!st.running || !st.instance || !st.version || compareVersions(st.instance.version, st.version) >= 0) return;
-      if (st.busy) {
-        this.log("info", `melon-service ${st.version} is installed on ${host}; it takes over after the ${st.busy} running agent turn(s)`);
-        this.upgradeTried.delete(want); // look again on the next connect
-        return;
-      }
-      if (this.client !== c || c.closed) return;
-      this.upgrading = true;
-      if (!(await this.restartRemote(host, plat, o, st))) this.upgrading = false;
+      await this.upgradeOverSsh(c, host, o, have, want);
+      this.serverUpdate = undefined;
     } catch (e) {
       this.upgrading = false;
-      this.log("warn", `background update of Melon Server on ${host} failed: ${(e as Error).message}`);
+      const err = e as RpcError;
+      const signIn = err.details?.kind === "ssh-auth";
+      this.log(signIn && !interactive ? "info" : "warn", signIn && !interactive
+        ? `Melon Server ${want} is available for ${this.rec.name}; updating it needs an SSH sign-in (offered in its connection details)`
+        : `background update of Melon Server on ${host} failed: ${err.message}`);
+      this.offerUpdate(have, want, signIn, signIn ? undefined : err.message);
+      if (interactive) throw err;
     } finally {
       if (this.state === "connected") this.setStep(undefined);
     }
+  }
+
+  private offerUpdate(from: string | undefined, to: string, needsSignIn: boolean, reason?: string): void {
+    this.serverUpdate = { ...(from ? { from } : {}), to, needsSignIn, ...(reason ? { reason } : {}) };
+    this.emit("state", this.state); // the connection details show it
+  }
+
+  /** `remote.selfUpdate` over the session. True when handled (updated, deferred, or nothing to do); false to try SSH. */
+  private async selfUpdate(c: EnvironmentClient, want: string): Promise<boolean> {
+    this.log("info", `updating Melon Server on ${this.rec.name} from ${c.server?.app ?? "an older version"} to ${want} (over the session)`);
+    try {
+      const r = await c.call<{ state: string; version: string; running: string; busy?: number }>(
+        "remote.selfUpdate",
+        { version: want, ...(this.feed() ? { feed: this.feed()! } : {}) },
+        { deadlineMs: 20 * 60_000 },
+      );
+      if (r.state === "restarting") {
+        if (this.client === c && !c.closed) {
+          this.upgrading = true;
+          this.noSshUntil = Date.now() + SELF_UPDATE_WAIT_MS;
+        }
+        this.serverUpdate = undefined;
+        this.log("info", `${this.rec.name} installed Melon Server ${r.version} and is restarting onto it`);
+      } else if (r.state === "deferred") {
+        this.upgradeTried.delete(want); // look again on the next connect
+        this.log("info", `${this.rec.name} installed Melon Server ${r.version}; it takes over after the ${r.busy ?? "running"} agent turn(s)`);
+      } else if (r.state === "manual") {
+        this.log("info", `${this.rec.name} installed Melon Server ${r.version}; it was started by hand, so restart it there to use it`);
+        this.offerUpdate(r.running, r.version, false, "installed; restart Melon Server on the server to use it");
+      }
+      return true;
+    } catch (e) {
+      this.log("info", `${this.rec.name} couldn't update itself (${(e as Error).message}); trying over SSH`);
+      return false;
+    }
+  }
+
+  private feed(): string | null {
+    return this.lc.releaseFeed ? this.lc.releaseFeed() : releaseFeed();
+  }
+
+  /** The SSH update path (install the pinned runtime, restart the host's Core onto it between agent turns). */
+  private async upgradeOverSsh(c: EnvironmentClient, host: string, o: SshOptions, have: string | undefined, want: string): Promise<void> {
+    const plat = (this.plat ??= await detectPlatform(host, o));
+    let st = await remoteStatus(host, plat, o);
+    if (isReleaseVersion(st.version) && compareVersions(st.version, want) >= 0 && st.instance?.version === st.version) return;
+    this.log("info", `updating Melon Server on ${host} from ${have ?? "an older version"} to ${want}`);
+    const behind = !isReleaseVersion(st.version) || compareVersions(st.version, want) < 0;
+    if (behind && !(await this.installPinned(host, plat, o, want, true, true))) return;
+    st = await remoteStatus(host, plat, o);
+    if (!st.running || !st.instance || !st.version || compareVersions(st.instance.version, st.version) >= 0) return;
+    if (st.busy) {
+      this.log("info", `melon-service ${st.version} is installed on ${host}; it takes over after the ${st.busy} running agent turn(s)`);
+      this.upgradeTried.delete(want); // look again on the next connect
+      return;
+    }
+    if (this.client !== c || c.closed) return;
+    this.upgrading = true;
+    if (!(await this.restartRemote(host, plat, o, st))) this.upgrading = false;
+  }
+
+  /**
+   * The person asked to update this server's Melon Server ("Update…" in its connection details): over the session when
+   * the server can update itself, else over SSH — which may ask for the SSH password, saying why.
+   */
+  async updateServer(): Promise<void> {
+    const c = this.client && !this.client.closed ? this.client : await this.ready(30_000);
+    this.upgradeTried.delete(this.lc.coreVersion);
+    await this.upgradeIfBehind(c, true);
   }
 
   /** Restart the host's Core onto the installed version: our own temporary Core, or Melon's installed service. */
@@ -1138,34 +1227,24 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   async remote(args: string[], opts: Partial<SshOptions> = {}): Promise<{ code: number; stdout: string; stderr: string }> {
     const host = this.rec.sshHost;
     if (!host) throw new RpcError("invalid_params", "not an ssh environment");
-    const o = { ...this.lc.sshOptions(), ...opts };
+    const o = { ...this.sshOpts(), ...opts };
     const plat = (this.plat ??= await detectPlatform(host, o));
     return remoteCli(host, plat, args, o);
   }
 
-  /**
-   * `melon-service auth refresh --bind <this device's key>` through this device's own SSH login: it still holds
-   * credentials to the host, so the server keeps it a credential holder (docs/ACCOUNT-ACCESS.md §4). At most every 20 h
-   * (tried at most hourly when it fails); never prompts — a device whose SSH login stopped working simply stops
-   * refreshing and the server downgrades it after 14 days.
-   */
-  async refreshSshCredentials(force = false): Promise<boolean> {
-    if (!this.rec.sshHost || this.rec.environmentId.startsWith("pending:")) return false;
-    const now = Date.now();
-    if (!force && (now - (this.rec.sshProvenAt ?? 0) < SSH_REFRESH_MS || now - this.sshRefreshTried < 3600_000)) return false;
-    this.sshRefreshTried = now;
-    try {
-      const r = await this.remote(["auth", "refresh", "--json", "--bind", this.lc.device.publicKey], { promptPassword: false });
-      if (r.code === 0) {
-        this.rec.sshProvenAt = Date.now();
-        this.emit("persist");
-        return true;
-      }
-      this.log("info", r.code === 3 ? "the server doesn't know this device's key yet; it is enrolled again on the next SSH connection" : `couldn't refresh this device's SSH credentials: ${r.stderr.trim().slice(-160) || `exit ${r.code}`}`);
-    } catch (e) {
-      this.log("info", `couldn't refresh this device's SSH credentials: ${(e as Error).message}`);
-    }
-    return false;
+  /** SSH options for this link's own SSH work, with why a password would be needed now (shown in the dialog). */
+  private sshOpts(): SshOptions {
+    return { ...this.lc.sshOptions(), promptReason: this.sshReason() };
+  }
+
+  private sshReason(): string {
+    const name = this.rec.name;
+    if (this.rec.environmentId.startsWith("pending:")) return `Melon needs to sign in over SSH to set up Melon Server on ${this.rec.sshHost ?? name}.`;
+    if (this.forceInstall) return `${name} runs a Melon Server this Melon can't talk to; Melon needs to sign in over SSH to update it.`;
+    if (this.forceSsh) return `${name} doesn't recognize this device any more; Melon needs to sign in over SSH to enroll it again.`;
+    if (this.sshFallback) return `The tunnel to ${name} can't be reached; Melon needs to sign in over SSH to repair it.`;
+    if (this.rec.routes.some((r) => r.kind !== "ssh" && r.enabled)) return `Melon needs to sign in over SSH to reach Melon Server on ${name}.`;
+    return `Melon connects to ${name} over SSH.`;
   }
 
   summaryRoutes(): RouteStatus[] {

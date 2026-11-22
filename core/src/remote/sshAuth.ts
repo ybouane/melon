@@ -82,6 +82,8 @@ export interface SshPasswordRequest {
   requestId: string;
   host: string;
   attempt: number;
+  /** Why Melon needs to sign in over SSH right now (shown in the dialog), e.g. the tunnel can't be reached. */
+  reason?: string;
 }
 
 /** Shows a request, and is told when one is settled without the app's answer (so its dialog can close). */
@@ -90,7 +92,7 @@ interface Prompter {
   settled(requestId: string): void;
 }
 let prompter: Prompter | null = null;
-const pending = new Map<string, { host: string; attempt: number; resolve: (v: string | null) => void; timer: NodeJS.Timeout }>();
+const pending = new Map<string, { host: string; attempt: number; reason?: string; resolve: (v: string | null) => void; timer: NodeJS.Timeout }>();
 const inflight = new Map<string, Promise<string | null>>();
 const PROMPT_TIMEOUT_MS = 3 * 60_000;
 
@@ -101,7 +103,7 @@ export function setSshPrompter(p: Prompter | ((req: SshPasswordRequest) => void)
 
 /** Requests still waiting for an answer: the app asks again for these after it reconnects, in case it missed one. */
 export const pendingSshPasswords = (): SshPasswordRequest[] =>
-  [...pending].map(([requestId, p]) => ({ requestId, host: p.host, attempt: p.attempt }));
+  [...pending].map(([requestId, p]) => ({ requestId, host: p.host, attempt: p.attempt, ...(p.reason ? { reason: p.reason } : {}) }));
 
 /** The app's answer to a request: the password, or null when the person cancelled. */
 export function answerSshPassword(requestId: string, password: string | null): boolean {
@@ -118,7 +120,7 @@ export function answerSshPassword(requestId: string, password: string | null): b
  * Ask for `host`'s password (one dialog per host at a time, shared by everyone waiting on it). Resolves to the
  * password, already stored for the host, or null when nobody can answer, the person cancelled, or it timed out.
  */
-export function requestSshPassword(host: string, attempt: number): Promise<string | null> {
+export function requestSshPassword(host: string, attempt: number, reason?: string): Promise<string | null> {
   if (!prompter || declined.has(host)) {
     logDebug("ssh", `not asking for ${host}'s password (${prompter ? "dismissed earlier" : "no app to ask"})`);
     return Promise.resolve(null);
@@ -129,8 +131,8 @@ export function requestSshPassword(host: string, attempt: number): Promise<strin
     const requestId = randomUUID();
     const timer = setTimeout(() => answerSshPassword(requestId, null), PROMPT_TIMEOUT_MS);
     timer.unref?.();
-    pending.set(requestId, { host, attempt, resolve, timer });
-    prompter!.ask({ requestId, host, attempt });
+    pending.set(requestId, { host, attempt, ...(reason ? { reason } : {}), resolve, timer });
+    prompter!.ask({ requestId, host, attempt, ...(reason ? { reason } : {}) });
   }).then((pw) => {
     inflight.delete(host);
     if (pw === null || pw === "") {
@@ -153,13 +155,14 @@ export async function withSshPassword<T>(
   host: string,
   op: () => Promise<T>,
   refused: (r: T) => string | null,
+  reason?: string,
 ): Promise<T> {
   let r = await op();
   for (let attempt = 1; attempt <= 2; attempt++) {
     const stderr = refused(r);
     if (stderr === null || !passwordWouldHelp(stderr)) return r;
     forgetSshSecret(host);
-    if ((await requestSshPassword(host, attempt)) === null) return r;
+    if ((await requestSshPassword(host, attempt, reason)) === null) return r;
     r = await op();
   }
   if (refused(r) !== null) forgetSshSecret(host);

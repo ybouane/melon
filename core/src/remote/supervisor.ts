@@ -59,6 +59,8 @@ export interface SupervisorOptions {
   bootstrapTunnel?: boolean;
   /** Tests: the address actually dialed for a route URL (stands in for a Quick Tunnel's public name). */
   dialUrl?: (url: string) => string;
+  /** Tests: the release feed a server updating itself is pointed at (default: this Core's own, MELON_UPDATE_URL…). */
+  releaseFeed?: () => string | null;
 }
 
 const LOCAL_ONLY = /^(spaces\.|profiles\.|ssh\.|secrets\.|activity\.|remote\.)|^agents\.models$/;
@@ -586,6 +588,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       preferLocalRuntime: process.env.MELON_RUNTIME_SOURCE === "local" || !!process.env.MELON_RUNTIME_DIR,
       accountKey: (sid) => this.accountKeyFor(sid),
       ...(opts.dialUrl ? { dialUrl: opts.dialUrl } : {}),
+      ...(opts.releaseFeed ? { releaseFeed: opts.releaseFeed } : {}),
     };
     this.load();
     // "Available on all my devices" changed (here, or synced in from another device): apply it to the servers.
@@ -1157,6 +1160,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       edPub: r.edPub,
       ...(r.keyChanged ? { keyChanged: { ...r.keyChanged, ...(r.keyChanged.presented ? { presentedFingerprint: displayFingerprint(r.keyChanged.presented) } : {}) } } : {}),
       ...(r.pendingRevocations?.length ? { pendingRevocations: r.pendingRevocations.length } : {}),
+      ...(l?.serverUpdate ? { serverUpdate: l.serverUpdate } : {}),
       addressSource: r.routes.some((x) => x.source === "lease") ? "lease" : r.routes.some((x) => x.source === "manual") ? "manual" : r.routes.some((x) => x.source === "pairing") ? "pairing" : r.sshHost ? "ssh" : undefined,
     };
   }
@@ -1216,7 +1220,6 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         fingerprint: displayFingerprint(inv.edPub),
         deviceId: "",
         devicePublicKey: this.device.publicKey,
-        sshProvenAt: Date.now(),
       };
       l.off("step", step);
       await l.stop();
@@ -1724,6 +1727,12 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       "remote.remove": ({ environmentId }) => this.remove(environmentId),
       "remote.setRoutes": ({ environmentId, routes }) => this.setRoutes(environmentId, routes),
       "remote.diagnostics": ({ environmentId }) => this.links.get(environmentId)?.diag ?? [],
+      "remote.updateEnvironment": async ({ environmentId }) => {
+        const rec = this.recs.get(environmentId);
+        if (rec?.sshHost) allowSshPrompt(rec.sshHost); // the person asked: a dialog dismissed earlier may show again
+        await this.link(environmentId).updateServer();
+        return this.summarize(environmentId);
+      },
       "remote.service": async ({ environmentId, action }): Promise<ServiceStatus> => {
         if (!environmentId) return localService(this.ctx.config.home, action);
         const l = this.link(environmentId);
