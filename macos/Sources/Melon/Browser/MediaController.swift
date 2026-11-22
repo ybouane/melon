@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// What a page reports about its media (read from `navigator.mediaSession` and the page's audio/video elements).
@@ -11,6 +12,11 @@ struct MediaState: Equatable {
     var muted: Bool
     var position: Double
     var duration: Double
+    /// The video is out in a Picture-in-Picture window (which has its own controls).
+    var inPictureInPicture = false
+    /// The page has its own previous / next track buttons (YouTube, Spotify, SoundCloud…).
+    var hasPrevious = false
+    var hasNext = false
 }
 
 /// Arc's "now playing": a small player for the tab that is making sound, so you can pause, mute, pop it out or jump
@@ -20,6 +26,13 @@ struct MediaState: Equatable {
 final class MediaController: ObservableObject {
     static let shared = MediaController()
     @Published private(set) var current: MediaState?
+    /// Whether the sidebar shows the player: something is playing, its tab isn't on screen (the selected tab or in the
+    /// selected tab's split), it isn't in Picture in Picture, and it wasn't dismissed.
+    @Published private(set) var showsCard = false
+    /// Dismissed with ✕: hidden until that tab plays again.
+    private var dismissedTab: UUID?
+    private var dismissedAt = Date.distantPast
+    private var activeSub: AnyCancellable?
     private var timer: Timer?
     private weak var browser: BrowserModel?
     /// The tab we last showed: kept (paused) after audio stops, until its media goes away.
@@ -39,10 +52,22 @@ final class MediaController: ObservableObject {
         title: (md && md.title) || document.title || '',
         artist: (md && md.artist) || '',
         t: isFinite(el.currentTime) ? el.currentTime : 0,
-        d: isFinite(el.duration) ? el.duration : 0
+        d: isFinite(el.duration) ? el.duration : 0,
+        pip: !!document.pictureInPictureElement,
+        prev: !!document.querySelector(Q_PREV),
+        next: !!document.querySelector(Q_NEXT)
       };
     })()
-    """
+    """.replacingOccurrences(of: "Q_PREV", with: prevSelector).replacingOccurrences(of: "Q_NEXT", with: nextSelector)
+
+    /// The page's own previous / next buttons: sites don't expose their media-session handlers to scripts, so the player
+    /// presses the buttons the page shows (YouTube, YouTube Music, Spotify, SoundCloud, Apple Music, then buttons labelled "Next track/song/video/episode").
+    static let prevSelector = #"'.ytp-prev-button:not([style*=\"display: none\"]), ytmusic-player-bar .previous-button, [data-testid=control-button-skip-back], .skipControl__previous, button[aria-label^=\"Previous track\" i], button[aria-label^=\"Previous song\" i], button[aria-label^=\"Previous video\" i], button[aria-label^=\"Previous episode\" i]'"#
+    static let nextSelector = #"'.ytp-next-button:not([style*=\"display: none\"]), ytmusic-player-bar .next-button, [data-testid=control-button-skip-forward], .skipControl__next, button[aria-label^=\"Next track\" i], button[aria-label^=\"Next song\" i], button[aria-label^=\"Next video\" i], button[aria-label^=\"Next episode\" i]'"#
+
+    static func pressScript(_ selector: String) -> String {
+        "(() => { const b = document.querySelector(\(selector)); if (!b) return { ok: false }; b.click(); return { ok: true }; })()"
+    }
 
     static let toggleScript = """
     (() => {
@@ -57,6 +82,9 @@ final class MediaController: ObservableObject {
     /// Start polling. Cheap: only audible tabs (and the tab already shown) are asked.
     func attach(_ browser: BrowserModel) {
         self.browser = browser
+        activeSub = browser.$activeTabId.receive(on: RunLoop.main).sink { [weak self] _ in
+            Task { @MainActor in self?.updateShowsCard() }
+        }
         guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.poll() }
@@ -71,6 +99,7 @@ final class MediaController: ObservableObject {
         guard let id = target, browser.info(id) != nil, let host = browser.host(for: id) else {
             if current != nil { current = nil }
             lastTab = nil
+            updateShowsCard()
             return
         }
         host.evaluateJS(Self.probeScript) { [weak self] raw in
@@ -84,6 +113,7 @@ final class MediaController: ObservableObject {
               let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], o["has"] as? Bool == true else {
             // The page has no media any more (or can't be read): drop the card unless audio is still coming from it.
             if !info.audible { current = nil; lastTab = nil }
+            updateShowsCard()
             return
         }
         lastTab = tabId
@@ -92,8 +122,43 @@ final class MediaController: ObservableObject {
             tabId: tabId, title: title, artist: o["artist"] as? String ?? "",
             host: URL(string: info.url)?.host ?? "", playing: o["playing"] as? Bool ?? false,
             hasVideo: o["video"] as? Bool ?? false, muted: browser.isMuted(tabId),
-            position: o["t"] as? Double ?? 0, duration: o["d"] as? Double ?? 0)
+            position: o["t"] as? Double ?? 0, duration: o["d"] as? Double ?? 0,
+            inPictureInPicture: o["pip"] as? Bool ?? false,
+            hasPrevious: o["prev"] as? Bool ?? false, hasNext: o["next"] as? Bool ?? false)
+        // A dismissed player comes back when its tab starts playing again (or another tab plays).
+        if let d = dismissedTab, d != tabId || (next.playing && Date().timeIntervalSince(dismissedAt) > 3) { dismissedTab = nil }
         if next != current { current = next }
+        updateShowsCard()
+    }
+
+    /// Whether the tab is on screen: the selected tab, or another pane of the selected tab's split.
+    func isOnScreen(_ id: UUID) -> Bool {
+        guard let browser, let active = browser.activeTabId else { return false }
+        if active == id { return true }
+        guard let gid = browser.info(active)?.splitId else { return false }
+        return browser.info(id)?.splitId == gid
+    }
+
+    private func updateShowsCard() {
+        let show = current.map { s in !s.inPictureInPicture && !isOnScreen(s.tabId) && dismissedTab != s.tabId } ?? false
+        if show != showsCard { showsCard = show }
+    }
+
+    func previousTrack() { press(Self.prevSelector) }
+    func nextTrack() { press(Self.nextSelector) }
+    private func press(_ selector: String) {
+        guard let s = current, let host = browser?.host(for: s.tabId) else { return }
+        host.evaluateJSWithGesture(Self.pressScript(selector)) { [weak self] _ in Task { @MainActor in self?.poll() } }
+    }
+
+    /// ✕: pause and hide the player until that tab plays again.
+    func dismiss() {
+        guard let s = current else { return }
+        if s.playing, let host = browser?.host(for: s.tabId) { host.evaluateJS(Self.toggleScript) { _ in } }
+        dismissedTab = s.tabId
+        dismissedAt = Date()
+        current?.playing = false
+        updateShowsCard()
     }
 
     func togglePlay() {
