@@ -28,6 +28,7 @@ export const LOCAL_ONLY_METHODS: ReadonlySet<string> = new Set([
   "remote.issueGrant",
   "remote.revokeGrant",
   "remote.pendingRevocations",
+  "remote.accountServers",
   "vault.openEnvelope",
   "vault.signEnvelope",
 ]);

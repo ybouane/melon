@@ -355,6 +355,10 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       }
       (want ? on : off).add(rid);
     }
+    // This Mac's own server: a Space that now runs elsewhere (its location moved to another device or to a server)
+    // isn't served here any more, so it leaves this server's account access even when this run never listed it
+    // (docs/REMOTE-PROTOCOL.md §7.1: the previous host relinquishes).
+    if (server === "local") for (const sp of await this.ctx.store.listSpaces()) if (sp.folder?.environmentId || sp.folder?.ssh) off.add(sp.id);
     // Deleted here since: out of account access too.
     for (const [sid, v] of [...this.accessSeen]) {
       if (v.server !== server || present.has(sid)) continue;
@@ -383,7 +387,9 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       // "not switched on here" as off — that wiped the access they set every time a Space changed on the server. Only
       // Spaces explicitly switched off (or no longer synced) here are taken out; nothing is added or re-keyed.
       const off = new Set(
-        (await this.ctx.store.listSpaces()).filter((s) => s.sync?.enabled === false || s.sync?.accountAccess === false).map((s) => s.id as string),
+        (await this.ctx.store.listSpaces())
+          .filter((s) => s.sync?.enabled === false || s.sync?.accountAccess === false || !!s.folder?.environmentId || !!s.folder?.ssh)
+          .map((s) => s.id as string),
       );
       const keep = cur!.spaces.filter((x) => !off.has(x));
       if (keep.length === cur!.spaces.length) return;
@@ -488,6 +494,24 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     })().finally(() => this.accessEnvs.delete(serverId));
     this.accessEnvs.set(serverId, p);
     return p;
+  }
+
+  /**
+   * The account's servers as Melon Cloud lists them (the Mac's own servers of the account's other devices among them),
+   * with whether each looks online: a server re-signs its lease every 30 minutes while it runs, so a lease issued in the
+   * last 40 minutes means it was up then. Only servers whose key derives their id are listed. Signed out: none.
+   */
+  async accountServers(): Promise<{ serverId: string; name: string; online: boolean; seenAt: number | null }[]> {
+    const c = this.cloud;
+    if (!c) return [];
+    const now = Date.now();
+    return (await listServers(c.base, c.token))
+      .filter((s) => serverIdOf(s.edPub) === s.serverId)
+      .map((s) => {
+        const seenAt = s.lease && typeof s.lease.issuedAt === "number" ? s.lease.issuedAt : null;
+        const online = !!s.lease && seenAt !== null && seenAt > now - 40 * 60_000 && s.lease.expiresAt > now;
+        return { serverId: s.serverId, name: s.name || "Melon Server", online, seenAt };
+      });
   }
 
   /** A device left the account (vault rotation): revoke its key on every server this device manages. */
@@ -685,7 +709,17 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       const envId = this.envIdOf(f.environmentId) ?? [...this.recs.values()].find((r) => f.ssh && r.sshHost === f.ssh)?.environmentId;
       let st: SpaceConnection;
       if (this.manual.has(sp.id)) st = { spaceId: sp.id, host: f.ssh, environmentId: envId, via: envId ? "environment" : "ssh", state: "disconnected", since: 0 };
-      else if (envId) {
+      else if (!envId && f.environmentId && !f.ssh) {
+        // A Space whose server this device hasn't found yet (another device's folder, or a server reached only through
+        // account access): never "connecting" forever, and never run here instead. Say what it waits for.
+        const why = !this.accountKeyFor(f.environmentId)
+          ? "Not available on this device: turn on “Available on all my devices” for this Space"
+          : !this.cloud
+            ? "Waiting for this Space's server (sign in to Melon to find it)"
+            : "Waiting for this Space's server to come online";
+        st = { spaceId: sp.id, environmentId: f.environmentId, via: "environment", state: "offline", since: 0, detail: why };
+        if (this.accountKeyFor(f.environmentId) && this.cloud) void this.ensureAccountEnv(f.environmentId).then((id) => id && this.link(id).start()).catch(() => {});
+      } else if (envId) {
         const l = this.links.get(envId);
         const raw = l?.state ?? "disconnected";
         const state: SpaceConnection["state"] =
@@ -695,7 +729,8 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
           state === "connected" ? undefined : (state === "connecting" || state === "reconnecting") && l?.step ? l.step : l?.lastError;
         st = {
           spaceId: sp.id,
-          host: f.ssh ?? this.recs.get(envId)?.sshHost,
+          // The name the person knows it by: the SSH host, else the server's own name ("Computer B" for another device).
+          host: f.ssh ?? this.recs.get(envId)?.sshHost ?? this.recs.get(envId)?.name,
           environmentId: envId,
           via: "environment",
           state,
@@ -1669,6 +1704,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   get handlers(): Handlers {
     return {
       "remote.environments": () => this.list(),
+      "remote.accountServers": () => this.accountServers(),
       "remote.spaceStatus": () => this.spaceStatus(),
       "remote.connectSpace": ({ spaceId }) => this.connectSpace(spaceId),
       "remote.disconnectSpace": ({ spaceId }) => this.disconnectSpace(spaceId),

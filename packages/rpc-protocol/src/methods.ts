@@ -308,6 +308,8 @@ export interface RpcMethods {
   // ── remote (Melon Remote — environments, routes, pairing, services, Melon Connect). Shell-only: the
   // workspace tools' capability allowlists don't include `remote.*`. ───────────────────────────────────
   "remote.environments": { params: Record<string, never>; result: EnvironmentSummary[] };
+  /** The account's servers from Melon Cloud (other devices' own servers among them), with a coarse online flag. */
+  "remote.accountServers": { params: Record<string, never>; result: { serverId: string; name: string; online: boolean; seenAt: number | null }[] };
   /** Bootstrap (reuse or install) a Core on an SSH host, tunnel to it and pair. */
   "remote.addSsh": { params: { host: string; install?: boolean; service?: boolean }; result: EnvironmentSummary };
   /** Add an environment from a pairing URL (`melon-pair://…` or https) — LAN / VPN / relay. */
