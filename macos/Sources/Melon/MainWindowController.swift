@@ -760,6 +760,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    /// The saved window frame made to fit today's screens: on the screen it overlaps most (else the first), no larger
+    /// than that screen's visible area and moved inside it. nil when there's no saved size worth keeping: one at the
+    /// window's minimum size is what the old launch bug saved, not a size anyone chose.
+    nonisolated static func fittedFrame(_ saved: NSRect, minSize: NSSize, screens: [NSRect]) -> NSRect? {
+        guard saved.width > minSize.width + 24 || saved.height > minSize.height + 24, let first = screens.first else { return nil }
+        let screen = screens.max { a, b in
+            let ia = a.intersection(saved), ib = b.intersection(saved)
+            return (ia.isNull ? 0 : ia.width * ia.height) < (ib.isNull ? 0 : ib.width * ib.height)
+        } ?? first
+        var f = saved
+        f.size.width = min(max(f.width, minSize.width), screen.width)
+        f.size.height = min(max(f.height, minSize.height), screen.height)
+        f.origin.x = min(max(f.minX, screen.minX), screen.maxX - f.width)
+        f.origin.y = min(max(f.minY, screen.minY), screen.maxY - f.height)
+        return f
+    }
+
     static func argValue(_ flag: String) -> String? {
         let args = CommandLine.arguments
         guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
@@ -815,12 +832,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         split.view.frame = rootView.bounds; split.view.autoresizingMask = [.width, .height]
         root.addChild(split)
         rootView.addSubview(split.view)
+        // Setting contentViewController RESIZES the window to fit the (empty) root view, and the frame autosave writes
+        // that shrunken frame over the saved one at once, so reading the saved frame back afterwards gave a window at
+        // its minimum size on every launch. Keep the frame the init restored and put it back afterwards instead.
+        let isolated = ProcessInfo.processInfo.environment["MELON_APP_SUPPORT"] != nil
+        let restored = role == .primary && !isolated ? window?.frame : nil
         window?.contentViewController = root
-        // Setting contentViewController RESIZES the window to fit the (empty) root view — so re-restore the
-        // saved frame here (the init's restore happens before this and gets clobbered). First launch → a
-        // sensible default size, centered.
-        if role == .primary, ProcessInfo.processInfo.environment["MELON_APP_SUPPORT"] != nil || window?.setFrameUsingName("MelonMainWindowV4") != true {
-            window?.setContentSize(NSSize(width: 1380, height: 900)); window?.center()
+        if role == .primary, let window {
+            let minimum = window.minSize
+            if let restored, let fitted = Self.fittedFrame(restored, minSize: minimum,
+                                                           screens: NSScreen.screens.map(\.visibleFrame)) {
+                window.setFrame(fitted, display: false)
+            } else {
+                // First launch, an isolated run, or a saved frame at the minimum size (written by the bug above).
+                window.setContentSize(NSSize(width: 1380, height: 900)); window.center()
+            }
         }
         NotificationCenter.default.addObserver(self, selector: #selector(appearanceChanged),
                                                name: .melonAppearanceChanged, object: nil)
