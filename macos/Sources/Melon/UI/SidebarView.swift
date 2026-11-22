@@ -1565,9 +1565,10 @@ private struct SpaceSwitcher: View {
                         Divider()
                         Button("Delete Space", role: .destructive) { delete(space) }.disabled(model.spaces.count <= 1)
                     }
+                    // No drag image: the tile itself moves through the switcher as you drag (a copy under the pointer
+                    // showed the Space twice). A clear 1-point preview, since an empty one makes AppKit draw a default.
                     .onDrag { hideTip(); SpaceDragState.dragged = space.id; return Self.dragProvider(for: space.id) } preview: {
-                        SpaceTile(space: { var s = space; s.icon = model.shownIcon(space); return s }(), active: true, size: size,
-                                  status: .idle, remote: false, conn: nil, accentHex: accentHex)
+                        Color.clear.frame(width: 1, height: 1)
                     }
                     .onDrop(of: [.melonSpace], delegate: SpaceDropDelegate(targetId: space.id, model: model))
             }
