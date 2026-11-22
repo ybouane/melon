@@ -164,10 +164,18 @@ public final class SyncedSpacesStore {
 
     public func refresh() async { await impl?.refresh(store: self) }
 
-    /// Web tab edits made on the phone in a synced Space (they sync back to the desktop). Tool tabs and split layouts are
-    /// never written from the phone.
+    /// Tabs opened, navigated and closed on the phone in a synced Space: they sync to every device like any other
+    /// device's (the phone is just another device). Split layouts are never written from the phone.
     public func openWebTab(spaceId: String, url: String, title: String) -> SyncedTab? { impl?.openWebTab(spaceId: spaceId, url: url, title: title, store: self) }
     public func updateWebTab(id: String, url: String, title: String) { impl?.updateWebTab(id: id, url: url, title: title, store: self) }
+    /// A tool tab the phone opened (a terminal, an agent's run, Files…): a `tooltabs` record the Space's owner computer
+    /// opens too, on the same live session (terminal `sid`, agent `runId`). Nil when the Space can't take it (not
+    /// synced here, sync off): the caller keeps the tab on the phone instead.
+    public func openToolTab(spaceId: String, kind: ToolKind, sid: String? = nil, runId: String? = nil, path: String? = nil,
+                            title: String) -> SyncedTab? {
+        impl?.openToolTab(spaceId: spaceId, kind: kind, sid: sid, runId: runId, path: path, title: title, store: self)
+    }
+    /// Closes a web or tool tab here and on the Space's other devices.
     public func closeTab(id: String) { impl?.closeTab(id: id, store: self) }
 
     /// Switch a synced Space's "Available on all my devices" (docs/ACCOUNT-ACCESS.md). Written into its encrypted record;
@@ -180,6 +188,8 @@ public final class SyncedSpacesStore {
     func refresh(store: SyncedSpacesStore) async
     func openWebTab(spaceId: String, url: String, title: String, store: SyncedSpacesStore) -> SyncedTab?
     func updateWebTab(id: String, url: String, title: String, store: SyncedSpacesStore)
+    func openToolTab(spaceId: String, kind: ToolKind, sid: String?, runId: String?, path: String?, title: String,
+                     store: SyncedSpacesStore) -> SyncedTab?
     func closeTab(id: String, store: SyncedSpacesStore)
 }
 

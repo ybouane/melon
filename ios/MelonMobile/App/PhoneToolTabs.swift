@@ -2,9 +2,11 @@ import Foundation
 import Observation
 import MelonKit
 
-/// Tool tabs the phone opened itself in a computer's Space (a terminal, an agent, Files…) from the address field.
-/// They live on the phone, listed with the Space's synced tabs; the tools themselves run on the computer as usual.
-/// A terminal keeps a stable `phone-…` sid, so the same shell is still there when the tab is reopened.
+/// Tool tabs the phone opened in a computer's Space (a terminal, an agent, Files…) from the address field. In a synced
+/// Space they are synced records like the desktop's own tool tabs (its owner computer opens them too, on the same live
+/// session); only when that isn't possible (sync off, a kept copy) do they stay here, on the phone, listed with the
+/// Space's synced tabs ("Opened on this phone"). The tools themselves run on the computer as usual. A terminal keeps a
+/// stable `phone-…` sid, so the same shell is still there when the tab is reopened.
 @Observable @MainActor
 final class PhoneToolDirectory: SpaceDirectory {
     let base: any SpaceDirectory
@@ -41,6 +43,9 @@ final class PhoneToolDirectory: SpaceDirectory {
 
     func openWebTab(spaceId: String, url: String, title: String) -> SyncedTab? { base.openWebTab(spaceId: spaceId, url: url, title: title) }
     func updateWebTab(id: String, url: String, title: String) { base.updateWebTab(id: id, url: url, title: title) }
+    func openToolTab(spaceId: String, kind: ToolKind, sid: String?, runId: String?, title: String) -> SyncedTab? {
+        base.openToolTab(spaceId: spaceId, kind: kind, sid: sid, runId: runId, title: title)
+    }
     func closeTab(id: String) {
         if local.contains(where: { $0.id == id }) { local.removeAll { $0.id == id } } else { base.closeTab(id: id) }
     }
@@ -74,12 +79,16 @@ extension AppModel {
     /// Opens a new tool tab in a Space: a fresh terminal, Files, Git, Notes, or an agent run that has started.
     func openNewTool(_ kind: ToolKind, in spaceId: String, sid: String? = nil, runId: String? = nil, title: String? = nil) {
         guard let dir = directory as? PhoneToolDirectory else { return }
+        let sid = kind == .terminal ? (sid ?? "\(phoneTerminalSidPrefix)\(UUID().uuidString)") : nil
+        let title = title ?? kind.title
+        // Mobile is just another device: in a synced Space the tab syncs, and the Space's computer opens it as well.
+        if let tab = dir.openToolTab(spaceId: spaceId, kind: kind, sid: sid, runId: runId, title: title) {
+            open(synced: tab)
+            return
+        }
         let order = (dir.tabs(in: spaceId).map(\.order).max() ?? 0) + 1
         let id = "\(PhoneToolDirectory.idPrefix)\(UUID().uuidString)"
-        let tab = SyncedTab(id: id, spaceId: spaceId,
-                            content: .tool(kind: kind, sid: kind == .terminal ? (sid ?? "\(phoneTerminalSidPrefix)\(UUID().uuidString)") : nil,
-                                           runId: runId, path: nil),
-                            title: title ?? kind.title, order: order)
+        let tab = SyncedTab(id: id, spaceId: spaceId, content: .tool(kind: kind, sid: sid, runId: runId, path: nil), title: title, order: order)
         dir.add(tab)
         open(synced: tab)
     }

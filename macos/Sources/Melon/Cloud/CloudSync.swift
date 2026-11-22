@@ -365,7 +365,8 @@ final class CloudSync: ObservableObject {
             if SyncExtras.collections.contains(Self.split(key).0), !extras.covers(key, Self.object(rec.data)) { continue }
             // Another device's tool tabs and split layouts never become tabs here: missing from this Mac is how they
             // always look, not a deletion. Only their own device removes them.
-            if !Self.ownsWhenMissing(key, hlc: rec.hlc, device: CloudAccount.shared.session?.deviceId ?? "local") { continue }
+            if !Self.ownsWhenMissing(key, hlc: rec.hlc, device: CloudAccount.shared.session?.deviceId ?? "local"),
+               !opensToolTab(Self.object(rec.data)) { continue }
             // A Space whose sync was switched off leaves quietly: its copies elsewhere are the user's call (keep/remove).
             if let sid = spaceOf(key, rec), model?.spaces.contains(where: { $0.id == sid }) == true, !isSynced(sid) {
                 state.base[key] = nil; state.outbox[key] = nil; changed = true
@@ -574,6 +575,20 @@ final class CloudSync: ObservableObject {
         return hlc.hasSuffix("-" + device)
     }
 
+    /// A tool tab another device asks the Space's owner computer to open (`openOnOwner`: the phone writes it for a
+    /// terminal, agent or Files tab it opened), in a Space this Mac owns: its tools run on this Mac's server, so the tab
+    /// shows the same live session here. Such a tab is this Mac's like its own from then on (closing it here closes it
+    /// everywhere). Tool tabs of other Macs (no `openOnOwner`) are left alone, as before.
+    static func opensToolTab(_ d: [String: Any]?, ownsSpace: (String) -> Bool) -> Bool {
+        guard let d, d["openOnOwner"] as? Bool == true, let sid = d["spaceId"] as? String,
+              let kind = d["kind"] as? String, BrowserModel.toolKinds.contains(kind) else { return false }
+        return ownsSpace(sid)
+    }
+
+    private func opensToolTab(_ d: [String: Any]?) -> Bool {
+        Self.opensToolTab(d) { sid in self.model?.spaces.first { $0.id == sid }.map { $0.sync?.isOwnedHere != false } ?? false }
+    }
+
     /// The same with nothing seen before (every page as agreed where a record exists).
     static func browserRecords(_ browser: BrowserModel, space sid: String, toolsSync: Bool, splitsSync: Bool,
                                agreed: (String) -> Double?, prior: (String) -> [String: Any]? = { _ in nil }) -> [String: String] {
@@ -748,14 +763,17 @@ final class CloudSync: ObservableObject {
             }
         }
         if changed.contains(where: { $0.col == "spaces" }) { rankSpaces() }
-        Self.applyBrowserRecords(changed, to: browser, order: baseOrder, record: { Self.object(self.state.base[$0]?.data) })
+        Self.applyBrowserRecords(changed, to: browser, order: baseOrder, record: { Self.object(self.state.base[$0]?.data) },
+                                 opensTool: { self.opensToolTab($0) })
     }
 
     /// Pulled folders and tabs into the browser (folders first: tabs point at them), then the order of everything from
     /// the agreed `order` values.
     /// `record` is the agreed record for a key (after this apply).
+    /// `opensTool` says which tool tab records become tabs here (`opensToolTab`); a closed tool tab closes here always.
     static func applyBrowserRecords(_ changed: [(col: String, id: String, data: [String: Any]?)], to browser: BrowserModel,
-                                    order: (String) -> Double?, record: (String) -> [String: Any]? = { _ in nil }) {
+                                    order: (String) -> Double?, record: (String) -> [String: Any]? = { _ in nil },
+                                    opensTool: ([String: Any]) -> Bool = { _ in false }) {
         // Where this Mac has its rows now, as `order` values: what its next scan would push. A move made here that no
         // scan has taken in yet (the scan waits 1.5 s, a pull can land first) differs from the agreed values, and sorting
         // by those put the row back where it was: a Favorite dragged here jumped back. Only the records that came in
@@ -796,6 +814,24 @@ final class CloudSync: ObservableObject {
                                             pinnedURL: d["pinnedURL"] as? String, pinnedTitle: d["pinnedTitle"] as? String)
                 }
             } else if browser.info(tid) != nil {
+                browser.closeTab(tid, force: true)
+            }
+        }
+        // Tool tabs: one opened on another device for this Mac to open (the phone's terminal) arrives asleep, on the same
+        // session; a tool tab closed on another device (the phone closes tool tabs too) closes here.
+        for c in changed where c.col == "tooltabs" {
+            guard let tid = UUID(uuidString: c.id) else { continue }
+            if let d = c.data {
+                guard browser.info(tid) == nil, opensTool(d), let kind = d["kind"] as? String else { continue }
+                var params: [String: String] = [:]
+                for (field, param) in [("sid", "sid"), ("runId", "run"), ("path", "path")] {
+                    if let v = d[field] as? String, !v.isEmpty { params[param] = v }
+                }
+                browser.insertSyncedToolTab(id: tid, kind: kind, params: params, title: d["title"] as? String ?? kind.capitalized,
+                                            spaceId: d["spaceId"] as? String,
+                                            folderId: (d["folderId"] as? String).flatMap(UUID.init(uuidString:)),
+                                            listPinned: d["listPinned"] as? Bool ?? false, customTitle: d["customTitle"] as? String)
+            } else if browser.info(tid)?.kind == .tool {
                 browser.closeTab(tid, force: true)
             }
         }

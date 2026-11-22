@@ -100,7 +100,7 @@ final class MockCloud: URLProtocol, @unchecked Sendable {
     let ts = Int(pull.headers["X-Melon-Timestamp"] ?? "") ?? 0
     #expect(pull.headers["X-Melon-Signature"] == cloudBuildSignature(key: "test-build-key", version: "ios-0.1", timestamp: ts, method: "GET", path: "/v1/sync/pull"))
 
-    // The phone opens, edits and closes a web tab: each pushes one `tabs` record (never tooltabs/spaces).
+    // The phone opens, edits and closes a web tab: each pushes one `tabs` record.
     let tab = try #require(store.openWebTab(spaceId: "S1", url: "https://new.dev", title: "New"))
     #expect(tab.id == tab.id.uppercased() && UUID(uuidString: tab.id) != nil)
     #expect(tab.order == 5)                       // after the last item (order 4)
@@ -108,7 +108,6 @@ final class MockCloud: URLProtocol, @unchecked Sendable {
     await sync.syncNow()
     store.updateWebTab(id: tab.id, url: "https://new.dev/2", title: "New 2")
     await sync.syncNow()
-    store.closeTab(id: "X1")                      // a tool tab: never closed from the phone
     store.closeTab(id: tab.id)
     await sync.syncNow()
     let pushes = MockCloud.seen.withLock { $0 }.filter { $0.host == "cloud.test" && $0.path == "/v1/sync/push" }.flatMap { $0.body?["ops"]?.array ?? [] }
@@ -121,13 +120,37 @@ final class MockCloud: URLProtocol, @unchecked Sendable {
     #expect(hlcs == hlcs.sorted() && hlcs.allSatisfy { $0.hasSuffix("-dev_phone") && $0.count == 15 + 1 + 4 + 1 + 9 })
     #expect(!store.tabs.contains { $0.id == tab.id } && store.tabs.contains { $0.id == "X1" })
 
+    // Mobile is just another device: a terminal opened on the phone is a `tooltabs` record the owner computer opens
+    // too (same shell, by its sid), at the bottom of Today; closing it closes it everywhere, the desktop's own too.
+    let term = try #require(store.openToolTab(spaceId: "S1", kind: .terminal, sid: "phone-abc", title: "Terminal"))
+    #expect(UUID(uuidString: term.id) != nil && term.content == .tool(kind: .terminal, sid: "phone-abc", runId: nil, path: nil))
+    #expect(term.order == 5)                      // after the Space's last row (X1, order 4): the bottom of Today
+    #expect(store.tabs(in: "S1").last?.id == term.id)
+    await sync.syncNow()
+    let allOps: [JSON] = MockCloud.seen.withLock { $0 }.filter { $0.host == "cloud.test" && $0.path == "/v1/sync/push" }
+        .flatMap { $0.body?["ops"]?.array ?? [] }
+    let toolPush = try #require(allOps.last)
+    #expect(toolPush["collection"]?.string == "tooltabs" && toolPush["id"]?.string == term.id)
+    #expect(toolPush["data"] == ["spaceId": "S1", "kind": "terminal", "title": "Terminal", "order": 5, "sid": "phone-abc", "openOnOwner": true])
+    store.closeTab(id: "X1")                      // the desktop's terminal: closed on every device
+    store.closeTab(id: term.id)
+    await sync.syncNow()
+    let closes = MockCloud.seen.withLock { $0 }.filter { $0.host == "cloud.test" && $0.path == "/v1/sync/push" }
+        .flatMap { $0.body?["ops"]?.array ?? [] }.suffix(2)
+    #expect(Set(closes.compactMap { $0["id"]?.string }) == ["X1", term.id])
+    #expect(closes.allSatisfy { $0["collection"]?.string == "tooltabs" && $0["data"] == .null })
+    #expect(!store.tabs.contains { $0.id == term.id })
+    // A kept copy (its owner stopped syncing it) takes no new tabs: the phone keeps them on itself instead.
+    #expect(store.openToolTab(spaceId: "D", kind: .files, title: "Files") == nil)
+    #expect(store.openWebTab(spaceId: "D", url: "https://x.dev", title: "") == nil)
+
     // The cache survives a restart (the drawer works offline).
     sync.stop(clear: false)
     let store2 = SyncedSpacesStore()
     let sync2 = SyncService(api: api, store: store2, cacheFile: cache)
     MockCloud.routes.withLock { $0["cloud.test"] = [:] }        // every call fails now
     await sync2.accountChanged()
-    #expect(store2.tabs(in: "S1").map(\.id) == ["T1", "X1"])
+    #expect(store2.tabs(in: "S1").first?.id == "T1" && !store2.tabs.contains { $0.id == term.id })
     #expect(store2.spaces.first { $0.id == "D" }?.isDetached == true)     // the kept copy survives offline restarts too
     sync2.stop(clear: true)
 }

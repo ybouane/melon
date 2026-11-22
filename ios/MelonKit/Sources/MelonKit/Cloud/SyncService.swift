@@ -495,16 +495,45 @@ final class SyncService: SyncImpl {
     // MARK: Phone-side web-tab edits
 
     func openWebTab(spaceId: String, url: String, title: String, store: SyncedSpacesStore) -> SyncedTab? {
-        guard active, store.spaces.contains(where: { $0.id == spaceId }) else { return nil }
+        guard canWriteTabs(in: spaceId, store: store) else { return nil }
         let id = UUID().uuidString
-        let last = cache.records.values.compactMap { r -> Double? in
-            guard let d = r.data, d["spaceId"]?.string == spaceId, d["folderId"] == nil else { return nil }
-            return d["order"]?.number
-        }.max()
         let data: JSON = ["spaceId": .string(spaceId), "url": .string(url), "title": .string(title), "pinned": false,
-                          "order": .number((last ?? -1) + 1)]
+                          "order": .number(nextTodayOrder(in: spaceId))]
         write("tabs/\(id)", data)
         return SyncMapper.webTab(id: id, data: data)
+    }
+
+    /// A tool tab opened on the phone, as the desktop writes its own (`tooltabs/<id>`: kind, title, order and the live
+    /// session it shows), plus `openOnOwner`: the Space's owner computer opens it as a tab of its own (asleep, on the same
+    /// session) and from then on writes the record itself. Other computers keep it as they keep any device's tool tab.
+    func openToolTab(spaceId: String, kind: ToolKind, sid: String?, runId: String?, path: String?, title: String,
+                     store: SyncedSpacesStore) -> SyncedTab? {
+        guard canWriteTabs(in: spaceId, store: store) else { return nil }
+        let id = UUID().uuidString
+        var d: [String: JSON] = ["spaceId": .string(spaceId), "kind": .string(kind.rawValue), "title": .string(title),
+                                 "order": .number(nextTodayOrder(in: spaceId)), "openOnOwner": true]
+        if let sid, !sid.isEmpty { d["sid"] = .string(sid) }
+        if let runId, !runId.isEmpty { d["runId"] = .string(runId) }
+        if let path, !path.isEmpty { d["path"] = .string(path) }
+        let data = JSON.object(d)
+        write("tooltabs/\(id)", data)
+        return SyncMapper.toolTab(id: id, data: data)
+    }
+
+    /// A synced Space this phone can add tabs to: listed, still synced (not a kept copy) and sync running.
+    private func canWriteTabs(in spaceId: String, store: SyncedSpacesStore) -> Bool {
+        guard active, let space = store.spaces.first(where: { $0.id == spaceId }) else { return false }
+        return !space.isDetached
+    }
+
+    /// A new tab's `order`: after everything in the Space's Today (and, to never tie, after any row of the Space), so
+    /// every device puts it at the bottom of Today, where a computer opens a new tab of its own.
+    private func nextTodayOrder(in spaceId: String) -> Double {
+        let last = cache.records.compactMap { key, r -> Double? in
+            guard !key.hasPrefix("spaces/"), let d = r.data, d["spaceId"]?.string == spaceId else { return nil }
+            return d["order"]?.number
+        }.max()
+        return ((last ?? 0).rounded(.down)) + 1
     }
 
     func updateWebTab(id: String, url: String, title: String, store: SyncedSpacesStore) {
@@ -518,10 +547,13 @@ final class SyncService: SyncImpl {
 
     func setAvailableOnAllDevices(spaceId: String, _ on: Bool, store: SyncedSpacesStore) { setAccountAccess(spaceId: spaceId, on: on) }
 
+    /// Closing a tab on the phone closes it on every device (a tombstone): web tabs, and tool tabs too (the owner
+    /// computer closes its tab; the shell or agent behind it is the server's business, as when it's closed there).
     func closeTab(id: String, store: SyncedSpacesStore) {
-        let key = "tabs/\(id)"          // tool tabs are the owner desktop's: never closed from the phone
-        guard active, cache.records[key] != nil else { return }
-        write(key, nil)
+        guard active else { return }
+        for key in ["tabs/\(id)", "tooltabs/\(id)"] where cache.records[key] != nil {
+            write(key, nil)
+        }
     }
 
     private func write(_ key: String, _ data: JSON?) {

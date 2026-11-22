@@ -2572,6 +2572,24 @@ extension BrowserModel {
         persistSession()
     }
 
+    /// A tool tab another device opened for this Mac (the phone's terminal, agent, Files…): added asleep like a restored
+    /// tool tab, its URL carrying the session it shows (`sid`, `run`, `path`) so it opens on the same one.
+    func insertSyncedToolTab(id: UUID, kind: String, params: [String: String], title: String, spaceId: String?, folderId: UUID?,
+                             listPinned: Bool = false, customTitle: String? = nil) {
+        guard !isPrivateWindow, !tabs.contains(where: { $0.id == id }), Self.toolKinds.contains(kind) else { return }
+        var p = params
+        p["theme"] = Prefs.shared.resolvedToolTheme
+        if let spaceId { p["spaceId"] = spaceId }
+        var t = TabInfo(id: id)
+        t.kind = .tool; t.toolKind = kind
+        t.url = Self.toolURL(kind, params: p).absoluteString
+        t.title = title; t.spaceId = spaceId; t.customTitle = customTitle
+        t.folderId = folderId.flatMap { f in folders.contains(where: { $0.id == f }) ? f : nil }
+        t.listPinned = listPinned && t.folderId == nil
+        tabs.append(t)
+        persistSession()
+    }
+
     /// Run many tab and folder changes (an import) and save the session once at the end, not after each one.
     func performBatch(_ body: () -> Void) {
         let was = restoring

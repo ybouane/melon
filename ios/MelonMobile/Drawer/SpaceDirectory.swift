@@ -19,6 +19,8 @@ protocol SpaceDirectory: AnyObject {
 
     func openWebTab(spaceId: String, url: String, title: String) -> SyncedTab?
     func updateWebTab(id: String, url: String, title: String)
+    /// A tool tab opened on the phone in a synced Space, synced like any device's tab (nil: keep it on the phone).
+    func openToolTab(spaceId: String, kind: ToolKind, sid: String?, runId: String?, title: String) -> SyncedTab?
     func closeTab(id: String)
     func refresh() async
     /// "Available on all my devices" (docs/ACCOUNT-ACCESS.md), written into the Space's encrypted record.
@@ -54,6 +56,9 @@ final class LiveSpaceDirectory: SpaceDirectory {
 
     func openWebTab(spaceId: String, url: String, title: String) -> SyncedTab? { services.spaces.openWebTab(spaceId: spaceId, url: url, title: title) }
     func updateWebTab(id: String, url: String, title: String) { services.spaces.updateWebTab(id: id, url: url, title: title) }
+    func openToolTab(spaceId: String, kind: ToolKind, sid: String?, runId: String?, title: String) -> SyncedTab? {
+        services.spaces.openToolTab(spaceId: spaceId, kind: kind, sid: sid, runId: runId, title: title)
+    }
     func closeTab(id: String) { services.spaces.closeTab(id: id) }
     func refresh() async { await services.spaces.refresh() }
     func setAvailableOnAllDevices(spaceId: String, _ on: Bool) { services.spaces.setAvailableOnAllDevices(spaceId: spaceId, on) }
@@ -130,6 +135,12 @@ final class DemoSpaceDirectory: SpaceDirectory {
     func updateWebTab(id: String, url: String, title: String) {
         guard let i = allTabs.firstIndex(where: { $0.id == id }) else { return }
         allTabs[i].content = .web(url: url); allTabs[i].title = title
+    }
+    func openToolTab(spaceId: String, kind: ToolKind, sid: String?, runId: String?, title: String) -> SyncedTab? {
+        let t = SyncedTab(id: UUID().uuidString, spaceId: spaceId, content: .tool(kind: kind, sid: sid, runId: runId, path: nil),
+                          title: title, order: (allTabs.map(\.order).max() ?? 0) + 1)
+        allTabs.append(t)
+        return t
     }
     func closeTab(id: String) { allTabs.removeAll { $0.id == id } }
     func refresh() async {}

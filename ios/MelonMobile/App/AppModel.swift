@@ -89,7 +89,12 @@ final class AppModel {
     @ObservationIgnored private var pages: [TabRef: WebPage] = [:]
     @ObservationIgnored private var lru: [TabRef] = []
     @ObservationIgnored private var backgroundedAt: Date?
-    @ObservationIgnored private var lastSyncedWrite: [String: (url: String, title: String)] = [:]
+    /// Per synced tab, the address its page showed here last: the phone writes a tab's address and title only when it
+    /// navigated HERE since (as the desktop does), never because it merely loaded what another device left there (a
+    /// redirect to a mobile site, a title that changes on its own), so devices don't rewrite each other's tabs.
+    @ObservationIgnored private var seenSyncedURL: [String: String] = [:]
+    /// Synced tabs this phone just opened: their first load names them (the record was written with the host only).
+    @ObservationIgnored private var openedHere: Set<String> = []
     /// Address-bar swipes in progress: tabs passed on the way aren't moved up, only the one settled on (`TabSwipeRun`).
     @ObservationIgnored private var swipeRun = TabSwipeRun<TabRef>()
     @ObservationIgnored private var swipeSettleTask: Task<Void, Never>?
@@ -328,6 +333,7 @@ final class AppModel {
         default:
             if let t = directory.openWebTab(spaceId: spaceId, url: url.absoluteString, title: title.isEmpty ? (url.host() ?? "") : title) {
                 ref = .synced(t.id)
+                openedHere.insert(t.id)
             } else {
                 // Sync is unavailable right now: keep the page on the phone instead of losing it.
                 ref = .phone(phone.addTab(url: url.absoluteString, title: title).id)
@@ -556,12 +562,15 @@ extension AppModel: WebPageHost {
         case .synced(let id):
             phone.updateHistoryTitle(url: url, title: title)
             let s = url.absoluteString
-            // Write back to the desktop only when something actually changed.
-            if lastSyncedWrite[id]?.url != s || lastSyncedWrite[id]?.title != title {
-                lastSyncedWrite[id] = (s, title)
-                if directory.tab(id: id)?.webURL?.absoluteString != s || directory.tab(id: id)?.title != title {
-                    directory.updateWebTab(id: id, url: s, title: title)
-                }
+            let record = directory.tab(id: id)
+            let fresh = openedHere.remove(id) != nil
+            let navigatedHere = seenSyncedURL[id].map { $0 != s } ?? false
+            seenSyncedURL[id] = s
+            if fresh {
+                // Opened on this phone: its first page names it on every device.
+                if record?.webURL?.absoluteString != s || record?.title != title { directory.updateWebTab(id: id, url: s, title: title) }
+            } else if navigatedHere, record?.webURL?.absoluteString != s {
+                directory.updateWebTab(id: id, url: s, title: title)
             }
         case .privateTab(let id):
             if let i = privateTabs.firstIndex(where: { $0.id == id }) { privateTabs[i].url = url.absoluteString; privateTabs[i].title = title }
