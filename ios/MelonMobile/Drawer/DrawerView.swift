@@ -490,7 +490,7 @@ struct SpaceMenu: View {
 
     /// "Connect" / "Reconnect" while the Space's server isn't connected (Space Settings always has it).
     private var connectTitle: String? {
-        guard let space = model.directory.space(id: spaceId), space.environment != .none || space.onRemoteServer else { return nil }
+        guard let space = model.directory.space(id: spaceId), space.hasServer else { return nil }
         let status = model.directory.status(for: spaceId)
         switch status {
         case .connected, .connecting, .notShared, .requestingAccess, .waitingForServer: return nil

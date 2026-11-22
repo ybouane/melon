@@ -31,7 +31,15 @@ struct MelonMobileApp: App {
         let services = MelonServices()
         #if DEBUG
         if ProcessInfo.processInfo.environment["MELON_DEMO"] == "1" {
-            return AppModel(services: services, directory: PhoneToolDirectory(base: DemoSpaceDirectory()), phone: PhoneStore(), isDemo: true)
+            let model = AppModel(services: services, directory: PhoneToolDirectory(base: DemoSpaceDirectory()), phone: PhoneStore(), isDemo: true)
+            // `MELON_DEMO_SPACE=<id>` opens on that Space's new-tab screen; `MELON_DEMO_SPACE_SETTINGS=1` its settings too
+            // (screenshots).
+            if let sid = ProcessInfo.processInfo.environment["MELON_DEMO_SPACE"] {
+                model.selectedSpaceId = sid
+                model.goHome()
+                if ProcessInfo.processInfo.environment["MELON_DEMO_SPACE_SETTINGS"] == "1" { model.sheet = .spaceSettings(sid) }
+            }
+            return model
         }
         #endif
         return AppModel(services: services, directory: PhoneToolDirectory(base: LiveSpaceDirectory(services: services)), phone: PhoneStore())

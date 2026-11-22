@@ -28,15 +28,32 @@ struct SpaceSettingsView: View {
         let place = model.directory.place(of: space)
         let status = model.directory.status(for: spaceId)
         let owner = model.directory.ownerName(of: space)
-        let hasServer = space.environment != .none || space.onRemoteServer
+        let hasServer = space.hasServer
         return Form {
             identity(space, owner: owner)
 
             Section {
                 LabeledContent {
-                    Text(place.subject).foregroundStyle(.secondary)
+                    Text(locationKindTitle(space, place: place)).foregroundStyle(.secondary)
+                } label: {
+                    Label("Kind", systemImage: locationSymbol(space, place: place))
+                }
+                LabeledContent {
+                    HStack(spacing: 6) {
+                        if !place.isServer, hasServer {
+                            Circle().fill(statusDot(status)).frame(width: 7, height: 7).accessibilityHidden(true)
+                        }
+                        Text(place.subject).foregroundStyle(.secondary)
+                    }
                 } label: {
                     Label("Runs On", systemImage: place.isServer ? "server.rack" : "desktopcomputer")
+                }
+                if let path = space.folderPath, hasServer {
+                    LabeledContent {
+                        Text(path).font(.callout.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    } label: {
+                        Label("Folder", systemImage: "folder")
+                    }
                 }
                 if space.onRemoteServer, let host = SpacePlace.displayName(space.hostLabel), host != place.subject {
                     LabeledContent {
@@ -57,6 +74,8 @@ struct SpaceSettingsView: View {
             } footer: {
                 if !hasServer {
                     Text("This Space has no folder or server: its web tabs sync, but it has no terminals, agents or files.")
+                } else {
+                    Text("Change where it runs from the Space's settings in Melon on any of your Macs.")
                 }
             }
 
@@ -144,6 +163,27 @@ struct SpaceSettingsView: View {
             .accessibilityElement(children: .combine)
         } footer: {
             Text("The name, icon and color are set on \(owner ?? "the computer that owns this Space").")
+        }
+    }
+
+    /// The three kinds of place, as the Mac's Space editor names them.
+    private func locationKindTitle(_ space: SyncedSpace, place: SpacePlace) -> String {
+        if !space.hasServer { return "No project folder" }
+        if place.isServer { return "Remote server (SSH)" }
+        return "Folder on a device running Melon"
+    }
+
+    private func locationSymbol(_ space: SyncedSpace, place: SpacePlace) -> String {
+        if !space.hasServer { return "square.dashed" }
+        return place.isServer ? "server.rack" : "laptopcomputer"
+    }
+
+    private func statusDot(_ s: EnvironmentStatus) -> Color {
+        switch s {
+        case .connected: .green
+        case .offline, .revoked, .keyChanged: .red
+        case .connecting, .requestingAccess, .waitingForServer: .orange
+        default: .secondary
         }
     }
 

@@ -51,13 +51,58 @@ enum SyncMapper {
         // environment to reach. One whose record names its server is reachable through account access, share or not.
         var kind: EnvironmentKind = share == nil && serverId == nil
             ? .none : d["environment"]?["kind"]?.string.flatMap(EnvironmentKind.init(rawValue:)) ?? .none
-        let remote = onRemoteServer(id: id, d)
+        var remote = onRemoteServer(id: id, d)
         if kind == .none, remote { kind = .ssh }        // it runs on a server, whatever else the record lost
-        return SyncedSpace(id: id, name: d["name"]?.string ?? "Space", icon: nonEmpty(d["icon"]), accent: nonEmpty(d["accent"]),
-                           accent2: nonEmpty(d["accent2"]), background: nonEmpty(d["background"]), order: d["order"]?.number ?? 0,
-                           ownerDeviceId: nonEmpty(d["ownerDeviceId"]) ?? share?.ownerDeviceId, environment: kind,
-                           availableOnAllDevices: accountAccess(d), serverId: serverId, onRemoteServer: remote,
-                           hostLabel: SpacePlace.displayName(nonEmpty(d["ssh"])), serverName: SpacePlace.displayName(nonEmpty(d["serverName"])))
+        var out = SyncedSpace(id: id, name: d["name"]?.string ?? "Space", icon: nonEmpty(d["icon"]), accent: nonEmpty(d["accent"]),
+                              accent2: nonEmpty(d["accent2"]), background: nonEmpty(d["background"]), order: d["order"]?.number ?? 0,
+                              ownerDeviceId: nonEmpty(d["ownerDeviceId"]) ?? share?.ownerDeviceId, environment: kind,
+                              availableOnAllDevices: accountAccess(d), serverId: serverId, onRemoteServer: remote,
+                              hostLabel: SpacePlace.displayName(nonEmpty(d["ssh"])), serverName: SpacePlace.displayName(nonEmpty(d["serverName"])))
+        out.folderPath = nonEmpty(d["folderPath"])
+        // A location someone chose (on any device) speaks for the Space over the older fields, which an older build may
+        // have rewritten: the device whose server hosts it, or the SSH server.
+        if let l = location(d) {
+            out.location = l.kind
+            out.folderPath = l.folderPath ?? out.folderPath
+            switch l.kind {
+            case .device:
+                out.environment = .local
+                remote = false
+                out.ownerDeviceId = l.deviceId ?? l.setBy
+                out.serverId = l.serverId ?? out.serverId
+                out.serverName = SpacePlace.displayName(l.serverName) ?? out.serverName
+                out.hostLabel = nil
+            case .ssh:
+                out.environment = .ssh
+                remote = true
+                out.ownerDeviceId = l.setBy
+                out.serverId = l.serverId ?? out.serverId
+                out.serverName = SpacePlace.displayName(l.serverName) ?? out.serverName
+                out.hostLabel = SpacePlace.displayName(l.ssh) ?? out.hostLabel
+            case .none:
+                out.environment = .none
+                remote = false
+                out.ownerDeviceId = l.setBy
+            }
+            out.onRemoteServer = remote
+        }
+        return out
+    }
+
+    /// A record's explicit `location` (v ≥ 1, a kind this build knows), else nil.
+    struct Location: Equatable {
+        var kind: SyncedSpace.LocationKind
+        var serverId, serverSpaceId, serverName, deviceId, folderPath, ssh: String?
+        var v: Int
+        var setBy: String
+    }
+    static func location(_ d: JSON) -> Location? {
+        let l = d["location"]
+        guard let l, l.object != nil, let kind = l["kind"]?.string.flatMap(SyncedSpace.LocationKind.init(rawValue:)),
+              let v = l["v"]?.number, v >= 1, let by = nonEmpty(l["setBy"]) else { return nil }
+        return Location(kind: kind, serverId: nonEmpty(l["serverId"]).flatMap { $0.hasPrefix("ms2_") ? $0 : nil },
+                        serverSpaceId: nonEmpty(l["serverSpaceId"]), serverName: nonEmpty(l["serverName"]), deviceId: nonEmpty(l["deviceId"]),
+                        folderPath: nonEmpty(l["folderPath"]), ssh: nonEmpty(l["ssh"]), v: Int(v), setBy: by)
     }
 
     /// The Space runs on a remote server, not in a folder of its owner computer: an SSH Space, or one whose id on its

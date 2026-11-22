@@ -89,6 +89,26 @@ public struct SyncedSpace: Identifiable, Hashable, Codable, Sendable {
     public var hostLabel: String?
     /// The name of the server the Space runs on, from its record (written with its server id).
     public var serverName: String?
+    /// Where the Space runs when someone chose it explicitly (docs/REMOTE-PROTOCOL.md §7.1 "location"): a folder on one
+    /// of the account's devices, an SSH server, or no folder. nil for records from before (the older fields decide).
+    public var location: LocationKind?
+    /// The folder on its host (a device's folder or the server's path), when the record says.
+    public var folderPath: String?
+
+    /// The kinds of place a Space can run in, as the phone names them.
+    public enum LocationKind: String, Codable, Sendable { case device, ssh, none }
+
+    /// The Space has a server the phone can open its terminals, agents and files on: a remote server, a folder on another
+    /// device (its own Melon Server), or a folder of its owner computer. A Space with no folder has none.
+    public var hasServer: Bool {
+        if isDetached { return false }
+        switch location {
+        case .none?: return false
+        case .device?: return serverId != nil
+        case .ssh?: return true
+        case nil: return environment != .none || onRemoteServer
+        }
+    }
 
     public init(id: String, name: String, icon: String? = nil, accent: String? = nil, accent2: String? = nil,
                 background: String? = nil, order: Double = 0, ownerDeviceId: String? = nil, environment: EnvironmentKind = .none,
@@ -115,7 +135,8 @@ public enum SpacePlace: Equatable, Sendable {
         if space.onRemoteServer {
             return .server(displayName(space.serverName) ?? displayName(serverName) ?? displayName(space.hostLabel))
         }
-        return .computer(displayName(ownerName))
+        // A folder on one of the account's devices: named after that device (its record names it too).
+        return .computer(displayName(ownerName) ?? (space.location == .device ? displayName(space.serverName) : nil))
     }
 
     /// "On Yassine's MacBook", "On devbox", "On a remote server".

@@ -73,11 +73,17 @@ extension AppModel {
     /// The selected Space runs on a computer whose tools the phone can open.
     var selectedSpaceHasTools: Bool { spaceHasTools(selectedSpaceId) }
 
-    /// The Space runs on a computer whose tools the phone can open.
+    /// The Space has a server whose tools the phone can open: a remote server, a folder on another of the account's
+    /// devices, or a folder of its owner computer — from the record's location when someone chose one, else its older
+    /// fields (`SyncedSpace.hasServer`). Whether that server is online is the tool tab's business: it shows the
+    /// connecting / offline state itself, so the tools are offered either way.
     func spaceHasTools(_ spaceId: String) -> Bool {
         guard spaceId != Self.privateSpaceId, let s = directory.space(id: spaceId) else { return false }
-        return (s.environment != .none || s.onRemoteServer) && !s.isDetached && directory is PhoneToolDirectory
+        return Self.offersTools(s) && directory is PhoneToolDirectory
     }
+
+    /// The gate itself, for one Space.
+    nonisolated static func offersTools(_ s: SyncedSpace) -> Bool { s.hasServer }
 
     /// Opens a new tool tab in a Space: a fresh terminal, Files, Git, Notes, or an agent run that has started.
     func openNewTool(_ kind: ToolKind, in spaceId: String, sid: String? = nil, runId: String? = nil, title: String? = nil) {

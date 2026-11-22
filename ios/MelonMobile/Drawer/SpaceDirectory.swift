@@ -88,6 +88,15 @@ final class DemoSpaceDirectory: SpaceDirectory {
             SyncedSpace(id: "server", name: "Server", icon: "server.rack", accent: "#E0864A", background: "flat light noise=0.3",
                         order: 3, ownerDeviceId: "mac", environment: .ssh, availableOnAllDevices: true,
                         serverId: "ms2_devbox", onRemoteServer: true),
+            {
+                // A folder on another of the account's Macs, hosted by that Mac's own Melon Server.
+                var s = SyncedSpace(id: "studio", name: "Studio", icon: "🎛️", accent: "#9B6DF3", background: "gradient dark noise=0.4",
+                                    order: 4, ownerDeviceId: "studio-mac", environment: .local, availableOnAllDevices: true,
+                                    serverId: "ms2_studio", serverName: "Studio Mac")
+                s.location = .device
+                s.folderPath = "~/Projects/site"
+                return s
+            }(),
         ]
         allFolders = [
             SyncedFolder(id: "f1", spaceId: "melon", name: "Docs", order: 3),
@@ -121,7 +130,7 @@ final class DemoSpaceDirectory: SpaceDirectory {
     func folders(in spaceId: String) -> [SyncedFolder] { allFolders.filter { $0.spaceId == spaceId }.sorted { $0.order < $1.order } }
     func split(of tab: SyncedTab) -> SplitLayout? { tab.splitId.flatMap { splits[$0] } }
     func leaves(of split: SplitLayout) -> [SyncedTab] { split.tree.leaves.compactMap { id in allTabs.first { $0.id == id } } }
-    func ownerName(of space: SyncedSpace) -> String? { "Yassine's MacBook Pro" }
+    func ownerName(of space: SyncedSpace) -> String? { space.ownerDeviceId == "studio-mac" ? "Studio Mac" : "Yassine's MacBook Pro" }
     func place(of space: SyncedSpace) -> SpacePlace {
         SpacePlace.of(space, ownerName: ownerName(of: space), serverName: space.serverId == "ms2_devbox" ? "devbox" : nil)
     }

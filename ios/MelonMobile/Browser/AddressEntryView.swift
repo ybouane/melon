@@ -193,6 +193,14 @@ struct AddressEntryView: View {
                 field(suggestions, theme: theme)
             }
         }
+        // Another Space, or New Tab again while this screen is up: its tools are offered again from an empty field.
+        .onChange(of: model.selectedSpaceId) { _, _ in failure = nil; agentMode = false }
+        .onChange(of: model.isAddressEntryActive) { _, on in
+            if on, model.addressOpensNewTab { text = ""; failure = nil; agentMode = false }
+        }
+        .onChange(of: model.addressFocusToken) { _, _ in
+            if model.addressOpensNewTab { text = ""; failure = nil; agentMode = false }
+        }
         .onAppear {
             if !model.addressOpensNewTab, let url = model.currentPage?.url { text = url.absoluteString } else { text = "" }
             highlighted = 0

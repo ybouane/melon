@@ -345,6 +345,11 @@ final class SyncService: SyncImpl {
 
     /// The server a Space runs on: from the (encrypted) Space record, or the share for data written before it moved there.
     func environmentId(for spaceId: String) -> String? {
+        // A location someone chose names its host's server (docs/REMOTE-PROTOCOL.md §7.1); the older field may lag.
+        if let d = cache.records["spaces/\(spaceId)"]?.data, let l = SyncMapper.location(d) {
+            if l.kind == .none { return nil }
+            if let e = l.serverId { return e }
+        }
         if let e = cache.records["spaces/\(spaceId)"]?.data?["environmentId"]?.string, !e.isEmpty { return e }
         return shares[spaceId]?.environmentId
     }
@@ -363,6 +368,7 @@ final class SyncService: SyncImpl {
     /// synced id (a Space on its computer's own server).
     func serverSpaceId(for spaceId: String) -> String {
         let d = cache.records["spaces/\(spaceId)"]?.data
+        if let d, let l = SyncMapper.location(d), let sid = l.serverSpaceId { return sid }
         return SyncMapper.nonEmpty(d?["serverSpaceId"]) ?? spaceId
     }
 
@@ -383,6 +389,8 @@ final class SyncService: SyncImpl {
     func fillServer(spaceId: String, serverId: String, serverSpaceId: String?, serverName: String? = nil) {
         let key = "spaces/\(spaceId)"
         guard active, serverId.hasPrefix("ms2_"), var d = cache.records[key]?.data, d.object != nil else { return }
+        // A chosen location names its server itself (its host fills in the rest); the phone never edits it.
+        if SyncMapper.location(d) != nil { return }
         let env = SyncMapper.nonEmpty(d["environmentId"])
         if let env, env != serverId {
             Self.log.warning("Space \(spaceId, privacy: .public): its record names server \(env, privacy: .public), this phone reached \(serverId, privacy: .public); keeping the record's")
@@ -399,8 +407,9 @@ final class SyncService: SyncImpl {
     /// The synced Spaces whose record names `serverId` as their server.
     func spaceIds(onServer serverId: String) -> [String] {
         cache.records.compactMap { key, rec in
-            guard key.hasPrefix("spaces/"), let d = rec.data, d["environmentId"]?.string == serverId else { return nil }
-            return String(key.dropFirst("spaces/".count))
+            guard key.hasPrefix("spaces/"), rec.data != nil else { return nil }
+            let id = String(key.dropFirst("spaces/".count))
+            return environmentId(for: id) == serverId ? id : nil
         }.sorted()
     }
 
