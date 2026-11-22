@@ -163,6 +163,40 @@ struct SpaceLocation: Codable, Equatable {
 }
 
 /// A Space's location as the Space editor shows and edits it.
+/// Moving a Space off the device that hosts it disconnects every device from that one: its terminals, agents and files
+/// there stop being reachable through this Space. The editor confirms such a move first.
+struct LocationMoveWarning: Equatable {
+    var title: String
+    var message: String
+    var button: String
+
+    /// nil when nothing is disconnected: the Space isn't hosted on a device now (no folder, a remote server, or never
+    /// placed), or the choice keeps the same host (another folder on the same device).
+    static func check(current: SpaceLocation?, choice: LocationChoice, me: String, deviceName: (String) -> String?) -> LocationMoveWarning? {
+        guard let current, current.kind == .device, let host = current.deviceId else { return nil }
+        let newHost: String?
+        switch choice {
+        case .thisMac(let path): newHost = path == nil ? nil : me
+        case .device(let id, _, _, _): newHost = id
+        case .ssh: newHost = nil
+        }
+        guard newHost != host else { return nil }
+        let hostName = host == me ? "this Mac" : (deviceName(host) ?? current.serverName ?? "the other device")
+        let destination: String
+        switch choice {
+        case .thisMac(let path): destination = path == nil ? "no project folder" : "a folder on this Mac"
+        case .device(_, let name, _, _): destination = "a folder on \(name)"
+        case .ssh(let h, _): destination = "the remote server \(h)"
+        }
+        let what = host == me ? "This Mac stops hosting it" : "Every device disconnects from \(hostName)"
+        return LocationMoveWarning(
+            title: "Move this Space off \(hostName)?",
+            message: "It will run in \(destination) instead. \(what): terminals and agents open there end, and the Space's "
+                + "files on \(hostName) stay where they are but aren't part of this Space any more. All your devices follow the change.",
+            button: "Move Space")
+    }
+}
+
 enum LocationChoice: Equatable {
     /// A folder on this Mac (nil: no project folder).
     case thisMac(String?)

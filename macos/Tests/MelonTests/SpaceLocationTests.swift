@@ -143,3 +143,34 @@ final class SpaceLocationTests: XCTestCase {
         XCTAssertTrue(CloudSync.ownsWhenMissing("prefs/abc", hlc: "000000000000001-0000-devA", device: "devA"))
     }
 }
+
+/// Moving a Space off the device that hosts it asks first (owner request, 2026-11-22).
+final class LocationMoveWarningTests: XCTestCase {
+    let onB = SpaceLocation(kind: .device, serverId: "ms2_b", serverName: "Computer B", deviceId: "dev-b", folderPath: "/Users/y", v: 2, setBy: "dev-b", setAt: 1)
+    func name(_ id: String) -> String? { ["dev-b": "Computer B", "dev-c": "Studio"][id] }
+
+    func testMovingToThisMacFromAnotherDeviceWarnsByName() {
+        let w = LocationMoveWarning.check(current: onB, choice: .thisMac("/Users/a"), me: "dev-a", deviceName: name)
+        XCTAssertEqual(w?.title, "Move this Space off Computer B?")
+        XCTAssertTrue(w?.message.contains("Every device disconnects from Computer B") ?? false)
+    }
+
+    func testMovingOffThisMacSaysThisMacStopsHosting() {
+        let w = LocationMoveWarning.check(current: onB, choice: .device(id: "dev-c", name: "Studio", serverId: nil, path: "~"), me: "dev-b", deviceName: name)
+        XCTAssertEqual(w?.title, "Move this Space off this Mac?")
+        XCTAssertTrue(w?.message.contains("a folder on Studio") ?? false)
+    }
+
+    func testToARemoteServerOrNoFolderWarnsToo() {
+        XCTAssertNotNil(LocationMoveWarning.check(current: onB, choice: .ssh(host: "devbox", path: "~"), me: "dev-a", deviceName: name))
+        XCTAssertNotNil(LocationMoveWarning.check(current: onB, choice: .thisMac(nil), me: "dev-b", deviceName: name))
+    }
+
+    func testSameHostOrNoDeviceHostDoesNotWarn() {
+        XCTAssertNil(LocationMoveWarning.check(current: onB, choice: .device(id: "dev-b", name: "Computer B", serverId: nil, path: "/tmp"), me: "dev-a", deviceName: name))
+        XCTAssertNil(LocationMoveWarning.check(current: onB, choice: .thisMac("/Users/y/x"), me: "dev-b", deviceName: name))
+        let ssh = SpaceLocation(kind: .ssh, ssh: "devbox", v: 1, setBy: "dev-a", setAt: 1)
+        XCTAssertNil(LocationMoveWarning.check(current: ssh, choice: .thisMac("/x"), me: "dev-a", deviceName: name))
+        XCTAssertNil(LocationMoveWarning.check(current: nil, choice: .thisMac("/x"), me: "dev-a", deviceName: name))
+    }
+}

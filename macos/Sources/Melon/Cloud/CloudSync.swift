@@ -1171,6 +1171,12 @@ final class CloudSync: ObservableObject {
         return out.sorted { ($0.online == true ? 0 : 1, $0.name) < ($1.online == true ? 0 : 1, $1.name) }
     }
 
+    /// What changing the Space's location to `choice` disconnects, for the editor's confirmation (nil: nothing).
+    func locationMoveWarning(_ spaceId: String, _ choice: LocationChoice) -> LocationMoveWarning? {
+        guard let me = CloudAccount.shared.session?.deviceId else { return nil }
+        return LocationMoveWarning.check(current: explicitLocation(spaceId), choice: choice, me: me, deviceName: deviceName)
+    }
+
     /// A device's name from the directory.
     func deviceName(_ id: String) -> String? {
         state.base.lazy.compactMap { key, rec -> AccountDevice? in

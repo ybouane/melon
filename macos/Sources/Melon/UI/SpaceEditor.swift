@@ -67,6 +67,16 @@ enum SpaceEditor {
             },
             onSave: { name, icon, accent, hex2, background, folder, ssh, location, profileId, importExtensions, sync, accountAccess in
                 if let space {
+                    // Moving the Space off the device that hosts it disconnects everyone from that device: say so first.
+                    if let location, let w = CloudSync.shared.locationMoveWarning(space.id, location) {
+                        let a = NSAlert()
+                        a.alertStyle = .warning
+                        a.messageText = w.title
+                        a.informativeText = w.message
+                        a.addButton(withTitle: w.button)
+                        a.addButton(withTitle: "Cancel")
+                        guard a.runModal() == .alertFirstButtonReturn else { return }   // back to the editor, nothing saved
+                    }
                     var patch: [String: Any] = ["name": name, "accent": accent, "icon": icon,
                                                 "accent2": hex2 ?? NSNull(), "background": background ?? NSNull()]
                     if let profileId, !profileId.isEmpty { patch["profileId"] = profileId }
