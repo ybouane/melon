@@ -498,7 +498,9 @@ private struct CommandBarView: View {
                     EngineChip(engine: engine, liveIcons: liveIcons)
                         .transition(.scale(scale: 0.85).combined(with: .opacity))
                 }
-                TextField(engineMode == nil ? "Search or enter address…" : "Search…", text: $text)   // only shown while empty
+                // The prompt in the muted text color: the system placeholder color is too faint on glass over bright pages.
+                TextField("", text: $text,
+                          prompt: Text(engineMode == nil ? "Search or enter address…" : "Search…").foregroundColor(Theme.textMuted))
                     .textFieldStyle(.plain).font(.system(size: 20)).foregroundStyle(Theme.text)
                     .focused($focused).onSubmit(runSelected)
                     .accessibilityLabel(engineMode.map { "Search \($0.name)" } ?? (mode == .newTab ? "Search or enter address" : "Edit address"))
@@ -544,7 +546,7 @@ private struct CommandBarView: View {
             }
         }
         // Glass with a veil of the raised color, so the bar stays legible over light web pages.
-        .glassSurface(cornerRadius: 18, veil: 0.5)
+        .glassSurface(cornerRadius: 18, veil: 0.84)   // nearly opaque: the bar is read over any page, bright ones included
     }
 
     private struct Entry { let id: String; let header: String?; let index: Int? }
