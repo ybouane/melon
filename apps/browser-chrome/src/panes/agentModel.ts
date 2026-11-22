@@ -82,7 +82,48 @@ export interface Usage {
   ctx?: number;
   win?: number;
   /** The plan's usage windows the provider reported, by window ("five_hour", "seven_day", …): 0–1 used. */
-  limits?: Record<string, { used?: number; resetsAt?: number; status: string }>;
+  limits?: Record<string, { used?: number; resetsAt?: number; status: string; at?: number }>;
+}
+
+/** One plan usage window to show: 0–1 used, when it resets, when the provider said so. */
+export interface PlanWindow {
+  window: string;
+  used: number;
+  resetsAt?: number;
+  status: string;
+  at?: number;
+}
+
+const PLAN_ORDER = ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet", "monthly", "primary", "secondary"];
+
+/**
+ * The plan windows worth showing: what this session's stream reported, merged with what the provider last reported on
+ * this machine (any session), the newer report winning per window. A window past its reset no longer says anything
+ * about usage and is dropped; nothing is shown that the provider didn't report.
+ */
+export function planWindows(
+  session: Usage["limits"] | undefined,
+  machine: ReadonlyArray<PlanWindow> | undefined,
+  now = Date.now(),
+): PlanWindow[] {
+  const by = new Map<string, PlanWindow>();
+  const take = (w: PlanWindow): void => {
+    if (typeof w.used !== "number" || !Number.isFinite(w.used)) return;
+    if (w.resetsAt && w.resetsAt <= now) return;
+    const had = by.get(w.window);
+    if (!had || (w.at ?? 0) > (had.at ?? 0)) by.set(w.window, w);
+  };
+  for (const [window, l] of Object.entries(session ?? {})) if (typeof l.used === "number") take({ window, used: l.used, resetsAt: l.resetsAt, status: l.status, at: l.at });
+  for (const w of machine ?? []) take(w);
+  const rank = (w: string): number => (PLAN_ORDER.indexOf(w) + 1 || 99);
+  return [...by.values()].sort((a, b) => rank(a.window) - rank(b.window));
+}
+
+/** The two windows the compact meter shows: the short (5-hour) one and the weekly one, when reported. */
+export function headlineWindows(list: PlanWindow[]): PlanWindow[] {
+  const short = list.find((w) => w.window === "five_hour") ?? list.find((w) => w.window === "primary");
+  const week = list.find((w) => w.window === "seven_day") ?? list.find((w) => w.window === "secondary") ?? list.find((w) => w.window === "monthly");
+  return [short, week].filter((w): w is PlanWindow => Boolean(w));
 }
 
 export function buildItems(events: AgentEvent[], resolvedPerms: Set<string>): { items: Item[]; usage?: Usage } {
@@ -216,7 +257,7 @@ export function buildItems(events: AgentEvent[], resolvedPerms: Set<string>): { 
           i: 0,
           o: 0,
           ...usage,
-          limits: { ...usage?.limits, [e.window ?? "limit"]: { used: e.utilization, resetsAt: e.resetsAt, status: e.status } },
+          limits: { ...usage?.limits, [e.window ?? "limit"]: { used: e.utilization, resetsAt: e.resetsAt, status: e.status, at: e.at } },
         };
         break;
       default:

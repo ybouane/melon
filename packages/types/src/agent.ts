@@ -72,6 +72,24 @@ export interface PlatformInfo {
   contextWindow?: number;
   /** Live detection result (installed / version / signed-in account). */
   health?: ProviderHealth;
+  /**
+   * The subscription's usage windows (5-hour, weekly, …) as the provider last reported them on this machine, newest
+   * first by `at`. Only what Claude Code / Codex reported: absent until a session has run since the Core started.
+   */
+  planLimits?: PlanLimit[];
+}
+
+/** One plan usage window as the provider reported it. */
+export interface PlanLimit {
+  /** "five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet", "monthly", … */
+  window: string;
+  /** 0–1 of the window used. */
+  used: number;
+  /** epoch ms the window resets. */
+  resetsAt?: number;
+  status: "allowed" | "allowed_warning" | "rejected";
+  /** epoch ms the provider reported it. */
+  at: number;
 }
 
 /** Normalized lifecycle state, drives the ambient badges (PLAN.md §13.3). */

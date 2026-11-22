@@ -174,6 +174,34 @@ export function mapClaudeMessage(raw: unknown, st: ClaudeMapState = { where: loc
   return out;
 }
 
+/** The plan windows the `/usage` data can carry, in the order the UI lists them. */
+const CLAUDE_PLAN_WINDOWS = ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet"] as const;
+
+/**
+ * The subscription's usage windows from the Agent SDK's `/usage` data (the same numbers Claude Code's `/usage` shows),
+ * as `rate_limit` events. Utilization arrives as 0–100 and resets as ISO times; windows the plan doesn't report (null,
+ * or API-key / Bedrock / Vertex sessions with `rate_limits_available: false`) are left out, never guessed.
+ */
+export function claudePlanLimits(raw: unknown): AgentEvent[] {
+  const r = (raw ?? {}) as { rate_limits_available?: boolean; rate_limits?: Record<string, unknown> | null };
+  if (r.rate_limits_available === false || !r.rate_limits || typeof r.rate_limits !== "object") return [];
+  const out: AgentEvent[] = [];
+  for (const window of CLAUDE_PLAN_WINDOWS) {
+    const w = r.rate_limits[window] as { utilization?: unknown; resets_at?: unknown } | null | undefined;
+    if (!w || typeof w.utilization !== "number" || !Number.isFinite(w.utilization)) continue;
+    const used = Math.max(0, w.utilization) / 100;
+    const reset = typeof w.resets_at === "string" ? Date.parse(w.resets_at) : NaN;
+    out.push({
+      t: "rate_limit",
+      status: used >= 1 ? "rejected" : used >= 0.8 ? "allowed_warning" : "allowed",
+      window,
+      utilization: used,
+      ...(Number.isFinite(reset) ? { resetsAt: reset } : {}),
+    });
+  }
+  return out;
+}
+
 /** How a remote session spawns Claude Code on its host (see remote-claude.ts). */
 export interface RemoteSpawn {
   host: string;
@@ -228,7 +256,10 @@ export class ClaudeAdapter implements AgentAdapter {
     setModel(m?: string): Promise<void>;
     applyFlagSettings?(s: Record<string, unknown>): Promise<void>;
     setPermissionMode(m: string): Promise<void>;
+    /** The structured `/usage` data (experimental in the SDK: feature-detected, any failure ignored). */
+    usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?(): Promise<unknown>;
   } | null = null;
+  private planAskedAt = 0;
   // Pending permission resolvers keyed by the request id we surfaced to the UI. The closure already
   // knows how to phrase the answer for whichever backend created it (string vs PermissionResult).
   private perms = new Map<string, (allow: boolean, remember: boolean, answers?: Record<string, string[]>, reason?: string) => void>();
@@ -425,6 +456,8 @@ export class ClaudeAdapter implements AgentAdapter {
           if (this.abort.signal.aborted) break;
           const m = msg as SdkMessage;
           if (m.type === "result") this.inTurn = false;
+          // The plan's 5-hour / weekly usage: once the session is up, then as each turn ends.
+          if (m.type === "result" || (m.type === "system" && m.subtype === "init")) this.readPlanUsage();
           const u = m.type === "assistant" ? m.message?.usage : undefined;
           if (u) ctx = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
           for (const ev of mapClaudeMessage(msg, mapState)) {
@@ -448,6 +481,26 @@ export class ClaudeAdapter implements AgentAdapter {
       }
     })();
     return this.out;
+  }
+
+  /** Ask Claude Code for the plan's usage windows (at most every 5s) and report them as `rate_limit` events. */
+  private readPlanUsage(): void {
+    const read = this.query?.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
+    if (typeof read !== "function" || Date.now() - this.planAskedAt < 5_000) return;
+    this.planAskedAt = Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("timeout")), 15_000);
+      timer.unref?.();
+    });
+    Promise.race([read.call(this.query), timeout])
+      .then((res) => {
+        if (this.abort.signal.aborted) return;
+        for (const ev of claudePlanLimits(res)) this.out.push(ev);
+      })
+      // An older Claude Code without the request, a network hiccup, an API-key session: no numbers, nothing shown.
+      .catch(() => {})
+      .finally(() => clearTimeout(timer));
   }
 
   send(text: string): void {

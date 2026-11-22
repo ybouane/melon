@@ -27,7 +27,7 @@ import {
   resolveModel,
 } from "@melon/agent-adapters";
 import { RpcError } from "@melon/rpc-protocol";
-import { asAgentRunId, type AgentAdapter, type AgentEvent, type AgentRun } from "@melon/types";
+import { asAgentRunId, type AgentAdapter, type AgentEvent, type AgentRun, type PlanLimit } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import { computeSnapshot } from "./activity.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
@@ -105,6 +105,21 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   };
   // Usage limits the providers reported, so the platform list can say "limited until …" (T3 steers new threads away).
   const limits = new Map<string, { window?: string; resetsAt?: number }>();
+  // The subscription's usage windows as last reported, per provider and machine ("claude", "claude@host"), so a new or
+  // idle session can show them before it runs a turn. Accounts are per machine, so an SSH host keeps its own.
+  const planLimits = new Map<string, Map<string, PlanLimit>>();
+  const notePlanLimit = (key: string, e: Extract<AgentEvent, { t: "rate_limit" }>): void => {
+    if (!e.window || typeof e.utilization !== "number") return;
+    const m = planLimits.get(key) ?? new Map<string, PlanLimit>();
+    m.set(e.window, { window: e.window, used: e.utilization, status: e.status, at: Date.now(), ...(e.resetsAt ? { resetsAt: e.resetsAt } : {}) });
+    planLimits.set(key, m);
+  };
+  /** Windows still current: one past its reset no longer says how much is used. */
+  const currentPlanLimits = (key: string): PlanLimit[] | undefined => {
+    const now = Date.now();
+    const list = [...(planLimits.get(key)?.values() ?? [])].filter((l) => !l.resetsAt || l.resetsAt > now);
+    return list.length ? list : undefined;
+  };
 
   const publish = (runId: string, event: AgentEvent): void => {
     if (event.t === "message" && event.role === "system") event = { ...event, text: redactSecrets(event.text, secretValues()) };
@@ -153,7 +168,9 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
 
   /** "Usage limit reached until …" on a platform the provider reported as rate-limited. */
   const withLimits = (list: Awaited<ReturnType<typeof availablePlatforms>>) =>
-    list.map((p) => {
+    list.map((p0) => {
+      const plan = currentPlanLimits(p0.id);
+      const p = plan ? { ...p0, planLimits: plan } : p0;
       const lim = limits.get(p.id);
       if (!lim || !p.health || (lim.resetsAt && lim.resetsAt < Date.now())) return p;
       const when = lim.resetsAt ? ` until ${new Date(lim.resetsAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}` : "";
@@ -284,6 +301,7 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
             else if (event.state === "error") void endTurn().catch(() => {});
           }
           if (event.t === "rate_limit") {
+            notePlanLimit(local ? run.adapter : `${run.adapter}@${String(req.extra?.["ssh"])}`, event);
             const lim = limits.get(run.adapter);
             if (event.status === "rejected") limits.set(run.adapter, { window: event.window, resetsAt: event.resetsAt });
             else if (!lim || !event.window || lim.window === event.window) limits.delete(run.adapter);
@@ -454,7 +472,8 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
               message: v ? `Runs on ${host}.` : found.error ? `Couldn't reach ${host}.` : `\`${p.id}\` isn't installed on ${host}.`,
               checkedAt: Date.now(),
             };
-            return { ...p, available: Boolean(v), health };
+            const plan = currentPlanLimits(`${p.id}@${host}`);
+            return { ...p, available: Boolean(v), health, ...(plan ? { planLimits: plan } : {}) };
           });
       },
       // Dynamic detection runs AFTER auth: merge stored secrets (API keys set via SecretField) over the

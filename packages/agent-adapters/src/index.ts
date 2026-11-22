@@ -5,7 +5,7 @@
  * Plus a deterministic mock for dev/CI/golden tests.
  */
 export { BaseCliAdapter, type CommandSpec } from "./base.js";
-export { ClaudeAdapter, ClaudePlanTracker, mapClaudeMessage, localWhere, type ClaudeMapState } from "./claude.js";
+export { ClaudeAdapter, ClaudePlanTracker, claudePlanLimits, mapClaudeMessage, localWhere, type ClaudeMapState } from "./claude.js";
 export { classifyFailure, describeFailure, failureMessage } from "./failure.js";
 export { RemoteClaudeAdapter } from "./remote-claude.js";
 export { RemoteCodexAdapter } from "./remote-codex.js";

@@ -212,3 +212,42 @@ describe("usage", () => {
   expect(codex.win).toEqual(258_000);
 });
 });
+
+import { headlineWindows, planWindows } from "./agentModel.js";
+
+describe("plan windows", () => {
+  const now = 1_000_000;
+  it("merges the session's and the machine's reports, newest per window, in display order", () => {
+    const list = planWindows(
+      { seven_day: { used: 0.1, status: "allowed", at: 500 }, five_hour: { used: 0.3, resetsAt: now + 60_000, status: "allowed", at: 900 } },
+      [
+        { window: "seven_day", used: 0.18, status: "allowed", at: 800 },
+        { window: "five_hour", used: 0.2, status: "allowed", at: 100 },
+      ],
+      now,
+    );
+    expect(list).toEqual([
+      { window: "five_hour", used: 0.3, resetsAt: now + 60_000, status: "allowed", at: 900 },
+      { window: "seven_day", used: 0.18, status: "allowed", at: 800 },
+    ]);
+  });
+  it("drops windows past their reset and ones without a number", () => {
+    const list = planWindows(
+      { five_hour: { used: 0.9, resetsAt: now - 1, status: "allowed_warning" }, overage: { status: "rejected" } },
+      [{ window: "seven_day", used: Number.NaN, status: "allowed" }],
+      now,
+    );
+    expect(list).toEqual([]);
+    expect(planWindows(undefined, undefined, now)).toEqual([]);
+  });
+  it("headline = the 5-hour and weekly windows (Codex's primary/secondary as fallbacks)", () => {
+    const list = planWindows(undefined, [
+      { window: "seven_day_opus", used: 0.5, status: "allowed" },
+      { window: "seven_day", used: 0.2, status: "allowed" },
+      { window: "five_hour", used: 0.4, status: "allowed" },
+    ], now);
+    expect(headlineWindows(list).map((w) => w.window)).toEqual(["five_hour", "seven_day"]);
+    expect(headlineWindows([{ window: "primary", used: 0.1, status: "allowed" }]).map((w) => w.window)).toEqual(["primary"]);
+    expect(headlineWindows([])).toEqual([]);
+  });
+});
