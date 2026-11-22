@@ -164,7 +164,7 @@ final class EngineWebTab: NSObject, WebTabHosting {
     private func applyEngineState(_ s: [String: Any]) {
         if let t = s["title"] as? String { info.title = t }
         if let u = s["url"] as? String { info.url = u }
-        if let f = s["favicon"] as? String { info.faviconURL = f }
+        if let f = s["favicon"] as? String { info.faviconURL = f.isEmpty ? nil : f }   // "": the new page has no icon (yet)
         if let l = s["isLoading"] as? Bool { info.isLoading = l }
         if let p = s["progress"] as? Double { info.progress = p }
         if let b = s["canGoBack"] as? Bool { info.canGoBack = b }

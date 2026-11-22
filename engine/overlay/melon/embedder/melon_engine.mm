@@ -199,6 +199,8 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "content/public/common/referrer.h"
+#include "net/http/http_request_headers.h"
+#include "third_party/blink/public/common/loader/network_utils.h"
 #include "third_party/blink/public/common/mediastream/media_stream_request.h"
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
 #include "third_party/blink/public/mojom/frame/user_activation_notification_type.mojom.h"
@@ -1176,6 +1178,8 @@ static NSImage* MelonContextMenuImage(NSInteger tag) {
   std::u16string _selectionText;       // selected text, for Copy / Search the web.
   std::u16string _suggestedFilename;   // suggested download filename for Save Link/Image As.
   bool _hasImage;                      // params.has_image_contents (a fetchable image was clicked).
+  bool _saveImageInRenderer;           // a canvas or an inline data: image (no src url): only the renderer has it.
+  content::Referrer _srcReferrer;      // the frame's referrer for _srcURL (as Chrome's CreateReferrer), for Save Image As.
   bool _isEditable;                    // params.is_editable (an input/textarea was clicked).
   NSString* __strong _misspelledWord;  // params.misspelled_word (spellcheck squiggle under the click).
   NSArray<NSString*>* __strong _spellSuggestions;  // NSSpellChecker guesses for _misspelledWord.
@@ -1371,6 +1375,15 @@ static NSImage* MelonContextMenuImage(NSInteger tag) {
   _hasImage = params.has_image_contents ||
               params.media_type == blink::mojom::ContextMenuDataMediaType::kImage;
   _isEditable = params.is_editable;
+  // As Chrome's ExecSaveAs: canvases and large data: images (has contents, no src url) are saved by the renderer; any
+  // other image is downloaded from its url (SaveImageAt alone does nothing for those).
+  _saveImageInRenderer = params.media_type == blink::mojom::ContextMenuDataMediaType::kCanvas ||
+                         (params.media_type == blink::mojom::ContextMenuDataMediaType::kImage &&
+                          params.has_image_contents && params.src_url.is_empty());
+  _srcReferrer = params.src_url.is_valid()
+                     ? content::Referrer::SanitizeForRequest(
+                           params.src_url, content::Referrer(params.frame_url.GetAsReferrer(), params.referrer_policy))
+                     : content::Referrer();
   _x = params.x;
   _y = params.y;
   _extMenuIds.clear();
@@ -1889,10 +1902,19 @@ static NSImage* MelonContextMenuImage(NSInteger tag) {
       break;
     case kMelonCtxSaveImageAs:
       NSLog(@"[MelonEngine] context menu: Save Image As");
-      // SaveImageAt asks the renderer to save the image at the point (handles data: URLs, canvas,
-      // and cross-origin images the renderer already has) — the robust path chrome uses for images.
-      if (_frame) {
+      if (!_frame) {
+        break;
+      }
+      if (_saveImageInRenderer || _srcURL.empty()) {
+        // A canvas or an inline data: image: only the renderer has its bytes.
         _frame->SaveImageAt(_x, _y);
+      } else {
+        // Download the image's url with the page's referrer and an image Accept header, prompting for where to save
+        // (WebContents::SaveFrameWithHeaders, as Chrome's "Save Image As…").
+        net::HttpRequestHeaders headers;
+        headers.SetHeaderIfMissing(net::HttpRequestHeaders::kAccept, blink::network_utils::ImageAcceptHeader());
+        wc->SaveFrameWithHeaders(GURL(_srcURL), _srcReferrer, headers.ToString(), _suggestedFilename, _frame,
+                                 /*is_subresource=*/true);
       }
       break;
     case kMelonCtxCopyImage:
@@ -3067,6 +3089,11 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
             favicon::ContentFaviconDriver::FromWebContents(contents)) {
       driver->AddObserver(this);
       favicon_driver_ = driver;
+      // Observing can start after the driver already decoded the page's icon (a re-observed tab, a WebUI page):
+      // seed it so the shell doesn't wait for the page to change its icon again.
+      if (driver->FaviconIsValid()) {
+        favicon_data_url_ = EncodeFaviconDataURL(driver->GetFavicon());
+      }
     }
     // Camera / microphone in-use indicator.
     if (auto dispatcher = MediaCaptureDevicesDispatcher::GetInstance()) {
@@ -3115,6 +3142,7 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
     // the previous tab's icon immediately; OnFaviconUpdated will repopulate it once the new page's
     // favicon is decoded.
     favicon_data_url_ = nil;
+    favicon_cleared_ = true;
     Emit();
   }
   void DidStartLoading() override {
@@ -3296,12 +3324,18 @@ function inject(){var page=findAbout(document.documentElement);if(!page||!page.s
                         const GURL& icon_url,
                         bool icon_url_changed,
                         const gfx::Image& image) override {
+    // Desktop only runs the 16-DIP handler (touch icons are Android/iOS); ignore any other kind.
+    if (notification_icon_type != NON_TOUCH_16_DIP) {
+      return;
+    }
     favicon_data_url_ = EncodeFaviconDataURL(image);
     if (!favicon_data_url_ && icon_url.is_valid()) {
       // Decoded image unavailable (rare) — fall back to the icon URL string, which the Swift
       // AsyncImage path also accepts.
       favicon_data_url_ = base::SysUTF8ToNSString(icon_url.spec());
     }
+    // OnFaviconDeleted arrives here with an empty image and no URL: the page's icon is gone, so tell the shell.
+    favicon_cleared_ = !favicon_data_url_;
     Emit();
   }
 
@@ -3380,8 +3414,12 @@ function inject(){var page=findAbout(document.documentElement);if(!page||!page.s
     // Favicon (PLAN.md §16): a data:image/png;base64 URL of the decoded page favicon, refreshed on
     // OnFaviconUpdated and cleared on a new primary page. Included only once known so the shell can
     // show its generic globe until the real icon arrives.
+    // After a new page (or a deleted icon) it is sent as "" until the next icon, so the shell drops the previous page's icon
+    // instead of keeping it until the next one arrives — a page with no icon would otherwise keep it for good.
     if (favicon_data_url_.length) {
       state[kMelonStateFavicon] = favicon_data_url_;
+    } else if (favicon_cleared_) {
+      state[kMelonStateFavicon] = @"";
     }
     if (gone_reason_.length) {
       state[@"rendererGone"] = gone_reason_;
@@ -3394,6 +3432,7 @@ function inject(){var page=findAbout(document.documentElement);if(!page||!page.s
   raw_ptr<favicon::FaviconDriver> favicon_driver_ = nullptr;  // not owned; removed in dtor.
   scoped_refptr<MediaStreamCaptureIndicator> capture_indicator_;  // observer removed in dtor.
   NSString* __strong favicon_data_url_ = nil;  // cached data: URL of the latest favicon.
+  bool favicon_cleared_ = false;               // the page has no icon (yet): report "" rather than nothing.
   NSString* __strong gone_reason_ = nil;       // why the page's renderer died, until the next load.
   bool transparent_ = false;                   // the page base is see-through (the start page).
 };
