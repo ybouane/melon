@@ -101,7 +101,7 @@ final class FaviconStore: ObservableObject {
     /// Candidates in order: the page's declared touch icons and icons (largest first), then the conventional paths.
     private func fetchIcon(origin: URL) async -> (Data, Kind)? {
         var candidates: [(URL, Kind)] = []
-        if let (data, resp) = try? await session.data(from: origin), let final = resp.url,
+        if let (data, resp) = try? await session.data(from: origin), let final = resp.url, Self.sameSite(origin, final),
            let html = String(data: data.prefix(256 * 1024), encoding: .utf8) ?? String(data: data.prefix(256 * 1024), encoding: .isoLatin1) {
             candidates += Self.declaredIcons(html: html, base: final)
         }
@@ -115,7 +115,7 @@ final class FaviconStore: ObservableObject {
         for (url, kind) in candidates where seen.insert(url).inserted {
             guard let (data, resp) = try? await session.data(from: url), (resp as? HTTPURLResponse)?.statusCode == 200,
                   data.count < 2_000_000, let img = NSImage(data: data) else { continue }
-            let side = Self.pixelSide(img)
+            let side = Self.isVector(img) ? 512 : Self.pixelSide(img)
             guard side >= 16 else { continue }
             // A touch icon only reads as a full-bleed tile when it's big enough; small ones go on a plate like a favicon.
             let k: Kind = kind == .touch && side >= 96 ? .touch : .favicon
@@ -140,11 +140,35 @@ final class FaviconStore: ObservableObject {
             guard let rel = attr(tag, "rel")?.lowercased(), let href = attr(tag, "href"),
                   let url = URL(string: href.replacingOccurrences(of: "&amp;", with: "&"), relativeTo: base)?.absoluteURL,
                   url.scheme == "https" || url.scheme == "http" else { continue }
-            let size = attr(tag, "sizes").flatMap { Int($0.lowercased().split(separator: "x").first ?? "") } ?? 0
-            if rel.contains("apple-touch-icon") { out.append((url, .touch, max(size, 180))) }
-            else if rel.split(separator: " ").contains("icon") { out.append((url, .favicon, size)) }
+            let size = iconSize(sizes: attr(tag, "sizes"), type: attr(tag, "type"), url: url)
+            let rels = rel.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\n" })
+            if rels.contains(where: { $0.hasPrefix("apple-touch-icon") }) { out.append((url, .touch, max(size, 180))) }
+            else if rels.contains("icon") { out.append((url, .favicon, size)) }
         }
         return out.sorted { ($0.1 == .touch ? 1 : 0, $0.2) > ($1.1 == .touch ? 1 : 0, $1.2) }.map { ($0.0, $0.1) }
+    }
+
+    /// A declared icon's size for ranking: the largest of its `sizes`; an SVG (or `sizes="any"`) scales to any size,
+    /// so it ranks above every bitmap; 0 when it says nothing.
+    static func iconSize(sizes: String?, type: String?, url: URL) -> Int {
+        let vector = type?.lowercased().contains("svg") == true || url.pathExtension.lowercased() == "svg"
+            || url.absoluteString.lowercased().hasPrefix("data:image/svg")
+        let tokens = (sizes ?? "").lowercased().split(whereSeparator: { $0 == " " || $0 == "," })
+        if vector || tokens.contains("any") { return 4096 }
+        return tokens.compactMap { Int($0.split(separator: "x").first ?? "") }.max() ?? 0
+    }
+
+    /// The root page didn't redirect to another site (mail.example.com → accounts.example.com would otherwise store
+    /// the sign-in page's icon for the mail host). "www." on either side is the same site.
+    static func sameSite(_ a: URL, _ b: URL) -> Bool {
+        guard let ha = a.host, let hb = b.host else { return false }
+        return key(ha) == key(hb)
+    }
+
+    /// The image is drawn from vectors (an SVG): it has no pixel size of its own and rasterizes sharp at any size.
+    private static func isVector(_ img: NSImage) -> Bool {
+        !img.representations.isEmpty && !img.representations.contains { $0 is NSBitmapImageRep }
+            && img.representations.allSatisfy { $0.pixelsWide <= 0 || String(describing: type(of: $0)).contains("SVG") }
     }
 
     /// Whether the icon is a near-monochrome white or black glyph (judged over its opaque pixels).
@@ -184,7 +208,7 @@ final class FaviconStore: ObservableObject {
         return rep.representation(using: .png, properties: [:])
     }
 
-    private static func key(_ host: String) -> String {
+    static func key(_ host: String) -> String {
         var h = host.lowercased()
         if h.hasPrefix("www.") { h.removeFirst(4) }
         return String(h.map { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" ? $0 : "_" })
