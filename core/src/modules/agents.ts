@@ -18,16 +18,21 @@ import {
   imageMime,
   MODELS,
   quickAuth,
+  findNativeSessions,
+  inRoots,
+  matchesQuery,
   readNativeHistory,
   scanNativeSessions,
+  shortenHome,
   sourceLabel,
+  type NativeSession,
   redactSecrets,
   RemoteClaudeAdapter,
   RemoteCodexAdapter,
   resolveModel,
 } from "@melon/agent-adapters";
 import { RpcError } from "@melon/rpc-protocol";
-import { asAgentRunId, type AgentAdapter, type AgentEvent, type AgentRun, type PlanLimit } from "@melon/types";
+import { asAgentRunId, type AgentAdapter, type AgentEvent, type AgentRun, type NativeSessionInfo, type PlanLimit } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import { computeSnapshot } from "./activity.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
@@ -38,6 +43,39 @@ import { sshAuthArgs, sshEnv } from "../remote/sshAuth.js";
 import { logDebug, logWarn } from "../log.js";
 import { diffSince, isPinned, pinTree, restoreTree, snapshotTree } from "./checkpoint.js";
 import { mirrorRemoteSessions } from "./nativeRemote.js";
+
+/** A provider's own session id (Claude's UUID, Codex's thread id): never a path. */
+const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/** `agents.searchSessions` params, checked: they come from a web tool or a remote device. */
+export function searchParams(p: unknown): { scope: "space" | "all"; query: string; offset: number; limit: number } {
+  const o = (p && typeof p === "object" ? p : {}) as Record<string, unknown>;
+  const bad = (m: string) => new RpcError("invalid_params", m);
+  if (o.scope !== undefined && o.scope !== "space" && o.scope !== "all") throw bad('scope must be "space" or "all".');
+  if (o.query !== undefined && (typeof o.query !== "string" || o.query.length > 200)) throw bad("query must be text of at most 200 characters.");
+  const int = (v: unknown, name: string, min: number, max: number, dflt: number) => {
+    if (v === undefined) return dflt;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) throw bad(`${name} must be a whole number from ${min} to ${max}.`);
+    return v;
+  };
+  return {
+    scope: (o.scope as "space" | "all" | undefined) ?? "space",
+    query: ((o.query as string | undefined) ?? "").trim(),
+    offset: int(o.offset, "offset", 0, 100_000, 0),
+    limit: int(o.limit, "limit", 1, 100, 30),
+  };
+}
+
+/** `agents.importSession` params, checked. */
+export function importParams(p: unknown): { provider: "claude" | "codex"; sessionId: string; scope: "space" | "all"; inSpaceFolder: boolean } {
+  const o = (p && typeof p === "object" ? p : {}) as Record<string, unknown>;
+  const bad = (m: string) => new RpcError("invalid_params", m);
+  if (o.provider !== "claude" && o.provider !== "codex") throw bad('provider must be "claude" or "codex".');
+  if (typeof o.sessionId !== "string" || !SESSION_ID.test(o.sessionId)) throw bad("sessionId isn't a session id.");
+  if (o.scope !== undefined && o.scope !== "space" && o.scope !== "all") throw bad('scope must be "space" or "all".');
+  if (o.inSpaceFolder !== undefined && typeof o.inSpaceFolder !== "boolean") throw bad("inSpaceFolder must be true or false.");
+  return { provider: o.provider, sessionId: o.sessionId, scope: (o.scope as "space" | "all" | undefined) ?? "space", inSpaceFolder: o.inSpaceFolder === true };
+}
 
 export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   const runs = ctx.runtime.agentRuns; // shared with the activity module
@@ -187,28 +225,73 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     return [...new Set([root, real])];
   }
   const mirrors = new Map<string, { at: number; p: ReturnType<typeof mirrorRemoteSessions> }>();
+  interface SessionScope {
+    roots: string[];
+    exact: boolean;
+    env?: NodeJS.ProcessEnv;
+    /** The home folder of the machine the sessions are on (paths are shown as "~/…" against it). */
+    home?: string;
+    /** The Space's own folder as that machine spells it. */
+    spaceDir: string;
+    /** On a plain-SSH host (read from a mirror): its folders can't be checked from here. */
+    remote: boolean;
+  }
   /** Where a Space's sessions come from. A Space with no folder of its own works in the home folder, and the home
    *  folder holds every project on the machine: only sessions run in it directly belong to that Space. */
-  async function sessionScope(space: Awaited<ReturnType<typeof ctx.requireSpace>>): Promise<{ roots: string[]; exact: boolean; env?: NodeJS.ProcessEnv }> {
+  async function sessionScope(
+    space: Awaited<ReturnType<typeof ctx.requireSpace>>,
+    all = false,
+  ): Promise<SessionScope> {
     const host = space.folder?.ssh;
     if (host) {
-      // A plain-SSH host keeps them in its own home: mirror this folder's candidates, then scan the mirror.
+      // A plain-SSH host keeps them in its own home: mirror this folder's candidates (or every folder's, capped), then
+      // scan the mirror.
       const path = space.folder?.path ?? "~";
       const exact = path === "~" || path === "~/" || /^\/(home|Users)\/[^/]+\/?$/.test(path) || path === "/root";
-      const key = `${host}\0${path}`;
+      const key = `${host}\0${path}${all ? "\0all" : ""}`;
       let hit = mirrors.get(key);
-      if (!hit || Date.now() - hit.at > 15_000) {
-        hit = { at: Date.now(), p: mirrorRemoteSessions(ctx.config.home, host, path, exact) };
+      if (!hit || Date.now() - hit.at > (all ? 120_000 : 15_000)) {
+        hit = { at: Date.now(), p: mirrorRemoteSessions(ctx.config.home, host, path, exact, all) };
         mirrors.set(key, hit);
         hit.p.catch(() => mirrors.delete(key));
       }
       const m = await hit.p;
-      return { roots: [m.root], exact, env: { ...process.env, ...m.env } };
+      return { roots: [m.root], exact, env: { ...process.env, ...m.env }, home: m.home, spaceDir: m.root, remote: true };
     }
     const root = ctx.spaceRoot(space);
     const home = homedir().replace(/\/+$/, "");
     const exact = !space.folder?.path || root.replace(/\/+$/, "") === home;
-    return { roots: await spaceRoots(root), exact };
+    return { roots: await spaceRoots(root), exact, home, spaceDir: root, remote: false };
+  }
+
+  /** Native session id → the Melon session linked to it (picked up, or started in Melon) and its Space. */
+  function linkedSessions(): Map<string, { runId: string; spaceId: AgentRun["spaceId"] }> {
+    const linked = new Map<string, { runId: string; spaceId: AgentRun["spaceId"] }>();
+    for (const [runId, prov] of providerSessions) {
+      const r = runs.get(runId);
+      if (r) linked.set(prov, { runId, spaceId: r.spaceId });
+    }
+    for (const r of runs.values()) if (r.imported) linked.set(r.imported.sessionId, { runId: r.id, spaceId: r.spaceId });
+    return linked;
+  }
+
+  const isDir = (p: string) => stat(p).then((st) => st.isDirectory(), () => false);
+
+  /** A listed session as the agent tool shows it: where it ran (short), whether that's this Space's folder, whether the
+   *  folder still exists (this machine only), and the other Space it's already open in. */
+  async function sessionInfo(s: NativeSession, sc: SessionScope, spaceId: string, linked: Map<string, { runId: string; spaceId: AgentRun["spaceId"] }>, spaceNames: () => Promise<Map<string, string>>): Promise<NativeSessionInfo> {
+    const { path: _path, source, ...rest } = s;
+    const link = linked.get(s.sessionId);
+    const inSpace = sc.roots.length > 0 && inRoots(s.cwd, sc.roots, sc.exact);
+    return {
+      ...rest,
+      sourceLabel: sourceLabel(s.provider, source),
+      folder: shortenHome(s.cwd, sc.home),
+      inSpace,
+      ...(!sc.remote && !(await isDir(s.cwd)) ? { missing: true } : {}),
+      ...(link && link.spaceId !== spaceId ? { openIn: (await spaceNames()).get(link.spaceId) ?? "another Space" } : {}),
+      ...(link && link.spaceId === spaceId ? { runId: asAgentRunId(link.runId) } : {}),
+    };
   }
 
   function update(run: AgentRun): void {
@@ -401,13 +484,64 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         });
       },
 
-      "agents.importSession": async ({ spaceId, provider, sessionId }) => {
-        const space = await ctx.requireSpace(spaceId);
-        for (const [runId, prov] of providerSessions) if (prov === sessionId) return { runId: asAgentRunId(runId) };
-        const native = (await scanNativeSessions({ ...(await sessionScope(space)), providers: [provider], sinceMs: 3650 * 24 * 3600_000 })).find(
-          (s) => s.sessionId === sessionId,
-        );
-        if (!native) throw new Error("That session isn't in this Space's folder any more.");
+      // A page of earlier sessions, from this Space's folder or every folder on the Space's machine, searchable. Ones
+      // already open in this Space are left out (they're its own sessions).
+      "agents.searchSessions": async (params) => {
+        const { scope, query, offset, limit } = searchParams(params);
+        const space = await ctx.requireSpace(params.spaceId);
+        const sc = await sessionScope(space, scope === "all");
+        const linked = linkedSessions();
+        const notHere = (s: NativeSession) => linked.get(s.sessionId)?.spaceId !== space.id;
+        let page: NativeSession[];
+        let more: { hasMore: boolean; matched: number; complete: boolean };
+        if (scope === "all") {
+          const r = await findNativeSessions({ ...(sc.env ? { env: sc.env } : {}), query, offset, limit, filter: notHere, ...(sc.home ? { home: sc.home } : {}) });
+          page = r.sessions;
+          more = { hasMore: r.hasMore, matched: r.matched, complete: r.complete };
+        } else {
+          const found = sc.roots.length ? await scanNativeSessions({ roots: sc.roots, exact: sc.exact, ...(sc.env ? { env: sc.env } : {}) }) : [];
+          const hits = found.filter((s) => notHere(s) && matchesQuery(s, query, sc.home));
+          page = hits.slice(offset, offset + limit);
+          more = { hasMore: hits.length > offset + limit, matched: hits.length, complete: true };
+        }
+        let names: Promise<Map<string, string>> | null = null;
+        const spaceNames = () => (names ??= Promise.resolve(ctx.store.listSpaces()).then((l) => new Map(l.map((x) => [x.id as string, x.name]))));
+        return { sessions: await Promise.all(page.map((s) => sessionInfo(s, sc, space.id, linked, spaceNames))), ...more };
+      },
+
+      "agents.importSession": async (params) => {
+        const { provider, sessionId, scope, inSpaceFolder } = importParams(params);
+        const space = await ctx.requireSpace(params.spaceId);
+        const link = linkedSessions().get(sessionId);
+        if (link?.spaceId === space.id) return { runId: asAgentRunId(link.runId) };
+        if (link) {
+          const other = (await ctx.store.getSpace(link.spaceId))?.name ?? "another Space";
+          throw new RpcError("conflict", `That session is already open in ${other}. Carry it on there.`);
+        }
+        const sc = await sessionScope(space, scope === "all");
+        // Found by id in Melon's own listing of the provider's folders: nothing in the request names a file.
+        const native =
+          scope === "all"
+            ? (await findNativeSessions({ ...(sc.env ? { env: sc.env } : {}), providers: [provider], filter: (s) => s.sessionId === sessionId, limit: 1 })).sessions[0]
+            : (await scanNativeSessions({ roots: sc.roots, exact: sc.exact, ...(sc.env ? { env: sc.env } : {}), providers: [provider], sinceMs: 3650 * 24 * 3600_000 })).find(
+                (s) => s.sessionId === sessionId,
+              );
+        if (!native) throw new RpcError("not_found", scope === "all" ? "That session isn't on this machine any more." : "That session isn't in this Space's folder any more.");
+        const folder = shortenHome(native.cwd, sc.home);
+        const gone = !sc.remote && !(await isDir(native.cwd));
+        // Claude Code finds a session by the folder it ran in (its project directory is named after it), so it can only
+        // carry on there; Codex finds a thread by id and takes the folder to work in with it.
+        if (inSpaceFolder && provider === "claude")
+          throw new RpcError("invalid_params", `Claude Code can only carry on a session in the folder it ran in (${folder}).`);
+        if (gone && !inSpaceFolder)
+          throw new RpcError(
+            "not_found",
+            provider === "codex"
+              ? `The folder this session ran in (${folder}) no longer exists. You can carry it on in this Space's folder instead.`
+              : `The folder this session ran in (${folder}) no longer exists, and Claude Code can only carry on a session in the folder it ran in.`,
+          );
+        const cwd = inSpaceFolder ? sc.spaceDir : native.cwd;
+        const outside = !inSpaceFolder && !inRoots(native.cwd, sc.roots, sc.exact);
         const history = await readNativeHistory(provider, native.path);
         const runId = randomUUID();
         const dir = join(ctx.config.spacesDir, space.id, "agents", runId);
@@ -421,13 +555,13 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           model: native.model ?? MODELS.find((m) => m.harness === provider)?.id,
           permissionMode: "auto",
           // The provider keys a session to the folder it ran in: resuming from anywhere else would start a new one.
-          cwd: native.cwd,
+          cwd,
           state: "done",
           title: native.title,
           startedAt: native.startedAt,
           endedAt: native.updatedAt,
           transcriptPath,
-          imported: { provider, sessionId, at: Date.now() },
+          imported: { provider, sessionId, at: Date.now(), ...(outside ? { folder } : {}), ...(inSpaceFolder ? { movedFrom: folder } : {}) },
         };
         providerSessions.set(runId, sessionId);
         runs.set(runId, run);

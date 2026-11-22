@@ -1,6 +1,21 @@
 import { describe, expect, it } from "vitest";
-import type { AgentEvent } from "@melon/types";
-import { buildItems, buildTurns, describeTool, duration, lineDelta, mentionAt, shortPath, splitMarkdownBlocks, thoughtPreview, type ToolItem } from "./agentModel.js";
+import type { AgentEvent, NativeSessionInfo } from "@melon/types";
+import {
+  agentTabTitle,
+  buildItems,
+  buildTurns,
+  describeTool,
+  duration,
+  lineDelta,
+  mentionAt,
+  mergeSessionPages,
+  rowAction,
+  rowFolder,
+  shortPath,
+  splitMarkdownBlocks,
+  thoughtPreview,
+  type ToolItem,
+} from "./agentModel.js";
 
 describe("describeTool", () => {
   it("names reads, runs and searches the way a person would", () => {
@@ -249,5 +264,49 @@ describe("plan windows", () => {
     expect(headlineWindows(list).map((w) => w.window)).toEqual(["five_hour", "seven_day"]);
     expect(headlineWindows([{ window: "primary", used: 0.1, status: "allowed" }]).map((w) => w.window)).toEqual(["primary"]);
     expect(headlineWindows([])).toEqual([]);
+  });
+});
+
+describe("earlier sessions", () => {
+  const row = (o: Partial<NativeSessionInfo>): NativeSessionInfo => ({
+    provider: "claude",
+    sessionId: "s1",
+    cwd: "/Users/me/Projects/foo",
+    title: "Fix it",
+    startedAt: 1,
+    updatedAt: 2,
+    messageCount: 3,
+    ...o,
+  });
+
+  it("names the folder only when it's outside the Space's", () => {
+    expect(rowFolder(row({ inSpace: true, folder: "~/Projects/foo" }))).toBeUndefined();
+    expect(rowFolder(row({ inSpace: false, folder: "~/Projects/foo" }))).toBe("~/Projects/foo");
+    expect(rowFolder(row({ inSpace: false }))).toBe("/Users/me/Projects/foo");
+    expect(rowFolder(row({}))).toBeUndefined(); // an older Core that doesn't say
+  });
+
+  it("picks, moves into the Space's folder, or explains why not", () => {
+    expect(rowAction(row({}))).toEqual({ kind: "pick" });
+    expect(rowAction(row({ provider: "codex", missing: true, folder: "~/old" }))).toEqual({ kind: "moveToSpace", folder: "~/old" });
+    const claude = rowAction(row({ missing: true, folder: "~/old" }));
+    expect(claude.kind).toBe("blocked");
+    expect(claude.kind === "blocked" && claude.reason).toMatch(/only carry on a session in the folder it ran in/);
+    const open = rowAction(row({ openIn: "Work" }));
+    expect(open.kind === "blocked" && open.short).toBe("Open in Work");
+  });
+
+  it("appends pages without repeating a session", () => {
+    const a = row({ sessionId: "a" });
+    const b = row({ sessionId: "b" });
+    const bCodex = row({ sessionId: "b", provider: "codex" });
+    expect(mergeSessionPages([a, b], [b, bCodex]).map((n) => `${n.provider}:${n.sessionId}`)).toEqual(["claude:a", "claude:b", "codex:b"]);
+  });
+
+  it("labels a session that runs outside the Space in its tab", () => {
+    expect(agentTabTitle(null)).toBe("Agent");
+    expect(agentTabTitle({ title: "Fix it" })).toBe("Fix it");
+    expect(agentTabTitle({ title: "Fix it", imported: { provider: "claude", sessionId: "s", at: 1, folder: "~/Projects/other" } })).toBe("Fix it · in ~/Projects/other");
+    expect(agentTabTitle({ title: "", imported: { provider: "codex", sessionId: "s", at: 1, movedFrom: "~/gone" } })).toBe("Agent");
   });
 });

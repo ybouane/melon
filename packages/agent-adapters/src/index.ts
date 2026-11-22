@@ -21,4 +21,4 @@ export { AsyncQueue, which, lineSplitter, spawnLines, type SpawnedProc } from ".
 export { quickAuth, type QuickAuth, probeProvider, probeClaude, probeCodex, probeCursor, probeOpenCode, findClaudeBinary, findCodexBinary, findCursorBinary, findOpenCodeBinary, parseVersion } from "./detect.js";
 export { CodexRpcClient, CodexRpcError } from "./codexRpc.js";
 export { redactSecrets } from "./redact.js";
-export { scanNativeSessions, readNativeHistory, sourceLabel, cleanUserText, claudeSlug, within, type NativeSession, type NativeMessage, type NativeProvider, type ParsedSession } from "./sessions.js";
+export { scanNativeSessions, findNativeSessions, matchesQuery, decodeClaudeSlug, shortenHome, inRoots, readNativeHistory, sourceLabel, cleanUserText, claudeSlug, within, type FindOptions, type FindResult, type NativeSession, type NativeMessage, type NativeProvider, type ParsedSession } from "./sessions.js";

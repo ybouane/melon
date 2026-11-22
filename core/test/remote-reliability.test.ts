@@ -344,6 +344,12 @@ test("a Space-restricted device may read the signed endpoint; an unknown termina
   assert.equal(await authorizeSpaceCall(ctx, ["sp1"], "remote.endpoint", {}), null);
   await assert.rejects(authorizeSpaceCall(ctx, ["sp1"], "remote.attest", {}), (e: RpcError) => e.code === "permission_denied");
   await assert.rejects(authorizeSpaceCall(ctx, ["sp1"], "pty.attach", { id: "gone" }), (e: RpcError) => e.code === "not_found");
+  // Conversations from the machine's other folders are never shown to (or resumed by) a Space-restricted device.
+  for (const m of ["agents.searchSessions", "agents.importSession"]) {
+    await assert.rejects(authorizeSpaceCall(ctx, ["sp1"], m, { spaceId: "sp1", scope: "all" }),
+      (e: RpcError) => e.code === "permission_denied");
+  }
+  assert.equal(await authorizeSpaceCall(ctx, ["sp1"], "agents.searchSessions", { spaceId: "sp1", scope: "space" }), "sp1");
 });
 
 void coreDir;

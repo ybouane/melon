@@ -22,6 +22,7 @@ import type {
   McpServerInfo,
   ModelInfo,
   NativeSessionInfo,
+  NativeSessionPage,
   Note,
   PermissionDecision,
   PlatformInfo,
@@ -207,7 +208,18 @@ export interface RpcMethods {
   "agents.nativeSessions": { params: { spaceId: SpaceId }; result: NativeSessionInfo[] };
   // Pick one up: a Melon session linked to the native one, with its history, that resumes it on the next message.
   // Picking up a session that's already linked returns that session.
-  "agents.importSession": { params: { spaceId: SpaceId; provider: "claude" | "codex"; sessionId: string }; result: { runId: AgentRunId } };
+  // The same, a page at a time and searchable, from this Space's folder or every folder on the Space's machine. A row
+  // outside the Space's folder names its folder; one already open in another Space says which.
+  "agents.searchSessions": {
+    params: { spaceId: SpaceId; scope?: "space" | "all"; query?: string; offset?: number; limit?: number };
+    result: NativeSessionPage;
+  };
+  // `scope: "all"` finds it in any folder (it then runs in its own folder). `inSpaceFolder`: its folder is gone, carry on
+  // in the Space's folder instead — only where the provider can (Codex; Claude Code resumes only in the folder it ran in).
+  "agents.importSession": {
+    params: { spaceId: SpaceId; provider: "claude" | "codex"; sessionId: string; scope?: "space" | "all"; inSpaceFolder?: boolean };
+    result: { runId: AgentRunId };
+  };
   "agents.detectModels": { params: { platform: string; spaceId?: SpaceId }; result: ModelInfo[] };
   "agents.start": {
     params: { spaceId: SpaceId; model: string; request: AgentRequest };
@@ -325,6 +337,9 @@ export interface RpcMethods {
   "remote.remove": { params: { environmentId: string }; result: void };
   "remote.setRoutes": { params: { environmentId: string; routes: RouteConfig[] }; result: EnvironmentSummary };
   "remote.diagnostics": { params: { environmentId: string }; result: { at: number; level: string; message: string }[] };
+  /** The person asked to update a server's Melon Server (the "Update…" offered in its connection details): over the
+   *  session when the server can update itself, else over SSH — which may ask for the SSH password. */
+  "remote.updateEnvironment": { params: { environmentId: string }; result: EnvironmentSummary };
   /** Install / manage the background service on the environment's host (or this machine when omitted). */
   "remote.service": {
     params: { environmentId?: string; action: "install" | "uninstall" | "start" | "stop" | "restart" | "status" };
@@ -389,6 +404,12 @@ export interface RpcMethods {
       listening: boolean;
       repair?: "off" | "started" | "retried" | "starting" | "restarted" | "healthy";
     };
+  };
+  /** Update this Melon Server to a signed release and restart onto it (a client asks over its session instead of SSH).
+   *  The release signature is verified against this server's own release key. Servers advertise `service.update`. */
+  "remote.selfUpdate": {
+    params: { version: string; feed?: string };
+    result: { state: "current" | "restarting" | "deferred" | "manual"; version: string; running: string; busy?: number };
   };
   /** This server's current signed endpoint lease (also answered to paired devices: peer discovery). */
   "remote.endpoint": { params: Record<string, never>; result: SignedServerEndpoint };

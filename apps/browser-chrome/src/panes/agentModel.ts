@@ -2,7 +2,7 @@
  * The agent tool's view model: folds the normalized event stream into turns (a prompt, then the agent's text, its work
  * and any approvals), and describes each tool call the way a person would ("Edited harvest.ts +3 −1").
  */
-import type { AgentEvent, AgentFailure, AgentImage, AgentQuestion } from "@melon/types";
+import type { AgentEvent, AgentFailure, AgentImage, AgentQuestion, AgentRun, NativeSessionInfo } from "@melon/types";
 
 export type ToolItem = { kind: "tool"; id: string; tool: string; args: unknown; result?: unknown; isError?: boolean; done: boolean; images?: AgentImage[] };
 /** The model's reasoning: `at`…`endAt` is how long it thought; `streaming` while it is still arriving. */
@@ -519,4 +519,56 @@ export function splitMarkdownBlocks(text: string): string[] {
 export function thoughtPreview(text: string): string {
   const first = text.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
   return first.replace(/^#+\s*/, "").replace(/^\*\*(.+?)\*\*:?\s*$/, "$1").replace(/\*\*/g, "").slice(0, 160);
+}
+
+// ── Earlier sessions (Claude Code / Codex sessions started outside Melon) ─────────────────────────────────────────
+
+export type SessionScope = "space" | "all";
+
+export const sessionKey = (n: Pick<NativeSessionInfo, "provider" | "sessionId">): string => `${n.provider}:${n.sessionId}`;
+
+/** A next page appended to what's listed (a session that moved up between pages is listed once). */
+export function mergeSessionPages(prev: NativeSessionInfo[], next: NativeSessionInfo[]): NativeSessionInfo[] {
+  const seen = new Set(prev.map(sessionKey));
+  return [...prev, ...next.filter((n) => !seen.has(sessionKey(n)))];
+}
+
+/** The folder a row names: only when the session ran outside the Space's folder. */
+export function rowFolder(n: NativeSessionInfo): string | undefined {
+  return n.inSpace === false ? n.folder || n.cwd : undefined;
+}
+
+/** What picking a row does. Claude Code finds a session by the folder it ran in, so one whose folder is gone can't be
+ *  carried on anywhere; Codex can carry on in the Space's folder instead. One open in another Space stays there. */
+export type RowAction =
+  | { kind: "pick" }
+  | { kind: "moveToSpace"; folder: string }
+  | { kind: "blocked"; reason: string; short: string };
+
+export function rowAction(n: NativeSessionInfo): RowAction {
+  if (n.openIn) return { kind: "blocked", short: `Open in ${n.openIn}`, reason: `Already open in ${n.openIn}. Carry it on there.` };
+  if (n.missing) {
+    const folder = n.folder || n.cwd;
+    if (n.provider === "codex") return { kind: "moveToSpace", folder };
+    return {
+      kind: "blocked",
+      short: "Folder gone",
+      reason: `${folder} no longer exists, and Claude Code can only carry on a session in the folder it ran in.`,
+    };
+  }
+  return { kind: "pick" };
+}
+
+/** Where a picked-up session runs, when that isn't the Space's folder ("in ~/Projects/other"), for its tab and header. */
+export function runFolderNote(run: Pick<AgentRun, "imported"> | null | undefined): string | undefined {
+  if (run?.imported?.folder) return `in ${run.imported.folder}`;
+  return undefined;
+}
+
+/** The agent tab's title: the session's, plus the folder it runs in when that's outside the Space. */
+export function agentTabTitle(run: Pick<AgentRun, "title" | "imported"> | null | undefined): string {
+  if (!run) return "Agent";
+  const note = runFolderNote(run);
+  const title = run.title || "Agent";
+  return note ? `${title} · ${note}` : title;
 }

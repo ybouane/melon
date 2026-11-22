@@ -157,6 +157,10 @@ export async function authorizeSpaceCall(
   params: any,
 ): Promise<string | null> {
   if (DENY.test(method) && !NO_SPACE_ALLOW.has(method)) throw denied(method);
+  // Conversations from the machine's other folders (and resuming one there) are only for unrestricted devices: a device
+  // let into some Spaces sees and runs agents in those Spaces' folders only.
+  if ((method === "agents.searchSessions" || method === "agents.importSession") && params?.scope === "all")
+    throw denied(method, "other folders aren't shared with this device");
   if (NO_SPACE_ALLOW.has(method)) return null;
   if (method === "spaces.list") return null; // filtered on the way out
   if (method === "agents.list" && !params?.spaceId) return null; // filtered on the way out

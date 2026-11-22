@@ -1,10 +1,21 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { codexPolicyFor } from "../src/codex.js";
-import { claudeSlug, cleanUserText, readNativeHistory, scanNativeSessions, sourceLabel, within } from "../src/sessions.js";
+import {
+  claudeSlug,
+  cleanUserText,
+  decodeClaudeSlug,
+  findNativeSessions,
+  matchesQuery,
+  readNativeHistory,
+  scanNativeSessions,
+  shortenHome,
+  sourceLabel,
+  within,
+} from "../src/sessions.js";
 
 const jsonl = (rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join("\n") + "\n";
 const now = new Date().toISOString();
@@ -141,4 +152,135 @@ test("user text cleanup", () => {
 test("Auto maps to Codex's own Auto preset", () => {
   assert.equal(codexPolicyFor("auto").approvalPolicy, "on-request");
   assert.equal(codexPolicyFor("auto").sandbox, "workspace-write");
+});
+
+// ── every folder's sessions ───────────────────────────────────────────────────────────────────────────────────────
+
+test("all folders: every project's sessions, newest first, without subagents or automations", async () => {
+  const { env, sid, tid, home } = fixture();
+  const r = await findNativeSessions({ env });
+  assert.equal(r.complete, true);
+  assert.equal(r.hasMore, false);
+  assert.deepEqual(r.sessions.map((s) => s.sessionId).sort(), [sid, tid, "x"].sort());
+  const other = r.sessions.find((s) => s.sessionId === "x")!;
+  assert.equal(other.cwd, join(home, "work", "other"));
+  assert.equal(r.sessions.find((s) => s.sessionId === tid)!.title, "Upload 413s"); // Codex's own name
+  // A filter (Melon's own sessions) is applied before the page is cut.
+  const f = await findNativeSessions({ env, filter: (s) => s.sessionId !== sid });
+  assert.equal(f.sessions.length, 2);
+});
+
+test("all folders: pages, newest first, and stops reading once the page is full", async () => {
+  const home = mkdtempSync(join(tmpdir(), "melon-native-page-"));
+  const claude = join(home, "claude");
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: join(home, "codex") };
+  const ids: string[] = [];
+  for (let i = 0; i < 20; i++) {
+    const cwd = join(home, `p${i}`);
+    const dir = join(claude, "projects", claudeSlug(cwd));
+    mkdirSync(dir, { recursive: true });
+    const id = `000000${String(i).padStart(2, "0")}-2222-4333-8444-555555555555`;
+    ids.push(id);
+    const file = join(dir, `${id}.jsonl`);
+    writeFileSync(file, jsonl([{ type: "user", sessionId: id, cwd, timestamp: new Date(Date.UTC(2026, 0, 1 + i)).toISOString(), message: { role: "user", content: `task ${i}` } }]));
+    const t = new Date(Date.UTC(2026, 0, 1 + i));
+    utimesSync(file, t, t);
+  }
+  const p1 = await findNativeSessions({ env, limit: 3 });
+  assert.deepEqual(p1.sessions.map((s) => s.sessionId), [ids[19], ids[18], ids[17]]);
+  assert.equal(p1.hasMore, true);
+  assert.equal(p1.complete, false); // the oldest files weren't needed for this page
+  const p2 = await findNativeSessions({ env, limit: 3, offset: 3 });
+  assert.deepEqual(p2.sessions.map((s) => s.sessionId), [ids[16], ids[15], ids[14]]);
+  const last = await findNativeSessions({ env, limit: 3, offset: 18 });
+  assert.deepEqual(last.sessions.map((s) => s.sessionId), [ids[1], ids[0]]);
+  assert.equal(last.hasMore, false);
+  assert.equal(last.complete, true);
+  assert.equal(last.matched, 20);
+});
+
+test("search matches title, first prompt, folder, provider and date", async () => {
+  const { env, sid, tid } = fixture();
+  const ids = async (query: string) => (await findNativeSessions({ env, query })).sessions.map((s) => s.sessionId).sort();
+  assert.deepEqual(await ids("upload limit"), [sid]); // its title
+  assert.deepEqual(await ids("2 GB"), [sid]); // the first prompt (the title replaced it)
+  assert.deepEqual(await ids("413s"), [tid]); // Codex's name
+  assert.deepEqual(await ids("work/other"), ["x"]); // the folder
+  assert.deepEqual(await ids("atlas codex"), [tid]); // folder + provider
+  assert.deepEqual(await ids("CLAUDE"), [sid, "x"].sort()); // case-insensitive
+  const d = new Date();
+  const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  assert.equal((await ids(today)).length, 3);
+  assert.equal((await ids(d.toLocaleString("en-US", { month: "long" }))).length, 3);
+  assert.deepEqual(await ids("nothing-like-this"), []);
+  const s = (await findNativeSessions({ env, query: "atlas" })).sessions[0]!;
+  assert.ok(matchesQuery(s, ""));
+  assert.ok(matchesQuery(s, "  "));
+});
+
+test("a file is read again only when its mtime or size changes", async () => {
+  const { env, sid } = fixture();
+  const path0 = (await scanNativeSessions({ roots: ["/"], env })).find((s) => s.sessionId === sid)!.path;
+  const t0 = new Date(Math.floor(Date.now() / 1000) * 1000);
+  utimesSync(path0, t0, t0); // whole seconds, so setting it back is exact
+  const s0 = (await findNativeSessions({ env })).sessions.find((s) => s.sessionId === sid)!;
+  assert.equal(s0.title, "Raise the upload limit");
+  // Same size, same mtime, different words: the cached read stands.
+  const body = readFileSync(s0.path, "utf8");
+  const swapped = body.replace("Raise the upload limit\"", "Lower the upload limit\"");
+  assert.equal(swapped.length, body.length);
+  writeFileSync(s0.path, swapped);
+  utimesSync(s0.path, t0, t0);
+  assert.equal((await findNativeSessions({ env })).sessions.find((s) => s.sessionId === sid)!.title, "Raise the upload limit");
+  // A new mtime: read again.
+  const later = new Date(t0.getTime() + 5000);
+  utimesSync(s0.path, later, later);
+  assert.equal((await findNativeSessions({ env })).sessions.find((s) => s.sessionId === sid)!.title, "Lower the upload limit");
+});
+
+test("a big session is listed from its head and tail; picking it up still reads all it needs", async () => {
+  const home = mkdtempSync(join(tmpdir(), "melon-native-big-"));
+  const claude = join(home, "claude");
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: join(home, "codex") };
+  const cwd = join(home, "big");
+  const dir = join(claude, "projects", claudeSlug(cwd));
+  mkdirSync(dir, { recursive: true });
+  const id = "bbbbbbbb-2222-4333-8444-555555555555";
+  const filler = "x".repeat(2000);
+  const rows: unknown[] = [{ type: "user", sessionId: id, cwd, timestamp: now, message: { role: "user", content: "Start the migration" } }];
+  for (let i = 0; i < 600; i++) rows.push({ type: "assistant", sessionId: id, cwd, timestamp: now, message: { role: "assistant", content: [{ type: "text", text: `step ${i} ${filler}` }] } });
+  rows.push({ type: "custom-title", customTitle: "DB migration", sessionId: id });
+  writeFileSync(join(dir, `${id}.jsonl`), jsonl(rows));
+  const [s] = (await findNativeSessions({ env })).sessions;
+  assert.equal(s!.title, "DB migration"); // from the tail
+  assert.equal(s!.firstPrompt, "Start the migration"); // from the head
+  assert.equal(s!.partial, true);
+  // The folder's own listing wants real counts: it reads the file properly despite the light cache entry.
+  const [full] = await scanNativeSessions({ roots: [cwd], env });
+  assert.equal(full!.partial, undefined);
+  assert.equal(full!.messageCount, 2); // the ask + one merged reply
+});
+
+test("Claude project folder names decode to the folder on disk", () => {
+  const dirs = new Set(["/Users", "/Users/me", "/Users/me/my-app", "/Users/me/my", "/Users/me/.config", "/Users/me/.config/nvim", "/Users/me/a_b", "/Users/me/v1.2", "/Users/me/My Docs"]);
+  const isDir = (p: string) => dirs.has(p);
+  assert.equal(decodeClaudeSlug("-Users-me-my-app", isDir), "/Users/me/my-app"); // the longest name that exists wins
+  assert.equal(decodeClaudeSlug("-Users-me--config-nvim", isDir), "/Users/me/.config/nvim"); // "--" = a hidden folder
+  assert.equal(decodeClaudeSlug("-Users-me-a-b", isDir), "/Users/me/a_b");
+  assert.equal(decodeClaudeSlug("-Users-me-v1-2", isDir), "/Users/me/v1.2");
+  assert.equal(decodeClaudeSlug("-Users-me-My-Docs", isDir), "/Users/me/My Docs");
+  assert.equal(decodeClaudeSlug("-Users-me-gone", isDir), undefined); // moved or deleted
+  assert.equal(decodeClaudeSlug("not-a-slug", isDir), undefined);
+  // Against the real disk.
+  const root = mkdtempSync(join(tmpdir(), "melon-slug-"));
+  const real = join(root, "my-proj", "sub.dir");
+  mkdirSync(real, { recursive: true });
+  const r = realpathSync(real);
+  assert.equal(decodeClaudeSlug(claudeSlug(r)), r);
+});
+
+test("home-relative folder names", () => {
+  assert.equal(shortenHome("/Users/me/Projects/foo", "/Users/me"), "~/Projects/foo");
+  assert.equal(shortenHome("/Users/me", "/Users/me/"), "~");
+  assert.equal(shortenHome("/Users/meadow/x", "/Users/me"), "/Users/meadow/x");
 });

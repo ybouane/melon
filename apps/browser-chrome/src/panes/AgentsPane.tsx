@@ -28,6 +28,7 @@ import type {
   GitFileDiff,
   GitFileStatus,
   PlatformInfo,
+  SpaceId,
 } from "@melon/types";
 import { paneParams } from "./util.js";
 import { toolURL } from "../toolUrl.js";
@@ -44,7 +45,13 @@ import {
   headlineWindows,
   mentionAt,
   planWindows,
+  agentTabTitle,
+  mergeSessionPages,
   relTime,
+  rowAction,
+  rowFolder,
+  runFolderNote,
+  sessionKey,
   shortPath,
   splitMarkdownBlocks,
   thoughtPreview,
@@ -57,6 +64,7 @@ import {
   type ToolItem,
   type Turn,
   type PlanWindow,
+  type SessionScope,
   type Usage,
 } from "./agentModel.js";
 
@@ -465,6 +473,310 @@ const PAPERCLIP_SVG =
 const SHIELD_SVG =
   '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M8 2 13 4v3.5c0 3-2 5.2-5 6.5-3-1.3-5-3.5-5-6.5V4Z"/></svg>';
 
+const SESSION_PAGE = 20;
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/**
+ * "Earlier sessions" on the start screen: Claude Code / Codex sessions started outside Melon, from this Space's folder
+ * (the default) or every folder on the Space's machine, searchable and paged by the Core. Picking one carries it on
+ * here in the folder it ran in; a row outside the Space's folder names that folder. Looked up again when the start
+ * screen shows or the tab comes back to the front.
+ */
+function EarlierSessions(props: { spaceId: SpaceId | undefined; active: boolean; onOpened: (runId: AgentRunId) => Promise<void> | void }): ReactNode {
+  const client = useClient();
+  const { spaceId, active } = props;
+  const [scope, setScope] = useState<SessionScope>("space");
+  const [query, setQuery] = useState("");
+  const [q, setQ] = useState("");
+  const [rows, setRows] = useState<NativeSessionInfo[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  /** A Core from before search (an older Melon Server): this folder's list only, filtered here. */
+  const [legacy, setLegacy] = useState(false);
+  /** Other folders have sessions: offer them even when this folder has none. */
+  const [elsewhere, setElsewhere] = useState(false);
+  const [picking, setPicking] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const [rowError, setRowError] = useState<{ key: string; text: string } | null>(null);
+  const seq = useRef(0);
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  const listRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const t = setTimeout(() => setQ(query.trim()), 180);
+    return () => clearTimeout(t);
+  }, [query]);
+
+  const load = useCallback(
+    async (mode: "reset" | "more" | "refresh" = "reset") => {
+      if (!spaceId) return;
+      const my = ++seq.current;
+      setLoading(true);
+      setError(null);
+      try {
+        if (legacy) {
+          const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+          const list = (await client.call("agents.nativeSessions", { spaceId })).filter(
+            (n) => !n.runId && words.every((w) => `${n.title}\n${n.cwd}\n${n.provider}`.toLowerCase().includes(w)),
+          );
+          if (my !== seq.current) return;
+          setRows(list);
+          setHasMore(false);
+          return;
+        }
+        const offset = mode === "more" ? rowsRef.current.length : 0;
+        const limit = mode === "refresh" ? Math.min(100, Math.max(SESSION_PAGE, rowsRef.current.length)) : SESSION_PAGE;
+        const page = await client.call("agents.searchSessions", { spaceId, scope, ...(q ? { query: q } : {}), offset, limit });
+        if (my !== seq.current) return;
+        setRows((prev) => (mode === "more" ? mergeSessionPages(prev, page.sessions) : page.sessions));
+        setHasMore(page.hasMore);
+        if (scope === "space" && !q && !page.sessions.length && mode !== "more")
+          client
+            .call("agents.searchSessions", { spaceId, scope: "all", limit: 1 })
+            .then((p) => my === seq.current && setElsewhere(p.sessions.length > 0))
+            .catch(() => {});
+      } catch (e) {
+        if (my !== seq.current) return;
+        if (!legacy && /no handler for method/.test(errText(e))) setLegacy(true);
+        else setError(errText(e));
+      } finally {
+        if (my === seq.current) setLoading(false);
+      }
+    },
+    [client, spaceId, scope, q, legacy],
+  );
+
+  useEffect(() => {
+    if (active) void load("reset");
+  }, [active, load]);
+  useEffect(() => {
+    if (!active) return;
+    const onFront = () => document.visibilityState === "visible" && void load("refresh");
+    window.addEventListener("focus", onFront);
+    document.addEventListener("visibilitychange", onFront);
+    return () => {
+      window.removeEventListener("focus", onFront);
+      document.removeEventListener("visibilitychange", onFront);
+    };
+  }, [active, load]);
+
+  const pick = (n: NativeSessionInfo, inSpaceFolder = false) => {
+    if (!spaceId || picking) return;
+    const key = sessionKey(n);
+    setPicking(key);
+    setRowError(null);
+    client
+      .call("agents.importSession", { spaceId, provider: n.provider, sessionId: n.sessionId, ...(scope === "all" ? { scope } : {}), ...(inSpaceFolder ? { inSpaceFolder } : {}) })
+      .then(async ({ runId }) => {
+        setConfirm(null);
+        await props.onOpened(runId);
+        void load("refresh");
+      })
+      .catch((e: unknown) => setRowError({ key, text: errText(e) }))
+      .finally(() => setPicking(null));
+  };
+
+  // Arrow keys move between the search field and the rows; Escape clears the search.
+  const onListKey = (e: React.KeyboardEvent) => {
+    const items = [...(listRef.current?.querySelectorAll<HTMLElement>("[data-row]") ?? [])];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      items[Math.min(items.length - 1, at + 1)]?.focus();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (at <= 0) searchRef.current?.focus();
+      else items[at - 1]?.focus();
+    } else if (e.key === "Escape" && confirm) {
+      e.preventDefault();
+      setConfirm(null);
+    }
+  };
+
+  const filtering = scope === "all" || q.length > 0 || query.length > 0;
+  // Nothing to offer at all: no section (most new users have no terminal sessions).
+  if (!filtering && !rows.length && !elsewhere && !error && !legacy) return null;
+  if (legacy && !rows.length && !query) return null;
+
+  return (
+    <section className="ag-recent ag-native" aria-label="Earlier sessions">
+      <div className="ag-native__head">
+        <div className="ag-recent__label" title="Claude Code and Codex sessions started outside Melon. Pick one to carry on here.">
+          Earlier sessions
+        </div>
+        {!legacy && (
+          <div className="mln-segmented ag-native__scope" role="tablist" aria-label="Which folders">
+            {(
+              [
+                ["space", "This folder"],
+                ["all", "All folders"],
+              ] as const
+            ).map(([v, label]) => (
+              <button
+                key={v}
+                role="tab"
+                aria-selected={scope === v}
+                className={scope === v ? "is-on" : ""}
+                onClick={() => {
+                  if (scope === v) return;
+                  setRows([]);
+                  setHasMore(false);
+                  setConfirm(null);
+                  setRowError(null);
+                  setScope(v);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      <label className="ag-native__search">
+        <LineIcon name="search" size={13} />
+        <input
+          ref={searchRef}
+          value={query}
+          placeholder={scope === "all" ? "Search all sessions: title, folder, date, Claude or Codex" : "Search this folder's sessions"}
+          aria-label="Search earlier sessions"
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && query) {
+              e.preventDefault();
+              e.stopPropagation();
+              setQuery("");
+            } else if (e.key === "ArrowDown") {
+              e.preventDefault();
+              listRef.current?.querySelector<HTMLElement>("[data-row]")?.focus();
+            } else if (e.key === "Enter") {
+              const first = rowsRef.current.find((n) => rowAction(n).kind === "pick");
+              if (first && rowsRef.current[0] === first) pick(first);
+            }
+          }}
+        />
+        {query && (
+          <button className="ag-native__clear" aria-label="Clear search" onClick={() => setQuery("")}>
+            <LineIcon name="close" size={10} />
+          </button>
+        )}
+      </label>
+      <div className="ag-native__list" ref={listRef} onKeyDown={onListKey}>
+        {rows.map((n) => {
+          const key = sessionKey(n);
+          const act = rowAction(n);
+          const folder = rowFolder(n);
+          const meta =
+            act.kind === "blocked" ? act.short : act.kind === "moveToSpace" ? "Folder gone" : null;
+          return (
+            <div key={key} className="ag-native__item">
+              <button
+                data-row
+                className={`mln-listrow ag-recent__row${act.kind === "blocked" ? " is-blocked" : ""}`}
+                aria-disabled={act.kind === "blocked" || undefined}
+                disabled={picking !== null}
+                title={act.kind === "blocked" ? act.reason : `${n.sourceLabel ?? platformName(n.provider)} session in ${n.cwd}${n.firstPrompt && n.firstPrompt !== n.title ? `\n${n.firstPrompt}` : ""}`}
+                onClick={() => {
+                  if (act.kind === "blocked") setRowError({ key, text: act.reason });
+                  else if (act.kind === "moveToSpace") setConfirm(confirm === key ? null : key);
+                  else pick(n);
+                }}
+              >
+                <span className="ag-recent__logo">
+                  <PlatformLogo id={n.provider} size={14} />
+                </span>
+                <span className="ag-native__main">
+                  <span className="ag-recent__title">{n.title}</span>
+                  {folder && (
+                    <span className={`ag-native__folder${n.missing ? " is-gone" : ""}`}>
+                      <LineIcon name="folder" size={11} />
+                      <span className="ag-native__path">{folder}</span>
+                    </span>
+                  )}
+                </span>
+                <span className="ag-recent__meta">
+                  {picking === key ? (
+                    <Spinner size={10} />
+                  ) : meta ? (
+                    <span className={act.kind === "blocked" ? "ag-native__warn" : "ag-native__warn is-soft"}>{meta}</span>
+                  ) : (
+                    <>
+                      {n.sourceLabel ?? platformName(n.provider)}
+                      <span className="ag-recent__sep" aria-hidden>
+                        ·
+                      </span>
+                      {n.messageCount}
+                      {n.partial ? "+" : ""} message{n.messageCount === 1 && !n.partial ? "" : "s"}
+                    </>
+                  )}
+                </span>
+                <span className="ag-recent__time" title={new Date(n.updatedAt).toLocaleString()}>
+                  {relTime(n.updatedAt)}
+                </span>
+              </button>
+              {confirm === key && act.kind === "moveToSpace" && (
+                <div className="ag-native__confirm" role="group" aria-label="Carry on in this Space's folder">
+                  <span>{act.folder} no longer exists. Codex can carry this session on in this Space's folder instead.</span>
+                  <button className="mln-btn mln-btn--primary ag-native__go" disabled={picking !== null} onClick={() => pick(n, true)}>
+                    Carry on here
+                  </button>
+                  <button className="mln-btn ag-native__go" onClick={() => setConfirm(null)}>
+                    Cancel
+                  </button>
+                </div>
+              )}
+              {rowError?.key === key && (
+                <div className="ag-native__err" role="alert">
+                  {rowError.text}
+                </div>
+              )}
+            </div>
+          );
+        })}
+        {loading && !rows.length && (
+          <>
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="ag-native__skel">
+                <span className="mln-skeleton" style={{ width: 22, height: 22 }} />
+                <span className="mln-skeleton" style={{ flex: 1, height: 12 }} />
+              </div>
+            ))}
+          </>
+        )}
+        {!loading && !error && !rows.length && (
+          <div className="ag-native__empty">
+            {q
+              ? `No session matches "${q}"${scope === "space" ? " in this folder" : ""}.`
+              : scope === "space"
+                ? "No earlier sessions in this folder."
+                : "No Claude Code or Codex sessions on this machine yet."}
+            {scope === "space" && !legacy && (
+              <button className="ag-link" onClick={() => { setRows([]); setScope("all"); }}>
+                Look in all folders
+              </button>
+            )}
+          </div>
+        )}
+        {error && (
+          <div className="ag-native__empty" role="alert">
+            Couldn't list earlier sessions: {error}
+            <button className="ag-link" onClick={() => void load("reset")}>
+              Try again
+            </button>
+          </div>
+        )}
+        {hasMore && (
+          <button className="mln-listrow ag-recent__row ag-native__more" disabled={loading} onClick={() => void load("more")}>
+            {loading ? <Spinner size={10} /> : "Show more"}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
 export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const client = useClient();
   const { spaceId } = paneParams(props);
@@ -545,30 +857,6 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       .then(setRuns)
       .catch(() => {});
   }, [client, spaceId]);
-
-  // Claude Code / Codex sessions started outside Melon in this Space's folder, offered on the start screen to carry on
-  // here (T3's import). Looked up again whenever the start screen shows or the tab comes back to the front.
-  const [native, setNative] = useState<NativeSessionInfo[]>([]);
-  const [nativeAll, setNativeAll] = useState(false);
-  const [picking, setPicking] = useState<string | null>(null);
-  const refreshNative = useCallback(() => {
-    if (!spaceId) return;
-    client
-      .call("agents.nativeSessions", { spaceId })
-      .then(setNative)
-      .catch(() => {});
-  }, [client, spaceId]);
-  useEffect(() => {
-    if (!creating) return;
-    refreshNative();
-    const onFront = () => document.visibilityState === "visible" && refreshNative();
-    window.addEventListener("focus", onFront);
-    document.addEventListener("visibilitychange", onFront);
-    return () => {
-      window.removeEventListener("focus", onFront);
-      document.removeEventListener("visibilitychange", onFront);
-    };
-  }, [creating, refreshNative]);
 
   const refreshGit = useCallback(() => {
     if (!spaceId) return;
@@ -773,7 +1061,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       document.title = "Agent";
       return;
     }
-    document.title = current.title || "Agent";
+    document.title = agentTabTitle(current);
     let link = document.querySelector<HTMLLinkElement>("link#agent-favicon");
     if (!link) {
       link = document.createElement("link");
@@ -1625,6 +1913,12 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
               {STATE_META[state].label}
               {runningFor && <span className="ag-state__time">{runningFor}</span>}
             </span>
+            {runFolderNote(current) && (
+              <span className="ag-where" title={`This session runs in ${current.cwd}, the folder it was started in, not this Space's folder.`}>
+                <LineIcon name="folder" size={12} />
+                <span className="ag-where__text">{runFolderNote(current)}</span>
+              </span>
+            )}
             <span className="mln-bar__spacer" />
             <div className="ag-menuwrap">
               <button
@@ -1801,64 +2095,17 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                     ))}
                 </section>
               )}
-              {native.some((n) => !n.runId) && (
-                <section className="ag-recent" aria-label="Earlier sessions in this folder">
-                  <div className="ag-recent__label" title="Claude Code and Codex sessions started in this Space's folder outside Melon. Pick one to carry on here.">
-                    Earlier sessions in this folder
-                  </div>
-                  {native
-                    .filter((n) => !n.runId)
-                    .slice(0, nativeAll ? 50 : 5)
-                    .map((n) => (
-                      <button
-                        key={`${n.provider}:${n.sessionId}`}
-                        className="mln-listrow ag-recent__row"
-                        disabled={picking !== null}
-                        title={`${n.sourceLabel ?? platformName(n.provider)} session in ${n.cwd}`}
-                        onClick={() => {
-                          setPicking(n.sessionId);
-                          client
-                            .call("agents.importSession", { spaceId: spaceId!, provider: n.provider, sessionId: n.sessionId })
-                            .then(async ({ runId }) => {
-                              setRuns(await client.call("agents.list", { spaceId: spaceId! }));
-                              setActiveRun(runId);
-                              setCreating(false);
-                              stickToBottom.current = true;
-                              refreshNative();
-                              requestAnimationFrame(() => taRef.current?.focus());
-                            })
-                            .catch((e: unknown) => setAttachError(e instanceof Error ? e.message : String(e)))
-                            .finally(() => setPicking(null));
-                        }}
-                      >
-                        <span className="ag-recent__logo">
-                          <PlatformLogo id={n.provider} size={14} />
-                        </span>
-                        <span className="ag-recent__title">{n.title}</span>
-                        <span className="ag-recent__meta">
-                          {picking === n.sessionId ? (
-                            <Spinner size={10} />
-                          ) : (
-                            <>
-                              {n.sourceLabel ?? platformName(n.provider)}
-                              <span className="ag-recent__sep" aria-hidden>
-                                ·
-                              </span>
-                              {n.messageCount}
-                              {n.partial ? "+" : ""} message{n.messageCount === 1 && !n.partial ? "" : "s"}
-                            </>
-                          )}
-                        </span>
-                        <span className="ag-recent__time">{relTime(n.updatedAt)}</span>
-                      </button>
-                    ))}
-                  {!nativeAll && native.filter((n) => !n.runId).length > 5 && (
-                    <button className="mln-listrow ag-recent__row ag-native__more" onClick={() => setNativeAll(true)}>
-                      Show all {native.filter((n) => !n.runId).length}
-                    </button>
-                  )}
-                </section>
-              )}
+              <EarlierSessions
+                spaceId={spaceId}
+                active={creating}
+                onOpened={async (runId) => {
+                  setRuns(await client.call("agents.list", { spaceId: spaceId! }));
+                  setActiveRun(runId);
+                  setCreating(false);
+                  stickToBottom.current = true;
+                  requestAnimationFrame(() => taRef.current?.focus());
+                }}
+              />
             </div>
           </div>
         ) : (
@@ -3600,6 +3847,36 @@ const CSS = `
 .ag-recent__meta{display:inline-flex;align-items:center;gap:5px;color:var(--text-faint);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .ag-recent__sep{opacity:.7}
 .ag-native__more{color:var(--text-muted);justify-content:flex-start;padding-left:40px}
+.ag-native__head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:8px}
+.ag-native__head .ag-recent__label{padding-bottom:0}
+.ag-native__scope button{height:24px;padding:0 10px}
+.ag-native__search{display:flex;align-items:center;gap:7px;height:30px;margin:0 0 6px;padding:0 6px 0 10px;border-radius:8px;background:var(--bg-sunken);box-shadow:inset 0 0 0 1px var(--border-subtle);color:var(--text-faint);transition:box-shadow var(--dur) var(--ease)}
+.ag-native__search:focus-within{box-shadow:inset 0 0 0 1px var(--accent-line),0 0 0 2px var(--accent-line)}
+.ag-native__search input{flex:1;min-width:0;border:0;outline:none;background:transparent;color:var(--text);font:400 13px/1 var(--font-ui)}
+.ag-native__search input::placeholder{color:var(--text-faint)}
+.ag-native__clear{display:grid;place-items:center;width:26px;height:26px;border:0;border-radius:6px;background:transparent;color:var(--text-faint);cursor:default;transition:background var(--dur) var(--ease),color var(--dur) var(--ease)}
+.ag-native__clear:hover{background:var(--bg-hover);color:var(--text)}
+.ag-native__clear:focus-visible{outline:none;box-shadow:0 0 0 2px var(--accent-line)}
+.ag-native__list{display:flex;flex-direction:column;gap:1px}
+.ag-native__item{display:flex;flex-direction:column}
+.ag-native__main{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px}
+.ag-native__main .ag-recent__title{flex:0 1 auto}
+.ag-native__folder{display:inline-flex;align-items:center;gap:4px;min-width:0;flex:0 1000 auto;color:var(--text-faint);font-size:12px}
+.ag-native__folder svg{flex:none;align-self:center}
+.ag-native__folder.is-gone .ag-native__path{text-decoration:line-through}
+.ag-native__path{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}
+.ag-native__warn{color:var(--danger)}
+.ag-native__warn.is-soft{color:var(--warning)}
+.ag-recent__row.is-blocked .ag-recent__title{color:var(--text-muted)}
+.ag-native__confirm{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:2px 0 6px 40px;padding:8px 10px;border-radius:8px;background:var(--bg-raised);box-shadow:inset 0 0 0 1px var(--border-subtle);color:var(--text-muted);font-size:12px}
+.ag-native__confirm>span{flex:1 1 220px}
+.ag-native__go{height:26px}
+.ag-native__err{margin:2px 0 6px 40px;color:var(--danger);font-size:12px}
+.ag-native__empty{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 8px 4px;color:var(--text-faint);font-size:12px}
+.ag-native__skel{display:flex;align-items:center;gap:10px;height:34px;padding:0 8px}
+.ag-where{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:40%;padding:0 8px;height:22px;border-radius:6px;background:var(--bg-sunken);color:var(--text-muted);font-size:12px}
+.ag-where svg{flex:none}
+.ag-where__text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ag-recent__time{color:var(--text-faint);font-size:12px;font-variant-numeric:tabular-nums;min-width:56px;text-align:right;white-space:nowrap}
 .ag-setup{display:flex;flex-direction:column;gap:12px;padding:14px 16px;border-radius:14px;background:var(--bg-raised);box-shadow:inset 0 0 0 1px var(--border-subtle)}
 .ag-setup__row{display:flex;align-items:center;gap:12px}

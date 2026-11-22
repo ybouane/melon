@@ -260,6 +260,26 @@ export interface NativeSessionInfo {
   runId?: AgentRunId;
   /** The app that ran it, in words ("Claude Code", "Codex app", "VS Code", …). */
   sourceLabel?: string;
+  /** The first thing you asked, one line. */
+  firstPrompt?: string;
+  /** The folder it ran in, short ("~/Projects/foo", the home folder of the machine it's on). */
+  folder?: string;
+  /** It ran in the Space's folder (or below it). */
+  inSpace?: boolean;
+  /** Its folder no longer exists on that machine (unknown on a plain-SSH host: left out). */
+  missing?: boolean;
+  /** Already open in another Space as a Melon session (that Space's name): carry on there. */
+  openIn?: string;
+}
+
+/** A page of earlier sessions (`agents.searchSessions`). */
+export interface NativeSessionPage {
+  sessions: NativeSessionInfo[];
+  /** Another page follows (ask with `offset` = how many you have). */
+  hasMore: boolean;
+  /** Matches counted so far; the full count when `complete`. */
+  matched: number;
+  complete: boolean;
 }
 
 export interface AgentRun {
@@ -288,5 +308,13 @@ export interface AgentRun {
   /** Path to the persisted transcript (agents/<run>/transcript.jsonl). */
   transcriptPath: string;
   /** Picked up from a session started outside Melon: which one, and when. */
-  imported?: { provider: "claude" | "codex"; sessionId: string; at: number };
+  imported?: {
+    provider: "claude" | "codex";
+    sessionId: string;
+    at: number;
+    /** It runs in a folder outside the Space's: that folder, short ("~/Projects/other"). */
+    folder?: string;
+    /** Its own folder was gone, so it carries on in the Space's folder: where it ran before. */
+    movedFrom?: string;
+  };
 }

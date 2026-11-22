@@ -10,9 +10,10 @@
  *   Codex   <CODEX_HOME or ~/.codex>/sessions/YYYY/MM/DD/rollout-<time>-<thread id>.jsonl (+ session_index.jsonl names)
  */
 import { createReadStream } from "node:fs";
+import { statSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join, sep } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { createInterface } from "node:readline";
 
 export type NativeProvider = "claude" | "codex";
@@ -39,6 +40,8 @@ export interface NativeSession {
   partial?: boolean;
   /** The app that ran it, as the provider recorded it (Claude's `entrypoint`, Codex's `originator`). */
   source?: string;
+  /** The first thing you asked, one line (search matches it when a title replaced it). */
+  firstPrompt?: string;
 }
 
 /** The app a session came from, in words: Claude Code in a terminal, the Codex app, VS Code, another app on the SDK. */
@@ -69,6 +72,16 @@ export const MAX_MESSAGES = 200;
 const BIG_FILE_BYTES = 32 * 1024 * 1024;
 const HEAD_BYTES = 4 * 1024 * 1024;
 const TAIL_BYTES = 24 * 1024 * 1024;
+
+/** How much of a file is read: all of it up to `big` bytes, else its first `head` and last `tail` bytes. */
+export interface ReadWindow {
+  big: number;
+  head: number;
+  tail: number;
+}
+const FULL: ReadWindow = { big: BIG_FILE_BYTES, head: HEAD_BYTES, tail: TAIL_BYTES };
+/** Listing every session on the machine only needs who, where, when and a title: the first and last few hundred KB. */
+export const LIGHT: ReadWindow = { big: 512 * 1024, head: 256 * 1024, tail: 256 * 1024 };
 
 export const claudeHome = (env: NodeJS.ProcessEnv = process.env) => env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 export const codexHome = (env: NodeJS.ProcessEnv = process.env) => env.CODEX_HOME || join(homedir(), ".codex");
@@ -167,16 +180,16 @@ export interface ParsedSession {
 }
 
 /** Every record of a session file, or for a big one its first few MB and its last ones (middle skipped). */
-async function* records(path: string, s: ParsedSession): AsyncGenerator<Record<string, unknown>> {
+async function* records(path: string, s: ParsedSession, w: ReadWindow): AsyncGenerator<Record<string, unknown>> {
   const size = (await stat(path)).size;
-  if (size <= BIG_FILE_BYTES) {
+  if (size <= w.big) {
     yield* lines(path);
     return;
   }
   s.partial = true;
-  yield* lines(path, 0, HEAD_BYTES);
+  yield* lines(path, 0, w.head);
   yield { type: "__gap__" };
-  yield* lines(path, Math.max(HEAD_BYTES, size - TAIL_BYTES));
+  yield* lines(path, Math.max(w.head, size - w.tail));
 }
 
 const GAP = (s: ParsedSession) => s.messages.push({ role: "system", text: "Earlier messages aren't shown here. The agent still has the whole conversation." });
@@ -188,11 +201,11 @@ function push(out: NativeMessage[], m: NativeMessage): void {
   else out.push(m);
 }
 
-export async function parseClaude(path: string): Promise<ParsedSession> {
+export async function parseClaude(path: string, w: ReadWindow = FULL): Promise<ParsedSession> {
   const s: ParsedSession = { messages: [] };
   let aiTitle: string | undefined;
   let customTitle: string | undefined;
-  for await (const r of records(path, s)) {
+  for await (const r of records(path, s, w)) {
     const type = str(r.type);
     if (type === "__gap__") {
       GAP(s);
@@ -229,10 +242,10 @@ export async function parseClaude(path: string): Promise<ParsedSession> {
   return s;
 }
 
-export async function parseCodex(path: string): Promise<ParsedSession> {
+export async function parseCodex(path: string, w: ReadWindow = FULL): Promise<ParsedSession> {
   const s: ParsedSession = { messages: [] };
   const fallback: NativeMessage[] = []; // older rollouts: event_msg user_message / agent_message
-  for await (const r of records(path, s)) {
+  for await (const r of records(path, s, w)) {
     const type = str(r.type);
     if (type === "__gap__") {
       GAP(s);
@@ -352,8 +365,48 @@ async function codexFiles(since: number, env: NodeJS.ProcessEnv): Promise<string
   return out;
 }
 
-/** What each file held when last read, keyed by path and checked against its size and mtime. */
-const scanned = new Map<string, { mtime: number; size: number; session: NativeSession | null }>();
+/** What each file held when last read, keyed by path and checked against its size and mtime. `light` = read as its
+ *  head and tail only (an all-folders listing), so its message count covers only those. */
+const scanned = new Map<string, { mtime: number; size: number; light: boolean; session: NativeSession | null }>();
+
+/** The listing entry for a parsed file, or null when it isn't a conversation to offer. */
+function toSession(provider: NativeProvider, path: string, p: ParsedSession, st: { mtimeMs: number; birthtimeMs: number }): NativeSession | null {
+  if (p.subagent || p.automation || !p.sessionId || !p.cwd || !p.messages.some((m) => m.role === "user")) return null;
+  const first = p.messages.find((m) => m.role === "user")?.text.split("\n")[0]?.slice(0, 200);
+  return {
+    provider,
+    sessionId: p.sessionId,
+    path,
+    cwd: p.cwd,
+    title: p.title || "Untitled session",
+    ...(p.model ? { model: p.model } : {}),
+    startedAt: p.startedAt ?? st.birthtimeMs,
+    updatedAt: Math.max(p.updatedAt ?? 0, st.mtimeMs),
+    messageCount: p.messages.filter((m) => m.role !== "system").length,
+    ...(p.partial ? { partial: true } : {}),
+    ...(p.source ? { source: p.source } : {}),
+    ...(first ? { firstPrompt: first } : {}),
+  };
+}
+
+/** A file's session, from the cache when the file hasn't changed. `light` reads only its head and tail; a cached full
+ *  read always serves, a cached light one serves only a light request. */
+async function summarize(provider: NativeProvider, path: string, light: boolean): Promise<NativeSession | null> {
+  try {
+    const st = await stat(path);
+    const hit = scanned.get(path);
+    if (hit && hit.mtime === st.mtimeMs && hit.size === st.size && (light || !hit.light)) return hit.session;
+    const w = light ? LIGHT : FULL;
+    const p = provider === "claude" ? await parseClaude(path, w) : await parseCodex(path, w);
+    // A head with no cwd in it (a huge first record): the project folder's name still says where it ran.
+    if (!p.cwd && provider === "claude") p.cwd = decodeClaudeSlug(basename(dirname(path)), isDirSync);
+    const session = toSession(provider, path, p, st);
+    scanned.set(path, { mtime: st.mtimeMs, size: st.size, light: light && st.size > w.big, session });
+    return session;
+  } catch {
+    return null; // unreadable or mid-rotation: skip it
+  }
+}
 
 export interface ScanOptions {
   /** Folders whose sessions to list (a Space's root): a session counts when its cwd is one of them or inside. */
@@ -366,66 +419,272 @@ export interface ScanOptions {
   providers?: NativeProvider[];
 }
 
-/** Sessions found on disk for these folders, newest first. Sessions with nothing you typed are left out. */
-export async function scanNativeSessions(opts: ScanOptions): Promise<NativeSession[]> {
-  const env = opts.env ?? process.env;
-  const since = Date.now() - (opts.sinceMs ?? RECENT_MS);
-  const want = new Set(opts.providers ?? ["claude", "codex"]);
-  const found: NativeSession[] = [];
-  const inRoots = (cwd: string) => opts.roots.some((r) => (opts.exact ? cwd.replace(/\/+$/, "") === r.replace(/\/+$/, "") : within(cwd, r)));
-  const add = async (provider: NativeProvider, path: string, names?: Map<string, string>) => {
-    try {
-      const st0 = await stat(path);
-      const hit = scanned.get(path);
-      if (hit && hit.mtime === st0.mtimeMs && hit.size === st0.size) {
-        if (hit.session && inRoots(hit.session.cwd))
-          found.push({ ...hit.session, title: names?.get(hit.session.sessionId) || hit.session.title });
-        return;
-      }
-      const remember = (session: NativeSession | null) => scanned.set(path, { mtime: st0.mtimeMs, size: st0.size, session });
-      // A rollout opens with its session_meta: its cwd rules a file out without reading the rest.
-      if (provider === "codex") {
-        for await (const r of lines(path)) {
-          const cwd = str(obj(r.payload).cwd);
-          if (r.type === "session_meta" && cwd && !inRoots(cwd)) return;
-          if (r.type === "session_meta" && obj(r.payload).thread_source === "automation") return remember(null);
-          break;
-        }
-      }
-      const p = provider === "claude" ? await parseClaude(path) : await parseCodex(path);
-      if (p.subagent || p.automation || !p.sessionId || !p.cwd || !p.messages.some((m) => m.role === "user")) return remember(null);
-      const st = st0;
-      const session: NativeSession = {
-        provider,
-        sessionId: p.sessionId,
-        path,
-        cwd: p.cwd,
-        title: names?.get(p.sessionId) || p.title || "Untitled session",
-        ...(p.model ? { model: p.model } : {}),
-        startedAt: p.startedAt ?? st.birthtimeMs,
-        updatedAt: Math.max(p.updatedAt ?? 0, st.mtimeMs),
-        messageCount: p.messages.filter((m) => m.role !== "system").length,
-        ...(p.partial ? { partial: true } : {}),
-        ...(p.source ? { source: p.source } : {}),
-      };
-      remember(session);
-      if (inRoots(session.cwd)) found.push(session);
-    } catch {
-      // unreadable or mid-rotation: skip it
-    }
-  };
-  if (want.has("claude")) for (const f of await claudeFiles(opts.roots, since, env, Boolean(opts.exact))) await add("claude", f);
-  if (want.has("codex")) {
-    const names = await codexNames(env);
-    for (const f of await codexFiles(since, env)) await add("codex", f, names);
-  }
-  // One entry per session (Codex can leave several rollouts for a thread): the newest file wins.
+/** True when `cwd` belongs to these roots (`exact`: is one of them). */
+export function inRoots(cwd: string, roots: string[], exact = false): boolean {
+  const c = cwd.replace(/\/+$/, "");
+  return roots.some((r) => (exact ? c === r.replace(/\/+$/, "") : within(c, r)));
+}
+
+/** One entry per session (Codex can leave several rollouts for a thread): the newest file wins. */
+function dedupe(found: NativeSession[]): NativeSession[] {
   const byId = new Map<string, NativeSession>();
   for (const s of found) {
     const k = `${s.provider}:${s.sessionId}`;
     if ((byId.get(k)?.updatedAt ?? -1) < s.updatedAt) byId.set(k, s);
   }
   return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+/** Sessions found on disk for these folders, newest first. Sessions with nothing you typed are left out. */
+export async function scanNativeSessions(opts: ScanOptions): Promise<NativeSession[]> {
+  const env = opts.env ?? process.env;
+  const since = Date.now() - (opts.sinceMs ?? RECENT_MS);
+  const want = new Set(opts.providers ?? ["claude", "codex"]);
+  const found: NativeSession[] = [];
+  const mine = (cwd: string) => inRoots(cwd, opts.roots, opts.exact);
+  if (want.has("claude"))
+    for (const f of await claudeFiles(opts.roots, since, env, Boolean(opts.exact))) {
+      const s = await summarize("claude", f, false);
+      if (s && mine(s.cwd)) found.push(s);
+    }
+  if (want.has("codex")) {
+    const names = await codexNames(env);
+    for (const f of await codexFiles(since, env)) {
+      // A rollout opens with its session_meta: its cwd rules a file out without reading the rest.
+      const cwd = await codexCwd(f);
+      if (cwd !== undefined && !mine(cwd)) continue;
+      const s = await summarize("codex", f, false);
+      if (s && mine(s.cwd)) found.push({ ...s, title: names.get(s.sessionId) || s.title });
+    }
+  }
+  return dedupe(found);
+}
+
+/** A rollout's cwd from its first line (its session_meta), without reading the rest; undefined when it doesn't say. */
+async function codexCwd(path: string): Promise<string | undefined> {
+  const hit = scanned.get(path);
+  if (hit?.session) return hit.session.cwd;
+  try {
+    for await (const r of lines(path)) return r.type === "session_meta" ? str(obj(r.payload).cwd) : undefined;
+  } catch {
+    // unreadable: the full read will say
+  }
+  return undefined;
+}
+
+// ── Every folder's sessions (the agent tool's "All folders") ─────────────────────────────────────────────────────
+
+const isDirSync = (p: string): boolean => {
+  try {
+    return statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * The folder a Claude project directory is named after. Claude turns every character that isn't a letter or digit
+ * into "-", so "-Users-me-my-app" may be /Users/me/my-app or /Users/me/my/app: the disk decides, trying the longest
+ * names first. "--" is a "/." (a hidden folder). Undefined when no folder on disk matches (it was moved or deleted).
+ */
+export function decodeClaudeSlug(slug: string, isDir: (p: string) => boolean = isDirSync): string | undefined {
+  if (!slug.startsWith("-")) return undefined;
+  const parts = slug.slice(1).split("-");
+  let budget = 4000;
+  const seps = ["-", ".", "_", " "];
+  const walk = (i: number, base: string): string | undefined => {
+    if (i >= parts.length) return base || "/";
+    // "" = a "." or "_" that began this name (the "-" before it was the "/").
+    let lead = "";
+    let k = i;
+    while (k < parts.length && parts[k] === "") {
+      lead += ".";
+      k++;
+    }
+    for (let j = parts.length; j > k; j--) {
+      const words = parts.slice(k, j);
+      if (words.some((w) => w === "")) continue;
+      for (const sep of words.length > 1 ? seps : ["-"]) {
+        if (--budget < 0) return undefined;
+        const leads = lead ? [lead, "_".repeat(lead.length)] : [""];
+        for (const l of leads) {
+          const path = `${base}/${l}${words.join(sep)}`;
+          if (!isDir(path)) continue;
+          const rest = walk(j, path);
+          if (rest) return rest;
+        }
+      }
+    }
+    return undefined;
+  };
+  return walk(0, "");
+}
+
+/** `path` with the home folder written as "~" (how a row names a folder outside the Space). */
+export function shortenHome(path: string, home: string = homedir()): string {
+  const h = home.replace(/\/+$/, "");
+  if (h && (path === h || path.startsWith(h + "/"))) return "~" + path.slice(h.length);
+  return path;
+}
+
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+const ymd = (t: number) => {
+  const d = new Date(t);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+/** The words a search matches a session on: its title and first prompt, folder, provider and app, model, and dates
+ *  (2026-11-03, "november", "nov 2026"). */
+export function searchText(s: NativeSession, home?: string): string {
+  const days = [...new Set([s.updatedAt, s.startedAt].filter(Boolean))];
+  return [
+    s.title,
+    s.firstPrompt ?? "",
+    s.cwd,
+    shortenHome(s.cwd, home),
+    s.provider,
+    s.provider === "claude" ? "claude code" : "codex openai",
+    sourceLabel(s.provider, s.source),
+    s.model ?? "",
+    ...days.flatMap((t) => {
+      const m = MONTHS[new Date(t).getMonth()]!;
+      return [ymd(t), `${m} ${m.slice(0, 3)} ${new Date(t).getFullYear()}`];
+    }),
+  ]
+    .join("\n")
+    .toLowerCase();
+}
+
+/** Every word of `query` appears in the session's search text (case-insensitive). An empty query matches all. */
+export function matchesQuery(s: NativeSession, query: string | undefined, home?: string): boolean {
+  const words = (query ?? "").toLowerCase().split(/\s+/).filter(Boolean).slice(0, 12);
+  if (!words.length) return true;
+  const hay = searchText(s, home);
+  return words.every((w) => hay.includes(w));
+}
+
+interface SessionFile {
+  provider: NativeProvider;
+  path: string;
+  mtime: number;
+}
+
+/** Every session file on the machine, newest first. Only directory listings and stats: nothing is read. Listed again
+ *  at most every few seconds, so typing a search doesn't re-walk the disk per key. */
+const listings = new Map<string, { at: number; p: Promise<SessionFile[]> }>();
+const LISTING_TTL_MS = 5_000;
+
+async function statFiles(provider: NativeProvider, paths: string[], since: number): Promise<SessionFile[]> {
+  const out: SessionFile[] = [];
+  for (let i = 0; i < paths.length; i += 64) {
+    const batch = await Promise.all(paths.slice(i, i + 64).map(async (path) => ({ path, st: await recentFile(path, since) })));
+    for (const { path, st } of batch) if (st) out.push({ provider, path, mtime: st.mtime });
+  }
+  return out;
+}
+
+async function listAllFiles(env: NodeJS.ProcessEnv, since: number): Promise<SessionFile[]> {
+  const cbase = join(claudeHome(env), "projects");
+  const claude: string[] = [];
+  for (const dir of await listDir(cbase)) {
+    if (dir.startsWith(".")) continue;
+    for (const f of await listDir(join(cbase, dir))) if (f.endsWith(".jsonl")) claude.push(join(cbase, dir, f));
+  }
+  const xbase = join(codexHome(env), "sessions");
+  const codex: string[] = [];
+  const digits = (n: number) => (x: string) => new RegExp(`^\\d{${n}}$`).test(x);
+  for (const y of (await listDir(xbase)).filter(digits(4)))
+    for (const m of (await listDir(join(xbase, y))).filter(digits(2)))
+      for (const d of (await listDir(join(xbase, y, m))).filter(digits(2)))
+        for (const f of await listDir(join(xbase, y, m, d))) if (/^rollout-.*\.jsonl$/.test(f)) codex.push(join(xbase, y, m, d, f));
+  const all = [...(await statFiles("claude", claude, since)), ...(await statFiles("codex", codex, since))];
+  return all.sort((a, b) => b.mtime - a.mtime);
+}
+
+function listing(env: NodeJS.ProcessEnv, since: number): Promise<SessionFile[]> {
+  const key = `${claudeHome(env)}\0${codexHome(env)}\0${since ? Math.floor(since / 60_000) : 0}`;
+  const hit = listings.get(key);
+  if (hit && Date.now() - hit.at < LISTING_TTL_MS) return hit.p;
+  const p = listAllFiles(env, since);
+  listings.set(key, { at: Date.now(), p });
+  p.catch(() => listings.delete(key));
+  return p;
+}
+
+/** Codex's thread names, read again only when session_index.jsonl changes. */
+const nameCache = new Map<string, { mtime: number; size: number; names: Map<string, string> }>();
+async function codexNamesCached(env: NodeJS.ProcessEnv): Promise<Map<string, string>> {
+  const path = join(codexHome(env), "session_index.jsonl");
+  try {
+    const st = await stat(path);
+    const hit = nameCache.get(path);
+    if (hit && hit.mtime === st.mtimeMs && hit.size === st.size) return hit.names;
+    const names = await codexNames(env);
+    nameCache.set(path, { mtime: st.mtimeMs, size: st.size, names });
+    return names;
+  } catch {
+    return new Map();
+  }
+}
+
+export interface FindOptions {
+  env?: NodeJS.ProcessEnv;
+  providers?: NativeProvider[];
+  /** Words that must all appear in the session's title, first prompt, folder, provider or date. */
+  query?: string;
+  offset?: number;
+  limit?: number;
+  /** Leave a session out before it counts toward the page (e.g. ones Melon already has open). */
+  filter?: (s: NativeSession) => boolean;
+  /** Only files changed in this window; omitted = every session on disk. */
+  sinceMs?: number;
+  /** The home folder search matches "~/…" against (the scanned machine's). */
+  home?: string;
+}
+
+export interface FindResult {
+  sessions: NativeSession[];
+  /** Another page exists. */
+  hasMore: boolean;
+  /** Every file was looked at: `matched` is the full count. */
+  complete: boolean;
+  /** Sessions matched so far (all of them when `complete`). */
+  matched: number;
+}
+
+/**
+ * Sessions from every folder, newest first, a page at a time. Files are listed by mtime (no reads), then read
+ * lazily — only their first and last few hundred KB, cached by mtime — just far enough to fill the requested page,
+ * so the first page of thousands of sessions costs a handful of reads and a search stops at the page it needs.
+ */
+export async function findNativeSessions(opts: FindOptions = {}): Promise<FindResult> {
+  const env = opts.env ?? process.env;
+  const offset = Math.max(0, opts.offset ?? 0);
+  const limit = Math.max(1, opts.limit ?? 50);
+  const want = new Set(opts.providers ?? ["claude", "codex"]);
+  const files = (await listing(env, opts.sinceMs ? Date.now() - opts.sinceMs : 0)).filter((f) => want.has(f.provider));
+  const names = want.has("codex") ? await codexNamesCached(env) : new Map<string, string>();
+  const seen = new Set<string>();
+  const out: NativeSession[] = [];
+  const BATCH = 8;
+  let i = 0;
+  for (; i < files.length && out.length <= offset + limit; i += BATCH) {
+    const batch = files.slice(i, i + BATCH);
+    const parsed = await Promise.all(batch.map((f) => summarize(f.provider, f.path, true)));
+    for (const s0 of parsed) {
+      if (!s0) continue;
+      const s = s0.provider === "codex" ? { ...s0, title: names.get(s0.sessionId) || s0.title } : s0;
+      const k = `${s.provider}:${s.sessionId}`;
+      if (seen.has(k)) continue; // an older rollout of a thread already listed
+      seen.add(k);
+      if (opts.filter && !opts.filter(s)) continue;
+      if (!matchesQuery(s, opts.query, opts.home)) continue;
+      out.push(s);
+    }
+  }
+  const complete = i >= files.length;
+  // Files are in mtime order, so the list is already newest first; a session's own last timestamp can differ slightly.
+  return { sessions: out.slice(offset, offset + limit), hasMore: out.length > offset + limit, complete, matched: out.length };
 }
 
 /**
