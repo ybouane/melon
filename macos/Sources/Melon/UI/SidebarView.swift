@@ -313,10 +313,16 @@ struct SidebarView: View {
                 }
                 .frame(height: height)
                 .scrollDisabled(natural <= maxHeight)
-            } else if pinDropTargeted {
-                Text("Drop to pin").font(.system(size: 11))
+            } else {
+                // No Favorites yet: a thin strip at the top still takes a dragged tab, and opens into a target with a
+                // hint while one is over it (the zone would otherwise have no height to drop on).
+                Text(pinDropTargeted ? "Drop to add to Favorites" : "")
+                    .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(Theme.frameTextMuted(spaceAccent))
-                    .frame(maxWidth: .infinity).frame(height: 30)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: pinDropTargeted ? 44 : 12)
+                    .contentShape(Rectangle())
+                    .accessibilityHidden(!pinDropTargeted)
             }
         }
         // The grid keeps the tab list's 8-point margin, so the tiles' edges line up with the rows' pills.
