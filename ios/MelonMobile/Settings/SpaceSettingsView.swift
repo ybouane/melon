@@ -1,0 +1,185 @@
+import SwiftUI
+import MelonKit
+
+/// One synced Space's settings: what it is, where it runs, how this phone is connected to it, and who may open it.
+/// App-wide things (account, servers, browsing, privacy) stay in Settings.
+struct SpaceSettingsView: View {
+    let spaceId: String
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let space = model.directory.space(id: spaceId) {
+                    form(space)
+                } else {
+                    ContentUnavailableView("Space Not Synced", systemImage: "rectangle.stack.badge.minus",
+                                           description: Text("This Space is no longer synced to this phone."))
+                }
+            }
+            .navigationTitle("Space Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+    }
+
+    private func form(_ space: SyncedSpace) -> some View {
+        let place = model.directory.place(of: space)
+        let status = model.directory.status(for: spaceId)
+        let owner = model.directory.ownerName(of: space)
+        let hasServer = space.environment != .none || space.onRemoteServer
+        return Form {
+            identity(space, owner: owner)
+
+            Section {
+                LabeledContent {
+                    Text(place.subject).foregroundStyle(.secondary)
+                } label: {
+                    Label("Runs On", systemImage: place.isServer ? "server.rack" : "desktopcomputer")
+                }
+                if space.onRemoteServer, let host = SpacePlace.displayName(space.hostLabel), host != place.subject {
+                    LabeledContent {
+                        Text(host).foregroundStyle(.secondary)
+                    } label: {
+                        Label("SSH Host", systemImage: "terminal")
+                    }
+                }
+                if space.onRemoteServer, let owner {
+                    LabeledContent {
+                        Text(owner).foregroundStyle(.secondary)
+                    } label: {
+                        Label("Set Up From", systemImage: "laptopcomputer")
+                    }
+                }
+            } header: {
+                Text("Location")
+            } footer: {
+                if !hasServer {
+                    Text("This Space has no folder or server: its web tabs sync, but it has no terminals, agents or files.")
+                }
+            }
+
+            if hasServer {
+                Section {
+                    LabeledContent("Status") { ConnectionStatusLabel(status: status, font: .body) }
+                    if case .offline(let why) = status, !why.isEmpty {
+                        Text(why).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if status != .notShared, status != .connecting {
+                        Button {
+                            Task {
+                                await model.directory.reconnectAll()
+                                // A Space never connected has no link to re-probe yet: open one.
+                                _ = try? await model.directory.session(for: spaceId)
+                            }
+                        } label: {
+                            Label(EnvironmentStatusText.connectTitle(status), systemImage: "arrow.clockwise")
+                        }
+                    }
+                    if let server = pairedServer(space) {
+                        NavigationLink { ServerDetailView(serverId: server.id) } label: {
+                            Label("Server Details", systemImage: "info.circle")
+                        }
+                    }
+                } header: {
+                    Text("Connection")
+                } footer: {
+                    Text(connectionFooter(status, place: place))
+                }
+            }
+
+            if !space.isDetached, hasServer {
+                Section {
+                    Toggle(isOn: Binding(get: { space.availableOnAllDevices },
+                                         set: { model.directory.setAvailableOnAllDevices(spaceId: spaceId, $0) })) {
+                        Label("Available on All My Devices", systemImage: "laptopcomputer.and.iphone")
+                    }
+                } header: {
+                    Text("Access")
+                } footer: {
+                    Text(space.availableOnAllDevices
+                         ? "Any device signed in to your Melon account can open this Space's terminals, agents and files. Turning this off signs out the devices that were let in this way."
+                         : "Only devices given access to this Space can open its terminals, agents and files.")
+                }
+            }
+
+            Section {
+                if space.isDetached {
+                    Label("No longer synced — kept as a copy", systemImage: "link.badge.plus")
+                } else {
+                    LabeledContent {
+                        Text(syncSummary).foregroundStyle(.secondary)
+                    } label: {
+                        Label("Synced", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                }
+            } header: {
+                Text("Sync")
+            } footer: {
+                Text(space.isDetached
+                     ? "Its owner stopped syncing this Space and kept the copies. This one no longer updates."
+                     : "To stop syncing this Space, turn on Don't Sync This Space in its settings on \(owner ?? "the computer that owns it").")
+            }
+        }
+    }
+
+    /// The Space as its owner set it up: icon, name, color. Edited on the computer that owns it.
+    private func identity(_ space: SyncedSpace, owner: String?) -> some View {
+        let theme = model.theme(for: spaceId)
+        return Section {
+            HStack(spacing: 14) {
+                SpaceIcon(icon: space.icon, name: space.name, size: 24)
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
+                    .background(theme.accent.gradient, in: .rect(cornerRadius: 14, style: .continuous))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(space.name).font(.title3.weight(.semibold))
+                    Text(model.directory.place(of: space).title).font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 4)
+            .accessibilityElement(children: .combine)
+        } footer: {
+            Text("The name, icon and color are set on \(owner ?? "the computer that owns this Space").")
+        }
+    }
+
+    private func pairedServer(_ space: SyncedSpace) -> PairedServer? {
+        let servers = ServerList.servers(model)
+        if let id = space.serverId { return servers.first { $0.id == id } }
+        // A record that doesn't name its server yet: the paired server that lists this Space.
+        return servers.first { $0.spaceIds.contains(space.id) }
+    }
+
+    private func connectionFooter(_ s: EnvironmentStatus, place: SpacePlace) -> String {
+        switch s {
+        case .notShared: "This phone can't open \(place.subject)'s terminals, agents or files for this Space. Turn on Available on All My Devices, or give this phone access from the computer that owns it."
+        case .waitingForServer: "This Space's record doesn't name its server yet. It connects once its owner computer syncs again."
+        case .requestingAccess: "Waiting for another of your devices to let this phone in."
+        case .revoked: "Access to this Space was removed on its server."
+        case .keyChanged: "The server answered with a different identity. Check the server, then pair again."
+        case .needsPairing: "Pair this phone with the server again."
+        case .connected(let route): route == .direct ? "Connected over your local network." : "Connected through the server's tunnel, end-to-end encrypted."
+        case .offline, .notConnected, .connecting: "Terminals, agents and files run on \(place.subject). The phone connects when you open one."
+        }
+    }
+
+    private var syncSummary: String {
+        switch model.directory.syncStatus {
+        case .off: "Off"
+        case .syncing: "Syncing…"
+        case .upToDate(let at): "Up to date · \(RelativeTime.string(at))"
+        case .offline: "Offline"
+        case .failed: "Problem"
+        case .locked: "Needs approval"
+        }
+    }
+}
+
+#Preview("Space Settings") {
+    let model = AppModel(services: nil, directory: DemoSpaceDirectory(), phone: PhoneStore(empty: true), isDemo: true)
+    return SpaceSettingsView(spaceId: "server").environment(model)
+}

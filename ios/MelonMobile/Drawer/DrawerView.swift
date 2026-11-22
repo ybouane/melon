@@ -36,6 +36,10 @@ struct DrawerView: View {
                 .environment(\.colorScheme, theme.colorScheme)
         }
         .onChange(of: model.selectedSpaceId) { if model.isDrawerPresented { Haptics.select() } }
+        // Fold choices of Spaces that stopped syncing go too, once the list is current.
+        .onChange(of: model.directory.spaces.map(\.id), initial: true) { _, ids in
+            if case .upToDate = model.directory.syncStatus { model.folds.prune(keepingSpaces: Set(ids)) }
+        }
     }
 
     /// The paged view writes its previous page back when its pages change or the drawer goes away (a New Tab in
@@ -164,7 +168,6 @@ private struct RestingOffset: ViewModifier, Animatable {
 private struct SpacePage: View {
     let spaceId: String
     @Environment(AppModel.self) private var model
-    @State private var collapsed: Set<String>? = nil
     @State private var splitPicker: String?
 
     var body: some View {
@@ -187,6 +190,14 @@ private struct SpacePage: View {
         }
         .scrollIndicators(.hidden)
         .refreshable { await model.directory.refresh() }
+        .onChange(of: model.directory.folders(in: spaceId).map(\.id), initial: true) { _, ids in pruneFolds(ids) }
+    }
+
+    /// Forgets this phone's fold choices for folders deleted elsewhere, once the Space's list is known to be current
+    /// (never from a cache still loading, which would forget them all).
+    private func pruneFolds(_ ids: [String]) {
+        guard case .upToDate = model.directory.syncStatus, model.directory.space(id: spaceId) != nil else { return }
+        model.folds.prune(spaceId: spaceId, keepingFolders: Set(ids))
     }
 
     // MARK: This Phone
@@ -290,14 +301,11 @@ private struct SpacePage: View {
         }
     }
 
-    private func isCollapsed(_ f: SyncedFolder) -> Bool {
-        collapsed.map { $0.contains(f.id) } ?? f.collapsed
-    }
+    /// Folded or not as last left on this phone; a folder never toggled here shows as the desktop has it.
+    private func isCollapsed(_ f: SyncedFolder) -> Bool { model.folds.isCollapsed(f) }
 
     private func toggle(_ f: SyncedFolder) {
-        var set = collapsed ?? Set(model.directory.folders(in: spaceId).filter(\.collapsed).map(\.id))
-        if set.contains(f.id) { set.remove(f.id) } else { set.insert(f.id) }
-        withAnimation(.snappy) { collapsed = set }
+        withAnimation(.snappy) { model.folds.toggle(f) }
     }
 
     private func rows(_ rows: [DrawerSections.Row], depth: Int) -> AnyView {
@@ -329,29 +337,40 @@ private struct SpaceHeader: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(model.name(for: spaceId))
-                    .font(.title2.bold())
-                    .lineLimit(2)
-                if let subtitle {
-                    HStack(spacing: 6) {
-                        Text(subtitle)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .layoutPriority(status == nil ? 1 : 0)
-                        if let status {
-                            Text("·").foregroundStyle(.tertiary)
-                            ConnectionStatusLabel(status: status)
-                                .layoutPriority(1)
-                        }
-                    }
-                    .font(.caption)
-                }
+            if model.directory.space(id: spaceId) != nil {
+                // A synced Space's name opens its settings (where it runs, its connection, who may open it).
+                Button { model.sheet = .spaceSettings(spaceId) } label: { titleBlock.contentShape(.rect) }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens Space Settings")
+            } else {
+                titleBlock
             }
-            .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
             SpaceMenu(spaceId: spaceId)
         }
+    }
+
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(model.name(for: spaceId))
+                .font(.title2.bold())
+                .lineLimit(2)
+            if let subtitle {
+                HStack(spacing: 6) {
+                    Text(subtitle)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .layoutPriority(status == nil ? 1 : 0)
+                    if let status {
+                        Text("·").foregroundStyle(.tertiary)
+                        ConnectionStatusLabel(status: status)
+                            .layoutPriority(1)
+                    }
+                }
+                .font(.caption)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private var subtitle: String? {
@@ -402,6 +421,8 @@ enum EnvironmentStatusText {
     }
 }
 
+/// The Space's ⋯ menu: quick actions only. Where the Space runs, its connection and who may open it live in Space
+/// Settings; the account, servers and browsing options in Settings.
 struct SpaceMenu: View {
     let spaceId: String
     @Environment(AppModel.self) private var model
@@ -409,35 +430,21 @@ struct SpaceMenu: View {
     var body: some View {
         Menu {
             Section {
-                accountItem
-            }
-            if let space = model.directory.space(id: spaceId) {
-                Section("This Space") {
-                    if space.isDetached {
-                        // Its owner stopped syncing it and kept the copies: this one no longer updates.
-                        Label("No longer synced — kept as a copy", systemImage: "link.badge.plus")
-                    }
-                    // Where it runs, how this phone is connected to it, who may open it, then the way to (re)connect.
-                    let place = model.directory.place(of: space)
-                    let status = model.directory.status(for: spaceId)
-                    Label(place.title, systemImage: place.isServer ? "server.rack" : "desktopcomputer")
-                    Label([EnvironmentStatusText.short(status), EnvironmentStatusText.route(status)].compactMap { $0 }.joined(separator: " · "),
-                          systemImage: statusSymbol)
-                    if !space.isDetached, space.environment != .none || space.onRemoteServer {
-                        // Any device signed in to the account opens this Space's terminals, agents and files directly.
-                        // Switching it off here signs out the devices that were let in that way.
-                        Toggle(isOn: Binding(get: { space.availableOnAllDevices },
-                                             set: { model.directory.setAvailableOnAllDevices(spaceId: spaceId, $0) })) {
-                            Label("Available on all my devices", systemImage: "laptopcomputer.and.iphone")
-                        }
-                    }
-                    if space.environment != .none || space.onRemoteServer, status != .notShared {
-                        Button(EnvironmentStatusText.connectTitle(status), systemImage: "arrow.clockwise") {
-                            Task {
-                                await model.directory.reconnectAll()
-                                // A Space never connected has no link to re-probe yet: open one.
-                                _ = try? await model.directory.session(for: spaceId)
-                            }
+                Button("New Tab", systemImage: "plus") {
+                    model.selectedSpaceId = spaceId
+                    model.isDrawerPresented = false
+                    model.goHome()
+                }
+                if model.spaceHasTools(spaceId) {
+                    Button("New Terminal", systemImage: ToolKind.terminal.symbol) { model.openNewTool(.terminal, in: spaceId) }
+                    Button("New Agent Session", systemImage: ToolKind.agents.symbol) { model.openNewTool(.agents, in: spaceId) }
+                }
+                if let title = connectTitle {
+                    Button(title, systemImage: "arrow.clockwise") {
+                        Task {
+                            await model.directory.reconnectAll()
+                            // A Space never connected has no link to re-probe yet: open one.
+                            _ = try? await model.directory.session(for: spaceId)
                         }
                     }
                 }
@@ -464,7 +471,11 @@ struct SpaceMenu: View {
                 }
             }
             Section {
-                Button("Settings", systemImage: "gearshape") { model.sheet = .settings }
+                if model.directory.space(id: spaceId) != nil {
+                    Button("Space Settings…", systemImage: "slider.horizontal.3") { model.sheet = .spaceSettings(spaceId) }
+                }
+                signInItem
+                Button("Settings…", systemImage: "gearshape") { model.sheet = .settings }
             }
         } label: {
             Image(systemName: "ellipsis")
@@ -477,28 +488,25 @@ struct SpaceMenu: View {
         .accessibilityLabel("\(model.name(for: spaceId)) options")
     }
 
-    @ViewBuilder private var accountItem: some View {
-        switch model.services?.account.state {
-        case .signedIn(let email, _):
-            Button { model.sheet = .account } label: { Label(email, systemImage: "person.crop.circle.fill") }
-        case .awaitingCode(let email):
-            Button { model.sheet = .account } label: { Label("Enter the code sent to \(email)", systemImage: "envelope.badge") }
-        case .unavailable:
-            Label("Melon Cloud unavailable", systemImage: "icloud.slash")
-        default:
-            Button { model.sheet = .account } label: { Label("Sign in to Melon", systemImage: "person.crop.circle") }
+    /// "Connect" / "Reconnect" while the Space's server isn't connected (Space Settings always has it).
+    private var connectTitle: String? {
+        guard let space = model.directory.space(id: spaceId), space.environment != .none || space.onRemoteServer else { return nil }
+        let status = model.directory.status(for: spaceId)
+        switch status {
+        case .connected, .connecting, .notShared, .requestingAccess, .waitingForServer: return nil
+        default: return EnvironmentStatusText.connectTitle(status)
         }
     }
 
-    private var statusSymbol: String {
-        switch model.directory.status(for: spaceId) {
-        case .connected: "checkmark.circle"
-        case .connecting, .requestingAccess, .waitingForServer: "clock"
-        case .offline: "moon.zzz"
-        case .revoked, .notShared: "xmark.circle"
-        case .notConnected: "circle.dashed"
-        case .keyChanged: "exclamationmark.shield"
-        case .needsPairing: "qrcode.viewfinder"
+    /// Only while there's something to do (signed in: the account lives in Settings).
+    @ViewBuilder private var signInItem: some View {
+        switch model.services?.account.state {
+        case .awaitingCode(let email):
+            Button { model.sheet = .account } label: { Label("Enter the code sent to \(email)", systemImage: "envelope.badge") }
+        case .signedOut:
+            Button { model.sheet = .account } label: { Label("Sign In to Melon", systemImage: "person.crop.circle") }
+        default:
+            EmptyView()
         }
     }
 }

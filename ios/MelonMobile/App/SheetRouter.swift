@@ -32,6 +32,7 @@ private struct SheetRouter: ViewModifier {
                 case .reader: ReaderView()
                 case .syncKey: SyncKeySheet()
                 case .approveDevice: DeviceApprovalSheet()
+                case .spaceSettings(let id): SpaceSettingsView(spaceId: id)
                 }
             }
             .environment(model)

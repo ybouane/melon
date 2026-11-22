@@ -13,6 +13,8 @@ enum Route: Hashable {
 
 enum AppSheet: Identifiable, Hashable {
     case history, favorites, downloads, archive, settings, account, pair(String?), reader, syncKey, approveDevice
+    /// One synced Space's settings (by its id).
+    case spaceSettings(String)
     var id: String {
         switch self {
         case .history: "history"
@@ -25,6 +27,7 @@ enum AppSheet: Identifiable, Hashable {
         case .reader: "reader"
         case .syncKey: "sync-key"
         case .approveDevice: "approve-device"
+        case .spaceSettings(let id): "space-settings-\(id)"
         }
     }
 }
@@ -42,6 +45,8 @@ final class AppModel {
     let phone: PhoneStore
     let downloads = DownloadManager()
     let snapshots = TabSnapshots()
+    /// Which drawer folders this phone shows folded (kept on the phone only; the demo Spaces keep theirs apart).
+    let folds: FolderFoldStore
     let isDemo: Bool
 
     /// The Space the drawer opens on and new tabs go to.
@@ -105,6 +110,7 @@ final class AppModel {
         self.directory = directory
         self.phone = phone
         self.isDemo = isDemo
+        folds = isDemo ? FolderFoldStore(key: "melon.folderFolds.demo") : FolderFoldStore()
         phone.archiveStaleTabs(except: nil)
     }
 

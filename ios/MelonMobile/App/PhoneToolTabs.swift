@@ -71,8 +71,11 @@ enum OmniAgent: String, CaseIterable, Hashable {
 
 extension AppModel {
     /// The selected Space runs on a computer whose tools the phone can open.
-    var selectedSpaceHasTools: Bool {
-        guard !isPrivateSelected, let s = selectedSyncedSpace else { return false }
+    var selectedSpaceHasTools: Bool { spaceHasTools(selectedSpaceId) }
+
+    /// The Space runs on a computer whose tools the phone can open.
+    func spaceHasTools(_ spaceId: String) -> Bool {
+        guard spaceId != Self.privateSpaceId, let s = directory.space(id: spaceId) else { return false }
         return (s.environment != .none || s.onRemoteServer) && !s.isDetached && directory is PhoneToolDirectory
     }
 
