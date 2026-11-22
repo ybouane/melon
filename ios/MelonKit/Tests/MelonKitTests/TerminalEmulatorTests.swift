@@ -173,6 +173,30 @@ private func term(_ cols: Int = 10, _ rows: Int = 4, _ input: String = "") -> T 
     #expect(t.scrollbackCount == 0 && t.rowText(0) == "fresh" && t.changeCount > before)
 }
 
+/// The phone repaints from the PTY's scrollback on every attach, refit (keyboard, rotation, a bar resizing as the view
+/// scrolls) and reconnect. Queries in that history were answered when they were live: answering them again sent
+/// `ESC[?62;22c` to a shell sitting at its prompt, which showed it as typed text ("62;22c").
+@Test func replayedScrollbackAnswersNoQueries() {
+    let t = term(20, 5)
+    var replies: [String] = []
+    t.onResponse = { replies.append($0) }
+    // What a shell that probes the terminal at startup leaves in the PTY's scrollback.
+    let history = "\u{1b}[c\u{1b}[>c\u{1b}[6n\u{1b}[5n$ ls\r\nREADME\r\n$ "
+    t.replay(history)
+    #expect(replies.isEmpty)
+    #expect(t.rowText(0) == "$ ls" && t.rowText(1) == "README" && t.rowText(2) == "$")
+    // A replay of a refit: reset, the same history again — still silent.
+    t.replay(terminalResetSequence + history)
+    #expect(replies.isEmpty)
+    // A query split across the end of the history and live output is live (the program is waiting for it).
+    t.replay("\u{1b}[")
+    t.feed("c")
+    #expect(replies == ["\u{1b}[?62;22c"])
+    // Live output keeps answering.
+    t.feed("\u{1b}[6n")
+    #expect(replies.count == 2 && replies[1].hasSuffix("R"))
+}
+
 @Test func resizeTruncatesAndKeepsCursorLine() {
     let t = term(6, 4, "a\r\nb\r\nc\r\nprompt")
     t.resize(cols: 3, rows: 2)

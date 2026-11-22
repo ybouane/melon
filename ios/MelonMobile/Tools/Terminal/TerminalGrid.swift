@@ -42,6 +42,8 @@ protocol TerminalGrid: AnyObject {
     var bracketedPaste: Bool { get }
     func reset(cols: Int, rows: Int)
     func feed(_ text: String)
+    /// Feed history (a PTY's scrollback): drawn, but its old queries aren't answered again.
+    func replay(_ text: String)
 }
 
 /// MelonKit's `TerminalEmulator` (VT100/xterm subset with scrollback, alternate screen, DEC line drawing, true color)
@@ -80,6 +82,7 @@ final class KitTerminalGrid: TerminalGrid {
     }
 
     func feed(_ text: String) { emulator.feed(text) }
+    func replay(_ text: String) { emulator.replay(text) }
 
     private static func color(_ c: TerminalEmulator.Color) -> TermColor {
         switch c {

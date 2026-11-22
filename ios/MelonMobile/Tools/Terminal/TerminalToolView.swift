@@ -35,7 +35,9 @@ final class TerminalController {
         self.ctx = ctx
         let kit = KitTerminalGrid()
         grid = kit
-        // Replies the program asked for (cursor position, device attributes) go back to the PTY.
+        // Replies the program asked for (cursor position, device attributes) go back to the PTY. Only for live output:
+        // the scrollback replayed on every attach, refit or reconnect is fed with `replay`, which answers nothing (its
+        // queries were answered long ago, and a second answer was typed at the prompt as "62;22c").
         kit.emulator.onResponse = { [weak self] reply in
             MainActor.assumeIsolated { self?.stream?.send(reply) }
         }
@@ -58,8 +60,9 @@ final class TerminalController {
                 guard gen == generation, !Task.isCancelled else { s.close(); return }
                 stream = s
                 ptySize = (s.cols, s.rows)
+                surface?.clearSelection()
                 grid.reset(cols: s.cols, rows: s.rows)
-                grid.feed(s.scrollback)
+                grid.replay(s.scrollback)
                 surface?.relayout(scrollToBottom: true)
                 surface?.contentChanged()
                 phase = .live
@@ -75,8 +78,9 @@ final class TerminalController {
                         grid.feed(chunk)
                     case .reset(let scrollback):
                         ptySize = (s.cols, s.rows)
+                        surface?.clearSelection()
                         grid.reset(cols: s.cols, rows: s.rows)
-                        grid.feed(scrollback)
+                        grid.replay(scrollback)
                         surface?.relayout(scrollToBottom: true)
                         phase = .live
                     case .exited(let code):

@@ -69,6 +69,8 @@ public final class TerminalEmulator {
     public let scrollbackLimit: Int
     /// Replies the terminal sends to the program (cursor position reports, device attributes): write them to the PTY.
     public var onResponse: ((String) -> Void)?
+    /// True while `replay` feeds history: queries in it were answered when they were live, so they get no reply now.
+    private var replaying = false
 
     public var scrollbackCount: Int { scrollback.count }
     /// Scrollback lines followed by the visible screen.
@@ -150,6 +152,21 @@ public final class TerminalEmulator {
         var t = text
         t.withUTF8 { process($0) }
         changeCount &+= 1
+    }
+
+    /// Feed output that was already shown once (a PTY's scrollback on attach, or after a refit or reconnect). It is
+    /// drawn like any output, but the queries in it (device attributes, cursor position, status) are not answered: the
+    /// program asked them long ago and got its reply, so answering again would type the reply into whatever reads the
+    /// terminal now (the shell's prompt showed `62;22c`).
+    public func replay(_ text: String) {
+        replaying = true
+        defer { replaying = false }
+        feed(text)
+    }
+
+    private func respond(_ reply: String) {
+        guard !replaying else { return }
+        onResponse?(reply)
     }
 
     public func feed(_ data: Data) {
@@ -290,7 +307,7 @@ public final class TerminalEmulator {
             return
         }
         if privateMarker != 0 {
-            if privateMarker == UInt8(ascii: ">"), f == UInt8(ascii: "c") { onResponse?("\u{1b}[>0;10;1c") }
+            if privateMarker == UInt8(ascii: ">"), f == UInt8(ascii: "c") { respond("\u{1b}[>0;10;1c") }
             return
         }
         if intermediate != 0 { return }    // DECSCUSR (CSI n SP q) and friends
@@ -324,9 +341,9 @@ public final class TerminalEmulator {
         case UInt8(ascii: "n"):
             if raw(0) == 6 {
                 let r = originMode ? cursorRow - top : cursorRow
-                onResponse?("\u{1b}[\(r + 1);\(min(cursorCol, cols - 1) + 1)R")
-            } else if raw(0) == 5 { onResponse?("\u{1b}[0n") }
-        case UInt8(ascii: "c"): if raw(0) <= 0 { onResponse?("\u{1b}[?62;22c") }
+                respond("\u{1b}[\(r + 1);\(min(cursorCol, cols - 1) + 1)R")
+            } else if raw(0) == 5 { respond("\u{1b}[0n") }
+        case UInt8(ascii: "c"): if raw(0) <= 0 { respond("\u{1b}[?62;22c") }
         case UInt8(ascii: "r"):
             let t = p(0) - 1, b = (raw(1) <= 0 ? rows : raw(1)) - 1
             if t < b, b < rows { top = t; bottom = b } else { top = 0; bottom = rows - 1 }
