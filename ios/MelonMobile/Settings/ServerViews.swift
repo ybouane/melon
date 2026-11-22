@@ -23,7 +23,7 @@ struct ServerRow: View {
 
     var body: some View {
         LabeledContent {
-            Text(EnvironmentStatusText.short(status)).foregroundStyle(server.keyChanged ? .orange : .secondary)
+            ConnectionStatusLabel(status: status, font: .subheadline)
         } label: {
             Label {
                 Text(server.name)
@@ -61,7 +61,7 @@ struct ServerDetailView: View {
                     .listRowInsets(EdgeInsets())
                 }
                 Section {
-                    LabeledContent("Status", value: EnvironmentStatusText.short(status))
+                    LabeledContent("Status") { ConnectionStatusLabel(status: status, font: .body) }
                     if let fp = server.fingerprint {
                         LabeledContent("Identity") {
                             Text(fp).font(.footnote.monospaced()).multilineTextAlignment(.trailing).textSelection(.enabled)

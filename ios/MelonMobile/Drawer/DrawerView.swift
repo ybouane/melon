@@ -334,10 +334,18 @@ private struct SpaceHeader: View {
                     .font(.title2.bold())
                     .lineLimit(2)
                 if let subtitle {
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                    HStack(spacing: 6) {
+                        Text(subtitle)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .layoutPriority(status == nil ? 1 : 0)
+                        if let status {
+                            Text("·").foregroundStyle(.tertiary)
+                            ConnectionStatusLabel(status: status)
+                                .layoutPriority(1)
+                        }
+                    }
+                    .font(.caption)
                 }
             }
             .accessibilityElement(children: .combine)
@@ -350,8 +358,11 @@ private struct SpaceHeader: View {
         guard let space = model.directory.space(id: spaceId) else {
             return spaceId == AppModel.privateSpaceId ? "Not saved or synced" : "On this phone only"
         }
-        return "\(model.directory.place(of: space).title) · \(EnvironmentStatusText.short(model.directory.status(for: spaceId)))"
+        return model.directory.place(of: space).title
     }
+
+    /// The Space's connection, the desktop's way: a dot (spinner while connecting) and a short label.
+    private var status: EnvironmentStatus? { model.directory.space(id: spaceId).map { _ in model.directory.status(for: spaceId) } }
 }
 
 enum EnvironmentStatusText {
@@ -362,16 +373,26 @@ enum EnvironmentStatusText {
         case .requestingAccess: "Waiting for access"
         case .waitingForServer: "Waiting for this Space's server"
         case .connecting: "Connecting…"
-        case .connected(let route):
-            switch route {
-            case .direct: "Connected"
-            case .tunnel: "Connected over the internet"
-            }
+        case .connected: "Connected"
         case .offline: "Offline"
         case .revoked: "Access removed"
         case .keyChanged: "Identity changed"
         case .needsPairing: "Pair again"
         }
+    }
+
+    /// How a connected phone reaches the server, as the desktop names its routes (nil when not connected).
+    static func route(_ s: EnvironmentStatus) -> String? {
+        guard case .connected(let route) = s else { return nil }
+        switch route {
+        case .direct: return "Local network"
+        case .tunnel: return "Tunnel"
+        }
+    }
+
+    /// The whole status for VoiceOver ("Connected, local network").
+    static func accessibility(_ s: EnvironmentStatus) -> String {
+        [short(s), route(s)?.lowercased()].compactMap { $0 }.joined(separator: ", ")
     }
 
     /// The menu's connect action: "Connect" before the first connection, "Reconnect" after.
@@ -400,7 +421,8 @@ struct SpaceMenu: View {
                     let place = model.directory.place(of: space)
                     let status = model.directory.status(for: spaceId)
                     Label(place.title, systemImage: place.isServer ? "server.rack" : "desktopcomputer")
-                    Label(EnvironmentStatusText.short(status), systemImage: statusSymbol)
+                    Label([EnvironmentStatusText.short(status), EnvironmentStatusText.route(status)].compactMap { $0 }.joined(separator: " · "),
+                          systemImage: statusSymbol)
                     if !space.isDetached, space.environment != .none || space.onRemoteServer {
                         // Any device signed in to the account opens this Space's terminals, agents and files directly.
                         // Switching it off here signs out the devices that were let in that way.
@@ -549,8 +571,8 @@ private struct SyncedTabRow: View {
                 TabGlyph(tab: tab)
             } trailing: {
                 if tab.toolKind == nil { closeButton { model.close(.synced(tab.id)) } }
-                else if tab.isPhoneOnly { closeButton { closePhoneTool() } }
-                else if tab.toolKind?.hasMobileView == false {
+                else if tab.isPhoneOnly || tab.toolKind?.hasMobileView != false { closeButton { closeTool() } }
+                else {
                     Image(systemName: "desktopcomputer").font(.caption).foregroundStyle(.tertiary)
                 }
             }
@@ -561,15 +583,15 @@ private struct SyncedTabRow: View {
                 ShareLink(item: url)
                 Button("Copy Link", systemImage: "doc.on.doc") { UIPasteboard.general.url = url }
                 Button("Close Tab", systemImage: "xmark", role: .destructive) { model.close(.synced(tab.id)) }
-            } else if tab.isPhoneOnly {
-                Button("Close Tab", systemImage: "xmark", role: .destructive) { closePhoneTool() }
+            } else {
+                Button("Close Tab", systemImage: "xmark", role: .destructive) { closeTool() }
             }
         }
         .accessibilityHint(tab.isPhoneOnly ? "Opened on this phone, not synced" : "")
     }
 
-    /// A tool tab the phone opened itself: closes here only (the shell it ran keeps running on the server).
-    private func closePhoneTool() {
+    /// A tool tab: a synced one closes on every device, like a web tab; one kept on the phone closes here only.
+    private func closeTool() {
         let showing = model.route == .tool(tabId: tab.id)
         model.close(.synced(tab.id))
         if showing { model.goHome() }
@@ -776,16 +798,19 @@ private struct SyncedFavoritesStrip: View {
 
 // MARK: - Space selector
 
-/// The fixed bottom Space selector: icon + name per Space, the current one tinted with its accent.
+/// The fixed bottom Space selector: icon + name per Space, the current one tinted with its accent. Tap a Space, or slide
+/// a finger sideways anywhere on the row: every 44 pt of travel moves one Space (right: next, left: previous), wherever
+/// the slide started (`SpaceScrub`). Each switch ticks (the drawer's selection haptic).
 private struct SpaceSelector: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var glass
-    /// Where each chip is, in the row's own space, so a finger sliding along the row can pick the one under it.
-    @State private var frames: [String: CGRect] = [:]
-    /// True while a finger that went down on the current Space slides along the row (the scroll stays put meanwhile).
-    @State private var scrubbing = false
-    /// Every Space fits on screen, so the row never scrolls and a slide may start on any of them.
-    @State private var fits = true
+    /// The slide in progress (nil before it moved far enough sideways, or for a drag that went up or down instead).
+    @State private var slide: SpaceScrub?
+    /// This drag went up or down first: it never becomes a slide.
+    @State private var notASlide = false
+    /// When the last slide ended: the lift that ends a slide over another chip isn't a tap on it.
+    @State private var slideEndedAt = Date.distantPast
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -794,51 +819,61 @@ private struct SpaceSelector: View {
                     HStack(spacing: 6) {
                         ForEach(model.spaceIds, id: \.self) { id in
                             item(id).id(id)
-                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("spaceRow")) } action: { frames[id] = $0 }
                         }
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
-                    .coordinateSpace(.named("spaceRow"))
+                    .contentShape(Rectangle())
                     .simultaneousGesture(scrub)
                 }
             }
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            .onScrollGeometryChange(for: Bool.self) { $0.contentSize.width <= $0.containerSize.width + 1 } action: { _, f in fits = f }
-            .scrollDisabled(scrubbing)
+            // A sideways drag is always a slide between Spaces, never a scroll of the row: the row follows the selection.
+            .scrollDisabled(true)
             .onChange(of: model.selectedSpaceId) { _, id in
-                withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
+                withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(id, anchor: .center) }
             }
+            .onAppear { proxy.scrollTo(model.selectedSpaceId, anchor: .center) }
         }
         .padding(.bottom, 4)
         // Fixed-height glass chips: past this size the names clip instead of growing.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
-    /// Slide a finger along the row: each Space it passes over is shown, like the tab bar's own drag. When the row
-    /// is too long to fit, the slide starts on the current Space, and a drag that starts elsewhere scrolls the row.
+    /// Sideways travel picks the Space linearly from the one selected when the slide started.
     private var scrub: some Gesture {
-        DragGesture(minimumDistance: 6, coordinateSpace: .named("spaceRow"))
+        DragGesture(minimumDistance: 6, coordinateSpace: .local)
             .onChanged { v in
-                if !scrubbing {
-                    guard abs(v.translation.width) > abs(v.translation.height),
-                          fits || frames[model.selectedSpaceId]?.insetBy(dx: -4, dy: -10).contains(v.startLocation) == true else { return }
-                    scrubbing = true
+                let dx = v.translation.width, dy = v.translation.height
+                if slide == nil {
+                    guard !notASlide else { return }
+                    if SpaceScrub.begins(dx: dx, dy: dy) {
+                        slide = SpaceScrub(start: model.spaceIds.firstIndex(of: model.selectedSpaceId) ?? 0, count: model.spaceIds.count)
+                    } else {
+                        if abs(dy) >= SpaceScrub.startDistance { notASlide = true }
+                        return
+                    }
                 }
-                let x = v.location.x
-                guard let hit = model.spaceIds.first(where: { id in frames[id].map { x >= $0.minX - 3 && x <= $0.maxX + 3 } ?? false }),
-                      hit != model.selectedSpaceId else { return }
-                withAnimation(.spring(duration: 0.32, bounce: 0.18)) { model.selectedSpaceId = hit }
+                guard let slide else { return }
+                let ids = model.spaceIds
+                let i = slide.index(forTravel: dx)
+                guard ids.indices.contains(i), ids[i] != model.selectedSpaceId else { return }
+                withAnimation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.18)) { model.selectedSpaceId = ids[i] }
             }
-            .onEnded { _ in scrubbing = false }
+            .onEnded { _ in
+                if slide != nil { slideEndedAt = .now }
+                slide = nil
+                notASlide = false
+            }
     }
 
     private func item(_ id: String) -> some View {
         let selected = id == model.selectedSpaceId
         let theme = model.theme(for: id)
         return Button {
-            withAnimation(.snappy) { model.selectedSpaceId = id }
+            guard slide == nil, Date.now.timeIntervalSince(slideEndedAt) > 0.3 else { return }
+            withAnimation(reduceMotion ? nil : .snappy) { model.selectedSpaceId = id }
         } label: {
             HStack(spacing: 6) {
                 icon(id, size: 17)
