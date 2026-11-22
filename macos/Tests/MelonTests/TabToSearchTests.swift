@@ -147,3 +147,15 @@ final class TabToSearchTests: XCTestCase {
         XCTAssertEqual(SiteIconChoice.pixels(img), 32)
     }
 }
+
+final class BuiltInSiteSearchTests: XCTestCase {
+    /// chatgpt.com declares no OpenSearch; typing its address and Tab still searches it (owner report, 2026-11-22).
+    func testChatGPTAddressTabsToItsSearch() {
+        let engines = KeywordEngine.list(chrome: [])
+        let e = KeywordEngine.tabTarget(text: "chatgpt.com", siteURL: "https://chatgpt.com/", in: engines)
+        XCTAssertEqual(e?.name, "ChatGPT")
+        XCTAssertEqual(e?.fallbackURL("what is melon")?.absoluteString, "https://chatgpt.com/?q=what%20is%20melon")
+        XCTAssertEqual(KeywordEngine.tabTarget(text: "claude", siteURL: nil, in: engines)?.name, "Claude")
+        XCTAssertEqual(KeywordEngine.tabTarget(text: "perplexity.ai", siteURL: "https://www.perplexity.ai/", in: engines)?.name, "Perplexity")
+    }
+}

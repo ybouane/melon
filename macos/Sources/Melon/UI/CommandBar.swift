@@ -176,6 +176,10 @@ struct KeywordEngine: Equatable {
             ("Bing", "bing.com", "https://www.bing.com/search?q=%s"),
             ("DuckDuckGo", "duckduckgo.com", "https://duckduckgo.com/?q=%s"),
             ("Brave", "search.brave.com", "https://search.brave.com/search?q=%s"),
+            // Sites that take a query in their address but declare no OpenSearch, so nothing would find them.
+            ("ChatGPT", "chatgpt.com", "https://chatgpt.com/?q=%s"),
+            ("Claude", "claude.ai", "https://claude.ai/new?q=%s"),
+            ("Perplexity", "perplexity.ai", "https://www.perplexity.ai/search?q=%s"),
         ]
         for (name, kw, template) in melon where !out.contains(where: { $0.keyword.lowercased() == kw }) {
             var e = KeywordEngine(name: name, keyword: kw, faviconURL: "https://\(kw)/favicon.ico")
@@ -353,6 +357,9 @@ private struct CommandBarView: View {
     /// Tab-to-search: the engine the query goes to (Tab picked it), nil for the usual mixed results.
     @State private var engineMode: KeywordEngine?
     @FocusState private var focused: Bool
+    /// The last ranked rows and what they were ranked for (see `rows(for:)`). A class, so reading it never redraws.
+    @State private var rowsMemo = RowsMemo()
+    final class RowsMemo { var key: String?; var rows: [BarRow] = [] }
     @ObservedObject private var searchObserver: OmniSearch
 
     private let tabs: [CommandCandidate], history: [CommandCandidate], commands: [CommandCandidate]
@@ -620,6 +627,19 @@ private struct CommandBarView: View {
     /// The ranked rows for a query (OmniRanking has the rules), made into runnable rows. Takes the query as a parameter
     /// (not `self.text`) so the ⌥⏎/⌘⏎ key monitor can recompute them with the LIVE text without a stale `self`.
     private func rows(for query: String) -> [BarRow] {
+        // One ranking per change: the list, the highlighted page and the Tab hint all read the rows on every redraw,
+        // and each used to rank every tab and history page again.
+        let key = [engineMode?.keyword ?? "", query, "\(tabs.count)/\(history.count)", searchObserver.suggestions.joined(separator: "\u{2}"),
+                   searchObserver.fileResults.map { $0.title + "\u{3}" + ($0.url ?? "") }.joined(separator: "\u{2}")]
+            .joined(separator: "\u{1}")
+        if rowsMemo.key == key { return rowsMemo.rows }
+        let r = computeRows(for: query)
+        rowsMemo.key = key
+        rowsMemo.rows = r
+        return r
+    }
+
+    private func computeRows(for query: String) -> [BarRow] {
         if let engine = engineMode {
             let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !q.isEmpty, let url = search?.engineSearchURL?(engine, q) else { return [] }
