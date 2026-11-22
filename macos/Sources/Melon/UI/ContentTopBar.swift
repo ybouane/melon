@@ -143,7 +143,7 @@ struct PaneHeader: View {
     private var capsule: some View {
         HStack(spacing: 7) {
             // Leading slot (FIXED width) — security/search glyph. Fixed so the centered URL never shifts
-            // when the glyph or the trailing copy icon appears/disappears.
+            // when the glyph appears/disappears.
             ZStack {
                 if !hasURL {
                     Image(systemName: "magnifyingglass").font(.system(size: 10)).foregroundStyle(Theme.frameTextMuted(accent))
@@ -156,27 +156,27 @@ struct PaneHeader: View {
                         .accessibilityLabel("Not secure")
                 }
             }.frame(width: 18)
-            Group {
-                if hasURL {
-                    let ink = labelOnly && !focused ? Theme.frameTextMuted(accent) : Theme.frameText(accent)
-                    Self.addressLabel(for: info, ink: ink, dim: Theme.frameTextFaint(accent))
-                } else {
-                    Text(addressText).foregroundStyle(Theme.frameTextFaint(accent))
+            // The address, with Copy Link right before it (revealed on hover, and while it confirms a copy). An empty
+            // slot of the same width after the address keeps the address itself centered.
+            HStack(spacing: 3) {
+                if showsCopy {
+                    CopyLinkButton(tabId: tabId, url: info?.url, accentHex: accent, visible: capsuleHover)
                 }
+                Group {
+                    if hasURL {
+                        let ink = labelOnly && !focused ? Theme.frameTextMuted(accent) : Theme.frameText(accent)
+                        Self.addressLabel(for: info, ink: ink, dim: Theme.frameTextFaint(accent))
+                    } else {
+                        Text(addressText).foregroundStyle(Theme.frameTextFaint(accent))
+                    }
+                }
+                    .font(.system(size: labelOnly ? 12 : 13, weight: labelOnly && focused ? .medium : .regular))
+                    .lineLimit(1).truncationMode(.tail)
+                if showsCopy { Color.clear.frame(width: 20, height: 1).accessibilityHidden(true) }
             }
-                .font(.system(size: labelOnly ? 12 : 13, weight: labelOnly && focused ? .medium : .regular))
-                .lineLimit(1).truncationMode(.tail)
                 .frame(maxWidth: .infinity)
-            // Trailing slot (FIXED width) — copy-link on hover. Reserving the slot keeps the URL centered
-            // and stops it from jumping when the icon reveals on hover.
-            ZStack {
-                if hasURL && capsuleHover {
-                    Button { copyURL() } label: {
-                        Image(systemName: "link").font(.system(size: 11))
-                            .foregroundStyle(Theme.frameTextMuted(accent)).contentShape(Rectangle())
-                    }.buttonStyle(.plain).help("Copy link").accessibilityLabel("Copy link")
-                }
-            }.frame(width: 18)
+            // Trailing slot (FIXED width), mirroring the leading one so the address stays centered in the pill.
+            Color.clear.frame(width: 18, height: 1).accessibilityHidden(true)
         }
         .padding(.horizontal, 10).frame(height: labelOnly ? 22 : 28)
         .background(labelOnly && !capsuleHover ? Color.clear : Theme.frameField(accent, hover: capsuleHover),
@@ -199,8 +199,11 @@ struct PaneHeader: View {
 
     private func copyURL() {
         guard let u = info?.url, !u.isEmpty else { return }
-        NSPasteboard.general.copyURL(u)
+        CopyLinkFeedback.shared.copy(u, tab: tabId)
     }
+
+    /// Copy Link sits before the address of a page (not a tool, not an empty tab, not a split pane's bare label).
+    private var showsCopy: Bool { hasURL && !labelOnly && info?.kind != .tool }
 
     private var hasURL: Bool { !(info?.url.isEmpty ?? true) }
     private var secure: Bool { info?.url.hasPrefix("https://") ?? false }
