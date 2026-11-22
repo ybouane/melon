@@ -793,7 +793,8 @@ private struct SpaceEditorView: View {
         }
     }
 
-    // MARK: Location (a folder on this Mac, a folder on another of my devices, or a remote server; each in its own dialog)
+    // MARK: Location (a folder on this Mac or a remote server, each in its own dialog). A Space runs on another of my
+    // devices only when it was set up there (from that device: "Folder on This Mac"); this editor then shows that device.
 
     private var locationCard: some View {
         HStack(spacing: 12) {
@@ -815,7 +816,6 @@ private struct SpaceEditorView: View {
             Spacer(minLength: 6)
             Menu {
                 Button("Folder on This Mac…") { openLocalDialog() }
-                Button("Folder on Another of My Devices…") { openDeviceDialog() }.disabled(!canUseOtherDevice)
                 Button("Remote Server (SSH)…") { openRemoteDialog() }
                 if hasLocation {
                     Divider()
@@ -833,9 +833,6 @@ private struct SpaceEditorView: View {
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DialogTheme.card))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(DialogTheme.stroke))
     }
-
-    /// Another device's folder needs a synced, existing Space and the account (the device is found through it).
-    private var canUseOtherDevice: Bool { space != nil && syncOn && account.session != nil }
 
     private var hasLocation: Bool { location != .thisMac(nil) }
     private var locationSymbol: String {
@@ -866,7 +863,7 @@ private struct SpaceEditorView: View {
     }
     private var locationDetail: String {
         switch location {
-        case .thisMac(nil): return "Optional: terminals, agents and files open in a folder on this Mac, another of your devices, or a server"
+        case .thisMac(nil): return "Optional: terminals, agents and files open in a folder on this Mac or on a server"
         case .thisMac(let p?): return (p as NSString).abbreviatingWithTildeInPath
         case .device(_, let name, _, let p):
             let state = deviceOnline.map { $0 ? " · online" : " · offline" } ?? ""
@@ -886,19 +883,6 @@ private struct SpaceEditorView: View {
         SpaceEditor.presentLocation(LocalFolderDialog(initial: current ?? NSHomeDirectory(), recents: Array(recents),
             onDone: { picked in location = .thisMac(picked); SpaceSubDialog.dismiss() },
             onCancel: { SpaceSubDialog.dismiss() }), size: NSSize(width: 600, height: 470))
-    }
-
-    private func openDeviceDialog() {
-        var current: (String, String)? = nil
-        if case .device(let id, _, _, let p) = location { current = (id, p) }
-        SpaceEditor.presentLocation(DeviceFolderDialog(devices: devices, current: current,
-            reload: { await CloudSync.shared.accountDevices() },
-            onDone: { d, path in
-                location = .device(id: d.id, name: d.name, serverId: d.serverId, path: path)
-                if accountOverride == false { accountOverride = nil }     // other devices reach it only this way
-                SpaceSubDialog.dismiss()
-            },
-            onCancel: { SpaceSubDialog.dismiss() }), size: NSSize(width: 560, height: 470))
     }
 
     private func openRemoteDialog() {
