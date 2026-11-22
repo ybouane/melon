@@ -175,6 +175,9 @@ struct RemoteHostSetup: View {
         .frame(width: 400)
         .background(DialogTheme.bg)
         .environment(\.colorScheme, .dark)
+        // A popover opened by itself (the dialog opens it when no server is chosen yet) isn't the key window, so the
+        // search field couldn't take focus and the dialog's server button kept it. Make the popover key, then focus.
+        .background(PopoverKeyFocus { searchFocused = true })
         .onAppear { DispatchQueue.main.async { searchFocused = true } }
     }
 
@@ -472,6 +475,31 @@ struct RemoteHostSetup: View {
 }
 
 /// ↑/↓ in a field move a list's highlight (macOS 14+; Return still works everywhere).
+/// Makes the window this view lands in (a popover's) the key window, then runs `focus`, a few times while the popover
+/// animates in: the field inside can only take focus once its window is key.
+struct PopoverKeyFocus: NSViewRepresentable {
+    var focus: () -> Void
+    func makeNSView(context: Context) -> NSView { Probe(focus: focus) }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    final class Probe: NSView {
+        let focus: () -> Void
+        init(focus: @escaping () -> Void) { self.focus = focus; super.init(frame: .zero) }
+        required init?(coder: NSCoder) { fatalError() }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil else { return }
+            for delay in [0.0, 0.05, 0.15, 0.3] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    guard let self, let w = self.window else { return }
+                    if !w.isKeyWindow { w.makeKey() }
+                    self.focus()
+                }
+            }
+        }
+    }
+}
+
 struct ArrowKeys: ViewModifier {
     var up: () -> Void
     var down: () -> Void
