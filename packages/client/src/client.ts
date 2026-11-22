@@ -18,6 +18,10 @@ import {
   type ServerFrame,
 } from "@melon/rpc-protocol";
 
+/** The downlink counts as dead after this long without a byte (the Core's heartbeat is every 25 s). */
+const STALL_MS = 70_000;
+const STALL_TICK_MS = 5_000;
+
 type EventHandler<E extends CoreEventName> = (payload: CoreEventPayload<E>) => void;
 type StreamHandler = (data: string) => void;
 
@@ -26,6 +30,8 @@ export interface ClientOptions {
   /// or the localhost Core in Vite dev. Empty string means same-origin relative requests.
   url?: string;
   onStatusChange?: (connected: boolean) => void;
+  /** Tests: how long the downlink may stay silent before it's treated as dead (default 70 s). */
+  stallMs?: number;
 }
 
 export class MelonClient {
@@ -34,6 +40,8 @@ export class MelonClient {
   private streamHandlers = new Map<string, Set<StreamHandler>>();
   private streamCloseHandlers = new Map<string, Set<(error?: string) => void>>();
   private onStatusChange?: (connected: boolean) => void;
+  private stallMs: number;
+  private statusListeners = new Set<(connected: boolean) => void>();
   private closedByUser = false;
   private downlink: AbortController | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -43,6 +51,7 @@ export class MelonClient {
   constructor(opts: ClientOptions = {}) {
     this.base = opts.url ?? MelonClient.defaultBase();
     this.onStatusChange = opts.onStatusChange;
+    this.stallMs = opts.stallMs ?? STALL_MS;
   }
 
   /// When the workspace is served BY the Core (an engine tool tab — same origin, http or `melon://`),
@@ -70,6 +79,17 @@ export class MelonClient {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+  }
+
+  /** Follow the downlink's state (true once it's open, false when it dropped). Returns an unsubscribe fn. */
+  onStatus(cb: (connected: boolean) => void): () => void {
+    this.statusListeners.add(cb);
+    return () => this.statusListeners.delete(cb);
+  }
+
+  private setStatus(connected: boolean): void {
+    this.onStatusChange?.(connected);
+    for (const cb of this.statusListeners) cb(connected);
   }
 
   /** Invoke a typed RPC method on the Core. */
@@ -130,22 +150,37 @@ export class MelonClient {
   }
 
   /// The long-lived downlink: read newline-delimited-JSON ServerFrames until it drops, then reconnect.
+  /// The Core writes a heartbeat newline every 25 s, so a downlink silent for much longer is dead even though nothing
+  /// errored (a stalled relay would otherwise freeze every view without a trace): it is cut and opened again, and the
+  /// views catch up on reconnect. A page that was suspended (timers late) gets a fresh grace period instead.
   private async runDownlink(): Promise<void> {
     while (!this.closedByUser) {
-      this.downlink = new AbortController();
+      const ac = new AbortController();
+      this.downlink = ac;
+      let lastByte = Date.now();
+      let lastTick = Date.now();
+      const tick = Math.min(STALL_TICK_MS, Math.max(50, this.stallMs / 4));
+      const watchdog = setInterval(() => {
+        const now = Date.now();
+        if (now - lastTick > tick * 3) lastByte = now; // this page was suspended: not the downlink's fault
+        lastTick = now;
+        if (now - lastByte > this.stallMs) ac.abort();
+      }, tick);
       try {
         const r = await fetch(this.base + "/__melon/events", {
           signal: this.downlink.signal,
           headers: { accept: "application/x-ndjson" },
         });
         if (!r.ok || !r.body) throw new Error(`event stream ${r.status}`);
-        this.onStatusChange?.(true);
+        lastByte = Date.now();
+        this.setStatus(true);
         const reader = r.body.getReader();
         const dec = new TextDecoder();
         let buf = "";
         for (;;) {
           const { value, done } = await reader.read();
           if (done) break;
+          lastByte = Date.now();
           buf += dec.decode(value, { stream: true });
           let nl: number;
           while ((nl = buf.indexOf("\n")) >= 0) {
@@ -156,9 +191,11 @@ export class MelonClient {
         }
       } catch {
         /* fall through to reconnect */
+      } finally {
+        clearInterval(watchdog);
       }
       if (this.closedByUser) return;
-      this.onStatusChange?.(false);
+      this.setStatus(false);
       await new Promise<void>((res) => {
         this.reconnectTimer = setTimeout(res, 1000);
       });

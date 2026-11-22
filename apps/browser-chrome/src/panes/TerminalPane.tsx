@@ -307,7 +307,17 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       foreignSize = false;
       void client.call("pty.resize", { id: termId, cols: term.cols, rows: term.rows }).catch(() => {});
     };
+    // While replayed output is parsed, xterm answers the terminal queries inside it (device attributes, cursor
+    // position…): those answers must not reach the shell as if typed.
+    let replaying = 0;
+    const replay = (data: string) => {
+      replaying++;
+      term.write(data, () => {
+        replaying--;
+      });
+    };
     term.onData((d) => {
+      if (replaying) return;
       reclaimSize();
       if (termId) client.sendStream(termId, d);
       // A command may have switched branch. Remote spaces skip this: each read is an ssh round trip.
@@ -336,6 +346,30 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       if (p.state === "connected") markLive();
       if (p.state === "failed") connFailed = p.error?.message ?? "";
       setConnStatus(p.state === "reconnecting" || p.state === "failed" ? p : null);
+    });
+    // This view's own link to the Core dropped and came back: output sent meanwhile never reached it. Repaint from the
+    // terminal's scrollback (the Core keeps it), or start over in place when the terminal is gone (the Core restarted;
+    // the stable sid brings a remote shell, or a local one's saved output, back).
+    let downlinkDropped = false;
+    const offDownlink = client.onStatus((up) => {
+      if (!up) {
+        downlinkDropped = true;
+        return;
+      }
+      if (!downlinkDropped || disposed) return;
+      downlinkDropped = false;
+      const id = termId;
+      if (!id || disconnected) return;
+      void client
+        .call("pty.attach", { id, cols: term.cols, rows: term.rows })
+        .then((s) => {
+          if (disposed || termId !== id) return;
+          term.reset();
+          replay(s.scrollback);
+        })
+        .catch(() => {
+          if (!disposed && termId === id) reconnect();
+        });
     });
     // `pty.exited` is sent just before the stream closes, so the close handler normally has the code already. If it
     // does arrive second, update the card. Not in the typed event map until @melon/rpc-protocol's dist is rebuilt.
@@ -380,7 +414,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
           // Paint the Core-persisted history before live output, on the FIRST connect only (a reconnect already shows
           // it). The fresh shell's prompt then appends below the restored buffer.
           if (firstConnect && created.scrollback) {
-            term.write(created.scrollback);
+            replay(created.scrollback);
             // Visually separate the recovered buffer from the live session that resumes below.
             term.writeln("\r\n\x1b[90m──────── session recovered · new output below ────────\x1b[0m");
             restored = true;
@@ -515,6 +549,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       unsubClose?.();
       offStatus();
       offExited();
+      offDownlink();
       offResized();
       window.removeEventListener("focus", onWindowFocus);
       term.dispose();

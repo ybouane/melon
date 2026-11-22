@@ -41,7 +41,9 @@ import {
   buildTurns,
   describeTool,
   duration,
+  headlineWindows,
   mentionAt,
+  planWindows,
   relTime,
   shortPath,
   splitMarkdownBlocks,
@@ -54,6 +56,7 @@ import {
   type ThoughtItem,
   type ToolItem,
   type Turn,
+  type PlanWindow,
   type Usage,
 } from "./agentModel.js";
 
@@ -635,7 +638,14 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       .catch(() => {});
   }, [client, draftPlatform, detectFor, spaceId]);
 
-  useCoreEvent("agent.updated", () => refreshRuns());
+  useCoreEvent("agent.updated", (p) => {
+    refreshRuns();
+    // A run changed state (a turn started or ended): also fetch the log past what this view holds, so live events lost
+    // on the way (a remote server's link swapped routes or restarted mid-turn) still show up. Duplicates are dropped by
+    // sequence number.
+    const id = p.run?.id as AgentRunId | undefined;
+    if (id && id === activeRunRef.current) catchUp(id);
+  });
   // Every view resyncs from the Core's sequenced log (T3's afterSequence model): a run's history is fetched once, and
   // live events are applied only past the newest sequence number already held — none lost, none shown twice, even
   // when a tab opens a session mid-reply. Events for a run whose history hasn't loaded wait in `pending`.
@@ -648,8 +658,12 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     setEventsByRun((m) => ({ ...m, [runId]: [...(m[runId] ?? []), ...fresh.map((x) => x.event)] }));
   };
   useCoreEvent("agent.event", (p) => {
-    if (headRef.current[p.runId] === undefined) (pendingRef.current[p.runId] ??= []).push({ seq: p.seq, event: p.event });
-    else applyLive(p.runId, [{ seq: p.seq, event: p.event }]);
+    if (headRef.current[p.runId] === undefined) {
+      (pendingRef.current[p.runId] ??= []).push({ seq: p.seq, event: p.event });
+      // The open session's history never loaded (the call failed, e.g. while its server was reconnecting): load it now
+      // instead of parking its live events forever.
+      if (p.runId === activeRunRef.current && !loadingRef.current.has(p.runId)) void loadHistory(p.runId as AgentRunId);
+    } else applyLive(p.runId, [{ seq: p.seq, event: p.event }]);
     if (
       p.event.t === "tool_result" ||
       p.event.t === "file_changed" ||
@@ -658,8 +672,11 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       refreshGit();
   });
 
+  const loadingRef = useRef<Set<string>>(new Set());
   const loadHistory = useCallback(
     async (runId: AgentRunId, afterSeq = 0) => {
+      if (loadingRef.current.has(runId)) return;
+      loadingRef.current.add(runId);
       try {
         const { events: evs, headSeq } = await client.call("agents.events", { runId, afterSeq });
         if (headSeq === 0 && afterSeq === 0) {
@@ -678,11 +695,29 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         delete pendingRef.current[runId];
         if (waiting?.length) applyLive(runId, waiting);
       } catch {
-        /* the next switch retries */
+        /* the next switch, event or state change retries */
+      } finally {
+        loadingRef.current.delete(runId);
       }
     },
     [client], // eslint-disable-line react-hooks/exhaustive-deps
   );
+  const activeRunRef = useRef(activeRun);
+  activeRunRef.current = activeRun;
+  /** Fetch what happened past the newest event this view holds (a no-op when nothing was missed). */
+  const catchUp = (runId: AgentRunId) => {
+    const head = headRef.current[runId];
+    if (head === undefined) void loadHistory(runId);
+    else if (head > 0) void loadHistory(runId, head);
+  };
+  // Coming back to this tab: pick up anything missed meanwhile.
+  useEffect(() => {
+    const onFront = () => {
+      if (document.visibilityState === "visible" && activeRunRef.current) catchUp(activeRunRef.current);
+    };
+    document.addEventListener("visibilitychange", onFront);
+    return () => document.removeEventListener("visibilitychange", onFront);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!activeRun || headRef.current[activeRun] !== undefined) return;
     void loadHistory(activeRun);
@@ -1190,6 +1225,30 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   }, [waitingOn, waitingInstalled, client, spaceId, recheck]);
   const changedCount = git?.files.length ?? 0;
   const ctxWindow = usage?.win ?? activePlatform?.contextWindow ?? 200_000;
+  // The subscription's 5-hour / weekly usage: this session's reports, or the latest any session made on this machine.
+  const sessionPlatform = platforms.find((p) => p.id === current?.adapter);
+  const plan = useMemo(() => planWindows(usage?.limits, sessionPlatform?.planLimits), [usage?.limits, sessionPlatform?.planLimits]);
+  // Pick up what other sessions reported: when a turn here ends and when this tab comes to the front (at most every 30s).
+  // Only the plan windows are merged in, so detected model lists stay as they are.
+  const planFetchedAt = useRef(0);
+  const refreshPlan = useCallback(() => {
+    if (Date.now() - planFetchedAt.current < 30_000) return;
+    planFetchedAt.current = Date.now();
+    client
+      .call("agents.platforms", spaceId ? { spaceId } : {})
+      .then((fresh) => setPlatforms((prev) => prev.map((x) => ({ ...x, planLimits: fresh.find((f) => f.id === x.id)?.planLimits }))))
+      .catch(() => {});
+  }, [client, spaceId]);
+  useEffect(() => {
+    if (state === "done") refreshPlan();
+  }, [state, refreshPlan]);
+  useEffect(() => {
+    const onFront = () => {
+      if (document.visibilityState === "visible") refreshPlan();
+    };
+    document.addEventListener("visibilitychange", onFront);
+    return () => document.removeEventListener("visibilitychange", onFront);
+  }, [refreshPlan]);
   // Claude Code compacts with its own /compact; Codex with thread/compact/start. Others can't.
   const canCompact = current?.adapter === "claude" || current?.adapter === "codex";
   const compact = () => {
@@ -1578,11 +1637,13 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                 }}
               >
                 <ContextMeter usage={usage} window={ctxWindow} />
+                <PlanMeter plan={plan} />
               </button>
               {menuOpen === "usage" && (
                 <FitPop className="ag-pop--down ag-pop--usage" align="end" prefer="down" label="Usage">
                   <UsagePanel
                     usage={usage}
+                    plan={plan}
                     window={ctxWindow}
                     platform={current.adapter}
                     apiKey={activePlatform?.auth === "apikey"}
@@ -2995,6 +3056,34 @@ const resetIn = (at: number): string => {
   if (d < 86_400_000) return `Resets at ${new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
   return `Resets ${new Date(at).toLocaleDateString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}`;
 };
+const SHORT_NAMES: Record<string, string> = { five_hour: "5h", primary: "5h", seven_day: "Week", secondary: "Week", monthly: "Month" };
+/**
+ * The plan's 5-hour and weekly usage beside the context ring, as two small bars ("5h 42%", "Week 18%"). Only windows
+ * the provider reported; nothing at all when it reported none (API keys, providers without plans, before a session).
+ */
+function PlanMeter({ plan }: { plan: PlanWindow[] }): ReactNode {
+  const head = headlineWindows(plan);
+  if (!head.length) return null;
+  const tip = head
+    .map((w) => `${LIMIT_NAMES[w.window] ?? w.window}: ${Math.round(w.used * 100)}% used${w.resetsAt ? ` · ${resetIn(w.resetsAt).toLowerCase()}` : ""}`)
+    .join("\n");
+  return (
+    <span className="ag-plan" title={tip}>
+      {head.map((w) => {
+        const pct = Math.round(w.used * 100);
+        return (
+          <span key={w.window} className={`ag-plan__w ${pct >= 90 ? "is-danger" : pct >= 80 ? "is-warn" : ""}`}>
+            <span className="ag-plan__name">{SHORT_NAMES[w.window] ?? w.window}</span>
+            <span className="ag-plan__bar" aria-hidden>
+              <span style={{ width: `${Math.max(4, Math.min(100, pct))}%` }} />
+            </span>
+            {pct}%
+          </span>
+        );
+      })}
+    </span>
+  );
+}
 function UsageBar({ pct }: { pct: number }): ReactNode {
   const tone = pct >= 90 ? "is-danger" : pct >= 80 ? "is-warn" : "";
   return (
@@ -3010,6 +3099,7 @@ function UsageBar({ pct }: { pct: number }): ReactNode {
  */
 function UsagePanel(props: {
   usage?: Usage;
+  plan: PlanWindow[];
   window: number;
   platform: string;
   apiKey: boolean;
@@ -3018,7 +3108,6 @@ function UsagePanel(props: {
 }): ReactNode {
   const u = props.usage;
   const ctxPct = u?.ctx ? Math.min(100, Math.round((u.ctx / props.window) * 100)) : null;
-  const limits = Object.entries(u?.limits ?? {}).filter(([, l]) => typeof l.used === "number");
   return (
     <div className="ag-usagep">
       <div className="mln-pop__label">Context window</div>
@@ -3064,13 +3153,14 @@ function UsagePanel(props: {
           </div>
         </>
       )}
-      {limits.length > 0 && (
+      {props.plan.length > 0 && (
         <>
           <div className="mln-pop__label">{props.platform === "codex" ? "ChatGPT plan" : "Claude plan"}</div>
-          {limits.map(([w, l]) => {
-            const pct = Math.round((l.used ?? 0) * 100);
+          {props.plan.map((l) => {
+            const w = l.window;
+            const pct = Math.round(l.used * 100);
             return (
-              <div key={w} className="ag-usagep__row">
+              <div key={w} className="ag-usagep__row" title={l.at ? `Reported ${new Date(l.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : undefined}>
                 <span className="ag-usagep__main">
                   <span>{LIMIT_NAMES[w] ?? w.replace(/_/g, " ")}</span>
                   <span className="ag-usagep__dim">{pct}% used</span>
@@ -3249,7 +3339,17 @@ const CSS = `
 .ag-ctx{display:inline-flex;align-items:center;gap:5px;font:500 11.5px/1 var(--font-ui);color:var(--text-muted);font-variant-numeric:tabular-nums}
 .ag-ctx svg{color:var(--accent-text)}
 .ag-ctx.is-warn,.ag-ctx.is-warn svg{color:var(--warning)}
-.ag-ctxbtn{padding:0 8px}
+.ag-ctxbtn{padding:0 8px;gap:10px}
+.ag-plan{display:inline-flex;align-items:center;gap:8px;padding-left:10px;border-left:1px solid var(--border-subtle);font:500 11.5px/1 var(--font-ui);color:var(--text-muted);font-variant-numeric:tabular-nums}
+.ag-plan__w{display:inline-flex;align-items:center;gap:4px}
+.ag-plan__name{color:var(--text-faint)}
+.ag-plan__bar{display:block;width:22px;height:4px;border-radius:2px;background:var(--bg-active);overflow:hidden}
+.ag-plan__bar>span{display:block;height:100%;border-radius:2px;background:var(--accent);transition:width var(--dur) var(--ease)}
+.ag-plan__w.is-warn,.ag-plan__w.is-warn .ag-plan__name{color:var(--warning)}
+.ag-plan__w.is-warn .ag-plan__bar>span{background:var(--warning)}
+.ag-plan__w.is-danger,.ag-plan__w.is-danger .ag-plan__name{color:var(--danger)}
+.ag-plan__w.is-danger .ag-plan__bar>span{background:var(--danger)}
+@media (max-width:520px){.ag-plan__bar{display:none}}
 .ag-pop--usage{min-width:264px;padding-bottom:6px}
 .ag-usagep{display:flex;flex-direction:column;gap:2px}
 .ag-usagep__row{display:flex;flex-direction:column;gap:5px;padding:4px 9px 6px}

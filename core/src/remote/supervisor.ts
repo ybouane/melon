@@ -66,6 +66,29 @@ const LOCAL_ONLY = /^(spaces\.|profiles\.|ssh\.|secrets\.|activity\.|remote\.)|^
 const PROVIDER_PROBE = /^agents\.(platforms|detectModels)$/;
 const REMOTE_KEYED = /^(fs|git|pty|agents|search|notes|tasks|mcp|lsp)\./;
 
+interface RemoteTerm {
+  envId: string;
+  /** The server's id for the shell right now. */
+  remoteId: string;
+  /** This device's Space id. */
+  spaceId?: string;
+  sid?: string;
+  cols: number;
+  rows: number;
+  /** The server process (its session epoch) the shell was last seen alive in. */
+  epoch?: string;
+  /** The link is down: what the view was told (reconnecting, or failed when the link stopped). */
+  down?: "reconnecting" | "failed";
+  /** A view on this device opened (or attached to) it; terminals only listed here aren't started again after a restart. */
+  own?: boolean;
+  /** Being recreated on the server: input is held back until it's there. */
+  reviving?: boolean;
+  /** What was typed after the link came back but before the shell was confirmed (or started again) there. */
+  held?: string;
+}
+
+const dimLine = (s: string): string => `\r\n\x1b[90m${s}\x1b[0m\r\n`;
+
 const deadlineFor = (m: string): number =>
   /^(agents\.start|git\.(push|pull|prCreate|prList)|fs\.(archiveBase64|upload))/.test(m)
     ? 180_000
@@ -82,6 +105,16 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   private net: NetworkWatcher | null;
   private forwards = new Map<string, { server: Server; sockets: Set<{ close(): void }>; envId: string; remotePort: number }>();
   private ptyOwner = new Map<string, string>();
+  /**
+   * Remote terminals, by the id the views know them by. That id is the server's terminal id until the server loses the
+   * shell (it restarted, e.g. for an update): the terminal is then revived there under a new server id, and the view
+   * keeps its id (`remoteId` is what the server knows it by now).
+   */
+  private terms = new Map<string, RemoteTerm>();
+  /** `${envId}:${server terminal id}` → the views' terminal id. */
+  private termByRemote = new Map<string, string>();
+  /** Terminal frames for server ids not mapped yet, while a revive is under way (its first output may beat the answer). */
+  private orphanFrames = new Map<string, StreamFrame[]>();
   private runOwner = new Map<string, string>();
   /** Remote runs mid-turn (thinking/running/waiting), so a link that stays down can end them instead of leaving them
    *  "Thinking" forever on this Mac. */
@@ -562,11 +595,13 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     l = new EnvironmentLink(rec, this.lc);
     l.on("persist", () => this.save());
     l.on("event", (ev, p) => this.onRemoteEvent(envId, ev, p));
-    l.on("stream", (f) => this.ctx.streamOut(f));
+    l.on("stream", (f) => this.onRemoteStream(envId, f));
+    l.on("streamGap", (id) => this.onStreamGap(envId, id));
     l.on("connected", (c, gap) => void this.onConnected(envId, c, gap));
     l.on("state", () => {
       this.emitStatus(envId);
       this.watchLink(envId, l!);
+      this.markTermsDown(envId, l!);
     });
     l.on("step", () => this.emitStatus(envId));
     this.links.set(envId, l);
@@ -773,7 +808,208 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     return this.spaceStatus();
   }
 
+  // ── remote terminals across drops, route swaps and server restarts ─────────────────────────────────
+  private termStatus(localId: string, t: RemoteTerm, state: "reconnecting" | "connected" | "failed", error?: string): void {
+    if (!t.spaceId) return;
+    this.ctx.bus.emit("pty.status", {
+      spaceId: t.spaceId,
+      id: localId,
+      ...(t.sid ? { sid: t.sid } : {}),
+      state,
+      attempt: state === "reconnecting" ? 1 : 0,
+      maxAttempts: 1,
+      ...(error ? { error: { code: "unavailable", message: error, retryable: true } } : {}),
+    });
+  }
+
+  /** Send what was typed while the terminal was being checked (or started again) after a reconnect. */
+  private flushHeld(t: RemoteTerm): void {
+    const data = t.held;
+    t.held = undefined;
+    const c = this.links.get(t.envId)?.client;
+    if (data && c && !c.closed) c.sendStream({ t: "stream.data", streamId: t.remoteId, data });
+  }
+
+  /** Track a terminal the server just handed out (create / attach / list), under the id the views will use. */
+  private noteTerm(envId: string, remoteId: string, client: EnvironmentClient, o: { spaceId?: string; sid?: string; cols?: number; rows?: number; own?: boolean }): string {
+    const localId = this.termByRemote.get(`${envId}:${remoteId}`) ?? remoteId;
+    const t = this.terms.get(localId);
+    if (t) {
+      if (o.cols && o.rows) Object.assign(t, { cols: o.cols, rows: o.rows });
+      t.epoch = client.epoch;
+      t.spaceId ??= o.spaceId;
+      t.sid ??= o.sid;
+      if (o.own) t.own = true;
+    } else {
+      this.terms.set(localId, { envId, remoteId, spaceId: o.spaceId, sid: o.sid, cols: o.cols ?? 80, rows: o.rows ?? 24, epoch: client.epoch, own: o.own });
+      this.termByRemote.set(`${envId}:${remoteId}`, localId);
+    }
+    this.ptyOwner.set(localId, envId);
+    if (o.spaceId) this.ctx.runtime.ptySpaces.set(localId, o.spaceId);
+    return localId;
+  }
+
+  private forgetTerm(localId: string): void {
+    const t = this.terms.get(localId);
+    if (t) this.termByRemote.delete(`${t.envId}:${t.remoteId}`);
+    this.terms.delete(localId);
+    this.ptyOwner.delete(localId);
+  }
+
+  /** Terminal output from the server, re-addressed to the views' terminal id. */
+  private onRemoteStream(envId: string, f: StreamFrame): void {
+    const localId = this.termByRemote.get(`${envId}:${f.streamId}`);
+    if (!localId) {
+      // A revived shell's first bytes can arrive before its id does: hold them until it's mapped.
+      if (f.t !== "stream.open" && [...this.terms.values()].some((t) => t.envId === envId && t.reviving)) {
+        const q = this.orphanFrames.get(`${envId}:${f.streamId}`) ?? [];
+        if (q.length < 256) q.push(f);
+        this.orphanFrames.set(`${envId}:${f.streamId}`, q);
+        return;
+      }
+      this.ctx.streamOut(f);
+      return;
+    }
+    if (f.t === "stream.close") this.forgetTerm(localId);
+    this.ctx.streamOut({ ...f, streamId: localId });
+  }
+
+  /** The server skipped some of a terminal's output for this device (it couldn't keep up): say so in the terminal. */
+  private onStreamGap(envId: string, remoteId: string): void {
+    const localId = this.termByRemote.get(`${envId}:${remoteId}`) ?? remoteId;
+    this.ctx.streamOut({ t: "stream.data", streamId: localId, data: dimLine("[some output was skipped: too much at once]") });
+  }
+
+  /** The link left "connected": every terminal on it shows "Reconnecting" (or the reason it stopped) instead of
+   *  silently swallowing what's typed. */
+  private markTermsDown(envId: string, l: EnvironmentLink): void {
+    if (l.state === "connected") return;
+    for (const [localId, t] of this.terms) {
+      if (t.envId !== envId) continue;
+      t.held = undefined; // typed into a terminal that can't be reached: not replayed minutes later
+      const stopped = !!l.halted || l.state === "disconnected";
+      if (t.down === (stopped ? "failed" : "reconnecting")) continue;
+      t.down = stopped ? "failed" : "reconnecting";
+      const name = this.recs.get(envId)?.name ?? "the server";
+      this.termStatus(
+        localId,
+        t,
+        t.down,
+        stopped ? (l.halted?.error.message ?? `Disconnected from ${name}. Connect it from the sidebar to use this terminal.`) : undefined,
+      );
+    }
+  }
+
+  /**
+   * After every (re)connect — a drop, a failover to SSH, a failback to the tunnel, a server restart — make sure each
+   * open terminal still has its shell on the server. Still there: carry on (output was never bound to the old session).
+   * Gone because the server restarted: start it again there (same `sid`, so the server's saved scrollback and tmux
+   * session, when there is one, come back) under the same id for the view. Gone in the same server process: the shell
+   * ended while we were away, so the view is told it ended.
+   */
+  private reconciling = new Map<string, Promise<void>>();
+  /** One check per server at a time (a failback can report two sessions back to back): never two revives of a shell. */
+  private reconcileTerms(envId: string, client: EnvironmentClient): Promise<void> {
+    const next = (this.reconciling.get(envId) ?? Promise.resolve())
+      .then(() => this.reconcileTermsNow(envId, client))
+      .catch((e) => logDebug("supervisor", "terminal check after reconnect failed", e));
+    this.reconciling.set(envId, next);
+    void next.finally(() => this.reconciling.get(envId) === next && this.reconciling.delete(envId));
+    return next;
+  }
+
+  private async reconcileTermsNow(envId: string, client: EnvironmentClient): Promise<void> {
+    const mine = [...this.terms].filter(([, t]) => t.envId === envId);
+    if (!mine.length) return;
+    const bySpace = new Map<string, Set<string> | null>();
+    for (const [, t] of mine) {
+      if (!t.spaceId || bySpace.has(t.spaceId)) continue;
+      const sp = await this.ctx.store.getSpace(t.spaceId as never);
+      const rsid = sp?.folder?.remoteSpaceId;
+      try {
+        const list = rsid ? await client.call<{ id: string }[]>("pty.list", { spaceId: rsid }, { deadlineMs: 15_000 }) : null;
+        bySpace.set(t.spaceId, list ? new Set(list.map((x) => x.id)) : null);
+      } catch {
+        bySpace.set(t.spaceId, null);
+      }
+    }
+    for (const [localId, t] of mine) {
+      if (client.closed || this.terms.get(localId) !== t || t.reviving) continue;
+      let alive: boolean | null = null; // null: couldn't tell (the session went away meanwhile)
+      const listed = t.spaceId ? bySpace.get(t.spaceId) : null;
+      if (listed) alive = listed.has(t.remoteId);
+      else
+        try {
+          await client.call("pty.attach", { id: t.remoteId }, { deadlineMs: 15_000 });
+          alive = true;
+        } catch (e) {
+          alive = (e as RpcError).code === "not_found" ? false : null;
+        }
+      if (alive === null) continue;
+      if (alive) {
+        t.epoch = client.epoch;
+        if (t.down) {
+          t.down = undefined;
+          this.termStatus(localId, t, "connected");
+        }
+        this.flushHeld(t);
+        continue;
+      }
+      if (!t.own || (t.epoch && client.epoch && t.epoch === client.epoch)) {
+        // Same server process, no shell: it ended while this device wasn't listening. (A terminal no view here opened
+        // is simply forgotten: it isn't started again for nobody.)
+        this.forgetTerm(localId);
+        this.ctx.streamOut({ t: "stream.close", streamId: localId });
+        continue;
+      }
+      await this.reviveTerm(envId, localId, t, client);
+    }
+  }
+
+  private async reviveTerm(envId: string, localId: string, t: RemoteTerm, client: EnvironmentClient): Promise<void> {
+    const space = t.spaceId ? await this.ctx.store.getSpace(t.spaceId as never) : null;
+    if (!space) {
+      this.forgetTerm(localId);
+      this.ctx.streamOut({ t: "stream.close", streamId: localId });
+      return;
+    }
+    t.reviving = true;
+    try {
+      const rsid = await this.ensureRemoteSpace(envId, space, client);
+      const created = await client.call<{ id: string }>(
+        "pty.create",
+        { spaceId: rsid, cols: t.cols, rows: t.rows, ...(t.sid ? { sid: t.sid } : {}) },
+        { deadlineMs: 30_000 },
+      );
+      if (this.terms.get(localId) !== t) return; // closed meanwhile
+      this.termByRemote.delete(`${envId}:${t.remoteId}`);
+      t.remoteId = created.id;
+      t.epoch = client.epoch;
+      this.termByRemote.set(`${envId}:${created.id}`, localId);
+      const name = this.recs.get(envId)?.name ?? "the server";
+      this.ctx.streamOut({ t: "stream.data", streamId: localId, data: dimLine(`[${name} restarted: new shell]`) });
+      t.reviving = false;
+      for (const f of this.orphanFrames.get(`${envId}:${created.id}`) ?? []) this.onRemoteStream(envId, f);
+      t.down = undefined;
+      this.termStatus(localId, t, "connected");
+      this.flushHeld(t);
+    } catch (e) {
+      // Couldn't start it again (the Space is gone there, the session dropped): the next connect tries again; a
+      // Space that no longer exists ends the terminal.
+      if ((e as RpcError).code === "not_found") {
+        this.forgetTerm(localId);
+        this.ctx.streamOut({ t: "stream.close", streamId: localId });
+      }
+      logDebug("supervisor", `couldn't start terminal ${localId} again on ${this.recs.get(envId)?.name}`, e);
+    } finally {
+      t.reviving = false;
+      if (![...this.terms.values()].some((x) => x.envId === envId && x.reviving))
+        for (const k of [...this.orphanFrames.keys()]) if (k.startsWith(`${envId}:`)) this.orphanFrames.delete(k);
+    }
+  }
+
   private async onConnected(envId: string, client: EnvironmentClient, gap: boolean): Promise<void> {
+    void this.reconcileTerms(envId, client);
     void this.syncServerDiscovery(envId, client);
     void this.flushRevocations(envId, client);
     void this.flushDeviceRevocations(envId, client);
@@ -819,8 +1055,17 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         this.ctx.bus.emit("agent.event", payload);
         return;
       }
+      case "pty.exited":
+      case "pty.resized": {
+        // The views know the terminal by their own id and Space (an exit code for the card; another device's size).
+        const localId = this.termByRemote.get(`${envId}:${payload.id}`);
+        const sp = (localId && this.terms.get(localId)?.spaceId) || map(payload.spaceId);
+        if (localId && sp) this.ctx.bus.emit(event as never, { ...payload, id: localId, spaceId: sp } as never);
+        return;
+      }
       case "agent.updated": {
-        const sp = map(payload.run?.spaceId);
+        // A run whose Space this device hasn't mapped back yet (it just reconnected) still reaches the run's views.
+        const sp = map(payload.run?.spaceId) ?? (payload.run?.id ? this.ctx.runtime.runSpaces.get(payload.run.id) : undefined);
         if (sp) {
           this.runOwner.set(payload.run.id, envId);
           this.ctx.runtime.runSpaces.set(payload.run.id, sp);
@@ -1265,12 +1510,17 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         throw new RpcError("unavailable", `${space.name} is disconnected. Connect it from the sidebar to use it.`);
       if (space) envId = await this.envForSpace(space);
     } else if (params?.runId && this.runOwner.has(params.runId)) envId = this.runOwner.get(params.runId)!;
+    // A run this Core doesn't have is a remote one it hasn't heard of yet (a view restored right after this Core
+    // started, before its server reconnected): find its server instead of answering from the empty local log.
+    else if (params?.runId && !this.ctx.runtime.agentRuns.has(params.runId)) envId = await this.findRunOwner(params.runId);
     else if (params?.id && this.ptyOwner.has(params.id)) envId = this.ptyOwner.get(params.id)!;
     if (!envId) return { handled: false };
 
     const client = await this.link(envId).ready(25_000);
     const args = { ...params };
     if (space) args.spaceId = await this.ensureRemoteSpace(envId, space, client);
+    // A terminal the server knows by another id now (revived after a server restart).
+    if (/^pty\.(attach|resize|kill)$/.test(method) && params?.id && this.terms.has(params.id)) args.id = this.terms.get(params.id)!.remoteId;
     let result: any;
     try {
       result = await client.call(method, args, { deadlineMs: deadlineFor(method) });
@@ -1283,18 +1533,21 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         result = await client.call(method, args, { deadlineMs: deadlineFor(method) });
       } else throw e;
     }
-    const ptySpaces = this.ctx.runtime.ptySpaces;
-    if (method === "pty.create" && result?.id) {
-      this.ptyOwner.set(result.id, envId);
-      if (space) ptySpaces.set(result.id, space.id);
+    // Terminals: the views keep one id per terminal even when the server's id for it changes (a revived shell).
+    if (method === "pty.create" && result?.id)
+      result = { ...result, id: this.noteTerm(envId, result.id, client, { spaceId: space?.id, sid: params?.sid, cols: params?.cols, rows: params?.rows, own: true }) };
+    if (method === "pty.attach" && result?.id)
+      result = { ...result, id: this.noteTerm(envId, result.id, client, { spaceId: this.terms.get(params.id)?.spaceId, cols: params?.cols, rows: params?.rows, own: true }) };
+    if (method === "pty.resize" && params?.id) {
+      const t = this.terms.get(params.id);
+      if (t) Object.assign(t, { cols: params.cols, rows: params.rows });
     }
-    if (method === "pty.attach" && result?.id) this.ptyOwner.set(result.id, envId);
-    if (method === "pty.kill" && params?.id) this.ptyOwner.delete(params.id);
+    if (method === "pty.kill" && params?.id) this.forgetTerm(params.id);
     if (method === "pty.list" && Array.isArray(result))
-      for (const t of result) {
-        this.ptyOwner.set(t.id, envId);
-        if (space) ptySpaces.set(t.id, space.id);
-      }
+      result = result.map((t: { id: string; sid?: string; cols?: number; rows?: number }) => ({
+        ...t,
+        id: this.noteTerm(envId!, t.id, client, { spaceId: space?.id, sid: t.sid, cols: t.cols, rows: t.rows }),
+      }));
     if (method === "agents.start" && result?.id) {
       this.runOwner.set(result.id, envId);
       this.ctx.runtime.runSpaces.set(result.id, space!.id);
@@ -1310,15 +1563,55 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     return { handled: true, result: result ?? undefined };
   }
 
+  private runLookups = new Map<string, Promise<string | null>>();
+  /** Which connected (or connecting) server has run `runId`; null when none does. */
+  private findRunOwner(runId: string): Promise<string | null> {
+    let p = this.runLookups.get(runId);
+    if (p) return p;
+    p = (async () => {
+      const found = await Promise.all(
+        [...this.recs.keys()].map(async (envId) => {
+          // Only servers this device is connected or connecting to (never wakes a disconnected one).
+          const l = this.links.get(envId);
+          if (!l || l.halted || l.state === "disconnected") return null;
+          try {
+            const c = await l.ready(15_000);
+            const runs = await c.call<AgentRun[]>("agents.list", {}, { deadlineMs: 15_000 });
+            for (const r of runs) {
+              this.runOwner.set(r.id, envId);
+              const sp = this.reverse.get(`${envId}:${r.spaceId}`);
+              if (sp) this.ctx.runtime.runSpaces.set(r.id, sp);
+            }
+            return runs.some((r) => r.id === runId) ? envId : null;
+          } catch {
+            return null;
+          }
+        }),
+      );
+      return found.find((x) => x) ?? null;
+    })().finally(() => this.runLookups.delete(runId));
+    this.runLookups.set(runId, p);
+    return p;
+  }
+
   /** Router hook for client→terminal bytes. True when a remote terminal owns `streamId`. */
   interceptStream(streamId: string, frame: { data?: string; close?: boolean }): boolean {
     const envId = this.ptyOwner.get(streamId);
     if (!envId) return false;
     const client = this.links.get(envId)?.client;
-    if (!client || client.closed) return true; // swallow: the terminal is remote and currently unreachable
+    // Unreachable right now (the view shows "Reconnecting"), or its shell is being started again: held back.
+    if (!client || client.closed) return true;
+    const t = this.terms.get(streamId);
+    // Back, but the shell isn't confirmed (or started again) on the server yet: keep what's typed until it is.
+    if (t && (t.reviving || t.down) && !frame.close) {
+      if ((t.held?.length ?? 0) < 16_384) t.held = (t.held ?? "") + (frame.data ?? "");
+      return true;
+    }
+    const remoteId = t?.remoteId ?? streamId;
+    if (frame.close) this.forgetTerm(streamId);
     const f: StreamFrame = frame.close
-      ? { t: "stream.close", streamId }
-      : { t: "stream.data", streamId, data: frame.data ?? "" };
+      ? { t: "stream.close", streamId: remoteId }
+      : { t: "stream.data", streamId: remoteId, data: frame.data ?? "" };
     client.sendStream(f);
     return true;
   }
