@@ -524,8 +524,13 @@ final class CloudSync: ObservableObject {
             }
             if let f = t.folderId { d["folderId"] = f.uuidString }
             if t.listPinned { d["listPinned"] = true }
-            if let f = waiting[t.id]?["folderId"] { d["folderId"] = f }
+            if let w = waiting[t.id] {
+                // It waits in Today for its folder: the record keeps what it has there, its pinned URL too.
+                for k in ["folderId", "pinnedURL", "pinnedTitle"] { if let v = w[k] { d[k] = v } }
+            }
             if let c = t.customTitle, !c.isEmpty { d["customTitle"] = c }
+            // A pinned tab's own page, so every device (and the phone) knows where it belongs when it browsed away.
+            if let pu = t.pinnedURL { d["pinnedURL"] = pu; if let pt = t.pinnedTitle { d["pinnedTitle"] = pt } }
             if toolsSync, let g = t.splitId { d["splitId"] = g.uuidString }
             // A split this Mac never received (it doesn't rebuild other devices' splits) stays as agreed.
             else if t.splitId == nil, let g = p?["splitId"] { d["splitId"] = g }
@@ -782,11 +787,13 @@ final class CloudSync: ObservableObject {
                 if browser.info(tid) != nil {
                     browser.updateSyncedTab(id: tid, url: url, title: d["title"] as? String ?? url, spaceId: d["spaceId"] as? String,
                                             pinned: d["pinned"] as? Bool ?? false, folderId: fid,
-                                            listPinned: d["listPinned"] as? Bool ?? false, customTitle: d["customTitle"] as? String)
+                                            listPinned: d["listPinned"] as? Bool ?? false, customTitle: d["customTitle"] as? String,
+                                            pinnedURL: d["pinnedURL"] as? String, pinnedTitle: d["pinnedTitle"] as? String)
                 } else {
                     browser.insertSyncedTab(id: tid, url: url, title: d["title"] as? String ?? url, spaceId: d["spaceId"] as? String,
                                             pinned: d["pinned"] as? Bool ?? false, folderId: fid,
-                                            listPinned: d["listPinned"] as? Bool ?? false, customTitle: d["customTitle"] as? String)
+                                            listPinned: d["listPinned"] as? Bool ?? false, customTitle: d["customTitle"] as? String,
+                                            pinnedURL: d["pinnedURL"] as? String, pinnedTitle: d["pinnedTitle"] as? String)
                 }
             } else if browser.info(tid) != nil {
                 browser.closeTab(tid, force: true)
@@ -800,6 +807,9 @@ final class CloudSync: ObservableObject {
                 guard let f = (record("tabs/\(t.id.uuidString)")?["folderId"] as? String).flatMap(UUID.init(uuidString:)),
                       arrived.contains(f), browser.folders.contains(where: { $0.id == f && $0.spaceId == t.spaceId }) else { continue }
                 browser.setFolder(t.id, f)
+                if let rec = record("tabs/\(t.id.uuidString)"), let pu = rec["pinnedURL"] as? String {
+                    browser.adoptSyncedPinnedURL(t.id, pu, title: rec["pinnedTitle"] as? String)
+                }
             }
         }
         var tabOrder: [UUID: Double] = [:], folderOrder: [UUID: Double] = [:]

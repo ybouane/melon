@@ -88,7 +88,7 @@ enum SyncMapper {
         return SyncedTab(id: id, spaceId: sid, content: .web(url: url), title: d["title"]?.string ?? "",
                          customTitle: nonEmpty(d["customTitle"]), pinned: d["pinned"]?.bool ?? false,
                          listPinned: d["listPinned"]?.bool ?? false, folderId: nonEmpty(d["folderId"]),
-                         splitId: nonEmpty(d["splitId"]), order: d["order"]?.number ?? 0)
+                         splitId: nonEmpty(d["splitId"]), order: d["order"]?.number ?? 0, pinnedURL: nonEmpty(d["pinnedURL"]))
     }
 
     static func toolTab(id: String, data d: JSON) -> SyncedTab? {

@@ -539,7 +539,10 @@ struct SidebarView: View {
                 }
             },
             middle: { d in
-                if isFolder { return .into }
+                // An open folder shows its tabs right under it: its lower half leads to the top of them (the insertion
+                // bar says so) and there's no "into" band, which put the drop at the END of the folder, far from where
+                // it was aimed. A closed (or empty) folder takes a drop on its middle.
+                if isFolder { return SidebarDropZone.folderTakesMiddle(open: expanded, hasChildren: opensInto) ? .into : nil }
                 if case .tab = d, !isSplit { return .split }
                 return nil
             },
@@ -617,7 +620,7 @@ struct SidebarView: View {
         FolderRow(folder: folder, count: counts[folder.id] ?? 0, depth: depth, browser: browser,
                   toggle: { withAnimation(Motion.anim(.easeOut(duration: 0.18))) { browser.toggleFolder(folder.id) } },
                   delete: { browser.deleteFolder(folder.id) },
-                  newTabInside: { let id = browser.newTab(); browser.setFolder(id, folder.id) },
+                  newTabInside: { let id = browser.newTab(); browser.placeInPinned(id, in: folder.id, before: nil) },
                   newFolderInside: { browser.newFolder(in: folder.id) },
                   drop: pinnedDrop(folder.id, in: folder.parentId.flatMap { p in browser.isFolder(p) ? p : nil }, depth: depth,
                                    isFolder: true, expanded: !folder.collapsed))
@@ -784,7 +787,10 @@ struct SidebarView: View {
                 }
                 .frame(minHeight: geo.size.height, alignment: .top)
                 .coordinateSpace(name: activeRowSpace)
-                .animation(Motion.anim(.spring(response: 0.32, dampingFraction: 0.82)), value: open.map(\.id))  // smooth reorder
+                // Smooth reorder when Today's rows change (a tab opened, closed or moved). Keyed on the rows shown, not
+                // the tab list: sync re-sorting that list (the Pinned section's tabs follow `pinnedOrder`, not it)
+                // played the spring on whatever else changed in that update, with nothing moving.
+                .animation(Motion.anim(.spring(response: 0.32, dampingFraction: 0.82)), value: todayLine)
                 .padding(.horizontal, 8)
                 .background(ScrollObserver { m in
                     let scrolled = abs(m.top - listMetrics.top) > 0.5
@@ -1021,8 +1027,7 @@ struct SidebarView: View {
     /// A tab's icon for a menu: its favicon (or its tool's symbol), menu-sized.
     static func menuIcon(for tab: TabInfo) -> NSImage {
         let size = NSSize(width: 16, height: 16)
-        if tab.kind != .tool, let n = FaviconStore.shared.native(pageURL: tab.url) {
-            let src = n.image
+        if tab.kind != .tool, let src = PageIconImages.shared.tabIcon(tab, remember: false)?.image {
             return NSImage(size: size, flipped: false) { r in src.draw(in: r); return true }
         }
         let symbol = tab.kind == .tool ? ToolHeader.icon(tab.toolKind ?? BrowserModel.toolKind(for: tab.url) ?? "") : "globe"
@@ -1085,7 +1090,7 @@ struct SidebarView: View {
                close: { browser.closeFromSidebar(tab.id) },
                closeAction: SidebarCloseAction.of(inPinnedSection: inPinned, asleep: !browser.awakeTabs.contains(tab.id),
                                                   active: tab.id == browser.activeTabId),
-               pin: { browser.setListPinned(tab.id, !inPinned) },
+               pin: { Motion.with(.spring(response: 0.3, dampingFraction: 0.86)) { browser.togglePinnedSection(tab.id) } },
                favorite: { browser.togglePin(tab.id) },
                remove: { browser.requestCloseTab(tab.id, force: true) },
                duplicate: { browser.duplicate(tab.id) },
@@ -1100,13 +1105,17 @@ struct SidebarView: View {
                moveToSpace: { browser.moveTab(tab.id, toSpace: $0) },
                toggleHeader: { browser.toggleHeader(tab.id) },
                addToNewFolder: { browser.newFolder(containing: tab.id) },
-               moveToFolder: { browser.setFolder(tab.id, $0) },
+               moveToFolder: { f in Motion.with(.spring(response: 0.3, dampingFraction: 0.86)) { browser.moveToFolder(tab.id, f) } },
                rename: { browser.renameTab(tab.id, to: $0) },
                selected: selected,
                selectionCount: selected ? browser.sidebarSelection.ids.count : 0,
                modifierClick: { browser.sidebarClick(tab.id) },
                dragSelection: { dragSelection(grabbing: tab.id) },
                selectionMenu: selected ? { AnyView(selectionMenu()) } : nil,
+               backToPinned: { browser.backToPinnedURL(tab.id) },
+               separateFromPinned: { Motion.with(.spring(response: 0.3, dampingFraction: 0.86)) { browser.separateFromPinned(tab.id) } },
+               replacePinnedURL: { browser.replacePinnedURLWithCurrent(tab.id) },
+               editPinnedPage: { editPinnedPage(tab.id) },
                selectNeighbor: { d in
                    let list = open
                    guard let i = list.firstIndex(where: { $0.id == tab.id }), list.indices.contains(i + d) else { return }
@@ -1187,7 +1196,7 @@ struct SidebarView: View {
             }
         }
         Button("Remove from Favorites") { browser.setPinned(tab.id, false) }
-        Button("Move to Pinned") { browser.setListPinned(tab.id, true) }
+        Button("Move to Pinned") { browser.placeInPinned(tab.id, in: nil, before: nil) }
         Button(tab.muted ? "Unmute Tab" : "Mute Tab") { browser.toggleMute(tab.id) }
         Button(tab.hideHeader ? "Show Address Bar" : "Hide Address Bar") { browser.toggleHeader(tab.id) }
         Button("Duplicate") { browser.duplicate(tab.id) }
@@ -1211,6 +1220,30 @@ struct SidebarView: View {
         alert.addButton(withTitle: "OK"); alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
     }
+    /// Edit Pinned Page ▸ Edit…: the pinned tab's name and its pinned URL, in a small sheet on the window.
+    private func editPinnedPage(_ id: UUID) {
+        guard let t = browser.info(id) else { return }
+        let alert = NSAlert()
+        alert.messageText = "Edit Pinned Page"
+        alert.informativeText = "The page this pinned tab goes back to. Leave the name empty to use the page's title."
+        let name = NSTextField(frame: NSRect(x: 0, y: 30, width: 300, height: 22))
+        name.stringValue = t.customTitle ?? ""
+        name.placeholderString = t.pinnedTitle ?? t.title
+        let url = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 22))
+        url.stringValue = t.pinnedURL ?? t.url
+        url.placeholderString = "URL"
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 52))
+        box.addSubview(name); box.addSubview(url)
+        alert.accessoryView = box
+        alert.addButton(withTitle: "Save"); alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = url
+        let save = { [browser] (r: NSApplication.ModalResponse) in
+            guard r == .alertFirstButtonReturn else { return }
+            browser.setPinnedURL(id, to: url.stringValue, name: name.stringValue)
+        }
+        if let w = NSApp.keyWindow ?? NSApp.mainWindow { alert.beginSheetModal(for: w, completionHandler: save) } else { save(alert.runModal()) }
+    }
+
     private func promptRenameSpace(_ space: Space) {
         if let n = textPrompt("Rename Space", "", space.name) { model.renameSpace(space.id, to: n) }
     }
@@ -1986,6 +2019,14 @@ private struct DropBar: View {
     }
 }
 
+/// What a click on a sidebar tab row does beyond opening it.
+enum TabRowClick {
+    /// Whether a click on the active row renames it: a single click, once the tab has been in front for a moment.
+    static func renames(clickCount: Int, activeFor: TimeInterval?) -> Bool {
+        clickCount == 1 && (activeFor ?? 0) >= 0.6
+    }
+}
+
 private struct TabRow: View {
     @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the tab look
     let tab: TabInfo
@@ -2033,9 +2074,19 @@ private struct TabRow: View {
     var dragSelection: () -> [UUID]? = { nil }
     /// The menu for the whole selection, used when this row is in it.
     var selectionMenu: (() -> AnyView)? = nil
+    /// A pinned tab's own page (Arc's pinned URL): back to it, the current page out into Today, a new pinned URL.
+    var backToPinned: () -> Void = {}
+    var separateFromPinned: () -> Void = {}
+    var replacePinnedURL: () -> Void = {}
+    var editPinnedPage: () -> Void = {}
     @State private var hover = false
+    /// The pointer is on the icon of a pinned tab that browsed away: the row opens to two lines (back, separate) and
+    /// stays open while the pointer is on the row.
+    @State private var awayOpen = false
     @State private var rowHeight: CGFloat = 32
     @State private var rowWidth: CGFloat = 0
+    /// When the row's tab came to the front (nil: it isn't), so only a later, deliberate click renames it.
+    @State private var activeSince: Date?
     @ObservedObject private var dropIndicator = TabDropIndicator.shared
     @Environment(\.spaceAccentHex) private var accentHex
     @State private var editing = false
@@ -2070,6 +2121,74 @@ private struct TabRow: View {
          A11yAction("Rename Tab") { startRename() }]
     }
 
+    /// A Pinned-section tab that browsed away from its pinned URL (not one in a split, which shows as the split's pill).
+    private var away: Bool { inPinnedSection && tab.splitId == nil && tab.isAwayFromPinned }
+
+    private var titleInk: Color {
+        onSolidPill ? Color.black.opacity(0.88) : active ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex)
+    }
+
+    /// Titles use the whole row. On hover the end fades out under the close button, rather than re-truncating and jumping.
+    private func titleText(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: Theme.look.density.titleSize))
+            .foregroundStyle(titleInk)
+            .lineLimit(1).truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .mask {
+                HStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: hover ? 18 : 0)
+                    Color.clear.frame(width: hover ? 20 : 0)
+                }
+                .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
+            }
+    }
+
+    /// The icon of a pinned tab away from its pinned URL: its favicon, and on hover the way back to the pinned page.
+    private var awayIcon: some View {
+        let size = Theme.look.density.iconSize
+        return Button(action: backToPinned) {
+            ZStack {
+                if awayOpen {
+                    Image(systemName: "arrow.uturn.backward").font(.system(size: size * 0.62, weight: .semibold))
+                        .foregroundStyle(onSolidPill ? Color.black.opacity(0.7) : Theme.frameText(accentHex))
+                        .frame(width: size + 4, height: size + 4)
+                        .background(onSolidPill ? Color.black.opacity(0.06) : Theme.framePill(accentHex, active: false),
+                                    in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                } else {
+                    Favicon(tab: tab, size: size, ink: onSolidPill ? Color.black.opacity(0.6) : nil)
+                }
+            }
+            .frame(width: size, height: size)
+            // A row-tall target, so the pointer is on it from anywhere in the icon column (the row stays open after).
+            .frame(height: Theme.look.density.rowHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { h in if h && !awayOpen { Motion.with(.easeOut(duration: 0.15)) { awayOpen = true } } }
+        .help("Back to Pinned URL")
+        .accessibilityLabel("Back to pinned URL")
+    }
+
+    /// The open row of a pinned tab that browsed away: the page's title, and Arc's "Separate From Pinned Tab".
+    private var awayTitles: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            titleText(tab.title.isEmpty ? tab.displayTitle : tab.title)
+            Button(action: separateFromPinned) {
+                Text("Separate From Pinned Tab")
+                    .font(.system(size: Theme.look.density.titleSize - 1.5))
+                    .foregroundStyle(onSolidPill ? Color.black.opacity(0.5) : Theme.frameTextFaint(accentHex))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Move this page into its own tab in Today and put the pinned tab back on its pinned URL")
+        }
+        .padding(.vertical, 4)
+    }
+
     /// The field starts from the name on screen and is the user's until they're done: the page retitling itself
     /// meanwhile (a `document.title` change) doesn't touch it.
     private func startRename() {
@@ -2092,10 +2211,22 @@ private struct TabRow: View {
             if tab.incognito {
                 Image(systemName: "eyeglasses").font(.system(size: 12))
                     .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: Theme.look.density.iconSize).help("Private tab")
+            } else if away {
+                awayIcon
             } else {
                 Favicon(tab: tab, size: Theme.look.density.iconSize, ink: onSolidPill ? Color.black.opacity(0.6) : nil)
             }
-            if editing {
+            if away && !editing {
+                if awayOpen {
+                    awayTitles
+                } else {
+                    // Arc: the pinned tab's icon, a thin slash, then the page it's on now.
+                    Text("/").font(.system(size: Theme.look.density.titleSize + 1, weight: .ultraLight))
+                        .foregroundStyle(onSolidPill ? Color.black.opacity(0.4) : Theme.frameTextFaint(accentHex))
+                        .accessibilityHidden(true)
+                    titleText(tab.title.isEmpty ? tab.displayTitle : tab.title)
+                }
+            } else if editing {
                 TextField("", text: $draft)
                     .textFieldStyle(.plain).font(.system(size: Theme.look.density.titleSize))
                     .foregroundStyle(Theme.frameText(accentHex))
@@ -2105,19 +2236,7 @@ private struct TabRow: View {
                     .onChange(of: nameFocused) { f in if !f { commitRename() } }
                     .endEditingOnOutsideClick(editing) { commitRename() }
             } else {
-                // Titles use the whole row. On hover the end fades out under the close button, rather than re-truncating and jumping.
-                Text(tab.displayTitle)
-                    .font(.system(size: Theme.look.density.titleSize))
-                    .foregroundStyle(onSolidPill ? Color.black.opacity(0.88) : active ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex))
-                    .lineLimit(1).truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .mask {
-                        HStack(spacing: 0) {
-                            Color.black
-                            LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: hover ? 18 : 0)
-                            Color.clear.frame(width: hover ? 20 : 0)
-                        }
-                    }
+                titleText(tab.displayTitle)
             }
             // Camera / microphone / screen in-use indicator (privacy dot, like Chrome/Safari).
             if tab.isCapturing {
@@ -2157,8 +2276,12 @@ private struct TabRow: View {
             .opacity(hover && !editing ? 1 : 0)
             .allowsHitTesting(hover && !editing)
             .padding(.trailing, 6)
+            .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
         }
         .padding(.leading, CGFloat(depth) * 14)               // nested under its folders (Arc)
+        // Each animation is scoped to the layer it's for: on the whole row, a page reporting a new title, icon or load
+        // state in the same update as a click (a woken tab, a tool reconnecting) played the pill's spring on the row's
+        // content too (the title sliding, the icon and spinner scaling in).
         .background(
             Group {
                 if active {
@@ -2172,12 +2295,15 @@ private struct TabRow: View {
                 }
             }
             .padding(.leading, CGFloat(depth) * 14)
+            .animation(Motion.anim(.easeOut(duration: 0.12)), value: selected)
+            .animation(Motion.anim(.spring(response: 0.28, dampingFraction: 0.86)), value: active)   // the pill slides between rows
+            .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
         )
         // The selection's ring, also on the active row when it's selected with others.
-        .overlay { if selected { SelectedRowRing(accentHex: accentHex, onSolid: onSolidPill).padding(.leading, CGFloat(depth) * 14) } }
-        .animation(Motion.anim(.easeOut(duration: 0.12)), value: selected)
-        .animation(Motion.anim(.spring(response: 0.28, dampingFraction: 0.86)), value: active)   // the pill slides between rows
-        .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
+        .overlay {
+            Group { if selected { SelectedRowRing(accentHex: accentHex, onSolid: onSolidPill).padding(.leading, CGFloat(depth) * 14) } }
+                .animation(Motion.anim(.easeOut(duration: 0.12)), value: selected)
+        }
         .background(GeometryReader { g in
             Color.clear.onAppear { rowHeight = g.size.height; rowWidth = g.size.width }
                 .onChange(of: g.size) { sz in rowHeight = sz.height; rowWidth = sz.width }
@@ -2185,16 +2311,18 @@ private struct TabRow: View {
         // Drop feedback: an insertion bar (reorder, dropping near an edge) OR, over the row's middle, the half of the
         // row the dragged tab will take in the split (left half: it goes on the left).
         .overlay(alignment: .top) {
-            if dropMode == .reorder { DropBar(depth: depth).offset(y: -2) }
+            Group { if dropMode == .reorder { DropBar(depth: depth).offset(y: -2) } }
+                .animation(Motion.anim(.easeOut(duration: 0.1)), value: dropMode)
         }
         .overlay(alignment: .bottom) {
-            if dropMode == .after { DropBar(depth: dropIndicator.depth ?? depth).offset(y: 2) }
+            Group { if dropMode == .after { DropBar(depth: dropIndicator.depth ?? depth).offset(y: 2) } }
+                .animation(Motion.anim(.easeOut(duration: 0.1)), value: dropMode)
         }
         .overlay {
-            if dropMode == .split { SplitDropHint(leading: dropIndicator.leading).padding(.leading, CGFloat(depth) * 14) }
+            Group { if dropMode == .split { SplitDropHint(leading: dropIndicator.leading).padding(.leading, CGFloat(depth) * 14) } }
+                .animation(Motion.anim(.easeOut(duration: 0.1)), value: dropMode)
+                .animation(Motion.anim(.spring(response: 0.22, dampingFraction: 0.9)), value: dropIndicator.leading)
         }
-        .animation(Motion.anim(.easeOut(duration: 0.1)), value: dropMode)
-        .animation(Motion.anim(.spring(response: 0.22, dampingFraction: 0.9)), value: dropIndicator.leading)
         .contentShape(Rectangle())
         .a11yButton(tabA11yLabel, value: tabA11yValue, hint: "Switch to this tab", selected: active, activate: select,
                     actions: tabA11yActions, enabled: !editing)
@@ -2202,14 +2330,26 @@ private struct TabRow: View {
                       grabFocus: active && TabKeyNav.pending == tab.id)
         // Middle-click closes the tab (Chrome parity); on a Pinned tab it only unloads, never deletes it.
         .overlay(MiddleClick(action: { if closeAction != .remove { close() } }))
-        // First click selects; clicking the ALREADY-active tab again enters rename (Arc/Finder style).
+        // First click selects; clicking the ALREADY-active tab again enters rename (Arc/Finder style) — a separate, single
+        // click once it has been in front a moment, like Finder: a double-click, or a click landing as the tab comes to
+        // the front (⌃Tab, a split's pane focus), used to drop the row into its name field.
         // ⌘-click adds the tab to the selection (or takes it out), ⇧-click selects the rows up to it.
         .onTapGesture {
             if editing { return }
             if modifierClick() { return }
-            if active { startRename() } else { select() }
+            if active {
+                if TabRowClick.renames(clickCount: NSApp.currentEvent?.clickCount ?? 1, activeFor: activeSince.map { -$0.timeIntervalSinceNow }) {
+                    startRename()
+                }
+            } else { select() }
         }
-        .onHover { hover = $0 }
+        .onAppear { if active && activeSince == nil { activeSince = .distantPast } }
+        .onChange(of: active) { activeSince = $0 ? Date() : nil }
+        .onHover { h in
+            hover = h
+            if !h && awayOpen { Motion.with(.easeOut(duration: 0.15)) { awayOpen = false } }
+        }
+        .onChange(of: away) { if !$0 { awayOpen = false } }
         // A selected row drags the whole selection; any other row drags just itself (and drops the selection, as Finder).
         .onDrag {
             SidebarDragged.finish(); TabDragState.dragged = tab.id
@@ -2223,6 +2363,17 @@ private struct TabRow: View {
           if selected, let selectionMenu {
             selectionMenu()
           } else {
+            if inPinnedSection && tab.kind == .web && tab.pinnedURL != nil {
+                if away {
+                    Button("Back to Pinned URL", action: backToPinned)
+                    if tab.splitId == nil { Button("Separate From Pinned Tab", action: separateFromPinned) }
+                }
+                Menu("Edit Pinned Page") {
+                    Button("Replace Pinned URL with Current", action: replacePinnedURL).disabled(!away)
+                    Button("Edit…", action: editPinnedPage)
+                }
+                Divider()
+            }
             Button("Rename…") { startRename() }
             Button(inPinnedSection ? "Unpin" : "Pin", action: pin)
             Button(tab.pinned ? "Remove from Favorites" : "Add to Favorites", action: favorite)
@@ -2638,14 +2789,14 @@ private struct PinnedTile: View {
 
     var body: some View {
         // A Favorite looks the same whether its page is loaded or asleep (as in Arc).
+        // Only the card animates with hover: the icon a page reports meanwhile (an app reloading) just appears.
         Favicon(tab: tab, size: 22, onLight: lightFrame || (active && Theme.look.pill == .solid))
             .frame(maxWidth: .infinity)
             .frame(height: 46)
-            .background(shape.fill(fill))
+            .background(shape.fill(fill).animation(Motion.anim(.easeOut(duration: 0.12)), value: hover))
             .overlay(shape.strokeBorder(rim, lineWidth: 0.75))
             .shadow(color: .black.opacity(active ? (lightFrame ? 0.1 : 0.28) : (lightFrame ? 0.04 : 0)),
                     radius: active ? 6 : 2, y: active ? 2 : 1)
-            .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
             .contentShape(Rectangle())
             .onTapGesture(perform: select)
             .a11yButton("Pinned tab: " + tab.displayTitle,
@@ -2935,15 +3086,9 @@ private struct Favicon: View {
             // Tool tabs ALWAYS use their per-tool SF Symbol (never a derived web favicon).
             if tab.kind == .tool {
                 placeholder
-            } else if let n = store.native(pageURL: tab.url) {
-                let _ = pageIcons.remember(n.image, tone: n.tone, tab: tab.id)
-                icon(n.image, tone: n.tone)
-            } else if let s = tab.faviconURL, let img = pageIcons.image(s) {
-                let _ = pageIcons.remember(img, tab: tab.id)
-                icon(img, tone: .color)
-            } else if tab.isLoading || tab.faviconURL != nil, let last = pageIcons.last(tab: tab.id) {
-                // Loading (a woken tab, a redirect) or its icon on its way: the icon it had, not a flash of the globe.
-                icon(last.image, tone: last.tone)
+            } else if let shown = pageIcons.tabIcon(tab) {
+                // The page's own icon first (what it declares or sets from script), then the site's stored icon.
+                icon(shown.image, tone: shown.tone)
             } else { placeholder }
         }
         .frame(width: size, height: size)
@@ -3137,6 +3282,7 @@ private struct SidebarAddressField: View {
     var accentHex: String?
     var open: (CommandBarMode) -> Void
     @State private var hover = false
+    @ObservedObject private var copyFeedback = CopyLinkFeedback.shared
 
     private var id: UUID? { browser.activeTabId }
     private var info: TabInfo? { id.flatMap { browser.info($0) } }
@@ -3154,7 +3300,15 @@ private struct SidebarAddressField: View {
     var body: some View {
         let hasURL = !(info?.url.isEmpty ?? true)
         HStack(spacing: 7) {
-            leading(hasURL: hasURL).frame(width: 15)
+            // Copy Link takes the leading glyph's place, right before the address, while the field is hovered or confirms a copy.
+            ZStack {
+                let copyable = hasURL && !isTool
+                let showCopy = copyable && (hover || copyFeedback.isShowing(id))
+                leading(hasURL: hasURL).opacity(showCopy ? 0 : 1)
+                if copyable {
+                    CopyLinkButton(tabId: id, url: info?.url, accentHex: accentHex, visible: hover, side: 18, glyph: 10.5)
+                }
+            }.frame(width: 15)
             HStack(spacing: 5) {
                 Group {
                     if hasURL && !isTool {
@@ -3181,7 +3335,7 @@ private struct SidebarAddressField: View {
         .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
         .onTapGesture(perform: activate)
         .contextMenu {
-            if !isTool, hasURL, let id { Button("Copy Link") { browser.copyLink(id) } }
+            if !isTool, hasURL, let id, let u = info?.url { Button("Copy Link") { CopyLinkFeedback.shared.copy(u, tab: id) } }
             if let id, browser.isSplit { Button("Separate Tab") { browser.separateFromSplit(id) } }
         }
         .a11yButton(isTool ? "Current tool: \(label.main)" : "Address bar", value: isTool ? nil : (hasURL ? (info?.url ?? "") : "Empty"),

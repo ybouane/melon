@@ -74,6 +74,8 @@
       "folderId" : "3882E4AD-08FE-5F6E-A673-1A3FC0CE9017",
       "order" : 13,
       "pinned" : false,
+      "pinnedTitle" : "N2",
+      "pinnedURL" : "https:\/\/n2.test\/",
       "spaceId" : "space-work",
       "title" : "N2",
       "url" : "https:\/\/n2.test\/"
@@ -82,6 +84,8 @@
       "folderId" : "1F9F6C5F-B348-57B3-948F-3E29D0E5E47E",
       "order" : 3,
       "pinned" : false,
+      "pinnedTitle" : "Inside",
+      "pinnedURL" : "https:\/\/home-in.test\/",
       "spaceId" : "space-home",
       "title" : "Inside",
       "url" : "https:\/\/home-in.test\/"
@@ -91,6 +95,8 @@
       "folderId" : "8B66FEE8-CFC8-5FAD-956D-BB6DF4CBEAA3",
       "order" : 12,
       "pinned" : false,
+      "pinnedTitle" : "Renamed",
+      "pinnedURL" : "https:\/\/a.test\/",
       "spaceId" : "space-work",
       "title" : "Renamed",
       "url" : "https:\/\/a.test\/"
@@ -99,6 +105,8 @@
       "folderId" : "3882E4AD-08FE-5F6E-A673-1A3FC0CE9017",
       "order" : 14,
       "pinned" : false,
+      "pinnedTitle" : "N1",
+      "pinnedURL" : "https:\/\/n1.test\/",
       "spaceId" : "space-work",
       "title" : "N1",
       "url" : "https:\/\/n1.test\/"
@@ -114,6 +122,8 @@
       "listPinned" : true,
       "order" : 2,
       "pinned" : false,
+      "pinnedTitle" : "Below",
+      "pinnedURL" : "https:\/\/home-below.test\/",
       "spaceId" : "space-home",
       "title" : "Below",
       "url" : "https:\/\/home-below.test\/"
@@ -122,6 +132,8 @@
       "folderId" : "8B66FEE8-CFC8-5FAD-956D-BB6DF4CBEAA3",
       "order" : 10,
       "pinned" : false,
+      "pinnedTitle" : "B in folder",
+      "pinnedURL" : "https:\/\/b.test\/",
       "spaceId" : "space-work",
       "title" : "B in folder",
       "url" : "https:\/\/b.test\/"
@@ -137,6 +149,8 @@
       "listPinned" : true,
       "order" : 9,
       "pinned" : false,
+      "pinnedTitle" : "Last",
+      "pinnedURL" : "https:\/\/last.test\/",
       "spaceId" : "space-work",
       "title" : "Last",
       "url" : "https:\/\/last.test\/"
@@ -159,6 +173,8 @@
       "listPinned" : true,
       "order" : 5,
       "pinned" : false,
+      "pinnedTitle" : "A second",
+      "pinnedURL" : "https:\/\/aa-second.test\/",
       "spaceId" : "space-work",
       "title" : "A second",
       "url" : "https:\/\/aa-second.test\/"
@@ -167,6 +183,8 @@
       "listPinned" : true,
       "order" : 3,
       "pinned" : false,
+      "pinnedTitle" : "Z first",
+      "pinnedURL" : "https:\/\/zz-first.test\/",
       "spaceId" : "space-work",
       "title" : "Z first",
       "url" : "https:\/\/zz-first.test\/"
@@ -182,6 +200,8 @@
       "listPinned" : true,
       "order" : 8,
       "pinned" : false,
+      "pinnedTitle" : "S2",
+      "pinnedURL" : "https:\/\/split-2.test\/",
       "spaceId" : "space-work",
       "title" : "S2",
       "url" : "https:\/\/split-2.test\/"
@@ -190,6 +210,8 @@
       "listPinned" : true,
       "order" : 7,
       "pinned" : false,
+      "pinnedTitle" : "S1",
+      "pinnedURL" : "https:\/\/split-1.test\/",
       "spaceId" : "space-work",
       "title" : "S1",
       "url" : "https:\/\/split-1.test\/"

@@ -974,6 +974,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 for wc in Self.all {
                     guard let id = wc.browser.tabId(hostingEngineView: view) else { continue }
                     if let s = wc.browser.info(id)?.spaceId, s != wc.browser.currentSpaceId {
+                        wc.browser.rememberFrontTab(id, inSpace: s)   // the Space opens on it: no other tab shown first
                         wc.model.activeSpaceId = s
                         wc.browser.currentSpaceId = s
                     }
@@ -1835,6 +1836,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 run: { [weak self] in
                     guard let self else { return }
                     if let sid = t.spaceId, sid != self.browser.currentSpaceId {
+                        self.browser.rememberFrontTab(id, inSpace: sid)   // the Space opens on it: no other tab shown first
                         self.model.activeSpaceId = sid        // switch Space (sidebar/accent/extensions)
                         self.browser.currentSpaceId = sid     // …synchronously, so select() sees the new scope
                     }
@@ -2238,7 +2240,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     @objc func copyURLCommand(_ sender: Any?) {
         guard let u = browser.activeURLString else { return }
-        NSPasteboard.general.copyURL(u)
+        CopyLinkFeedback.shared.copy(u, tab: browser.activeTabId)   // the address bar confirms it, as its button does
     }
 
     @objc func installAppCommand(_ sender: Any?) { WebAppsController.shared.installActiveTab() }

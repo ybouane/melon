@@ -77,6 +77,11 @@ struct SavedTab: Codable {
     /// The page's title, so a tab restored asleep still shows its name; and the person's rename of it.
     var title: String? = nil
     var customTitle: String? = nil
+    /// The tab in front in its Space when the session was saved, so a relaunch opens each Space on it.
+    var active: Bool? = nil
+    /// A Pinned-section tab's own address and name (Arc's pinned URL), when it has one.
+    var pinnedURL: String? = nil
+    var pinnedTitle: String? = nil
 }
 /// A persisted tab folder (Arc-style sidebar grouping).
 struct SavedFolder: Codable { var id: String; var name: String; var spaceId: String?; var collapsed: Bool; var parentId: String? = nil }
@@ -85,10 +90,18 @@ struct SavedFolder: Codable { var id: String; var name: String; var spaceId: Str
 /// reopens exactly where you left off, like a real browser.
 @MainActor
 final class SessionStore: ObservableObject {
-    private let file = AppPaths.support.appendingPathComponent("session.json")
-    private let foldersFile = AppPaths.support.appendingPathComponent("folders.json")
-    private let splitsFile = AppPaths.support.appendingPathComponent("splits.json")
-    private let pinnedOrderFile = AppPaths.support.appendingPathComponent("pinned-order.json")
+    private let file: URL
+    private let foldersFile: URL
+    private let splitsFile: URL
+    private let pinnedOrderFile: URL
+
+    /// `directory`: where the files live (the app's support folder; a test passes its own).
+    init(directory: URL = AppPaths.support) {
+        file = directory.appendingPathComponent("session.json")
+        foldersFile = directory.appendingPathComponent("folders.json")
+        splitsFile = directory.appendingPathComponent("splits.json")
+        pinnedOrderFile = directory.appendingPathComponent("pinned-order.json")
+    }
 
     func save(_ tabs: [SavedTab]) {
         Log.attempt("save \(file.lastPathComponent)") { try JSONEncoder().encode(tabs).write(to: file, options: .atomic) }

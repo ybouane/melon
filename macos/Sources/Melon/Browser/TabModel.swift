@@ -56,6 +56,34 @@ struct TabInfo: Identifiable, Equatable {
     var hideHeader: Bool = false
     /// When the tab was last in front — drives auto-archive (Arc archives tabs you leave alone).
     var lastActiveAt: Date = Date()
+    /// A Pinned-section tab's own page (Arc's pinned URL): where it was pinned, or set with Edit Pinned Page. The tab can
+    /// browse away from it; the row then shows "favicon / current title" and offers the way back. nil outside the
+    /// Pinned section and for tool tabs.
+    var pinnedURL: String?
+    /// The pinned page's title, for the row once the tab goes back (or is reset asleep) to the pinned URL.
+    var pinnedTitle: String?
+    /// Where the pinned URL landed the last time it was opened (a site that redirects, `/` → `/inbox`): still home.
+    var pinnedLanding: String?
+
+    /// Whether this tab is a Pinned-section tab that browsed away from its pinned URL.
+    var isAwayFromPinned: Bool {
+        guard let home = pinnedURL, kind == .web, listPinned || folderId != nil, !url.isEmpty else { return false }
+        return !TabInfo.samePage(url, home) && !(pinnedLanding.map { TabInfo.samePage(url, $0) } ?? false)
+    }
+
+    /// Two addresses of the same page: scheme (http/https), a leading "www.", a trailing "/" and the fragment don't count.
+    static func samePage(_ a: String, _ b: String) -> Bool {
+        func norm(_ s: String) -> String {
+            guard var c = URLComponents(string: s), c.host != nil else { return s }
+            c.fragment = nil
+            if c.scheme == "http" { c.scheme = "https" }
+            if let h = c.host?.lowercased() { c.host = h.hasPrefix("www.") ? String(h.dropFirst(4)) : h }
+            if c.path.hasSuffix("/") { c.path.removeLast() }
+            if c.query?.isEmpty == true { c.query = nil }
+            return c.string ?? s
+        }
+        return norm(a) == norm(b)
+    }
 
     /// The user's name for the tab if they gave it one, else the page's own title (which may be empty).
     var shownTitle: String {
@@ -314,6 +342,9 @@ final class BrowserModel: ObservableObject {
             let remembered = currentSpaceId.flatMap { lastActiveTabBySpace[$0] }
                 .flatMap { id in pool.first(where: { $0.id == id })?.id }
             if let keepId = remembered ?? pool.first(where: { $0.id == activeTabId })?.id {
+                // Wake it first: shown asleep, the content area would show the empty state for a frame (each pane
+                // swap is committed at once) before select() woke it — a blank flash on every switch to a sleeping tab.
+                wakeIfNeeded(keepId)
                 // Restore the kept tab's split (if any) when re-entering its Space, not just one pane.
                 let members = splitGroupMembers(of: keepId)
                 if members.count >= 2 { wakeSplitMembers(members); paneOrder = members; restoreSplitLayout(for: keepId) }
@@ -344,6 +375,10 @@ final class BrowserModel: ObservableObject {
     func lifecycleHost(_ id: UUID) -> WebTabHosting? { hosts[id] }
     /// The last active tab per Space (keyed by spaceId), so returning to a Space restores its tab.
     private var lastActiveTabBySpace: [String: UUID] = [:]
+    /// Switching to `space` to show `id`: the Space opens on it directly, rather than on its last tab first.
+    func rememberFrontTab(_ id: UUID, inSpace space: String) {
+        if info(id)?.spaceId == space { lastActiveTabBySpace[space] = id }
+    }
     weak var hostView: TabHostView?
 
     /// Top-right corner of the focused pane's content card, in screen coords — the anchor for the extension
@@ -594,6 +629,7 @@ final class BrowserModel: ObservableObject {
         let host = makeHost(id: id, spaceId: t.spaceId, kind: t.kind, incognito: t.incognito)
         hosts[id] = host
         if !t.url.isEmpty { waking.insert(id) }
+        if let home = t.pinnedURL, TabInfo.samePage(t.url, home) { goingHome[id] = false }
         navigate(host, to: URL(string: t.url) ?? Self.startPage)
         extOpened(id)
     }
@@ -755,6 +791,7 @@ final class BrowserModel: ObservableObject {
         activeTabId = id
         refreshContent()
         extActivated(id, prev)
+        persistSession()                          // the focused pane is the one a relaunch opens on
     }
 
     // Per-pane navigation (each pane's header acts on its own tab).
@@ -1152,6 +1189,30 @@ final class BrowserModel: ObservableObject {
         if let gid = info(sibling)?.splitId, let last = line.lastIndex(where: { info($0)?.splitId == gid }) { i = max(i, last) }
         return i + 1 < line.count ? line[i + 1] : nil
     }
+    /// Pin / Unpin from a menu or ⌘D: pinned, a tab goes last in the Pinned section's top level; unpinned, first in
+    /// Today, as in Arc. (`setListPinned` alone leaves the tab wherever its old place in the shared order puts it, which
+    /// with sync on is anywhere.)
+    func togglePinnedSection(_ id: UUID) {
+        guard info(id) != nil else { return }
+        if isListPinned(id) {
+            let first = visibleTabs.first { !$0.pinned && !$0.listPinned && $0.folderId == nil && $0.id != id }?.id
+            placeInToday(id, before: first)
+        } else {
+            placeInPinned(id, in: nil, before: nil)
+        }
+    }
+
+    /// Move to Folder from a menu: last in `folder`; nil (Remove from Folder) puts it just after the folder it was in.
+    func moveToFolder(_ id: UUID, _ folder: UUID?) {
+        guard let t = info(id) else { return }
+        if let folder {
+            guard isFolder(folder), t.folderId != folder else { return }
+            placeInPinned(id, in: folder, before: nil)
+        } else if let old = t.folderId {
+            placeInPinned(id, in: pinnedParent(of: old), after: old)
+        }
+    }
+
     /// Put a tab into Today just before `target`, or last when that's nil.
     func placeInToday(_ id: UUID, before target: UUID?) {
         guard info(id) != nil else { return }
@@ -1985,7 +2046,10 @@ final class BrowserModel: ObservableObject {
         merged.capturingCamera = info.capturingCamera
         merged.capturingMic = info.capturingMic
         merged.capturingScreen = info.capturingScreen
-        tabs[idx] = merged
+        noteHomeLanding(info, into: &merged)
+        // Only a real change reaches the published list: the engine reports often (progress, the same state again),
+        // and every write to `tabs` redraws the sidebar.
+        if merged != tabs[idx] { tabs[idx] = merged }
         if toolFinishedLoading { pushToolTheme(to: info.id) }
         if info.kind == .web, webFinishedLoading || urlChanged {
             PageTranslator.shared.pageChanged(info.id, in: self, finished: webFinishedLoading)
@@ -2008,6 +2072,9 @@ final class BrowserModel: ObservableObject {
             FaviconCache.shared.warm(for: info.url)   // so the back/forward history menu has its favicon
             FaviconStore.shared.warm(pageURL: info.url) // the site's own icon, for the start page's recent tiles
         }
+        if !urlChanged, webFinishedLoading, merged.pinnedURL == nil, merged.listPinned || merged.folderId != nil {
+            persistSession()      // a pinned tab's first page has settled: it becomes its pinned URL
+        }
         if urlChanged {
             persistSession()
             // Per-domain zoom: restore the remembered factor for this site (or 1.0 when leaving a zoomed one).
@@ -2017,6 +2084,121 @@ final class BrowserModel: ObservableObject {
             }
         }
         extChanged(info.id)
+    }
+
+    // MARK: - Pinned URL (Arc: a pinned tab remembers its own page)
+
+    /// A Pinned-section web tab keeps a pinned URL: the page it had when it was pinned (the first real page, for one
+    /// pinned blank). Out of the section it has none. While it's home, the home title follows the page's.
+    private func keepPinnedURLs() {
+        for i in tabs.indices {
+            let t = tabs[i]
+            let inSection = (t.listPinned || t.folderId != nil) && !t.pinned && t.kind == .web && !t.incognito
+            if inSection {
+                if t.pinnedURL == nil {
+                    // Once the page has settled, so a redirect on the way (gmail.com → mail.google.com/…) isn't taken.
+                    guard !t.isLoading, let u = URL(string: t.url), u.scheme == "http" || u.scheme == "https" else { continue }
+                    tabs[i].pinnedURL = t.url
+                    tabs[i].pinnedTitle = t.title.isEmpty ? nil : t.title
+                } else if !t.isAwayFromPinned, !t.isLoading, !t.title.isEmpty, t.title != t.url, t.title != t.pinnedTitle {
+                    tabs[i].pinnedTitle = t.title
+                }
+            } else if t.pinnedURL != nil || t.pinnedLanding != nil {
+                tabs[i].pinnedURL = nil; tabs[i].pinnedTitle = nil; tabs[i].pinnedLanding = nil
+            }
+        }
+    }
+
+    /// Tabs just sent to their pinned URL, until that load ends: where it ends is home too (a redirect).
+    private var goingHome: [UUID: Bool] = [:]   // false: sent, true: loading
+
+    /// The load of a tab sent home ended on `url`: remember it as home, so a site that redirects doesn't read as away.
+    private func noteHomeLanding(_ info: TabInfo, into merged: inout TabInfo) {
+        guard let state = goingHome[info.id] else { return }
+        if info.isLoading { goingHome[info.id] = true; return }
+        guard state, !info.url.isEmpty, info.url != "about:blank" else { return }
+        goingHome[info.id] = nil
+        if let home = merged.pinnedURL, !TabInfo.samePage(info.url, home) { merged.pinnedLanding = info.url } else { merged.pinnedLanding = nil }
+    }
+
+    /// Back to Pinned URL: the tab goes back to its own page, and comes to the front.
+    func backToPinnedURL(_ id: UUID) {
+        guard let i = tabs.firstIndex(where: { $0.id == id }), let home = tabs[i].pinnedURL, let u = URL(string: home) else { return }
+        if let h = hosts[id] {
+            goingHome[id] = false
+            navigate(h, to: u)
+        } else {
+            // Asleep: it wakes on its pinned page.
+            tabs[i].url = home
+            tabs[i].title = tabs[i].pinnedTitle ?? (u.host ?? home)
+            tabs[i].faviconURL = nil
+            tabs[i].pinnedLanding = nil
+        }
+        if activeTabId != id { select(id) }
+        persistSession()
+    }
+
+    /// Separate From Pinned Tab: the page the pinned tab browsed to goes on as its own tab at the top of Today (the same
+    /// page, nothing reloads), and the pinned tab is back in its place, asleep on its pinned URL.
+    func separateFromPinned(_ id: UUID) {
+        guard let i = tabs.firstIndex(where: { $0.id == id }), tabs[i].isAwayFromPinned, tabs[i].splitId == nil,
+              let home = tabs[i].pinnedURL else { return }
+        let page = tabs[i]
+        var pin = TabInfo(id: UUID())
+        pin.url = home
+        pin.title = page.pinnedTitle ?? (URL(string: home)?.host ?? home)
+        pin.spaceId = page.spaceId
+        pin.listPinned = page.listPinned
+        pin.folderId = page.folderId
+        pin.customTitle = page.customTitle
+        pin.hideHeader = page.hideHeader
+        pin.pinnedURL = home
+        pin.pinnedTitle = page.pinnedTitle
+        pin.pinnedLanding = page.pinnedLanding
+        pin.lastActiveAt = page.lastActiveAt
+        performBatch {
+            tabs[i].listPinned = false
+            tabs[i].folderId = nil
+            tabs[i].customTitle = nil                 // the name was the pinned tab's
+            tabs[i].pinnedURL = nil; tabs[i].pinnedTitle = nil; tabs[i].pinnedLanding = nil
+            tabs.insert(pin, at: i)
+            pinnedOrder = pinnedOrder.map { $0 == id ? pin.id : $0 }
+            let firstToday = tabs.first { $0.spaceId == page.spaceId && !$0.pinned && !$0.listPinned && $0.folderId == nil && $0.id != id }
+            moveTab(id, before: firstToday?.id)
+        }
+    }
+
+    /// Edit Pinned Page: a new pinned URL (typed: a URL or a host, as in the address bar) and, when given, the tab's name
+    /// (empty: the page's own title).
+    func setPinnedURL(_ id: UUID, to entry: String, name: String? = nil) {
+        guard let i = tabs.firstIndex(where: { $0.id == id }), tabs[i].listPinned || tabs[i].folderId != nil else { return }
+        let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            let u = Self.resolve(trimmed)
+            // A page, not a web search for what was typed.
+            if u.scheme == "http" || u.scheme == "https", u != Prefs.shared.searchURL(trimmed) {
+                if tabs[i].pinnedURL.map({ !TabInfo.samePage($0, u.absoluteString) }) ?? true {
+                    tabs[i].pinnedURL = u.absoluteString
+                    tabs[i].pinnedLanding = nil
+                    tabs[i].pinnedTitle = TabInfo.samePage(tabs[i].url, u.absoluteString) ? tabs[i].title : nil
+                }
+            }
+        }
+        if let name {
+            let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            tabs[i].customTitle = n.isEmpty ? nil : n
+        }
+        persistSession()
+    }
+
+    /// Replace Pinned URL with Current: the page the tab shows becomes its pinned page.
+    func replacePinnedURLWithCurrent(_ id: UUID) {
+        guard let i = tabs.firstIndex(where: { $0.id == id }), tabs[i].listPinned || tabs[i].folderId != nil,
+              let u = URL(string: tabs[i].url), u.scheme == "http" || u.scheme == "https" else { return }
+        tabs[i].pinnedURL = tabs[i].url
+        tabs[i].pinnedTitle = tabs[i].title.isEmpty ? nil : tabs[i].title
+        tabs[i].pinnedLanding = nil
+        persistSession()
     }
 
     // MARK: - Session restore
@@ -2034,6 +2216,8 @@ final class BrowserModel: ObservableObject {
         pruneSidebarSelection()
         guard !restoring else { return }
         healSplitGroups()   // drop any split-group id whose partner tab is gone before saving
+        keepPinnedURLs()
+        let fronts = activeTabsBySpace()
         let saved = tabs.compactMap { t -> SavedTab? in
             guard !t.incognito, let u = URL(string: t.url) else { return nil }   // private tabs never persist
             let isWeb = u.scheme == "http" || u.scheme == "https"
@@ -2047,7 +2231,9 @@ final class BrowserModel: ObservableObject {
             return SavedTab(id: t.id.uuidString, url: t.url, pinned: t.pinned, folderId: t.folderId?.uuidString, spaceId: t.spaceId,
                             toolKind: isTool ? tool : nil, splitId: t.splitId?.uuidString,
                             hideHeader: t.hideHeader ? true : nil, lastActive: t.lastActiveAt.timeIntervalSince1970,
-                            listPinned: t.listPinned ? true : nil, title: t.title, customTitle: t.customTitle)
+                            listPinned: t.listPinned ? true : nil, title: t.title, customTitle: t.customTitle,
+                            active: fronts.contains(t.id) ? true : nil,
+                            pinnedURL: t.pinnedURL, pinnedTitle: t.pinnedTitle)
         }
         session?.save(saved)
         session?.saveFolders(folders.map {
@@ -2061,17 +2247,34 @@ final class BrowserModel: ObservableObject {
             splitLayouts.filter { liveGids.contains($0.key) }.map { ($0.key.uuidString, $0.value) }))
     }
 
-    /// Restore the previous session's tabs + folders. Returns true if any tabs were reopened.
+    /// The tab in front in each Space: the active one in the current Space, the remembered one in the others.
+    private func activeTabsBySpace() -> Set<UUID> {
+        var out = Set<UUID>()
+        for (sid, id) in lastActiveTabBySpace where sid != currentSpaceId && info(id)?.spaceId == sid { out.insert(id) }
+        if let a = activeTabId { out.insert(a) }
+        return out
+    }
+
+    /// The tab a Space opens on after a relaunch: the one saved as in front there, else the one used most recently,
+    /// else its first. Pure, for tests.
+    static func launchTab(in space: String?, saved: [(id: UUID, spaceId: String?, active: Bool, lastActive: Double?)]) -> UUID? {
+        let here = saved.filter { $0.spaceId == space }
+        if let a = here.last(where: \.active) { return a.id }
+        if let recent = here.filter({ $0.lastActive != nil }).max(by: { $0.lastActive! < $1.lastActive! }) { return recent.id }
+        return here.first?.id
+    }
+
+    /// Restore the previous session's tabs + folders. Returns true if any tabs were reopened. `activeSpace`: the Space to
+    /// open on (default: the last one, as AppModel saved it).
     @discardableResult
-    func restoreSession() -> Bool {
+    func restoreSession(activeSpace: String? = nil) -> Bool {
         startAutoArchive()
         restoring = true                      // suppress per-tab persistence until every splitId is restored
+        let lastSpace = activeSpace ?? AppDefaults.store.string(forKey: "melon.lastActiveSpaceId")
         // Set the active Space UP FRONT (from the cached last space) so the sidebar partitions tabs from the
         // very first render. Otherwise currentSpaceId is nil while tabs are recreated, and visibleTabs
         // briefly returns EVERY Space's tabs → all tabs flash in the sidebar before snapping to their Space.
-        if let cachedSpace = AppDefaults.store.string(forKey: "melon.lastActiveSpaceId") {
-            currentSpaceId = cachedSpace
-        }
+        if let lastSpace { currentSpaceId = lastSpace }
         // Folders first, so restored tabs can be re-assigned into them.
         folders = (session?.loadFolders() ?? []).compactMap { sf in
             guard let id = UUID(uuidString: sf.id) else { return nil }
@@ -2089,6 +2292,7 @@ final class BrowserModel: ObservableObject {
         // tab's Space up front, so visibleTabs partitions from the first render instead of showing all Spaces.
         if currentSpaceId == nil { currentSpaceId = saved.first(where: { $0.spaceId != nil })?.spaceId }
         var firstId: UUID?
+        var restored: [(id: UUID, spaceId: String?, active: Bool, lastActive: Double?)] = []
         for s in saved {
             guard let u = URL(string: s.url) else { continue }
             // A TOOL tab is recreated as a native tool tab (NOT a regular web tab) — restore its kind
@@ -2135,13 +2339,21 @@ final class BrowserModel: ObservableObject {
                 // Tabs that shared a split-group id keep it (same string → same UUID), so the split is
                 // rebuilt the moment one of its members is focused.
                 if let sid = s.splitId, let suid = UUID(uuidString: sid) { tabs[i].splitId = suid }
+                if let pu = s.pinnedURL, !pu.isEmpty, tabs[i].listPinned || tabs[i].folderId != nil {
+                    tabs[i].pinnedURL = pu
+                    tabs[i].pinnedTitle = s.pinnedTitle
+                }
+                restored.append((id, s.spaceId, s.active == true, s.lastActive))
             }
         }
-        // Reopen in the LAST active Space (persisted by AppModel), selecting one of its tabs — not the
-        // first restored tab (which was scrambling the reopen onto the first Space). The Core's
-        // activeSpaceId arrives async with the same value, so there's no extra switch/flash.
-        if let lastSpace = AppDefaults.store.string(forKey: "melon.lastActiveSpaceId") { currentSpaceId = lastSpace }
-        let pick = tabs.first(where: { $0.spaceId == currentSpaceId })?.id ?? firstId
+        // Reopen in the LAST active Space (persisted by AppModel), on the tab that was in front there — not its first
+        // tab. The Core's activeSpaceId arrives async with the same value, so there's no extra switch/flash. Every other
+        // Space remembers its own front tab, for when it's switched to.
+        if let lastSpace { currentSpaceId = lastSpace }
+        for sid in Set(restored.compactMap(\.spaceId)) where sid != currentSpaceId {
+            if let id = Self.launchTab(in: sid, saved: restored) { lastActiveTabBySpace[sid] = id }
+        }
+        let pick = Self.launchTab(in: currentSpaceId, saved: restored) ?? firstId
         restoring = false                     // re-enable persistence; the split groups are now complete
         if let pick { select(pick) }          // reforms the active split (all members kept their splitId)
         persistSession()                      // save the fully-restored state once
@@ -2239,7 +2451,7 @@ final class BrowserModel: ObservableObject {
     /// ⌘D: pin the current tab in the Space's Pinned section, or unpin it back to Today (as in Arc).
     func togglePinActive() {
         guard let id = activeTabId, !isPrivateWindow else { return }
-        setListPinned(id, !isListPinned(id))
+        togglePinnedSection(id)
     }
 
     private func applyZoom(_ z: Double) {
@@ -2349,12 +2561,13 @@ extension BrowserModel {
     /// A tab that arrived from another device: added hibernated (no page loads until it's opened), like a
     /// restored pinned tab.
     func insertSyncedTab(id: UUID, url: String, title: String, spaceId: String?, pinned: Bool, folderId: UUID?,
-                         listPinned: Bool = false, customTitle: String? = nil) {
+                         listPinned: Bool = false, customTitle: String? = nil, pinnedURL: String? = nil, pinnedTitle: String? = nil) {
         guard !isPrivateWindow, !tabs.contains(where: { $0.id == id }) else { return }
         var t = TabInfo(id: id)
         t.url = url; t.title = title; t.spaceId = spaceId; t.pinned = pinned; t.customTitle = customTitle
         t.folderId = folderId.flatMap { f in folders.contains(where: { $0.id == f }) ? f : nil }
         t.listPinned = listPinned && t.folderId == nil && !pinned
+        if let pinnedURL, !pinnedURL.isEmpty { t.pinnedURL = pinnedURL; t.pinnedTitle = pinnedTitle }
         tabs.append(t)
         persistSession()
     }
@@ -2370,7 +2583,7 @@ extension BrowserModel {
 
     /// Apply another device's edit to a tab. The page itself is only navigated when it isn't on screen here.
     func updateSyncedTab(id: UUID, url: String, title: String, spaceId: String?, pinned: Bool, folderId: UUID?,
-                         listPinned: Bool = false, customTitle: String? = nil) {
+                         listPinned: Bool = false, customTitle: String? = nil, pinnedURL: String? = nil, pinnedTitle: String? = nil) {
         guard let i = tabs.firstIndex(where: { $0.id == id }) else { return }
         if tabs[i].spaceId != spaceId, let sid = spaceId { moveTab(id, toSpace: sid) }
         guard let j = tabs.firstIndex(where: { $0.id == id }) else { return }
@@ -2379,6 +2592,10 @@ extension BrowserModel {
         tabs[j].listPinned = listPinned && tabs[j].folderId == nil && !pinned
         // A rename on another device (else this Mac's next push would put the old name back).
         tabs[j].customTitle = customTitle
+        // Another device's pinned URL (Edit Pinned Page there). A record without one (an older Melon) keeps this Mac's.
+        if let pinnedURL, !pinnedURL.isEmpty, pinnedURL != tabs[j].pinnedURL {
+            tabs[j].pinnedURL = pinnedURL; tabs[j].pinnedTitle = pinnedTitle; tabs[j].pinnedLanding = nil
+        }
         if tabs[j].url != url, let u = URL(string: url) {
             if let h = hosts[id] {
                 if !paneOrder.contains(id) { navigate(h, to: u) }
@@ -2386,6 +2603,15 @@ extension BrowserModel {
                 tabs[j].url = url; tabs[j].title = title
             }
         }
+        persistSession()
+    }
+
+    /// The pinned URL a synced record gives a tab that just went back into its folder (it waited in Today, where a tab
+    /// has none).
+    func adoptSyncedPinnedURL(_ id: UUID, _ url: String, title: String?) {
+        guard let i = tabs.firstIndex(where: { $0.id == id }), !url.isEmpty, tabs[i].listPinned || tabs[i].folderId != nil,
+              tabs[i].pinnedURL != url else { return }
+        tabs[i].pinnedURL = url; tabs[i].pinnedTitle = title; tabs[i].pinnedLanding = nil
         persistSession()
     }
 

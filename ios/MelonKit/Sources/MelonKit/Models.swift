@@ -190,6 +190,23 @@ public struct SyncedTab: Identifiable, Hashable, Codable, Sendable {
     public var folderId: String?
     public var splitId: String?
     public var order: Double
+    /// A desktop pinned tab's own page (Arc's pinned URL), when it has browsed away from it or not. nil for Today tabs.
+    public var pinnedURL: String?
+
+    /// Whether this pinned tab is on another page than its pinned URL.
+    public var isAwayFromPinned: Bool {
+        guard let home = pinnedURL, case .web(let url) = content else { return false }
+        func norm(_ s: String) -> String {
+            guard var c = URLComponents(string: s), c.host != nil else { return s }
+            c.fragment = nil
+            if c.scheme == "http" { c.scheme = "https" }
+            if let h = c.host?.lowercased() { c.host = h.hasPrefix("www.") ? String(h.dropFirst(4)) : h }
+            if c.path.hasSuffix("/") { c.path.removeLast() }
+            if c.query?.isEmpty == true { c.query = nil }
+            return c.string ?? s
+        }
+        return norm(url) != norm(home)
+    }
 
     public var shownTitle: String {
         if let c = customTitle, !c.isEmpty { return c }
@@ -204,9 +221,11 @@ public struct SyncedTab: Identifiable, Hashable, Codable, Sendable {
     public var webURL: URL? { if case .web(let u) = content { URL(string: u) } else { nil } }
 
     public init(id: String, spaceId: String, content: Content, title: String, customTitle: String? = nil, pinned: Bool = false,
-                listPinned: Bool = false, folderId: String? = nil, splitId: String? = nil, order: Double = 0) {
+                listPinned: Bool = false, folderId: String? = nil, splitId: String? = nil, order: Double = 0,
+                pinnedURL: String? = nil) {
         self.id = id; self.spaceId = spaceId; self.content = content; self.title = title; self.customTitle = customTitle
         self.pinned = pinned; self.listPinned = listPinned; self.folderId = folderId; self.splitId = splitId; self.order = order
+        self.pinnedURL = pinnedURL
     }
 }
 

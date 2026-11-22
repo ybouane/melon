@@ -94,4 +94,8 @@ enum SidebarDropZone: Equatable {
         if y > height * (1 - edge) { return .after }
         return .middle
     }
+
+    /// Whether a folder's row has a middle ("into") band. An open folder with tabs shows them right under it, so its
+    /// lower half leads to the top of them instead; "into" there put the drop at the end of the folder.
+    static func folderTakesMiddle(open: Bool, hasChildren: Bool) -> Bool { !(open && hasChildren) }
 }
