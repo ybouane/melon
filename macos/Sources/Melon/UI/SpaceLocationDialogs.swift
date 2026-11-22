@@ -475,3 +475,100 @@ struct RemoteServerDialog: View {
         .frame(width: 600, height: 600)
     }
 }
+
+// MARK: - A folder on another of my devices
+
+/// Picks one of the account's other Macs (each runs its own Melon Server) and a folder on it. The Space then runs there:
+/// that device's server hosts it, and every other device — this Mac too — opens it through its tunnel with account
+/// access. The folder is typed (it lives on the other device); its home folder is the default.
+struct DeviceFolderDialog: View {
+    var devices: [AccountDevice]
+    var current: (String, String)?
+    var reload: () async -> [AccountDevice]
+    var onDone: (_ device: AccountDevice, _ path: String) -> Void
+    var onCancel: () -> Void
+    @State private var list: [AccountDevice]
+    @State private var picked: String?
+    @State private var path: String
+    @State private var loading = false
+
+    init(devices: [AccountDevice], current: (String, String)?, reload: @escaping () async -> [AccountDevice],
+         onDone: @escaping (AccountDevice, String) -> Void, onCancel: @escaping () -> Void) {
+        self.devices = devices; self.current = current; self.reload = reload; self.onDone = onDone; self.onCancel = onCancel
+        _list = State(initialValue: devices)
+        _picked = State(initialValue: current?.0 ?? devices.first(where: { $0.online == true })?.id)
+        _path = State(initialValue: current?.1 ?? devices.first(where: { $0.id == current?.0 ?? "" })?.home ?? "")
+    }
+
+    private var chosen: AccountDevice? { list.first { $0.id == picked } }
+
+    var body: some View {
+        LocationDialogFrame(title: "Folder on Another Device",
+                            subtitle: "Terminals, agents and files in this Space run on that device, through its own Melon Server. Your other devices reach it while it's online.",
+                            symbol: "desktopcomputer", onCancel: onCancel) {
+            VStack(alignment: .leading, spacing: 12) {
+                if list.isEmpty {
+                    VStack(spacing: 6) {
+                        Text(loading ? "Looking for your devices…" : "No other Mac of yours is signed in to Melon yet")
+                            .font(.system(size: 13, weight: .medium)).foregroundStyle(DialogTheme.text)
+                        Text("Sign in to Melon on the other Mac with this account. It shows up here once it has synced.")
+                            .font(.system(size: 11.5)).foregroundStyle(DialogTheme.label).multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity).padding(.vertical, 28)
+                    .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(DialogTheme.card))
+                } else {
+                    VStack(spacing: 2) {
+                        ForEach(list) { d in
+                            Button {
+                                picked = d.id
+                                if path.isEmpty || list.contains(where: { $0.home == path }) { path = d.home ?? "~" }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "desktopcomputer").font(.system(size: 13)).foregroundStyle(DialogTheme.secondary).frame(width: 20)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(d.name).font(.system(size: 13)).foregroundStyle(DialogTheme.text)
+                                        Text(d.online == true ? "Online" : d.online == false ? "Offline — the Space waits for it" : "Status unknown")
+                                            .font(.system(size: 11)).foregroundStyle(DialogTheme.label)
+                                    }
+                                    Spacer()
+                                    Circle().fill(d.online == true ? Color(red: 0.30, green: 0.80, blue: 0.45) : DialogTheme.label.opacity(0.5))
+                                        .frame(width: 7, height: 7)
+                                    if picked == d.id { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(DialogTheme.accent) }
+                                }
+                                .padding(.horizontal, 10).frame(height: 44)
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(picked == d.id ? Color.white.opacity(0.08) : .clear))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(HoverRowStyle())
+                        }
+                    }
+                    .padding(6)
+                    .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(DialogTheme.card))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("FOLDER ON \(chosen?.name.uppercased() ?? "THAT DEVICE")").font(.system(size: 9.5, weight: .bold)).tracking(0.6)
+                            .foregroundStyle(DialogTheme.label)
+                        TextField("", text: $path, prompt: Text(chosen?.home ?? "~/Projects/app").foregroundColor(.white.opacity(0.3)))
+                            .textFieldStyle(.plain).font(.system(size: 13, design: .monospaced)).foregroundStyle(DialogTheme.text)
+                            .padding(.horizontal, 10).frame(height: 30)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DialogTheme.card))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(DialogTheme.stroke))
+                        Text("A path on that device (its home folder if empty). Turn on “Available on all my devices” so this Mac and your phone can open it.")
+                            .font(.system(size: 11)).foregroundStyle(DialogTheme.label).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        } footer: {
+            Button { Task { loading = true; list = await reload(); loading = false } } label: { Text("Refresh") }
+                .buttonStyle(SoftButton(prominent: false))
+            Spacer()
+            Button(action: onCancel) { Text("Cancel").frame(minWidth: 64) }.buttonStyle(SoftButton(prominent: false))
+            Button { if let d = chosen { onDone(d, path.trimmingCharacters(in: .whitespaces).isEmpty ? (d.home ?? "~") : path.trimmingCharacters(in: .whitespaces)) } } label: {
+                Text("Use This Device").frame(minWidth: 96)
+            }
+            .buttonStyle(SoftButton(prominent: true)).keyboardShortcut(.defaultAction)
+            .disabled(chosen == nil)
+        }
+        .frame(width: 560, height: 470)
+        .task { if list.isEmpty { loading = true; list = await reload(); loading = false; if picked == nil { picked = list.first(where: { $0.online == true })?.id ?? list.first?.id } } }
+    }
+}

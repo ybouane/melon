@@ -1,0 +1,205 @@
+import Foundation
+
+/// Where a synced Space runs, as its encrypted record says (docs/REMOTE-PROTOCOL.md §7.1, "Location"): a folder on one
+/// of the account's devices (served by that device's own Melon Server), a server over SSH, or no folder at all.
+///
+/// Changing it is an explicit act on any device of the account, and the newest explicit change wins: every change bumps
+/// `v` (ties: the later `setAt`, then the larger `setBy`). A device that didn't change it never rewrites it — snapshots
+/// carry the newest location they know, so a stale snapshot (or an older build that drops the field) can't revert it.
+/// Records written before this existed have none (`v` 0): they keep the older rules (the owner writes the environment,
+/// copies keep it) until someone changes the location.
+struct SpaceLocation: Codable, Equatable {
+    enum Kind: String, Codable { case device, ssh, none }
+
+    var kind: Kind
+    /// The server that hosts it (`ms2_…`): the device's own server for `device`, the host's for `ssh` (once known).
+    var serverId: String?
+    /// The Space's id on that server (the synced id for a device's own server; its own for an SSH host).
+    var serverSpaceId: String?
+    /// What every device calls the place: the device's name for `device`, the server's for `ssh`.
+    var serverName: String?
+    /// `device`: the Melon Cloud device id of the device whose server hosts the Space.
+    var deviceId: String?
+    /// The folder on that device or host.
+    var folderPath: String?
+    /// `ssh`: the SSH host (an `~/.ssh/config` alias or user@host) the device that set it reaches the server by.
+    var ssh: String?
+    /// Bumped by every explicit change.
+    var v: Int
+    /// The device that made the change, and when (ms since 1970).
+    var setBy: String
+    var setAt: Double
+
+    /// The device that owns the Space now (its "owner computer"): the one whose server hosts it, or for an SSH server or
+    /// no folder, the device that set it (it holds the SSH credentials; it answers access requests).
+    var owner: String { kind == .device ? (deviceId ?? setBy) : setBy }
+
+    init(kind: Kind, serverId: String? = nil, serverSpaceId: String? = nil, serverName: String? = nil, deviceId: String? = nil,
+         folderPath: String? = nil, ssh: String? = nil, v: Int, setBy: String, setAt: Double) {
+        self.kind = kind; self.serverId = serverId; self.serverSpaceId = serverSpaceId; self.serverName = serverName
+        self.deviceId = deviceId; self.folderPath = folderPath; self.ssh = ssh; self.v = v; self.setBy = setBy; self.setAt = setAt
+    }
+
+    /// The record's `location`, or nil when it has none (or one this build can't read: an unknown kind is never guessed).
+    init?(record d: [String: Any]?) {
+        guard let l = d?["location"] as? [String: Any], let k = (l["kind"] as? String).flatMap(Kind.init(rawValue:)),
+              let v = (l["v"] as? NSNumber)?.intValue, v >= 1, let by = l["setBy"] as? String, !by.isEmpty else { return nil }
+        func s(_ key: String) -> String? { (l[key] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+        self.init(kind: k, serverId: s("serverId").flatMap { $0.hasPrefix("ms2_") ? $0 : nil }, serverSpaceId: s("serverSpaceId"),
+                  serverName: s("serverName"), deviceId: s("deviceId"), folderPath: s("folderPath"), ssh: s("ssh"),
+                  v: v, setBy: by, setAt: (l["setAt"] as? NSNumber)?.doubleValue ?? 0)
+    }
+
+    var dict: [String: Any] {
+        var d: [String: Any] = ["kind": kind.rawValue, "v": v, "setBy": setBy, "setAt": setAt]
+        if let serverId { d["serverId"] = serverId }
+        if let serverSpaceId { d["serverSpaceId"] = serverSpaceId }
+        if let serverName { d["serverName"] = serverName }
+        if let deviceId { d["deviceId"] = deviceId }
+        if let folderPath { d["folderPath"] = folderPath }
+        if let ssh { d["ssh"] = ssh }
+        return d
+    }
+
+    /// The same explicit change (one device's act), whatever was filled in since.
+    func sameChange(_ o: SpaceLocation) -> Bool { v == o.v && setAt == o.setAt && setBy == o.setBy }
+
+    /// Whether `a` is a newer explicit change than `b`.
+    static func wins(_ a: SpaceLocation, over b: SpaceLocation?) -> Bool {
+        guard let b else { return true }
+        if a.v != b.v { return a.v > b.v }
+        if a.setAt != b.setAt { return a.setAt > b.setAt }
+        return a.setBy > b.setBy
+    }
+
+    /// The newest of two; the same change seen twice keeps what either has learned since (the server id and name the
+    /// host fills in once it knows them), never rewriting what the change itself says.
+    static func newest(_ a: SpaceLocation?, _ b: SpaceLocation?) -> SpaceLocation? {
+        guard let a else { return b }
+        guard let b else { return a }
+        if a.sameChange(b) {
+            var m = a
+            m.serverId = a.serverId ?? b.serverId
+            m.serverSpaceId = a.serverSpaceId ?? b.serverSpaceId
+            m.serverName = a.serverName ?? b.serverName
+            return m
+        }
+        return wins(a, over: b) ? a : b
+    }
+
+    /// The older fields of the record, from the location, so older builds and the phone read the same place:
+    /// `environment.kind` (`local` for a device's folder), `folderPath`, `ssh`, `environmentId`, `serverSpaceId`,
+    /// `serverName` and `ownerDeviceId`.
+    var legacyFields: [String: Any] {
+        var d: [String: Any] = ["environment": ["kind": kind == .device ? "local" : kind.rawValue], "ownerDeviceId": owner]
+        if let folderPath, kind != .none { d["folderPath"] = folderPath }
+        if let ssh, kind == .ssh { d["ssh"] = ssh }
+        if let serverId { d["environmentId"] = serverId }
+        if let serverSpaceId { d["serverSpaceId"] = serverSpaceId }
+        if let serverName { d["serverName"] = serverName }
+        return d
+    }
+
+    /// The folder binding the Space gets on device `me`: its own folder when it hosts it; otherwise the hosting server
+    /// (reached through account access — never a same-named folder of this Mac, which would run it here silently); an SSH
+    /// server without account access over this Mac's own SSH login, as before. nil = no folder.
+    func folder(me: String?, spaceId: String, accountAccess: Bool) -> [String: Any]? {
+        let path = folderPath ?? "~"
+        let mine = me != nil && owner == me
+        switch kind {
+        case .none:
+            return nil
+        case .device:
+            if mine { return ["path": folderPath ?? NSHomeDirectory()] }
+            guard let serverId else { return nil }
+            return ["path": path, "environmentId": serverId, "remoteSpaceId": serverSpaceId ?? spaceId]
+        case .ssh:
+            if !mine, accountAccess, let serverId {
+                return ["path": path, "environmentId": serverId, "remoteSpaceId": serverSpaceId ?? spaceId]
+            }
+            guard let ssh else { return nil }
+            var f: [String: Any] = ["path": path, "ssh": ssh]
+            if let serverSpaceId, !mine { f["remoteSpaceId"] = serverSpaceId }
+            return f
+        }
+    }
+
+    /// Whether a Space's folder already is what `want` asks for (the Core may add an environment id to an SSH folder).
+    static func folderMatches(_ f: FolderBinding?, _ want: [String: Any]?) -> Bool {
+        let path = f?.path.flatMap { $0.isEmpty ? nil : $0 }
+        guard let want else { return path == nil && f?.ssh == nil && f?.environmentId == nil }
+        if let env = want["environmentId"] as? String {
+            return f?.environmentId == env && f?.ssh == nil && (f?.remoteSpaceId ?? "") == (want["remoteSpaceId"] as? String ?? "")
+        }
+        if let ssh = want["ssh"] as? String { return f?.ssh == ssh && path == want["path"] as? String }
+        return path == want["path"] as? String && f?.ssh == nil && f?.environmentId == nil
+    }
+
+    /// What applying this location to a Space on device `me` changes: its sync ownership (`origin`, `ownerDeviceId`), its
+    /// folder (nil `folder` = leave it), and whether this device stops hosting it (`relinquish`: it ran the Space from a
+    /// folder here and must stop serving it to others).
+    struct Plan: Equatable {
+        var sync: SpaceSync?
+        var folder: [String: Any]??
+        var relinquish: Bool
+        static func == (a: Plan, b: Plan) -> Bool {
+            a.sync == b.sync && a.relinquish == b.relinquish && (a.folder == nil) == (b.folder == nil)
+        }
+    }
+
+    func plan(for s: Space, me: String?) -> Plan {
+        let mine = me != nil && owner == me
+        var sync = s.sync ?? SpaceSync(enabled: true)
+        let before = sync
+        sync.origin = mine ? "local" : "remote"
+        sync.ownerDeviceId = owner
+        let want = folder(me: me, spaceId: s.id, accountAccess: s.accountAccessOn)
+        let hostedHere = s.sync?.isOwnedHere != false && s.folder?.environmentId == nil && s.folder?.ssh == nil
+            && s.folder?.path.map { !$0.isEmpty } == true
+        return Plan(sync: sync == before ? nil : sync,
+                    folder: Self.folderMatches(s.folder, want) ? nil : .some(want),
+                    relinquish: hostedHere && !(mine && kind == .device))
+    }
+}
+
+/// A Space's location as the Space editor shows and edits it.
+enum LocationChoice: Equatable {
+    /// A folder on this Mac (nil: no project folder).
+    case thisMac(String?)
+    /// A folder on another of the account's devices running Melon, served by that device's own Melon Server.
+    case device(id: String, name: String, serverId: String?, path: String)
+    /// A remote server over SSH.
+    case ssh(host: String, path: String)
+}
+
+/// One of the account's Macs, as it describes itself in the synced device directory (a `prefs` record,
+/// `melon.device/<deviceId>`, sealed like every record): its name, its own Melon Server and its home folder.
+struct AccountDevice: Identifiable, Equatable {
+    var id: String
+    var name: String
+    var serverId: String
+    var home: String?
+    var platform: String?
+    /// From Melon Cloud's server list: its server re-signed its lease recently (nil: unknown).
+    var online: Bool?
+
+    static let keyPrefix = "melon.device/"
+
+    init(id: String, name: String, serverId: String, home: String? = nil, platform: String? = nil, online: Bool? = nil) {
+        self.id = id; self.name = name; self.serverId = serverId; self.home = home; self.platform = platform; self.online = online
+    }
+
+    init?(record d: [String: Any]?) {
+        guard let d, let key = d["key"] as? String, key.hasPrefix(Self.keyPrefix), let id = d["deviceId"] as? String,
+              key == Self.keyPrefix + id, let sid = d["serverId"] as? String, sid.hasPrefix("ms2_") else { return nil }
+        self.init(id: id, name: (d["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Mac", serverId: sid,
+                  home: d["home"] as? String, platform: d["platform"] as? String)
+    }
+
+    var record: [String: Any] {
+        var d: [String: Any] = ["key": Self.keyPrefix + id, "deviceId": id, "name": name, "serverId": serverId]
+        if let home { d["home"] = home }
+        if let platform { d["platform"] = platform }
+        return d
+    }
+}

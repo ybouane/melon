@@ -65,20 +65,17 @@ enum SpaceEditor {
             onLivePreview: { hex, hex2, background in
                 if let id = space?.id ?? model.activeSpaceId { model.previewAccent(id, hex, hex2: hex2, background: background) }
             },
-            onSave: { name, icon, accent, hex2, background, folder, ssh, profileId, importExtensions, sync, accountAccess in
+            onSave: { name, icon, accent, hex2, background, folder, ssh, location, profileId, importExtensions, sync, accountAccess in
                 if let space {
                     var patch: [String: Any] = ["name": name, "accent": accent, "icon": icon,
                                                 "accent2": hex2 ?? NSNull(), "background": background ?? NSNull()]
                     if let profileId, !profileId.isEmpty { patch["profileId"] = profileId }
-                    if let folder, !folder.isEmpty {
-                        var fb: [String: Any] = ["path": folder]
-                        if let ssh, !ssh.isEmpty { fb["ssh"] = ssh }
-                        patch["folder"] = fb
-                    } else {
-                        patch["folder"] = NSNull()    // cleared → folder-less (browse) space
-                    }
+                    // The folder is left alone unless the location changed (a copy's binding to its host stays as it is).
                     model.updateSpace(space.id, patch)
                     model.showSavedIcon(space.id, icon)
+                    // Where it runs: an explicit change that every device of the account follows, the newest one winning
+                    // (docs/REMOTE-PROTOCOL.md §7.1), whichever device makes it.
+                    if let location { CloudSync.shared.setLocation(space.id, location, accountAccess: accountAccess) }
                     switch sync {
                     case .enable: CloudSync.shared.enableSync(space.id, accountAccess: accountAccess)
                     case .stop(let mode): CloudSync.shared.stopSync(space.id, mode: mode)
@@ -214,7 +211,7 @@ private struct SpaceEditorView: View {
     let space: Space?
     @ObservedObject var model: AppModel
     var onLivePreview: (_ hex: String, _ hex2: String?, _ background: String?) -> Void
-    var onSave: (_ name: String, _ icon: String, _ accent: String, _ hex2: String?, _ background: String?, _ folder: String?, _ ssh: String?, _ profileId: String?, _ importExtensions: Bool, _ sync: SpaceSyncChange, _ accountAccess: Bool?) -> Void
+    var onSave: (_ name: String, _ icon: String, _ accent: String, _ hex2: String?, _ background: String?, _ folder: String?, _ ssh: String?, _ location: LocationChoice?, _ profileId: String?, _ importExtensions: Bool, _ sync: SpaceSyncChange, _ accountAccess: Bool?) -> Void
     var onCancel: () -> Void
 
     /// Whether this Space syncs: the inverse of "Don't sync this Space". New Spaces sync.
@@ -235,10 +232,12 @@ private struct SpaceEditorView: View {
     @State private var hue: Double = 0.55
     @State private var sat: Double = 0.35
     @State private var bri: Double = 0.91
-    @State private var isRemote = false
-    @State private var folder = ""
-    @State private var sshHost = ""
-    @State private var remotePath = ""
+    /// Where the Space runs, as edited: a folder on this Mac, a folder on another of the account's devices, or an SSH
+    /// server. `initialLocation` is what it was when the editor opened (Save changes it only when they differ).
+    @State private var location: LocationChoice = .thisMac(nil)
+    private let initialLocation: LocationChoice
+    /// The account's other Macs (for "On <device>" and the device picker), with whether each looks online.
+    @State private var devices: [AccountDevice] = []
     /// "" = the shared Default profile; "__own__" = an isolated own profile; else a named profile's id.
     @State private var profileId: String = ""
     /// On save, copy the Default profile's extensions into this Space's (scoped) profile.
@@ -251,7 +250,7 @@ private struct SpaceEditorView: View {
     @State private var bg: SpaceBackground
 
     init(space: Space?, model: AppModel, onLivePreview: @escaping (String, String?, String?) -> Void,
-         onSave: @escaping (String, String, String, String?, String?, String?, String?, String?, Bool, SpaceSyncChange, Bool?) -> Void, onCancel: @escaping () -> Void) {
+         onSave: @escaping (String, String, String, String?, String?, String?, String?, LocationChoice?, String?, Bool, SpaceSyncChange, Bool?) -> Void, onCancel: @escaping () -> Void) {
         _syncOn = State(initialValue: space?.isSynced ?? true)
         _accountOverride = State(initialValue: space?.sync?.accountAccess)
         _hex2 = State(initialValue: space?.accent2?.replacingOccurrences(of: "#", with: ""))
@@ -273,12 +272,10 @@ private struct SpaceEditorView: View {
         _hue = State(initialValue: Double(c.hueComponent))
         _sat = State(initialValue: Double(c.saturationComponent))
         _bri = State(initialValue: Double(c.brightnessComponent))
-        // Prefill the Location so editing shows the current local path / remote host.
-        let fb = space?.folder
-        _isRemote = State(initialValue: fb?.ssh != nil)
-        _sshHost = State(initialValue: fb?.ssh ?? "")
-        _remotePath = State(initialValue: fb?.ssh != nil ? (fb?.path ?? "") : "")
-        _folder = State(initialValue: fb?.ssh == nil ? (fb?.path ?? "") : "")
+        // Prefill the Location: where the Space runs now (on this Mac, on another device, or on a server).
+        let loc = space.map { CloudSync.shared.locationChoice(of: $0) } ?? .thisMac(nil)
+        initialLocation = loc
+        _location = State(initialValue: loc)
     }
 
     private var accent: Color { Color(hue: hue, saturation: sat, brightness: bri) }
@@ -287,8 +284,11 @@ private struct SpaceEditorView: View {
     /// The folder + ssh to save, derived from the fields (independent of whether the disclosure is open),
     /// so collapsing the section never silently drops the directory.
     private var folderArgs: (folder: String?, ssh: String?) {
-        if isRemote { return sshHost.isEmpty ? (nil, nil) : (remotePath.isEmpty ? "~" : remotePath, sshHost) }
-        return (folder.isEmpty ? nil : folder, nil)
+        switch location {
+        case .ssh(let h, let p): return h.isEmpty ? (nil, nil) : (p.isEmpty ? "~" : p, h)
+        case .thisMac(let p): return (p, nil)
+        case .device: return (nil, nil)          // only for an existing synced Space (`setLocation`)
+        }
     }
 
     var body: some View {
@@ -357,7 +357,8 @@ private struct SpaceEditorView: View {
                     if profileId == "__own__" { pid = space?.id ?? "__own__" }
                     else if profileId.isEmpty { pid = defaultProfileId }
                     else { pid = profileId }
-                    onSave(nm, icon, accentHex, hex2, bg.raw, f.folder, f.ssh, pid, importExt && profileIsScoped, syncChange,
+                    onSave(nm, icon, accentHex, hex2, bg.raw, f.folder, f.ssh, location == initialLocation ? nil : location,
+                           pid, importExt && profileIsScoped, syncChange,
                            syncOn ? accountOverride : nil)
                 } label: { Text(space == nil ? "Create Space" : "Save").frame(minWidth: 96) }
                     .buttonStyle(SoftButton(prominent: true)).keyboardShortcut(.defaultAction)
@@ -381,6 +382,7 @@ private struct SpaceEditorView: View {
         .onChange(of: icon) { new in if let space { model.previewIcon(space.id, new) } }
         .onAppear {
             model.loadSshHosts(); model.loadProfiles()
+            if space != nil, account.session != nil { Task { devices = await CloudSync.shared.accountDevices() } }
             if space == nil { livePreview() }   // show the new Space's starting look
             // Ready to type: a new Space's name, or an existing name selected so typing replaces it.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
@@ -515,9 +517,12 @@ private struct SpaceEditorView: View {
 
     /// Where the Space runs as edited now: a remote server (SSH host or Melon Server environment) or this Mac.
     private var runsOnRemoteServer: Bool {
-        if isRemote { return !sshHost.isEmpty }
-        // A Melon Server environment paired without SSH, location unchanged.
-        return space?.folder?.environmentId != nil && space?.folder?.ssh == nil && folder == (space?.folder?.path ?? "")
+        switch location {
+        case .ssh(let h, _): return !h.isEmpty
+        // Another device's folder: the Space is only usable elsewhere through account access, so it's on by default.
+        case .device: return true
+        case .thisMac: return false
+        }
     }
     /// "Available on all my devices" (docs/ACCOUNT-ACCESS.md §1): on by default for a remote server, off for a local folder.
     private var accountOn: Bool { accountOverride ?? runsOnRemoteServer }
@@ -545,7 +550,9 @@ private struct SpaceEditorView: View {
     private func syncFootnote(signedIn: Bool) -> String {
         if !syncOn && !(wasSynced && space != nil) { return "This Space stays on this computer: its name, tabs, folder and tools are never sent to Melon Cloud or your other devices." }
         if !signedIn { return "Spaces sync to your other devices once you sign in to Melon in Settings ▸ Account & Sync. Turn this on to keep this Space on this computer only." }
-        if isCopy && syncOn { return "This Space syncs from another of your devices, which owns it and its environment." }
+        if case .device(_, let n, _, _) = location, syncOn {
+            return "Its terminals, agents and files run on \(n). Change its location to run it somewhere else — on any of your devices."
+        }
         if wasSynced && !syncOn {
             switch stopMode {
             case .removeEverywhere?: return "When you save, this Space stops syncing and is removed from your other devices. Their access to its environment is revoked."
@@ -776,7 +783,7 @@ private struct SpaceEditorView: View {
         }
     }
 
-    // MARK: Location (a local folder or a remote server; set up in its own dialog)
+    // MARK: Location (a folder on this Mac, a folder on another of my devices, or a remote server; each in its own dialog)
 
     private var locationCard: some View {
         HStack(spacing: 12) {
@@ -784,61 +791,111 @@ private struct SpaceEditorView: View {
                 .font(.system(size: 14, weight: .medium)).foregroundStyle(DialogTheme.text)
                 .frame(width: 32, height: 32)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DialogTheme.cardHi))
+                .overlay(alignment: .bottomTrailing) {
+                    if let on = deviceOnline {
+                        Circle().fill(on ? Color(red: 0.30, green: 0.80, blue: 0.45) : Color(red: 0.95, green: 0.38, blue: 0.35))
+                            .frame(width: 8, height: 8).overlay(Circle().stroke(DialogTheme.card, lineWidth: 1.5)).offset(x: 2, y: 2)
+                            .help(on ? "Online" : "Offline")
+                    }
+                }
             VStack(alignment: .leading, spacing: 2) {
                 Text(locationTitle).font(.system(size: 13, weight: .medium)).foregroundStyle(DialogTheme.text).lineLimit(1)
                 Text(locationDetail).font(.system(size: 11)).foregroundStyle(DialogTheme.label).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 6)
-            if hasLocation {
-                Button("Change…") { isRemote ? openRemoteDialog() : openLocalDialog() }
-                    .buttonStyle(SoftButton(prominent: false)).controlSize(.small)
-                Menu {
-                    Button(isRemote ? "Use a Folder on This Mac…" : "Use a Remote Server…") { isRemote ? openLocalDialog() : openRemoteDialog() }
+            Menu {
+                Button("Folder on This Mac…") { openLocalDialog() }
+                Button("Folder on Another of My Devices…") { openDeviceDialog() }.disabled(!canUseOtherDevice)
+                Button("Remote Server (SSH)…") { openRemoteDialog() }
+                if hasLocation {
                     Divider()
-                    Button("Remove Location") { folder = ""; sshHost = ""; remotePath = ""; isRemote = false }
-                } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 11, weight: .semibold)).foregroundStyle(DialogTheme.secondary)
-                        .frame(width: 26, height: 26).contentShape(Rectangle())
+                    Button("Remove Location") { location = .thisMac(nil) }
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            } else {
-                Button("Folder…") { openLocalDialog() }.buttonStyle(SoftButton(prominent: false)).controlSize(.small)
-                Button("Server…") { openRemoteDialog() }.buttonStyle(SoftButton(prominent: false)).controlSize(.small)
+            } label: {
+                Text(hasLocation ? "Change…" : "Choose…").font(.system(size: 12))
             }
+            .menuStyle(.borderlessButton).fixedSize()
+            .padding(.horizontal, 10).frame(height: 24)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(DialogTheme.cardHi))
+            .accessibilityLabel("Change location")
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DialogTheme.card))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(DialogTheme.stroke))
     }
 
-    private var hasLocation: Bool { isRemote ? !sshHost.isEmpty : !folder.isEmpty }
-    private var locationSymbol: String { !hasLocation ? "square.dashed" : isRemote ? "server.rack" : "folder.fill" }
+    /// Another device's folder needs a synced, existing Space and the account (the device is found through it).
+    private var canUseOtherDevice: Bool { space != nil && syncOn && account.session != nil }
+
+    private var hasLocation: Bool { location != .thisMac(nil) }
+    private var locationSymbol: String {
+        switch location {
+        case .thisMac(nil): return "square.dashed"
+        case .thisMac: return "laptopcomputer"
+        case .device: return "desktopcomputer"
+        case .ssh: return "server.rack"
+        }
+    }
+    /// The hosting device's online dot (nil: not another device, or not known).
+    private var deviceOnline: Bool? {
+        guard case .device(let id, _, let sid, _) = location else { return nil }
+        return devices.first { $0.id == id || ($0.serverId == sid && sid != nil) }?.online
+    }
+    private func folderName(_ p: String, home: String?) -> String {
+        if p == "~" || p == home || p == NSHomeDirectory() && home == nil { return "Home" }
+        return (p as NSString).lastPathComponent
+    }
     private var locationTitle: String {
-        if !hasLocation { return "No project folder" }
-        if isRemote { return sshHost.hasPrefix("ssh://") ? String(sshHost.dropFirst(6)) : sshHost }
-        return folder == NSHomeDirectory() ? "Home" : (folder as NSString).lastPathComponent
+        switch location {
+        case .thisMac(nil): return "No project folder"
+        case .thisMac(let p?): return "This Mac — " + folderName(p, home: NSHomeDirectory())
+        case .device(let id, let name, _, let p):
+            return "\(name) — " + folderName(p, home: devices.first { $0.id == id }?.home)
+        case .ssh(let h, _): return "Remote server — " + (h.hasPrefix("ssh://") ? String(h.dropFirst(6)) : h)
+        }
     }
     private var locationDetail: String {
-        if !hasLocation { return "Optional: terminals, agents and files open in a folder here or on a server" }
-        if isRemote { return "SSH · " + (remotePath.isEmpty ? "~" : remotePath) }
-        return (folder as NSString).abbreviatingWithTildeInPath
+        switch location {
+        case .thisMac(nil): return "Optional: terminals, agents and files open in a folder on this Mac, another of your devices, or a server"
+        case .thisMac(let p?): return (p as NSString).abbreviatingWithTildeInPath
+        case .device(_, let name, _, let p):
+            let state = deviceOnline.map { $0 ? " · online" : " · offline" } ?? ""
+            return "\(p) · runs on \(name)\(state)"
+        case .ssh(_, let p): return "SSH · " + (p.isEmpty ? "~" : p)
+        }
     }
 
     private func openLocalDialog() {
         var seen = Set<String>()
+        let current: String? = { if case .thisMac(let p) = location { return p } else { return nil } }()
         let recents = model.spaces.compactMap { sp -> String? in
-            guard let f = sp.folder, f.ssh == nil, let fp = f.path, !fp.isEmpty, fp != folder, seen.insert(fp).inserted,
+            guard let f = sp.folder, f.ssh == nil, f.environmentId == nil, let fp = f.path, !fp.isEmpty, fp != current, seen.insert(fp).inserted,
                   FileManager.default.fileExists(atPath: fp) else { return nil }
             return fp
         }.prefix(6)
-        SpaceEditor.presentLocation(LocalFolderDialog(initial: isRemote || folder.isEmpty ? NSHomeDirectory() : folder, recents: Array(recents),
-            onDone: { picked in folder = picked; isRemote = false; SpaceSubDialog.dismiss() },
+        SpaceEditor.presentLocation(LocalFolderDialog(initial: current ?? NSHomeDirectory(), recents: Array(recents),
+            onDone: { picked in location = .thisMac(picked); SpaceSubDialog.dismiss() },
             onCancel: { SpaceSubDialog.dismiss() }), size: NSSize(width: 600, height: 470))
     }
 
+    private func openDeviceDialog() {
+        var current: (String, String)? = nil
+        if case .device(let id, _, _, let p) = location { current = (id, p) }
+        SpaceEditor.presentLocation(DeviceFolderDialog(devices: devices, current: current,
+            reload: { await CloudSync.shared.accountDevices() },
+            onDone: { d, path in
+                location = .device(id: d.id, name: d.name, serverId: d.serverId, path: path)
+                if accountOverride == false { accountOverride = nil }     // other devices reach it only this way
+                SpaceSubDialog.dismiss()
+            },
+            onCancel: { SpaceSubDialog.dismiss() }), size: NSSize(width: 560, height: 470))
+    }
+
     private func openRemoteDialog() {
-        SpaceEditor.presentLocation(RemoteServerDialog(model: model, host: isRemote ? sshHost : "", path: isRemote ? remotePath : "",
-            onDone: { h, p in sshHost = h; remotePath = p; isRemote = true; SpaceSubDialog.dismiss() },
+        var h = "", p = ""
+        if case .ssh(let host, let path) = location { h = host; p = path }
+        SpaceEditor.presentLocation(RemoteServerDialog(model: model, host: h, path: p,
+            onDone: { h, p in location = .ssh(host: h, path: p); SpaceSubDialog.dismiss() },
             onCancel: { SpaceSubDialog.dismiss() }), size: NSSize(width: 600, height: 600))
     }
 

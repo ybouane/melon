@@ -226,7 +226,7 @@ private struct SyncedSpacesSection: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(s.name.isEmpty ? "Space" : s.name).font(.system(size: 13)).foregroundStyle(DialogTheme.text)
                                 if copy {
-                                    Text("Synced from another of your devices").font(.system(size: 11)).foregroundStyle(DialogTheme.label)
+                                    Text(s.sync?.ownerDeviceId.flatMap { sync.deviceName($0) }.map { "Runs on \($0)" } ?? "Synced from another of your devices").font(.system(size: 11)).foregroundStyle(DialogTheme.label)
                                 }
                             }
                             Spacer(minLength: 8)
