@@ -34,6 +34,20 @@ enum EndpointLease {
 
     static func message(_ bodyWithoutSig: JSON) -> String { "melon-endpoint/1\n" + MelonSecure.canonicalJSON(bodyWithoutSig) }
 
+    /// The server's display name sealed in a lease's box (docs/SYNC-E2E.md §6), or nil: no box, the wrong key, or a server
+    /// that doesn't seal its name. Melon Cloud can neither read nor forge it (AEAD bound to the server id and generation,
+    /// and the server's signature covers the box), so this is the only place a phone takes a server's name from the cloud.
+    static func sealedName(_ lease: JSON, leaseKey: Data?) -> String? {
+        guard let leaseKey, let serverId = lease["serverId"]?.string, let gen = lease["generation"]?.number,
+              gen.rounded() == gen, abs(gen) <= 9_007_199_254_740_991,
+              let b = lease["box"], let box = SealedBox(json: b.vaultValue),
+              let content = Vault.openLeaseUrls(key: leaseKey, serverId: serverId, generation: Int(gen), box: box),
+              let raw = JSON(content)["name"]?.string else { return nil }
+        let clean = String(raw.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7f })
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return clean.isEmpty ? nil : String(clean.prefix(80))
+    }
+
     /// Verifies `lease` against the pinned `edPub` and the newest accepted mark. `now` in Unix milliseconds.
     /// A sealed lease (`box` instead of `urls`, from Melon Cloud) is signed over its box; its addresses are what the box
     /// opens to with `leaseKey` (any `urls` next to it must be exactly those).
@@ -48,7 +62,7 @@ enum EndpointLease {
             guard let box = SealedBox(json: b.vaultValue) else { return .failure(.malformed) }
             guard let leaseKey, let content = Vault.openLeaseUrls(key: leaseKey, serverId: serverId, generation: Int(gen), box: box)
             else { return .failure(.badSignature) }
-            // The box holds the address list. (Builds of 2026-11-21 sealed `{urls, spaces}`: its urls are read.)
+            // The box holds `{urls, name}` (older servers: the bare address list; builds of 2026-11-21 `{urls, spaces}`).
             let c = JSON(content)
             let urls = c.array != nil ? c : (c["urls"] ?? .null)
             opened = urls

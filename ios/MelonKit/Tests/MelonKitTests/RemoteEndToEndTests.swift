@@ -24,6 +24,8 @@ private struct ServerReady: Sendable {
     let serverId, edPub, spaceId, link: String
     var path: String = ""
     let lease: JSON
+    /// The server's own display name (what its sealed lease carries).
+    var name: String = ""
 }
 
 private final class Lines: Sendable { let v = Mutex<[String]>([]) }
@@ -66,7 +68,8 @@ private final class MelonServer: @unchecked Sendable {
         let line = try await waitLine(timeout: 30) { $0.hasPrefix("READY ") }
         let j = try JSON.parse(String(line.dropFirst(6)))
         ready = ServerReady(port: j["port"]!.int!, serverId: j["serverId"]!.string!, edPub: j["edPub"]!.string!,
-                            spaceId: j["spaceId"]!.string!, link: j["link"]!.string!, path: j["path"]?.string ?? "", lease: j["lease"]!)
+                            spaceId: j["spaceId"]!.string!, link: j["link"]!.string!, path: j["path"]?.string ?? "", lease: j["lease"]!,
+                            name: j["name"]?.string ?? "")
     }
 
     func waitLine(timeout: Double, _ match: (String) -> Bool) async throws -> String {
@@ -510,7 +513,7 @@ struct RemoteEndToEndTests {
     let host = "account-\(name)-\(UUID().uuidString.prefix(6).lowercased()).test"
     MockCloud.routes.withLock {
         $0[host] = ["GET /v1/servers/\(r.serverId)/endpoint": ["lease": lease, "edPub": .string(r.edPub)],
-                    "GET /v1/servers": ["servers": [["serverId": .string(r.serverId), "edPub": .string(r.edPub), "name": "devbox", "lease": lease]]],
+                    "GET /v1/servers": ["servers": [["serverId": .string(r.serverId), "edPub": .string(r.edPub), "lease": lease]]],   // no name: it is in the sealed lease
                     "GET /v1/sync/pull": ["records": .array(records), "cursor": 1, "more": false],
                     "GET /v1/shares": ["shares": [], "grants": [], "purges": [], "pending": []],
                     "GET /v1/account": ["account": ["id": .string(keyring.accountId)], "devices": []]]
@@ -572,6 +575,10 @@ struct AccountAccessEndToEndTests {
         #expect(a.hub.status(for: synced) == .connected(route: .direct))
         let rec = try #require(a.svc.record(r.serverId))
         #expect(rec.edPub == r.edPub && rec.accountAdmitted == true && rec.spaceMap == [synced: r.spaceId])
+        // Named from the sealed lease (Melon Cloud lists no name): the server's own name, opened with the keyring.
+        #expect(!r.name.isEmpty && rec.name == r.name)
+        a.svc.applyServerList([["serverId": .string(r.serverId), "edPub": .string(r.edPub), "lease": lease]])
+        #expect(a.hub.serverNames[r.serverId] == SpacePlace.displayName(r.name))
         let spaces = try await session.call("spaces.list", [:]).array ?? []
         #expect(spaces.map { $0["id"]?.string } == [synced])
         let row = try await server.command("device \(device.publicKey)")["device"]

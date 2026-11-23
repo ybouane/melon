@@ -83,7 +83,8 @@ final class EnvironmentService: EnvironmentImpl {
         publishServerNames()
     }
 
-    /// Server names as registered with Melon Cloud (`GET /v1/servers`), by server id.
+    /// Server names from the account's server list (`GET /v1/servers`), by server id: each opened from the server's
+    /// sealed lease with the keyring, never a name Melon Cloud lists in the clear (it no longer stores any).
     private var cloudServerNames: [String: String] = [:]
     private var serverNamesFetchedAt: ContinuousClock.Instant?
     private var serverNamesTask: Task<Void, Never>?
@@ -106,11 +107,15 @@ final class EnvironmentService: EnvironmentImpl {
         }
     }
 
-    /// `GET /v1/servers` → names by server id (only names fit to show: never an address).
+    /// `GET /v1/servers` → names by server id, read from each server's sealed lease (only names fit to show: never an
+    /// address). Without the keyring no name is known: the Space record's `serverName` and pinned servers still name them.
     func applyServerList(_ list: [JSON]) {
         var names: [String: String] = [:]
+        let keyring = vault?.keyring
         for s in list {
-            guard let id = s["serverId"]?.string, let n = SpacePlace.displayName(s["name"]?.string) else { continue }
+            guard let id = s["serverId"]?.string, let lease = s["lease"], let keyring,
+                  let n = SpacePlace.displayName(EndpointLease.sealedName(lease, leaseKey: Vault.leaseKey(keyring, serverId: id)))
+            else { continue }
             names[id] = n
         }
         cloudServerNames = names
@@ -472,6 +477,8 @@ final class EnvironmentService: EnvironmentImpl {
         r.edPub = edPub
         r.keyChanged = nil
         r.accountAdmitted = true
+        // Named from its sealed lease (the server's own name, which Melon Cloud can't read) when nothing else named it.
+        if r.name == nil { r.name = EndpointLease.sealedName(lease, leaseKey: key) }
         records[serverId] = r
         saveRecords()
         let conn = connection(for: r)

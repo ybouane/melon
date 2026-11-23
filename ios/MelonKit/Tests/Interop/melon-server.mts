@@ -17,7 +17,7 @@
  *   lease <url>           a lease (next generation) naming `url` as a tunnel → `OK {lease}`
  *   sealedlease <discoveryKey b64u>
  *                         the lease as Melon Cloud stores it (SYNC-E2E §6): next generation, naming the loopback listener,
- *                         its urls sealed in `box` with leaseKey(discoveryKey, serverId) and the signature over the box
+ *                         its urls and name sealed in `box` with leaseKey(discoveryKey, serverId) and the signature over the box
  *                         → `OK {lease}`
  *   refuser               start a second WebSocket listener that closes every connection with 4426 "version" after
  *                         message 1, as a server that speaks none of the client's protocol versions → `OK {"port"}`
@@ -169,7 +169,7 @@ rl.on("line", (line) => {
         return console.log("OK " + JSON.stringify(lease([{ kind: "tunnel", url: arg }])));
       case "sealedlease": {
         const key = leaseKey(Buffer.from(arg, "base64url"), id.serverId);
-        return console.log("OK " + JSON.stringify({ lease: sealLease(sign, lease([{ kind: "direct", url: base }]), key) }));
+        return console.log("OK " + JSON.stringify({ lease: sealLease(sign, lease([{ kind: "direct", url: base }]), key, id.file.name) }));
       }
       case "space": {
         // Another Space on this server: `space <name> [path]` (default: the same folder as the first one).

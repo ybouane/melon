@@ -111,16 +111,48 @@ import Testing
     withExtendedLifetime(vault) {}
 }
 
-@MainActor @Test func serverNamesComeFromPinnedServersAndTheCloudRegistrations() {
+/// A lease as a Melon Server publishes it to Melon Cloud: `{urls, name}` sealed with its lease key (signature not needed
+/// here: names are read from the box, which the cloud can't open or forge).
+private func sealedLease(_ keyring: Keyring, serverId: String, name: String?) throws -> JSON {
+    let key = try #require(Vault.leaseKey(keyring, serverId: serverId))
+    let urls: JSON = [["kind": "tunnel", "url": "wss://a.trycloudflare.com"]]
+    let content: JSON = name.map { n -> JSON in ["urls": urls, "name": .string(n)] } ?? urls
+    let box = try Vault.sealLeaseUrls(key: key, serverId: serverId, generation: 2, urls: content.vaultValue)
+    return ["v": 1, "serverId": .string(serverId), "generation": 2, "issuedAt": 1, "expiresAt": 2, "box": JSON(box.jsonValue), "sig": "x"]
+}
+
+@MainActor @Test func serverNamesComeFromTheSealedLeasesNeverTheCloudsPlaintext() throws {
+    let accountId = "acc-names"
+    let keyring = Keyring.new(accountId: accountId, recoveryKey: Vault.newRecoveryKey())
+    let secure = SecureStore(.memory)
+    let tokens = CloudTokens(accessToken: "t", refreshToken: "r", expiresAt: Date().addingTimeInterval(3600), accountId: accountId,
+                             email: "a@b.c", deviceId: "dev_phone")
+    secure.setCodable(tokens, for: "cloud-session")
+    secure.set(keyring.canonicalData, for: VaultService.keyringAccount(accountId))
+    let api = CloudAPI(config: CloudConfig(baseURL: URL(string: "https://names.test")!, buildKey: nil, version: "ios-0.1"), store: secure)
+    let vault = VaultService(api: api, device: DeviceIdentity.ephemeral(), secure: secure, facade: SyncVault())
+    vault.accountChanged(tokens)
     let hub = EnvironmentHub()
-    let svc = EnvironmentService(device: DeviceIdentity.ephemeral(), secure: SecureStore(.memory), hub: hub)
+    let svc = EnvironmentService(device: DeviceIdentity.ephemeral(), secure: secure, hub: hub)
     hub.impl = svc
-    svc.applyServerList([["serverId": "ms2_srv", "name": "sideprojects"], ["serverId": "ms2_ip", "name": "198.51.100.4"],
-                         ["serverId": "ms2_none"]])
+    let list: [JSON] = [
+        // The name sealed in the lease is read; a `name` an older Melon Cloud still lists in the clear is ignored.
+        ["serverId": "ms2_srv", "name": "cloud-says-so", "lease": try sealedLease(keyring, serverId: "ms2_srv", name: "sideprojects")],
+        ["serverId": "ms2_ip", "lease": try sealedLease(keyring, serverId: "ms2_ip", name: "198.51.100.4")],   // an address: never shown
+        ["serverId": "ms2_old", "lease": try sealedLease(keyring, serverId: "ms2_old", name: nil)],         // an older server: no name
+        ["serverId": "ms2_plain", "name": "plaintext-only"],                                                   // no lease: nothing
+        ["serverId": "ms2_other", "lease": try sealedLease(Keyring.new(accountId: "x", recoveryKey: Vault.newRecoveryKey()), serverId: "ms2_other", name: "not-ours")],
+    ]
+    // Without the keyring nothing is named.
+    svc.applyServerList(list)
+    #expect(hub.serverNames.isEmpty)
+    svc.vault = vault
+    svc.applyServerList(list)
     #expect(hub.serverNames == ["ms2_srv": "sideprojects"])
     let space = SyncedSpace(id: "S1", name: "Old S1", environment: .ssh, serverId: "ms2_srv", onRemoteServer: true)
     #expect(hub.place(of: space, ownerName: "Yassine's MacBook").title == "On sideprojects")
     var other = space
     other.serverId = "ms2_ip"
     #expect(hub.place(of: other, ownerName: "Yassine's MacBook").title == "On a remote server")
+    withExtendedLifetime(vault) {}
 }
