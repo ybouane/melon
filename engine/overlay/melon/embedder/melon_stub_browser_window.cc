@@ -332,8 +332,51 @@ MelonStubBrowserWindow::GetDownloadBubbleUIController() {
   return nullptr;
 }
 
+namespace {
+
+// Melon draws its own find bar (the shell's FindController drives find-in-page through the engine), so Chrome's is never
+// shown. Browser still creates one when a tab with an active find session is inserted (e.g. a ⌘-clicked link opened
+// while Melon's find bar was in use) and calls into it at once: returning nullptr crashed in SetFindBarController
+//. This one keeps the controller pointer and does nothing else.
+class MelonNoopFindBar : public FindBar {
+ public:
+  FindBarController* GetFindBarController() const override { return controller_; }
+  void SetFindBarController(FindBarController* c) override { controller_ = c; }
+  void Show(bool animate, bool focus) override {}
+  void Hide(bool animate) override {}
+  void SetFocusAndSelection() override {}
+  void ClearResults(const find_in_page::FindNotificationDetails& results) override {}
+  void StopAnimation() override {}
+  void MoveWindowIfNecessary() override {}
+  void SetFindTextAndSelectedRange(const std::u16string& find_text, const gfx::Range& selected_range) override {
+    text_ = find_text;
+    range_ = selected_range;
+  }
+  std::u16string_view GetFindText() const override { return text_; }
+  gfx::Range GetSelectedRange() const override { return range_; }
+  void UpdateUIForFindResult(const find_in_page::FindNotificationDetails& result,
+                             const std::u16string& find_text) override {}
+  void AudibleAlert() override {}
+  bool IsFindBarVisible() const override { return false; }
+  void RestoreSavedFocus() override {}
+  bool HasGlobalFindPasteboard() const override { return false; }
+  void UpdateFindBarForChangedWebContents() override {}
+  bool CanPopulateFromSelectedText() override { return false; }
+  const FindBarTesting* GetFindBarTesting() const override { return nullptr; }
+  bool HasFocus() const override { return false; }
+  void CloseOverlappingBubbles() override {}
+  views::Widget* GetHostWidget() override { return nullptr; }
+
+ private:
+  raw_ptr<FindBarController> controller_ = nullptr;
+  std::u16string text_;
+  gfx::Range range_;
+};
+
+}  // namespace
+
 std::unique_ptr<FindBar> MelonStubBrowserWindow::CreateFindBar() {
-  return nullptr;
+  return std::make_unique<MelonNoopFindBar>();
 }
 
 web_modal::WebContentsModalDialogHost*
