@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 @MainActor
 enum SettingsDialog {
     enum Pane: String, CaseIterable, Identifiable {
-        case general, appearance, shortcuts, account, privacy, importing, connections, about, advanced
+        case general, appearance, shortcuts, account, privacy, importing, connections, remoteAccess, about, advanced
         var id: String { rawValue }
 
         var title: String {
@@ -20,6 +20,7 @@ enum SettingsDialog {
             case .privacy: return "Privacy"
             case .importing: return "Import"
             case .connections: return "Connections"
+            case .remoteAccess: return "Remote Access"
             case .about: return "About Melon"
             case .advanced: return "Advanced"
             }
@@ -34,6 +35,7 @@ enum SettingsDialog {
             case .privacy: return "hand.raised.fill"
             case .importing: return "square.and.arrow.down.fill"
             case .connections: return "network"
+            case .remoteAccess: return "lock.shield.fill"
             case .about: return "info.circle.fill"
             case .advanced: return "slider.horizontal.3"
             }
@@ -48,6 +50,7 @@ enum SettingsDialog {
             case .privacy: return Color(hex: 0x6FD3A8)
             case .importing: return Color(hex: 0xF5C47D)
             case .connections: return Color(hex: 0xA8A0F5)
+            case .remoteAccess: return Color(hex: 0x8FC7E8)
             case .about: return Color(hex: 0x8FD19E)
             case .advanced: return Color(hex: 0xB9B9C2)
             }
@@ -70,6 +73,9 @@ enum SettingsDialog {
     }
 
     static func close() { dialog.close() }
+
+    /// Switch the open dialog to another pane.
+    static func select(_ pane: Pane) { Motion.with(.easeOut(duration: 0.18)) { state.pane = pane } }
 }
 
 @MainActor
@@ -137,7 +143,7 @@ private struct SettingsDialogView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(on ? .isSelected : [])
-                if p == .shortcuts || p == .connections { Spacer().frame(height: 10) }
+                if p == .shortcuts || p == .remoteAccess { Spacer().frame(height: 10) }
             }
             Spacer()
             Text("Melon \(CloudConfig.appVersion)").font(.system(size: 10.5)).foregroundStyle(DialogTheme.label)
@@ -157,6 +163,7 @@ private struct SettingsDialogView: View {
         case .privacy: PrivacyPane()
         case .importing: ImportPane()
         case .connections: ConnectionsPane(close: close)
+        case .remoteAccess: RemoteAccessPane()
         case .about: AboutPane()
         case .advanced: AdvancedPane(close: close)
         }
@@ -595,6 +602,11 @@ private struct ConnectionsPane: View {
                 DialogCard {
                     DialogRow(icon: "server.rack", title: "Remote servers & authorized devices") {
                         Button("Open…") { close(); ConnectionsWindowController.shared.present() }.buttonStyle(SoftButton(prominent: false))
+                    }
+                    DialogRow(icon: "lock.shield", title: "Prepare this Mac for remote access",
+                              detail: "Allow the folders and permissions macOS would otherwise ask about here while you're away.") {
+                        Button("Review…") { SettingsDialog.select(.remoteAccess) }
+                            .buttonStyle(SoftButton(prominent: false))
                     }
                 }
             }

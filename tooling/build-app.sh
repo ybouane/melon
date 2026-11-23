@@ -210,13 +210,16 @@ ${CLOUD_PLIST}  <!-- Declare Melon as a WEB BROWSER (handles http/https) so macO
   <key>NSBluetoothAlwaysUsageDescription</key><string>Once Melon has access, websites can ask to connect to your Bluetooth devices.</string>
   <key>NSBluetoothPeripheralUsageDescription</key><string>Once Melon has access, websites can ask to connect to your Bluetooth devices.</string>
   <key>NSAudioCaptureUsageDescription</key><string>Once Melon has access, websites can ask to share your computer's sound with a screen share.</string>
-  <key>NSLocalNetworkUsageDescription</key><string>Melon finds devices on your network to cast tabs to them and to reach your other computers.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Melon finds devices on your network to cast tabs to them and to reach your other computers, and lets commands in its terminals reach devices on your network.</string>
   <key>NSWebBrowserPublicKeyCredentialUsageDescription</key><string>Once Melon has access, websites can ask you to sign in with your passkeys.</string>
-  <key>NSDesktopFolderUsageDescription</key><string>Melon opens the Desktop when a Space's folder, a download or a file you pick is there.</string>
-  <key>NSDocumentsFolderUsageDescription</key><string>Melon opens the Documents folder when a Space's folder or a file you pick is there.</string>
-  <key>NSDownloadsFolderUsageDescription</key><string>Melon saves your downloads to the Downloads folder.</string>
-  <key>NSRemovableVolumesUsageDescription</key><string>Melon opens external drives when a Space's folder, a download or a file you pick is there.</string>
-  <key>NSNetworkVolumesUsageDescription</key><string>Melon opens network drives when a Space's folder, a download or a file you pick is there.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>Melon opens the Desktop when a Space's folder, a download or a file you pick is there, and when your other devices use this Mac's files, terminals and agents.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>Melon opens the Documents folder when a Space's folder or a file you pick is there, and when your other devices use this Mac's files, terminals and agents.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>Melon saves your downloads to the Downloads folder, and opens it when your other devices use this Mac's files, terminals and agents.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>Melon opens external drives when a Space's folder, a download or a file you pick is there, and when your other devices use this Mac's files, terminals and agents.</string>
+  <key>NSNetworkVolumesUsageDescription</key><string>Melon opens network drives when a Space's folder, a download or a file you pick is there, and when your other devices use this Mac's files, terminals and agents.</string>
+  <!-- Scripts in Melon's terminals and agents (also run from another device) that use AppleScript are attributed to
+       Melon; without this key macOS refuses them without asking (Settings ▸ Remote Access asks for System Events). -->
+  <key>NSAppleEventsUsageDescription</key><string>Scripts and agents you run in Melon's terminals, here or from your other devices, can control this app once you allow it.</string>
   <!-- Declare the custom drag UTI so tab drag-and-drop (sidebar reorder) is recognized by the OS;
        an undeclared UTType(exportedAs:) makes SwiftUI drop type-matching silently fail. -->
   <key>UTExportedTypeDeclarations</key>

@@ -1543,6 +1543,7 @@ final class CloudSync: ObservableObject {
                     self?.prompting.remove(gid)
                     ApprovalPanels.dismiss(id: panelId)
                     self?.syncSoon()
+                    RemoteAccessPrep.offer(.deviceApproved)
                 },
                 decline: { [weak self] in
                     _ = try await CloudClient.shared.json("POST", "/v1/grants/\(gid)/revoke", body: [:], auth: true)

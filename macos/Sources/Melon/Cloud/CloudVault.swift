@@ -828,6 +828,7 @@ final class CloudVault: ObservableObject {
         }
         updateMeta { m in if !m.holders.contains(r.deviceId) { m.holders.append(r.deviceId) } }
         closePrompt(r.deviceId)
+        RemoteAccessPrep.offerIfServingAccount()
         requests.removeAll { $0.deviceId == r.deviceId }
     }
 

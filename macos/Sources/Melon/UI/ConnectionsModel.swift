@@ -349,8 +349,14 @@ final class ConnectionsModel: ObservableObject {
 
     // MARK: This Mac as a server
 
-    func setTunnel(_ on: Bool) async { await setAccess(["tunnel": on]) }
-    func setDirect(_ on: Bool) async { await setAccess(["direct": on]) }
+    func setTunnel(_ on: Bool) async {
+        await setAccess(["tunnel": on])
+        if on { RemoteAccessPrep.offer(.reachable) }
+    }
+    func setDirect(_ on: Bool) async {
+        await setAccess(["direct": on])
+        if on { RemoteAccessPrep.offer(.reachable) }
+    }
     private func setAccess(_ p: [String: Any]) async {
         await run("access") { if let a = await rpc("remote.access", p, as: AccessInfo.self) { access = a } }
     }
@@ -362,6 +368,7 @@ final class ConnectionsModel: ObservableObject {
     func approve(_ r: PairingRequestInfo, scopes: [String]) async {
         await run("req:\(r.id)") { await rpcVoid("pairing.approve", ["requestId": r.requestId, "scopes": scopes]) }
         if invitation != nil { invitation = nil }   // single use: it was just consumed
+        if error == nil { RemoteAccessPrep.offer(.deviceApproved) }
     }
     func deny(_ r: PairingRequestInfo) async {
         await run("req:\(r.id)") { await rpcVoid("pairing.deny", ["requestId": r.requestId]) }

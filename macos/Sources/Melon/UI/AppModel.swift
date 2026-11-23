@@ -256,6 +256,9 @@ final class AppModel: ObservableObject {
             if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any], let id = obj["requestId"] as? String {
                 SshPasswordPrompt.dismiss(id: id)
             }
+        case "privacy.denied":
+            // macOS refused a device's request on this Mac (a protected folder): the person may be away; tell them.
+            if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any] { RemoteAccessPrep.refused(obj) }
         case "notify":
             if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
                let title = obj["title"] as? String {

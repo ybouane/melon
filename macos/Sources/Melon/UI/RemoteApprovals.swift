@@ -94,6 +94,8 @@ struct ApprovalCard<Content: View>: View {
     let close: () -> Void
     /// Return approves. Off where approving needs a deliberate click (handing out the account's sync key).
     var approveOnReturn = true
+    var declineTitle = "Decline"
+    var declineDestructive = true
     @ViewBuilder var content: Content
     @State private var busy = false
     @State private var error: String?
@@ -124,7 +126,7 @@ struct ApprovalCard<Content: View>: View {
             HStack(spacing: 8) {
                 if busy { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("Decline") { act(decline) }.buttonStyle(SoftButton(prominent: false, destructive: true))
+                Button(declineTitle) { act(decline) }.buttonStyle(SoftButton(prominent: false, destructive: declineDestructive))
                 Button(approveTitle) { act(approve) }.buttonStyle(SoftButton(prominent: true, tint: DialogTheme.accent))
                     .keyboardShortcut(approveOnReturn ? .defaultAction : nil)
             }
@@ -178,6 +180,7 @@ enum PairingApprovals {
                                        approve: { scopes in
                                            _ = try await client.callRaw("pairing.approve", params: ["requestId": id, "scopes": scopes])
                                            resolved(id)
+                                           RemoteAccessPrep.offer(.deviceApproved)
                                        },
                                        decline: {
                                            _ = try await client.callRaw("pairing.deny", params: ["requestId": id])

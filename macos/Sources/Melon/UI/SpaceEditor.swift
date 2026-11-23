@@ -109,6 +109,13 @@ enum SpaceEditor {
                                           : accountAccess.map { var s = SpaceSync(enabled: true); s.accountAccess = $0; return s },
                                       created: { made in created?(made) })
                 }
+                // Other devices can now use this Mac's folder: offer to grant macOS's folder permissions up front.
+                if RemoteAccessPrep.shouldOffer(accountAccess: accountAccess, wasOn: space?.accountAccessOn ?? false, sync: sync,
+                                                location: location,
+                                                localFolder: space.map { !$0.isOnRemoteServer && $0.folder != nil }
+                                                    ?? (ssh?.isEmpty != false && folder?.isEmpty == false)) {
+                    RemoteAccessPrep.offer(.accountAccess)
+                }
                 model.endLivePreview()
                 dismiss()
             },

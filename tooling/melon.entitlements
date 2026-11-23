@@ -33,6 +33,9 @@
   <key>com.apple.security.personal-information.location</key><true/>
   <!-- AutoFill ▸ Contact reads the user's own card (Contacts' Me card), after the system asks. -->
   <key>com.apple.security.personal-information.addressbook</key><true/>
+  <!-- AppleScript from Melon's terminals and agents (osascript is attributed to Melon, its responsible app): under
+       the hardened runtime, AppleEvents are refused without asking unless the app carries this (like iTerm2). -->
+  <key>com.apple.security.automation.apple-events</key><true/>
 
   <!-- The WEB BROWSER declaration iCloud Passwords (and other "is a browser" system gates) check for —
        exactly as Arc + Chrome declare it. MANAGED: see the header note. -->
