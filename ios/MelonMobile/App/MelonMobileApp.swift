@@ -39,6 +39,10 @@ struct MelonMobileApp: App {
                 model.goHome()
                 if ProcessInfo.processInfo.environment["MELON_DEMO_SPACE_SETTINGS"] == "1" { model.sheet = .spaceSettings(sid) }
             }
+            // `MELON_DEMO_TAB=<tab id>` opens that synced tab (a tool) full screen.
+            if let tid = ProcessInfo.processInfo.environment["MELON_DEMO_TAB"], let tab = model.directory.tab(id: tid) {
+                model.open(synced: tab)
+            }
             return model
         }
         #endif

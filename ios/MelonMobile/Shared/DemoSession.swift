@@ -28,14 +28,13 @@ nonisolated final class DemoSession: RemoteSession, @unchecked Sendable {
         case "git.commit":
             return ["hash": "abcdef1234", "shortHash": "abcdef1", "author": "Demo", "date": "now", "subject": params["message"] ?? ""]
         case "fs.tree":
-            let dir = params["dir"]?.string ?? ""
-            if dir.isEmpty || dir == "." {
-                return [["path": "ios", "name": "ios", "kind": "dir"], ["path": "docs", "name": "docs", "kind": "dir"],
-                        ["path": "README.md", "name": "README.md", "kind": "file", "size": 1200, "mtime": 1_700_000_000_000]]
-            }
-            return [["path": .string("\(dir)/notes.md"), "name": "notes.md", "kind": "file", "size": 300, "mtime": 1_700_000_000_000]]
+            return DemoFiles.tree(params["dir"]?.string ?? "")
         case "fs.read":
-            return ["content": "# Melon\n\nAn AI-first, project-centric browser.\n"]
+            return ["content": .string(DemoFiles.text(params["path"]?.string ?? "") ?? "# Melon\n\nAn AI-first, project-centric browser.\n")]
+        case "fs.readBase64":
+            return ["dataBase64": .string((DemoFiles.data(params["path"]?.string ?? "") ?? Data()).base64EncodedString())]
+        case "fs.readRange":
+            return DemoFiles.readRange(params["path"]?.string ?? "", offset: Int(params["offset"]?.number ?? 0), length: Int(params["length"]?.number ?? 0))
         case "agents.platforms":
             return [
                 ["id": "claude", "label": "Claude Code", "available": true, "models": [
@@ -48,7 +47,7 @@ nonisolated final class DemoSession: RemoteSession, @unchecked Sendable {
                 ]],
             ]
         case "fs.stat":
-            return ["exists": true, "kind": "file", "size": 1200, "mtime": 1_700_000_000_000, "writable": true]
+            return DemoFiles.stat(params["path"]?.string ?? "")
         case "notes.list":
             return [["id": "/Notes/Ideas.md", "path": "/Notes/Ideas.md", "title": "Ideas", "links": [], "mtime": 1_700_000_000_000],
                     ["id": "/Notes/Mobile.md", "path": "/Notes/Mobile.md", "title": "Mobile", "links": ["Ideas"], "mtime": 1_700_000_000_000]]
