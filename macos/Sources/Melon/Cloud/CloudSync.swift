@@ -1518,6 +1518,8 @@ final class CloudSync: ObservableObject {
             guard let gid = g["id"] as? String ?? g["_id"] as? String, let sid = g["spaceId"] as? String,
                   let did = g["deviceId"] as? String else { continue }
             let dev = devices.first { ($0["id"] as? String) == did }
+            // The requester's name and platform: from its sealed profile (older builds: the plaintext copy Melon Cloud kept).
+            let profile = dev.flatMap { CloudVault.shared.profile(of: did, in: $0) }
             guard let edPub = dev?["publicKey"] as? String ?? g["devicePublicKey"] as? String,
                   let encPub = dev?["encPublicKey"] as? String else {
                 NSLog("%@", "[Melon] grant \(gid): the requesting device has no encryption key registered yet")
@@ -1525,10 +1527,9 @@ final class CloudSync: ObservableObject {
             }
             let req = SpaceGrantRequest(grantId: gid, spaceId: sid,
                                         spaceName: model?.spaces.first(where: { $0.id == sid })?.name ?? "a Space",
-                                        deviceName: dev?["name"] as? String ?? g["deviceName"] as? String ?? "Melon device",
-                                        platform: dev?["platform"] as? String)
+                                        deviceName: profile?.name ?? g["deviceName"] as? String ?? "Melon device",
+                                        platform: profile.flatMap { $0.platform.isEmpty ? nil : $0.platform })
             var request: [String: Any] = ["edPub": edPub, "encPub": encPub, "name": req.deviceName]
-            if let c = dev?["clientId"] as? String { request["clientId"] = c }
             if let p = req.platform { request["platform"] = p }
             prompting.insert(gid)
             let panelId = "grant:\(gid)"
@@ -1693,11 +1694,12 @@ final class CloudSync: ObservableObject {
         guard let account = state.accountId,
               let data = try? await MelonClient().callRaw("remote.deviceIdentity"),
               let me = try? JSONDecoder().decode(DeviceIdentityInfo.self, from: data) else { return }
-        let stamp = "\(account)|\(me.clientId)|\(me.publicKey)|\(me.encPublicKey)"
+        let stamp = "\(account)|\(me.publicKey)|\(me.encPublicKey)"
         if state.deviceKeyStamp == stamp { return }
         do {
+            // Public keys only: no `clientId` (Melon Cloud doesn't need it; Melon Servers learn it from this device itself).
             _ = try await CloudClient.shared.json("PUT", "/v1/account/device-key",
-                                                  body: ["publicKey": me.publicKey, "encPublicKey": me.encPublicKey, "clientId": me.clientId], auth: true)
+                                                  body: ["publicKey": me.publicKey, "encPublicKey": me.encPublicKey], auth: true)
             state.deviceKeyStamp = stamp
             save()
         } catch {

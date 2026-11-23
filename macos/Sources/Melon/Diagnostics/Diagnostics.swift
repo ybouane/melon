@@ -224,7 +224,8 @@ final class Diagnostics: ObservableObject {
             body["attachments"] = [["kind": "log", "name": r.name, "contentType": "application/json", "base64": r.data.base64EncodedString()]]
         }
         do {
-            let o = try await CloudClient.shared.json("POST", "/v1/feedback", body: body, auth: CloudAccount.shared.session != nil)
+            // Never signed: an automatic report isn't tied to the account (Melon Cloud ignores a session on one anyway).
+            let o = try await CloudClient.shared.json("POST", "/v1/feedback", body: body, auth: false)
             state.sent[key] = now
             NSLog("[Melon] diagnostics: report sent (%@)", o["id"] as? String ?? "?")
         } catch {

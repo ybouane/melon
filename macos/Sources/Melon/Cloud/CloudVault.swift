@@ -33,24 +33,30 @@ struct VaultEnvelope: Equatable {
 
 /// A device asking for the account key (`KeyRequest`, §3).
 struct VaultKeyRequest: Equatable, Identifiable {
+    static let unnamed = "A new device"
+
     var deviceId: String
+    /// From its sealed `profile` once opened (§3a), else the plaintext name an older build sent, else `unnamed`.
     var name: String
     var platform: String?
     var publicKey: String?
     var encPublicKey: String?
     var requestedAt: Double
+    /// The requester's name and platform, HPKE-sealed by it to THIS device (opened through the Core).
+    var profile: String?
     var id: String { deviceId }
 
-    init(deviceId: String, name: String, platform: String?, publicKey: String?, encPublicKey: String?, requestedAt: Double) {
+    init(deviceId: String, name: String, platform: String?, publicKey: String?, encPublicKey: String?, requestedAt: Double,
+         profile: String? = nil) {
         self.deviceId = deviceId; self.name = name; self.platform = platform
-        self.publicKey = publicKey; self.encPublicKey = encPublicKey; self.requestedAt = requestedAt
+        self.publicKey = publicKey; self.encPublicKey = encPublicKey; self.requestedAt = requestedAt; self.profile = profile
     }
 
     init?(_ d: [String: Any]) {
         guard let id = d["deviceId"] as? String else { return nil }
-        self.init(deviceId: id, name: d["name"] as? String ?? "Melon device", platform: d["platform"] as? String,
+        self.init(deviceId: id, name: d["name"] as? String ?? Self.unnamed, platform: d["platform"] as? String,
                   publicKey: d["publicKey"] as? String, encPublicKey: d["encPublicKey"] as? String,
-                  requestedAt: (d["requestedAt"] as? NSNumber)?.doubleValue ?? 0)
+                  requestedAt: (d["requestedAt"] as? NSNumber)?.doubleValue ?? 0, profile: d["profile"] as? String)
     }
 
     /// The three words the person compares, from the requesting device's Ed25519 key.
@@ -293,6 +299,8 @@ final class CloudVault: ObservableObject {
         var declined = false
         /// Recovered with the words but its own envelope isn't stored on Melon Cloud yet (`PUT /v1/vault/self`).
         var needsSelfEnvelope = false
+        /// What this Mac's sealed profile on Melon Cloud was last made from (`epoch|name`), so it's re-sealed only on change.
+        var profileStamp: String?
     }
     private var meta: Meta?
     private var metaFile: URL { AppPaths.support.appendingPathComponent("sync/vault.json") }
@@ -353,6 +361,7 @@ final class CloudVault: ObservableObject {
         case .ready:
             phase = .ready
             updatePrompts(info.requests)
+            await publishProfile(keyring!)
             return .ready(keyring!)
         case .open(let env):
             do {
@@ -364,6 +373,7 @@ final class CloudVault: ObservableObject {
             guard let k = keyring, k.epoch == info.epoch else { return .locked }
             phase = .ready
             updatePrompts(info.requests)
+            await publishProfile(k)
             return .ready(k)
         case .request:
             // Recovered with the words, own envelope not stored yet: keep the key and store it now.
@@ -454,6 +464,7 @@ final class CloudVault: ObservableObject {
         dismissWaiting()
         SyncExtras.forgetLegacyKey()
         CloudSync.shared.vaultKeyringChanged(fresh: !rotation)
+        CloudAccount.shared.loadDevices()       // the other devices' names open with this keyring
     }
 
     /// §4: when the account has any non-tombstone record, at least one must open with this keyring.
@@ -469,12 +480,87 @@ final class CloudVault: ObservableObject {
         return false
     }
 
+    // MARK: Device profiles (§3a)
+
+    /// This Mac's name and platform as the other devices show them. Melon Cloud only ever gets them sealed.
+    private var myProfile: DeviceProfile { DeviceProfile(name: CloudConfig.deviceName, platform: "mac") }
+
+    /// Stores this Mac's profile sealed with the account key (`PUT /v1/account/device-profile`): the device list the
+    /// other devices show reads it there. Re-sealed when the epoch or the name changes (a removed device can't read a
+    /// profile sealed after it left). Also clears any plaintext name an older build left on Melon Cloud.
+    private func publishProfile(_ k: Keyring) async {
+        guard let me = deviceId else { return }
+        let stamp = "\(k.epoch)|\(myProfile.name)"
+        if meta?.profileStamp == stamp { return }
+        do {
+            let sealed = try Vault.sealDeviceProfile(k, deviceId: me, profile: myProfile)
+            _ = try await CloudClient.shared.json("PUT", "/v1/account/device-profile", body: ["profile": VaultLogic.object(sealed.jsonValue) ?? [:]], auth: true)
+            updateMeta { $0.profileStamp = stamp }
+        } catch {
+            Log.warn("store the sealed device profile", error)
+        }
+    }
+
+    /// A device's name and platform from an entry of `GET /v1/account`: its sealed profile opened with the account key,
+    /// else the plaintext copy a device on an older build still has there. nil when neither is readable.
+    func profile(of deviceId: String, in d: [String: Any]) -> DeviceProfile? {
+        let k = keyring ?? accountId.flatMap { VaultKeyStore.keyring(accountId: $0) }
+        if let k, let sealed = d["profile"].flatMap({ $0 is NSNull ? nil : VaultLogic.json($0) }),
+           let p = Vault.openDeviceProfile(k, deviceId: deviceId, sealed: sealed) { return p }
+        if let n = d["name"] as? String, !n.isEmpty { return DeviceProfile(name: n, platform: d["platform"] as? String ?? "") }
+        return nil
+    }
+
+    /// This Mac's profile sealed to each other device of the account that has an encryption key, for its key request:
+    /// the approving device shows the name; Melon Cloud sees only ciphertext.
+    private func joinProfiles() async -> [String: String] {
+        guard let account = accountId, let me = deviceId,
+              let acct = try? await CloudClient.shared.json("GET", "/v1/account", auth: true) else { return [:] }
+        var out: [String: String] = [:]
+        for d in acct["devices"] as? [[String: Any]] ?? [] {
+            guard let id = d["id"] as? String, id != me, let enc = (d["encPublicKey"] as? String).flatMap(B64U.decode),
+                  let pub = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: enc) else { continue }
+            out[id] = try? Vault.sealJoinProfile(myProfile, accountId: account, from: me, to: id, encPublicKey: pub)
+        }
+        return out
+    }
+
+    /// Requests whose sealed profile was opened (or tried), by `requestKey`.
+    private var openedProfiles: [String: DeviceProfile?] = [:]
+
+    /// The request with its name and platform from the profile sealed to this Mac (opened by the Core, which holds this
+    /// device's private key); nil while that's still to be tried.
+    private func named(_ r: VaultKeyRequest) -> VaultKeyRequest? {
+        guard r.profile != nil else { return r }
+        guard let opened = openedProfiles[Self.requestKey(r)] else { return nil }
+        guard let p = opened else { return r }
+        var out = r
+        out.name = p.name
+        out.platform = p.platform.isEmpty ? nil : p.platform
+        return out
+    }
+
+    private func openProfiles(_ list: [VaultKeyRequest]) async {
+        guard let account = accountId, let me = deviceId else { return }
+        for r in list {
+            guard let sealed = r.profile, openedProfiles[Self.requestKey(r)] == nil else { continue }
+            var p: DeviceProfile?
+            if let data = try? await MelonClient().callRaw("vault.openJoinProfile", params: ["sealed": sealed, "accountId": account, "from": r.deviceId, "to": me], timeout: 15),
+               let res = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let pj = res["profile"].flatMap({ $0 is NSNull ? nil : VaultLogic.json($0) }) {
+                p = DeviceProfile(json: pj)
+            }
+            openedProfiles[Self.requestKey(r)] = .some(p)
+        }
+    }
+
     // MARK: Asking for the key
 
     private func request() async throws {
         await CloudSync.shared.ensureDeviceKey()
         do {
-            _ = try await CloudClient.shared.json("POST", "/v1/vault/request", body: [:], auth: true)
+            let profiles = await joinProfiles()
+            _ = try await CloudClient.shared.json("POST", "/v1/vault/request", body: profiles.isEmpty ? [:] : ["profiles": profiles], auth: true)
             updateMeta { $0.requestedAt = Date(); $0.declined = false }
             phase = .waiting
         } catch let e as CloudError where e.status == 404 {
@@ -764,7 +850,15 @@ final class CloudVault: ObservableObject {
 
     private func updatePrompts(_ list: [VaultKeyRequest]) {
         let now = Date()
-        let live = list.filter { $0.expiresAt > now && $0.deviceId != deviceId }
+        let all = list.filter { $0.expiresAt > now && $0.deviceId != deviceId }
+        // A request whose sealed name isn't opened yet waits for it (a moment), then shows.
+        if all.contains(where: { named($0) == nil }) {
+            Task { [weak self] in
+                await self?.openProfiles(all)
+                self?.updatePrompts(list)
+            }
+        }
+        let live = all.compactMap(named)
         requests = live
         let ids = Set(live.map(\.deviceId))
         for id in prompting.keys where !ids.contains(id) { closePrompt(id) }

@@ -174,6 +174,21 @@ final class VaultSyncTests: XCTestCase {
         XCTAssertEqual(r.words, PairWords.of(publicKey: B64U.encode(key.rawRepresentation)), "the same words as Melon Remote pairing")
     }
 
+    func testKeyRequestsCarryASealedProfileNotAName() {
+        let r = VaultKeyRequest(["deviceId": "dev_n", "profile": "SEALED", "requestedAt": 1])
+        XCTAssertEqual(r?.profile, "SEALED")
+        XCTAssertEqual(r?.name, VaultKeyRequest.unnamed, "no plaintext name: shown as a new device until the profile opens")
+        XCTAssertEqual(VaultKeyRequest(["deviceId": "dev_o", "name": "Old iMac", "platform": "mac"])?.name, "Old iMac", "older builds")
+    }
+
+    func testDeviceListShowsTheDayADeviceWasLastSeen() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let today = Date(timeIntervalSince1970: (now.timeIntervalSince1970 / 86_400).rounded(.down) * 86_400)
+        XCTAssertEqual(CloudAccount.Device.lastSeen(today, now: now), "Active today")
+        XCTAssertEqual(CloudAccount.Device.lastSeen(today.addingTimeInterval(-86_400), now: now), "Last seen yesterday")
+        XCTAssertEqual(CloudAccount.Device.lastSeen(today.addingTimeInterval(-3 * 86_400), now: now), "Last seen 3 days ago")
+    }
+
     func testRotationTargetsOnlyKnownHolders() {
         let devices: [[String: Any]] = [
             ["id": "me", "encPublicKey": "E0"], ["id": "a", "encPublicKey": "E1"], ["id": "b", "encPublicKey": "E2"],

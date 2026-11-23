@@ -7,7 +7,24 @@ final class CloudAccount: ObservableObject {
     static let shared = CloudAccount()
 
     enum Phase: Equatable { case signedOut, sendingCode, awaitingCode(email: String), verifying(email: String), signedIn }
-    struct Device: Identifiable, Equatable { var id, name, platform: String; var lastSeenAt: Date; var current: Bool }
+    struct Device: Identifiable, Equatable {
+        var id, name, platform: String
+        /// Day granularity: Melon Cloud keeps only the day a device last used its session.
+        var lastSeenAt: Date
+        var current: Bool
+
+        /// "Active today", "Last seen yesterday", "Last seen 3 days ago" (the day is UTC, as Melon Cloud keeps it).
+        static func lastSeen(_ day: Date, now: Date = Date()) -> String {
+            if day.timeIntervalSince1970 <= 0 { return "Not seen yet" }
+            let days = Int((now.timeIntervalSince1970 / 86_400).rounded(.down) - (day.timeIntervalSince1970 / 86_400).rounded(.down))
+            switch days {
+            case ..<1: return "Active today"
+            case 1: return "Last seen yesterday"
+            default: return "Last seen \(days) days ago"
+            }
+        }
+        var lastSeenText: String { current ? "Active now" : Self.lastSeen(lastSeenAt) }
+    }
 
     @Published private(set) var phase: Phase = .signedOut
     @Published private(set) var session: CloudSession?
@@ -56,9 +73,10 @@ final class CloudAccount: ObservableObject {
         phase = .verifying(email: email)
         Task {
             do {
+                // No device name or platform: Melon Cloud never sees them. This Mac stores them sealed with the account key
+                // once it has it (`CloudVault.publishProfile`), and seals them to the other devices when it asks for the key.
                 let r = try await CloudClient.shared.json("POST", "/v1/auth/verify", body: [
                     "challengeId": challengeId, "code": digits,
-                    "device": ["name": CloudConfig.deviceName, "platform": "mac"],
                 ])
                 try adopt(r)
                 self.challengeId = nil
@@ -97,9 +115,14 @@ final class CloudAccount: ObservableObject {
                   let list = r["devices"] as? [[String: Any]] else { return }
             devices = list.compactMap { d in
                 guard let id = d["id"] as? String else { return nil }
-                return Device(id: id, name: d["name"] as? String ?? "Device", platform: d["platform"] as? String ?? "mac",
+                let current = d["current"] as? Bool ?? false
+                // Names come from each device's sealed profile (opened with the account key); a device still on an older
+                // build has a plaintext one; this Mac knows its own.
+                let p = CloudVault.shared.profile(of: id, in: d)
+                return Device(id: id, name: p?.name ?? (current ? CloudConfig.deviceName : "Device"),
+                              platform: p.flatMap { $0.platform.isEmpty ? nil : $0.platform } ?? (current ? "mac" : ""),
                               lastSeenAt: Date(timeIntervalSince1970: (d["lastSeenAt"] as? Double ?? 0) / 1000),
-                              current: d["current"] as? Bool ?? false)
+                              current: current)
             }
         }
     }

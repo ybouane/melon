@@ -165,8 +165,8 @@ struct AccountPane: View {
                 DialogSection(title: "Devices") {
                     DialogCard {
                         ForEach(account.devices) { d in
-                            DialogRow(icon: "laptopcomputer", title: d.name + (d.current ? " (this device)" : ""),
-                                      detail: "Last seen " + d.lastSeenAt.formatted(.relative(presentation: .named))) {
+                            DialogRow(icon: DeviceIcon.symbol(d.platform), title: d.name + (d.current ? " (this device)" : ""),
+                                      detail: d.lastSeenText) {
                                 if !d.current {
                                     Button("Sign Out") { account.signOutDevice(d.id) }.buttonStyle(SoftButton(prominent: false)).controlSize(.small)
                                 }
