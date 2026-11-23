@@ -166,7 +166,7 @@ final class FaviconStore: ObservableObject {
     }
 
     /// The image is drawn from vectors (an SVG): it has no pixel size of its own and rasterizes sharp at any size.
-    private static func isVector(_ img: NSImage) -> Bool {
+    static func isVector(_ img: NSImage) -> Bool {
         !img.representations.isEmpty && !img.representations.contains { $0 is NSBitmapImageRep }
             && img.representations.allSatisfy { $0.pixelsWide <= 0 || String(describing: type(of: $0)).contains("SVG") }
     }
@@ -196,7 +196,7 @@ final class FaviconStore: ObservableObject {
         return reps.max() ?? Int(min(img.size.width, img.size.height))
     }
 
-    private static func png(_ img: NSImage, side: Int) -> Data? {
+    static func png(_ img: NSImage, side: Int) -> Data? {
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
                                          samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                                          bytesPerRow: 0, bitsPerPixel: 0) else { return nil }

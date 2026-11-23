@@ -188,7 +188,7 @@ private struct SwitcherCard: View {
             Image(systemName: ToolHeader.icon(tool)).font(.system(size: size * 0.8, weight: .medium))
                 .foregroundStyle(.white.opacity(0.85)).frame(width: size, height: size)
         } else if let img = PageIconImages.shared.tabIcon(tab, remember: false)?.image ?? FaviconCache.shared.image(for: tab.url) {
-            Image(nsImage: img).resizable().scaledToFit().frame(width: size, height: size)
+            Image(nsImage: img).resizable().interpolation(.high).scaledToFit().frame(width: size, height: size)
         } else {
             Image(systemName: "globe").font(.system(size: size * 0.8))
                 .foregroundStyle(.white.opacity(0.7)).frame(width: size, height: size)

@@ -8,6 +8,7 @@ struct NowPlayingCard: View {
     @ObservedObject var media: MediaController
     var accentHex: String?
     @ObservedObject private var icons = FaviconStore.shared
+    @ObservedObject private var pageIcons = PageIconImages.shared
     @State private var hovered = false
 
     var body: some View {
@@ -64,12 +65,14 @@ struct NowPlayingCard: View {
 
     /// The playing site's icon (no plate), with a level meter while sound is playing.
     private func siteIcon(_ s: MediaState, light: Bool) -> some View {
-        let icon = FaviconStore.shared.native(pageURL: "https://\(s.host)/")
+        // The tab's own icon (what its sidebar row shows: the page's sharp icon), else the site's stored one.
+        let tabIcon = media.tab(s.tabId).flatMap { PageIconImages.shared.tabIcon($0, remember: false)?.image }
+        let icon = tabIcon == nil ? FaviconStore.shared.native(pageURL: "https://\(s.host)/") : nil
         return Group {
-            if let icon {
-                Image(nsImage: icon.image).resizable().interpolation(.high).scaledToFit()
+            if let img = tabIcon ?? icon?.image {
+                Image(nsImage: img).resizable().interpolation(.high).scaledToFit()
                     .frame(width: 18, height: 18)
-                    .clipShape(RoundedRectangle(cornerRadius: icon.kind == .touch ? 4 : 2, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: icon?.kind == .touch ? 4 : 2, style: .continuous))
             } else {
                 Image(systemName: s.hasVideo ? "play.rectangle.fill" : "music.note")
                     .font(.system(size: 13, weight: .medium))

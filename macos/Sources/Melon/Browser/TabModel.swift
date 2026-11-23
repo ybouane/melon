@@ -23,6 +23,9 @@ struct TabInfo: Identifiable, Equatable {
     var title: String = "New Tab"
     var url: String = ""
     var faviconURL: String?
+    /// The page's own declared icons worth fetching at full size, best first (FaviconRanking); nil when it declares none.
+    /// `faviconURL` (what Chromium decoded, 32 px at most) stays the instant fallback.
+    var faviconCandidates: [String]?
     var isLoading: Bool = false
     var progress: Double = 0
     var canGoBack: Bool = false
@@ -2033,9 +2036,11 @@ final class BrowserModel: ObservableObject {
             // A woken tab's page starts out blank and untitled: keep what the row showed until the page says otherwise.
             if info.url.isEmpty || info.url == "about:blank" {
                 info.url = merged.url; info.title = merged.title; info.faviconURL = merged.faviconURL
+                info.faviconCandidates = merged.faviconCandidates
             } else {
                 if info.title.isEmpty || info.title == info.url { info.title = merged.title }
                 if info.faviconURL == nil { info.faviconURL = merged.faviconURL }
+                if info.faviconCandidates == nil { info.faviconCandidates = merged.faviconCandidates }
                 if !info.isLoading { waking.remove(info.id) }
             }
         }
@@ -2045,6 +2050,8 @@ final class BrowserModel: ObservableObject {
         // The page reporting no icon only clears the tab's icon once it is on another page: unloading or discarding the
         // tab, or reloading the same page, keeps the icon it had (one the page set from script included).
         merged.faviconURL = Self.keptFavicon(reported: info.faviconURL, previous: merged.faviconURL, urlChanged: urlChanged)
+        // Its sharper candidates follow the same rule (the newest list from the page always replaces the old one).
+        merged.faviconCandidates = info.faviconCandidates ?? (urlChanged ? nil : merged.faviconCandidates)
         merged.isLoading = info.isLoading
         merged.progress = info.progress
         merged.canGoBack = info.canGoBack
@@ -2139,6 +2146,7 @@ final class BrowserModel: ObservableObject {
             tabs[i].url = home
             tabs[i].title = tabs[i].pinnedTitle ?? (u.host ?? home)
             tabs[i].faviconURL = nil
+            tabs[i].faviconCandidates = nil
             tabs[i].pinnedLanding = nil
         }
         if activeTabId != id { select(id) }
@@ -2241,7 +2249,8 @@ final class BrowserModel: ObservableObject {
                             listPinned: t.listPinned ? true : nil, title: t.title, customTitle: t.customTitle,
                             active: fronts.contains(t.id) ? true : nil,
                             pinnedURL: t.pinnedURL, pinnedTitle: t.pinnedTitle,
-                            favicon: t.faviconURL.flatMap { $0.utf8.count <= SavedTab.maxFaviconBytes ? $0 : nil })
+                            favicon: t.faviconURL.flatMap { $0.utf8.count <= SavedTab.maxFaviconBytes ? $0 : nil },
+                            faviconCandidates: SavedTab.keptCandidates(t.faviconCandidates))
         }
         session?.save(saved)
         session?.saveFolders(folders.map {
@@ -2339,6 +2348,7 @@ final class BrowserModel: ObservableObject {
                 if s.listPinned == true { tabs[i].listPinned = true }
                 if let c = s.customTitle, !c.isEmpty { tabs[i].customTitle = c }
                 if let f = s.favicon, !f.isEmpty, tabs[i].faviconURL == nil { tabs[i].faviconURL = f }
+                if let c = s.faviconCandidates, !c.isEmpty, tabs[i].faviconCandidates == nil { tabs[i].faviconCandidates = c }
                 if s.hideHeader == true { tabs[i].hideHeader = true }
                 if let la = s.lastActive { tabs[i].lastActiveAt = Date(timeIntervalSince1970: la) }
                 if let fid = s.folderId, let fuid = UUID(uuidString: fid),

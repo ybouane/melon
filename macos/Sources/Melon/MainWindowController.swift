@@ -1853,7 +1853,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             // Space's name + icon so it's clear the jump is cross-Space.
             let crossSpace = t.spaceId != nil && t.spaceId != browser.currentSpaceId
             let space = crossSpace ? model.spaces.first(where: { $0.id == t.spaceId }) : nil
-            cands.append(CommandCandidate(icon: "square.on.square", faviconURL: t.faviconURL,
+            // The tab's sharp icon when it has one (what its sidebar row shows), else the page's decoded one.
+            cands.append(CommandCandidate(icon: "square.on.square", faviconURL: PageIconImages.shared.sharpURL(for: t) ?? t.faviconURL,
                 title: t.shownTitle.isEmpty ? t.url : t.shownTitle,
                 subtitle: crossSpace ? "Switch to tab in \(space?.name ?? "another space")" : "Switch to tab",
                 spaceName: space?.name, spaceIcon: space?.icon,

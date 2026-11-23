@@ -86,6 +86,13 @@ struct SavedTab: Codable {
     /// restored asleep shows it rather than its site's default icon. Only small ones are kept (`maxFaviconBytes`).
     var favicon: String? = nil
     static let maxFaviconBytes = 24 * 1024
+    /// The page's sharper icon candidates (FaviconRanking), so a tab restored asleep shows the same sharp icon (kept on
+    /// disk by PageIconImages) as when it was loaded. URLs only, and small data: ones.
+    var faviconCandidates: [String]? = nil
+    static func keptCandidates(_ c: [String]?) -> [String]? {
+        let kept = (c ?? []).filter { $0.utf8.count <= 2048 }
+        return kept.isEmpty ? nil : kept
+    }
 }
 /// A persisted tab folder (Arc-style sidebar grouping).
 struct SavedFolder: Codable { var id: String; var name: String; var spaceId: String?; var collapsed: Bool; var parentId: String? = nil }

@@ -35,6 +35,8 @@ final class MediaController: ObservableObject {
     private var activeSub: AnyCancellable?
     private var timer: Timer?
     private weak var browser: BrowserModel?
+    /// The playing tab, for its icon (the same one its sidebar row shows).
+    func tab(_ id: UUID) -> TabInfo? { browser?.info(id) }
     /// The tab we last showed: kept (paused) after audio stops, until its media goes away.
     private var lastTab: UUID?
 

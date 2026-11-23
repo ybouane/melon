@@ -1034,7 +1034,10 @@ struct SidebarView: View {
     static func menuIcon(for tab: TabInfo) -> NSImage {
         let size = NSSize(width: 16, height: 16)
         if tab.kind != .tool, let src = PageIconImages.shared.tabIcon(tab, remember: false)?.image {
-            return NSImage(size: size, flipped: false) { r in src.draw(in: r); return true }
+            return NSImage(size: size, flipped: false) { r in
+                NSGraphicsContext.current?.imageInterpolation = .high
+                src.draw(in: r); return true
+            }
         }
         let symbol = tab.kind == .tool ? ToolHeader.icon(tab.toolKind ?? BrowserModel.toolKind(for: tab.url) ?? "") : "globe"
         return NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage(size: size)
