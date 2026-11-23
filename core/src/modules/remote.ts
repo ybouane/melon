@@ -25,7 +25,7 @@ import { selfUpdate } from "../remote/selfUpdate.js";
 import type { RemoteClientHandlers } from "../remote/clientHandlers.js";
 import { accountId as cloudAccountId, registerServer, setCloudBuild } from "../remote/cloud.js";
 import { seal } from "../secure/hpke.js";
-import { envelopeStatement, leaseKey, openEnvelope } from "../secure/vault.js";
+import { envelopeStatement, leaseKey, openEnvelope, openJoinProfile } from "../secure/vault.js";
 import { canon } from "../secure/session.js";
 import { fromB64u } from "../remote/crypto.js";
 import type { SignedServerEndpoint } from "../remote/endpoint.js";
@@ -245,6 +245,12 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
       const dev = client?.deviceIdentity as ({ encPrivateKey?: () => Buffer } | undefined);
       if (!dev?.encPrivateKey) throw new RpcError("unavailable", "no device identity");
       return { keyring: openEnvelope(String(p.sealed ?? ""), dev.encPrivateKey(), String(p.accountId ?? ""), String(p.deviceId ?? ""), Number(p.epoch)) };
+    },
+    /** Open a device profile (name, platform) a new device sealed to THIS device in its key request (SYNC-E2E §3a). */
+    "vault.openJoinProfile": (p: { sealed: string; accountId: string; from: string; to: string }) => {
+      const dev = client?.deviceIdentity as ({ encPrivateKey?: () => Buffer } | undefined);
+      if (!dev?.encPrivateKey) throw new RpcError("unavailable", "no device identity");
+      return { profile: openJoinProfile(String(p.sealed ?? ""), dev.encPrivateKey(), String(p.accountId ?? ""), String(p.from ?? ""), String(p.to ?? "")) };
     },
     /** Sign an envelope statement as THIS device (the only thing this signs: a fixed-format statement it builds itself). */
     "vault.signEnvelope": (p: { accountId: string; deviceId: string; epoch: number; sealed: string; issuer: string }) => {

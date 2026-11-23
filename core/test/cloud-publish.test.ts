@@ -116,6 +116,11 @@ const httpCloud = createServer(async (req, res) => {
     const cur = cloud.leases.get(sid);
     const l = b as SignedServerEndpoint;
     // The real cloud verifies the signature (over `box` for a sealed lease) and refuses older generations.
+    // …and, like it, takes only sealed leases (addresses in the clear: 400 sealed_lease_required).
+    if (!l.box) {
+      cloud.puts.push({ serverId: sid, token: auth, lease: l, at: Date.now(), status: 400 });
+      return send(400, { error: { message: "only sealed leases are accepted", code: "sealed_lease_required" } });
+    }
     const { sig, ...rest } = l;
     if (!verifyMessage(cloud.edPubs.get(sid) ?? "", `melon-endpoint/1\n${canon(rest)}`, sig)) return send(403, { error: { message: "bad lease signature" } });
     if (cur && (l.generation < cur.generation || (l.generation === cur.generation && l.issuedAt < cur.issuedAt))) {
@@ -306,6 +311,25 @@ test("turning remote access off takes the lease down (no dead address left in th
   await r.configure({ tunnel: true });
   await until(() => cloud.okPuts(sid).length > n0, 10_000, "published again");
   await S.stop();
+});
+
+test("a server linked without the account's lease key publishes nothing (it takes down a lease it had, once)", async () => {
+  const U = await serverCore();
+  try {
+    const r = U.runtime;
+    const sid = r.identity.serverId;
+    const { serverToken } = await registerServer(cloud.url, "user-token", r.attest(cloud.account));
+    await r.setCloudDiscovery({ url: cloud.url, serverToken, account: cloud.account });
+    const d0 = cloud.deletes.filter((d) => d.serverId === sid).length;
+    await r.configure({ tunnel: true });
+    await until(() => cloud.deletes.filter((d) => d.serverId === sid).length > d0, 10_000, "the old lease taken down");
+    await new Promise((res) => setTimeout(res, 600));
+    assert.equal(cloud.puts.filter((p) => p.serverId === sid).length, 0, "no lease sent at all, so no address in the clear");
+    assert.equal(cloud.deletes.filter((d) => d.serverId === sid).length, d0 + 1, "taken down once, not on every refresh");
+    await r.configure({ tunnel: false });
+  } finally {
+    await U.stop();
+  }
 });
 
 // ── the client side: linking ────────────────────────────────────────────────────────────────────────

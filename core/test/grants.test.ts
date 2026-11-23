@@ -88,7 +88,13 @@ test("vault: the shell opens envelopes sealed to this device and gets envelope s
     assert.equal(((await router.dispatch("vault.openEnvelope" as never, { sealed, accountId: "acc_v", deviceId: "dev_other", epoch: 1 } as never)) as { keyring: unknown }).keyring, null);
     const { sig } = (await router.dispatch("vault.signEnvelope" as never, { accountId: "acc_v", deviceId: "dev_new", epoch: 1, sealed, issuer: "dev_me" } as never)) as { sig: string };
     assert.ok(verifyMessage(me.publicKey, envelopeStatement("acc_v", "dev_new", 1, sealed, "dev_me"), sig));
-    for (const m of ["vault.openEnvelope", "vault.signEnvelope"])
+    // A new device's name sealed to this device in its key request opens here, for this device only.
+    const { sealJoinProfile } = await import("../src/secure/vault.js");
+    const jp = sealJoinProfile(Buffer.from(me.encPublicKey, "base64url"), "acc_v", "dev_new", "dev_me", { name: "iPhone", platform: "ios" });
+    const op = (to: string) => router.dispatch("vault.openJoinProfile" as never, { sealed: jp, accountId: "acc_v", from: "dev_new", to } as never) as Promise<{ profile: unknown }>;
+    assert.deepEqual((await op("dev_me")).profile, { name: "iPhone", platform: "ios" });
+    assert.equal((await op("dev_other")).profile, null);
+    for (const m of ["vault.openEnvelope", "vault.openJoinProfile", "vault.signEnvelope"])
       assert.throws(() => authorize({ kind: "device", deviceId: "d", sessionId: "s", scopes: ["*"] }, m), /only available/);
   } finally {
     await sup.dispose();

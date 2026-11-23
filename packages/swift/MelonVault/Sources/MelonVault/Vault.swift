@@ -171,6 +171,34 @@ public struct SealedBox: Codable, Hashable, Sendable {
     public var jsonValue: JSONValue { .object(["n": .string(n), "c": .string(c)]) }
 }
 
+// MARK: - Device profile
+
+/// A device's name and platform as the account's devices show it (docs/SYNC-E2E.md §3a). Melon Cloud only holds it sealed.
+public struct DeviceProfile: Hashable, Sendable {
+    public var name: String
+    public var platform: String
+
+    public init(name: String, platform: String) {
+        self.name = name
+        self.platform = platform
+    }
+
+    /// As readers accept it (the same rules as Node's `cleanProfile`): control characters removed, the name trimmed to
+    /// 80 characters and non-empty, the platform reduced to `[a-z0-9._-]` (≤ 32).
+    public init?(json: JSONValue) {
+        guard let n = json["name"]?.stringValue, let p = json["platform"]?.stringValue else { return nil }
+        let cleaned = String(String.UnicodeScalarView(n.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7f }))
+            .trimmingCharacters(in: .whitespaces)
+        let name = String(cleaned.utf16.prefix(80)) ?? String(cleaned.prefix(80))
+        guard !name.isEmpty else { return nil }
+        let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789._-".unicodeScalars)
+        self.name = name
+        self.platform = String(String.UnicodeScalarView(p.unicodeScalars.filter { allowed.contains($0) }).prefix(32))
+    }
+
+    public var jsonValue: JSONValue { .object(["name": .string(name), "platform": .string(platform)]) }
+}
+
 // MARK: - Vault
 
 /// Vault v1 operations. All functions are pure (apart from random nonces) and thread-safe.
@@ -205,6 +233,26 @@ public enum Vault {
         Data("melon-rec/1\n\(collection)\n\(id)\n\(e)".utf8)
     }
 
+    // MARK: Padding (docs/SYNC-E2E.md §2)
+
+    /// Largest padded plaintext: its sealed record (base64url + wrapper) stays under Melon Cloud's 64 KB per-record limit.
+    public static let padMax = 48_000
+
+    /// The length a plaintext of `n` bytes is padded to: the next multiple of 256 bytes up to 4 KiB, of 4 KiB beyond,
+    /// never past `padMax` (a longer plaintext isn't padded). Melon Cloud then sees size buckets, not exact sizes.
+    public static func paddedLength(_ n: Int) -> Int {
+        let b = n <= 4096 ? max(256, (n + 255) / 256 * 256) : (n + 4095) / 4096 * 4096
+        return n >= padMax ? n : min(b, padMax)
+    }
+
+    /// `canon(value)` followed by spaces up to its bucket. Every JSON reader skips trailing whitespace, so a padded
+    /// plaintext opens in older builds exactly as before.
+    public static func paddedJSON(_ value: JSONValue) -> Data {
+        var d = value.canonicalData
+        d.append(Data(repeating: 0x20, count: paddedLength(d.count) - d.count))
+        return d
+    }
+
     /// Seals a record's `data` under the keyring's current epoch, bound to its collection and id
     /// (AAD `"melon-rec/1\n" ‖ collection ‖ "\n" ‖ id ‖ "\n" ‖ e`). `nonce` (12 bytes) is for test vectors only;
     /// leave it nil. Tombstones (`data: null`) aren't sealed: the caller sends `null`.
@@ -213,7 +261,7 @@ public enum Vault {
         guard let key = keyring.recordsKeyData(epoch: keyring.epoch) else { throw VaultError.missingEpoch(keyring.epoch) }
         let n = nonce ?? randomBytes(12)
         guard n.count == 12 else { throw VaultError.badNonce }
-        let c = try Crypto.aeadSeal(key: key, nonce: n, aad: recordAad(collection, id, keyring.epoch), plaintext: data.canonicalData)
+        let c = try Crypto.aeadSeal(key: key, nonce: n, aad: recordAad(collection, id, keyring.epoch), plaintext: paddedJSON(data))
         return SealedRecord(e: keyring.epoch, n: B64U.encode(n), c: B64U.encode(c))
     }
 
@@ -245,6 +293,46 @@ public enum Vault {
     public static func opaqueId(_ keyring: Keyring, collection: String, naturalKey: String) -> String? {
         guard let ik = B64U.decode(keyring.idKey) else { return nil }
         return String(B64U.encode(Crypto.hmac(key: ik, Data("\(collection)\n\(naturalKey)".utf8))).prefix(32))
+    }
+
+    // MARK: Device profiles (docs/SYNC-E2E.md §3a)
+
+    /// The record "collection" a device's own sealed profile uses (not a sync collection).
+    public static let deviceProfileCollection = "device-profile"
+    /// The HPKE `info` of a profile a new device seals to another device in its key request.
+    public static let joinProfileLabel = "melon-device-profile/1"
+
+    /// A device's own name and platform, sealed with the account's records key for the account's device list
+    /// (`PUT /v1/account/device-profile`): a record of collection "device-profile" whose id is its cloud device id.
+    public static func sealDeviceProfile(_ keyring: Keyring, deviceId: String, profile: DeviceProfile,
+                                         nonce: Data? = nil) throws -> SealedRecord {
+        try sealRecord(keyring, collection: deviceProfileCollection, id: deviceId, data: profile.jsonValue, nonce: nonce)
+    }
+
+    /// The profile `GET /v1/account` lists for `deviceId`, or nil (none, another device's, another account's, tampered).
+    public static func openDeviceProfile(_ keyring: Keyring, deviceId: String, sealed: JSONValue) -> DeviceProfile? {
+        openRecord(keyring, collection: deviceProfileCollection, id: deviceId, record: sealed).flatMap(DeviceProfile.init(json:))
+    }
+
+    static func joinAad(_ accountId: String, _ from: String, _ to: String) -> Data { Data("\(accountId)\n\(from)\n\(to)".utf8) }
+
+    /// A new device's profile for one other device of the account, before it has the keyring (`POST /v1/vault/request`
+    /// `profiles`): `b64u(HPKE.seal(to's encPublicKey, info "melon-device-profile/1", aad accountId ‖ "\n" ‖ from ‖ "\n" ‖ to,
+    /// padded canon(profile)))`.
+    public static func sealJoinProfile(_ profile: DeviceProfile, accountId: String, from: String, to: String,
+                                       encPublicKey: Curve25519.KeyAgreement.PublicKey) throws -> String {
+        B64U.encode(try MelonHPKE.seal(recipient: encPublicKey, info: joinProfileLabel, plaintext: paddedJSON(profile.jsonValue),
+                                       aad: joinAad(accountId, from, to)))
+    }
+
+    /// Opens a key request's profile sealed to this device. nil unless it opens for exactly this account, sender and recipient.
+    public static func openJoinProfile(_ sealed: String, encPrivateKey: Curve25519.KeyAgreement.PrivateKey,
+                                       accountId: String, from: String, to: String) -> DeviceProfile? {
+        guard let raw = B64U.decode(sealed),
+              let pt = try? MelonHPKE.open(recipient: encPrivateKey, info: joinProfileLabel, sealed: raw, aad: joinAad(accountId, from, to)),
+              let json = JSONValue.parse(pt)
+        else { return nil }
+        return DeviceProfile(json: json)
     }
 
     // MARK: Device envelopes
@@ -358,7 +446,7 @@ public enum Vault {
         guard key.count == 32 else { throw VaultError.badLeaseKey }
         let n = nonce ?? randomBytes(12)
         guard n.count == 12 else { throw VaultError.badNonce }
-        let c = try Crypto.aeadSeal(key: key, nonce: n, aad: leaseAad(serverId, generation), plaintext: urls.canonicalData)
+        let c = try Crypto.aeadSeal(key: key, nonce: n, aad: leaseAad(serverId, generation), plaintext: paddedJSON(urls))
         return SealedBox(n: B64U.encode(n), c: B64U.encode(c))
     }
 

@@ -83,9 +83,25 @@ export interface SealedRecord {
 
 const recordAad = (collection: string, id: string, e: number) => Buffer.from(`melon-rec/1\n${collection}\n${id}\n${e}`);
 
+/** Largest padded plaintext: its sealed record (base64url + wrapper) stays under Melon Cloud's 64 KB per-record limit. */
+export const PAD_MAX = 48_000;
+/**
+ * The length a plaintext of `n` bytes is padded to (SYNC-E2E §2): the next multiple of 256 bytes up to 4 KiB, of 4 KiB
+ * beyond, never past `PAD_MAX` (a longer plaintext isn't padded). Melon Cloud then sees size buckets, not exact sizes.
+ */
+export function paddedLength(n: number): number {
+  const b = n <= 4096 ? Math.max(256, Math.ceil(n / 256) * 256) : Math.ceil(n / 4096) * 4096;
+  return n >= PAD_MAX ? n : Math.min(b, PAD_MAX);
+}
+/** `canon(data)` followed by spaces up to its bucket. Every JSON reader skips trailing whitespace, so older readers open it as before. */
+export const paddedJson = (data: unknown): Buffer => {
+  const raw = Buffer.from(canon(data));
+  return Buffer.concat([raw, Buffer.alloc(paddedLength(raw.length) - raw.length, 0x20)]);
+};
+
 export function sealRecord(k: Keyring, collection: string, id: string, data: unknown, nonce: Buffer = randomBytes(12)): SealedRecord {
   const key = recordsKey(k, k.epoch)!;
-  const c = aeadSeal(key, nonce, recordAad(collection, id, k.epoch), Buffer.from(canon(data)));
+  const c = aeadSeal(key, nonce, recordAad(collection, id, k.epoch), paddedJson(data));
   return { v: 2, e: k.epoch, n: nonce.toString("base64url"), c: c.toString("base64url") };
 }
 
@@ -123,6 +139,47 @@ export function openEnvelope(sealed: string, encPriv: Buffer, accountId: string,
   try {
     const k = JSON.parse(hpkeOpen(encPriv, "melon-vault/1", Buffer.from(sealed, "base64url"), envelopeAad(accountId, deviceId, epoch)).toString()) as Keyring;
     return k && k.v === 1 && k.epoch === epoch && k.accountId === accountId && typeof k.recoveryPublicKey === "string" ? k : null;
+  } catch {
+    return null;
+  }
+}
+
+// ── device profiles (SYNC-E2E §3a) ────────────────────────────────────────────────────────────────────
+
+/** A device's name and platform: what the account's devices show for it. Melon Cloud only ever holds it sealed. */
+export interface DeviceProfile {
+  name: string;
+  platform: string;
+}
+export const DEVICE_PROFILE_COLLECTION = "device-profile";
+const JOIN_INFO = "melon-device-profile/1";
+const joinAad = (accountId: string, from: string, to: string) => Buffer.from(`${accountId}\n${from}\n${to}`);
+/** A profile as readers accept it: a non-empty name (≤ 80, no control characters) and a platform (≤ 32), else null. */
+export function cleanProfile(x: unknown): DeviceProfile | null {
+  const o = x as Partial<DeviceProfile> | null;
+  if (!o || typeof o !== "object" || typeof o.name !== "string" || typeof o.platform !== "string") return null;
+  // eslint-disable-next-line no-control-regex
+  const name = o.name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 80);
+  const platform = o.platform.replace(/[^a-z0-9._-]/g, "").slice(0, 32);
+  return name ? { name, platform } : null;
+}
+
+/** The device's own profile, sealed with the account's records key like a record (`collection` "device-profile", id = its cloud device id). */
+export const sealDeviceProfile = (k: Keyring, deviceId: string, p: DeviceProfile, nonce?: Buffer): SealedRecord =>
+  sealRecord(k, DEVICE_PROFILE_COLLECTION, deviceId, { name: p.name, platform: p.platform }, nonce);
+export const openDeviceProfile = (k: Keyring, deviceId: string, sealed: unknown): DeviceProfile | null =>
+  cleanProfile(openRecord(k, DEVICE_PROFILE_COLLECTION, deviceId, sealed));
+
+/**
+ * A new device's profile for one of the account's other devices, before it has the keyring (its key request):
+ * `b64u(HPKE.seal(recipient encPublicKey, info "melon-device-profile/1", aad accountId ‖ "\n" ‖ from ‖ "\n" ‖ to, padded canon(profile)))`.
+ */
+export function sealJoinProfile(encPub: Buffer, accountId: string, from: string, to: string, p: DeviceProfile): string {
+  return hpkeSeal(encPub, JOIN_INFO, paddedJson({ name: p.name, platform: p.platform }), joinAad(accountId, from, to)).toString("base64url");
+}
+export function openJoinProfile(sealed: string, encPriv: Buffer, accountId: string, from: string, to: string): DeviceProfile | null {
+  try {
+    return cleanProfile(JSON.parse(hpkeOpen(encPriv, JOIN_INFO, Buffer.from(sealed, "base64url"), joinAad(accountId, from, to)).toString("utf8")));
   } catch {
     return null;
   }
@@ -170,7 +227,8 @@ const leaseAad = (serverId: string, generation: number) => Buffer.from(`melon-le
 
 /** Seal a lease box's content (`{urls, name}`, or a bare url list from older servers: endpoint.ts `sealLease`). */
 export function sealLeaseUrls(key: Buffer, serverId: string, generation: number, urls: unknown, nonce: Buffer = randomBytes(12)): SealedBox {
-  const c = aeadSeal(key, nonce, leaseAad(serverId, generation), Buffer.from(canon(urls)));
+  // Padded like records: the box's size doesn't tell how long the server's name or addresses are.
+  const c = aeadSeal(key, nonce, leaseAad(serverId, generation), paddedJson(urls));
   return { n: nonce.toString("base64url"), c: c.toString("base64url") };
 }
 

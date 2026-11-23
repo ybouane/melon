@@ -383,6 +383,8 @@ export interface RpcMethods {
   /** Vault (SYNC-E2E): open the keyring sealed to this device / sign an envelope statement as this device. Local shell only. */
   "vault.openEnvelope": { params: { sealed: string; accountId: string; deviceId: string; epoch: number }; result: { keyring: unknown | null } };
   "vault.signEnvelope": { params: { accountId: string; deviceId: string; epoch: number; sealed: string; issuer: string }; result: { sig: string } };
+  /** Vault (SYNC-E2E §3a): open a new device's name/platform sealed to this device in its key request. Local shell only. */
+  "vault.openJoinProfile": { params: { sealed: string; accountId: string; from: string; to: string }; result: { profile: { name: string; platform: string } | null } };
   /** This installation's device identity (public parts): what the shell registers with Melon Cloud. */
   "remote.deviceIdentity": { params: Record<string, never>; result: { clientId: string; publicKey: string; encPublicKey: string; name: string; regenerated?: { previousPublicKey: string; at: number } } };
   /** A device was removed from the account (vault rotation): revoke its key on every server this device can manage,

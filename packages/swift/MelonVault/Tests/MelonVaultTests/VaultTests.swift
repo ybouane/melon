@@ -24,6 +24,23 @@ final class VaultTests: XCTestCase {
             XCTAssertTrue(Vault.isSealed(try r.obj("sealed")))
         }
 
+        // Sealed before padding: still open.
+        for r in try XCTUnwrap(v["legacyRecords"]?.arrayValue) {
+            XCTAssertEqual(Vault.openRecord(k, collection: try r.str("collection"), id: try r.str("id"), record: try r.obj("sealed")), try r.obj("data"))
+        }
+
+        let dp = try v.obj("deviceProfile")
+        let dprof = try XCTUnwrap(DeviceProfile(json: try dp.obj("profile")))
+        let dsealed = try Vault.sealDeviceProfile(k, deviceId: try dp.str("deviceId"), profile: dprof, nonce: try b64u(dp["nonce"]?.stringValue))
+        XCTAssertEqual(dsealed.jsonValue, try dp.obj("sealed"))
+        XCTAssertEqual(Vault.openDeviceProfile(k, deviceId: try dp.str("deviceId"), sealed: try dp.obj("sealed")), dprof)
+
+        let jp = try v.obj("joinProfile")
+        let jpriv = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: try b64u(jp["recipientPrivateKey"]?.stringValue))
+        XCTAssertEqual(Vault.openJoinProfile(try jp.str("sealed"), encPrivateKey: jpriv, accountId: try jp.str("accountId"),
+                                             from: try jp.str("from"), to: try jp.str("to")),
+                       DeviceProfile(json: try jp.obj("profile")))
+
         for o in try XCTUnwrap(v["opaqueIds"]?.arrayValue) {
             XCTAssertEqual(Vault.opaqueId(k, collection: try o.str("collection"), naturalKey: try o.str("naturalKey")), try o.str("id"))
         }
@@ -244,5 +261,37 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(back, k)
         XCTAssertEqual(Keyring(json: try XCTUnwrap(JSONValue.parse(k.canonicalData))), k)
         XCTAssertEqual(try XCTUnwrap(k.accountKey(epoch: 2)).count, 32)
+    }
+
+    // MARK: Padding and device profiles
+
+    func testPaddingBuckets() throws {
+        XCTAssertEqual([1, 256, 257, 4096, 4097, 47_999, 60_000].map(Vault.paddedLength), [256, 256, 512, 4096, 8192, 48_000, 60_000])
+        let k = Keyring.new(accountId: "acc_pad", recoveryKey: Vault.newRecoveryKey())
+        let data: JSONValue = ["url": .string("https://example.com/é"), "title": .string(String(repeating: "x", count: 300))]
+        let s = try Vault.sealRecord(k, collection: "tabs", id: "t", data: data)
+        XCTAssertEqual(try XCTUnwrap(B64U.decode(s.c)).count - 16, 512)
+        XCTAssertEqual(Vault.openRecord(k, collection: "tabs", id: "t", sealed: s), data)
+    }
+
+    func testDeviceProfiles() throws {
+        let k = Keyring.new(accountId: "acc_p", recoveryKey: Vault.newRecoveryKey())
+        let p = DeviceProfile(name: "Alice’s iPhone", platform: "ios")
+        let s = try Vault.sealDeviceProfile(k, deviceId: "dev_a", profile: p)
+        XCTAssertEqual(Vault.openDeviceProfile(k, deviceId: "dev_a", sealed: s.jsonValue), p)
+        XCTAssertNil(Vault.openDeviceProfile(k, deviceId: "dev_b", sealed: s.jsonValue), "bound to its device")
+        XCTAssertNil(Vault.openRecord(k, collection: "prefs", id: "dev_a", sealed: s), "not a sync record")
+        XCTAssertEqual(Vault.openDeviceProfile(k.rotated(), deviceId: "dev_a", sealed: s.jsonValue), p, "older epochs still open")
+
+        let holder = Curve25519.KeyAgreement.PrivateKey()
+        let j = try Vault.sealJoinProfile(p, accountId: "acc_p", from: "dev_new", to: "dev_h", encPublicKey: holder.publicKey)
+        XCTAssertEqual(Vault.openJoinProfile(j, encPrivateKey: holder, accountId: "acc_p", from: "dev_new", to: "dev_h"), p)
+        XCTAssertNil(Vault.openJoinProfile(j, encPrivateKey: holder, accountId: "acc_p", from: "dev_new", to: "dev_x"))
+        XCTAssertNil(Vault.openJoinProfile(j, encPrivateKey: holder, accountId: "acc_p", from: "dev_evil", to: "dev_h"))
+        XCTAssertNil(Vault.openJoinProfile(j, encPrivateKey: .init(), accountId: "acc_p", from: "dev_new", to: "dev_h"))
+        XCTAssertEqual(try XCTUnwrap(B64U.decode(j)).count, 32 + 256 + 16, "padded")
+        XCTAssertNil(DeviceProfile(json: ["name": "  ", "platform": "mac"]))
+        XCTAssertEqual(DeviceProfile(json: ["name": .string("A\u{7}B"), "platform": "MAC os"])?.name, "AB")
+        XCTAssertEqual(DeviceProfile(json: ["name": "x", "platform": "MAC os!"])?.platform, "os")
     }
 }

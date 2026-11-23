@@ -93,13 +93,22 @@ export class CloudLeaseSink implements LeaseSink {
     private readonly base: string,
     private readonly serverToken: string,
     private readonly f: typeof fetch = fetch,
-    /** This server's own lease key: when set, addresses and the server's name are published sealed so Melon Cloud
-     *  never sees them. (Without it the name isn't published at all.) */
+    /** This server's own lease key: addresses and the server's name are published sealed so Melon Cloud never sees
+     *  them. Without it nothing is published (Melon Cloud refuses addresses in the clear since 2026-11-23): the server
+     *  is reached over the device's session or SSH until a device holding the account key links it again. */
     private readonly seal?: { key: Buffer; sign: (m: string) => string; name?: () => string | null | undefined },
   ) {}
 
+  /** Without a lease key: the lease taken down once (one an older build published in the clear), then nothing. */
+  private clearedUnsealed = false;
+
   async publish(lease: SignedServerEndpoint): Promise<void> {
-    const body = this.seal ? sealLease(this.seal.sign, lease, this.seal.key, this.seal.name?.()) : lease;
+    if (!this.seal) {
+      if (!this.clearedUnsealed) await this.unpublish(lease.serverId);
+      this.clearedUnsealed = true;
+      return;
+    }
+    const body = sealLease(this.seal.sign, lease, this.seal.key, this.seal.name?.());
     await api(this.base, "PUT", `/v1/servers/${encodeURIComponent(lease.serverId)}/endpoint`, this.serverToken, body, this.f);
   }
   async unpublish(serverId: string): Promise<void> {
