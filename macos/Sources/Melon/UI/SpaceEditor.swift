@@ -486,8 +486,9 @@ private struct SpaceEditorView: View {
     // MARK: Synchronization
 
     private var wasSynced: Bool { space?.isSynced ?? true }
-    /// A copy of a Space another computer owns: stopping here only unlinks this computer's copy.
-    private var isCopy: Bool { space?.sync?.isOwnedHere == false }
+    /// A copy of a Space another computer owns (or a Space with no folder whose share another device registered):
+    /// stopping here only unlinks this computer's copy.
+    private var isCopy: Bool { space.map { CloudSync.shared.stopsAsCopy($0) } ?? false }
 
     private var syncChange: SpaceSyncChange {
         if space == nil { return syncOn ? .unchanged : .optOutNew }
@@ -521,7 +522,8 @@ private struct SpaceEditorView: View {
             Text(syncFootnote(signedIn: signedIn))
                 .font(.system(size: 11.5)).foregroundStyle(DialogTheme.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if syncOn { accountAccessRow }
+            // No folder: nothing runs anywhere for other devices to open (each runs its own tools), so no account access.
+            if syncOn, location != .thisMac(nil) { accountAccessRow }
         }
     }
 
@@ -835,6 +837,7 @@ private struct SpaceEditorView: View {
     }
 
     private var hasLocation: Bool { location != .thisMac(nil) }
+    private var syncsToOtherDevices: Bool { syncOn && account.session != nil }
     private var locationSymbol: String {
         switch location {
         case .thisMac(nil): return "square.dashed"
@@ -863,7 +866,10 @@ private struct SpaceEditorView: View {
     }
     private var locationDetail: String {
         switch location {
-        case .thisMac(nil): return "Optional: terminals, agents and files open in a folder on this Mac or on a server"
+        // Device-neutral (docs/REMOTE-PROTOCOL.md §7.1): no device owns it, each runs its tools itself.
+        case .thisMac(nil): return syncsToOtherDevices
+            ? "Tools open in your home folder on each device"
+            : "Tools open in your home folder. Optional: a folder on this Mac or a server"
         case .thisMac(let p?): return (p as NSString).abbreviatingWithTildeInPath
         case .device(_, let name, _, let p):
             let state = deviceOnline.map { $0 ? " · online" : " · offline" } ?? ""

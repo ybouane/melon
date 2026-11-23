@@ -220,7 +220,8 @@ private struct SyncedSpacesSection: View {
             VStack(alignment: .leading, spacing: 8) {
                 DialogCard {
                     ForEach(model.spaces) { s in
-                        let copy = s.sync?.isOwnedHere == false
+                        // A Space with no folder belongs to no device: no "Runs on" line (its tools run on each device).
+                        let copy = s.sync?.isOwnedHere == false && !sync.hasNoFolder(s)
                         HStack(spacing: 11) {
                             SpaceIconView(icon: model.shownIcon(s), size: 15).frame(width: 26, height: 26)
                             VStack(alignment: .leading, spacing: 2) {
@@ -231,7 +232,7 @@ private struct SyncedSpacesSection: View {
                             }
                             Spacer(minLength: 8)
                             Toggle("", isOn: Binding(get: { sync.isSynced(s.id) }, set: { v in
-                                if v { sync.enableSync(s.id) } else { sync.stopSync(s.id, mode: copy ? .detachHere : .keepCopies) }
+                                if v { sync.enableSync(s.id) } else { sync.stopSync(s.id, mode: sync.stopsAsCopy(s) ? .detachHere : .keepCopies) }
                             }))
                             .labelsHidden().toggleStyle(.switch).controlSize(.small)
                             .accessibilityLabel("Sync \(s.name)")

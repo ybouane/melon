@@ -30,9 +30,16 @@ struct SpaceLocation: Codable, Equatable {
     var setBy: String
     var setAt: Double
 
-    /// The device that owns the Space now (its "owner computer"): the one whose server hosts it, or for an SSH server or
-    /// no folder, the device that set it (it holds the SSH credentials; it answers access requests).
-    var owner: String { kind == .device ? (deviceId ?? setBy) : setBy }
+    /// The device that owns the Space now (its "owner computer"): the one whose server hosts it, or for an SSH server
+    /// the device that set it (it holds the SSH credentials; it answers access requests). nil for no folder: nobody
+    /// hosts such a Space, every device runs its tools itself (its own Core, in its home folder), so it belongs to none.
+    var owner: String? {
+        switch kind {
+        case .device: return deviceId ?? setBy
+        case .ssh: return setBy
+        case .none: return nil
+        }
+    }
 
     init(kind: Kind, serverId: String? = nil, serverSpaceId: String? = nil, serverName: String? = nil, deviceId: String? = nil,
          folderPath: String? = nil, ssh: String? = nil, v: Int, setBy: String, setAt: Double) {
@@ -44,7 +51,8 @@ struct SpaceLocation: Codable, Equatable {
     init?(record d: [String: Any]?) {
         guard let l = d?["location"] as? [String: Any], let k = (l["kind"] as? String).flatMap(Kind.init(rawValue:)),
               let v = (l["v"] as? NSNumber)?.intValue, v >= 1, let by = l["setBy"] as? String, !by.isEmpty else { return nil }
-        func s(_ key: String) -> String? { (l[key] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+        // No folder names no place: whatever server, device or folder an older build left next to it is ignored.
+        func s(_ key: String) -> String? { k == .none ? nil : (l[key] as? String).flatMap { $0.isEmpty ? nil : $0 } }
         self.init(kind: k, serverId: s("serverId").flatMap { $0.hasPrefix("ms2_") ? $0 : nil }, serverSpaceId: s("serverSpaceId"),
                   serverName: s("serverName"), deviceId: s("deviceId"), folderPath: s("folderPath"), ssh: s("ssh"),
                   v: v, setBy: by, setAt: (l["setAt"] as? NSNumber)?.doubleValue ?? 0)
@@ -52,6 +60,7 @@ struct SpaceLocation: Codable, Equatable {
 
     var dict: [String: Any] {
         var d: [String: Any] = ["kind": kind.rawValue, "v": v, "setBy": setBy, "setAt": setAt]
+        if kind == .none { return d }
         if let serverId { d["serverId"] = serverId }
         if let serverSpaceId { d["serverSpaceId"] = serverSpaceId }
         if let serverName { d["serverName"] = serverName }
@@ -79,6 +88,7 @@ struct SpaceLocation: Codable, Equatable {
         guard let b else { return a }
         if a.sameChange(b) {
             var m = a
+            if a.kind == .none { return m }
             m.serverId = a.serverId ?? b.serverId
             m.serverSpaceId = a.serverSpaceId ?? b.serverSpaceId
             m.serverName = a.serverName ?? b.serverName
@@ -89,9 +99,11 @@ struct SpaceLocation: Codable, Equatable {
 
     /// The older fields of the record, from the location, so older builds and the phone read the same place:
     /// `environment.kind` (`local` for a device's folder), `folderPath`, `ssh`, `environmentId`, `serverSpaceId`,
-    /// `serverName` and `ownerDeviceId`.
+    /// `serverName` and `ownerDeviceId`. No folder writes `environment.kind` "none" only: no owner, no server.
     var legacyFields: [String: Any] {
-        var d: [String: Any] = ["environment": ["kind": kind == .device ? "local" : kind.rawValue], "ownerDeviceId": owner]
+        var d: [String: Any] = ["environment": ["kind": kind == .device ? "local" : kind.rawValue]]
+        guard kind != .none, let owner else { return d }
+        d["ownerDeviceId"] = owner
         if let folderPath, kind != .none { d["folderPath"] = folderPath }
         if let ssh, kind == .ssh { d["ssh"] = ssh }
         if let serverId { d["environmentId"] = serverId }
@@ -135,6 +147,45 @@ struct SpaceLocation: Codable, Equatable {
         return path == want["path"] as? String && f?.ssh == nil && f?.environmentId == nil
     }
 
+    /// A Space record that gives the Space no folder (docs/REMOTE-PROTOCOL.md §7.1): its location says so, or — a record
+    /// from before locations, or with none readable — its `environment.kind` is "none" (or absent, with no folder) and
+    /// nothing says it runs on a server (no SSH host, no server Space of its own). The `environmentId`, `serverName` and
+    /// `ownerDeviceId` an older build wrote next to it (its own Mac's server, as for any Space it owned) don't count:
+    /// a Space with no folder runs on no server.
+    static func recordHasNoFolder(_ d: [String: Any], spaceId: String) -> Bool {
+        if let l = SpaceLocation(record: d) { return l.kind == .none }
+        func str(_ k: String) -> String? { (d[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+        if str("ssh") != nil || str("folderPath") != nil { return false }
+        if let sp = str("serverSpaceId"), sp != spaceId { return false }        // a server Space of its own: an SSH host
+        switch (d["environment"] as? [String: Any])?["kind"] as? String {
+        case "none"?: return true
+        case nil: return str("environmentId") == nil
+        default: return false
+        }
+    }
+
+    /// Whether a synced Space has no folder, as device `me` sees it: the newest explicit `location` decides when there is
+    /// one. Otherwise a copy (another device owns it) follows its record; a Space this Mac runs from a folder or a server
+    /// has one; a Space this Mac has with nothing bound has none, unless its record (written by another device that owns
+    /// it, an older build) gives it a folder.
+    static func hasNoFolder(_ s: Space, location: SpaceLocation?, record d: [String: Any]?, me: String?) -> Bool {
+        if let location { return location.kind == .none }
+        guard s.sync?.isOwnedHere != false else { return d.map { recordHasNoFolder($0, spaceId: s.id) } ?? false }
+        if s.folder?.path.map({ !$0.isEmpty }) == true || s.folder?.ssh != nil || s.folder?.environmentId != nil { return false }
+        if let d, let o = d["ownerDeviceId"] as? String, !o.isEmpty, o != me { return recordHasNoFolder(d, spaceId: s.id) }
+        return true
+    }
+
+    /// The sync state every device gives a Space with no folder: its own (`origin` local: its tools run here), with no
+    /// owner device (nil = already so).
+    static func deviceNeutral(_ sync: SpaceSync?) -> SpaceSync? {
+        var n = sync ?? SpaceSync(enabled: true)
+        let before = n
+        n.origin = "local"
+        n.ownerDeviceId = nil
+        return n == before && sync != nil ? nil : n
+    }
+
     /// What applying this location to a Space on device `me` changes: its sync ownership (`origin`, `ownerDeviceId`), its
     /// folder (nil `folder` = leave it), and whether this device stops hosting it (`relinquish`: it ran the Space from a
     /// folder here and must stop serving it to others).
@@ -148,7 +199,8 @@ struct SpaceLocation: Codable, Equatable {
     }
 
     func plan(for s: Space, me: String?) -> Plan {
-        let mine = me != nil && owner == me
+        // No folder: every device's own (its tools run on this Mac's Core), nobody's in particular.
+        let mine = kind == .none || (me != nil && owner == me)
         var sync = s.sync ?? SpaceSync(enabled: true)
         let before = sync
         sync.origin = mine ? "local" : "remote"

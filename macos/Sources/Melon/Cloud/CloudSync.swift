@@ -394,9 +394,15 @@ final class CloudSync: ObservableObject {
         let spaceOrder = orders(synced.map { "spaces/\($0.id)" })
         for s in synced {
             var d: [String: Any] = ["name": s.name, "order": spaceOrder["spaces/\(s.id)"]!]
-            if let owner = s.sync?.ownerDeviceId ?? me { d["ownerDeviceId"] = owner }
             let prior = Self.object(state.base["spaces/\(s.id)"]?.data)
-            if let loc = explicitLocation(s.id, record: prior) {
+            let noFolder = hasNoFolder(s, record: prior)
+            if !noFolder, let owner = s.sync?.ownerDeviceId ?? me { d["ownerDeviceId"] = owner }
+            if noFolder {
+                // No folder: device-neutral (§7.1). No owner device, no server: every device runs its tools itself, so
+                // nothing here may name one (an older build's `environmentId`/`ownerDeviceId` is dropped, not kept).
+                d["environment"] = ["kind": "none"]
+                if let loc = explicitLocation(s.id, record: prior) { d["location"] = loc.dict }
+            } else if let loc = explicitLocation(s.id, record: prior) {
                 // Someone chose where this Space runs: the newest such change speaks for it, on every device, whatever
                 // this Mac runs right now (it follows the change as soon as it applies it). Only its host fills in what
                 // it learns about its own server.
@@ -426,7 +432,7 @@ final class CloudSync: ObservableObject {
             // server is reported).
             let owned = s.sync?.isOwnedHere != false
             let known = serverIds[s.id]
-            if d["location"] == nil {
+            if d["location"] == nil, !noFolder {
             let fields = Self.serverFields(owned: owned, known: known?.id,
                                            knownSpace: owned ? (s.isOnRemoteServer ? s.folder?.remoteSpaceId : s.id) : s.folder?.remoteSpaceId,
                                            knownName: known?.name, prior: prior)
@@ -451,8 +457,10 @@ final class CloudSync: ObservableObject {
                                                                 home: NSHomeDirectory(), platform: "mac").record)
         }
 
+        let noFolder = Set(synced.filter { hasNoFolder($0) }.map(\.id))
         for sid in spaceIds {
-            out.merge(Self.browserRecords(browser, space: sid, toolsSync: toolsSync, splitsSync: splitsSync, agreed: baseOrder,
+            out.merge(Self.browserRecords(browser, space: sid, toolsSync: toolsSync, splitsSync: splitsSync,
+                                          toolTabsLocal: noFolder.contains(sid), agreed: baseOrder,
                                           prior: { Self.object(self.state.base[$0]?.data) }, seen: &localSeen)) { a, _ in a }
         }
         return out
@@ -467,7 +475,12 @@ final class CloudSync: ObservableObject {
     /// two devices never push each other's records back and forth. That ping-pong kept rewriting busy pages' records
     /// (two Macs with the same Favorites loaded) with each device's `order` values, and a stale one could win over a move
     /// made on the other Mac: the Favorites reordered on their own.
+    ///
+    /// `toolTabsLocal`: a Space with no folder (§7.1) keeps its tool tabs on this device. Each device's terminals, agents
+    /// and files there run on its own Core, so another device (a Mac, the phone) could only show them pointing at this
+    /// Mac: they are never written (and those this Mac wrote before are deleted, as when they close).
     static func browserRecords(_ browser: BrowserModel, space sid: String, toolsSync: Bool, splitsSync: Bool,
+                               toolTabsLocal: Bool = false,
                                agreed: (String) -> Double?,
                                prior: (String) -> [String: Any]? = { _ in nil },
                                seen: inout [String: String]) -> [String: String] {
@@ -481,7 +494,7 @@ final class CloudSync: ObservableObject {
             return isWeb(t.url) || prior("tabs/\(t.id.uuidString)") != nil
         }
         // Tool tabs travel only to clients that know them (the phone opens the same terminal/agent/files live).
-        let tools = toolsSync ? browser.tabs.filter { t in
+        let tools = toolsSync && !toolTabsLocal ? browser.tabs.filter { t in
             guard t.spaceId == sid, t.kind == .tool, !t.incognito, let k = t.toolKind ?? BrowserModel.toolKind(for: t.url) else { return false }
             return !["screenshot", "videostudio"].contains(k)
         } : []
@@ -598,7 +611,8 @@ final class CloudSync: ObservableObject {
     /// A tool tab another device asks the Space's owner computer to open (`openOnOwner`: the phone writes it for a
     /// terminal, agent or Files tab it opened), in a Space this Mac owns: its tools run on this Mac's server, so the tab
     /// shows the same live session here. Such a tab is this Mac's like its own from then on (closing it here closes it
-    /// everywhere). Tool tabs of other Macs (no `openOnOwner`) are left alone, as before.
+    /// everywhere). Tool tabs of other Macs (no `openOnOwner`) are left alone, as before. A Space with no folder has no
+    /// owner computer: its tool tabs never open on another device (`ownsSpace` is false for it).
     static func opensToolTab(_ d: [String: Any]?, ownsSpace: (String) -> Bool) -> Bool {
         guard let d, d["openOnOwner"] as? Bool == true, let sid = d["spaceId"] as? String,
               let kind = d["kind"] as? String, BrowserModel.toolKinds.contains(kind) else { return false }
@@ -606,14 +620,26 @@ final class CloudSync: ObservableObject {
     }
 
     private func opensToolTab(_ d: [String: Any]?) -> Bool {
-        Self.opensToolTab(d) { sid in self.model?.spaces.first { $0.id == sid }.map { $0.sync?.isOwnedHere != false } ?? false }
+        let me = CloudAccount.shared.session?.deviceId
+        return Self.opensToolTab(d) { sid in
+            guard let s = self.model?.spaces.first(where: { $0.id == sid }) else { return false }
+            let rec = Self.object(self.state.base["spaces/\(sid)"]?.data)
+            return Self.opensToolTabs(of: s, location: self.explicitLocation(sid, record: rec), record: rec, me: me)
+        }
+    }
+
+    /// Whether tool tabs the phone opens in Space `s` (`openOnOwner`) open on this Mac: it owns the Space and the Space
+    /// has a folder or a server. A Space with no folder has no owner computer, so never.
+    static func opensToolTabs(of s: Space, location: SpaceLocation?, record: [String: Any]?, me: String?) -> Bool {
+        s.sync?.isOwnedHere != false && !SpaceLocation.hasNoFolder(s, location: location, record: record, me: me)
     }
 
     /// The same with nothing seen before (every page as agreed where a record exists).
-    static func browserRecords(_ browser: BrowserModel, space sid: String, toolsSync: Bool, splitsSync: Bool,
+    static func browserRecords(_ browser: BrowserModel, space sid: String, toolsSync: Bool, splitsSync: Bool, toolTabsLocal: Bool = false,
                                agreed: (String) -> Double?, prior: (String) -> [String: Any]? = { _ in nil }) -> [String: String] {
         var seen: [String: String] = [:]
-        return browserRecords(browser, space: sid, toolsSync: toolsSync, splitsSync: splitsSync, agreed: agreed, prior: prior, seen: &seen)
+        return browserRecords(browser, space: sid, toolsSync: toolsSync, splitsSync: splitsSync, toolTabsLocal: toolTabsLocal,
+                              agreed: agreed, prior: prior, seen: &seen)
     }
 
     /// `order` values for the sidebar's groups of rows (`browserRecords`). Inside a group, agreed values stay wherever
@@ -761,8 +787,10 @@ final class CloudSync: ObservableObject {
                 } else if let loc = SpaceLocation.newest(state.locations?[c.id], SpaceLocation(record: d)) {
                     // A Space whose location someone chose: it arrives where that says (hosted here, or on its server).
                     learnLocation(c.id, loc, apply: false)
+                    // No folder: this device's own, like on every device (no owner).
+                    let mine = loc.kind == .none || (me != nil && loc.owner == me)
                     var sync = SpaceSync(enabled: true, ownerDeviceId: loc.owner, enabledAt: Date().timeIntervalSince1970 * 1000,
-                                         origin: loc.owner == me ? "local" : "remote")
+                                         origin: mine ? "local" : "remote")
                     sync.accountAccess = (d["access"] as? [String: Any])?["account"] as? Bool
                     syncOverride[c.id] = true
                     let binding = loc.folder(me: me, spaceId: c.id, accountAccess: sync.accountAccess ?? true)
@@ -774,11 +802,14 @@ final class CloudSync: ObservableObject {
                     // A local project folder only binds when that path exists on this device; a Space on an SSH server
                     // keeps its server and remote path (the path is on the server, never on this Mac: it used to be
                     // dropped, so a remote Space arrived here as a plain local one).
-                    let remoteSSH = Self.sshBinding(record: d)
-                    let path = remoteSSH?.path ?? (d["folderPath"] as? String).flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
+                    // A Space with no folder is this device's own like every device's (§7.1): no owner, no server, its
+                    // tools run here, whatever owner and server an older build wrote next to it.
+                    let noFolder = SpaceLocation.recordHasNoFolder(d, spaceId: c.id)
+                    let remoteSSH = noFolder ? nil : Self.sshBinding(record: d)
+                    let path = noFolder ? nil : remoteSSH?.path ?? (d["folderPath"] as? String).flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
                     // A copy of a Space another device owns: synced, but never this computer's to share or revoke.
-                    let mine = (d["ownerDeviceId"] as? String).map { $0 == me } ?? false
-                    var sync = SpaceSync(enabled: true, ownerDeviceId: d["ownerDeviceId"] as? String,
+                    let mine = noFolder || ((d["ownerDeviceId"] as? String).map { $0 == me } ?? false)
+                    var sync = SpaceSync(enabled: true, ownerDeviceId: noFolder ? nil : d["ownerDeviceId"] as? String,
                                          enabledAt: Date().timeIntervalSince1970 * 1000, origin: mine ? "local" : "remote")
                     sync.accountAccess = (d["access"] as? [String: Any])?["account"] as? Bool
                     syncOverride[c.id] = true
@@ -965,12 +996,58 @@ final class CloudSync: ObservableObject {
     private func repairRemoteCopies() {
         guard let model else { return }
         reconcileLocations()
+        neutralizeFolderless()
         for s in model.spaces where s.sync?.isOwnedHere == false && s.folder?.environmentId == nil && s.folder?.ssh == nil {
             if state.locations?[s.id] != nil { continue }
-            guard let d = Self.object(state.base["spaces/\(s.id)"]?.data) else { continue }
+            guard let d = Self.object(state.base["spaces/\(s.id)"]?.data), !hasNoFolder(s, record: d) else { continue }
             if let b = Self.accountBinding(s.id, record: d) { model.updateSpace(s.id, ["folder": b]) }
             else if let b = Self.sshFolder(record: d) { model.updateSpace(s.id, ["folder": b]) }
         }
+    }
+
+    /// Spaces with no folder from before locations (no explicit `location`): every device makes its copy its own, with no
+    /// owner and nothing bound (a copy an older build bound to the owner Mac's server, through account access, unbinds:
+    /// its tools run on this Mac). One this Mac took as its own whose record now gives it another device's folder (an
+    /// older build there chose one) becomes a copy again, which `repairRemoteCopies` then binds.
+    private func neutralizeFolderless() {
+        guard let model else { return }
+        let me = CloudAccount.shared.session?.deviceId
+        for s in model.spaces where s.isSynced {
+            let d = Self.object(state.base["spaces/\(s.id)"]?.data)
+            if explicitLocation(s.id, record: d) != nil { continue }          // `reconcileLocations` applies it
+            var patch: [String: Any] = [:]
+            if hasNoFolder(s, record: d) {
+                if let sync = SpaceLocation.deviceNeutral(s.sync), s.sync != nil { patch["sync"] = sync.dict }
+                if s.sync?.isOwnedHere == false, s.folder != nil { patch["folder"] = NSNull() }
+            } else if s.sync?.isOwnedHere != false, s.sync?.ownerDeviceId == nil, s.folder == nil || s.folder?.path?.isEmpty == true,
+                      let d, let owner = d["ownerDeviceId"] as? String, !owner.isEmpty, owner != me {
+                var sync = s.sync ?? SpaceSync(enabled: true)
+                sync.origin = "remote"; sync.ownerDeviceId = owner
+                patch["sync"] = sync.dict
+            }
+            guard !patch.isEmpty else { continue }
+            let key = "\(s.id)|\(patch.keys.sorted())|\(s.sync?.origin ?? "")|\(s.sync?.ownerDeviceId ?? "")|\(s.folder?.environmentId ?? s.folder?.ssh ?? "")"
+            guard appliedNeutral.insert(key).inserted else { continue }      // in flight (the model refreshes after the Core)
+            NSLog("%@", "[Melon] Space \(s.id): \(patch["sync"] != nil && hasNoFolder(s, record: d) ? "no folder, runs on each device itself" : "a copy again (its record names its owner's folder)")")
+            model.updateSpace(s.id, patch)
+        }
+    }
+    private var appliedNeutral: Set<String> = []
+
+    /// Whether a synced Space has no folder (docs/REMOTE-PROTOCOL.md §7.1): device-neutral, no owner or host device, its
+    /// tools run on whichever device uses it. `record` defaults to the agreed one.
+    func hasNoFolder(_ s: Space, record: [String: Any]? = nil) -> Bool {
+        let d = record ?? Self.object(state.base["spaces/\(s.id)"]?.data)
+        return SpaceLocation.hasNoFolder(s, location: explicitLocation(s.id, record: d), record: d,
+                                         me: CloudAccount.shared.session?.deviceId)
+    }
+
+    /// Turning sync off for this Space only unlinks this Mac's copy (`.detachHere`): a copy of another device's Space, or a
+    /// Space with no folder whose share another device registered (Melon Cloud only lets that one stop it for everyone).
+    func stopsAsCopy(_ s: Space) -> Bool {
+        if s.sync?.isOwnedHere == false { return true }
+        guard hasNoFolder(s), let holder = state.shares?[s.id]?.ownerDeviceId else { return false }
+        return holder != CloudAccount.shared.session?.deviceId
     }
 
     /// The folder a copy of a Space on an SSH server gets: host, path and — so two Spaces in one folder of one server
@@ -1001,6 +1078,8 @@ final class CloudSync: ObservableObject {
         guard s.sync?.isOwnedHere == false else { return }
         // A chosen location binds the copy itself (`reconcileLocations`): account access never turns it into a local one.
         if explicitLocation(s.id, record: d) != nil { return }
+        // No folder: never bound to another device's server (`neutralizeFolderless`), whatever server the record names.
+        if hasNoFolder(s, record: d) { return }
         if let b = Self.accountBinding(s.id, record: d) {
             if s.folder?.environmentId == nil { model.updateSpace(s.id, ["folder": b]) }
         } else if !v, let env = s.folder?.environmentId, env == d["environmentId"] as? String {
@@ -1069,7 +1148,8 @@ final class CloudSync: ObservableObject {
                 let id = s.id
                 Task { _ = try? await MelonClient().callRaw("remote.revokeSpaceAccess", params: ["spaceId": id]) }
             }
-            NSLog("%@", "[Melon] Space \(s.id) runs \(loc.owner == me ? "here" : "on \(loc.serverName ?? "another device")") now (location v\(loc.v))")
+            let place = loc.kind == .none ? "with no folder, on each device itself" : loc.owner == me ? "here" : "on \(loc.serverName ?? "another device")"
+            NSLog("%@", "[Melon] Space \(s.id) runs \(place) now (location v\(loc.v))")
             model.updateSpace(s.id, patch)
         }
     }
@@ -1134,13 +1214,15 @@ final class CloudSync: ObservableObject {
             case .none: return .thisMac(nil)
             case .ssh: return .ssh(host: loc.ssh ?? "", path: loc.folderPath ?? "~")
             case .device:
-                if loc.owner == me { return .thisMac(loc.folderPath ?? s.folder?.path) }
-                return .device(id: loc.owner, name: loc.serverName ?? deviceName(loc.owner) ?? "Another device", serverId: loc.serverId,
+                let host = loc.deviceId ?? loc.setBy
+                if host == me { return .thisMac(loc.folderPath ?? s.folder?.path) }
+                return .device(id: host, name: loc.serverName ?? deviceName(host) ?? "Another device", serverId: loc.serverId,
                                path: loc.folderPath ?? "~")
             }
         }
         // Older records: what this Mac runs, or for a copy, its owner's folder.
         let d = Self.object(state.base["spaces/\(s.id)"]?.data)
+        if s.isSynced, d != nil, hasNoFolder(s, record: d) { return .thisMac(nil) }
         if let h = s.folder?.ssh ?? Self.sshBinding(record: d ?? [:])?.ssh, s.folder?.ssh != nil || s.sync?.isOwnedHere == false {
             return .ssh(host: h, path: s.folder?.ssh != nil ? (s.folder?.path ?? "~") : (d?["folderPath"] as? String ?? "~"))
         }
@@ -1306,7 +1388,8 @@ final class CloudSync: ObservableObject {
             } catch let e as CloudError where e.code == "share_owned" {
                 // Another device registered this Space first (both had it before per-Space sync): it's a copy here.
                 state.shareOps?[spaceId] = nil
-                if let s = model.spaces.first(where: { $0.id == spaceId }), state.locations?[spaceId] == nil {
+                // A Space with no folder stays this Mac's own all the same (no device owns it; the share is bookkeeping).
+                if let s = model.spaces.first(where: { $0.id == spaceId }), state.locations?[spaceId] == nil, !hasNoFolder(s) {
                     var sync = s.sync ?? SpaceSync(enabled: true)
                     sync.origin = "remote"; sync.ownerDeviceId = state.shares?[spaceId]?.ownerDeviceId ?? sync.ownerDeviceId
                     model.updateSpace(spaceId, ["sync": sync.dict])
@@ -1351,7 +1434,8 @@ final class CloudSync: ObservableObject {
                 else if share?.state == "removed" { removeCopy(s.id) }
                 // A chosen location names the Space's owner itself; the share stays with the device that registered it
                 // (Melon Cloud can't hand a share over), which is bookkeeping only.
-                else if let share, s.sync?.ownerDeviceId != share.ownerDeviceId, state.locations?[s.id] == nil {
+                // A Space with no folder has no owner device whatever the share says.
+                else if let share, s.sync?.ownerDeviceId != share.ownerDeviceId, state.locations?[s.id] == nil, !hasNoFolder(s) {
                     var sync = s.sync ?? SpaceSync(enabled: true)
                     sync.ownerDeviceId = share.ownerDeviceId; sync.origin = "remote"
                     model.updateSpace(s.id, ["sync": sync.dict])
@@ -1389,7 +1473,8 @@ final class CloudSync: ObservableObject {
     /// Delete this device's copy of a Space its owner removed everywhere: its tabs close, the Space goes. Files,
     /// repositories and processes are never touched (they belong to the owner's computer).
     private func removeCopy(_ spaceId: String) {
-        guard let model, let browser, let s = model.spaces.first(where: { $0.id == spaceId }), let copy = s.sync, !copy.isOwnedHere else { return }
+        guard let model, let browser, let s = model.spaces.first(where: { $0.id == spaceId }), let copy = s.sync,
+              !copy.isOwnedHere || stopsAsCopy(s) else { return }
         for k in baseKeys(of: spaceId) { state.base[k] = nil; state.outbox[k] = nil }
         syncOverride[spaceId] = false
         if model.spaces.count > 1 {
@@ -1422,6 +1507,8 @@ final class CloudSync: ObservableObject {
                 // A Space whose location moved to another device is no longer this Mac's to grant: the phone reaches it on
                 // its host through account access.
                 && model?.spaces.first(where: { $0.id == sid })?.sync?.isOwnedHere != false
+                // No folder: nothing to let anyone into (no server runs it; each device runs its own tools).
+                && model?.spaces.first(where: { $0.id == sid }).map { !hasNoFolder($0) } == true
         }
         guard !fresh.isEmpty else { return }
         // The requesting devices' keys: registered with the account (`PUT /v1/account/device-key`).
@@ -1494,7 +1581,7 @@ final class CloudSync: ObservableObject {
         guard let model else { return }
         var changed = false
         for s in model.spaces where s.isSynced && serverIds[s.id] == nil {
-            guard s.sync?.isOwnedHere != false || s.folder?.ssh != nil else { continue }
+            guard s.sync?.isOwnedHere != false || s.folder?.ssh != nil, !hasNoFolder(s) else { continue }
             if let info = await serverInfo(forSpace: s.id) { serverIds[s.id] = info; changed = true }
         }
         if changed { scheduleScan() }
@@ -1558,7 +1645,7 @@ final class CloudSync: ObservableObject {
             return
         }
         let publishLocal = model.spaces.contains { s in
-            s.isSynced && s.sync?.isOwnedHere != false && s.folder?.environmentId == nil && s.folder?.ssh == nil
+            s.isSynced && s.sync?.isOwnedHere != false && s.folder?.environmentId == nil && s.folder?.ssh == nil && !hasNoFolder(s)
         }
         let dk = keyring?.discoveryKey
         let access = await accountAccessKeys()
@@ -1586,7 +1673,7 @@ final class CloudSync: ObservableObject {
         guard let keyring, let model else { return nil }
         var ids = Set<String>()
         if let own = await serverId(forSpace: "") { ids.insert(own) }
-        for s in model.spaces where s.isSynced {
+        for s in model.spaces where s.isSynced && !hasNoFolder(s) {
             if let e = serverIds[s.id]?.id { ids.insert(e) }
             if let e = s.folder?.environmentId, e.hasPrefix("ms2_") { ids.insert(e) }
             if let e = Self.object(state.base["spaces/\(s.id)"]?.data)?["environmentId"] as? String, e.hasPrefix("ms2_") { ids.insert(e) }

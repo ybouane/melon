@@ -256,3 +256,28 @@ test("the previous host drops a moved Space from its account access after a rest
     await A.stop();
   }
 });
+
+test("a Space moved to no folder leaves its previous host's account access (after a restart too) and has no connection", async () => {
+  const keyring = newKeyring(cloud.account, randomBytes(32));
+  const dk = randomBytes(32);
+  let A = await macCore("a3");
+  const home = A.home;
+  const id = randomUUID();
+  const repo = await mkdtemp(join(tmpdir(), "melon-loc-repo-d-"));
+  await A.router.dispatch("spaces.create", { id, name: "S", folder: { path: repo }, sync: { enabled: true, origin: "local", accountAccess: true } } as never);
+  await A.router.dispatch("remote.cloudSession", session(keyring, dk, [A.sid()], false) as never);
+  await until(() => !!A.runtime.authority.accountAccess()?.spaces.includes(id), 8000, "A's server to list the Space");
+  await A.stop();
+
+  // Restarted, and meanwhile the Space's location became "no folder": device-neutral, its tools run on each device.
+  A = await macCore("a3", home);
+  try {
+    await A.router.dispatch("spaces.update", { id, patch: { folder: null, sync: { enabled: true, origin: "local", accountAccess: true } } } as never);
+    await A.router.dispatch("remote.cloudSession", session(keyring, dk, [A.sid()], false) as never);
+    await until(() => !A.runtime.authority.accountAccess()?.spaces?.includes(id), 8000, "A's server to drop the Space with no folder");
+    const st = (await A.router.dispatch("remote.spaceStatus", {} as never)) as { spaceId: string }[];
+    assert.equal(st.find((x) => x.spaceId === id), undefined, "no server, so no connection to show");
+  } finally {
+    await A.stop();
+  }
+});

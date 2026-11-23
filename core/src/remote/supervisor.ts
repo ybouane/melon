@@ -359,8 +359,10 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     }
     // This Mac's own server: a Space that now runs elsewhere (its location moved to another device or to a server)
     // isn't served here any more, so it leaves this server's account access even when this run never listed it
-    // (docs/REMOTE-PROTOCOL.md §7.1: the previous host relinquishes).
-    if (server === "local") for (const sp of await this.ctx.store.listSpaces()) if (sp.folder?.environmentId || sp.folder?.ssh) off.add(sp.id);
+    // (docs/REMOTE-PROTOCOL.md §7.1: the previous host relinquishes). A Space with no folder runs on no server at all
+    // (each device runs its tools itself): never in this server's account access either, also after a restart.
+    if (server === "local")
+      for (const sp of await this.ctx.store.listSpaces()) if (sp.folder?.environmentId || sp.folder?.ssh || !sp.folder?.path) off.add(sp.id);
     // Deleted here since: out of account access too.
     for (const [sid, v] of [...this.accessSeen]) {
       if (v.server !== server || present.has(sid)) continue;
