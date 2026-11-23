@@ -59,11 +59,77 @@ async function vendoredCodex(): Promise<string | null> {
   return null;
 }
 
+/**
+ * The `claude` to run, found the way the person's own shell would: the one on this process's PATH, else the one their
+ * login shell finds (a GUI-launched app has no shell PATH, so an nvm/npm/bun install was missed and the SDK fell back to
+ * its own, older bundled Claude Code: "version 2.1.280 or newer is required"), else the newest copy in the version
+ * managers' bin folders and the usual install places. Cached for a minute (sessions start often).
+ */
+let claudeFound: { at: number; path: string | null; pathEnv: string | undefined } | null = null;
 export async function findClaudeBinary(): Promise<string | null> {
-  const hit = await which("claude");
-  if (hit) return hit;
-  for (const p of CLAUDE_FALLBACKS) if (await executable(p)) return p;
-  return null;
+  if (claudeFound && claudeFound.pathEnv === process.env.PATH && Date.now() - claudeFound.at < 60_000) return claudeFound.path;
+  const path = (await which("claude")) ?? (await loginShellWhich("claude")) ?? (await newestInstalled("claude"));
+  claudeFound = { at: Date.now(), path, pathEnv: process.env.PATH };
+  return path;
+}
+
+/** The newest working copy of `name` among the usual install places and version managers' bin folders. */
+async function newestInstalled(name: string): Promise<string | null> {
+  const found = new Set<string>();
+  for (const p of [...CLAUDE_FALLBACKS, ...(await versionManagerBins(name))]) if (await executable(p)) found.add(p);
+  let best: string | null = null;
+  let bestVersion: string | undefined;
+  for (const p of found) {
+    const { code, out } = await run(p, ["--version"], 8000);
+    const v = code === 0 ? parseVersion(out) : undefined;
+    if (v && (!bestVersion || compareVersions(v, bestVersion) > 0)) {
+      best = p;
+      bestVersion = v;
+    }
+  }
+  return best ?? [...found][0] ?? null;
+}
+
+/** Where the person's login shell finds `name` (their real PATH), or null. */
+async function loginShellWhich(name: string): Promise<string | null> {
+  const shell = process.env.SHELL && process.env.SHELL.startsWith("/") ? process.env.SHELL : "/bin/zsh";
+  const { code, out } = await run(shell, ["-lic", `command -v ${name}`], 5000);
+  if (code !== 0) return null;
+  const line = out.split("\n").map((l) => l.trim()).reverse().find((l) => l.startsWith("/") && l.endsWith("/" + name));
+  return line && (await executable(line)) ? line : null;
+}
+
+/** `name` in the bin folders of Node version managers and package managers (nvm, volta, fnm, bun, npm/pnpm globals). */
+async function versionManagerBins(name: string): Promise<string[]> {
+  const out = [
+    join(HOME, ".bun/bin", name),
+    join(HOME, ".volta/bin", name),
+    join(HOME, ".npm-global/bin", name),
+    join(HOME, "Library/pnpm", name),
+    join(HOME, ".local/share/pnpm", name),
+  ];
+  for (const root of [join(HOME, ".nvm/versions/node"), join(HOME, "Library/Application Support/fnm/node-versions")]) {
+    try {
+      for (const v of await readdir(root)) {
+        out.push(join(root, v, "bin", name), join(root, v, "installation/bin", name));
+      }
+    } catch {
+      // not installed
+    }
+  }
+  return out;
+}
+
+/** Compares dotted versions numerically (2.1.330 > 2.1.277); a pre-release suffix sorts by its text. */
+export function compareVersions(a: string, b: string): number {
+  const pa = a.split(/[.-]/), pb = b.split(/[.-]/);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] ?? "0", y = pb[i] ?? "0";
+    const nx = Number(x), ny = Number(y);
+    const d = Number.isFinite(nx) && Number.isFinite(ny) ? nx - ny : x.localeCompare(y);
+    if (d !== 0) return d > 0 ? 1 : -1;
+  }
+  return 0;
 }
 
 export async function findCodexBinary(): Promise<string | null> {
