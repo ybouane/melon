@@ -1884,7 +1884,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     guard let self else { return }
                     // Editing a tab's address (⌘L / clicking the address bar) → a chosen suggestion REPLACES
                     // that tab; ⌘T launcher → opens it as a new tab.
-                    if mode == .editURL, let id = targetId, let url = URL(string: u) { self.browser.load(id, url) }
+                    if mode == .editURL, let id = targetId, let url = URL(string: u) { self.browser.openFromAddressBar(id, url) }
                     else { self.browser.go(u, newTab: true) }
                 }))
         }
@@ -1983,7 +1983,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 switch mode {
                 case .newTab: self.browser.newTab(url: url)
                 case .editURL:
-                    if let id = targetId { self.browser.load(id, url) }
+                    // A Favorite or Pinned tab stays on its page: another address opens in a new tab (Arc).
+                    if let id = targetId { self.browser.openFromAddressBar(id, url) }
                     else { self.browser.newTab(url: url) }
                 }
             }

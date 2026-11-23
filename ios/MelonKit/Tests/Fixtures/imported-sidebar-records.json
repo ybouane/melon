@@ -114,6 +114,8 @@
     "tabs\/5FEC13CF-EF90-562E-934F-63784909D827" : {
       "order" : 1,
       "pinned" : true,
+      "pinnedTitle" : "Fav B",
+      "pinnedURL" : "https:\/\/fav-b.test\/",
       "spaceId" : "space-work",
       "title" : "Fav B",
       "url" : "https:\/\/fav-b.test\/"
@@ -165,6 +167,8 @@
     "tabs\/2871D896-A8DA-574F-B575-45233359E8E9" : {
       "order" : 2,
       "pinned" : true,
+      "pinnedTitle" : "Fav A",
+      "pinnedURL" : "https:\/\/fav-a.test\/",
       "spaceId" : "space-work",
       "title" : "Fav A",
       "url" : "https:\/\/fav-a.test\/"

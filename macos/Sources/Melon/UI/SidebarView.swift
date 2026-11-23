@@ -1196,6 +1196,21 @@ struct SidebarView: View {
     /// A Favorite's right-click menu: what a tab row offers, minus what only makes sense in a list (moving up and down,
     /// folders).
     @ViewBuilder private func favoriteMenu(_ tab: TabInfo) -> some View {
+        // Its own page (Arc's pinned URL), as a Pinned tab has: go back to it, keep the page it browsed to, or change it.
+        if tab.kind == .web && tab.pinnedURL != nil {
+            let away = tab.splitId == nil && tab.isAwayFromPinned
+            if away {
+                Button("Back to Pinned URL") { browser.backToPinnedURL(tab.id) }
+                Button("Separate From Pinned Tab") {
+                    Motion.with(.spring(response: 0.3, dampingFraction: 0.86)) { browser.separateFromPinned(tab.id) }
+                }
+            }
+            Menu("Edit Pinned Page") {
+                Button("Replace Pinned URL with Current") { browser.replacePinnedURLWithCurrent(tab.id) }.disabled(!away)
+                Button("Edit…") { editPinnedPage(tab.id) }
+            }
+            Divider()
+        }
         Button("Rename…") {
             let start = tab.customTitle ?? tab.displayTitle
             // OK on the unchanged name sets nothing, so the tab keeps following the page's title.
@@ -2797,6 +2812,13 @@ private struct PinnedTile: View {
         return LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom)
     }
 
+    /// Browsed away from its pinned page (not shown for one in a split).
+    private var away: Bool { tab.splitId == nil && tab.isAwayFromPinned }
+    private var a11yValue: String? {
+        let parts = [live ? nil : "not loaded", away ? "away from its pinned page" : nil].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
     var body: some View {
         // A Favorite looks the same whether its page is loaded or asleep (as in Arc).
         // Only the card animates with hover: the icon a page reports meanwhile (an app reloading) just appears.
@@ -2805,12 +2827,22 @@ private struct PinnedTile: View {
             .frame(height: 46)
             .background(shape.fill(fill).animation(Motion.anim(.easeOut(duration: 0.12)), value: hover))
             .overlay(shape.strokeBorder(rim, lineWidth: 0.75))
+            // Away from its pinned page: a short bar under the icon, as Arc hints it. Closing the tab goes back home.
+            .overlay(alignment: .bottom) {
+                if away {
+                    Capsule()
+                        .fill(lightFrame || (active && Theme.look.pill == .solid) ? Color.black.opacity(0.32) : Color.white.opacity(0.55))
+                        .frame(width: 10, height: 2.5)
+                        .padding(.bottom, 5)
+                        .allowsHitTesting(false)
+                }
+            }
             .shadow(color: .black.opacity(active ? (lightFrame ? 0.1 : 0.28) : (lightFrame ? 0.04 : 0)),
                     radius: active ? 6 : 2, y: active ? 2 : 1)
             .contentShape(Rectangle())
             .onTapGesture(perform: select)
             .a11yButton("Pinned tab: " + tab.displayTitle,
-                        value: live ? nil : "not loaded", hint: "Switch to this pinned tab", selected: active,
+                        value: a11yValue, hint: "Switch to this pinned tab", selected: active,
                         activate: select, actions: [A11yAction("Unpin Tab", unpin), A11yAction("Remove Pinned Tab", remove)])
             .a11yKeyboard(cornerRadius: 12, activate: select)
             .onHover { hover = $0 }
@@ -2820,7 +2852,8 @@ private struct PinnedTile: View {
             } preview: {
                 TabEntryDragView(tab: tab, accentHex: accentHex)
             }
-            .help(tab.shownTitle.isEmpty ? "Pinned" : tab.shownTitle)
+            .help((tab.shownTitle.isEmpty ? "Pinned" : tab.shownTitle)
+                  + (away ? " — away from its pinned page (closing it goes back)" : ""))
             .contextMenu { menu() }
     }
 }

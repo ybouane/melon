@@ -59,18 +59,21 @@ struct TabInfo: Identifiable, Equatable {
     var hideHeader: Bool = false
     /// When the tab was last in front — drives auto-archive (Arc archives tabs you leave alone).
     var lastActiveAt: Date = Date()
-    /// A Pinned-section tab's own page (Arc's pinned URL): where it was pinned, or set with Edit Pinned Page. The tab can
-    /// browse away from it; the row then shows "favicon / current title" and offers the way back. nil outside the
-    /// Pinned section and for tool tabs.
+    /// A Favorite's or Pinned-section tab's own page (Arc's pinned URL): where it was pinned, or set with Edit Pinned
+    /// Page. The tab can browse away from it; the row then shows "favicon / current title" and offers the way back, and
+    /// unloading the tab (⌘W, −, Memory Saver, a relaunch) puts it back there. nil for Today tabs and tool tabs.
     var pinnedURL: String?
     /// The pinned page's title, for the row once the tab goes back (or is reset asleep) to the pinned URL.
     var pinnedTitle: String?
     /// Where the pinned URL landed the last time it was opened (a site that redirects, `/` → `/inbox`): still home.
     var pinnedLanding: String?
 
-    /// Whether this tab is a Pinned-section tab that browsed away from its pinned URL.
+    /// A Favorite or a Pinned-section web tab: one with a page of its own (`pinnedURL`), as Arc's pinned tabs have.
+    var keepsHomePage: Bool { kind == .web && !incognito && (pinned || listPinned || folderId != nil) }
+
+    /// Whether this tab is a Favorite or Pinned-section tab that browsed away from its pinned URL.
     var isAwayFromPinned: Bool {
-        guard let home = pinnedURL, kind == .web, listPinned || folderId != nil, !url.isEmpty else { return false }
+        guard let home = pinnedURL, keepsHomePage, !url.isEmpty else { return false }
         return !TabInfo.samePage(url, home) && !(pinnedLanding.map { TabInfo.samePage(url, $0) } ?? false)
     }
 
@@ -628,6 +631,12 @@ final class BrowserModel: ObservableObject {
     /// A tab is "hibernated" when its favorite (TabInfo) still exists but its live host was torn down
     /// (⌘W on a pinned tab — close the view, keep the favorite). Re-creates the host on demand.
     private func wakeIfNeeded(_ id: UUID) {
+        // Memory Saver unloaded a Favorite or Pinned tab that had browsed away (in place: the page would come back where
+        // it was). Unloading puts such a tab back on its own page, so it starts over there instead.
+        if let h = hosts[id], info(id)?.isAwayFromPinned == true, EngineBridge.shared.engine?.isViewDiscarded?(h.view) == true {
+            dropHost(id)
+            resetToHomePage(id)
+        }
         guard hosts[id] == nil, let t = info(id) else { return }
         let host = makeHost(id: id, spaceId: t.spaceId, kind: t.kind, incognito: t.incognito)
         hosts[id] = host
@@ -830,8 +839,9 @@ final class BrowserModel: ObservableObject {
     /// discard (the web pane exposes `window.__melonDirty`); everything else closes immediately. Internal
     /// callers keep using `closeTab` directly.
     func requestCloseTab(_ id: UUID, force: Bool = false) {
-        // The page is asked first (beforeunload). A Favorite keeps its page loaded when closed, unless it's removed.
-        if let t = info(id), let host = hosts[id], !t.pinned || force, t.kind != .tool {
+        // The page is asked first (beforeunload). A Favorite keeps its page loaded when closed, unless it's removed or it
+        // browsed away (closing it then leaves that page for its own, as in Arc).
+        if let t = info(id), let host = hosts[id], !t.pinned || force || t.isAwayFromPinned, t.kind != .tool {
             PageCloser.ask([(host.view, t.displayTitle)]) { [weak self] ok in if ok { self?.closeTab(id, force: force) } }
             return
         }
@@ -866,6 +876,13 @@ final class BrowserModel: ObservableObject {
             // Pinned tabs are ALWAYS LOADED: ⌘W never tears down their host — it just moves focus to a
             // neighbour, leaving the pinned WebContents live in the background (right-click ▸ Remove
             // with force:true is the only thing that actually closes one).
+            // One that browsed away goes back to its own page (Arc resets a closed pinned tab): a fresh page there, no
+            // history of where it went, still loaded in the background.
+            let reset = tabs[idx].isAwayFromPinned
+            if reset, hosts[id] != nil {
+                dropHost(id)
+                resetToHomePage(id)
+            }
             paneOrder.removeAll { $0 == id }
             if activeTabId == id {
                 let pool = visibleTabs.filter { $0.id != id }
@@ -877,6 +894,10 @@ final class BrowserModel: ObservableObject {
                 }
             }
             if paneOrder.isEmpty, let a = activeTabId { paneOrder = [a] }
+            if reset {
+                wakeIfNeeded(id)
+                persistSession()
+            }
             refreshContent()
             return
         }
@@ -960,9 +981,9 @@ final class BrowserModel: ObservableObject {
 
     func hibernate(_ id: UUID) {
         guard hosts[id] != nil else { return }
-        hosts[id] = nil
-        recordedURL[id] = nil; waking.remove(id)
-        extClosed(id)
+        dropHost(id)
+        // Unloaded, a Favorite or Pinned tab goes back to its own page (Arc): that's where it opens next time.
+        if resetToHomePage(id) { persistSession() }
         paneOrder.removeAll { $0 == id }
         if activeTabId == id {
             let pool = visibleTabs.filter { $0.id != id && hosts[$0.id] != nil }
@@ -974,6 +995,41 @@ final class BrowserModel: ObservableObject {
         }
         if paneOrder.isEmpty, let a = activeTabId { paneOrder = [a] }
         refreshContent()
+    }
+
+    /// Tear down a tab's page, keeping the tab.
+    private func dropHost(_ id: UUID) {
+        hosts[id] = nil
+        recordedURL[id] = nil; waking.remove(id); goingHome[id] = nil
+        extClosed(id)
+    }
+
+    /// A Favorite or Pinned tab whose page is unloaded goes back to its own page, as in Arc: the row shows the pinned
+    /// page's title (and keeps its icon when the site is the same), and it loads the pinned URL when opened. Back and
+    /// forward start over. Returns whether it was away. Only for a tab that sleeps (no host).
+    @discardableResult
+    private func resetToHomePage(_ id: UUID) -> Bool {
+        guard hosts[id] == nil, let i = tabIndex[id], tabs.indices.contains(i), tabs[i].id == id,
+              tabs[i].isAwayFromPinned, let home = tabs[i].pinnedURL else { return false }
+        tabs[i] = Self.homePageReset(tabs[i], home: home)
+        return true
+    }
+
+    /// `t` put back on its pinned page `home` (pure, for tests).
+    nonisolated static func homePageReset(_ t: TabInfo, home: String) -> TabInfo {
+        var r = t
+        func hostOf(_ s: String) -> String? {
+            guard let h = URL(string: s)?.host?.lowercased() else { return nil }
+            return h.hasPrefix("www.") ? String(h.dropFirst(4)) : h
+        }
+        let sameSite = hostOf(t.url) != nil && hostOf(t.url) == hostOf(home)
+        r.url = home
+        r.title = t.pinnedTitle ?? (URL(string: home)?.host ?? home)
+        if !sameSite { r.faviconURL = nil; r.faviconCandidates = nil }
+        r.canGoBack = false; r.canGoForward = false
+        r.isLoading = false; r.progress = 0
+        r.rendererGone = nil
+        return r
     }
 
     /// Select the nth visible tab (1-based; 9 = last) — ⌘1…⌘9.
@@ -2003,6 +2059,21 @@ final class BrowserModel: ObservableObject {
         }
     }
 
+    /// The address bar (⌘L) of tab `id` was given `url`. A Favorite or Pinned tab keeps its place, as in Arc: another
+    /// page opens in a new tab, while the page it already shows (Enter on the same address) just loads again there.
+    /// Links clicked in the page still navigate in place. Returns the tab that loads it.
+    @discardableResult
+    func openFromAddressBar(_ id: UUID, _ url: URL) -> UUID? {
+        if let t = info(id), Self.addressBarOpensNewTab(t, url) { return newTab(url: url) }
+        load(id, url)
+        return id
+    }
+
+    /// Whether typing `url` in `t`'s address bar opens a new tab rather than navigating `t` (pure, for tests).
+    nonisolated static func addressBarOpensNewTab(_ t: TabInfo, _ url: URL) -> Bool {
+        t.keepsHomePage && !t.url.isEmpty && !TabInfo.samePage(t.url, url.absoluteString)
+    }
+
     func goBack()    { activeTabId.flatMap { hosts[$0] }?.goBack() }
     func goForward() { activeTabId.flatMap { hosts[$0] }?.goForward() }
     func reload()    { if let id = activeTabId { reload(id) } }   // no-ops on native tool tabs
@@ -2086,8 +2157,8 @@ final class BrowserModel: ObservableObject {
             FaviconCache.shared.warm(for: info.url)   // so the back/forward history menu has its favicon
             FaviconStore.shared.warm(pageURL: info.url) // the site's own icon, for the start page's recent tiles
         }
-        if !urlChanged, webFinishedLoading, merged.pinnedURL == nil, merged.listPinned || merged.folderId != nil {
-            persistSession()      // a pinned tab's first page has settled: it becomes its pinned URL
+        if !urlChanged, webFinishedLoading, merged.pinnedURL == nil, merged.keepsHomePage {
+            persistSession()      // a pinned tab's (or Favorite's) first page has settled: it becomes its pinned URL
         }
         if urlChanged {
             persistSession()
@@ -2102,19 +2173,21 @@ final class BrowserModel: ObservableObject {
 
     // MARK: - Pinned URL (Arc: a pinned tab remembers its own page)
 
-    /// A Pinned-section web tab keeps a pinned URL: the page it had when it was pinned (the first real page, for one
-    /// pinned blank). Out of the section it has none. While it's home, the home title follows the page's.
+    /// A Favorite or Pinned-section web tab keeps a pinned URL: the page it had when it was pinned or made a Favorite
+    /// (the first real page, for one pinned blank). A Today tab has none. While it's home, the home title follows the
+    /// page's. Moving between Favorites and the Pinned section keeps it.
     private func keepPinnedURLs() {
         for i in tabs.indices {
             let t = tabs[i]
-            let inSection = (t.listPinned || t.folderId != nil) && !t.pinned && t.kind == .web && !t.incognito
-            if inSection {
+            if t.keepsHomePage {
                 if t.pinnedURL == nil {
                     // Once the page has settled, so a redirect on the way (gmail.com → mail.google.com/…) isn't taken.
                     guard !t.isLoading, let u = URL(string: t.url), u.scheme == "http" || u.scheme == "https" else { continue }
                     tabs[i].pinnedURL = t.url
-                    tabs[i].pinnedTitle = t.title.isEmpty ? nil : t.title
-                } else if !t.isAwayFromPinned, !t.isLoading, !t.title.isEmpty, t.title != t.url, t.title != t.pinnedTitle {
+                    tabs[i].pinnedTitle = t.title.isEmpty || t.title == "New Tab" ? nil : t.title
+                } else if !t.isAwayFromPinned, !t.isLoading, !t.title.isEmpty, t.title != t.url, t.title != "New Tab",
+                          t.title != t.pinnedTitle {
+                    // (Not the placeholder a page that hasn't named itself yet reports.)
                     tabs[i].pinnedTitle = t.title
                 }
             } else if t.pinnedURL != nil || t.pinnedLanding != nil {
@@ -2160,6 +2233,7 @@ final class BrowserModel: ObservableObject {
               let home = tabs[i].pinnedURL else { return }
         let page = tabs[i]
         var pin = TabInfo(id: UUID())
+        pin.pinned = page.pinned                      // a Favorite's tile stays in its place in the grid
         pin.url = home
         pin.title = page.pinnedTitle ?? (URL(string: home)?.host ?? home)
         pin.spaceId = page.spaceId
@@ -2172,6 +2246,7 @@ final class BrowserModel: ObservableObject {
         pin.pinnedLanding = page.pinnedLanding
         pin.lastActiveAt = page.lastActiveAt
         performBatch {
+            tabs[i].pinned = false
             tabs[i].listPinned = false
             tabs[i].folderId = nil
             tabs[i].customTitle = nil                 // the name was the pinned tab's
@@ -2186,7 +2261,7 @@ final class BrowserModel: ObservableObject {
     /// Edit Pinned Page: a new pinned URL (typed: a URL or a host, as in the address bar) and, when given, the tab's name
     /// (empty: the page's own title).
     func setPinnedURL(_ id: UUID, to entry: String, name: String? = nil) {
-        guard let i = tabs.firstIndex(where: { $0.id == id }), tabs[i].listPinned || tabs[i].folderId != nil else { return }
+        guard let i = tabs.firstIndex(where: { $0.id == id }), tabs[i].keepsHomePage else { return }
         let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             let u = Self.resolve(trimmed)
@@ -2208,7 +2283,7 @@ final class BrowserModel: ObservableObject {
 
     /// Replace Pinned URL with Current: the page the tab shows becomes its pinned page.
     func replacePinnedURLWithCurrent(_ id: UUID) {
-        guard let i = tabs.firstIndex(where: { $0.id == id }), tabs[i].listPinned || tabs[i].folderId != nil,
+        guard let i = tabs.firstIndex(where: { $0.id == id }), tabs[i].keepsHomePage,
               let u = URL(string: tabs[i].url), u.scheme == "http" || u.scheme == "https" else { return }
         tabs[i].pinnedURL = tabs[i].url
         tabs[i].pinnedTitle = tabs[i].title.isEmpty ? nil : tabs[i].title
@@ -2358,7 +2433,7 @@ final class BrowserModel: ObservableObject {
                 // Tabs that shared a split-group id keep it (same string → same UUID), so the split is
                 // rebuilt the moment one of its members is focused.
                 if let sid = s.splitId, let suid = UUID(uuidString: sid) { tabs[i].splitId = suid }
-                if let pu = s.pinnedURL, !pu.isEmpty, tabs[i].listPinned || tabs[i].folderId != nil {
+                if let pu = s.pinnedURL, !pu.isEmpty, tabs[i].keepsHomePage {
                     tabs[i].pinnedURL = pu
                     tabs[i].pinnedTitle = s.pinnedTitle
                 }
@@ -2373,6 +2448,9 @@ final class BrowserModel: ObservableObject {
             if let id = Self.launchTab(in: sid, saved: restored) { lastActiveTabBySpace[sid] = id }
         }
         let pick = Self.launchTab(in: currentSpaceId, saved: restored) ?? firstId
+        // Quitting unloaded every page: Favorites and Pinned tabs that had browsed away come back on their own page, as
+        // in Arc. The tab the window opens on stays where it was, as it's on screen again right away.
+        for r in restored where r.id != pick { resetToHomePage(r.id) }
         restoring = false                     // re-enable persistence; the split groups are now complete
         if let pick { select(pick) }          // reforms the active split (all members kept their splitId)
         persistSession()                      // save the fully-restored state once
@@ -2646,7 +2724,7 @@ extension BrowserModel {
     /// The pinned URL a synced record gives a tab that just went back into its folder (it waited in Today, where a tab
     /// has none).
     func adoptSyncedPinnedURL(_ id: UUID, _ url: String, title: String?) {
-        guard let i = tabs.firstIndex(where: { $0.id == id }), !url.isEmpty, tabs[i].listPinned || tabs[i].folderId != nil,
+        guard let i = tabs.firstIndex(where: { $0.id == id }), !url.isEmpty, tabs[i].keepsHomePage,
               tabs[i].pinnedURL != url else { return }
         tabs[i].pinnedURL = url; tabs[i].pinnedTitle = title; tabs[i].pinnedLanding = nil
         persistSession()

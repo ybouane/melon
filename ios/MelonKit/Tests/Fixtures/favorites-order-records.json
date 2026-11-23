@@ -21,6 +21,8 @@
     "tabs\/00000000-0000-4000-8000-000000000001" : {
       "order" : 1,
       "pinned" : true,
+      "pinnedTitle" : "Fav 1",
+      "pinnedURL" : "https:\/\/fav1.test\/",
       "spaceId" : "space-fav",
       "title" : "Fav 1",
       "url" : "https:\/\/fav1.test\/"
@@ -28,6 +30,8 @@
     "tabs\/00000000-0000-4000-8000-000000000002" : {
       "order" : 10,
       "pinned" : true,
+      "pinnedTitle" : "Fav 2",
+      "pinnedURL" : "https:\/\/fav2.test\/",
       "spaceId" : "space-fav",
       "title" : "Fav 2",
       "url" : "https:\/\/fav2.test\/"
@@ -35,6 +39,8 @@
     "tabs\/00000000-0000-4000-8000-000000000003" : {
       "order" : 3,
       "pinned" : true,
+      "pinnedTitle" : "Fav 3",
+      "pinnedURL" : "https:\/\/fav3.test\/",
       "spaceId" : "space-fav",
       "title" : "Fav 3",
       "url" : "https:\/\/fav3.test\/"
@@ -42,6 +48,8 @@
     "tabs\/00000000-0000-4000-8000-000000000004" : {
       "order" : 0.25,
       "pinned" : true,
+      "pinnedTitle" : "Fav 4",
+      "pinnedURL" : "https:\/\/fav4.test\/",
       "spaceId" : "space-fav",
       "title" : "Fav 4",
       "url" : "https:\/\/fav4.test\/"
@@ -49,6 +57,8 @@
     "tabs\/00000000-0000-4000-8000-000000000005" : {
       "order" : 5,
       "pinned" : true,
+      "pinnedTitle" : "Fav 5",
+      "pinnedURL" : "https:\/\/fav5.test\/",
       "spaceId" : "space-fav",
       "title" : "Fav 5",
       "url" : "https:\/\/fav5.test\/"
@@ -56,6 +66,8 @@
     "tabs\/00000000-0000-4000-8000-000000000006" : {
       "order" : 6,
       "pinned" : true,
+      "pinnedTitle" : "Fav 6",
+      "pinnedURL" : "https:\/\/fav6.test\/",
       "spaceId" : "space-fav",
       "title" : "Fav 6",
       "url" : "https:\/\/fav6.test\/"
@@ -63,6 +75,8 @@
     "tabs\/00000000-0000-4000-8000-000000000007" : {
       "order" : 0,
       "pinned" : true,
+      "pinnedTitle" : "Fav 7",
+      "pinnedURL" : "https:\/\/fav7.test\/",
       "spaceId" : "space-fav",
       "title" : "Fav 7",
       "url" : "https:\/\/fav7.test\/"
@@ -70,6 +84,8 @@
     "tabs\/00000000-0000-4000-8000-000000000008" : {
       "order" : 8,
       "pinned" : true,
+      "pinnedTitle" : "Fav 8",
+      "pinnedURL" : "https:\/\/fav8.test\/",
       "spaceId" : "space-fav",
       "title" : "Fav 8",
       "url" : "https:\/\/fav8.test\/"
@@ -77,6 +93,8 @@
     "tabs\/00000000-0000-4000-8000-000000000009" : {
       "order" : 0.25,
       "pinned" : true,
+      "pinnedTitle" : "Fav 9",
+      "pinnedURL" : "https:\/\/fav9.test\/",
       "spaceId" : "space-fav",
       "title" : "Fav 9",
       "url" : "https:\/\/fav9.test\/"
