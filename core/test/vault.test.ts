@@ -190,6 +190,38 @@ test("sealed leases: the cloud gets no addresses, a device with the key gets a l
   assert.equal(checkLease({ ...sealed, urls: [{ kind: "tunnel", url: "wss://evil.trycloudflare.com" }] }, ed.publicKey, undefined, Date.now(), key).ok, false);
 });
 
+test("sealed leases carry the server's name: only a device with the key reads it; bare-list boxes still open", async () => {
+  const { generateEd25519, signMessage } = await import("../src/remote/crypto.js");
+  const { signLease, sealLease, openSealedLease, checkLease, sealedLeaseName, LEASE_NAME_MAX } = await import("../src/remote/endpoint.js");
+  const { serverIdOf } = await import("../src/secure/session.js");
+  const ed = generateEd25519();
+  const sid = serverIdOf(ed.publicKey);
+  const sign = (m: string) => signMessage(ed.privateKeyPem, m);
+  const key = leaseKey(randomBytes(32), sid);
+  const plain = signLease(sign, sid, 7, [{ kind: "tunnel", url: "wss://n-m.trycloudflare.com" }]);
+  const sealed = sealLease(sign, plain, key, "ns528943.ip-198-27-65.net");
+  assert.ok(!JSON.stringify(sealed).includes("ns528943"), "the cloud doesn't see the name");
+  assert.equal(sealedLeaseName(sealed, key), "ns528943.ip-198-27-65.net");
+  assert.equal(sealedLeaseName(sealed, randomBytes(32)), null);
+  assert.equal(sealedLeaseName(sealed, null), null);
+  // The addresses open and verify as before (the name is inside the signed box).
+  const opened = openSealedLease(sealed, key)!;
+  assert.deepEqual(opened.urls, plain.urls);
+  assert.deepEqual(checkLease(opened, ed.publicKey, undefined, Date.now(), key), { ok: true });
+  // A box from an older server (bare address list): addresses open, no name.
+  const legacy = sealLease(sign, plain, key);
+  assert.deepEqual(openLeaseUrls(key, sid, 7, legacy.box!), plain.urls);
+  assert.equal(sealedLeaseName(legacy, key), null);
+  assert.deepEqual(openSealedLease(legacy, key)!.urls, plain.urls);
+  // Names are cleaned: control characters dropped, trimmed, capped.
+  assert.equal(sealedLeaseName(sealLease(sign, plain, key, ` a\u0007b${"x".repeat(200)} `), key)!.length, LEASE_NAME_MAX);
+  assert.equal(sealedLeaseName(sealLease(sign, plain, key, "   "), key), null);
+  // A box of 2026-11-21 (`{urls, spaces}`): addresses open, no name.
+  const old = { ...sealed, box: sealLeaseUrls(key, sid, 7, { urls: plain.urls, spaces: ["s"] }) };
+  assert.deepEqual(openSealedLease(old, key)!.urls, plain.urls);
+  assert.equal(sealedLeaseName(old, key), null);
+});
+
 test("account access key: every device derives the same key per server and epoch; a removed device can't derive the next one", async () => {
   const { verifyMessage } = await import("../src/remote/crypto.js");
   const k = newKeyring("acc_1", randomBytes(32));

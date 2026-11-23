@@ -387,10 +387,16 @@ export class RemoteRuntime {
     return this.publisher.sinkNames;
   }
 
-  /** With this server's lease key (from the owner's account), addresses are published sealed: Melon Cloud never sees them. */
+  /** With this server's lease key (from the owner's account), addresses and name are published sealed: Melon Cloud never sees them. */
   private sinkFor(c: CloudDiscoveryConfig): CloudLeaseSink {
     const key = c.leaseKey ? Buffer.from(c.leaseKey, "base64url") : null;
-    return new CloudLeaseSink(c.url, c.serverToken, fetch, key && key.length === 32 ? { key, sign: (m) => this.identity.sign(m) } : undefined);
+    return new CloudLeaseSink(
+      c.url,
+      c.serverToken,
+      fetch,
+      // The server's name rides in the sealed box: account devices read it there, Melon Cloud never sees it.
+      key && key.length === 32 ? { key, sign: (m) => this.identity.sign(m), name: () => this.identity.file.name } : undefined,
+    );
   }
 
   /** The linked cloud (from memory, else the secret store): a server restarted with no client connected keeps publishing. */

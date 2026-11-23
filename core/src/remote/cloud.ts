@@ -93,12 +93,13 @@ export class CloudLeaseSink implements LeaseSink {
     private readonly base: string,
     private readonly serverToken: string,
     private readonly f: typeof fetch = fetch,
-    /** This server's own lease key: when set, addresses are published sealed so Melon Cloud never sees them. */
-    private readonly seal?: { key: Buffer; sign: (m: string) => string },
+    /** This server's own lease key: when set, addresses and the server's name are published sealed so Melon Cloud
+     *  never sees them. (Without it the name isn't published at all.) */
+    private readonly seal?: { key: Buffer; sign: (m: string) => string; name?: () => string | null | undefined },
   ) {}
 
   async publish(lease: SignedServerEndpoint): Promise<void> {
-    const body = this.seal ? sealLease(this.seal.sign, lease, this.seal.key) : lease;
+    const body = this.seal ? sealLease(this.seal.sign, lease, this.seal.key, this.seal.name?.()) : lease;
     await api(this.base, "PUT", `/v1/servers/${encodeURIComponent(lease.serverId)}/endpoint`, this.serverToken, body, this.f);
   }
   async unpublish(serverId: string): Promise<void> {
@@ -113,9 +114,14 @@ export interface Attestation {
   signature: string;
 }
 
-/** Bind a server to the signed-in account (desktop side). Returns the server-scoped credential to hand to the server. */
-export async function registerServer(base: string, userToken: string, a: Attestation & { name: string }, f: typeof fetch = fetch): Promise<{ serverToken: string }> {
-  return api<{ serverToken: string }>(base, "POST", "/v1/servers", userToken, a, f);
+/**
+ * Bind a server to the signed-in account (desktop side). Returns the server-scoped credential to hand to the server.
+ * Only the attestation is sent: never the server's name (it travels sealed in the server's lease box, SYNC-E2E §6).
+ * (Requires a Melon Cloud that no longer requires `name`: deployed before this build.)
+ */
+export async function registerServer(base: string, userToken: string, a: Attestation, f: typeof fetch = fetch): Promise<{ serverToken: string }> {
+  const { serverId, edPub, issuedAt, signature } = a;
+  return api<{ serverToken: string }>(base, "POST", "/v1/servers", userToken, { serverId, edPub, issuedAt, signature }, f);
 }
 
 export async function unregisterServer(base: string, userToken: string, serverId: string, f: typeof fetch = fetch): Promise<void> {
@@ -129,8 +135,11 @@ export async function accountId(base: string, userToken: string, f: typeof fetch
 
 /** The servers registered to the signed-in account (`GET /v1/servers`): what an account device needs to find a server it
  *  has never paired with. `edPub` is checked against the server id by the caller (the id comes from the encrypted Space
- *  record, so Melon Cloud can't substitute a key). */
-export async function listServers(base: string, userToken: string, f: typeof fetch = fetch): Promise<{ serverId: string; name?: string; edPub: string; lease: SignedServerEndpoint | null }[]> {
-  const j = await api<{ servers?: { serverId: string; name?: string; edPub: string; lease?: SignedServerEndpoint | null }[] }>(base, "GET", "/v1/servers", userToken, undefined, f);
-  return (j.servers ?? []).filter((s) => typeof s?.serverId === "string" && typeof s.edPub === "string").map((s) => ({ ...s, lease: s.lease ?? null }));
+ *  record, so Melon Cloud can't substitute a key). A server's name is read from its sealed lease (`sealedLeaseName`),
+ *  never from a `name` an older Melon Cloud may still list in the clear. */
+export async function listServers(base: string, userToken: string, f: typeof fetch = fetch): Promise<{ serverId: string; edPub: string; lease: SignedServerEndpoint | null }[]> {
+  const j = await api<{ servers?: { serverId: string; edPub: string; lease?: SignedServerEndpoint | null }[] }>(base, "GET", "/v1/servers", userToken, undefined, f);
+  return (j.servers ?? [])
+    .filter((s) => typeof s?.serverId === "string" && typeof s.edPub === "string")
+    .map((s) => ({ serverId: s.serverId, edPub: s.edPub, lease: s.lease ?? null }));
 }

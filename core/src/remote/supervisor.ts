@@ -28,6 +28,7 @@ import type { RemoteClientHandlers } from "./clientHandlers.js";
 import type { EnvironmentClient } from "./connection.js";
 import { CacheDiscovery, needsCloudLink, type DiscoveryProvider } from "./discovery.js";
 import { parsePairLink } from "./pairlink.js";
+import { openSealedLease, sealedLeaseName, type SignedServerEndpoint } from "./endpoint.js";
 import { CloudDiscovery, accountId as cloudAccountId, listServers, registerServer } from "./cloud.js";
 import { accessKeyFromSeed, leaseKey, type AccountAccessKey } from "../secure/vault.js";
 import type { AccountAccessInfo, DeviceBasis, DiscoveryStatusInfo } from "@melon/rpc-protocol";
@@ -227,7 +228,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       if (stale) {
         const a = await c.call<{ serverId: string; edPub: string; issuedAt: number; signature: string }>("remote.attest", { accountId: account });
         if (a.serverId !== rec.serverId || a.edPub !== rec.edPub) throw new RpcError("environment_mismatch", "attestation from a different server");
-        const { serverToken } = await registerServer(cloud.base, cloud.token, { ...a, name: rec.name });
+        const { serverToken } = await registerServer(cloud.base, cloud.token, a);
         if (this.cloud !== cloud) return; // signed out / another session meanwhile: that one links it
         await c.call("remote.discovery", { cloud: { url: cloud.base, serverToken, account, ...(lk ? { leaseKey: lk } : {}) } });
         logDebug("supervisor", `${rec.name} now reports its addresses to Melon Cloud${lk ? " (sealed)" : ""}`);
@@ -483,7 +484,8 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         environmentId: serverId,
         serverId,
         edPub: s.edPub,
-        name: s.name || "Melon Server",
+        // The name comes from the server's sealed lease (Melon Cloud never sees it), else a neutral one.
+        name: this.sealedName(s) ?? "Melon Server",
         fingerprint: displayFingerprint(s.edPub),
         deviceId: "",
         devicePublicKey: this.device.publicKey,
@@ -493,7 +495,9 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       };
       this.recs.set(serverId, rec);
       this.save();
-      if (s.lease) this.discovery.offer(s.edPub, s.lease);
+      // (A sealed lease is offered opened: its addresses are what the account's key opens it to.)
+      const lk = this.discovery.leaseKeyFor?.(serverId);
+      if (s.lease) this.discovery.offer(s.edPub, s.lease.box && lk ? (openSealedLease(s.lease, lk) ?? s.lease) : s.lease);
       return serverId;
     })().finally(() => this.accessEnvs.delete(serverId));
     this.accessEnvs.set(serverId, p);
@@ -514,8 +518,15 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       .map((s) => {
         const seenAt = s.lease && typeof s.lease.issuedAt === "number" ? s.lease.issuedAt : null;
         const online = !!s.lease && seenAt !== null && seenAt > now - 40 * 60_000 && s.lease.expiresAt > now;
-        return { serverId: s.serverId, name: s.name || "Melon Server", online, seenAt };
+        // A server we know by name keeps it; else the name sealed in its lease; never a name from Melon Cloud.
+        const known = [...this.recs.values()].find((r) => r.serverId === s.serverId && !r.account)?.name;
+        return { serverId: s.serverId, name: known || this.sealedName(s) || "Melon Server", online, seenAt };
       });
+  }
+
+  /** A server's display name from its sealed lease, opened with the account's lease key (null without the keyring). */
+  private sealedName(s: { serverId: string; lease: SignedServerEndpoint | null }): string | null {
+    return s.lease ? sealedLeaseName(s.lease, this.discovery.leaseKeyFor?.(s.serverId)) : null;
   }
 
   /** A device left the account (vault rotation): revoke its key on every server this device manages. */

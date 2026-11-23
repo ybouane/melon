@@ -27,9 +27,9 @@ import { buildModules, Router } from "../src/router.js";
 import { SpaceStore } from "../src/store/spaceStore.js";
 import { RemoteRuntime } from "../src/remote/runtime.js";
 import { EnvironmentSupervisor } from "../src/remote/supervisor.js";
-import { updateEndpoint, type SignedServerEndpoint } from "../src/remote/endpoint.js";
+import { sealLease, updateEndpoint, type SignedServerEndpoint } from "../src/remote/endpoint.js";
 import { verifyMessage } from "../src/remote/crypto.js";
-import { accountAccessSeed, newKeyring, type Keyring } from "../src/secure/vault.js";
+import { accountAccessSeed, leaseKey, newKeyring, type Keyring } from "../src/secure/vault.js";
 
 process.env.MELON_LEASE_RETRY_MS = "100";
 process.env.MELON_TUNNEL_HEALTH_MS = "0";
@@ -52,7 +52,8 @@ const cloud = {
   url: "",
   tokens: new Map<string, string>(),
   edPubs: new Map<string, string>(),
-  names: new Map<string, string>(),
+  /** Every registration body as received (the real cloud stores none of a server's name). */
+  registrations: [] as Record<string, unknown>[],
   leases: new Map<string, SignedServerEndpoint>(),
   /** What `GET /v1/servers` hands out instead of the published lease (a reachable address for the test). */
   served: new Map<string, SignedServerEndpoint>(),
@@ -77,7 +78,7 @@ const httpCloud = createServer(async (req, res) => {
     const tok = `mst_${String(b.serverId).slice(4)}.${randomBytes(6).toString("hex")}`;
     cloud.tokens.set(b.serverId, tok);
     cloud.edPubs.set(b.serverId, b.edPub);
-    cloud.names.set(b.serverId, b.name);
+    cloud.registrations.push(b);
     return send(200, { serverToken: tok });
   }
   if (req.method === "GET" && u.pathname === "/v1/servers")
@@ -85,7 +86,6 @@ const httpCloud = createServer(async (req, res) => {
       servers: [...cloud.edPubs].map(([serverId, edPub]) => ({
         serverId,
         edPub,
-        name: cloud.names.get(serverId),
         lease: cloud.served.get(serverId) ?? cloud.leases.get(serverId) ?? null,
         registeredAt: 1,
       })),
@@ -200,7 +200,10 @@ test("a folder on another device: B's own server hosts and publishes it, A relin
 
     // The test's devices reach B directly (the fake tunnel's name doesn't exist): the cloud hands out that lease.
     updateEndpoint(B.home, [{ kind: "direct", url: B.base }]);
-    cloud.served.set(B.sid(), B.runtime.publisher.current()!);
+    // Sealed like every lease in Melon Cloud: the box carries the addresses AND B's server name, which A reads there
+    // (Melon Cloud lists no names).
+    cloud.served.set(B.sid(), sealLease((m) => B.runtime.identity.sign(m), B.runtime.publisher.current()!, leaseKey(dk, B.sid()), B.runtime.identity.file.name) as SignedServerEndpoint);
+    assert.ok(cloud.registrations.length > 0 && cloud.registrations.every((r) => !("name" in r)), "registrations carry no server name");
 
     // A relinquishes: its copy now names B's server. A's own server takes the Space out of its account access.
     await A.router.dispatch("spaces.update", {
@@ -221,8 +224,10 @@ test("a folder on another device: B's own server hosts and publishes it, A relin
       const s = st.find((x) => x.spaceId === id);
       return s?.state === "connected" && s.host === B.runtime.identity.file.name;
     }, 8000, "A's status to say connected to B");
-    const servers = (await A.router.dispatch("remote.accountServers", {} as never)) as { serverId: string; online: boolean }[];
+    const servers = (await A.router.dispatch("remote.accountServers", {} as never)) as { serverId: string; name: string; online: boolean }[];
     assert.equal(servers.find((s) => s.serverId === B.sid())?.online, true);
+    // The name came from the sealed box: Melon Cloud listed none.
+    assert.equal(servers.find((s) => s.serverId === B.sid())?.name, B.runtime.identity.file.name);
   } finally {
     await A.stop();
     await B.stop();

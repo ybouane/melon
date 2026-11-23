@@ -351,7 +351,8 @@ public enum Vault {
 
     static func leaseAad(_ serverId: String, _ generation: Int) -> Data { Data("melon-lease/1\n\(serverId)\n\(generation)".utf8) }
 
-    /// A lease's `box = { n, c }`: `canon(urls)` sealed with `SK`, AAD `"melon-lease/1\n" ‖ serverId ‖ "\n" ‖ generation`.
+    /// A lease's `box = { n, c }`: `canon({urls, name})` (older servers: `canon(urls)`) sealed with `SK`, AAD
+    /// `"melon-lease/1\n" ‖ serverId ‖ "\n" ‖ generation` (docs/SYNC-E2E.md §6).
     public static func sealLeaseUrls(key: Data, serverId: String, generation: Int, urls: JSONValue,
                                      nonce: Data? = nil) throws -> SealedBox {
         guard key.count == 32 else { throw VaultError.badLeaseKey }
@@ -361,7 +362,8 @@ public enum Vault {
         return SealedBox(n: B64U.encode(n), c: B64U.encode(c))
     }
 
-    /// The lease's urls, or nil (wrong server key, another generation, tampered). Never throws.
+    /// What the box holds (`{urls, name}`, or a bare url list from older servers), or nil (wrong server key, another
+    /// generation, tampered). Never throws.
     public static func openLeaseUrls(key: Data, serverId: String, generation: Int, box: SealedBox) -> JSONValue? {
         guard let n = B64U.decode(box.n), let c = B64U.decode(box.c),
               let pt = Crypto.aeadOpen(key: key, nonce: n, aad: leaseAad(serverId, generation), ciphertext: c)

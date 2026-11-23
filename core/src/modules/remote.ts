@@ -78,7 +78,7 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
         const account = await cloudAccountId(s.base, s.token);
         const lk = s.discoveryKey ? leaseKey(s.discoveryKey, r.identity.serverId).toString("base64url") : undefined;
         if (!needsCloudLink(r.discoveryStatus(), { url: s.base, account, leaseKey: lk })) return;
-        const { serverToken } = await registerServer(s.base, s.token, { ...r.attest(account), name: r.identity.file.name });
+        const { serverToken } = await registerServer(s.base, s.token, r.attest(account));
         if (seq !== local.seq) return;
         await r.setCloudDiscovery({ url: s.base, serverToken, account, ...(lk ? { leaseKey: lk } : {}) });
       } catch (e) {

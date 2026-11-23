@@ -362,6 +362,9 @@ test("end to end: the server's own Core applies the setting; a fresh device with
     } as never) as Space;
     const got = (await router2.dispatch("fs.read", { spaceId: copy.id, path: "a.txt" } as never)) as { content: string };
     assert.equal(got.content, "in A\n");
+    // A name an older Melon Cloud lists in the clear ("Server" above) is never used: names come from sealed leases only.
+    const listed = await sup2.accountServers();
+    assert.equal(listed.find((s) => s.serverId === sid())?.name, "Melon Server");
     const row = rowOf(sup2.deviceIdentity.publicKey);
     assert.equal(row.basis, "account");
     assert.deepEqual(row.spaces, [A.id]);

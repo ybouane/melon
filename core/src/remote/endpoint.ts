@@ -19,14 +19,31 @@ export interface EndpointUrl {
 }
 
 /**
- * The addresses a sealed lease's box opens to: `canon(urls)`. A box written by a build of 2026-11-21 may instead hold
- * `{urls, spaces}` (a list of Spaces the server hosted, since dropped: a Space names its server, not the other way
- * round); its `urls` are read and the rest ignored, so such leases keep working until they expire.
+ * What a sealed lease's box opens to: `canon({urls, name})` — the addresses and the server's display name, which Melon
+ * Cloud therefore never sees (SYNC-E2E §6). Older servers sealed `canon(urls)` alone, and a build of 2026-11-21 sealed
+ * `{urls, spaces}` (since dropped); readers take `urls` and an optional `name` and ignore the rest. (Builds since
+ * 2026-11-21 read the object form; older ones read only the bare list.)
  */
 export function parseLeaseBox(opened: unknown): EndpointUrl[] | null {
   if (Array.isArray(opened)) return opened as EndpointUrl[];
   const o = opened as { urls?: unknown } | null;
   return o && typeof o === "object" && Array.isArray(o.urls) ? (o.urls as EndpointUrl[]) : null;
+}
+
+/** Longest server name a lease box carries (what Melon Cloud used to accept in the clear). */
+export const LEASE_NAME_MAX = 80;
+
+/** A server display name fit to seal or show: trimmed, no control characters, at most `LEASE_NAME_MAX`; else null. */
+export function cleanServerName(n: unknown): string | null {
+  if (typeof n !== "string") return null;
+  // eslint-disable-next-line no-control-regex
+  const s = n.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, LEASE_NAME_MAX).trim();
+  return s || null;
+}
+
+/** The server name inside an opened box (null for a bare list or no usable name). */
+export function leaseBoxName(opened: unknown): string | null {
+  return opened && typeof opened === "object" && !Array.isArray(opened) ? cleanServerName((opened as { name?: unknown }).name) : null;
 }
 
 export interface SignedServerEndpoint {
@@ -59,13 +76,18 @@ export function signLease(
   return { ...body, sig: sign(leaseMessage(body)) };
 }
 
-/** The same lease with its addresses sealed for Melon Cloud (the signature then covers `box`, not `urls`). */
+/**
+ * The same lease with its addresses — and the server's display name, when given — sealed for Melon Cloud (the signature
+ * then covers `box`, not `urls`). The name travels only in the box: Melon Cloud never gets it in the clear.
+ */
 export function sealLease(
   sign: (m: string) => string,
   lease: SignedServerEndpoint,
   key: Buffer,
+  name?: string | null,
 ): Omit<SignedServerEndpoint, "urls"> & { urls?: undefined } {
-  const box = sealLeaseUrls(key, lease.serverId, lease.generation, lease.urls);
+  const n = cleanServerName(name);
+  const box = sealLeaseUrls(key, lease.serverId, lease.generation, n ? { urls: lease.urls, name: n } : lease.urls);
   const body = { v: 1 as const, serverId: lease.serverId, generation: lease.generation, issuedAt: lease.issuedAt, expiresAt: lease.expiresAt, box };
   return { ...body, sig: sign(leaseMessage(body)) };
 }
@@ -76,6 +98,21 @@ export function openSealedLease(lease: unknown, key: Buffer): SignedServerEndpoi
   if (!l?.box) return null;
   const urls = parseLeaseBox(openLeaseUrls(key, l.serverId, l.generation, l.box));
   return urls ? { ...l, urls } : null;
+}
+
+/**
+ * The server's display name from a sealed lease (Melon Cloud's copy), or null: no box, the wrong key, or a box from a
+ * server that doesn't seal its name. The box is AEAD-bound to the server id and generation and the server's signature
+ * covers it, so Melon Cloud can neither read nor forge the name.
+ */
+export function sealedLeaseName(lease: unknown, key: Buffer | null | undefined): string | null {
+  const l = lease as SignedServerEndpoint | null;
+  if (!key || !l?.box || typeof l.serverId !== "string" || !Number.isSafeInteger(l.generation)) return null;
+  try {
+    return leaseBoxName(openLeaseUrls(key, l.serverId, l.generation, l.box));
+  } catch {
+    return null;
+  }
 }
 
 export type LeaseCheck =

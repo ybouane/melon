@@ -168,6 +168,7 @@ export const leaseKey = (discoveryKey: Buffer, serverId: string): Buffer => hkdf
 
 const leaseAad = (serverId: string, generation: number) => Buffer.from(`melon-lease/1\n${serverId}\n${generation}`);
 
+/** Seal a lease box's content (`{urls, name}`, or a bare url list from older servers: endpoint.ts `sealLease`). */
 export function sealLeaseUrls(key: Buffer, serverId: string, generation: number, urls: unknown, nonce: Buffer = randomBytes(12)): SealedBox {
   const c = aeadSeal(key, nonce, leaseAad(serverId, generation), Buffer.from(canon(urls)));
   return { n: nonce.toString("base64url"), c: c.toString("base64url") };

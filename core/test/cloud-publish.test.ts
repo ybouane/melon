@@ -26,8 +26,8 @@ import { SpaceStore } from "../src/store/spaceStore.js";
 import { RemoteRuntime } from "../src/remote/runtime.js";
 import { EnvironmentSupervisor } from "../src/remote/supervisor.js";
 import { registerServer } from "../src/remote/cloud.js";
-import { checkLease, openSealedLease, type SignedServerEndpoint } from "../src/remote/endpoint.js";
-import { leaseKey } from "../src/secure/vault.js";
+import { checkLease, openSealedLease, sealedLeaseName, type SignedServerEndpoint } from "../src/remote/endpoint.js";
+import { leaseKey, openLeaseUrls } from "../src/secure/vault.js";
 import { verifyMessage } from "../src/remote/crypto.js";
 import { canon } from "../src/secure/session.js";
 
@@ -59,7 +59,7 @@ const cloud = {
   leases: new Map<string, SignedServerEndpoint>(),
   puts: [] as Put[],
   deletes: [] as { serverId: string; at: number }[],
-  registrations: [] as { serverId: string; at: number }[],
+  registrations: [] as { serverId: string; at: number; body: Record<string, unknown> }[],
   failedRegistrations: 0,
   downHits: 0,
   url: "",
@@ -97,7 +97,7 @@ const httpCloud = createServer(async (req, res) => {
     if (!verifyMessage(b.edPub, msg, b.signature)) return send(403, { error: { message: "bad statement", code: "invalid_signature" } });
     cloud.rotate(b.serverId);
     cloud.edPubs.set(b.serverId, b.edPub);
-    cloud.registrations.push({ serverId: b.serverId, at: Date.now() });
+    cloud.registrations.push({ serverId: b.serverId, at: Date.now(), body: b });
     return send(200, { serverToken: cloud.tokens.get(b.serverId) });
   }
   const m = /^\/v1\/servers\/([^/]+)\/endpoint$/.exec(u.pathname);
@@ -201,7 +201,7 @@ test("a linked server publishes every new tunnel host name at once (higher gener
   S = await serverCore();
   const r = S.runtime;
   // Linked the way a desktop does it: the server's statement, registered with the account, the credential handed over.
-  const { serverToken } = await registerServer(cloud.url, "user-token", { ...r.attest(cloud.account), name: "srv" });
+  const { serverToken } = await registerServer(cloud.url, "user-token", r.attest(cloud.account));
   key = leaseKey(randomBytes(32), sidS());
   await r.setCloudDiscovery({ url: cloud.url, serverToken, leaseKey: key.toString("base64url"), account: cloud.account });
   assert.equal(r.discoveryStatus().state, "idle", "no address yet: nothing published");
@@ -216,6 +216,14 @@ test("a linked server publishes every new tunnel host name at once (higher gener
   assert.match(url1, /^wss:\/\/pub-tunnel-\d+\.trycloudflare\.com$/);
   const opened = openSealedLease(first.lease, key)!;
   assert.equal(checkLease(opened, r.identity.file.publicKey, undefined, Date.now(), key).ok, true);
+  // The server's name travels only inside the box: the published body never carries it in the clear, and a device with
+  // the account keyring reads it there (any other key reads nothing).
+  const name = r.identity.file.name;
+  assert.ok(name);
+  assert.equal(JSON.stringify(first.lease).includes(name), false, "no plaintext server name in the published lease");
+  assert.equal(sealedLeaseName(first.lease, key), name);
+  assert.deepEqual(openLeaseUrls(key, first.lease.serverId, first.lease.generation, first.lease.box!), { urls: opened.urls, name });
+  assert.equal(sealedLeaseName(first.lease, randomBytes(32)), null);
   // (The fake cloud records a PUT as it arrives; the server's status changes once it has read the answer.)
   await until(() => r.discoveryStatus().state === "ok", 5000, "status ok");
 
@@ -266,7 +274,7 @@ test("a rejected credential stops the retries, shows in the status, and is annou
   assert.equal(cloud.puts.filter((p) => p.serverId === sidS() && p.status === 401).length, attempts, "no retry storm");
   assert.ok(S.events.some((e) => e.discovery?.state === "rejected"), "remote.server {discovery: rejected} went out");
   // Linking again (what a device with credentials does on that event) gets it publishing at once.
-  const { serverToken } = await registerServer(cloud.url, "user-token", { ...r.attest(cloud.account), name: "srv" });
+  const { serverToken } = await registerServer(cloud.url, "user-token", r.attest(cloud.account));
   const n0 = cloud.okPuts(sidS()).length;
   await r.setCloudDiscovery({ url: cloud.url, serverToken, leaseKey: key.toString("base64url"), account: cloud.account });
   await until(() => cloud.okPuts(sidS()).length > n0, 5000, "publishing again");
@@ -349,6 +357,10 @@ test("a server set up with credentials (SSH-style enrollment) gets linked with n
     assert.equal(srv.runtime.discoveryStatus().cloud, null);
     cloud.mode = "ok";
     await until(() => cloud.registrations.some((x) => x.serverId === sid), 10_000, "the server registered to the account");
+    // The registration is the server's statement alone: no name (it is sealed in the server's lease box).
+    const reg = cloud.registrations.find((x) => x.serverId === sid)!;
+    assert.deepEqual(Object.keys(reg.body).sort(), ["edPub", "issuedAt", "serverId", "signature"]);
+    assert.equal(JSON.stringify(reg.body).includes(srv.runtime.identity.file.name), false);
     await until(() => srv.runtime.discoveryStatus().cloud !== null, 5000, "the server holding its credential");
     const st = srv.runtime.discoveryStatus();
     assert.equal(st.cloud!.account, cloud.account);
@@ -365,6 +377,9 @@ test("a server set up with credentials (SSH-style enrollment) gets linked with n
     await until(() => cloud.okPuts(sid).length >= 1, 10_000, "the server's first lease");
     const k = leaseKey(dk, sid);
     assert.match(tunnelUrlOf(cloud.okPuts(sid).at(-1)!.lease, k)!, /^wss:\/\/pub-tunnel-\d+\.trycloudflare\.com$/);
+    // The sealed lease names the server for a device holding the keyring (and only for it).
+    assert.equal(sealedLeaseName(cloud.okPuts(sid).at(-1)!.lease, k), srv.runtime.identity.file.name);
+    assert.equal(JSON.stringify(cloud.okPuts(sid).at(-1)!.lease).includes(srv.runtime.identity.file.name), false);
 
     // The cloud rejects its token (registered again elsewhere): the server says so, this device links it again.
     cloud.rotate(sid);
