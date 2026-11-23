@@ -78,6 +78,18 @@ export interface CoreEvents {
   "remote.server": { tunnel?: TunnelStatusInfo; endpoint?: SignedServerEndpoint; discovery?: DiscoveryStatusInfo };
   /** Every remote Space's connection state, re-sent whenever one changes. */
   "remote.status": { spaces: SpaceConnection[] };
+  /** macOS refused a device's request on this Mac (a protected folder it hasn't allowed Melon, TCC). Never leaves the
+   * machine: the shell notifies the person and shows it in Settings ▸ Remote Access. Throttled per location. */
+  "privacy.denied": {
+    location: "desktop" | "documents" | "downloads" | "icloud" | "volume" | "fullDisk";
+    label: string;
+    path?: string;
+    method: string;
+    device: string;
+    /** Who macOS refused: the app's own Core, or the background service (a separate program for macOS). */
+    app: "app" | "service";
+    at: number;
+  };
   /** Generic toast/notification surfaced by the shell (PLAN.md §13.3). */
   notify: { level: "info" | "warn" | "error"; title: string; body?: string; spaceId?: string };
 }

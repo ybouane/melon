@@ -39,6 +39,8 @@ import { RateLimiter } from "./ratelimit.js";
 import { authorizeSpaceCall, eventSpace, filterSpaceResult } from "./spaceScope.js";
 import { logWarn } from "../log.js";
 import { selfUpdateEnabled } from "./selfUpdate.js";
+import { DenialThrottle, privacyDenial } from "./privacy.js";
+import { homedir } from "node:os";
 import {
   FrameType,
   PROTOCOL_VERSION,
@@ -95,7 +97,7 @@ const EVENT_SCOPE: Record<string, Scope | null> = {
   "pairing.resolved": "devices",
 };
 /** Events that never leave the machine (they describe this Core's own client side or its secrets). */
-const LOCAL_ONLY_EVENTS = /^(remote\.status|ssh\.|remote\.environment)/;
+const LOCAL_ONLY_EVENTS = /^(remote\.status|ssh\.|remote\.environment|privacy\.)/;
 const RING = 20_000;
 /** Terminal output to one session pauses above this many unsent bytes; the client re-attaches from scrollback after. */
 const PTY_HIGH_WATER = 1024 * 1024;
@@ -134,6 +136,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   const rpcLimiter = new RateLimiter(3000, 60_000);
   const conns = new Set<Conn>();
   const pendingSockets = new Set<SecureChannel>();
+  const denialNotices = new DenialThrottle();
 
   const identityDoc = (): EnvironmentIdentity & { serverId: string; epoch: string } => ({
     environmentId: o.identity.file.environmentId,
@@ -263,10 +266,46 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
       const out = await Promise.race(racers);
       return restricted ? filterSpaceResult(o.ctx, restricted, method, out) : out;
     } catch (e) {
-      throw toRpcError(e);
+      throw await privacyError(c, method, params, e) ?? toRpcError(e);
     } finally {
       if (timer) clearTimeout(timer);
     }
+  }
+
+  /** macOS refused a protected folder (TCC) for this call: say what to do, and tell the Mac (remote/privacy.ts; the shell notifies the person). */
+  async function privacyError(c: Conn, method: string, params: unknown, e: unknown): Promise<RpcError | null> {
+    if (process.platform !== "darwin" || e instanceof RpcError) return null;
+    let fallbackPath: string | null = null;
+    try {
+      const p = (params ?? {}) as { spaceId?: unknown; path?: unknown; dir?: unknown; cwd?: unknown };
+      if (typeof p.spaceId === "string") {
+        const space = await o.ctx.requireSpace(p.spaceId as never);
+        if (!space.folder?.ssh) {
+          const rel = [p.path, p.dir].find((x): x is string => typeof x === "string" && x.length > 0);
+          fallbackPath = rel ? o.ctx.resolveInSpace(space, rel) : o.ctx.spaceRoot(space);
+        }
+      } else if (typeof p.cwd === "string" && p.cwd.startsWith("/")) fallbackPath = p.cwd;
+    } catch {
+      /* no Space to name: the error's own path, if any */
+    }
+    const d = privacyDenial(e, {
+      home: homedir(),
+      macName: o.identity.file.name,
+      app: o.managedBy === "service" ? "Melon Server" : "Melon",
+      fallbackPath,
+    });
+    if (!d) return null;
+    if (denialNotices.take(d.hit.location))
+      o.ctx.bus.emit("privacy.denied", {
+        location: d.hit.location,
+        label: d.hit.label,
+        path: d.hit.path,
+        method,
+        device: c.device.name,
+        app: o.managedBy === "service" ? "service" : "app",
+        at: Date.now(),
+      });
+    return d.error;
   }
 
   function dropConn(c: Conn, reason: "revoked" | "access changed" | "shutdown"): void {
@@ -474,7 +513,12 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
             .then((result) => sendApp(c, { t: "res", id: m.id, ok: true, result: result ?? null }))
             .catch((e) => {
               const err = toRpcError(e);
-              sendApp(c, { t: "res", id: m.id, ok: false, error: { message: err.message, code: err.code, retryable: err.retryable } });
+              sendApp(c, {
+                t: "res",
+                id: m.id,
+                ok: false,
+                error: { message: err.message, code: err.code, retryable: err.retryable, ...(err.details ? { details: err.details } : {}) },
+              });
             })
             .finally(() => pending.delete(m.id));
         }

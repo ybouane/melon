@@ -257,7 +257,7 @@ export class EnvironmentClient extends EventEmitter<ClientEvents> {
         this.pending.delete(f.id);
         if (p.timer) clearTimeout(p.timer);
         if (f.ok) p.resolve(f.result);
-        else p.reject(new RpcError((f.error.code as RpcErrorCode) ?? "internal", f.error.message));
+        else p.reject(new RpcError((f.error.code as RpcErrorCode) ?? "internal", f.error.message, f.error.details));
         return;
       }
       case "evt":
