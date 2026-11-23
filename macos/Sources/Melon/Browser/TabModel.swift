@@ -950,6 +950,11 @@ final class BrowserModel: ObservableObject {
 
     /// Hibernate a (pinned) tab: drop its live host but KEEP the favorite TabInfo. Focus moves to a
     /// neighbouring live tab; the tile stays in the sidebar and `select` wakes it on click.
+    /// The tab's icon after the page reports `reported` (nil: none). See the merge in `apply`.
+    nonisolated static func keptFavicon(reported: String?, previous: String?, urlChanged: Bool) -> String? {
+        reported ?? (urlChanged ? nil : previous)
+    }
+
     func hibernate(_ id: UUID) {
         guard hosts[id] != nil else { return }
         hosts[id] = nil
@@ -2037,7 +2042,9 @@ final class BrowserModel: ObservableObject {
         merged.kind = info.kind
         merged.url = info.url
         merged.title = info.title
-        merged.faviconURL = info.faviconURL
+        // The page reporting no icon only clears the tab's icon once it is on another page: unloading or discarding the
+        // tab, or reloading the same page, keeps the icon it had (one the page set from script included).
+        merged.faviconURL = Self.keptFavicon(reported: info.faviconURL, previous: merged.faviconURL, urlChanged: urlChanged)
         merged.isLoading = info.isLoading
         merged.progress = info.progress
         merged.canGoBack = info.canGoBack
@@ -2233,7 +2240,8 @@ final class BrowserModel: ObservableObject {
                             hideHeader: t.hideHeader ? true : nil, lastActive: t.lastActiveAt.timeIntervalSince1970,
                             listPinned: t.listPinned ? true : nil, title: t.title, customTitle: t.customTitle,
                             active: fronts.contains(t.id) ? true : nil,
-                            pinnedURL: t.pinnedURL, pinnedTitle: t.pinnedTitle)
+                            pinnedURL: t.pinnedURL, pinnedTitle: t.pinnedTitle,
+                            favicon: t.faviconURL.flatMap { $0.utf8.count <= SavedTab.maxFaviconBytes ? $0 : nil })
         }
         session?.save(saved)
         session?.saveFolders(folders.map {
@@ -2330,6 +2338,7 @@ final class BrowserModel: ObservableObject {
                 if s.pinned { tabs[i].pinned = true }
                 if s.listPinned == true { tabs[i].listPinned = true }
                 if let c = s.customTitle, !c.isEmpty { tabs[i].customTitle = c }
+                if let f = s.favicon, !f.isEmpty, tabs[i].faviconURL == nil { tabs[i].faviconURL = f }
                 if s.hideHeader == true { tabs[i].hideHeader = true }
                 if let la = s.lastActive { tabs[i].lastActiveAt = Date(timeIntervalSince1970: la) }
                 if let fid = s.folderId, let fuid = UUID(uuidString: fid),

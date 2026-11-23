@@ -82,6 +82,10 @@ struct SavedTab: Codable {
     /// A Pinned-section tab's own address and name (Arc's pinned URL), when it has one.
     var pinnedURL: String? = nil
     var pinnedTitle: String? = nil
+    /// The icon the page last had (the engine's `data:` URL, including one the page set from script), so a tab
+    /// restored asleep shows it rather than its site's default icon. Only small ones are kept (`maxFaviconBytes`).
+    var favicon: String? = nil
+    static let maxFaviconBytes = 24 * 1024
 }
 /// A persisted tab folder (Arc-style sidebar grouping).
 struct SavedFolder: Codable { var id: String; var name: String; var spaceId: String?; var collapsed: Bool; var parentId: String? = nil }
