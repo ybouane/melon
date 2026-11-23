@@ -79,3 +79,80 @@ private func movedToB(stale: Bool = false) -> JSON {
     #expect(sync.cache.outbox["spaces/S"] == nil)
     #expect(store.spaces.first?.ownerDeviceId == "devB")
 }
+
+// A Space with no folder (owner, 2026-11-23): it belongs to no device. Each computer runs its tools itself, in its own
+// home folder, so the phone (no Core of its own) shows no owner, no connection and no tools for it.
+
+/// What an older desktop wrote for a Space with no folder it owned: its own device id and its own Mac's server.
+private let olderNoFolder: JSON = [
+    "name": "Notes", "order": 0, "environment": ["kind": "none"], "ownerDeviceId": "devA",
+    "environmentId": .string(serverA), "serverSpaceId": "S", "serverName": "Computer A", "access": ["account": true],
+]
+
+@Test func aSpaceWithNoFolderBelongsToNoDevice() throws {
+    let explicit: JSON = ["name": "Notes", "environment": ["kind": "none"], "ownerDeviceId": "devA", "environmentId": .string(serverA),
+                          "location": ["kind": "none", "serverId": .string(serverA), "deviceId": "devA", "v": 2, "setBy": "devA", "setAt": 1]]
+    for d in [explicit, olderNoFolder, ["name": "Notes"] as JSON] {
+        let s = try #require(SyncMapper.space(id: "S", data: d, share: SpaceShare(spaceId: "S", ownerDeviceId: "devA", environmentId: serverA, state: .active, epoch: 1)))
+        #expect(s.hasNoFolder)
+        #expect(s.ownerDeviceId == nil, "no owner computer")
+        #expect(s.serverId == nil && s.serverName == nil, "no server, whatever an older build wrote")
+        #expect(!s.hasServer)
+        #expect(!s.onRemoteServer)
+        // Never "On <Mac>": the drawer and Space Settings say it has no project folder.
+        #expect(SpacePlace.of(s, ownerName: "Computer A", serverName: "Computer A") == .noFolder)
+        #expect(SpacePlace.of(s, ownerName: "Computer A", serverName: nil).title == "No project folder")
+    }
+}
+
+@Test func aFolderOrAServerIsNotNoFolder() throws {
+    // A folder of its computer, an SSH host (even one an older copy wrote "none" over), a server Space of its own.
+    let local: JSON = ["name": "S", "environment": ["kind": "local"], "folderPath": "/Users/a", "environmentId": .string(serverA)]
+    let ssh: JSON = ["name": "S", "environment": ["kind": "none"], "ssh": "devbox"]
+    let ownServerSpace: JSON = ["name": "S", "environment": ["kind": "none"], "environmentId": .string(serverB), "serverSpaceId": "srv-1"]
+    let device: JSON = ["name": "S", "environment": ["kind": "none"],
+                        "location": ["kind": "device", "serverId": .string(serverB), "deviceId": "devB", "v": 3, "setBy": "devB", "setAt": 1]]
+    for d in [local, ssh, ownServerSpace, device] {
+        #expect(!SyncMapper.hasNoFolder(id: "S", d))
+        #expect(SyncMapper.space(id: "S", data: d, share: nil)?.hasNoFolder == false)
+    }
+    // Moved from no folder to another device's folder: the normal device rules again.
+    let s = try #require(SyncMapper.space(id: "S", data: device, share: nil))
+    #expect(s.hasServer && s.ownerDeviceId == "devB")
+}
+
+@Test func theToolsGateAndToolTabsOfASpaceWithNoFolder() throws {
+    let records: [String: JSON] = [
+        "spaces/S": olderNoFolder,
+        // A terminal an older Mac synced: it ran on that Mac, the phone could only show it pointing there.
+        "tooltabs/T": ["spaceId": "S", "kind": "terminal", "title": "zsh", "order": 1, "sid": "s1"],
+        "tabs/W": ["spaceId": "S", "url": "https://example.com", "title": "Example", "order": 2],
+    ]
+    let snap = SyncMapper.build(records: records, shares: [:])
+    #expect(snap.spaces.first?.hasServer == false)
+    #expect(snap.tabs.map(\.id) == ["W"], "web tabs sync, tool tabs stay on the computer that opened them")
+}
+
+@MainActor @Test func thePhoneNeverConnectsToAServerForASpaceWithNoFolder() async throws {
+    let host = "location-nofolder-\(UUID().uuidString.prefix(6).lowercased()).test"
+    MockCloud.routes.withLock { $0[host] = ["GET /v1/shares": ["shares": [], "grants": [], "purges": [], "pending": []]] }
+    let secure = SecureStore(.memory)
+    secure.setCodable(CloudTokens(accessToken: "t", refreshToken: "r", expiresAt: Date().addingTimeInterval(3600), accountId: "acc",
+                                  email: "a@b.c", deviceId: "dev_phone"), for: "cloud-session")
+    let conf = URLSessionConfiguration.ephemeral
+    conf.protocolClasses = [MockCloud.self]
+    let api = CloudAPI(config: CloudConfig(baseURL: URL(string: "https://\(host)")!, buildKey: nil, version: "ios-0.1"), store: secure,
+                       configuration: conf)
+    let store = SyncedSpacesStore()
+    let sync = SyncService(api: api, store: store,
+                           cacheFile: FileManager.default.temporaryDirectory.appendingPathComponent("melonkit-nofolder-\(UUID().uuidString.prefix(6)).json"))
+    store.impl = sync
+    sync.apply([["collection": "spaces", "id": "S", "hlc": "002-0000-devA", "data": olderNoFolder]], keyring: nil)
+    #expect(sync.environmentId(for: "S") == nil, "the older build's own server is not this Space's")
+    #expect(sync.spaceIds(onServer: serverA).isEmpty)
+    // Nothing writes a server into it, and no tool tab asks an owner computer to open.
+    sync.fillServer(spaceId: "S", serverId: serverA, serverSpaceId: "x")
+    #expect(sync.cache.outbox["spaces/S"] == nil)
+    #expect(store.openToolTab(spaceId: "S", kind: .terminal, sid: "p1", title: "Terminal") == nil)
+    #expect(store.spaces.first?.ownerDeviceId == nil)
+}

@@ -26,9 +26,13 @@ enum SyncMapper {
                 out.spaces.append(s); visible.insert(id)
             }
         }
+        // A Space with no folder has no shared tools: each computer's tool tabs there are its own (the Macs don't sync
+        // them; one an older build wrote can't open on the phone either).
+        let noFolder = Set(out.spaces.filter(\.hasNoFolder).map(\.id))
         for (key, data) in records {
             let (col, id) = split(key)
             guard col != "spaces", let sid = data["spaceId"]?.string, visible.contains(sid) else { continue }
+            if col == "tooltabs", noFolder.contains(sid) { continue }
             switch col {
             case "folders": if let f = folder(id: id, data: data) { out.folders.append(f) }
             case "tabs": if let t = webTab(id: id, data: data) { out.tabs.append(t) }
@@ -86,7 +90,33 @@ enum SyncMapper {
             }
             out.onRemoteServer = remote
         }
+        // No folder: device-neutral. No owner computer and no server, whatever an older build wrote next to it (its own
+        // Mac's server id, its device id as owner).
+        if hasNoFolder(id: id, d) {
+            out.hasNoFolder = true
+            out.environment = .none
+            out.onRemoteServer = false
+            out.ownerDeviceId = nil
+            out.serverId = nil
+            out.serverName = nil
+            out.hostLabel = nil
+            out.folderPath = nil
+        }
         return out
+    }
+
+    /// A Space record with no folder (docs/REMOTE-PROTOCOL.md §7.1), as the Macs decide it: its location says "none";
+    /// without a location, its environment kind is "none" (or absent with no server) and nothing says it runs on a server
+    /// (no SSH host, no folder path, no server Space id of its own).
+    static func hasNoFolder(id: String, _ d: JSON) -> Bool {
+        if let l = location(d) { return l.kind == .none }
+        if nonEmpty(d["ssh"]) != nil || nonEmpty(d["folderPath"]) != nil { return false }
+        if let sid = nonEmpty(d["serverSpaceId"]), sid != id { return false }
+        switch d["environment"]?["kind"]?.string {
+        case "none"?: return true
+        case nil: return nonEmpty(d["environmentId"]) == nil
+        default: return false
+        }
     }
 
     /// A record's explicit `location` (v ≥ 1, a kind this build knows), else nil.

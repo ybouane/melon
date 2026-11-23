@@ -346,9 +346,10 @@ final class SyncService: SyncImpl {
     /// The server a Space runs on: from the (encrypted) Space record, or the share for data written before it moved there.
     func environmentId(for spaceId: String) -> String? {
         // A location someone chose names its host's server (docs/REMOTE-PROTOCOL.md §7.1); the older field may lag.
-        if let d = cache.records["spaces/\(spaceId)"]?.data, let l = SyncMapper.location(d) {
-            if l.kind == .none { return nil }
-            if let e = l.serverId { return e }
+        if let d = cache.records["spaces/\(spaceId)"]?.data {
+            // No folder: no server, whatever an older build wrote next to it.
+            if SyncMapper.hasNoFolder(id: spaceId, d) { return nil }
+            if let l = SyncMapper.location(d), let e = l.serverId { return e }
         }
         if let e = cache.records["spaces/\(spaceId)"]?.data?["environmentId"]?.string, !e.isEmpty { return e }
         return shares[spaceId]?.environmentId
@@ -391,6 +392,8 @@ final class SyncService: SyncImpl {
         guard active, serverId.hasPrefix("ms2_"), var d = cache.records[key]?.data, d.object != nil else { return }
         // A chosen location names its server itself (its host fills in the rest); the phone never edits it.
         if SyncMapper.location(d) != nil { return }
+        // No folder: runs on no server, so none is ever written into it (a grant naming one is from before).
+        if SyncMapper.hasNoFolder(id: spaceId, d) { return }
         let env = SyncMapper.nonEmpty(d["environmentId"])
         if let env, env != serverId {
             Self.log.warning("Space \(spaceId, privacy: .public): its record names server \(env, privacy: .public), this phone reached \(serverId, privacy: .public); keeping the record's")
@@ -518,6 +521,8 @@ final class SyncService: SyncImpl {
     func openToolTab(spaceId: String, kind: ToolKind, sid: String?, runId: String?, path: String?, title: String,
                      store: SyncedSpacesStore) -> SyncedTab? {
         guard canWriteTabs(in: spaceId, store: store) else { return nil }
+        // No folder: no owner computer to open it (tools there are each computer's own).
+        if store.spaces.first(where: { $0.id == spaceId })?.hasNoFolder == true { return nil }
         let id = UUID().uuidString
         var d: [String: JSON] = ["spaceId": .string(spaceId), "kind": .string(kind.rawValue), "title": .string(title),
                                  "order": .number(nextTodayOrder(in: spaceId)), "openOnOwner": true]

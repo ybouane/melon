@@ -38,6 +38,8 @@ struct SpaceSettingsView: View {
                 } label: {
                     Label("Kind", systemImage: locationSymbol(space, place: place))
                 }
+                // No folder: it runs on no particular device (each computer opens its tools itself).
+                if !space.hasNoFolder {
                 LabeledContent {
                     HStack(spacing: 6) {
                         if !place.isServer, hasServer {
@@ -47,6 +49,7 @@ struct SpaceSettingsView: View {
                     }
                 } label: {
                     Label("Runs On", systemImage: place.isServer ? "server.rack" : "desktopcomputer")
+                }
                 }
                 if let path = space.folderPath, hasServer {
                     LabeledContent {
@@ -72,7 +75,9 @@ struct SpaceSettingsView: View {
             } header: {
                 Text("Location")
             } footer: {
-                if !hasServer {
+                if space.hasNoFolder {
+                    Text("This Space has no project folder, so it doesn't belong to any one device. Its tabs sync everywhere. Terminals, agents and files are available in Melon on your computers, where each opens them in its own home folder.")
+                } else if !hasServer {
                     Text("This Space has no folder or server: its web tabs sync, but it has no terminals, agents or files.")
                 } else {
                     Text("Change where it runs from the Space's settings in Melon on any of your Macs.")
@@ -138,6 +143,8 @@ struct SpaceSettingsView: View {
             } footer: {
                 Text(space.isDetached
                      ? "Its owner stopped syncing this Space and kept the copies. This one no longer updates."
+                     : space.hasNoFolder
+                     ? "To stop syncing this Space, turn on Don't Sync This Space in its settings in Melon on one of your computers."
                      : "To stop syncing this Space, turn on Don't Sync This Space in its settings on \(owner ?? "the computer that owns it").")
             }
         }
@@ -162,7 +169,9 @@ struct SpaceSettingsView: View {
             .padding(.vertical, 4)
             .accessibilityElement(children: .combine)
         } footer: {
-            Text("The name, icon and color are set on \(owner ?? "the computer that owns this Space").")
+            Text(space.hasNoFolder
+                 ? "The name, icon and color are set in Melon on any of your computers."
+                 : "The name, icon and color are set on \(owner ?? "the computer that owns this Space").")
         }
     }
 

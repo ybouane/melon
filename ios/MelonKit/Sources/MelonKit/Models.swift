@@ -94,6 +94,14 @@ public struct SyncedSpace: Identifiable, Hashable, Codable, Sendable {
     public var location: LocationKind?
     /// The folder on its host (a device's folder or the server's path), when the record says.
     public var folderPath: String?
+    /// The Space has no folder (docs/REMOTE-PROTOCOL.md §7.1): its location says so, or an older record's environment
+    /// kind is "none" with nothing naming a server. Such a Space belongs to no device: each computer runs its tools
+    /// itself, in its own home folder, so the phone (no Core of its own) has none to open.
+    public var hasNoFolder: Bool {
+        get { noFolder ?? false }
+        set { noFolder = newValue }
+    }
+    var noFolder: Bool?
 
     /// The kinds of place a Space can run in, as the phone names them.
     public enum LocationKind: String, Codable, Sendable { case device, ssh, none }
@@ -101,7 +109,7 @@ public struct SyncedSpace: Identifiable, Hashable, Codable, Sendable {
     /// The Space has a server the phone can open its terminals, agents and files on: a remote server, a folder on another
     /// device (its own Melon Server), or a folder of its owner computer. A Space with no folder has none.
     public var hasServer: Bool {
-        if isDetached { return false }
+        if isDetached || hasNoFolder { return false }
         switch location {
         case .none?: return false
         case .device?: return serverId != nil
@@ -127,10 +135,14 @@ public enum SpacePlace: Equatable, Sendable {
     case computer(String?)
     /// A remote server (named when the phone knows the server's name).
     case server(String?)
+    /// No folder: no device or server runs it; each computer opens its tools itself.
+    case noFolder
 
     /// The Space's place: a remote server's name comes from the pinned server / Melon Cloud registration, else the SSH
     /// host it's reached by; a local Space runs on its owner computer.
     public static func of(_ space: SyncedSpace, ownerName: String?, serverName: String?) -> SpacePlace {
+        // A Space with no folder belongs to no device: never "On <Mac>".
+        if space.hasNoFolder { return .noFolder }
         // A Space on a server is named after the server (its registered name, else the SSH host), never its owner computer.
         if space.onRemoteServer {
             return .server(displayName(space.serverName) ?? displayName(serverName) ?? displayName(space.hostLabel))
@@ -144,6 +156,7 @@ public enum SpacePlace: Equatable, Sendable {
         switch self {
         case .computer(let n): "On \(n ?? "your computer")"
         case .server(let n): n.map { "On \($0)" } ?? "On a remote server"
+        case .noFolder: "No project folder"
         }
     }
 
@@ -152,6 +165,7 @@ public enum SpacePlace: Equatable, Sendable {
         switch self {
         case .computer(let n): n ?? "your computer"
         case .server(let n): n ?? "the server"
+        case .noFolder: "your computers"
         }
     }
 

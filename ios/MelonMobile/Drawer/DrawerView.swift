@@ -381,7 +381,10 @@ private struct SpaceHeader: View {
     }
 
     /// The Space's connection, the desktop's way: a dot (spinner while connecting) and a short label.
-    private var status: EnvironmentStatus? { model.directory.space(id: spaceId).map { _ in model.directory.status(for: spaceId) } }
+    /// None for a Space with no folder: there is no server to be connected to.
+    private var status: EnvironmentStatus? {
+        model.directory.space(id: spaceId).flatMap { $0.hasNoFolder ? nil : model.directory.status(for: spaceId) }
+    }
 }
 
 enum EnvironmentStatusText {
