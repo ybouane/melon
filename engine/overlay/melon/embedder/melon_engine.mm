@@ -5252,8 +5252,13 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     const GURL& url,
     scoped_refptr<net::HttpResponseHeaders> /*response_headers*/,
     bool /*first_auth_attempt*/,
+    bool do_not_prompt_for_login,
     content::GuestPageHolder* /*guest_page_holder*/,
     content::LoginDelegate::LoginAuthRequiredCallback auth_required_callback) {
+  // Proxy challenges must not show login UI (content contract): nullptr cancels the auth.
+  if (do_not_prompt_for_login) {
+    return nullptr;
+  }
   return std::make_unique<melon::MelonLoginDelegate>(auth_info, url, std::move(auth_required_callback));
 }
 
