@@ -45,7 +45,8 @@ if [ "${1:-}" = "--check" ]; then
            melon_content_renderer_client.cc melon_autofill_ui.mm melon_webapps.mm melon_blocklist.cc; do
     OBJS="$OBJS obj/melon/embedder/melon_embedder/${f%.*}.o"
   done
-  "$NINJA" -C out/Default $OBJS
+  # -k 0: keep going so every overlay compile error shows in one pass (they hide behind the first failing TU).
+  "$NINJA" -C out/Default -k 0 $OBJS
   echo "==> melon_embedder compiles. Re-run without --check for the full framework link."
   exit 0
 fi

@@ -35,6 +35,11 @@ while IFS=$'\t' read -r file inc; do
         gen_skipped=$((gen_skipped + 1)); continue
       fi ;;
   esac
+  # Extension API headers are generated from a schema next to them (foo.idl / foo.webidl / foo.json -> gen/foo.h).
+  stem="${inc%.h}"
+  for ext in idl webidl json; do
+    if [ -e "$SRC/$stem.$ext" ]; then gen_skipped=$((gen_skipped + 1)); continue 2; fi
+  done
   missing=$((missing + 1))
   printf 'MISSING  %s\n         included by %s\n' "$inc" "${file#"$ENGINE"/}"
   # Hint: same basename elsewhere in the likely top-level dir (cheap, bounded).

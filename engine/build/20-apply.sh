@@ -34,7 +34,9 @@ fi
 if [ "${MELON_INTEGRATE:-0}" = "1" ]; then
   echo "==> Injecting Melon overlay + patches (on top of ungoogled)"
   command -v rsync >/dev/null && rsync -a --exclude README.md overlay/ "$SRC/"
-  ( cd "$ENGINE/.." && pnpm --filter @melon/browser-chrome build )
+  # Web tools (served by chrome://melon). pnpm when installed, else the app's own npm script (same build).
+  if command -v pnpm >/dev/null; then ( cd "$ENGINE/.." && pnpm --filter @melon/browser-chrome build )
+  else ( cd "$ENGINE/../apps/browser-chrome" && npm run build ); fi
   ./build/gen-melon-resources.sh
   # Apply Melon patches ALL-OR-NOTHING and NON-INTERACTIVELY: dry-run first; only apply if it
   # would apply fully; never prompt (`-f` + stdin from /dev/null). Patches that don't fit this
