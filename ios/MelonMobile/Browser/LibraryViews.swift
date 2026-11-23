@@ -144,14 +144,14 @@ struct ArchiveView: View {
                     .onDelete { idx in model.phone.removeArchived(Set(idx.map { model.phone.archive[$0].id })) }
                 } footer: {
                     if !model.phone.archive.isEmpty {
-                        Text("This Phone tabs you haven't opened for 12 hours move here. Tap one to restore it.")
+                        Text("This Phone tabs you haven't opened for 7 days move here. Tap one to restore it.")
                     }
                 }
             }
             .overlay {
                 if model.phone.archive.isEmpty {
                     ContentUnavailableView("Archive Is Empty", systemImage: "archivebox",
-                                           description: Text("This Phone tabs you haven't opened for 12 hours are archived here, so the tab list stays short."))
+                                           description: Text("This Phone tabs you haven't opened for 7 days are archived here, so the tab list stays short."))
                 }
             }
             .navigationTitle("Archive")

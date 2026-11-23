@@ -68,7 +68,7 @@ struct PhoneSettings: Codable, Equatable {
 @Observable @MainActor
 final class PhoneStore {
     static let historyCap = 3000
-    static let archiveAfter: TimeInterval = 12 * 3600
+    static let archiveAfter: TimeInterval = 7 * 24 * 3600
 
     private(set) var tabs: [LocalTab] = [] { didSet { tabsFile.save(tabs) } }
     private(set) var history: [HistoryEntry] = [] { didSet { historyFile.save(history, delay: .seconds(2)) } }

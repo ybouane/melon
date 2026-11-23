@@ -209,7 +209,7 @@ private struct GeneralPane: View {
             }
             DialogSection(title: "Tabs", footer: "Pinned tabs and tabs in folders are never archived. Find archived tabs in History ▸ Archived Tabs, or by right-clicking the sidebar. Memory Saver unloads a tab you haven't looked at for a few hours (it stays in the sidebar and reloads when you open it); tabs playing sound or sharing your camera, microphone or screen are kept.") {
                 DialogCard {
-                    DialogRow(icon: "archivebox", title: "Archive tabs after", reset: { prefs.autoArchiveHours = 12 }) {
+                    DialogRow(icon: "archivebox", title: "Archive tabs after", reset: { prefs.autoArchiveHours = 168 }) {
                         DialogMenu(title: archiveTitle(prefs.autoArchiveHours)) {
                             ForEach([12, 24, 168, 720, 0], id: \.self) { h in Button(archiveTitle(h)) { prefs.autoArchiveHours = h } }
                         }

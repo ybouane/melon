@@ -59,7 +59,7 @@ final class Prefs: ObservableObject {
         searchEngine = d.string(forKey: "searchEngine") ?? "Google"
         homepage = d.string(forKey: "homepage") ?? "melon://start"
         askProvider = ProcessInfo.processInfo.environment["MELON_UI_askProvider"] ?? d.string(forKey: "askProvider") ?? "ChatGPT"
-        autoArchiveHours = d.object(forKey: "autoArchiveHours") as? Int ?? 12
+        autoArchiveHours = d.object(forKey: "autoArchiveHours") as? Int ?? 168
         func flag(_ key: String, _ def: Bool) -> Bool {
             ProcessInfo.processInfo.environment["MELON_UI_" + key].map { $0 == "1" || $0 == "true" }
                 ?? (UserDefaults.standard.object(forKey: key) as? Bool ?? def)

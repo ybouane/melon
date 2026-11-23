@@ -2409,7 +2409,7 @@ final class BrowserModel: ObservableObject {
     }
 
     /// Hours of inactivity after which an unpinned tab is archived; 0 = never. Arc's default is 12.
-    nonisolated static var autoArchiveHours: Int { UserDefaults.standard.object(forKey: "autoArchiveHours") as? Int ?? 12 }
+    nonisolated static var autoArchiveHours: Int { UserDefaults.standard.object(forKey: "autoArchiveHours") as? Int ?? 168 }
 
     /// Archive every tab that has been left alone long enough. Pinned tabs, folder tabs, the visible panes, tabs
     /// playing audio or capturing, private tabs and tools are never touched. Returns how many were archived.
