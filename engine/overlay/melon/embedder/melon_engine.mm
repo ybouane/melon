@@ -304,6 +304,7 @@
 #include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
 #include "components/performance_manager/public/user_tuning/prefs.h"
 #include "chrome/common/pref_names.h"
+#include "third_party/blink/public/common/peerconnection/webrtc_ip_handling_policy.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"  // DevTools dock-side default (devtools.preferences)
 #include "extensions/browser/extension_util.h"
@@ -4935,6 +4936,17 @@ inline void MelonEnsureDownloadPrefs(Profile* profile) {
   }
 }
 
+// WebRTC may use direct UDP, as in Chrome and Arc. ungoogled-chromium registers this pref with
+// "disable_non_proxied_udp", so WebRTC could only use UDP through a proxy: peer-to-peer streams that need direct UDP
+// (camera viewers such as Tuya's/ismartlife live view, many video calls' direct paths) never connected ("streamFailed").
+// Only the DEFAULT changes: a value the user or a policy set still wins.
+inline void MelonEnsureWebRtcPrefs(Profile* profile) {
+  PrefService* prefs = profile ? profile->GetPrefs() : nullptr;
+  if (prefs) {
+    prefs->SetDefaultPrefValue(prefs::kWebRTCIPHandlingPolicy, base::Value(blink::kWebRTCIPHandlingDefault));
+  }
+}
+
 // ── Content blocking ────────────────────────────────────────────────────────────────────────────────
 // Ads and trackers are blocked by Chromium's own declarativeNetRequest engine, driven by a hidden component extension
 // (no UI, can't be removed) that holds one dynamic rule: block requests to the listed domains when they're third
@@ -5224,6 +5236,7 @@ inline void MelonEnsureProfileDefaults(Profile* profile) {
   }
   MelonEnsureSessionRestorePref(profile);
   MelonEnsureDownloadPrefs(profile);
+  MelonEnsureWebRtcPrefs(profile);
   ApplyContentBlocker(profile);
 }
 
