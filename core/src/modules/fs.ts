@@ -3,13 +3,14 @@
  * §9.3). Virtualized (one level per request); a chokidar watcher per open Space emits
  * incremental fs.changed events.
  */
-import { access, constants, cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, constants, cp, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { execFile, spawn } from "node:child_process";
 import type { Dirent } from "node:fs";
 import {
   remoteTree,
   remoteRead,
   remoteReadBase64,
+  remoteReadRange,
   remoteArchiveBase64,
   remoteWrite,
   remoteMkdir,
@@ -130,6 +131,23 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           return { dataBase64: await remoteReadBase64(space.folder.ssh, space.folder.path ?? "~", path) };
         const abs = ctx.resolveInSpace(space, path);
         return { dataBase64: (await readFile(abs)).toString("base64") };
+      },
+      // Part of a file, for downloads bigger than one session message (the phone fetches 512 KB chunks). At most 4 MB
+      // per call; `size` is the whole file's, so the caller knows when it's done.
+      "fs.readRange": async ({ spaceId, path, offset, length }) => {
+        const space = await ctx.requireSpace(spaceId);
+        const off = Number.isFinite(offset) ? Math.max(0, Math.floor(offset)) : 0;
+        const len = Number.isFinite(length) ? Math.min(Math.max(0, Math.floor(length)), 4 * 1024 * 1024) : 0;
+        if (space.folder?.ssh) return remoteReadRange(space.folder.ssh, space.folder.path ?? "~", path, off, len);
+        const fh = await open(ctx.resolveInSpace(space, path), "r");
+        try {
+          const { size } = await fh.stat();
+          const buf = Buffer.alloc(Math.min(len, Math.max(0, size - off)));
+          const { bytesRead } = buf.length ? await fh.read(buf, 0, buf.length, off) : { bytesRead: 0 };
+          return { dataBase64: buf.subarray(0, bytesRead).toString("base64"), size };
+        } finally {
+          await fh.close();
+        }
       },
       // Archive a whole folder for download. Remote → .tar.gz over ssh; local → .zip via the `zip` CLI
       // (ships with macOS) streamed to stdout (no temp file). Both return base64 + the suggested filename.

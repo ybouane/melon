@@ -109,6 +109,27 @@ test("fs: tree lists files under the Space folder", async () => {
   c.close();
 });
 
+test("fs: readRange returns a file in chunks with its size, clamped, and refuses paths outside the Space", async () => {
+  const c = new TestClient();
+  await c.connect(PORT);
+  const space = await c.call<Space>("spaces.create", { name: "Ranges", folder: { path: repoDir } });
+  const bytes = Buffer.from(Array.from({ length: 1500 }, (_, i) => i % 251));
+  await writeFile(join(repoDir, "blob.bin"), bytes);
+  const parts: Buffer[] = [];
+  let size = -1;
+  for (let off = 0; off < bytes.length; off += 512) {
+    const r = await c.call<{ dataBase64: string; size: number }>("fs.readRange", { spaceId: space.id, path: "blob.bin", offset: off, length: 512 });
+    size = r.size;
+    parts.push(Buffer.from(r.dataBase64, "base64"));
+  }
+  assert.equal(size, 1500);
+  assert.deepEqual(Buffer.concat(parts), bytes);
+  const past = await c.call<{ dataBase64: string; size: number }>("fs.readRange", { spaceId: space.id, path: "blob.bin", offset: 5000, length: 512 });
+  assert.equal(past.dataBase64, "");
+  await assert.rejects(c.call("fs.readRange", { spaceId: space.id, path: "../outside.bin", offset: 0, length: 10 }), /escapes/);
+  c.close();
+});
+
 test("agents: mock run streams normalized events ending done; activity sees it", async () => {
   const c = new TestClient();
   await c.connect(PORT);

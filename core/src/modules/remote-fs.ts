@@ -168,6 +168,20 @@ export const remoteReadBase64 = (host: string, root: string, path: string): Prom
     s.replace(/\s+/g, ""),
   );
 
+/// Part of a (possibly binary) file as base64, plus the file's size: big files go to the phone in chunks (a whole-file
+/// read can exceed a session message). `offset`/`length` are clamped by the caller.
+export const remoteReadRange = (host: string, root: string, path: string, offset: number, length: number): Promise<{ dataBase64: string; size: number }> =>
+  sshExec(
+    host,
+    `cd ${rootArg(root)} && wc -c < ${q(path)} | tr -d ' ' && tail -c +${offset + 1} ${q(path)} | head -c ${length} | base64`,
+    undefined,
+    { idempotent: true },
+  ).then((s) => {
+    const nl = s.indexOf("\n");
+    const size = Number(s.slice(0, nl).trim());
+    return { dataBase64: s.slice(nl + 1).replace(/\s+/g, ""), size: Number.isFinite(size) ? size : 0 };
+  });
+
 // Archive a remote folder (recursively) → base64 of a gzip'd tar. tar+gzip+base64 are universally present
 // on Linux/macOS hosts (unlike `zip`). The archive is rooted at the folder's basename (we cd into its
 // parent first), so extracting yields `<folder>/…` rather than the full remote path.
