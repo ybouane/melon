@@ -344,12 +344,10 @@ test("a Space-restricted device may read the signed endpoint; an unknown termina
   assert.equal(await authorizeSpaceCall(ctx, ["sp1"], "remote.endpoint", {}), null);
   await assert.rejects(authorizeSpaceCall(ctx, ["sp1"], "remote.attest", {}), (e: RpcError) => e.code === "permission_denied");
   await assert.rejects(authorizeSpaceCall(ctx, ["sp1"], "pty.attach", { id: "gone" }), (e: RpcError) => e.code === "not_found");
-  // Conversations from the machine's other folders are never shown to (or resumed by) a Space-restricted device.
-  for (const m of ["agents.searchSessions", "agents.importSession"]) {
-    await assert.rejects(authorizeSpaceCall(ctx, ["sp1"], m, { spaceId: "sp1", scope: "all" }),
-      (e: RpcError) => e.code === "permission_denied");
-  }
-  assert.equal(await authorizeSpaceCall(ctx, ["sp1"], "agents.searchSessions", { spaceId: "sp1", scope: "space" }), "sp1");
+  // Access to a server is to the whole machine: a device let in through a Space may list and resume the machine's
+  // sessions from any folder (owner, 2026-11-23).
+  assert.equal(await authorizeSpaceCall(ctx, ["sp1"], "agents.searchSessions", { spaceId: "sp1", scope: "all" }), "sp1");
+  assert.equal(await authorizeSpaceCall(ctx, ["sp1"], "agents.importSession", { spaceId: "sp1", scope: "all" }), "sp1");
 });
 
 void coreDir;
