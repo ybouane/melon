@@ -213,6 +213,19 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
     // wired to connect() once that's defined below.
     let disconnected = false;
     let reconnect: () => void = () => {};
+    // When ⌘V last pasted through the key handler: a native paste event right after it is the same paste arriving a
+    // second time (Edit ▸ Paste or the text field's own paste), so it's dropped.
+    let pastedAt = 0;
+    hostRef.current?.addEventListener(
+      "paste",
+      (ev) => {
+        if (Date.now() - pastedAt < 1000) {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+        }
+      },
+      true,
+    );
 
     // ⌘-shortcuts handled here (return false → NOT forwarded to the PTY). Everything else, including
     // Ctrl-C/Ctrl-K/arrows, passes straight through to the shell.
@@ -235,6 +248,11 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
         // xterm; doing it here + ACCEPT_ALL clipboard perms on internal views makes it work.) Returning false stops
         // xterm from also inserting the keystroke.
         case "v":
+          // Handled here, so mark it: otherwise the unused key went on to the app's Edit ▸ Paste, which pasted into
+          // xterm's text field a second time (⌘V pasted twice).
+          e.preventDefault();
+          e.stopPropagation();
+          pastedAt = Date.now();
           void navigator.clipboard
             .readText()
             .then((t) => {
