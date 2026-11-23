@@ -155,10 +155,12 @@ struct SpaceSettingsView: View {
         let theme = model.theme(for: spaceId)
         return Section {
             HStack(spacing: 14) {
+                // A swatch of the Space's own surface, with its ink, as its window looks on the Mac.
                 SpaceIcon(icon: space.icon, name: space.name, size: 24)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(theme.inkIsDark ? Color.black.opacity(0.85) : .white)
                     .frame(width: 48, height: 48)
-                    .background(theme.accent.gradient, in: .rect(cornerRadius: 14, style: .continuous))
+                    .background { SpaceBackgroundView.surface(theme) }
+                    .clipShape(.rect(cornerRadius: 14, style: .continuous))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(space.name).font(.title3.weight(.semibold))

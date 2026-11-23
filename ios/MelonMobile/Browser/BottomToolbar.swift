@@ -30,7 +30,7 @@ struct BottomToolbar: View {
 
     private var tint: Color? {
         let ref = page.ref
-        if ref.isPrivate { return SpaceTheme.privateBrowsing.accent.opacity(0.65) }
+        if ref.isPrivate { return SpaceTheme.privateBrowsing.controlTint }
         guard model.phone.settings.tintBrowserChrome, ref.isSynced else { return nil }
         return model.activeTheme.controlTint
     }

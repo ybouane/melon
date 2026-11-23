@@ -1,83 +1,116 @@
 import SwiftUI
 import MelonKit
 
-/// Space colors and backgrounds, following the desktop's `Theme` + `SpaceBackground` (macos/Sources/Melon/UI/ChromeLook.swift)
-/// closely enough that a Space looks like itself on the phone.
+/// A Space's colors and background, worked out with the Mac's own math (MelonKit `SpaceColors`, a port of
+/// macos/…/UI/Theme.swift + ChromeLook.swift checked against the Mac's outputs), so a Space looks like itself on the phone:
+/// the same frame tone, the same two-color gradient, the same glass tint and the same choice of dark or light text.
 struct SpaceTheme: Equatable {
-    /// `liquid` is This Phone's own: the system's Liquid Glass over whatever is behind the drawer.
-    enum Style: Equatable { case flat, gradient, aurora, glass, midnight, paper, liquid }
+    /// The Mac's two backgrounds, plus This Phone's own `liquid` (the system's Liquid Glass, no Space color).
+    enum Style: Equatable { case flat, glass, liquid }
 
     var accentHex: String?
-    var accent2Hex: String?
+    /// The second color as stored. Only a Flat background shows it (the Mac ignores it under Glass).
+    var storedAccent2: String?
+    var background: SpaceBackground
     var style: Style
-    var isLight: Bool
-    /// Flat: grain strength 0…1.
-    var noise: Double
-    /// Glass: how much shows through 0…1.
-    var seeThrough: Double
 
-    static let melonGreen = "#7AC74F"
-    /// A private window's fixed color (the desktop's `Theme.privateAccent`), never a Space's.
-    static let privateAccent = "#4B3F72"
+    /// A private window's fixed color (the Mac's `Theme.privateAccent`), never a Space's.
+    static let privateAccent = SpaceColors.privateAccent
 
+    /// `background` is the Space record's string. A record without one gets the Mac's own default (Flat, Dark); the Mac
+    /// itself would use the owner's default background from its Settings, which isn't synced.
     init(accent: String?, accent2: String? = nil, background raw: String?) {
-        accentHex = accent; accent2Hex = accent2
-        style = .flat; isLight = false; noise = 0.5; seeThrough = 0.5
-        let words = (raw ?? "").trimmingCharacters(in: .whitespaces).split(separator: " ").map(String.init)
-        switch words.first {
-        case "gradient": style = .gradient
-        case "aurora": style = .aurora
-        case "glass": style = .glass
-        case "midnight": style = .midnight
-        case "paper": style = .paper; isLight = true
-        case "liquid": style = .liquid
-        default: style = .flat
-        }
-        for w in words.dropFirst() {
-            let kv = w.split(separator: "=", maxSplits: 1).map(String.init)
-            if kv.count == 1 { if kv[0] == "light" { isLight = true } else if kv[0] == "dark" { isLight = false } }
-            else if kv.count == 2, let v = Double(kv[1]) {
-                if kv[0] == "noise" { noise = min(1, max(0, v)) }
-                if kv[0] == "see" { seeThrough = min(1, max(0, v)) }
-            }
-        }
-        // A flat background with a second color is the desktop's lit two-color gradient.
-        if style == .flat, let a2 = accent2, !a2.isEmpty { style = .gradient }
+        accentHex = accent
+        background = SpaceBackground(raw: raw) ?? SpaceBackground()
+        style = background.style == .glass ? .glass : .flat
+        storedAccent2 = SpaceColors.hasSecond(accent2) ? accent2 : nil
     }
 
     init(space: SyncedSpace) { self.init(accent: space.accent, accent2: space.accent2, background: space.background) }
 
-    /// This Phone is neutral (no Space color of its own): graphite on Liquid Glass.
-    static let phone = SpaceTheme(accent: "#A3A6AD", background: "liquid dark")
-    static let phoneLight = SpaceTheme(accent: "#6C6F76", background: "liquid light")
-    static let privateBrowsing = SpaceTheme(accent: privateAccent, background: "midnight dark noise=0.35")
-
-    var accent: Color { Color(hex: accentHex) ?? Color(hex: Self.melonGreen)! }
-    var accent2: Color { Color(hex: accent2Hex) ?? accent.hueShifted(-0.09) }
-
-    /// The desktop's frame tone: the accent over a near-black base (dark) or over paper (light).
-    var frame: Color {
-        let a = UIColor(accent)
-        if isLight { return Color(uiColor: UIColor(red: 0xF5/255, green: 0xF3/255, blue: 0xEF/255, alpha: 1).mixed(with: a, 0.20)) }
-        return Color(uiColor: UIColor(red: 0x12/255, green: 0x12/255, blue: 0x14/255, alpha: 1).mixed(with: a, 0.66))
+    private init(liquid accent: String, light: Bool) {
+        accentHex = accent; storedAccent2 = nil
+        background = SpaceBackground(style: .glass, light: light, noise: 0, seeThrough: 1)
+        style = .liquid
     }
 
-    /// Glass tint strength, the inverse of see-through (desktop `Theme.glassTint`).
-    var glassTint: Double { 0.82 - 0.66 * seeThrough }
+    /// This Phone is neutral (no Space color of its own): graphite on Liquid Glass.
+    static let phone = SpaceTheme(liquid: "#A3A6AD", light: false)
+    static let phoneLight = SpaceTheme(liquid: "#6C6F76", light: true)
+    /// A private window on the Mac: Flat, Dark, its fixed purple, default grain.
+    static let privateBrowsing = SpaceTheme(accent: privateAccent, background: "flat dark noise=0.50 see=0.50")
 
-    var colorScheme: ColorScheme { isLight ? .light : .dark }
+    var isLight: Bool { background.isLight }
+    var rgb: SpaceColors.RGB { SpaceColors.accent(accentHex) }
+    /// The second color when it shows: a Flat background with one is the Mac's lit two-color gradient.
+    var accent2Hex: String? { style == .flat ? storedAccent2 : nil }
+    var hasGradient: Bool { accent2Hex != nil }
 
-    /// The tint for floating glass controls over this Space's surface.
-    var controlTint: Color { accent.opacity(isLight ? 0.18 : 0.28) }
+    /// The stored color itself, for small marks (it is never the surface: the Mac always mixes it into a frame tone).
+    var accent: Color { Color(rgb) }
+
+    /// The frame tone: the accent over the near-black base (Dark) or over paper (Light). The Flat surface.
+    var frame: Color { Color(SpaceColors.frame(rgb, light: isLight)) }
+
+    /// What the Space's surface looks like as one color: the frame tone, the gradient's average, or for Glass the Mac's
+    /// tinted backdrop. Chips and tinted controls that stand for the Space use it.
+    var tone: SpaceColors.RGB {
+        switch style {
+        case .liquid: return SpaceColors.frame(rgb, light: isLight)
+        case .glass: return SpaceColors.visibleFrame(rgb, background)
+        case .flat:
+            return hasGradient ? MeshCache.average(self) : SpaceColors.frame(rgb, light: isLight)
+        }
+    }
+
+    /// Glass's tint, as the Mac sets it on its window glass: the ink color at the See-through slider's strength.
+    var glassTintColor: Color {
+        Color(SpaceColors.glassInk(rgb, light: isLight)).opacity(SpaceColors.glassTint(background.seeThrough))
+    }
+
+    /// Dark text over this Space, decided like the Mac: by what is visible, not by the tone alone.
+    var inkIsDark: Bool { style == .liquid ? isLight : SpaceColors.inkIsDark(rgb, on: background) }
+    /// The scheme for content over the Space (text, symbols, controls).
+    var colorScheme: ColorScheme { inkIsDark ? .light : .dark }
+    /// The scheme for the glass itself: the Mac gives its window glass the background's tone.
+    var glassScheme: ColorScheme { isLight ? .light : .dark }
+
+    /// The Mac's foreground opacities over the frame.
+    var ink: SpaceColors.Ink { SpaceColors.Ink(dark: inkIsDark) }
+    private var inkColor: Color { inkIsDark ? .black : .white }
+    /// The current-item plate (the Mac's active tab pill and current Space in its switcher).
+    var pill: Color { inkColor.opacity(ink.pillActive) }
+    /// The address field's fill on the Space's surface (the Mac's `frameField`).
+    var fieldTint: Color { inkColor.opacity(ink.field) }
+
+    /// The Space's tone for floating glass controls over a page (the bottom toolbar when tinting is on).
+    var controlTint: Color { Color(tone).opacity(isLight ? 0.5 : 0.62) }
+
+    /// The start page's accent mark (the Mac's start-page focus ring color): the hue, lifted to read on the frame.
+    var mark: Color { Color(SpaceColors.startRing(accentHex, light: isLight)) }
+
+    /// What renders under Reduce Transparency, as on the Mac: Glass becomes Flat in the same tone (with its second
+    /// color, if it has one), and the ink follows.
+    func effective(reduceTransparency: Bool) -> SpaceTheme {
+        guard reduceTransparency, style == .glass else { return self }
+        var t = self
+        t.background = background.effective(reduceTransparency: true)
+        t.style = .flat
+        return t
+    }
+}
+
+extension Color {
+    init(_ c: SpaceColors.RGB) { self.init(.sRGB, red: c.r, green: c.g, blue: c.b) }
 }
 
 // MARK: - Background
 
-/// The Space's surface: the drawer and the selector sit on it. Approximates the desktop styles without the desktop's
-/// wallpaper. Away from the drawer (`overGlass` false) Glass is a tinted material over a soft mesh; in the drawer the
-/// panel's real Liquid Glass is underneath, so each style becomes a layer on that glass the way its desktop style means
-/// it: Glass and This Phone let the page show through, Gradient, Aurora and Midnight lay their colors over the glass as
-/// a translucent wash, and the opaque desktop looks (Noise/flat, Paper) stay opaque.
+/// The Space's surface: the drawer, the selector and the start page sit on it. The Mac's two backgrounds, painted the
+/// way its window paints them: Flat is opaque (the frame tone, or the two-color gradient bitmap stretched over the
+/// surface) under film grain; Glass is the system's glass tinted by the ink color. In the drawer (`overGlass`) the
+/// panel's real Liquid Glass is underneath and already carries that tint, so Glass and This Phone add nothing on top.
+/// Away from glass (the start page) Glass is shown as the Mac judges it: the backdrop it assumes, washed with the tint.
 struct SpaceBackgroundView: View {
     var theme: SpaceTheme
     /// Drawn in the drawer, whose panel supplies the real Liquid Glass behind it.
@@ -85,105 +118,67 @@ struct SpaceBackgroundView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
+        let t = theme.effective(reduceTransparency: reduceTransparency)
         ZStack {
-            if overGlass && !reduceTransparency {
-                glassLayer
+            if overGlass && !reduceTransparency && t.style != .flat {
+                Color.clear
             } else {
-                surface
+                Self.surface(t)
             }
         }
         .ignoresSafeArea()
     }
 
-    /// What a style adds on top of the drawer's glass.
-    @ViewBuilder private var glassLayer: some View {
-        switch theme.style {
+    @ViewBuilder static func surface(_ t: SpaceTheme) -> some View {
+        switch t.style {
         case .liquid:
-            Color.clear
+            t.frame
         case .glass:
-            // The desktop's see-through setting decides how much of the page shows.
-            theme.frame.opacity(theme.glassTint * 0.75)
-        case .gradient:
-            MeshSurface(theme: theme).opacity(theme.isLight ? 0.55 : 0.62)
-            GrainOverlay(opacity: grainOpacity * 0.6)
-        case .aurora:
-            MeshSurface(theme: theme, aurora: true).opacity(theme.isLight ? 0.55 : 0.62)
-            GrainOverlay(opacity: grainOpacity * 0.6)
-        case .midnight:
-            LinearGradient(colors: [Color(white: 0.04).opacity(0.82), theme.frame.opacity(0.6), Color(white: 0.02).opacity(0.85)],
-                           startPoint: .top, endPoint: .bottom)
-            GrainOverlay(opacity: grainOpacity)
-        case .flat, .paper:
-            surface
-        }
-    }
-
-    /// The opaque look (and every look with Reduce Transparency on).
-    @ViewBuilder private var surface: some View {
-        switch theme.style {
-        case .flat, .paper, .liquid:
-            theme.frame
-        case .gradient:
-            MeshSurface(theme: theme)
-        case .aurora:
-            MeshSurface(theme: theme, aurora: true)
-        case .midnight:
-            LinearGradient(colors: [Color(white: 0.04), theme.frame.opacity(0.9), Color(white: 0.02)],
-                           startPoint: .top, endPoint: .bottom)
-        case .glass:
-            MeshSurface(theme: theme)
-            if reduceTransparency {
-                theme.frame
+            Color(SpaceColors.visibleFrame(t.rgb, t.background))
+        case .flat:
+            if t.hasGradient, let img = MeshCache.image(t) {
+                Image(decorative: img, scale: 1).resizable().interpolation(.medium)
             } else {
-                Rectangle().fill(.ultraThinMaterial)
-                theme.frame.opacity(theme.glassTint)
+                t.frame
             }
-        }
-        if theme.style != .glass && theme.style != .liquid {
-            GrainOverlay(opacity: grainOpacity)
+            GrainOverlay(opacity: t.background.grainOpacity)
         }
     }
 
-    /// Tint for the drawer's Liquid Glass itself, so the glass reads as this Space even where its layer is thin.
-    static func glassTint(_ theme: SpaceTheme) -> Color {
+    /// Tint for the drawer's Liquid Glass itself.
+    static func glassTint(_ theme: SpaceTheme) -> Color? {
         switch theme.style {
         case .liquid: theme.isLight ? Color.white.opacity(0.18) : Color.black.opacity(0.28)
-        case .midnight: Color.black.opacity(0.4)
-        default: theme.accent.opacity(theme.isLight ? 0.16 : 0.26)
-        }
-    }
-
-    private var grainOpacity: Double {
-        let n = theme.style == .midnight ? 0.35 : theme.noise
-        return n * 0.5 * (theme.isLight ? 1 : 0.75)
-    }
-}
-
-/// Soft radial blobs over a base, the desktop's `meshImage` palette.
-private struct MeshSurface: View {
-    var theme: SpaceTheme
-    var aurora = false
-
-    var body: some View {
-        let base = theme.frame
-        let primary = theme.accent.opacity(theme.isLight ? 0.45 : 0.85)
-        let warm = theme.accent2.opacity(theme.isLight ? 0.4 : 0.7)
-        let cool = theme.accent.hueShifted(aurora ? 0.33 : -0.09).opacity(theme.isLight ? 0.35 : 0.6)
-        GeometryReader { geo in
-            let w = geo.size.width, h = geo.size.height, r = max(w, h)
-            ZStack {
-                base
-                RadialGradient(colors: [primary, .clear], center: UnitPoint(x: 0.05, y: 0.08), startRadius: 0, endRadius: r * 0.75)
-                RadialGradient(colors: [warm, .clear], center: UnitPoint(x: 0.62, y: aurora ? 0.45 : -0.05), startRadius: 0, endRadius: r * 0.6)
-                RadialGradient(colors: [cool, .clear], center: UnitPoint(x: 0.92, y: 0.9), startRadius: 0, endRadius: r * 0.72)
-                if !theme.isLight { Color.black.opacity(0.18) }
-            }
-            .frame(width: w, height: h)
+        case .glass: theme.glassTintColor
+        case .flat: nil   // covered by the opaque surface
         }
     }
 }
 
-/// Film grain: seeded grey noise tiled with an overlay blend (the desktop's `Theme.grain`).
+/// The Mac's gradient bitmaps and their average tones, made once per color pair.
+@MainActor private enum MeshCache {
+    static var images: [String: CGImage] = [:]
+    static var averages: [String: SpaceColors.RGB] = [:]
+    private static func key(_ t: SpaceTheme) -> String { "\(t.accentHex ?? "-")/\(t.accent2Hex ?? "-")/\(t.isLight)" }
+    static func image(_ t: SpaceTheme) -> CGImage? {
+        let k = key(t)
+        if let hit = images[k] { return hit }
+        guard let img = SpaceColors.meshImage(t.accentHex, hex2: t.accent2Hex, light: t.isLight) else { return nil }
+        if images.count > 32 { images.removeAll() }
+        images[k] = img
+        return img
+    }
+    static func average(_ t: SpaceTheme) -> SpaceColors.RGB {
+        let k = key(t)
+        if let hit = averages[k] { return hit }
+        let avg = SpaceColors.meshAverage(t.accentHex, hex2: t.accent2Hex, light: t.isLight)
+        if averages.count > 64 { averages.removeAll() }
+        averages[k] = avg
+        return avg
+    }
+}
+
+/// Film grain: the Mac's own tile (MelonKit `SpaceColors.grainBytes`), one speck per device pixel, overlay-blended.
 struct GrainOverlay: View {
     var opacity: Double
     @Environment(\.displayScale) private var displayScale
@@ -199,62 +194,13 @@ struct GrainOverlay: View {
     }
 
     static let tile: UIImage = {
-        let size = 256
-        var rng = SeededRandom(seed: 0x6D656C6F6E)
-        var bytes = [UInt8](repeating: 0, count: size * size)
-        for i in 0..<bytes.count {
-            // Approximately Gaussian: average of three uniforms around mid grey.
-            let v = (Double(rng.next() % 256) + Double(rng.next() % 256) + Double(rng.next() % 256)) / 3
-            bytes[i] = UInt8(max(0, min(255, 128 + (v - 128) * 1.6)))
-        }
-        let provider = CGDataProvider(data: Data(bytes) as CFData)!
+        let size = 768
+        let provider = CGDataProvider(data: Data(SpaceColors.grainBytes(size)) as CFData)!
         let cg = CGImage(width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: size,
                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
                          provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
         return UIImage(cgImage: cg)
     }()
-}
-
-struct SeededRandom {
-    var state: UInt64
-    init(seed: UInt64) { state = seed }
-    mutating func next() -> UInt64 {
-        state &+= 0x9E3779B97F4A7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
-        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
-        return z ^ (z >> 31)
-    }
-}
-
-// MARK: - Color helpers
-
-extension Color {
-    init?(hex: String?) {
-        guard var s = hex?.trimmingCharacters(in: .whitespaces), !s.isEmpty else { return nil }
-        if s.hasPrefix("#") { s.removeFirst() }
-        if s.count == 3 { s = s.map { "\($0)\($0)" }.joined() }
-        guard s.count == 6, let v = UInt32(s, radix: 16) else { return nil }
-        self.init(.sRGB, red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
-    }
-
-    func hueShifted(_ delta: Double) -> Color {
-        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        UIColor(self).getHue(&h, saturation: &s, brightness: &b, alpha: &a)
-        var nh = (h + delta).truncatingRemainder(dividingBy: 1); if nh < 0 { nh += 1 }
-        return Color(hue: nh, saturation: s, brightness: b, opacity: a)
-    }
-}
-
-extension UIColor {
-    func mixed(with other: UIColor, _ fraction: CGFloat) -> UIColor {
-        var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
-        var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
-        getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
-        other.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
-        let f = min(1, max(0, fraction))
-        return UIColor(red: r1 + (r2 - r1) * f, green: g1 + (g2 - g1) * f, blue: b1 + (b2 - b1) * f, alpha: a1 + (a2 - a1) * f)
-    }
 }
 
 // MARK: - Space icon

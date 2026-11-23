@@ -9,7 +9,7 @@ struct DrawerView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        let theme = model.theme(for: model.selectedSpaceId, system: systemScheme)
+        let theme = model.theme(for: model.selectedSpaceId, system: systemScheme).effective(reduceTransparency: reduceTransparency)
         ZStack {
             SpaceBackgroundView(theme: theme, overGlass: true)
                 .id(model.selectedSpaceId)
@@ -18,7 +18,8 @@ struct DrawerView: View {
                 ForEach(model.spaceIds, id: \.self) { id in
                     SpacePage(spaceId: id)
                         .tag(id)
-                        .environment(\.colorScheme, model.theme(for: id, system: systemScheme).colorScheme)
+                        .environment(\.colorScheme, model.theme(for: id, system: systemScheme)
+                            .effective(reduceTransparency: reduceTransparency).colorScheme)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
@@ -87,11 +88,13 @@ struct DrawerPanel: View {
                     .background {
                         Group {
                             if reduceTransparency {
-                                theme.frame
+                                SpaceBackgroundView.surface(theme.effective(reduceTransparency: true))
                             } else {
-                                // Each Space's look is a layer on this glass (SpaceBackgroundView); the glass itself
-                                // takes the Space's tint, which follows the selected Space as the pages are swiped.
+                                // The glass takes the Space's tint the way the Mac tints its window glass (ink at the
+                                // See-through strength, in the background's tone), following the selected Space as the
+                                // pages are swiped. A Flat Space covers it with its opaque surface (SpaceBackgroundView).
                                 Color.clear.glassEffect(.regular.tint(SpaceBackgroundView.glassTint(theme)), in: shape)
+                                    .environment(\.colorScheme, theme.glassScheme)
                             }
                         }
                         .padding(.bottom, -Self.overhang)
@@ -900,7 +903,8 @@ private struct SpaceSelector: View {
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.tint(selected ? theme.accent.opacity(0.55) : nil).interactive(), in: .capsule)
+        // The current Space's plate is the Mac's switcher plate: its ink over the Space's own surface.
+        .glassEffect(.regular.tint(selected ? theme.pill : nil).interactive(), in: .capsule)
         .glassEffectID(id, in: glass)
         .accessibilityLabel(model.name(for: id))
         .accessibilityAddTraits(selected ? .isSelected : [])

@@ -174,13 +174,16 @@ struct AddressEntryView: View {
     /// Terminals already open in the Space (synced from its computer), offered before starting a new one here.
     @State private var openTerminals: [SyncedTab] = []
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     /// The home screen's animation rests while something covers it or the app is in the background.
     private var heroPaused: Bool { model.isDrawerPresented || model.sheet != nil || scenePhase != .active }
 
     var body: some View {
         let suggestions = SuggestionEngine.suggestions(for: text, model: model, agentMode: agentMode)
-        let theme = model.isPrivateSelected ? SpaceTheme.privateBrowsing : model.theme(for: model.selectedSpaceId)
+        let theme = (model.isPrivateSelected ? SpaceTheme.privateBrowsing : model.theme(for: model.selectedSpaceId))
+            .effective(reduceTransparency: reduceTransparency)
         ZStack {
             background(theme)
             VStack(spacing: 0) {
@@ -192,6 +195,9 @@ struct AddressEntryView: View {
                 toolStrip(theme)
                 field(suggestions, theme: theme)
             }
+            // On a Space's surface, text takes the Mac's ink for it (dark on a pale frame, light on a deep one), whatever
+            // the system appearance.
+            .environment(\.colorScheme, onSpaceSurface ? theme.colorScheme : systemScheme)
         }
         // Another Space, or New Tab again while this screen is up: its tools are offered again from an empty field.
         .onChange(of: model.selectedSpaceId) { _, _ in failure = nil; agentMode = false }
@@ -229,6 +235,11 @@ struct AddressEntryView: View {
             // drawer when one of its menus opens); back on the fresh search screen, ready to type again.
             if open { focused = false } else if model.route == nil { focused = true }
         }
+    }
+
+    /// The screen shows the selected Space's own surface (not the page under a material, not This Phone's hero).
+    private var onSpaceSurface: Bool {
+        !(model.currentPage != nil && !model.addressOpensNewTab) && (model.isPrivateSelected || !model.isPhoneSelected)
     }
 
     @ViewBuilder private func background(_ theme: SpaceTheme) -> some View {
@@ -324,7 +335,7 @@ struct AddressEntryView: View {
             }
             .padding(.horizontal, 16)
             .frame(minHeight: 52)
-            .glassEffect(.regular.tint(theme.style == .liquid ? nil : theme.controlTint).interactive(), in: .capsule)
+            .glassEffect(.regular.tint(theme.style == .liquid ? nil : theme.fieldTint).interactive(), in: .capsule)
 
             if model.currentPage != nil || model.route != nil {
                 Button("Cancel") { cancel() }
@@ -388,7 +399,7 @@ struct AddressEntryView: View {
                                     .frame(height: 38)
                             }
                             .buttonStyle(.plain)
-                            .glassEffect(.regular.tint(theme.style == .liquid ? nil : theme.controlTint).interactive(), in: .capsule)
+                            .glassEffect(.regular.tint(theme.style == .liquid ? nil : theme.fieldTint).interactive(), in: .capsule)
                             .accessibilityLabel(SuggestionEngine.toolTitle(tool.kind))
                         }
                     }
@@ -479,7 +490,7 @@ private struct StartContent: View {
                     } else {
                         Image(systemName: model.isPrivateSelected ? "eye.slash.circle.fill" : "circle.hexagongrid.circle.fill")
                             .font(.system(size: 44))
-                            .foregroundStyle(model.isPrivateSelected ? SpaceTheme.privateBrowsing.accent : theme.accent)
+                            .foregroundStyle(model.isPrivateSelected ? SpaceTheme.privateBrowsing.mark : theme.mark)
                             .symbolRenderingMode(.hierarchical)
                     }
                     Text(model.isPrivateSelected ? "Private" : (model.isPhoneSelected ? "Melon" : model.name(for: model.selectedSpaceId)))
