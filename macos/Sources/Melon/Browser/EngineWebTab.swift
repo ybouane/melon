@@ -161,10 +161,25 @@ final class EngineWebTab: NSObject, WebTabHosting {
         }
     }
 
+    private var candidateTracker = FaviconCandidateTracker()
+    private var lastCandidates: NSArray?
+    private var lastFaviconSource: String?
+
     private func applyEngineState(_ s: [String: Any]) {
         if let t = s["title"] as? String { info.title = t }
         if let u = s["url"] as? String { info.url = u }
         if let f = s["favicon"] as? String { info.faviconURL = f.isEmpty ? nil : f }   // "": the new page has no icon (yet)
+        // The page's declared icons (sent again when it changes them from script; [] for a new page): ranked here, so
+        // every surface fetches the same sharper icon. Only re-ranked when the list (or Chromium's pick) changes.
+        if let raw = s["faviconCandidates"] as? NSArray {
+            let source = s["faviconSource"] as? String
+            if !raw.isEqual(to: lastCandidates as? [Any] ?? []) || lastCandidates == nil || source != lastFaviconSource {
+                lastCandidates = raw; lastFaviconSource = source
+                let cs = raw.compactMap { ($0 as? [String: Any]).flatMap(FaviconCandidate.init) }
+                let ranked = candidateTracker.update(cs, reason: s["faviconCandidatesReason"] as? String, engineSource: source)
+                info.faviconCandidates = ranked.isEmpty ? nil : ranked
+            }
+        }
         if let l = s["isLoading"] as? Bool { info.isLoading = l }
         if let p = s["progress"] as? Double { info.progress = p }
         if let b = s["canGoBack"] as? Bool { info.canGoBack = b }

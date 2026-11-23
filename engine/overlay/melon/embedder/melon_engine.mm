@@ -317,6 +317,7 @@
 #include "components/favicon/content/content_favicon_driver.h"
 #include "components/favicon/core/favicon_driver.h"
 #include "components/favicon/core/favicon_driver_observer.h"
+#include "third_party/blink/public/mojom/favicon/favicon_url.mojom.h"  // the page's icon candidates
 #include "ui/gfx/codec/png_codec.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/image/image_skia_rep.h"
@@ -3095,6 +3096,9 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
         favicon_data_url_ = EncodeFaviconDataURL(driver->GetFavicon());
       }
     }
+    if (!contents->GetFaviconURLs().empty()) {
+      favicon_candidates_ = EncodeFaviconCandidates(contents->GetFaviconURLs());
+    }
     // Camera / microphone in-use indicator.
     if (auto dispatcher = MediaCaptureDevicesDispatcher::GetInstance()) {
       capture_indicator_ = dispatcher->GetMediaStreamCaptureIndicator();
@@ -3143,6 +3147,23 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
     // favicon is decoded.
     favicon_data_url_ = nil;
     favicon_cleared_ = true;
+    favicon_candidates_ = @[];   // reported empty: the shell drops the old page's candidates too
+    favicon_candidates_reason_ = @"load";
+    favicon_source_ = nil;
+    Emit();
+  }
+  // Every icon the page declares (<link rel=icon> / apple-touch-icon, with their `sizes`, or the default
+  // /favicon.ico), sent again whenever the page changes them from script. Chromium decodes one for 16 DIP (32 px on
+  // Retina) — the shell uses this list to fetch a sharper one for bigger surfaces (Favorites tiles, the switcher).
+  void DidUpdateFaviconURL(content::RenderFrameHost* render_frame_host,
+                           const std::vector<blink::mojom::FaviconURLPtr>& candidates,
+                           blink::mojom::FaviconUpdateReason reason) override {
+    favicon_candidates_ = EncodeFaviconCandidates(candidates);
+    switch (reason) {
+      case blink::mojom::FaviconUpdateReason::kPageLoad: favicon_candidates_reason_ = @"load"; break;
+      case blink::mojom::FaviconUpdateReason::kMediaQueryChange: favicon_candidates_reason_ = @"media"; break;
+      case blink::mojom::FaviconUpdateReason::kLinkElementChange: favicon_candidates_reason_ = @"link"; break;
+    }
     Emit();
   }
   void DidStartLoading() override {
@@ -3329,6 +3350,10 @@ function inject(){var page=findAbout(document.documentElement);if(!page||!page.s
       return;
     }
     favicon_data_url_ = EncodeFaviconDataURL(image);
+    // Which candidate Chromium decoded (a data: one only when small: it is sent with every state update).
+    favicon_source_ = icon_url.is_valid() && (icon_url.SchemeIsHTTPOrHTTPS() || icon_url.spec().size() <= 4096)
+                          ? base::SysUTF8ToNSString(icon_url.spec())
+                          : nil;
     if (!favicon_data_url_ && icon_url.is_valid()) {
       // Decoded image unavailable (rare) — fall back to the icon URL string, which the Swift
       // AsyncImage path also accepts.
@@ -3387,6 +3412,42 @@ function inject(){var page=findAbout(document.documentElement);if(!page||!page.s
     return base::SysUTF8ToNSString("data:image/png;base64," + b64);
   }
 
+  // The page's icon candidates as [{url, type: "icon"|"touch", sizes: [largest side per declared size, 0 = "any"],
+  // isDefault}], in document order. Only http(s) and data: icons (a data: one up to 256 KB).
+  static NSArray* EncodeFaviconCandidates(const std::vector<blink::mojom::FaviconURLPtr>& candidates) {
+    NSMutableArray* out = [NSMutableArray array];
+    for (const auto& c : candidates) {
+      if (!c || !c->icon_url.is_valid()) {
+        continue;
+      }
+      const GURL& u = c->icon_url;
+      if (!(u.SchemeIsHTTPOrHTTPS() || (u.SchemeIs("data") && u.spec().size() <= 256 * 1024))) {
+        continue;
+      }
+      NSString* type = nil;
+      switch (c->icon_type) {
+        case blink::mojom::FaviconIconType::kFavicon: type = @"icon"; break;
+        case blink::mojom::FaviconIconType::kTouchIcon:
+        case blink::mojom::FaviconIconType::kTouchPrecomposedIcon: type = @"touch"; break;
+        default: break;
+      }
+      if (!type) {
+        continue;
+      }
+      NSMutableArray* sizes = [NSMutableArray array];
+      for (const gfx::Size& sz : c->icon_sizes) {
+        [sizes addObject:@(std::max(sz.width(), sz.height()))];
+      }
+      [out addObject:@{
+        @"url" : base::SysUTF8ToNSString(u.spec()),
+        @"type" : type,
+        @"sizes" : sizes,
+        @"isDefault" : @(c->is_default_icon),
+      }];
+    }
+    return out;
+  }
+
   void Emit(double progress = -1.0) {
     if (!callback_ || !web_contents()) {
       return;
@@ -3421,6 +3482,13 @@ function inject(){var page=findAbout(document.documentElement);if(!page||!page.s
     } else if (favicon_cleared_) {
       state[kMelonStateFavicon] = @"";
     }
+    if (favicon_candidates_) {
+      state[@"faviconCandidates"] = favicon_candidates_;
+      state[@"faviconCandidatesReason"] = favicon_candidates_reason_ ?: @"load";
+    }
+    if (favicon_source_.length) {
+      state[@"faviconSource"] = favicon_source_;
+    }
     if (gone_reason_.length) {
       state[@"rendererGone"] = gone_reason_;
     }
@@ -3433,6 +3501,9 @@ function inject(){var page=findAbout(document.documentElement);if(!page||!page.s
   scoped_refptr<MediaStreamCaptureIndicator> capture_indicator_;  // observer removed in dtor.
   NSString* __strong favicon_data_url_ = nil;  // cached data: URL of the latest favicon.
   bool favicon_cleared_ = false;               // the page has no icon (yet): report "" rather than nothing.
+  NSArray* __strong favicon_candidates_ = nil;  // the page's declared icons (EncodeFaviconCandidates); @[] after a new page.
+  NSString* __strong favicon_candidates_reason_ = nil;  // why they were last sent: "load" | "media" | "link" (script).
+  NSString* __strong favicon_source_ = nil;     // the candidate Chromium decoded into favicon_data_url_.
   NSString* __strong gone_reason_ = nil;       // why the page's renderer died, until the next load.
   bool transparent_ = false;                   // the page base is see-through (the start page).
 };
