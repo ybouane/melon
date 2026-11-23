@@ -181,3 +181,30 @@ Upstream (ungoogled-chromium-macos) changed its tooling between these tags; Melo
   `GetPinnedToolbarActions` (+ `LocationBar::{GetOmniboxPopupView,AnnounceAlert,IsMouseHovered,IsFocusWithin}`).
   Find breakage mechanically: compare the stub's `override`s against `virtual … = 0` in `browser_window.h`.
 - Expect the full build to take many hours (44k steps at M156).
+
+## Lessons from the 156 → 157 bump (2026-11)
+
+- All Melon patches (0003…0014) applied unchanged; `check-patches.sh` caught nothing. The cost was all tooling.
+- **Keep the old tree:** `mv build/src build/src-<old>` before `bump-chromium.sh` (instant; `CLEAN=1` won't remove a
+  complete tree anyway). Then `diff` every overlay-included header old vs new to predict API breaks before compiling.
+- Upstream added a **Crubit** step (`build_crubit.sh`, `rust_crubit_root` in flags.macos.gn, `[rustc-dev]`/`[crubit]`
+  downloads): `25-configure.sh` runs it after bindgen.
+- **SDK:** Chromium 157 expects SDK 27.0, but ungoogled's LLVM (lld) can't read Xcode 27's `.tbd` stubs (`arm64e.x1`
+  targets → undefined libc symbols, bindgen link fails first). `25-configure.sh` now detects that and uses the newest
+  Command Line Tools SDK without them (26.4 here; upstream CI also builds with Xcode 26.x), exporting `SDKROOT`.
+- **Metal toolchain:** after an Xcode update `xcrun metal` fails ("missing Metal Toolchain") and ANGLE's shader step
+  breaks. `25-configure.sh` reuses a Metal toolchain already mounted under
+  `/private/var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-*` via
+  `angle_metal_toolchain_dir` (stable link `out/Default/metal-toolchain`; re-run configure if the mount name changes).
+  The proper fix is `xcodebuild -downloadComponent MetalToolchain` (owner's call).
+- **TypeScript leak:** Chromium's `third_party/node/node_modules/@typescript-eslint/*` lacks some `.d.ts`; the lookup
+  walks up out of the tree into Melon's repo-root pnpm `node_modules` and `ts_library` fails with "Undeclared
+  dependencies to definition files". `25-configure.sh` writes `export {}` stubs for the missing type entry points.
+- `20-apply.sh` falls back to `npm run build` when pnpm isn't installed. `api-churn-report.sh` treats headers generated
+  from a sibling `.idl/.webidl/.json` schema as generated. `--check` runs `ninja -k 0`.
+- **Overlay API breaks at M157** (only two): `BrowserWindow::MaybeShowProfileSwitchIPH` /
+  `MaybeShowSupervisedUserProfileSignInIPH` removed; `ContentBrowserClient::CreateLoginDelegate` gained
+  `bool do_not_prompt_for_login` (proxy challenges: return nullptr). Also seen: `WebContentsDelegate::FindReply` is gone
+  (FindTabHelper now observes `WebContentsObserver::DidReceiveFindReply` itself), `RecentlyAudibleHelper` is
+  tab-scoped UnownedUserData (`From(tab)`), `TabStripModelChange` is a variant with `SelectionOnly`.
+- Background tasks are capped at 2 h: run the full build with `nohup … & disown` and poll the log.
