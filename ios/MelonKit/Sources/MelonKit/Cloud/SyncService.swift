@@ -498,7 +498,8 @@ final class SyncService: SyncImpl {
         guard let r = try? await api.request("GET", "/v1/account") else { return }
         lastDevicesFetch = Date()
         var names: [String: String] = [:]
-        for d in r["devices"]?.array ?? [] { if let id = d["id"]?.string { names[id] = d["name"]?.string ?? "Device" } }
+        // From each device's sealed profile (older builds: the plaintext name Melon Cloud still has for them).
+        for d in r["devices"]?.array ?? [] { if let id = d["id"]?.string { names[id] = vault?.profile(of: d)?.name ?? d["name"]?.string ?? "Device" } }
         cache.deviceNames = names
         store?.deviceNames = names
         scheduleSave()

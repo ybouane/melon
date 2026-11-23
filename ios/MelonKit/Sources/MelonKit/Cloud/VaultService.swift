@@ -214,14 +214,60 @@ final class VaultService: VaultImpl {
         facade?.state = .ready
         if let info { setRequests(info.requests) }
         if let info, info.envelope == nil { Task { try? await self.putSelfEnvelope(k) } }
+        Task { await self.publishProfile(k) }
         if !wasReady { sync?.syncSoon() }
     }
 
     private func setRequests(_ list: [VaultKeyRequest]) {
         let now = Date()
+        let me = cloudDeviceId ?? "", account = accountId ?? ""
         requests = Dictionary(list.filter { $0.deviceId != cloudDeviceId && $0.encPublicKey != nil && $0.expiresAt > now }
-            .map { ($0.deviceId, $0) }, uniquingKeysWith: { $1 })
+            .map { ($0.deviceId, $0.opened(accountId: account, to: me, encryption: device.encryption)) }, uniquingKeysWith: { $1 })
         publishApprovals()
+    }
+
+    // MARK: Device profile (§3a)
+
+    /// This phone's name and platform as the other devices show them. Melon Cloud only ever gets them sealed.
+    private var myProfile: DeviceProfile { DeviceProfile(name: DeviceInfo.name, platform: "ios") }
+    static func profileAccount(_ accountId: String) -> String { "vault-profile-\(accountId)" }
+
+    /// Stores this phone's profile sealed with the account key (`PUT /v1/account/device-profile`), again whenever the
+    /// epoch or the name changes; it also clears any plaintext name an older build left on Melon Cloud.
+    func publishProfile(_ k: Keyring) async {
+        guard let t = await api.tokens else { return }
+        let stamp = Data("\(k.epoch)|\(myProfile.name)".utf8)
+        if secure.data(Self.profileAccount(t.accountId)) == stamp { return }
+        guard let sealed = try? Vault.sealDeviceProfile(k, deviceId: t.deviceId, profile: myProfile) else { return }
+        do {
+            _ = try await api.request("PUT", "/v1/account/device-profile", body: ["profile": JSON(sealed.jsonValue)])
+            secure.set(stamp, for: Self.profileAccount(t.accountId))
+        } catch {
+            log.warning("sealed device profile not stored: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// A device's name and platform from an entry of `GET /v1/account`: its sealed profile opened with the account key,
+    /// else the plaintext copy a device on an older build still has there.
+    func profile(of entry: JSON) -> DeviceProfile? {
+        if let k = keyring, let id = entry["id"]?.string, let sealed = entry["profile"], sealed != .null,
+           let p = Vault.openDeviceProfile(k, deviceId: id, sealed: sealed.vaultValue) { return p }
+        if let n = entry["name"]?.string, !n.isEmpty { return DeviceProfile(name: n, platform: entry["platform"]?.string ?? "") }
+        return nil
+    }
+
+    /// This phone's profile sealed to each other device with an encryption key, for its key request.
+    private func joinProfiles() async -> JSON {
+        guard let t = await api.tokens, let account = try? await api.request("GET", "/v1/account") else { return [:] }
+        var out: [String: JSON] = [:]
+        for d in account["devices"]?.array ?? [] {
+            guard let id = d["id"]?.string, id != t.deviceId, let raw = d["encPublicKey"]?.string.flatMap(B64U.decode),
+                  let pub = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: raw),
+                  let sealed = try? Vault.sealJoinProfile(myProfile, accountId: t.accountId, from: t.deviceId, to: id, encPublicKey: pub)
+            else { continue }
+            out[id] = .string(sealed)
+        }
+        return .object(out)
     }
 
     private func publishApprovals() {
@@ -325,7 +371,8 @@ final class VaultService: VaultImpl {
             return
         }
         do {
-            let r = try await api.request("POST", "/v1/vault/request", body: [:])
+            let profiles = await joinProfiles()
+            let r = try await api.request("POST", "/v1/vault/request", body: profiles == [:] ? [:] : ["profiles": profiles])
             requestExpiresAt = VaultKeyRequest(r)?.expiresAt ?? Date().addingTimeInterval(VaultKeyRequest.ttl)
             declined = false
             facade?.state = .waitingForApproval(words: words, expiresAt: requestExpiresAt, declined: false)

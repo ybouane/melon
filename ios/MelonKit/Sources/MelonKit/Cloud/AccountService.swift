@@ -51,9 +51,10 @@ final class AccountService: AccountImpl {
         }
         account.lastError = nil
         do {
+            // No device name or platform: Melon Cloud never sees them (SYNC-E2E §3a). The phone stores them sealed with the
+            // account key once it has it, and seals them to the other devices when it asks for the key.
             let r = try await api.request("POST", "/v1/auth/verify", body: [
                 "challengeId": .string(challengeId), "code": .string(digits),
-                "device": ["name": .string(DeviceInfo.name), "platform": "ios"],
             ], auth: false)
             try await api.adopt(r)
             self.challengeId = nil
@@ -74,11 +75,11 @@ final class AccountService: AccountImpl {
         onChange?()
     }
 
-    /// Registers this device's keys with Melon Cloud (idempotent): the Ed25519 identity owners bind access to, the X25519
-    /// key access grants are sealed to, and the device's own id.
+    /// Registers this device's public keys with Melon Cloud (idempotent): the Ed25519 identity owners bind access to and
+    /// the X25519 key access grants are sealed to. (Not its own id: Melon Cloud doesn't need it.)
     func registerDeviceKey() async {
         _ = try? await api.request("PUT", "/v1/account/device-key", body: [
-            "publicKey": .string(device.publicKey), "encPublicKey": .string(device.encPublicKey), "clientId": .string(device.deviceId),
+            "publicKey": .string(device.publicKey), "encPublicKey": .string(device.encPublicKey),
         ])
     }
 

@@ -522,3 +522,62 @@ private func holder(_ id: String, issuer: String, signer: DeviceIdentity, epoch:
     guard case .newRecoveryKey(let w) = phone.facade.state else { Issue.record("expected the first-device flow"); return }
     #expect(w.count == 24)
 }
+
+@MainActor @Test func devicesAreNamedFromSealedProfilesNeverInTheClear() async throws {
+    let phone = Phone("vault-profiles.test")
+    defer { phone.finish() }
+    let k = keyring()
+    phone.secure.set(k.canonicalData, for: VaultService.keyringAccount(accountId))
+    let mac = DeviceIdentity.ephemeral(), newMac = DeviceIdentity.ephemeral()
+    // A new Mac asks for the key with its name sealed to this phone (none in the clear).
+    let joined = try Vault.sealJoinProfile(DeviceProfile(name: "Air", platform: "mac"), accountId: accountId, from: "dev_new",
+                                           to: "dev_phone", encPublicKey: phone.device.encryption.publicKey)
+    let request: JSON = ["deviceId": "dev_new", "profile": .string(joined), "publicKey": .string(newMac.publicKey),
+                         "encPublicKey": .string(newMac.encPublicKey), "requestedAt": .number(Date().timeIntervalSince1970 * 1000)]
+    phone.route("GET /v1/vault", ["epoch": 1, "envelope": ["epoch": 1, "sealed": "x", "issuer": "dev_phone", "sig": "y"],
+                                  "hasRecovery": true, "requests": [request]])
+    phone.route("GET /v1/sync/pull", ["cursor": 0, "more": false, "records": []])
+    phone.route("PUT /v1/account/device-profile", [:])
+    let studio = try Vault.sealDeviceProfile(k, deviceId: "dev_mac", profile: DeviceProfile(name: "Studio", platform: "mac"))
+    phone.route("GET /v1/account", ["account": ["id": .string(accountId)], "devices": [
+        ["id": "dev_mac", "profile": JSON(studio.jsonValue), "publicKey": .string(mac.publicKey), "encPublicKey": .string(mac.encPublicKey)],
+        ["id": "dev_phone", "publicKey": .string(phone.device.publicKey), "encPublicKey": .string(phone.device.encPublicKey)],
+    ]])
+    await phone.sync.accountChanged()
+    await phone.sync.syncNow()
+    #expect(phone.facade.state == .ready)
+    #expect(phone.facade.approvals.map(\.name) == ["Air"])
+    #expect(phone.vault.profile(of: ["id": "dev_mac", "profile": JSON(studio.jsonValue)])?.name == "Studio")
+    // This phone stores its own name sealed: Melon Cloud gets ciphertext the keyring opens.
+    await phone.eventually { !phone.seen("PUT", "/v1/account/device-profile").isEmpty }
+    let body = try #require(phone.seen("PUT", "/v1/account/device-profile").last?.body)
+    let sealedMine = try #require(body["profile"])
+    let mine = try #require(Vault.openDeviceProfile(k, deviceId: "dev_phone", sealed: sealedMine.vaultValue))
+    #expect(mine.platform == "ios" && !mine.name.isEmpty)
+    #expect(!body.text.contains(mine.name))
+    // Not sent again for the same epoch and name.
+    await phone.vault.publishProfile(k)
+    #expect(phone.seen("PUT", "/v1/account/device-profile").count == 1)
+}
+
+@MainActor @Test func keyRequestSealsTheNameToEachOtherDevice() async throws {
+    let phone = Phone("vault-join.test")
+    defer { phone.finish() }
+    let mac = DeviceIdentity.ephemeral()
+    phone.route("GET /v1/vault", ["epoch": 1, "envelope": .null, "hasRecovery": true, "requests": []])
+    phone.route("POST /v1/vault/request", ["deviceId": "dev_phone", "requestedAt": .number(Date().timeIntervalSince1970 * 1000)])
+    phone.route("GET /v1/account", ["account": ["id": .string(accountId)], "devices": [
+        ["id": "dev_mac", "publicKey": .string(mac.publicKey), "encPublicKey": .string(mac.encPublicKey)],
+        ["id": "dev_phone", "publicKey": .string(phone.device.publicKey), "encPublicKey": .string(phone.device.encPublicKey)],
+        ["id": "dev_nokey", "publicKey": "abc"],
+    ]])
+    await phone.sync.accountChanged()
+    await phone.sync.syncNow()
+    let body = try #require(phone.seen("POST", "/v1/vault/request").last?.body)
+    let profiles = try #require(body["profiles"]?.object)
+    #expect(Set(profiles.keys) == ["dev_mac"], "to every other device with an encryption key, not to itself")
+    let toMac = try #require(profiles["dev_mac"]?.string)
+    let p = try #require(Vault.openJoinProfile(toMac, encPrivateKey: mac.encryption, accountId: accountId, from: "dev_phone", to: "dev_mac"))
+    #expect(p.platform == "ios")
+    #expect(!body.text.contains(p.name))
+}

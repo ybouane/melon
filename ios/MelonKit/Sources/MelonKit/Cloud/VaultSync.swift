@@ -112,26 +112,41 @@ struct VaultEnvelope: Equatable, Sendable {
     var bareJSON: JSON { ["sealed": .string(sealed), "issuer": .string(issuer), "sig": .string(sig)] }
 }
 
-/// `KeyRequest = { deviceId, name, platform, publicKey, encPublicKey, requestedAt }`.
+/// `KeyRequest = { deviceId, profile, publicKey, encPublicKey, requestedAt }` (+ `name`/`platform` from older builds).
 struct VaultKeyRequest: Equatable, Sendable {
     static let ttl: TimeInterval = 15 * 60
+    static let unnamed = "A new device"
 
     var deviceId: String
+    /// From the sealed `profile` once opened (§3a), else a plaintext name an older build sent, else `unnamed`.
     var name: String
     var platform: String
     var publicKey: String?
     var encPublicKey: String?
     /// Unix milliseconds.
     var requestedAt: Double
+    /// The requester's name and platform, HPKE-sealed by it to this device.
+    var profile: String?
 
     init?(_ j: JSON) {
         guard let id = j["deviceId"]?.string else { return nil }
         deviceId = id
-        name = j["name"]?.string ?? "Device"
+        name = j["name"]?.string ?? Self.unnamed
         platform = j["platform"]?.string ?? ""
         publicKey = j["publicKey"]?.string
         encPublicKey = j["encPublicKey"]?.string
         requestedAt = j["requestedAt"]?.number ?? 0
+        profile = j["profile"]?.string
+    }
+
+    /// With the name and platform from the profile sealed to this device (`to`), when it opens.
+    func opened(accountId: String, to: String, encryption: Curve25519.KeyAgreement.PrivateKey) -> VaultKeyRequest {
+        guard let profile, let p = Vault.openJoinProfile(profile, encPrivateKey: encryption, accountId: accountId, from: deviceId, to: to)
+        else { return self }
+        var out = self
+        out.name = p.name
+        out.platform = p.platform
+        return out
     }
 
     var expiresAt: Date { Date(timeIntervalSince1970: requestedAt / 1000 + Self.ttl) }
