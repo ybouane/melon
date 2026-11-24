@@ -62,7 +62,9 @@ export type ThreadAction =
   | { kind: "live"; frame: ThreadLiveFrame }
   | { kind: "items"; items: ThreadItem[] }
   | { kind: "history"; turns: ThreadTurn[]; items: ThreadItem[]; requests?: ThreadRequest[]; cursor: string | null }
-  | { kind: "draft"; draft: ViewDraft | null };
+  | { kind: "draft"; draft: ViewDraft | null }
+  /** A kept copy of the view (threadCache.ts), shown until the subscription brings it up to date. */
+  | { kind: "restore"; state: ThreadState };
 
 const byId = <T, K extends keyof T>(list: T[] | undefined, key: K): Record<string, T> => {
   const out: Record<string, T> = {};
@@ -196,6 +198,9 @@ export function reduceThread(state: ThreadState, action: ThreadAction): ThreadSt
       for (const r of action.requests ?? []) requests[r.requestId] ??= r;
       return { ...state, turns, items, requests, historyCursor: action.cursor };
     }
+    case "restore":
+      // Only over an empty view: whatever the Core already sent is newer.
+      return state.seq ? state : action.state;
     case "draft":
       // Older revs (a late snapshot, a replayed event) never undo a newer draft.
       if (action.draft && state.draft && action.draft.rev < state.draft.rev) return state;

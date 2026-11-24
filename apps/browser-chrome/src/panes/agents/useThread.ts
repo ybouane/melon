@@ -12,6 +12,7 @@ import type { MelonClient } from "@melon/client";
 import type { AgentRunId } from "@melon/types";
 import { emptyThreadState, isUnknownMethod, reduceThread, type ThreadState } from "./threadClient.js";
 import { newCommandId, type ThreadItem, type ThreadSubscribeResult } from "./threadTypes.js";
+import { dropCachedThread, loadCachedThread, saveCachedThread } from "./threadCache.js";
 
 /** Whether this Core speaks v2, learned once per page. */
 let v2Known: boolean | null = null;
@@ -46,6 +47,8 @@ export interface ThreadSubscription {
   loadEarlier: () => void;
   /** A page of older turns is on its way. */
   loadingEarlier: boolean;
+  /** What shows is the copy kept from last time; the Core hasn't brought it up to date yet. */
+  cached: boolean;
 }
 
 export function useThreadSubscription(
@@ -65,6 +68,9 @@ export function useThreadSubscription(
   const [status, setStatus] = useState<ThreadSubscription["status"]>(threadId ? "loading" : "idle");
   const [error, setError] = useState<string | null>(null);
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The view started from the kept copy (threadCache.ts). */
+  const restored = useRef(false);
+  const [cached, setCached] = useState(false);
   const attempts = useRef(0);
   const clearRetry = (): void => {
     if (retryTimer.current) clearTimeout(retryTimer.current);
@@ -88,6 +94,7 @@ export function useThreadSubscription(
         dispatch({ kind: "subscribe", result: result as never });
         ready.current = true;
         attempts.current = 0;
+        setCached(false);
         setStatus("live");
         setError(null);
         // A replay doesn't carry the shared draft: ask for it (a snapshot has it).
@@ -113,7 +120,7 @@ export function useThreadSubscription(
         setStatus(ready.current ? "live" : "error");
         const wait = Math.min(15_000, 800 * 2 ** attempts.current++);
         retryTimer.current = setTimeout(() => {
-          if (threadRef.current === id) void subscribe(ready.current ? seqRef.current : undefined);
+          if (threadRef.current === id) void subscribe(ready.current || restored.current ? seqRef.current : undefined);
         }, wait);
       }
     },
@@ -132,9 +139,22 @@ export function useThreadSubscription(
     attempts.current = 0;
     setError(null);
     setStatus(threadId ? "loading" : "idle");
+    restored.current = false;
+    setCached(false);
     if (!threadId) return;
-    void subscribe();
+    // Paint the copy kept from last time (if any) at once, then ask only for what changed since it.
+    let gone = false;
+    void (v2Known === false ? Promise.resolve(null) : loadCachedThread(threadId)).then((kept) => {
+      if (gone || threadRef.current !== threadId || ready.current) return;
+      if (kept && kept.thread?.threadId === threadId) {
+        dispatch({ kind: "restore", state: kept });
+        restored.current = true;
+        setCached(true);
+        void subscribe(kept.seq);
+      } else void subscribe();
+    });
     return () => {
+      gone = true;
       clearRetry();
       if (v2Known)
         void client.call("agents.unsubscribe", { threadId: threadId as AgentRunId, subscriberId: sub }).catch(() => {});
@@ -171,15 +191,42 @@ export function useThreadSubscription(
     return () => offs.forEach((off) => off());
   }, [client, subscribe]);
 
+  // Keep the view for next time: shortly after it settles, when the tab goes to the back, and when it switches thread.
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const keep = useCallback((id: string | null) => {
+    const s = stateRef.current;
+    if (!id || !ready.current || s.thread?.threadId !== id) return;
+    if (s.deleted) void dropCachedThread(id);
+    else void saveCachedThread(id, s);
+  }, []);
+  useEffect(() => {
+    if (mode !== "v2" || status !== "live" || !threadId) return;
+    const t = setTimeout(() => keep(threadId), 1500);
+    return () => clearTimeout(t);
+  }, [state, mode, status, threadId, keep]);
+  useEffect(() => {
+    const onHide = (): void => {
+      if (document.visibilityState === "hidden") keep(threadRef.current);
+    };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", onHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", onHide);
+      keep(threadId);
+    };
+  }, [threadId, keep]);
+
   // Back online, or back to the front: replay what was missed.
   const wasConnected = useRef(connected);
   useEffect(() => {
-    if (connected && !wasConnected.current && threadRef.current) void subscribe(ready.current ? seqRef.current : undefined);
+    if (connected && !wasConnected.current && threadRef.current) void subscribe(ready.current || restored.current ? seqRef.current : undefined);
     wasConnected.current = connected;
   }, [connected, subscribe]);
   useEffect(() => {
     const onFront = (): void => {
-      if (document.visibilityState === "visible" && threadRef.current) void subscribe(ready.current ? seqRef.current : undefined);
+      if (document.visibilityState === "visible" && threadRef.current) void subscribe(ready.current || restored.current ? seqRef.current : undefined);
     };
     document.addEventListener("visibilitychange", onFront);
     return () => document.removeEventListener("visibilitychange", onFront);
@@ -275,7 +322,7 @@ export function useThreadSubscription(
 
   const retry = useCallback(() => {
     attempts.current = 0;
-    void subscribe(ready.current ? seqRef.current : undefined);
+    void subscribe(ready.current || restored.current ? seqRef.current : undefined);
   }, [subscribe]);
 
   return {
@@ -287,5 +334,6 @@ export function useThreadSubscription(
     subscribeOutput,
     loadEarlier,
     loadingEarlier,
+    cached,
   };
 }

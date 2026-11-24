@@ -1668,6 +1668,10 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         retryBanner(thread.live),
         usageLimitBanner(plan),
         hadLink && !connected ? { key: "link", tone: "info" as const, busy: true, title: "Reconnecting to Melon…", detail: "The agent keeps working; this view catches up when the link is back." } : null,
+        // The copy kept from last time is showing and the Core can't be reached to bring it up to date.
+        v2 && sub.cached && sub.status === "error" && connected
+          ? { key: "cached", tone: "info" as const, busy: true, title: "Showing this conversation as you last saw it", detail: `It isn't up to date yet: ${sub.error ?? "the session couldn't be reached"}. Melon keeps trying.` }
+          : null,
       ].filter((b): b is Banner => b != null);
   // Pick up what other sessions reported: when a turn here ends and when this tab comes to the front (at most every 30s).
   // Only the plan windows are merged in, so detected model lists stay as they are.
