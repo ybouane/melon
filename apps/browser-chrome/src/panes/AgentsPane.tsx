@@ -3070,6 +3070,8 @@ const CSS = `
 .ag-send:active:not(:disabled){transform:scale(.92)}
 .ag-send:disabled{background:var(--bg-active);color:var(--text-faint)}
 .ag-send--queue{margin-right:6px}
+.ag-send>span{display:flex;align-items:center;justify-content:center;width:100%;height:100%;line-height:0}
+.ag-send svg{display:block}
 .ag-queue{list-style:none;margin:0 0 6px;padding:0;display:flex;flex-direction:column;gap:4px}
 .ag-queue__item{display:flex;align-items:center;gap:8px;padding:5px 6px 5px 10px;border-radius:8px;background:var(--bg-hover);font-size:12.5px;min-width:0}
 .ag-queue__label{font-size:11.5px;font-weight:600;color:var(--text-faint);flex:none}
