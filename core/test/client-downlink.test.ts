@@ -11,7 +11,7 @@ import { MelonClient } from "../../packages/client/src/client.js";
 test("a silent event downlink is replaced, and listeners hear the drop and the return", async () => {
   let opened = 0;
   const server = http.createServer((req, res) => {
-    if (req.url !== "/__melon/events") return void res.end();
+    if (req.url?.split("?")[0] !== "/__melon/events") return void res.end(); // `?sub=<id>` names the downlink
     opened++;
     res.writeHead(200, { "content-type": "application/x-ndjson" });
     res.write("\n");

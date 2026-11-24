@@ -359,7 +359,7 @@ test("schema v3 → v4: existing devices are kept (marked legacy), bearer tables
     INSERT INTO devices VALUES('d1','Old Mac','${generateEd25519().publicKey}','["*"]',1,1,NULL,NULL);`);
   old.close();
   const db = openDb(h);
-  assert.equal(db.prepare("SELECT value FROM meta WHERE key='schema'").get().value, "5");
+  assert.equal(db.prepare("SELECT value FROM meta WHERE key='schema'").get().value, "6");
   assert.equal(db.prepare("SELECT approved_by FROM devices WHERE id='d1'").get().approved_by, "legacy");
   assert.equal(db.prepare("SELECT basis FROM devices WHERE id='d1'").get().basis, "grant");
   assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE name IN ('sessions','pairing_tokens')").all().length, 0);

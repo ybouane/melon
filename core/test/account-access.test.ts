@@ -286,7 +286,7 @@ test("schema v4 → v5: SSH-enrolled rows become ssh (proven now), everything el
   const t0 = Date.now();
   const db = openDb(h);
   const row = (id: string) => db.prepare("SELECT * FROM devices WHERE id=?").get(id);
-  assert.equal(db.prepare("SELECT value FROM meta WHERE key='schema'").get().value, "5");
+  assert.equal(db.prepare("SELECT value FROM meta WHERE key='schema'").get().value, "6");
   assert.equal(row("mac").basis, "ssh");
   assert.ok(row("mac").ssh_proven_at >= t0);
   assert.equal(row("qr-phone").basis, "grant", "a phone enrolled from a shell's QR can't refresh over SSH");

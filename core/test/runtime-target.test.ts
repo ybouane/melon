@@ -109,7 +109,7 @@ test("node:sqlite store: undefined binds as NULL, rows are plain objects, transa
   db.close();
   // Reopening runs the migrations again as a no-op.
   const again = openDb(h);
-  assert.equal(again.prepare("SELECT value FROM meta WHERE key='schema'").get().value, "5");
+  assert.equal(again.prepare("SELECT value FROM meta WHERE key='schema'").get().value, "6");
   again.close();
   openSqlite(":memory:").close();
 });

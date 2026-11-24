@@ -4,7 +4,7 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { AgentEvent, AgentRun, PlatformInfo } from "@melon/types";
+import type { AgentEvent, AgentRun, PlatformInfo, ThreadSubscribeResult, WaitResult } from "@melon/types";
 import { EventBus } from "../src/bus.js";
 import { loadConfig } from "../src/config.js";
 import { createContext } from "../src/ctx.js";
@@ -205,3 +205,40 @@ for (const [harness, model] of [
     await router.dispatch("agents.interrupt", { runId: second.id });
   });
 }
+
+// WP2: the native Claude runtime through the thread store (real turn ids, live Bash output, steer confirmation).
+test("claude (native runtime): prompt-uuid turn ids, live Bash output, a steer delivered into the running turn", { skip: !live, timeout: 180_000 }, async () => {
+  const { ctx, router } = await startCore();
+  const repo = await mkdtemp(join(tmpdir(), "melon-live-native-"));
+  const space = await router.dispatch("spaces.create", { name: "native", folder: { path: repo } });
+  const chunks: string[] = [];
+  ctx.bus.subscribe((e, p) => {
+    if (e === "agent.commandOutput") chunks.push((p as { chunk: { chunk: string } }).chunk.chunk);
+  });
+  const run = (await router.dispatch("agents.start", {
+    spaceId: space.id,
+    model: CLAUDE_MODEL,
+    request: { cwd: repo, prompt: "Run this exact bash command (one Bash call): `for i in 1 2 3 4 5 6; do echo n$i; sleep 1; done` then reply DONE.", extra: { permissionMode: "bypassPermissions", effort: "low" } },
+  })) as AgentRun;
+  const snap = async () => (await router.dispatch("agents.subscribe", { threadId: run.id })) as Extract<ThreadSubscribeResult, { kind: "snapshot" }>;
+  // Steer while the command runs.
+  await until(() => chunks.join("").includes("n2"), 120_000);
+  const s = await snap();
+  const turnId = s.thread.activeTurnId!;
+  await router.dispatch("agents.dispatch", { commandId: `steer-${Date.now()}`, threadId: run.id, text: "Also end your reply with the word BANANA.", mode: "steer", targetTurnId: turnId });
+  const w = (await router.dispatch("agents.wait", { threadId: run.id, turnId, until: "settled", timeoutMs: 45_000 })) as WaitResult;
+  assert.equal(w.status, "completed");
+  const done = await snap();
+  const turn = done.turns.find((t) => t.turnId === turnId)!;
+  assert.deepEqual(turn.providerTurnIds, [turn.promptUuid], "Claude's provider turn id is the prompt uuid Melon set");
+  assert.equal(turn.steers[0]?.status, "delivered");
+  assert.match(w.lastAssistantText ?? "", /BANANA/);
+  const cmd = done.items.find((i) => i.type === "command_execution")!;
+  assert.equal(cmd.status, "completed");
+  assert.equal(cmd.payload.exitCode, 0);
+  assert.match(cmd.payload.output ?? "", /n6/);
+  assert.ok(chunks.join("").includes("n3"), "Bash output streamed before the tool result");
+  assert.equal(done.thread.nativeRef?.strength, "strong");
+  assert.ok(done.thread.context?.tokens, "context meter filled");
+  await router.dispatch("agents.interrupt", { runId: run.id });
+});
