@@ -344,6 +344,7 @@ private struct BrowserControlsPopover: View {
 @available(macOS 15.4, *)
 private struct PermissionSettingsSection: View {
     @ObservedObject var browser: BrowserModel
+    @ObservedObject private var perms = PermissionStore.shared
     let tabId: UUID
     @State private var states: [String: String] = [:]
     @State private var showAll = false
@@ -376,11 +377,22 @@ private struct PermissionSettingsSection: View {
             }
             .buttonStyle(.plain)
             .accessibilityValue(showAll ? "expanded" : "collapsed")
-            .onAppear { states = EngineBridge.shared.engine?.permissionStates?(forView: view, url: url) ?? [:] }
+            .onAppear { reload(view, url) }
+            // The menu stays open across a decision made in its banner, and the page may navigate under it: read the
+            // Space's settings again then, or a just-allowed permission kept showing "Ask".
+            .onChange(of: perms.decisions) { _, _ in
+                reload(view, url)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { reload(view, url) }
+            }
+            .onChange(of: url) { _, u in reload(view, u) }
             ForEach(shown, id: \.self) { key in row(key: key, url: url, view: view) }
                 .transition(.opacity)
             Color.clear.frame(height: shown.isEmpty ? 0 : 4)
         }
+    }
+
+    private func reload(_ view: NSView, _ url: String) {
+        states = EngineBridge.shared.engine?.permissionStates?(forView: view, url: url) ?? [:]
     }
 
     private func set(_ key: String, _ state: String, _ view: NSView, _ url: String) {

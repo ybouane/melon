@@ -22,6 +22,8 @@ final class PermissionStore: ObservableObject {
     /// on screen: the focused tab of a visible, unminimized window of a visible app. Chrome holds a hidden tab's request
     /// the same way, until the tab is shown again.
     @Published private(set) var pending: Pending?
+    /// Bumped on each Allow/Block, so the per-site lists showing a decided state read it again.
+    @Published private(set) var decisions = 0
 
     private struct Request {
         let id: String, origin: String, kinds: [String]
@@ -63,6 +65,7 @@ final class PermissionStore: ObservableObject {
         guard let p = pending else { return }
         EngineBridge.shared.engine?.respondToPermission?(p.id, allow: allow)
         requests.removeAll { $0.id == p.id }
+        decisions += 1
         refresh()
         if allow, p.kinds.contains(where: { $0.lowercased().contains("notification") }) { Self.checkSystemNotifications(for: p.origin) }
     }
