@@ -65,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Diagnostics.shared.start()   // first, so the log file catches everything after it
+        TestKeys.startIfAsked()
         // Load the Chromium engine framework (if embedded) BEFORE anything touches EngineBridge.
         // The shell links against NOTHING from the framework — it looks the principal class up via
         // NSClassFromString("MelonEngine") — so the dylib must be loaded into the process first.
