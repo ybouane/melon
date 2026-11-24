@@ -6,6 +6,8 @@
  */
 import type {
   ActivitySnapshot,
+  AgentDefaults,
+  AgentDraft,
   AgentEvent,
   AgentRequest,
   AgentRun,
@@ -20,6 +22,7 @@ import type {
   Thread,
   ThreadHistoryPage,
   ThreadId,
+  SetDraftResult,
   ThreadSubscribeResult,
   ThreadSummary,
   WaitResult,
@@ -291,12 +294,25 @@ export interface RpcMethods {
   "agents.subscribe": { params: { threadId: ThreadId; afterSeq?: number; subscriberId?: string }; result: ThreadSubscribeResult };
   "agents.unsubscribe": { params: { threadId: ThreadId; subscriberId?: string }; result: void };
   /** The shell stream: thread summaries of a Space (or every Space), then `agent.shell` events as they change. */
-  "agents.subscribeSpace": { params: { spaceId?: SpaceId; subscriberId?: string }; result: { threads: ThreadSummary[] } };
+  "agents.subscribeSpace": {
+    params: { spaceId?: SpaceId; subscriberId?: string };
+    /** `defaults`: the new-thread defaults (= `agents.defaults`), absent from older Cores. */
+    result: { threads: ThreadSummary[]; defaults?: AgentDefaults };
+  };
   "agents.unsubscribeSpace": { params: { spaceId?: SpaceId; subscriberId?: string }; result: void };
   "agents.thread": { params: { threadId: ThreadId }; result: Thread };
   "agents.threads": { params: { spaceId?: SpaceId; includeArchived?: boolean }; result: Thread[] };
-  /** Older turns (T3 paging: 10 user turns per page). `before` = the snapshot's or the last page's cursor. */
+  /** Older history (T3 paging): at most `maxTurns` turns (default 10, max 50), ~200 items and ~512 KB per page; a
+   *  bigger turn comes in parts. `before` = the snapshot's `historyCursor` or the last page's `cursor` (opaque). */
   "agents.historyPage": { params: { threadId: ThreadId; before?: string; maxTurns?: number }; result: ThreadHistoryPage };
+  /** The thread's shared composer draft; null when there is none. */
+  "agents.draft": { params: { threadId: ThreadId }; result: AgentDraft | null };
+  /** Save the draft, compare-and-set: written only when `baseRev` is the current rev (or 0 and there is no draft text);
+   *  otherwise `{conflict, current}` and nothing changes. Empty text clears it. Then `agent.draft` to the thread's
+   *  subscribers. A sent prompt (`agents.dispatch`, `agents.sendMessage`) clears the draft (rev + 1). */
+  "agents.setDraft": { params: { threadId: ThreadId; text: string; baseRev: number; deviceId: string }; result: SetDraftResult };
+  /** The last model/effort used per provider (updated on configure and dispatch): the default for new threads. */
+  "agents.defaults": { params: Record<string, never>; result: AgentDefaults };
   /** All items of one turn (or a subagent's children), or just `itemIds` of it (a stream gap refetch). */
   "agents.items": { params: { threadId: ThreadId; turnId: string; parentItemId?: string; itemIds?: string[] }; result: Item[] };
   /** Send a message (§12.1): auto | start | queue | steer | restart | defer. */

@@ -548,8 +548,10 @@ export interface ThreadSnapshot {
   live: ThreadLive | null;
   /** Queued turns in delivery order. */
   queue: Turn[];
-  /** Pass to `agents.historyPage` for older turns; null = this is everything. */
+  /** Pass to `agents.historyPage` for older history; null = this is everything. Opaque. */
   historyCursor: string | null;
+  /** The thread's shared composer draft (null = none). Absent from older Cores. */
+  draft?: AgentDraft | null;
 }
 
 export interface ThreadReplay {
@@ -563,12 +565,43 @@ export interface ThreadReplay {
 
 export type ThreadSubscribeResult = ThreadSnapshot | ThreadReplay;
 
+/**
+ * A page of older history. Pages are bounded by turns, items and bytes, so a turn too big for one page comes in parts:
+ * the oldest turn of a page may then carry only its newest items (plus its user message), and the next page carries
+ * the rest of it. Merge by id.
+ */
 export interface ThreadHistoryPage {
   turns: Turn[];
   items: Item[];
   requests: ThreadRequest[];
+  /** Pass as `before` for the page before this one; null = nothing older. Opaque. */
   cursor: string | null;
 }
+
+// ── composer drafts and new-thread defaults ───────────────────────────────────────────────────────────────────────
+
+/** A thread's composer draft, shared across devices (`agents.draft` / `agents.setDraft`, event `agent.draft`). */
+export interface AgentDraft {
+  /** The composer's text (markdown). "" only in `agent.draft` events: the draft was cleared. */
+  text: string;
+  /** Bumped on every change (compare-and-set base for `agents.setDraft`). */
+  rev: number;
+  /** Who wrote it last ("core" when a sent prompt cleared it). */
+  deviceId: string;
+  updatedAt: number;
+}
+
+/** `agents.setDraft`: the new rev, or a conflict (the draft changed since `baseRev`; nothing was written). */
+export type SetDraftResult = { rev: number } | { conflict: true; current: AgentDraft | null };
+
+/** The last model and effort used with a provider: the default for its new threads. */
+export interface ProviderDefaults {
+  model?: string;
+  effort?: string;
+}
+
+/** `agents.defaults` (and event `agent.defaults`): per provider. */
+export type AgentDefaults = Partial<Record<ThreadProvider, ProviderDefaults>>;
 
 export type WaitUntil = "settled" | "needs_input" | "any";
 

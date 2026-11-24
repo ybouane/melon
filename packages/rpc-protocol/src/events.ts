@@ -5,6 +5,7 @@
 import type { DiscoveryStatusInfo, PairingRequest, SignedServerEndpoint, SpaceConnection, TunnelStatusInfo } from "./remote.js";
 import type {
   ActivitySnapshot,
+  AgentDefaults,
   AgentEvent,
   AgentRun,
   CommandOutputChunk,
@@ -77,6 +78,10 @@ export interface CoreEvents {
   "agent.commandOutput": { threadId: string; chunk: CommandOutputChunk };
   /** A thread summary changed (the shell stream): only to `agents.subscribeSpace` subscribers of its Space. */
   "agent.shell": { summary: ThreadSummary };
+  /** A thread's shared composer draft changed (`text: ""` = cleared): only to the thread's subscribers. */
+  "agent.draft": { threadId: string; text: string; rev: number; deviceId: string; updatedAt: number };
+  /** The new-thread defaults (last model/effort per provider) changed: the whole map. */
+  "agent.defaults": { defaults: AgentDefaults };
   /** The subscription fell too far behind and was dropped: resubscribe (a snapshot follows). */
   "agent.resync": { threadId: string; reason: "resync_required" };
   /** The provider folders changed (a session started, grew or was renamed outside Melon): re-ask "Earlier sessions"
