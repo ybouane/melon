@@ -106,6 +106,16 @@ public final class AgentThreadClient {
 
     private enum Buffered { case event(Int, AgentThreadEvent), live(AgentLiveFrame) }
 
+    /// Live events are applied at most this often (a burst of `item.append` frames lands as one change, so the view
+    /// re-renders once per batch instead of once per frame). The first event after a quiet spell applies at once.
+    @ObservationIgnored public var coalesceInterval: Duration = .milliseconds(33)
+    /// Received while subscribed, waiting for the next batch.
+    @ObservationIgnored private var pending: [Buffered] = []
+    @ObservationIgnored private var flushTask: Task<Void, Never>?
+    @ObservationIgnored private var lastFlush: ContinuousClock.Instant?
+    /// How many batches were applied (tests, measurements).
+    @ObservationIgnored public private(set) var batches = 0
+
     public init(session: RemoteSession, threadId: String, drafts: AgentDraftStore = AgentDraftStore()) {
         self.session = session
         self.threadId = threadId
@@ -137,6 +147,7 @@ public final class AgentThreadClient {
 
     public func stop() {
         started = false
+        flushPending()
         listener?.cancel()
         listener = nil
         retryTask?.cancel()
@@ -153,6 +164,7 @@ public final class AgentThreadClient {
     func subscribe(after: Int?, method: String = "agents.subscribe") async {
         if subscribing { again = .some(after); return }
         subscribing = true
+        flushPending()
         ready = false
         defer { subscribing = false }
         var p: [String: JSON] = ["threadId": .string(threadId)]
@@ -214,13 +226,12 @@ public final class AgentThreadClient {
             let seq = e.payload["seq"]?.int ?? ev["seq"]?.int ?? 0
             let event = AgentThreadEvent(json: ev)
             if !ready { buffer.append(.event(seq, event)); trimBuffer(); return }
-            state.apply(event, seq: seq)
+            enqueue(.event(seq, event))
         case "agent.live":
             guard e.payload["threadId"]?.string == threadId, let f = e.payload["frame"] else { return }
             let frame = AgentLiveFrame(json: f)
             if !ready { buffer.append(.live(frame)); trimBuffer(); return }
-            state.apply(frame)
-            if !state.stale.isEmpty { refetchStale() }
+            enqueue(.live(frame))
         case "agent.draft":
             guard e.payload["threadId"]?.string == threadId, mode == .v2 else { return }
             draft.receive(text: e.payload["text"]?.string ?? "", rev: e.payload["rev"]?.int ?? 0)
@@ -235,6 +246,39 @@ public final class AgentThreadClient {
         default:
             break
         }
+    }
+
+    /// Hold a live event for the next batch (or apply it now when nothing was applied for a while).
+    private func enqueue(_ b: Buffered) {
+        pending.append(b)
+        guard flushTask == nil else { return }
+        let clock = ContinuousClock()
+        let wait = lastFlush.map { coalesceInterval - (clock.now - $0) } ?? .zero
+        if wait <= .zero { flushPending(); return }
+        flushTask = Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled else { return }
+            self?.flushTask = nil
+            self?.flushPending()
+        }
+    }
+
+    /// Apply what's waiting, in arrival order, as one change.
+    func flushPending() {
+        flushTask?.cancel()
+        flushTask = nil
+        guard !pending.isEmpty else { return }
+        let batch = pending
+        pending = []
+        lastFlush = ContinuousClock().now
+        batches += 1
+        for b in batch {
+            switch b {
+            case .event(let seq, let e): state.apply(e, seq: seq)
+            case .live(let f): state.apply(f)
+            }
+        }
+        if !state.stale.isEmpty { refetchStale() }
     }
 
     /// The Core bounds what it buffers for a slow client; so does the phone while a subscribe is on its way.

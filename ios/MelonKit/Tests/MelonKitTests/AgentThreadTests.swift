@@ -502,3 +502,101 @@ private func item(_ id: String, _ type: String, status: String = "completed", tu
     let texts = rows.compactMap { r -> String? in if case .assistant(_, let t, _) = r.kind { t } else { nil } }
     #expect(texts == ["Second try"])
 }
+
+// MARK: - Streaming in batches
+
+@MainActor @Test func aBurstOfStreamedFramesLandsAsOneBatchInOrder() async {
+    let core = FakeCore()
+    core.handler = { _, method, _ in
+        guard method == "agents.subscribe" else { return .null }
+        return snapshot(turns: [turnJSON("t1", 1, status: "running")],
+                        items: [itemJSON("a1", turn: "t1", 0, type: "assistant_message", status: "running", streaming: true, payload: ["text": ""])])
+    }
+    let client = AgentThreadClient(session: core, threadId: "th1")
+    client.coalesceInterval = .milliseconds(200)
+    await client.start()
+    // The first frame after a quiet spell applies at once.
+    core.emit("agent.live", ["threadId": "th1", "frame": ["type": "item.append", "itemId": "a1", "from": 0, "text": "a", "kind": "text"]])
+    await until("the first frame") { client.state.itemText("a1") == "a" }
+    let batchesAfterFirst = client.batches
+    let revision = client.state.revision
+    // The rest of the burst waits for the next batch, then applies together, in order.
+    var text = "a"
+    for i in 1..<40 {
+        let piece = String(UnicodeScalar(UInt8(97 + i % 26)))
+        core.emit("agent.live", ["threadId": "th1", "frame": ["type": "item.append", "itemId": "a1", "from": .number(Double(text.utf16.count)), "text": .string(piece), "kind": "text"]])
+        text += piece
+    }
+    // A committed event in the middle of the burst keeps its place.
+    core.emit("agent.thread", ["threadId": "th1", "seq": 11, "event": ev(11, ["type": "turn.upserted", "turn": turnJSON("t1", 1, status: "running", text: "Fix it now")])])
+    try? await Task.sleep(for: .milliseconds(60))
+    #expect(client.state.revision == revision, "nothing applied before the batch is due")
+    await until("the batch") { client.state.itemText("a1") == text && client.state.seq == 11 }
+    #expect(client.batches == batchesAfterFirst + 1)
+    #expect(client.state.turns["t1"]?.text == "Fix it now")
+    client.stop()
+}
+
+// MARK: - Following the newest content
+
+@Test func followingScrollsBackToTheEndWhenContentGrows() {
+    var f = AgentScrollFollow()
+    #expect(f.geometry(offset: 0, distance: 0) == .none)
+    // A streamed line, a new turn taller than the screen, the keyboard: all scroll back while following.
+    #expect(f.geometry(offset: 0, distance: 40) == .scrollToEnd)
+    #expect(f.geometry(offset: 0, distance: 900) == .scrollToEnd)
+    #expect(f.following)
+    #expect(f.geometry(offset: 900, distance: 0) == .none)
+}
+
+@Test func scrollingUpLetsGoAndContentDoesNotTakeHoldAgain() {
+    var f = AgentScrollFollow()
+    _ = f.geometry(offset: 1000, distance: 0)
+    f.userBegan()
+    _ = f.geometry(offset: 990, distance: 10)
+    _ = f.geometry(offset: 900, distance: 100)
+    #expect(!f.following)
+    #expect(f.userEnded(distance: 100) == .none)
+    // Output keeps arriving below while reading: no scrolling.
+    #expect(f.geometry(offset: 900, distance: 300) == .none)
+    #expect(f.geometry(offset: 900, distance: 600) == .none)
+    #expect(!f.following)
+}
+
+@Test func contentGrowingUnderAStillFingerKeepsFollowingAndCatchesUpOnRelease() {
+    var f = AgentScrollFollow()
+    _ = f.geometry(offset: 1000, distance: 0)
+    f.userBegan()
+    // The finger holds still while a big batch lands: not a scroll up.
+    #expect(f.geometry(offset: 1000, distance: 400) == .none)
+    #expect(f.following)
+    #expect(f.userEnded(distance: 400) == .scrollToEnd)
+}
+
+@Test func scrollingBackToTheEndTakesHoldAgain() {
+    var f = AgentScrollFollow()
+    _ = f.geometry(offset: 1000, distance: 0)
+    f.userBegan()
+    _ = f.geometry(offset: 500, distance: 500)
+    #expect(!f.following)
+    _ = f.geometry(offset: 990, distance: 10)
+    #expect(f.following)
+    #expect(f.userEnded(distance: 10) == .scrollToEnd)
+    // Rubber-banding past the end counts as the end.
+    f.userBegan()
+    _ = f.geometry(offset: 1020, distance: -20)
+    #expect(f.userEnded(distance: -20) == .none)
+    #expect(f.following)
+}
+
+@Test func theButtonAndSendingTakeHold() {
+    var f = AgentScrollFollow()
+    f.release()
+    #expect(!f.following)
+    #expect(f.jumpToEnd() == .scrollToEnd)
+    #expect(f.following)
+    // Not following, a short thread whose end is in view follows again.
+    f.release()
+    #expect(f.geometry(offset: 0, distance: -200) == .none)
+    #expect(f.following)
+}
