@@ -108,6 +108,7 @@ final class AppModel: ObservableObject {
                     await self?.refresh()
                     await self?.showPendingSshPasswords()
                     await PairingApprovals.showPending()   // deduplicated by request id across windows
+                    await McpPairingApprovals.showPending()
                 }
             }
         }
@@ -244,6 +245,15 @@ final class AppModel: ObservableObject {
             if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any], let id = obj["requestId"] as? String {
                 PairingApprovals.resolved(id)
             }
+        case "agentMcp.pairing":
+            // A melon-mcp bridge's first run: ask which access to give it (docs/AGENT-SESSIONS.md §14.3).
+            if let r = try? JSONDecoder().decode(McpPairingInfo.self, from: payload) { McpPairingApprovals.present(r) }
+        case "agentMcp.pairingResolved":
+            if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any], let id = obj["pairingId"] as? String {
+                McpPairingApprovals.resolved(id)
+            }
+        case "agentMcp.clientsChanged":
+            NotificationCenter.default.post(name: .melonMcpClientsChanged, object: nil)
         case "remote.server":
             NotificationCenter.default.post(name: .melonRemoteServer, object: nil)
         case "ssh.passwordRequest":

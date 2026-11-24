@@ -65,6 +65,7 @@ export async function boot(opts: BootOptions = {}): Promise<BootResult> {
   const router = new Router(buildModules(ctx, { runtime, client: supervisor, runtimeError }));
   router.interceptor = supervisor;
   runtime?.attachRouter(router);
+  ctx.runtime.mcp?.attach(router); // MCP tools call the agents RPCs as their client (docs/AGENT-SESSIONS.md §14)
 
   const server = opts.noLocalListener
     ? { port: 0, close: async () => {} }

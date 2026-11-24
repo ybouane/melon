@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 @MainActor
 enum SettingsDialog {
     enum Pane: String, CaseIterable, Identifiable {
-        case general, appearance, shortcuts, account, privacy, importing, connections, remoteAccess, about, advanced
+        case general, appearance, shortcuts, account, privacy, importing, connections, remoteAccess, agents, about, advanced
         var id: String { rawValue }
 
         var title: String {
@@ -21,6 +21,7 @@ enum SettingsDialog {
             case .importing: return "Import"
             case .connections: return "Connections"
             case .remoteAccess: return "Remote Access"
+            case .agents: return "Agents"
             case .about: return "About Melon"
             case .advanced: return "Advanced"
             }
@@ -36,6 +37,7 @@ enum SettingsDialog {
             case .importing: return "square.and.arrow.down.fill"
             case .connections: return "network"
             case .remoteAccess: return "lock.shield.fill"
+            case .agents: return "sparkles"
             case .about: return "info.circle.fill"
             case .advanced: return "slider.horizontal.3"
             }
@@ -51,6 +53,7 @@ enum SettingsDialog {
             case .importing: return Color(hex: 0xF5C47D)
             case .connections: return Color(hex: 0xA8A0F5)
             case .remoteAccess: return Color(hex: 0x8FC7E8)
+            case .agents: return Color(hex: 0xC7A0F0)
             case .about: return Color(hex: 0x8FD19E)
             case .advanced: return Color(hex: 0xB9B9C2)
             }
@@ -143,7 +146,7 @@ private struct SettingsDialogView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(on ? .isSelected : [])
-                if p == .shortcuts || p == .remoteAccess { Spacer().frame(height: 10) }
+                if p == .shortcuts || p == .agents { Spacer().frame(height: 10) }
             }
             Spacer()
             Text("Melon \(CloudConfig.appVersion)").font(.system(size: 10.5)).foregroundStyle(DialogTheme.label)
@@ -164,6 +167,7 @@ private struct SettingsDialogView: View {
         case .importing: ImportPane()
         case .connections: ConnectionsPane(close: close)
         case .remoteAccess: RemoteAccessPane()
+        case .agents: AgentsSettingsPane()
         case .about: AboutPane()
         case .advanced: AdvancedPane(close: close)
         }

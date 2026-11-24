@@ -6,6 +6,7 @@
  * one executable that carries its JS, the runtime and the target's ripgrep; no node_modules, no native addons.
  *   melon-service-<version>-<os>-<arch>.tar.gz  ->  melon-service-<version>/
  *       bin/melon-service            launcher (sh): sets MELON_CORE_BIN (+ lib/ on musl), execs libexec/melon-service
+ *       bin/melon-mcp                the MCP stdio bridge (sh): `melon-service mcp`
  *       libexec/melon-service        the compiled Core (darwin: signed, hardened runtime + JIT entitlements)
  *       lib/                         musl builds only: libstdc++ + libgcc_s (Alpine's base image has neither)
  *       LICENSE, NOTICE, manifest.json
@@ -16,6 +17,7 @@
  * `<arch>-node`, see core/src/remote/target.ts) and still what the Mac app bundles:
  *   melon-service-<version>-<os>-<arch>-node.tar.gz  ->  melon-service-<version>/
  *       bin/melon-service            launcher (sh) / bin/melon-service.cmd (Windows)
+ *       bin/melon-mcp                the MCP stdio bridge (sh / .cmd): `melon-service mcp`
  *       node/                     the Node.js runtime (Node 22 LTS by default, checksum-verified); musl builds also carry
  *                                 node/lib/ with libstdc++ + libgcc_s (Alpine's base image has neither)
  *       app/                      core dist + production node_modules (node-pty built for THIS target)
@@ -240,8 +242,18 @@ function writeLauncher(libDir, exec) {
   mkdirSync(join(stage, "bin"), { recursive: true });
   if (os === "windows") {
     writeFileSync(join(stage, "bin", "melon-service.cmd"), `@echo off\r\nset "MELON_CORE_BIN=%~f0"\r\n"%~dp0..\\node\\bin\\node.exe" "%~dp0..\\app\\dist\\cli.js" %*\r\n`);
+    writeFileSync(join(stage, "bin", "melon-mcp.cmd"), `@echo off\r\n"%~dp0melon-service.cmd" mcp %*\r\n`);
     return;
   }
+  // bin/melon-mcp: the MCP stdio bridge to this machine's Core (docs/AGENT-SESSIONS.md §14.1), what
+  // `claude mcp add melon -- …/bin/melon-mcp` and Codex's [mcp_servers.melon] run. Same runtime: `melon-service mcp`.
+  writeFileSync(join(stage, "bin", "melon-mcp"), `#!/bin/sh
+SELF="$0"
+while [ -h "$SELF" ]; do
+  D=$(cd "$(dirname "$SELF")" && pwd -P); L=$(readlink "$SELF"); case "$L" in /*) SELF="$L" ;; *) SELF="$D/$L" ;; esac
+done
+exec "$(cd "$(dirname "$SELF")" && pwd -P)/melon-service" mcp "$@"
+`, { mode: 0o755 });
   writeFileSync(join(stage, "bin", "melon-service"), `#!/bin/sh
 # Resolve symlinks so \`current/bin/melon-service\` finds its own install directory.
 SELF="$0"

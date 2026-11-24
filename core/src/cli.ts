@@ -11,6 +11,7 @@
  *   melon-service connect relay login|register|run|pair|status|logout|unregister   (Melon Cloud relay)
  *   melon-service update [--version V] [--channel C] [--check] | --from DIR [--allow-unsigned] | --rollback
  *   melon-service doctor [--json]      melon-service status [--json]      melon-service stop --only-ephemeral --launched-by ID
+ *   melon-service mcp [--client NAME]  (the MCP stdio bridge to this machine's Core, docs/AGENT-SESSIONS.md §14)
  */
 import { execFileSync } from "node:child_process";
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, statfsSync } from "node:fs";
@@ -138,6 +139,11 @@ const checkInstalled = async (root: string, dir: string): Promise<string | null>
 
 async function main(): Promise<number> {
   restoreLibraryPath();
+  // The MCP stdio bridge (docs/AGENT-SESSIONS.md §14.1): stdout is the protocol, so nothing else may print first.
+  if (process.argv[2] === "mcp") {
+    await (await import("./agents/mcp/bridge.js")).runBridge(process.argv.slice(3));
+    return 0;
+  }
   const args = parse(process.argv.slice(2));
   const cmd = args._[0] ?? (args.flags["version"] ? "version" : "help");
   const json = !!args.flags["json"];

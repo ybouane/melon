@@ -11,6 +11,7 @@ import { fsModule } from "./modules/fs.js";
 import { gitModule } from "./modules/git.js";
 import { lspModule } from "./modules/lsp.js";
 import { mcpModule } from "./modules/mcp.js";
+import { mcpAgentsModule } from "./agents/mcp/server.js";
 import type { CoreModule, Handlers } from "./modules/module.js";
 import { notesModule } from "./modules/notes.js";
 import { ptyModule } from "./modules/pty.js";
@@ -41,6 +42,7 @@ export function buildModules(
     notesModule(ctx),
     tasksModule(ctx),
     mcpModule(ctx),
+    mcpAgentsModule(ctx),
     sshModule(ctx),
     secretsModule(ctx),
     activityModule(ctx),

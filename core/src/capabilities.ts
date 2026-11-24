@@ -12,6 +12,7 @@
  * added below before it can reach files, terminals or secrets.
  */
 import type { RpcMethodName } from "@melon/rpc-protocol";
+import type { McpAccess } from "@melon/types";
 
 type Cap = RpcMethodName | RegExp;
 
@@ -89,3 +90,94 @@ export function isAllowed(tool: string | null, method: string): boolean {
 function match(c: Cap, method: string): boolean {
   return typeof c === "string" ? c === method : c.test(method);
 }
+
+// ── MCP callers (docs/AGENT-SESSIONS.md §14.2) ────────────────────────────────────────────────────────────────────
+// The third kind of caller: `mcp:<clientId>`, resolved from its token (or bound to one of Melon's own threads) before
+// dispatch, never from anything the client sends. Its access level gates each MCP tool here; the tool handlers then
+// call the agents RPCs as that caller. The Core socket is user-only, but any process of the user can reach it: a token
+// gives identity and an access level, not a security boundary against the user's own processes.
+
+/** Lowest first (T3 RuntimeMode order, plus read-only for clients). */
+export const MCP_ACCESS_LEVELS: readonly McpAccess[] = ["read-only", "approval-required", "auto-accept-edits", "auto", "full-access"];
+
+export function isMcpAccess(v: unknown): v is McpAccess {
+  return typeof v === "string" && (MCP_ACCESS_LEVELS as readonly string[]).includes(v);
+}
+
+export function mcpAccessRank(a: McpAccess): number {
+  return MCP_ACCESS_LEVELS.indexOf(a);
+}
+
+/** The access a thread's permission mode amounts to (a Melon thread's own MCP session gets exactly this). Plan mode
+ *  changes nothing until the plan is approved, so its session may only read. Unknown modes ask first. */
+export function accessForPermissionMode(mode: string | undefined): McpAccess {
+  switch (mode) {
+    case "plan":
+      return "read-only";
+    case "acceptEdits":
+      return "auto-accept-edits";
+    case "auto":
+      return "auto";
+    case "bypassPermissions":
+      return "full-access";
+    default:
+      return "approval-required";
+  }
+}
+
+/** The broadest permission mode a client with `access` may give a thread it launches when it names none (Full access
+ *  is never picked for it: it has to ask for `bypassPermissions` by name). */
+export function defaultPermissionModeFor(access: McpAccess): string {
+  switch (access) {
+    case "full-access":
+    case "auto":
+      return "auto";
+    case "auto-accept-edits":
+      return "acceptEdits";
+    default:
+      return "default";
+  }
+}
+
+/** "The target cannot run with broader modes than yours" (T3): may `access` launch or send to a thread in `mode`? */
+export function mcpModeWithin(mode: string | undefined, access: McpAccess): boolean {
+  return mcpAccessRank(accessForPermissionMode(mode)) <= mcpAccessRank(access);
+}
+
+const R: McpAccess = "read-only";
+const W: McpAccess = "approval-required";
+/** What each MCP tool needs (§14.4). Tools with a read and a write side list their read actions; `*` is the rest. */
+export const MCP_TOOL_ACCESS: Record<string, McpAccess | Record<string, McpAccess>> = {
+  melon_space_list: R,
+  melon_thread_list: R,
+  melon_thread_read: R,
+  melon_thread_wait: R,
+  melon_events: R,
+  melon_session_search: R,
+  melon_thread_launch: W,
+  melon_thread_send: W,
+  melon_thread_interrupt: W,
+  melon_thread_fork: W,
+  melon_thread_handoff: W,
+  melon_session_import: W,
+  melon_queue: { list: R, read: R, "*": W },
+  melon_pending_request: { list: R, read: R, "*": W },
+};
+
+/** The access an MCP tool (and action) needs; null = no such tool. */
+export function mcpToolNeeds(tool: string, action?: string): McpAccess | null {
+  const need = Object.hasOwn(MCP_TOOL_ACCESS, tool) ? MCP_TOOL_ACCESS[tool] : undefined;
+  if (!need) return null;
+  if (typeof need === "string") return need;
+  return (action && Object.hasOwn(need, action) ? need[action] : need["*"]) ?? W;
+}
+
+/** May a caller with `access` (null = not paired yet) use `tool` / `action`? */
+export function mcpAllowed(access: McpAccess | null, tool: string, action?: string): boolean {
+  const need = mcpToolNeeds(tool, action);
+  return !!access && !!need && mcpAccessRank(access) >= mcpAccessRank(need);
+}
+
+/** The receipt/turn `client` of an MCP caller. */
+export const mcpCaller = (clientId: string): string => `mcp:${clientId}`;
+export const isMcpCaller = (client: string | undefined): boolean => !!client && client.startsWith("mcp:");

@@ -308,6 +308,9 @@ if [ "${MELON_BUNDLE_CORE:-${MELON_OFFICIAL:-0}}" = "1" ]; then
   mkdir -p "$APP/Contents/Resources/melon-service"
   tar -xzf "$ART" -C "$APP/Contents/Resources/melon-service" --strip-components=1
   [ -x "$APP/Contents/Resources/melon-service/node/bin/node" ] || { echo "error: $(basename "$ART") isn't a Node build (the app bundles melon-service-…-darwin-<arch>-node.tar.gz)"; exit 1; }
+  # The MCP stdio bridge (docs/AGENT-SESSIONS.md §14.1): Settings ▸ Agents shows it for `claude mcp add` / Codex's config.toml,
+  # and Melon's own Codex sessions run it. An artifact built before it existed still works, without MCP for those.
+  [ -x "$APP/Contents/Resources/melon-service/bin/melon-mcp" ] || echo "warning: $(basename "$ART") has no bin/melon-mcp (rebuild it with tooling/package-core.mjs): MCP clients can't connect to this build"
   cp -R "$ROOT/apps/browser-chrome/dist" "$APP/Contents/Resources/webapp"
   find "$APP/Contents/Resources" -name '._*' -delete
   BUNDLED_CORE=1
