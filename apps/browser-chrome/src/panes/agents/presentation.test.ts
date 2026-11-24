@@ -398,3 +398,41 @@ describe("message times", () => {
     expect(stampLabel(older, now)).toMatch(/2025/);
   });
 });
+
+describe("incremental timeline", () => {
+  const mk = async () => {
+    const { emptyThreadState } = await import("./threadClient.js");
+    const s = emptyThreadState();
+    s.thread = { threadId: "th" } as never;
+    const turn = (id: string, ordinal: number, status: string) =>
+      ({ turnId: id, threadId: "th", ordinal, origin: "user", status, text: `q${ordinal}`, mode: "auto", providerTurnIds: [], steers: [] }) as never;
+    const msg = (id: string, turnId: string, text: string, extra = {}) =>
+      ({ itemId: id, threadId: "th", turnId, ordinal: 1, type: "assistant_message", status: "completed", payload: { text }, ...extra }) as never;
+    s.turns = { t1: turn("t1", 1, "completed"), t2: turn("t2", 2, "running") };
+    s.items = { a: msg("a", "t1", "done"), b: msg("b", "t2", "work", { status: "running", streaming: true }) };
+    return { s, turn, msg };
+  };
+
+  it("gives back a settled turn's row objects while the running turn changes", async () => {
+    const { buildTimeline, newTimelineCache } = await import("./presentation.js");
+    const { s, msg } = await mk();
+    const cache = newTimelineCache();
+    const first = buildTimeline(s, { cache });
+    const next = buildTimeline({ ...s, items: { ...s.items, b: msg("b", "t2", "working more", { status: "running", streaming: true }) } }, { cache });
+    const settled = (rows: TimelineRow[]) => rows.filter((r) => r.key.startsWith("t1:") || r.key === "item:a");
+    expect(settled(next).length).toBe(2);
+    settled(next).forEach((r, i) => expect(r).toBe(settled(first)[i]));
+    expect(next.find((r) => r.key === "item:b")).not.toBe(first.find((r) => r.key === "item:b"));
+  });
+
+  it("rebuilds a settled turn when one of its items changes, and matches a fresh build", async () => {
+    const { buildTimeline, newTimelineCache } = await import("./presentation.js");
+    const { s, msg } = await mk();
+    const cache = newTimelineCache();
+    const before = buildTimeline(s, { cache });
+    const s2 = { ...s, items: { ...s.items, a: msg("a", "t1", "edited") } };
+    const after = buildTimeline(s2, { cache });
+    expect(after.find((r) => r.key === "item:a")).not.toBe(before.find((r) => r.key === "item:a"));
+    expect(after).toEqual(buildTimeline(s2));
+  });
+});

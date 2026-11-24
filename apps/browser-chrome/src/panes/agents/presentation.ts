@@ -8,7 +8,7 @@
  * test"), the latest thought, and "Working for 1m 05s" with the phase. Once it settles, its work folds into one row.
  */
 import { baseName, describeTool, parseUnifiedDiff, shortPath } from "../agentModel.js";
-import { childItems, orderedTurns, supersededItems, turnItems, type ThreadState } from "./threadClient.js";
+import { childItems, orderedTurns, type ThreadState } from "./threadClient.js";
 import type { FileChangeEntry, ItemType, LivePhase, ThreadInfo, ThreadItem, ThreadRequest, ThreadTurn } from "./threadTypes.js";
 
 /** Item types that are "work": folded into a work group. */
@@ -381,6 +381,8 @@ export interface TimelineOptions {
   cwd?: string;
   /** Whether a turn is running now (the legacy Core says so through the run, a v2 Core through the turn). */
   now?: number;
+  /** Rows kept from the last build of this thread (`newTimelineCache`): unchanged settled turns are reused. */
+  cache?: TimelineCache;
 }
 
 /** Files a turn changed: its checkpoint's diff (ground truth, counts included), else what its edit items say. */
@@ -414,13 +416,6 @@ export function turnFiles(items: ThreadItem[]): { files: FileChangeEntry[]; diff
   return { files: [...by.values()], ...(cp ? { diff: cp.payload.diff, tree: cp.payload.checkpoint } : {}) };
 }
 
-/** The request an approval / question item stands for, when the Core sent it separately. */
-function requestFor(state: Pick<ThreadState, "requests">, it: ThreadItem): ThreadRequest | undefined {
-  const id = it.payload.requestId;
-  if (id && state.requests[id]) return state.requests[id];
-  return Object.values(state.requests).find((r) => r.itemId === it.itemId);
-}
-
 /** "Earlier attempt · 2 messages, ran 1 command": what a folded earlier branch held. */
 export function earlierSummary(items: ReadonlyArray<ThreadItem>): string {
   const msgs = items.filter((i) => i.type === "user_message" || i.type === "assistant_message").length;
@@ -436,30 +431,118 @@ export function earlierSummary(items: ReadonlyArray<ThreadItem>): string {
 
 const isExternalDivider = (i: ThreadItem): boolean => i.type === "divider" && i.payload.divider === "external";
 
+/**
+ * The thread's items and requests indexed once per build: a turn's rows then cost what that turn holds, not what the
+ * whole thread holds (`turnItems` per turn was a scan of every item, so a long session grew quadratically).
+ */
+interface ThreadIndex {
+  top: Map<string, ThreadItem[]>;
+  hidden: Map<string, ThreadItem[]>;
+  reqById: Record<string, ThreadRequest>;
+  reqByItem: Map<string, ThreadRequest>;
+  reqByTurn: Map<string, ThreadRequest[]>;
+}
+
+function indexThread(state: ThreadState): ThreadIndex {
+  const top = new Map<string, ThreadItem[]>();
+  const hidden = new Map<string, ThreadItem[]>();
+  for (const it of Object.values(state.items)) {
+    if (it.parentItemId) continue;
+    const into = it.payload.superseded ? hidden : top;
+    const extra = it.payload.superseded ? undefined : state.appends[it.itemId];
+    const shown = extra
+      ? { ...it, streaming: true, payload: { ...it.payload, text: (it.payload.text ?? "") + extra.text } }
+      : it;
+    const list = into.get(it.turnId);
+    if (list) list.push(shown);
+    else into.set(it.turnId, [shown]);
+  }
+  for (const list of top.values()) list.sort((a, b) => a.ordinal - b.ordinal);
+  for (const list of hidden.values()) list.sort((a, b) => a.ordinal - b.ordinal);
+  const reqByItem = new Map<string, ThreadRequest>();
+  const reqByTurn = new Map<string, ThreadRequest[]>();
+  for (const r of Object.values(state.requests)) {
+    if (r.itemId && !reqByItem.has(r.itemId)) reqByItem.set(r.itemId, r);
+    const list = reqByTurn.get(r.turnId);
+    if (list) list.push(r);
+    else reqByTurn.set(r.turnId, [r]);
+  }
+  return { top, hidden, reqById: state.requests, reqByItem, reqByTurn };
+}
+
+/** The request an approval / question item stands for, when the Core sent it separately. */
+function requestOf(ix: ThreadIndex, it: ThreadItem): ThreadRequest | undefined {
+  const id = it.payload.requestId;
+  if (id && ix.reqById[id]) return ix.reqById[id];
+  return ix.reqByItem.get(it.itemId);
+}
+
+/**
+ * Rows already built, kept between builds (T3 `useIncrementalTimelineEntries`): a settled turn whose turn, items and
+ * requests are the same objects as last time gives back the same row objects, so the list's memoized rows don't
+ * render again. A live frame then rebuilds only the turn that is running.
+ */
+export interface TimelineCache {
+  turns: Map<string, CachedTurn>;
+  earlier: Map<string, Extract<TimelineRow, { kind: "earlier" }>>;
+}
+interface CachedTurn {
+  turn: ThreadTurn;
+  index: number;
+  items: ThreadItem[];
+  reqs: Array<ThreadRequest | undefined>;
+  ext: string;
+  rows: TimelineRow[];
+}
+export const newTimelineCache = (): TimelineCache => ({ turns: new Map(), earlier: new Map() });
+
+const sameList = <T>(a: ReadonlyArray<T>, b: ReadonlyArray<T>): boolean =>
+  a.length === b.length && a.every((x, i) => x === b[i]);
+
+const REQUEST_TYPES = new Set<ItemType>(["approval_request", "user_input_request", "proposed_plan"]);
+
 export function buildTimeline(state: ThreadState, opts: TimelineOptions = {}): TimelineRow[] {
   const rows: TimelineRow[] = [];
   const { timeline } = orderedTurns(state);
+  const ix = indexThread(state);
+  const cache = opts.cache;
+  const seen = new Set<string>();
   const lastActive = [...timeline].reverse().find(isTurnActive);
+  const external = (t: ThreadTurn | undefined): boolean => !!t && t.origin === "external";
+  // Runs of turns written outside Melon, found once: at a run's first turn, how many messages it holds and whether the
+  // Core already marked it with a divider.
+  const extRun = new Map<string, { count: number; divided: boolean }>();
+  for (let k = 0; k < timeline.length; k++) {
+    if (!external(timeline[k]) || external(timeline[k - 1])) continue;
+    let count = 0;
+    let divided = false;
+    for (let j = k; j < timeline.length && external(timeline[j]); j++)
+      for (const i of ix.top.get(timeline[j]!.turnId) ?? []) {
+        if (isExternalDivider(i)) divided = true;
+        if (i.type === "user_message" || i.type === "assistant_message") count++;
+      }
+    extRun.set(timeline[k]!.turnId, { count, divided });
+  }
   // What `/rewind` superseded collects here and folds into one row before whatever comes next.
   let earlier: ThreadItem[] = [];
   let earlierTurns = new Set<string>();
   const flushEarlier = (): void => {
     if (!earlier.length) return;
-    rows.push({
-      kind: "earlier",
-      key: `earlier:${earlier[0]!.itemId}`,
-      items: earlier,
-      turns: earlierTurns.size,
-      summary: earlierSummary(earlier),
-    });
+    const key = `earlier:${earlier[0]!.itemId}`;
+    const prev = cache?.earlier.get(key);
+    const row =
+      prev && prev.turns === earlierTurns.size && sameList(prev.items, earlier)
+        ? prev
+        : { kind: "earlier" as const, key, items: earlier, turns: earlierTurns.size, summary: earlierSummary(earlier) };
+    cache?.earlier.set(key, row);
+    rows.push(row);
     earlier = [];
     earlierTurns = new Set();
   };
-  const external = (t: ThreadTurn | undefined): boolean => !!t && t.origin === "external";
   timeline.forEach((turn, turnIndex) => {
     const live = turn === lastActive;
-    const hidden = supersededItems(state, turn.turnId);
-    const items = turnItems(state, turn.turnId);
+    const hidden = ix.hidden.get(turn.turnId) ?? [];
+    const items = ix.top.get(turn.turnId) ?? [];
     if (!items.length && hidden.length) {
       // The whole turn was an earlier attempt.
       earlier.push(...hidden);
@@ -467,240 +550,39 @@ export function buildTimeline(state: ThreadState, opts: TimelineOptions = {}): T
       return;
     }
     flushEarlier();
-    const userItem = items.find((i) => i.type === "user_message");
-    const prompt = userItem?.payload.text ?? (hidden.some((i) => i.type === "user_message") ? undefined : turn.text);
-    // Turns added outside Melon: the Core's divider when it sent one; for a run of external turns without one, the
-    // pane says it at the run's first turn.
-    const coreDivider = items.find(isExternalDivider);
-    if (coreDivider)
-      rows.push({
-        kind: "external",
-        key: `item:${coreDivider.itemId}`,
-        turn,
-        label: turn.externalLabel ?? "another app",
-        count: 0,
-        text: coreDivider.payload.text ?? "",
-      });
-    else if (external(turn) && !external(timeline[turnIndex - 1])) {
-      const run: ThreadTurn[] = [];
-      for (let k = turnIndex; k < timeline.length && external(timeline[k]); k++) run.push(timeline[k]!);
-      const runItems = run.flatMap((t) => turnItems(state, t.turnId));
-      if (!runItems.some(isExternalDivider))
-        rows.push({
-          kind: "external",
-          key: `${turn.turnId}:ext`,
-          turn,
-          label: turn.externalLabel ?? "another app",
-          count: runItems.filter((i) => i.type === "user_message" || i.type === "assistant_message").length,
-        });
-    }
-    if (prompt != null && prompt !== "")
-      rows.push({ kind: "user", key: `${turn.turnId}:user`, turn, text: prompt, item: userItem });
-
-    // Work items gathered between other rows; a settled turn folds all its work into one group.
-    const settledFold =
-      !live && items.some((i) => WORK_TYPES.has(i.type) && i.type !== "reasoning" && i.type !== "system_notice");
-    let group: ThreadItem[] = [];
-    let foldAt = -1;
-    const allWork: ThreadItem[] = [];
-    const flush = (): void => {
-      if (!group.length) return;
-      if (settledFold) {
-        allWork.push(...group);
-        if (foldAt < 0) {
-          foldAt = rows.length;
-          rows.push({
-            kind: "work",
-            key: `${turn.turnId}:work`,
-            turnId: turn.turnId,
-            items: [],
-            summary: "",
-            live: false,
-            failed: 0,
-            folded: true,
-          });
-        }
-      } else {
-        rows.push({
-          kind: "work",
-          key: `${turn.turnId}:g:${group[0]!.itemId}`,
-          turnId: turn.turnId,
-          items: group,
-          summary: summarizeWork(group),
-          live: live && group.some(isItemActive),
-          failed: group.filter((i) => i.status === "failed").length,
-          folded: false,
-        });
+    seen.add(turn.turnId);
+    const run = extRun.get(turn.turnId);
+    const ext = run ? `${run.count}:${run.divided}` : "";
+    const reqs = [
+      ...(ix.reqByTurn.get(turn.turnId) ?? []),
+      ...items.filter((i) => REQUEST_TYPES.has(i.type)).map((i) => requestOf(ix, i)),
+    ];
+    const hit = !live ? cache?.turns.get(turn.turnId) : undefined;
+    if (
+      hit &&
+      hit.turn === turn &&
+      hit.index === turnIndex &&
+      hit.ext === ext &&
+      sameList(hit.items, items) &&
+      sameList(hit.reqs, reqs)
+    ) {
+      rows.push(...hit.rows);
+    } else {
+      const start = rows.length;
+      turnRows(rows, state, ix, turn, turnIndex, items, hidden, live, run, opts);
+      if (cache) {
+        if (live) cache.turns.delete(turn.turnId);
+        else cache.turns.set(turn.turnId, { turn, index: turnIndex, items, reqs, ext, rows: rows.slice(start) });
       }
-      group = [];
-    };
-    for (const it of items) {
-      if (it.type === "user_message" || it.type === "checkpoint") continue;
-      if (WORK_TYPES.has(it.type)) {
-        group.push(it);
-        continue;
-      }
-      flush();
-      switch (it.type) {
-        case "assistant_message":
-          if ((it.payload.text ?? "") !== "" || it.streaming)
-            rows.push({
-              kind: "assistant",
-              key: `item:${it.itemId}`,
-              item: it,
-              text: it.payload.text ?? "",
-              streaming: !!it.streaming && live,
-            });
-          break;
-        case "todo_list":
-          rows.push({ kind: "todo", key: `item:${it.itemId}`, item: it });
-          break;
-        case "proposed_plan":
-          rows.push({ kind: "plan", key: `item:${it.itemId}`, item: it, request: requestFor(state, it) });
-          break;
-        case "approval_request": {
-          const request = requestFor(state, it);
-          const pending = request ? request.status === "pending" : it.status === "pending";
-          const isPlan =
-            (request?.kind ?? "") === "plan_review" || (it.payload.tool ?? request?.payload.tool) === "ExitPlanMode";
-          if (pending) rows.push({ kind: isPlan ? "plan" : "approval", key: `item:${it.itemId}`, item: it, request });
-          break;
-        }
-        case "user_input_request": {
-          const request = requestFor(state, it);
-          const pending = request ? request.status === "pending" : it.status === "pending";
-          if (pending) rows.push({ kind: "question", key: `item:${it.itemId}`, item: it, request });
-          break;
-        }
-        case "compaction":
-          rows.push({ kind: "divider", key: `item:${it.itemId}`, item: it, text: compactionLabel(it) });
-          break;
-        case "divider":
-          if (!isExternalDivider(it))
-            rows.push({ kind: "divider", key: `item:${it.itemId}`, item: it, text: it.payload.text ?? "" });
-          break;
-        case "error":
-          rows.push({ kind: "notice", key: `item:${it.itemId}`, item: it });
-          break;
-        default:
-          break;
-      }
-    }
-    flush();
-    // A pending request no item stands for (a Core that sends requests only): its card still shows, at the turn's end.
-    const shown = new Set(items.map((i) => i.payload.requestId).filter(Boolean));
-    for (const r of Object.values(state.requests)) {
-      if (
-        r.turnId !== turn.turnId ||
-        r.status !== "pending" ||
-        shown.has(r.requestId) ||
-        (r.itemId && state.items[r.itemId])
-      )
-        continue;
-      const it: ThreadItem = {
-        itemId: `req:${r.requestId}`,
-        turnId: turn.turnId,
-        ordinal: Number.MAX_SAFE_INTEGER,
-        type: r.kind === "question" || r.kind === "elicitation" ? "user_input_request" : "approval_request",
-        status: "pending",
-        payload: {
-          requestId: r.requestId,
-          tool: r.payload.tool,
-          input: r.payload.args,
-          questions: r.payload.questions,
-        },
-      };
-      const kind =
-        r.kind === "question" || r.kind === "elicitation"
-          ? "question"
-          : r.kind === "plan_review" || r.payload.tool === "ExitPlanMode"
-            ? "plan"
-            : "approval";
-      rows.push({ kind, key: `req:${r.requestId}`, item: it, request: r } as TimelineRow);
-    }
-    // The turn's last answer carries the time it finished.
-    if (!live) {
-      for (let k = rows.length - 1; k >= 0; k--) {
-        const r = rows[k]!;
-        if (r.kind === "user") break;
-        if (r.kind === "assistant") {
-          const at = turn.completedAt ?? r.item.completedAt;
-          if (at) rows[k] = { ...r, at };
-          break;
-        }
-      }
-    }
-    if (settledFold && foldAt >= 0) {
-      const took =
-        turn.startedAt && turn.completedAt && turn.completedAt > turn.startedAt
-          ? turn.completedAt - turn.startedAt
-          : undefined;
-      rows[foldAt] = {
-        kind: "work",
-        key: `${turn.turnId}:work`,
-        turnId: turn.turnId,
-        items: allWork,
-        summary: summarizeWork(allWork),
-        live: false,
-        failed: allWork.filter((i) => i.status === "failed").length,
-        ...(took ? { tookMs: took } : {}),
-        folded: true,
-      };
     }
     if (hidden.length) {
       // The tail of the turn a `/rewind` went back to.
       earlier.push(...hidden);
       earlierTurns.add(turn.turnId);
     }
-    if (!live) {
-      const f = turnFiles(items);
-      if (f.files.length)
-        rows.push({
-          kind: "files",
-          key: `${turn.turnId}:files`,
-          turn,
-          files: f.files,
-          diff: f.diff,
-          tree: f.tree,
-          turnIndex,
-        });
-    } else {
-      // What is happening now: a thought that is still streaming, else the running action (subagents have their own
-      // bar), with the latest thought under it when that thought is the newest work.
-      const lastWork = [...items].reverse().find((i) => WORK_TYPES.has(i.type) && i.type !== "system_notice");
-      const thinking = lastWork?.type === "reasoning" ? lastWork : undefined;
-      const running =
-        thinking && isItemActive(thinking)
-          ? undefined
-          : [...items].reverse().find((i) => WORK_TYPES.has(i.type) && !NOT_ACTIONS.has(i.type) && isItemActive(i));
-      if (running || thinking?.payload.text) {
-        const elapsedMs = running ? (state.progress[running.itemId] ?? running.payload.elapsedMs) : undefined;
-        rows.push({
-          kind: "live",
-          key: `${turn.turnId}:live`,
-          ...(running
-            ? {
-                action: {
-                  item: running,
-                  label: presentTense(running, opts.cwd),
-                  ...(elapsedMs != null ? { elapsedMs } : {}),
-                },
-              }
-            : {}),
-          ...(thinking?.payload.text
-            ? {
-                thought: {
-                  lines: thoughtTail(thinking.payload.text),
-                  startedAt: thinking.startedAt ?? undefined,
-                  live: isItemActive(thinking),
-                },
-              }
-            : {}),
-        });
-      }
-    }
   });
   flushEarlier();
+  if (cache) for (const id of cache.turns.keys()) if (!seen.has(id)) cache.turns.delete(id);
   if (lastActive) {
     rows.push({
       kind: "working",
@@ -711,6 +593,237 @@ export function buildTimeline(state: ThreadState, opts: TimelineOptions = {}): T
     });
   }
   return rows;
+}
+
+/** One turn's rows: its prompt, its words and grouped work, its cards, and (settled) its files or (live) what it's doing. */
+function turnRows(
+  rows: TimelineRow[],
+  state: ThreadState,
+  ix: ThreadIndex,
+  turn: ThreadTurn,
+  turnIndex: number,
+  items: ThreadItem[],
+  hidden: ThreadItem[],
+  live: boolean,
+  run: { count: number; divided: boolean } | undefined,
+  opts: TimelineOptions,
+): void {
+  const userItem = items.find((i) => i.type === "user_message");
+  const prompt = userItem?.payload.text ?? (hidden.some((i) => i.type === "user_message") ? undefined : turn.text);
+  // Turns added outside Melon: the Core's divider when it sent one; for a run of external turns without one, the
+  // pane says it at the run's first turn.
+  const coreDivider = items.find(isExternalDivider);
+  if (coreDivider)
+    rows.push({
+      kind: "external",
+      key: `item:${coreDivider.itemId}`,
+      turn,
+      label: turn.externalLabel ?? "another app",
+      count: 0,
+      text: coreDivider.payload.text ?? "",
+    });
+  else if (run && !run.divided)
+    rows.push({
+      kind: "external",
+      key: `${turn.turnId}:ext`,
+      turn,
+      label: turn.externalLabel ?? "another app",
+      count: run.count,
+    });
+  if (prompt != null && prompt !== "")
+    rows.push({ kind: "user", key: `${turn.turnId}:user`, turn, text: prompt, item: userItem });
+
+  // Work items gathered between other rows; a settled turn folds all its work into one group.
+  const settledFold =
+    !live && items.some((i) => WORK_TYPES.has(i.type) && i.type !== "reasoning" && i.type !== "system_notice");
+  let group: ThreadItem[] = [];
+  let foldAt = -1;
+  const allWork: ThreadItem[] = [];
+  const flush = (): void => {
+    if (!group.length) return;
+    if (settledFold) {
+      allWork.push(...group);
+      if (foldAt < 0) {
+        foldAt = rows.length;
+        rows.push({
+          kind: "work",
+          key: `${turn.turnId}:work`,
+          turnId: turn.turnId,
+          items: [],
+          summary: "",
+          live: false,
+          failed: 0,
+          folded: true,
+        });
+      }
+    } else {
+      rows.push({
+        kind: "work",
+        key: `${turn.turnId}:g:${group[0]!.itemId}`,
+        turnId: turn.turnId,
+        items: group,
+        summary: summarizeWork(group),
+        live: live && group.some(isItemActive),
+        failed: group.filter((i) => i.status === "failed").length,
+        folded: false,
+      });
+    }
+    group = [];
+  };
+  for (const it of items) {
+    if (it.type === "user_message" || it.type === "checkpoint") continue;
+    if (WORK_TYPES.has(it.type)) {
+      group.push(it);
+      continue;
+    }
+    flush();
+    switch (it.type) {
+      case "assistant_message":
+        if ((it.payload.text ?? "") !== "" || it.streaming)
+          rows.push({
+            kind: "assistant",
+            key: `item:${it.itemId}`,
+            item: it,
+            text: it.payload.text ?? "",
+            streaming: !!it.streaming && live,
+          });
+        break;
+      case "todo_list":
+        rows.push({ kind: "todo", key: `item:${it.itemId}`, item: it });
+        break;
+      case "proposed_plan":
+        rows.push({ kind: "plan", key: `item:${it.itemId}`, item: it, request: requestOf(ix, it) });
+        break;
+      case "approval_request": {
+        const request = requestOf(ix, it);
+        const pending = request ? request.status === "pending" : it.status === "pending";
+        const isPlan =
+          (request?.kind ?? "") === "plan_review" || (it.payload.tool ?? request?.payload.tool) === "ExitPlanMode";
+        if (pending) rows.push({ kind: isPlan ? "plan" : "approval", key: `item:${it.itemId}`, item: it, request });
+        break;
+      }
+      case "user_input_request": {
+        const request = requestOf(ix, it);
+        const pending = request ? request.status === "pending" : it.status === "pending";
+        if (pending) rows.push({ kind: "question", key: `item:${it.itemId}`, item: it, request });
+        break;
+      }
+      case "compaction":
+        rows.push({ kind: "divider", key: `item:${it.itemId}`, item: it, text: compactionLabel(it) });
+        break;
+      case "divider":
+        if (!isExternalDivider(it))
+          rows.push({ kind: "divider", key: `item:${it.itemId}`, item: it, text: it.payload.text ?? "" });
+        break;
+      case "error":
+        rows.push({ kind: "notice", key: `item:${it.itemId}`, item: it });
+        break;
+      default:
+        break;
+    }
+  }
+  flush();
+  // A pending request no item stands for (a Core that sends requests only): its card still shows, at the turn's end.
+  const shown = new Set(items.map((i) => i.payload.requestId).filter(Boolean));
+  for (const r of ix.reqByTurn.get(turn.turnId) ?? []) {
+    if (r.status !== "pending" || shown.has(r.requestId) || (r.itemId && state.items[r.itemId])) continue;
+    const it: ThreadItem = {
+      itemId: `req:${r.requestId}`,
+      turnId: turn.turnId,
+      ordinal: Number.MAX_SAFE_INTEGER,
+      type: r.kind === "question" || r.kind === "elicitation" ? "user_input_request" : "approval_request",
+      status: "pending",
+      payload: {
+        requestId: r.requestId,
+        tool: r.payload.tool,
+        input: r.payload.args,
+        questions: r.payload.questions,
+      },
+    };
+    const kind =
+      r.kind === "question" || r.kind === "elicitation"
+        ? "question"
+        : r.kind === "plan_review" || r.payload.tool === "ExitPlanMode"
+          ? "plan"
+          : "approval";
+    rows.push({ kind, key: `req:${r.requestId}`, item: it, request: r } as TimelineRow);
+  }
+  // The turn's last answer carries the time it finished.
+  if (!live) {
+    for (let k = rows.length - 1; k >= 0; k--) {
+      const r = rows[k]!;
+      if (r.kind === "user") break;
+      if (r.kind === "assistant") {
+        const at = turn.completedAt ?? r.item.completedAt;
+        if (at) rows[k] = { ...r, at };
+        break;
+      }
+    }
+  }
+  if (settledFold && foldAt >= 0) {
+    const took =
+      turn.startedAt && turn.completedAt && turn.completedAt > turn.startedAt
+        ? turn.completedAt - turn.startedAt
+        : undefined;
+    rows[foldAt] = {
+      kind: "work",
+      key: `${turn.turnId}:work`,
+      turnId: turn.turnId,
+      items: allWork,
+      summary: summarizeWork(allWork),
+      live: false,
+      failed: allWork.filter((i) => i.status === "failed").length,
+      ...(took ? { tookMs: took } : {}),
+      folded: true,
+    };
+  }
+  if (!live) {
+    const f = turnFiles(items);
+    if (f.files.length)
+      rows.push({
+        kind: "files",
+        key: `${turn.turnId}:files`,
+        turn,
+        files: f.files,
+        diff: f.diff,
+        tree: f.tree,
+        turnIndex,
+      });
+  } else {
+    // What is happening now: a thought that is still streaming, else the running action (subagents have their own
+    // bar), with the latest thought under it when that thought is the newest work.
+    const lastWork = [...items].reverse().find((i) => WORK_TYPES.has(i.type) && i.type !== "system_notice");
+    const thinking = lastWork?.type === "reasoning" ? lastWork : undefined;
+    const running =
+      thinking && isItemActive(thinking)
+        ? undefined
+        : [...items].reverse().find((i) => WORK_TYPES.has(i.type) && !NOT_ACTIONS.has(i.type) && isItemActive(i));
+    if (running || thinking?.payload.text) {
+      const elapsedMs = running ? (state.progress[running.itemId] ?? running.payload.elapsedMs) : undefined;
+      rows.push({
+        kind: "live",
+        key: `${turn.turnId}:live`,
+        ...(running
+          ? {
+              action: {
+                item: running,
+                label: presentTense(running, opts.cwd),
+                ...(elapsedMs != null ? { elapsedMs } : {}),
+              },
+            }
+          : {}),
+        ...(thinking?.payload.text
+          ? {
+              thought: {
+                lines: thoughtTail(thinking.payload.text),
+                startedAt: thinking.startedAt ?? undefined,
+                live: isItemActive(thinking),
+              },
+            }
+          : {}),
+      });
+    }
+  }
 }
 
 /**

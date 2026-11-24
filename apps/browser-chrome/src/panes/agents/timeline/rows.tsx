@@ -4,7 +4,7 @@
  * LiveWorkEntryTimelineRow, CommandOutputPanel, ProposedPlanCard, ProviderSubagentBar, TimelineSystemDivider).
  * Timers tick through the DOM (tick.ts), never through React state.
  */
-import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { baseName, shortPath } from "../../agentModel.js";
 import { fileIconName, LineIcon } from "../../gitIcons.js";
 import { ansiClass, parseAnsi } from "../ansi.js";
@@ -15,6 +15,7 @@ import { describeItem, formatElapsed, isItemActive, todoSummary, type TimelineRo
 import { tickTextContent } from "../tick.js";
 import { DiffView } from "./DiffView.js";
 import type { ThreadItem } from "../threadTypes.js";
+import { childItems, type ThreadState } from "../threadClient.js";
 
 export type Respond = (
   id: string,
@@ -36,10 +37,8 @@ export interface TimelineContext {
   subscribeOutput?: (itemId: string, onChunk: (chunk: string) => void) => () => void;
   /** Stop a subagent or background command (§12.6). */
   stopTask?: (itemId: string) => void;
-  /** A subagent's own steps. */
-  childrenOf: (itemId: string) => ThreadItem[];
-  /** Live elapsed time of a running tool (tool.progress). */
-  progressOf: (itemId: string) => number | undefined;
+  /** The thread as it is now, for the rows that read past their own row (a subagent's steps, a tool's live time). */
+  store: ThreadStore;
   /** Row open/closed state outlives a row's mount (the list is virtualized). */
   expanded: Map<string, boolean>;
   setExpanded: (key: string, open: boolean) => void;
@@ -47,6 +46,44 @@ export interface TimelineContext {
 
 export const TimelineCtx = createContext<TimelineContext | null>(null);
 const useTl = (): TimelineContext => useContext(TimelineCtx)!;
+
+/**
+ * The latest thread state behind a stable handle. The context holding it doesn't change between live frames (a new
+ * context would render every mounted row again); the few rows that read the thread subscribe, and render again only
+ * when what they read changes.
+ */
+export interface ThreadStore {
+  get(): ThreadState;
+  subscribe(onChange: () => void): () => void;
+}
+export function createThreadStore(initial: ThreadState): ThreadStore & { set(state: ThreadState): void } {
+  let state = initial;
+  const subs = new Set<() => void>();
+  return {
+    get: () => state,
+    set(next) {
+      if (next === state) return;
+      state = next;
+      for (const f of [...subs]) f();
+    },
+    subscribe(f) {
+      subs.add(f);
+      return () => subs.delete(f);
+    },
+  };
+}
+const sameItems = (a: ThreadItem[], b: ThreadItem[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
+function useThreadSelect<T>(select: (s: ThreadState) => T, eq: (a: T, b: T) => boolean = Object.is): T {
+  const { store } = useTl();
+  const last = useRef<{ v: T } | null>(null);
+  const read = (): T => {
+    const v = select(store.get());
+    if (last.current && eq(last.current.v, v)) return last.current.v;
+    last.current = { v };
+    return v;
+  };
+  return useSyncExternalStore(store.subscribe, read, read);
+}
 
 /** Open state for a row that survives remounts: the user's choice, else `auto`. */
 function useOpen(key: string, auto: boolean): [boolean, (v: boolean) => void] {
@@ -278,8 +315,7 @@ function GenericDetail({ it }: { it: ThreadItem }): ReactNode {
 }
 
 function SubagentDetail({ it }: { it: ThreadItem }): ReactNode {
-  const ctx = useTl();
-  const kids = ctx.childrenOf(it.itemId);
+  const kids = useThreadSelect((s) => childItems(s, it.itemId), sameItems);
   const p = it.payload;
   return (
     <>
@@ -303,12 +339,13 @@ export const WorkItem = memo(function WorkItem({ it }: { it: ThreadItem }): Reac
   const isCommand = it.type === "command_execution" || it.type === "background_task";
   // A running command shows its output while it runs.
   const [open, setOpen] = useOpen(`item:${it.itemId}`, active && isCommand);
+  const progress = useThreadSelect((s) => (active ? s.progress[it.itemId] : undefined));
   if (it.type === "reasoning") return <ThoughtItem it={it} />;
   const d = describeItem(it, ctx.cwd);
   const p = it.payload;
   const readsImage = it.type === "file_read" && /\.(png|jpe?g|gif|webp)$/i.test(p.path ?? "");
   const showImages = !active && (!!p.images?.length || readsImage);
-  const elapsed = active ? (ctx.progressOf(it.itemId) ?? p.elapsedMs) : undefined;
+  const elapsed = active ? (progress ?? p.elapsedMs) : undefined;
   const sub = it.type === "subagent" || it.type === "background_task";
   return (
     <div className={`ag-step ${it.status === "failed" ? "is-error" : ""} ${sub ? "ag-step--sub" : ""}`}>

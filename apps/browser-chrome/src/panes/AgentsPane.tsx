@@ -56,9 +56,9 @@ import {
 } from "./agents/composer/drafts.js";
 import { DraftSync } from "./agents/composer/draftSync.js";
 import { Timeline } from "./agents/timeline/Timeline.js";
-import { Elapsed } from "./agents/timeline/rows.js";
-import { buildTimeline, importStatus, liveSubagents, threadNowLine } from "./agents/presentation.js";
-import { childItems, orderedTurns, type ThreadState } from "./agents/threadClient.js";
+import { Elapsed, createThreadStore } from "./agents/timeline/rows.js";
+import { buildTimeline, importStatus, liveSubagents, newTimelineCache, threadNowLine } from "./agents/presentation.js";
+import { orderedTurns, type ThreadState } from "./agents/threadClient.js";
 import { legacyThread } from "./agents/legacy.js";
 import { coreSpeaksV2, useThreadSubscription, v2command } from "./agents/useThread.js";
 import { BannerStack, ImportBar, QueueStrip, SubagentBar, ThreadNow, ownershipBanner, retryBanner, usageLimitBanner, type Banner } from "./agents/banners.js";
@@ -1032,7 +1032,16 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     return { ...base, turns };
   }, [v2, sub.state, legacy, optimistic, activeRun]);
   const usage: Usage | undefined = v2 ? v2Usage(sub.state.thread) : legacy?.usage;
-  const rows = useMemo(() => buildTimeline(thread, { cwd: current?.cwd ?? thread.thread?.cwd }), [thread, current?.cwd]);
+  // Settled turns keep their rows between live frames; a new session starts a new cache.
+  const timelineCache = useMemo(() => newTimelineCache(), [activeRun, v2]);
+  const rows = useMemo(
+    () => buildTimeline(thread, { cwd: current?.cwd ?? thread.thread?.cwd, cache: timelineCache }),
+    [thread, current?.cwd, timelineCache],
+  );
+  // The rows that read the thread (a subagent's steps, a tool's live time) subscribe to it; the timeline's context
+  // stays the same between frames so the other rows don't render again.
+  const [threadStore] = useState(() => createThreadStore(thread));
+  useLayoutEffect(() => threadStore.set(thread), [thread, threadStore]);
   const { queue: queuedTurns } = useMemo(() => orderedTurns(thread), [thread]);
   const availability = thread.thread?.availability;
   const external = availability?.availability === "open_external" || availability?.availability === "running_external";
@@ -1289,27 +1298,29 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     window.open(toolURL("terminal", { spaceId: spaceId!, command: quoted ? `cd ${quoted} && ${command}` : command }), "_blank");
   };
   const subagents = useMemo(() => liveSubagents(thread), [thread]);
+  const threadCwd = thread.thread?.cwd;
   const nowLine = useMemo(() => threadNowLine(thread), [thread]);
+  const latest = useRef({ respond, revertTurn: (i: number, tree?: string) => revertTurn(i, tree), stopTask });
+  latest.current = { respond, revertTurn: (i: number, tree?: string) => revertTurn(i, tree), stopTask };
   const timelineCtx = useMemo(
     () => ({
-      cwd: current?.cwd ?? thread.thread?.cwd,
+      cwd: current?.cwd ?? threadCwd,
       onOpen: openFile,
-      onRespond: respond,
+      onRespond: ((...a: Parameters<typeof respond>) => latest.current.respond(...a)) as typeof respond,
       onReview: (p: string | null) => {
         setChangesFocus(p);
         setChangesOpen(true);
       },
-      onRevert: (i: number, tree?: string) => revertTurn(i, tree),
+      onRevert: (i: number, tree?: string) => latest.current.revertTurn(i, tree),
       canRevert: (i: number) => !busy && (revertedFromRef.current == null || i < revertedFromRef.current),
       reverted: (i: number) => revertedFromRef.current != null && i >= revertedFromRef.current,
       subscribeOutput: v2 ? sub.subscribeOutput : undefined,
-      stopTask: v2 ? stopTask : undefined,
-      childrenOf: (id: string) => childItems(thread, id),
-      progressOf: (id: string) => thread.progress[id],
+      stopTask: v2 ? (id: string) => latest.current.stopTask(id) : undefined,
+      store: threadStore,
     }),
-    // The callbacks read refs; the ones that matter for what rows show are listed.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [current?.cwd, thread, busy, v2, sub.subscribeOutput, openFile, activeRun, revertedFrom],
+    // The callbacks go through `latest`; what changes what rows show is listed. The thread itself isn't: rows that
+    // read it subscribe to `threadStore`.
+    [current?.cwd, threadCwd, busy, v2, sub.subscribeOutput, openFile, activeRun, revertedFrom, threadStore],
   );
 
   const [moreModels, setMoreModels] = useState(false);
