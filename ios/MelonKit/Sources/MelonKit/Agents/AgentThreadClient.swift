@@ -71,6 +71,10 @@ public final class AgentThreadClient {
     public private(set) var resumeCommand: AgentResumeCommand?
     /// The legacy conversation (used when the Core is older).
     public let legacy: AgentConversation
+    /// The composer's draft: kept on the phone, shared through the Core when it can.
+    public let draft: AgentDraftSync
+    /// An older page of history is on its way.
+    public private(set) var loadingEarlier = false
 
     /// The state the view renders: the v2 fold, or the legacy log in the same shape.
     public var view: AgentThreadState {
@@ -102,10 +106,11 @@ public final class AgentThreadClient {
 
     private enum Buffered { case event(Int, AgentThreadEvent), live(AgentLiveFrame) }
 
-    public init(session: RemoteSession, threadId: String) {
+    public init(session: RemoteSession, threadId: String, drafts: AgentDraftStore = AgentDraftStore()) {
         self.session = session
         self.threadId = threadId
         legacy = AgentConversation(session: session, runId: threadId)
+        draft = AgentDraftSync(threadId: threadId, session: session, store: drafts)
     }
 
     // MARK: Lifecycle
@@ -158,6 +163,9 @@ public final class AgentThreadClient {
             mode = .v2
             state.apply(result)
             ready = true
+            // The shared draft: in the snapshot (a Core with drafts), else asked for (a replay doesn't carry it).
+            if case .object(let o) = r, o["kind"]?.string == "snapshot", let d = o["draft"] { draft.receive(json: d) }
+            else { Task { await draft.fetch() } }
             for b in buffer {
                 switch b {
                 case .event(let seq, let e): state.apply(e, seq: seq)
@@ -171,6 +179,7 @@ public final class AgentThreadClient {
         } catch {
             if AgentRPC.isUnknownMethod(error) {
                 mode = .legacy
+                draft.localOnly()
                 buffer = []
                 await legacy.start()
                 isLoading = false
@@ -212,6 +221,9 @@ public final class AgentThreadClient {
             if !ready { buffer.append(.live(frame)); trimBuffer(); return }
             state.apply(frame)
             if !state.stale.isEmpty { refetchStale() }
+        case "agent.draft":
+            guard e.payload["threadId"]?.string == threadId, mode == .v2 else { return }
+            draft.receive(text: e.payload["text"]?.string ?? "", rev: e.payload["rev"]?.int ?? 0)
         case "agent.resync":
             // The Core dropped this subscription (it fell too far behind): start over from a snapshot.
             guard e.payload["threadId"]?.string == threadId, mode == .v2 else { return }
@@ -251,10 +263,14 @@ public final class AgentThreadClient {
         }
     }
 
-    /// Older turns (§11.2).
-    public func loadEarlier() async {
-        guard mode == .v2, let cursor = state.historyCursor else { return }
-        guard let r = try? await session.call("agents.historyPage", ["threadId": .string(threadId), "before": .string(cursor), "maxTurns": 10]) else { return }
+    /// Older turns (§11.2). One page at a time; a failed page is asked for again on the next call.
+    public func loadEarlier(maxTurns: Int = 6) async {
+        guard mode == .v2, !loadingEarlier, let cursor = state.historyCursor else { return }
+        loadingEarlier = true
+        defer { loadingEarlier = false }
+        guard let r = try? await session.call("agents.historyPage", ["threadId": .string(threadId), "before": .string(cursor),
+                                                                    "maxTurns": .number(Double(maxTurns))]),
+              state.historyCursor == cursor else { return }
         state.apply(history: (r["turns"]?.array ?? []).compactMap(AgentTurn.init(json:)),
                     items: (r["items"]?.array ?? []).compactMap(AgentThreadItem.init(json:)),
                     requests: (r["requests"]?.array ?? []).compactMap(AgentThreadRequest.init(json:)),
