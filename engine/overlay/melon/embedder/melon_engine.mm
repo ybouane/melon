@@ -4257,6 +4257,19 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
       HandleDisplayMedia(web_contents, request, std::move(callback));
       return;
     }
+    // A web page goes through Chrome's own media-access path (MediaCaptureDevicesDispatcher → permission bubble
+    // handler → PermissionRequestManager → the Space's prompt), exactly like a Browser tab: the site is asked once, the
+    // answer lands in the Space's content settings (so the tool menu's Camera/Microphone rows show it), a blocked site
+    // stays blocked, and macOS's own camera/mic consent is requested when needed. Granting every page straight away
+    // here meant sites used the mic without ever asking while their settings still said "Ask".
+    if (!internal_) {
+      if (auto* dispatcher = MediaCaptureDevicesDispatcher::GetInstance()) {
+        dispatcher->ProcessMediaAccessRequest(web_contents, request, std::move(callback),
+                                              ExtensionForOrigin(web_contents, request.security_origin));
+        return;
+      }
+    }
+    // Melon's own tool views (trusted, never prompt): the requested (or first) device straight away.
     content::MediaCaptureDevices* devices = content::MediaCaptureDevices::GetInstance();
     auto pick = [](const blink::MediaStreamDevices& list,
                    const std::vector<std::string>& want) -> std::optional<blink::MediaStreamDevice> {
@@ -4301,10 +4314,34 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
                             std::move(ui));
   }
 
-  // navigator.permissions / re-checks: we grant (the actual hardware is still gated by macOS TCC).
-  bool CheckMediaAccessPermission(content::RenderFrameHost*, const url::Origin&,
-                                  blink::mojom::MediaStreamType) override {
-    return true;
+  // Device labels / re-checks: a web page's answer comes from its Space's content settings (as in Chrome); Melon's own
+  // tool views are always allowed.
+  bool CheckMediaAccessPermission(content::RenderFrameHost* render_frame_host, const url::Origin& security_origin,
+                                  blink::mojom::MediaStreamType type) override {
+    if (internal_) {
+      return true;
+    }
+    auto* dispatcher = MediaCaptureDevicesDispatcher::GetInstance();
+    if (!dispatcher || !render_frame_host) {
+      return false;
+    }
+    content::WebContents* wc = content::WebContents::FromRenderFrameHost(render_frame_host);
+    if (const extensions::Extension* ext = wc ? ExtensionForOrigin(wc, security_origin.GetURL()) : nullptr) {
+      return dispatcher->CheckMediaAccessPermission(render_frame_host, security_origin, type, ext);
+    }
+    return dispatcher->CheckMediaAccessPermission(render_frame_host, security_origin, type);
+  }
+
+  // Melon's own tool views (melon://terminal, …): trusted UI, its media requests are granted without a prompt.
+  void set_internal(bool internal) { internal_ = internal; }
+
+  // The enabled extension a chrome-extension:// origin belongs to (as Browser::RequestMediaAccessPermission looks up).
+  static const extensions::Extension* ExtensionForOrigin(content::WebContents* wc, const GURL& origin) {
+    if (!wc || !origin.SchemeIs("chrome-extension")) {
+      return nullptr;
+    }
+    auto* registry = extensions::ExtensionRegistry::Get(wc->GetBrowserContext());
+    return registry ? registry->enabled_extensions().GetByID(origin.host()) : nullptr;
   }
 
   // HTML5 element.requestFullscreen(): without these the JS API rejected ("not granted"). We track the
@@ -4456,6 +4493,7 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
  private:
   MelonContextMenuController* __strong controller_;
   bool fullscreen_ = false;
+  bool internal_ = false;
 };
 
 // Delegate for an extension action popup's WebContents. Inherits the embedded-page behaviour (native
@@ -6896,6 +6934,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // The MelonWebContentsDelegate handles the Mode-B Browser-less behaviors: right-click context menus,
   // renderer OpenURL / window.open, fullscreen, media permissions, file chooser, JS dialogs.
   tab->delegate = std::make_unique<melon::MelonWebContentsDelegate>();
+  tab->delegate->set_internal(isInternal);
   if (isInternal) {
     // Internal tool views (terminal/editor/…) are NOT extension-addressable — keep them bare + Melon-owned.
     raw->SetDelegate(tab->delegate.get());
