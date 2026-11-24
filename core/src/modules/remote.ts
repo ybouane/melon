@@ -133,11 +133,12 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
     },
     /**
      * Update this Melon Server to a signed release and restart onto it (docs/MELON-REMOTE.md, "Updates"): what a client
-     * asks for over its session — through the tunnel — instead of reaching the host over SSH. `{version, feed?}`; the
+     * asks for over its session — through the tunnel — instead of reaching the host over SSH. `{version?, feed?, channel?}`
+     * (no version: the newest release on `channel`, else on the server's own update channel); the
      * release's signature is checked against this server's own release key, so neither the client nor the feed is
      * trusted. Needs `admin` (a credential holder), like setting the server up.
      */
-    "remote.selfUpdate": (p: { version?: string; feed?: string } = {}) => {
+    "remote.selfUpdate": (p: { version?: string; feed?: string; channel?: string } = {}) => {
       need();
       return selfUpdate(p, {
         busy: () => [...ctx.runtime.agentRuns.values()].filter((x) => x.state === "thinking" || x.state === "running" || x.state === "waiting").length,

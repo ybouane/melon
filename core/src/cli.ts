@@ -250,6 +250,9 @@ async function main(): Promise<number> {
     case "update":
       return update(args, home, json);
 
+    case "config":
+      return config(args, home, json);
+
     case "verify": {
       const { installRoot, verifyManifest } = await import("./remote/manifest.js");
       const root = installRoot();
@@ -276,7 +279,7 @@ async function main(): Promise<number> {
 
     default:
       console.log(
-        `melon-service ${CORE_VERSION}\n\nCommands: serve · service · pair · auth · tunnel · update · doctor · status · stop · verify\nRun with --home DIR to choose the data directory (default ~/.melon-service/data).`,
+        `melon-service ${CORE_VERSION}\n\nCommands: serve · service · pair · auth · tunnel · update · config · doctor · status · stop · verify\nRun with --home DIR to choose the data directory (default ~/.melon-service/data).`,
       );
       return cmd === "help" ? 0 : 2;
   }
@@ -488,7 +491,7 @@ async function update(args: Args, home: string, json: boolean): Promise<number> 
     return p ? 0 : 1;
   }
   const from = str(args, "from") ?? process.env.MELON_RUNTIME_DIR;
-  if (!from) return updateFromRelease(args, root, json);
+  if (!from) return updateFromRelease(args, root, home, json);
   const target = await runtimeArch();
   const entry = newestFor(readIndex(from), platform(), target);
   if (!entry) {
@@ -517,18 +520,25 @@ async function update(args: Args, home: string, json: boolean): Promise<number> 
   return 0;
 }
 
-/** `melon-service update [--version <v>] [--channel beta] [--check]`: install a signed release from updates.melon.surf
- *  (the same code a running server uses for `remote.selfUpdate`). */
-async function updateFromRelease(args: Args, root: string, json: boolean): Promise<number> {
+/** `melon-service update [--version <v>] [--channel dev] [--check]`: install a signed release from updates.melon.surf
+ *  (the same code a running server uses for `remote.selfUpdate`). Without --channel, the configured update channel. */
+async function updateFromRelease(args: Args, root: string, home: string, json: boolean): Promise<number> {
   const { compareVersions, latestRuntime, releasedRuntime } = await import("./remote/releases.js");
   const { installRelease } = await import("./remote/selfUpdate.js");
   process.env.MELON_UPDATE_URL ||= str(args, "feed") ?? process.env.MELON_CLOUD_URL ?? "https://melon.surf";
   const os = platform() === "win32" ? "windows" : platform();
   const want = str(args, "version");
+  const { parseChannel, updateChannel } = await import("./remote/channel.js");
+  const typed = str(args, "channel");
+  const channel = typed === undefined ? updateChannel(home) : parseChannel(typed);
+  if (!channel) {
+    console.error(`unknown channel ${typed} (stable or dev)`);
+    return 2;
+  }
   if (!args.flags["force"] && !want || args.flags["check"]) {
     const { baseArch, flavorOf } = await import("./remote/target.js");
     const target = await runtimeArch();
-    const find = (a: string) => (want ? releasedRuntime(want, os, a) : latestRuntime(os, a, str(args, "channel") ?? "stable"));
+    const find = (a: string) => (want ? releasedRuntime(want, os, a) : latestRuntime(os, a, channel));
     const r = (await find(target)) ?? (flavorOf(target) === "node" ? await find(baseArch(target)) : null);
     if (!r) {
       console.error(want ? `melon-service ${want} isn't released for ${os}/${target}` : `no release for ${os}/${target}`);
@@ -544,7 +554,7 @@ async function updateFromRelease(args: Args, root: string, json: boolean): Promi
     }
   }
   try {
-    const done = await installRelease(root, { version: want, channel: str(args, "channel"), onProgress: (m) => !json && console.error(m) });
+    const done = await installRelease(root, { version: want, channel, onProgress: (m) => !json && console.error(m) });
     out(json, `installed ${done.version} at ${done.dir}; restart the service to run it (data untouched)`, {
       updated: done.changed,
       version: done.version,
@@ -555,6 +565,51 @@ async function updateFromRelease(args: Args, root: string, json: boolean): Promi
     console.error((e as Error).message);
     return 1;
   }
+}
+
+/**
+ * `melon-service config get|set|unset <key> [value]`, stored in the data home's config.json. Keys:
+ *   update-channel   stable (default) or dev: which releases `melon-service update` and updates over a session follow.
+ */
+async function config(args: Args, home: string, json: boolean): Promise<number> {
+  const { parseChannel, readConfig, updateChannel, writeConfig } = await import("./remote/channel.js");
+  const [, action = "list", key, value] = args._;
+  const KEYS = ["update-channel"];
+  const cfg = readConfig(home);
+  if (action === "list") {
+    const all = { "update-channel": updateChannel(home) };
+    out(json, Object.entries(all).map(([k, v]) => `${k} = ${v}${k === "update-channel" && process.env.MELON_UPDATE_CHANNEL ? " (from MELON_UPDATE_CHANNEL)" : ""}`).join("\n"), all);
+    return 0;
+  }
+  if (!key || !KEYS.includes(key)) {
+    console.error(`usage: melon-service config get|set|unset ${KEYS.join("|")} [value]   (or: config list)`);
+    return 2;
+  }
+  if (action === "get") {
+    const v = updateChannel(home);
+    out(json, v, { [key]: v });
+    return 0;
+  }
+  if (action === "set") {
+    const ch = parseChannel(value);
+    if (!ch) {
+      console.error(`update-channel must be stable or dev (got ${value ?? "nothing"})`);
+      return 2;
+    }
+    writeConfig(home, { ...cfg, [key]: ch });
+    out(json, `update-channel = ${ch}`, { [key]: ch });
+    if (process.env.MELON_UPDATE_CHANNEL && parseChannel(process.env.MELON_UPDATE_CHANNEL) !== ch)
+      console.error(`note: MELON_UPDATE_CHANNEL=${process.env.MELON_UPDATE_CHANNEL} overrides it in this environment`);
+    return 0;
+  }
+  if (action === "unset") {
+    delete cfg[key];
+    writeConfig(home, cfg);
+    out(json, `update-channel = ${updateChannel(home)}`, { [key]: updateChannel(home) });
+    return 0;
+  }
+  console.error(`unknown config action ${action} (get, set, unset, list)`);
+  return 2;
 }
 
 async function doctor(home: string, json: boolean): Promise<number> {

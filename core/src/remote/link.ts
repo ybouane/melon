@@ -37,6 +37,7 @@ import {
   sshExec,
 } from "./ssh.js";
 import { compareVersions, isReleaseVersion, releaseFeed, type ReleasedRuntime } from "./releases.js";
+import { updateChannel } from "./channel.js";
 import { backoffDelay, failureKind, isPermanentFailure, permanent } from "./failures.js";
 import { flavorOf, type RuntimeFlavor } from "./target.js";
 export { isPermanentFailure } from "./failures.js";
@@ -1109,7 +1110,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     try {
       const r = await c.call<{ state: string; version: string; running: string; busy?: number }>(
         "remote.selfUpdate",
-        { version: want, ...(this.feed() ? { feed: this.feed()! } : {}) },
+        { version: want, channel: updateChannel(), ...(this.feed() ? { feed: this.feed()! } : {}) },
         { deadlineMs: 20 * 60_000 },
       );
       if (r.state === "restarting") {

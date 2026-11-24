@@ -20,6 +20,7 @@ import { CORE_VERSION } from "../version.js";
 import { isBun } from "../host-runtime.js";
 import { compareVersions, downloadRuntime, isReleaseVersion, latestRuntime, releasedRuntime, type ReleasedRuntime } from "./releases.js";
 import { installArtifact } from "./updater.js";
+import { parseChannel, updateChannel } from "./channel.js";
 import { baseArch, flavorOf, flavoredArch } from "./target.js";
 
 /** The release build this machine runs: what the installed runtime was built as (its manifest names e.g. x64-musl or
@@ -83,7 +84,8 @@ export async function installRelease(
   const os = platform() === "win32" ? "windows" : platform();
   const log = o.onProgress ?? (() => {});
   let target = await runtimeArch();
-  const find = (a: string) => (o.version ? releasedRuntime(o.version, os, a, o.feed) : latestRuntime(os, a, o.channel ?? "stable", o.feed));
+  const channel = o.channel ?? updateChannel();
+  const find = (a: string) => (o.version ? releasedRuntime(o.version, os, a, o.feed) : latestRuntime(os, a, channel, o.feed));
   let r: ReleasedRuntime | null = await find(target);
   // A host on the Node build (the single binary didn't run here) moves to the single binary once no Node build of the
   // release exists any more.
@@ -144,25 +146,34 @@ const okFeed = (f: unknown): string | undefined => {
 };
 
 /**
- * Install `version` and move onto it. `busy()` counts agent turns in flight (the restart waits for zero, as the SSH path
- * does); `stop()` shuts this process down gracefully (dispose, flush scrollback, exit).
+ * Install `version` (or, without one, the newest release on `channel`, else on this server's own update channel) and
+ * move onto it. `busy()` counts agent turns in flight (the restart waits for zero, as the SSH path does); `stop()` shuts
+ * this process down gracefully (dispose, flush scrollback, exit).
  */
 export function selfUpdate(
-  p: { version?: unknown; feed?: unknown },
+  p: { version?: unknown; feed?: unknown; channel?: unknown },
   o: { busy: () => number; stop: () => void; log?: (m: string) => void },
 ): Promise<SelfUpdateResult> {
-  const version = typeof p?.version === "string" ? p.version : "";
-  if (!isReleaseVersion(version)) throw new RpcError("invalid_params", "version must be a Melon release version");
+  const version = typeof p?.version === "string" && p.version ? p.version : undefined;
+  if (version !== undefined && !isReleaseVersion(version)) throw new RpcError("invalid_params", "version must be a Melon release version");
+  const channel = p?.channel === undefined || p.channel === null ? updateChannel() : parseChannel(p.channel);
+  if (!channel) throw new RpcError("invalid_params", "channel must be stable or dev");
   const feed = okFeed(p?.feed);
   if (!selfUpdateEnabled()) throw new RpcError("unavailable", "updates over a session are turned off on this server", { kind: "no-self-update" });
   if (inflight) return inflight;
   inflight = (async (): Promise<SelfUpdateResult> => {
-    if (isReleaseVersion(CORE_VERSION) && compareVersions(CORE_VERSION, version) >= 0) return { state: "current", version: CORE_VERSION, running: CORE_VERSION };
+    if (version && isReleaseVersion(CORE_VERSION) && compareVersions(CORE_VERSION, version) >= 0) return { state: "current", version: CORE_VERSION, running: CORE_VERSION };
     const a = serveArgs;
     if (!a || platform() === "win32") throw new RpcError("unavailable", "this Melon Server can't update itself (update it over SSH or with its installer)", { kind: "no-self-update" });
     const root = installRootFor(a.home, "");
     if (!root || !existsSync(join(root, "current"))) throw new RpcError("unavailable", "this Melon Server isn't a melon-service install; update it over SSH", { kind: "no-self-update" });
-    const got = await installRelease(root, { version, feed, onProgress: o.log });
+    if (!version) {
+      // The newest on the channel, unless this server already runs it (or something newer).
+      const latest = await latestRuntime(platform() === "win32" ? "windows" : platform(), await runtimeArch(), channel, feed).catch(() => null);
+      if (latest && isReleaseVersion(CORE_VERSION) && compareVersions(CORE_VERSION, latest.version) >= 0)
+        return { state: "current", version: CORE_VERSION, running: CORE_VERSION };
+    }
+    const got = await installRelease(root, { version, channel, feed, onProgress: o.log });
     const busy = o.busy();
     if (busy > 0) return { state: "deferred", version: got.version, running: CORE_VERSION, busy };
     if (a.managed === "foreground") return { state: "manual", version: got.version, running: CORE_VERSION };
