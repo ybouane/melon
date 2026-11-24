@@ -30,6 +30,8 @@ export interface TimelineContext {
   onOpen: (path: string, line?: number) => void;
   onRespond: Respond;
   onReview: (path: string | null) => void;
+  /** One turn's own changes, opened beside the conversation (a file in it, or its list). */
+  onReviewTurn?: (turnId: string, path: string | null) => void;
   onRevert: (turnIndex: number, tree?: string) => void;
   canRevert: (turnIndex: number) => boolean;
   reverted: (turnIndex: number) => boolean;
@@ -640,7 +642,11 @@ function FilesRow({ row }: { row: Extract<TimelineRow, { kind: "files" }> }): Re
             {showDiff ? "Hide diff" : "Show diff"}
           </button>
         )}
-        <button className="ag-link" onClick={() => ctx.onReview(null)}>
+        <button
+          className="ag-link"
+          title="What this turn changed, file by file"
+          onClick={() => (ctx.onReviewTurn ? ctx.onReviewTurn(row.turn.turnId, null) : ctx.onReview(null))}
+        >
           Review changes
         </button>
         {row.tree &&
@@ -677,7 +683,9 @@ function FilesRow({ row }: { row: Extract<TimelineRow, { kind: "files" }> }): Re
         <button
           key={f.path}
           className="mln-listrow ag-files__row"
-          onClick={() => ctx.onReview(shortPath(f.path, ctx.cwd))}
+          onClick={() =>
+            ctx.onReviewTurn ? ctx.onReviewTurn(row.turn.turnId, f.path) : ctx.onReview(shortPath(f.path, ctx.cwd))
+          }
         >
           <LineIcon name={fileIconName(f.path)} size={14} />
           <span className="ag-files__name">{baseName(f.path)}</span>

@@ -57,6 +57,7 @@ import {
 import { DraftSync } from "./agents/composer/draftSync.js";
 import { Timeline } from "./agents/timeline/Timeline.js";
 import { Elapsed, createThreadStore } from "./agents/timeline/rows.js";
+import { TurnChangesPanel, type TurnDiff } from "./agents/TurnChanges.js";
 import { buildTimeline, importStatus, liveSubagents, newTimelineCache, threadNowLine } from "./agents/presentation.js";
 import { orderedTurns, type ThreadState } from "./agents/threadClient.js";
 import { legacyThread } from "./agents/legacy.js";
@@ -756,6 +757,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const [dragOver, setDragOver] = useState(false);
   const [changesOpen, setChangesOpen] = useState(false);
   const [changesFocus, setChangesFocus] = useState<string | null>(null);
+  /** The turn the Changes panel shows on its own (null: the whole working tree). */
+  const [changesTurn, setChangesTurn] = useState<string | null>(null);
   const [git, setGit] = useState<{ branch: string; ahead?: number; files: GitFileStatus[] } | null>(null);
   const imgInput = useRef<HTMLInputElement>(null);
   const composerRef = useRef<ComposerHandle>(null);
@@ -1051,6 +1054,16 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const v2Active = v2 && !!Object.values(thread.turns).find((t) => t.status === "running" || t.status === "starting" || t.status === "interrupting");
   const state: AgentState = v2 ? v2State(thread) : (current?.state ?? "done");
   const busy = v2 ? v2Active : state === "thinking" || state === "running";
+  // The turns that changed files, oldest first: the per-turn Changes panel steps through these.
+  const turnDiffs = useMemo<TurnDiff[]>(
+    () =>
+      rows.flatMap((r) =>
+        r.kind === "files"
+          ? [{ turnId: r.turn.turnId, number: r.turn.ordinal, prompt: r.turn.text, files: r.files, diff: r.diff, at: r.turn.completedAt ?? undefined }]
+          : [],
+      ),
+    [rows],
+  );
   const sessionFiles = useMemo(() => {
     const m = new Map<string, FileChange>();
     for (const r of rows) if (r.kind === "files") for (const f of r.files) m.set(f.path, { path: f.path, add: f.add ?? 0, del: f.del ?? 0, created: f.kind === "create" });
@@ -1308,6 +1321,12 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       onOpen: openFile,
       onRespond: ((...a: Parameters<typeof respond>) => latest.current.respond(...a)) as typeof respond,
       onReview: (p: string | null) => {
+        setChangesTurn(null);
+        setChangesFocus(p);
+        setChangesOpen(true);
+      },
+      onReviewTurn: (turnId: string, p: string | null) => {
+        setChangesTurn(turnId);
         setChangesFocus(p);
         setChangesOpen(true);
       },
@@ -2334,8 +2353,30 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           </>
         )}
       </main>
-      {changesOpen && (
+      {changesOpen && changesTurn && turnDiffs.some((t) => t.turnId === changesTurn) ? (
+        <TurnChangesPanel
+          turns={turnDiffs}
+          turnId={changesTurn}
+          focus={changesFocus}
+          cwd={current?.cwd ?? threadCwd}
+          onTurn={(id) => {
+            setChangesTurn(id);
+            setChangesFocus(null);
+          }}
+          onFocus={setChangesFocus}
+          onAll={() => {
+            setChangesTurn(null);
+            setChangesFocus(null);
+          }}
+          onClose={() => setChangesOpen(false)}
+          onOpen={openFile}
+        />
+      ) : changesOpen && (
         <ChangesPanel
+          onByTurn={turnDiffs.length ? () => {
+            setChangesTurn(turnDiffs[turnDiffs.length - 1]!.turnId);
+            setChangesFocus(null);
+          } : undefined}
           spaceId={spaceId}
           files={git?.files ?? []}
           session={sessionFiles}
@@ -2383,6 +2424,8 @@ function ChangesPanel(props: {
   onOpen: (p: string, line?: number) => void;
   onRefresh: () => void;
   status?: { branch: string; ahead?: number };
+  /** Show one turn's changes instead (the latest turn that changed files). */
+  onByTurn?: () => void;
 }): ReactNode {
   const client = useClient();
   const [data, setData] = useState<DiffData>({ kind: "idle" });
@@ -2426,6 +2469,11 @@ function ChangesPanel(props: {
             <span className="ag-changes__title">Changes</span>
             <span className="ag-count">{props.files.length}</span>
             <span className="mln-bar__spacer" />
+            {props.onByTurn && (
+              <button className="ag-link" onClick={props.onByTurn} title="What each turn of this session changed">
+                By turn
+              </button>
+            )}
             <button className="mln-icon-btn ag-iconbtn" title="Refresh" aria-label="Refresh" onClick={props.onRefresh}>
               <LineIcon name="sync" />
             </button>
@@ -3328,6 +3376,10 @@ const CSS = `
 .ag-changes{flex:0 0 min(46%,620px);min-width:340px;display:flex;flex-direction:column;border-left:1px solid var(--border-subtle);background:var(--bg);animation:ag-slide .2s var(--ease)}
 @keyframes ag-slide{from{opacity:0;transform:translateX(12px)}}
 .ag-changes__title{font-weight:600}
+.ag-turnchanges__about{display:flex;align-items:baseline;gap:8px;padding:8px 14px 2px;font-size:12px;color:var(--text-muted);min-width:0}
+.ag-turnchanges__prompt{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ag-turnchanges__time{flex:none;color:var(--text-faint);font-size:11.5px}
+.ag-turnchanges__note{padding:12px 8px;font-size:12px;color:var(--text-faint)}
 .ag-changes__list{flex:1;min-height:0;overflow:auto;padding:6px}
 .ag-changes__group{font:600 11.5px/1 var(--font-ui);color:var(--text-faint);padding:12px 8px 6px}
 .ag-changes__row{gap:8px;font-size:12.5px}

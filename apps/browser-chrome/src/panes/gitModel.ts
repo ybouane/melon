@@ -250,3 +250,59 @@ export const COLUMN_DEFAULT = 320;
 export function clampColumn(width: number, paneWidth: number): number {
   return Math.round(Math.max(240, Math.min(width, Math.max(240, paneWidth - 320))));
 }
+
+/**
+ * A unified diff as text (an agent turn's checkpoint diff) parsed into the viewer's files. Hunk line counts decide where
+ * a hunk ends, so a removed line that starts with `--` or `++` is never read as a file header.
+ */
+export function parsePatch(patch: string): GitFileDiff[] {
+  const files: GitFileDiff[] = [];
+  let cur: GitFileDiff | null = null;
+  let hunk: GitFileDiff["hunks"][number] | null = null;
+  let oldLeft = 0;
+  let newLeft = 0;
+  const strip = (p: string): string => p.replace(/^"|"$/g, "").replace(/^[ab]\//, "");
+  for (const line of patch.split("\n")) {
+    if (hunk && (oldLeft > 0 || newLeft > 0)) {
+      if (line.startsWith("+")) {
+        hunk.lines.push({ kind: "add", content: line.slice(1) });
+        newLeft--;
+      } else if (line.startsWith("-")) {
+        hunk.lines.push({ kind: "del", content: line.slice(1) });
+        oldLeft--;
+      } else if (!line.startsWith("\\")) {
+        hunk.lines.push({ kind: "context", content: line.slice(1) });
+        oldLeft--;
+        newLeft--;
+      }
+      continue;
+    }
+    const head = /^diff --git (?:"?a\/.*?"?) ("?b\/.*"?)$/.exec(line);
+    if (head) {
+      cur = { path: strip(head[1]!), hunks: [], binary: false };
+      hunk = null;
+      files.push(cur);
+    } else if (!cur) continue;
+    else if (line.startsWith("rename from ")) cur.oldPath = line.slice(12);
+    else if (line.startsWith("--- ") && line.slice(4) !== "/dev/null" && strip(line.slice(4)) !== cur.path)
+      cur.oldPath ??= strip(line.slice(4));
+    else if (line.startsWith("+++ ") && line.slice(4) !== "/dev/null") cur.path = strip(line.slice(4));
+    else if (line.startsWith("Binary files") || line.startsWith("GIT binary patch")) cur.binary = true;
+    else if (line.startsWith("@@")) {
+      const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+      if (!m) continue;
+      hunk = {
+        header: line,
+        oldStart: Number(m[1]),
+        oldLines: m[2] != null ? Number(m[2]) : 1,
+        newStart: Number(m[3]),
+        newLines: m[4] != null ? Number(m[4]) : 1,
+        lines: [],
+      };
+      oldLeft = hunk.oldLines;
+      newLeft = hunk.newLines;
+      cur.hunks.push(hunk);
+    }
+  }
+  return files;
+}
