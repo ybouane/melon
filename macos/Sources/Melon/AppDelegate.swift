@@ -125,6 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // Asked once the browser is up, so the system prompt never lands on the first-run guide.
         Notifier.requestAuthorization()
+        ICloudPasswordsGuard.shared.start()
         browserShown = true
         if !pendingLinks.isEmpty {
             let links = pendingLinks; pendingLinks = []
