@@ -41,7 +41,7 @@ async function until(cond: () => boolean | Promise<boolean>, ms = 20_000, what =
 }
 
 /** Build a LIGHT runtime artifact (launcher -> this checkout via tsx) with a real manifest + index.json. */
-function buildArtifact(version = "0.0.1"): void {
+function buildArtifact(version = "0.0.0-dev"): void {
   const stage = join(work, "stage", `melon-service-${version}`);
   mkdirSync(join(stage, "bin"), { recursive: true });
   writeFileSync(
@@ -166,7 +166,7 @@ test("fresh install over ssh: versioned + verified + atomic, ephemeral Core star
 
   const root = join(remoteHome, ".melon-service");
   const cur = readlinkSync(join(root, "current"));
-  assert.match(cur, /versions\/0\.0\.1-[0-9a-f]{12}$/);
+  assert.match(cur, /versions\/0\.0\.0-dev-[0-9a-f]{12}$/);
   assert.ok(existsSync(join(cur, "manifest.json")));
   assert.ok(!existsSync(join(root, ".install.lock")), "install lock released");
   assert.equal(remoteInstance().managedBy, "ephemeral");

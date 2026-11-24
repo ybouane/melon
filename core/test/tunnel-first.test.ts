@@ -43,7 +43,7 @@ async function until(cond: () => boolean | Promise<boolean>, ms = 20_000, what =
   }
 }
 
-function buildArtifact(version = "0.0.1"): void {
+function buildArtifact(version = "0.0.0-dev"): void {
   const stage = join(work, "stage", `melon-service-${version}`);
   mkdirSync(join(stage, "bin"), { recursive: true });
   writeFileSync(

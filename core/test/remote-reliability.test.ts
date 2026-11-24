@@ -287,7 +287,7 @@ function linkFor(url: string, timings: Partial<typeof DEFAULT_TIMINGS> = {}): En
     sshOptions: () => ({}),
     timings: { ...DEFAULT_TIMINGS, probeTimeoutMs: 400, backoffBaseMs: 20, backoffMaxMs: 60, ...timings },
     net: null,
-    coreVersion: "0.0.1",
+    coreVersion: "0.0.0-dev",
   });
 }
 

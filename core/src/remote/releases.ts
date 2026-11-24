@@ -1,9 +1,8 @@
 /**
  * Released melon-service runtimes, as Melon Cloud lists them (served from updates.melon.surf).
  *
- * melon-service is released together with the Melon app and carries the app's version (the Chromium version plus an
- * optional letter suffix: 156.0.8078.47, 156.0.8078.47-a, …). As in T3 Code, a client pins every remote host to the
- * runtime of its own version: on connect, a host running an older one is moved to the client's. The cloud only says
+ * melon-service has its own MAJOR.MINOR.PATCH version (0.9.0); the Melon app bundles one and records it. As in T3 Code, a
+ * client pins every remote host to that runtime: on connect, a host running an older one is moved to the client's. The cloud only says
  * where an artifact is; nothing is installed unless its Ed25519 release signature verifies against the pinned key.
  */
 import { createHash } from "node:crypto";
@@ -13,7 +12,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { isReleaseVersion, RELEASE_PUBKEY, verifyRelease, type IndexEntry } from "./updater.js";
 
-export { compareVersions, isReleaseVersion } from "./updater.js";
+export { compareVersions, isReleaseVersion, melonPart } from "./updater.js";
 
 /** A released artifact: an index entry plus where to download it. */
 export interface ReleasedRuntime extends IndexEntry {

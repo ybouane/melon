@@ -11,7 +11,7 @@ import { after, before, test } from "node:test";
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 const der = publicKey.export({ type: "spki", format: "der" });
 process.env.MELON_RELEASE_PUBKEY = der.subarray(der.length - 32).toString("base64url");
-const { compareVersions, downloadRuntime, isReleaseVersion, latestRuntime, releasedRuntime } = await import(
+const { compareVersions, downloadRuntime, isReleaseVersion, latestRuntime, melonPart, releasedRuntime } = await import(
   "../src/remote/releases.js"
 );
 
@@ -44,9 +44,25 @@ test("Melon versions order by Chromium version, then suffix (none < a < z < aa)"
   sorted.sort(compareVersions);
   assert.deepEqual(sorted, ["155.9.9999.99", "156.0.8078.47", "156.0.8078.47-a", "156.0.8078.47-b", "156.0.8078.47-aa", "156.0.8078.48"]);
   assert.equal(compareVersions("156.0.8078.47", "156.0.8078.47"), 0);
-  assert.ok(compareVersions("0.0.1", "156.0.8078.47") < 0, "a pre-release-scheme version is older than any release");
+  assert.ok(compareVersions("0.0.0-dev", "156.0.8078.47") < 0, "a development version is older than any release");
   assert.ok(isReleaseVersion("156.0.8078.47-c"));
-  assert.ok(!isReleaseVersion("0.0.1") && !isReleaseVersion("156.0.8078.47-A") && !isReleaseVersion("156.0.8078.47-"));
+  assert.ok(!isReleaseVersion("0.0.0-dev") && !isReleaseVersion("156.0.8078.47-A") && !isReleaseVersion("156.0.8078.47-"));
+});
+
+test("MAJOR.MINOR.PATCH versions: only the Melon part counts, and every old-format version is older", () => {
+  assert.ok(isReleaseVersion("0.9.0") && isReleaseVersion("158.0.8127.36-0.9.0") && isReleaseVersion("10.20.30"));
+  assert.ok(!isReleaseVersion("0.9") && !isReleaseVersion("0.9.0.") && !isReleaseVersion("v0.9.0") && !isReleaseVersion("158.0.8127.36-0.9"));
+  const sorted = ["0.10.0", "158.0.8127.36-b", "0.9.10", "1.0.0", "0.9.2", "156.0.8078.47-as", "0.9.0", "158.0.8127.36"];
+  sorted.sort(compareVersions);
+  assert.deepEqual(sorted, ["156.0.8078.47-as", "158.0.8127.36", "158.0.8127.36-b", "0.9.0", "0.9.2", "0.9.10", "0.10.0", "1.0.0"]);
+  // The Chromium part of an app version is ignored, in both directions.
+  assert.equal(compareVersions("157.0.1.1-0.9.3", "158.0.8127.36-0.9.3"), 0);
+  assert.ok(compareVersions("157.0.1.1-0.9.4", "158.0.8127.36-0.9.3") > 0);
+  assert.ok(compareVersions("158.0.8127.36-0.9.3", "0.9.4") < 0, "an app version compares with a server version by its Melon part");
+  assert.ok(compareVersions("999.0.0.0-zzz", "0.0.1") < 0, "the newest old-format version is older than the first new one");
+  assert.equal(melonPart("158.0.8127.36-0.9.1"), "0.9.1");
+  assert.equal(melonPart("0.9.1"), "0.9.1");
+  assert.equal(melonPart("158.0.8127.36-b"), null);
 });
 
 test("a released runtime is returned only with a valid release signature", async () => {
@@ -65,7 +81,7 @@ test("a released runtime is returned only with a valid release signature", async
   await assert.rejects(() => releasedRuntime(v, "darwin", "x64"), /incomplete/, "only https downloads");
 
   assert.equal(await releasedRuntime("156.0.8078.99", "linux", "x64"), null, "unreleased version");
-  assert.equal(await releasedRuntime("0.0.1", "linux", "x64"), null, "dev versions are never looked up");
+  assert.equal(await releasedRuntime("0.0.0-dev", "linux", "x64"), null, "dev versions are never looked up");
 });
 
 test("latest lookups and verified downloads", async () => {
