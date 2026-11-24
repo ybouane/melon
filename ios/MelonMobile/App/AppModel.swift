@@ -94,6 +94,8 @@ final class AppModel {
     @ObservationIgnored private var pages: [TabRef: WebPage] = [:]
     @ObservationIgnored private var lru: [TabRef] = []
     @ObservationIgnored private var backgroundedAt: Date?
+    /// Agent sessions across the Spaces with a computer: the switcher's badges and the start page's agents.
+    let agentActivity = AgentActivity()
     /// Per synced tab, the address its page showed here last: the phone writes a tab's address and title only when it
     /// navigated HERE since (as the desktop does), never because it merely loaded what another device left there (a
     /// redirect to a mobile site, a title that changes on its own), so devices don't rewrite each other's tabs.
@@ -504,6 +506,30 @@ final class AppModel {
         if route == nil { goHome() }
     }
 
+    // MARK: - Agents
+
+    /// Follow the agent sessions of every Space whose computer the phone can reach (once each; reconnects resubscribe).
+    func watchAgents() {
+        for space in directory.spaces where spaceHasTools(space.id) {
+            let id = space.id
+            Task {
+                guard let session = try? await directory.session(for: id) else { return }
+                agentActivity.watch(spaceId: id, session: session)
+            }
+        }
+    }
+
+    /// Open an agent session: the tab already showing it, else a new agent tab in its Space.
+    func openAgent(_ s: AgentThreadSummary) {
+        agentActivity.markSeen(threadId: s.threadId)
+        selectedSpaceId = s.spaceId
+        if let tab = directory.tabs(in: s.spaceId).first(where: { $0.toolKind == .agents && ($0.content.agentRunId == s.threadId || AgentTabRuns.run(for: $0.id) == s.threadId) }) {
+            open(synced: tab)
+        } else {
+            openNewTool(.agents, in: s.spaceId, runId: s.threadId, title: s.title.isEmpty ? "Agent" : s.title)
+        }
+    }
+
     // MARK: - Lifecycle
 
     func didEnterBackground() {
@@ -526,6 +552,7 @@ final class AppModel {
         }
         // The live sync socket doesn't survive the app being suspended: pull what changed while away right now.
         Task { await directory.refresh() }
+        watchAgents()
         Task { await directory.reconnectAll() }
     }
 

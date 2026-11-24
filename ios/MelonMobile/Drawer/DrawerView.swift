@@ -907,7 +907,7 @@ private struct SpaceSelector: View {
         // The current Space's plate is the Mac's switcher plate: its ink over the Space's own surface.
         .glassEffect(.regular.tint(selected ? theme.pill : nil).interactive(), in: .capsule)
         .glassEffectID(id, in: glass)
-        .accessibilityLabel(model.name(for: id))
+        .accessibilityLabel([model.name(for: id), AgentStatusDot.label(model.agentActivity.status(for: id)).map { "agents: \($0)" }].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -918,6 +918,10 @@ private struct SpaceSelector: View {
         default:
             let s = model.directory.space(id: id)
             SpaceIcon(icon: s?.icon, name: s?.name ?? "", size: size)
+                // The Space's agents, rolled up as on the Mac's switcher: needs you, then working, then has updates.
+                .overlay(alignment: .topTrailing) {
+                    AgentStatusDot(status: model.agentActivity.status(for: id), size: 7).offset(x: 2, y: -2)
+                }
         }
     }
 }

@@ -470,13 +470,20 @@ struct AddressEntryView: View {
     }
 }
 
-/// The empty state of the fresh search screen: the wordmark, favorites and a few recent tabs.
+/// The empty state of the fresh search screen: the wordmark, favorites, and the agents and tabs to jump back into.
 private struct StartContent: View {
     var theme: SpaceTheme
     let hero: MelonHeroField
     var heroPaused: Bool
     var dismissKeyboard: () -> Void
     @Environment(AppModel.self) private var model
+
+    /// "Claude Code · Needs you · Website".
+    private func agentDetail(_ a: AgentThreadSummary) -> String {
+        let who = a.provider == "codex" ? "Codex" : "Claude Code"
+        let state = AgentStatusDot.label(a.status) ?? (a.lastTurnStatus == "failed" ? "Failed" : "Idle")
+        return [who, state, model.name(for: a.spaceId)].joined(separator: " · ")
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -514,10 +521,33 @@ private struct StartContent: View {
                     }
                     .padding(.horizontal, 20)
                 }
-                let recent = model.phone.sortedTabs.sorted { $0.lastOpened > $1.lastOpened }.prefix(4)
-                if !model.isPrivateSelected, !recent.isEmpty {
+                // Agents first (one that needs you, is working or finished something you haven't seen, then the ones you
+                // used last), then the pages you had open: five rows at most.
+                let agents = model.isPrivateSelected ? [] : model.agentActivity.recent(limit: 3)
+                let recent = model.phone.sortedTabs.sorted { $0.lastOpened > $1.lastOpened }.prefix(max(2, 5 - agents.count))
+                if !model.isPrivateSelected, !recent.isEmpty || !agents.isEmpty {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("JUMP BACK IN").font(.caption2.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 14)
+                        ForEach(agents) { a in
+                            Button { model.openAgent(a) } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: ToolKind.agents.symbol)
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .frame(width: 18, height: 18)
+                                        .overlay(alignment: .topTrailing) { AgentStatusDot(status: a.status, size: 7).offset(x: 4, y: -4) }
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(a.title.isEmpty ? "Agent session" : a.title).lineLimit(1)
+                                        Text(agentDetail(a)).font(.caption).foregroundStyle(a.status == .needsYou ? AgentStatusDot.needsYou : .secondary).lineLimit(1)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 48)
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(a.title), \(agentDetail(a))")
+                        }
                         ForEach(Array(recent)) { tab in
                             Button { model.open(.phone(tab.id)) } label: {
                                 HStack(spacing: 12) {

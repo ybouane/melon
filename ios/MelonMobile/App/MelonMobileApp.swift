@@ -12,6 +12,8 @@ struct MelonMobileApp: App {
                 .environment(model)
                 .environment(\.melonServices, model.services)
                 .onOpenURL { model.handle(url: $0) }
+                // Agent badges and the start page's agents follow every Space with a computer, as Spaces come and go.
+                .task(id: model.spaceIds) { model.watchAgents() }
                 .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
                     if let url = activity.webpageURL { model.handle(url: url) }
                 }

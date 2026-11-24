@@ -97,6 +97,19 @@ nonisolated final class DemoSession: RemoteSession, @unchecked Sendable {
             let q = (params["query"]?.string ?? "").lowercased()
             return ["sessions": .array(q.isEmpty ? all : all.filter { ($0["title"]?.string ?? "").lowercased().contains(q) }),
                     "hasMore": false, "matched": .number(Double(all.count)), "complete": true]
+        case "agents.subscribeSpace":
+            // Badges and the start page's agents: one waiting on you and one at work in Melon, one finished in Server.
+            let now = Date().timeIntervalSince1970 * 1000
+            let sid = params["spaceId"]?.string ?? ""
+            let all: [JSON] = [
+                ["threadId": "r-t1", "spaceId": "melon", "provider": "claude", "title": "Fix the tab strip", "needsYou": true, "unseen": false,
+                 "queued": 0, "updatedAt": .number(now - 120_000)],
+                ["threadId": "r-t9", "spaceId": "melon", "provider": "codex", "title": "Speed up sidebar drag", "needsYou": false, "unseen": false,
+                 "activeTurnId": "u1", "queued": 0, "updatedAt": .number(now - 30_000)],
+                ["threadId": "r-s1", "spaceId": "server", "provider": "claude", "title": "Rotate the TLS certificates", "needsYou": false, "unseen": true,
+                 "lastTurnStatus": "completed", "queued": 0, "updatedAt": .number(now - 900_000)],
+            ]
+            return ["threads": .array(all.filter { $0["spaceId"]?.string == sid }), "defaults": [:]]
         case "agents.importSession":
             return ["runId": "r-t1"]
         case "agents.list":
