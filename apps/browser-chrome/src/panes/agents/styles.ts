@@ -16,6 +16,12 @@ ${COMPOSER_CSS}
 .ag-row--files{padding-bottom:26px}
 .ag-row--working{padding-bottom:20px}
 .ag-row--live{padding-bottom:10px}
+.ag-find{position:absolute;top:8px;right:12px;z-index:6;display:flex;align-items:center;gap:4px;max-width:calc(100% - 24px);padding:4px 4px 4px 10px;border-radius:10px;background:var(--bg-elevated);color:var(--text-muted);box-shadow:inset 0 0 0 .5px var(--border),var(--shadow-md);animation:ag-jump-in var(--dur) var(--ease)}
+.ag-find__input{flex:1 1 180px;min-width:80px;width:200px;border:0;outline:0;background:transparent;color:var(--text);font:13px/1.4 var(--font-ui);padding:3px 2px}
+.ag-find__count{flex:none;font-size:11.5px;color:var(--text-faint);font-variant-numeric:tabular-nums;padding:0 4px;white-space:nowrap}
+.ag-find__more{flex:none;font-size:11.5px;white-space:nowrap}
+::highlight(ag-find){background:color-mix(in srgb,var(--accent) 22%,transparent)}
+::highlight(ag-find-current){background:color-mix(in srgb,var(--accent) 55%,transparent);color:var(--text)}
 .ag-jump{position:absolute;left:50%;bottom:10px;z-index:5;display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:50%;background:var(--bg-elevated);color:var(--text-muted);box-shadow:inset 0 0 0 .5px var(--border),var(--shadow-md);cursor:default;transform:translateX(-50%);animation:ag-jump-in var(--dur) var(--ease);transition:background var(--dur) var(--ease),color var(--dur) var(--ease),transform var(--dur) var(--ease)}
 .ag-jump:hover{background:var(--bg-hover);color:var(--text)}
 .ag-jump:active{transform:translateX(-50%) scale(.94)}

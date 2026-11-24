@@ -436,3 +436,21 @@ describe("incremental timeline", () => {
     expect(after).toEqual(buildTimeline(s2));
   });
 });
+
+describe("find in the conversation", () => {
+  it("finds every occurrence in reading order, across prompts, answers and folded work", async () => {
+    const { findInRows } = await import("./presentation.js");
+    const rows = [
+      { kind: "user", key: "u", text: "Fix the Login bug", turn: {} },
+      { kind: "work", key: "w", turnId: "t", items: [cmd("grep login src")], summary: "Ran 1 command", live: false, failed: 0, folded: true },
+      { kind: "assistant", key: "a", text: "login works; login tested", streaming: false, item: {} },
+    ] as unknown as TimelineRow[];
+    expect(findInRows(rows, "LOGIN")).toEqual([
+      { row: 0, nth: 0 },
+      { row: 1, nth: 0 },
+      { row: 2, nth: 0 },
+      { row: 2, nth: 1 },
+    ]);
+    expect(findInRows(rows, "  ")).toEqual([]);
+  });
+});

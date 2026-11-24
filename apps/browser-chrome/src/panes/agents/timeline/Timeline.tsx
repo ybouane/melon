@@ -8,7 +8,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { LineIcon } from "../../gitIcons.js";
-import type { TimelineRow } from "../presentation.js";
+import { findInRows, type TimelineRow } from "../presentation.js";
+import { FindBar, paintMatches } from "./FindBar.js";
 import { TimelineCtx, TimelineRowView, type TimelineContext } from "./rows.js";
 
 const virtualizeSetting = (): boolean => {
@@ -141,9 +142,79 @@ export function Timeline(props: {
     if (props.followSignal) jump();
   }, [props.followSignal]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ── find in the conversation (⌘F) ──
+  const [findOpen, setFindOpen] = useState(false);
+  const [findFocus, setFindFocus] = useState(0);
+  const [query, setQuery] = useState("");
+  const [hit, setHit] = useState(0);
+  const [searchOlder, setSearchOlder] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const matches = useMemo(
+    () => (findOpen ? findInRows(props.rows, query, props.ctx.cwd) : []),
+    [findOpen, props.rows, query, props.ctx.cwd],
+  );
+  const current = matches[Math.min(hit, matches.length - 1)];
+  const currentKey = current ? props.rows[current.row]?.key : undefined;
+  // A new query starts at the newest match (the end of the conversation is where you are).
+  useEffect(() => setHit(Math.max(0, matches.length - 1)), [query]); // eslint-disable-line react-hooks/exhaustive-deps
+  const closeFind = useCallback(() => {
+    setFindOpen(false);
+    setSearchOlder(false);
+    paintMatches(null, "");
+  }, []);
+  const step = useCallback(
+    (dir: 1 | -1) => setHit((h) => (matches.length ? (Math.min(h, matches.length - 1) + dir + matches.length) % matches.length : 0)),
+    [matches.length],
+  );
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && !e.altKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setFindOpen(true);
+        setFindFocus((n) => n + 1);
+      } else if (findOpen && mod && e.key.toLowerCase() === "g") {
+        e.preventDefault();
+        step(e.shiftKey ? -1 : 1);
+      } else if (findOpen && e.key === "Escape" && !e.defaultPrevented) closeFind();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [findOpen, step, closeFind]);
+  useEffect(() => closeFind, [props.threadKey, closeFind]);
+  // Bring the current match into view.
+  useEffect(() => {
+    if (!findOpen || !current) return;
+    if (virtualize) void listRef.current?.scrollToIndex({ index: current.row, animated: true, viewPosition: 0.35 });
+    else
+      plainRef.current
+        ?.querySelector(`[data-row-key="${CSS.escape(currentKey ?? "")}"]`)
+        ?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [findOpen, currentKey, current?.nth]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Paint the matches in whatever rows are mounted: now, once the scroll settles, and as the list scrolls.
+  const paintRaf = useRef(0);
+  const paint = useCallback(() => {
+    cancelAnimationFrame(paintRaf.current);
+    paintRaf.current = requestAnimationFrame(() =>
+      paintMatches(wrapRef.current, findOpen ? query : "", currentKey ? { key: currentKey, nth: current!.nth } : undefined),
+    );
+  }, [findOpen, query, currentKey, current?.nth]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!findOpen) return;
+    paint();
+    const late = [setTimeout(paint, 150), setTimeout(paint, 450)];
+    return () => late.forEach(clearTimeout);
+  }, [findOpen, paint, props.rows]);
+  // "Search older messages": page the whole history in, one page after another.
+  useEffect(() => {
+    if (!searchOlder || !history) return;
+    if (!history.hasMore) setSearchOlder(false);
+    else if (!history.loading) history.onLoadEarlier();
+  }, [searchOlder, history?.hasMore, history?.loading]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const renderItem = useCallback(
     ({ item }: { item: TimelineRow }) => (
-      <div className={`ag-column ag-row ag-row--${item.kind}`}>
+      <div className={`ag-column ag-row ag-row--${item.kind}`} data-row-key={item.key}>
         <TimelineRowView row={item} />
       </div>
     ),
@@ -164,7 +235,21 @@ export function Timeline(props: {
 
   return (
     <TimelineCtx.Provider value={ctx}>
-      <div className="ag-log-wrap">
+      <div className="ag-log-wrap" ref={wrapRef} onScrollCapture={findOpen ? paint : undefined}>
+        {findOpen && (
+          <FindBar
+            query={query}
+            onQuery={setQuery}
+            index={Math.min(hit, Math.max(0, matches.length - 1))}
+            count={matches.length}
+            onStep={step}
+            onClose={closeFind}
+            more={!!history?.hasMore}
+            loadingMore={searchOlder}
+            onMore={() => setSearchOlder(true)}
+            focusSignal={findFocus}
+          />
+        )}
         {props.rows.length === 0 ? (
           <div className="ag-log">
             <div className="ag-column">{props.empty}</div>

@@ -913,3 +913,54 @@ export function threadNowLine(
   void opts;
   return null;
 }
+
+/** The words a row shows, for find in the conversation: messages, plans, notices, and each step of folded work. */
+export function rowSearchText(row: TimelineRow, cwd?: string): string {
+  switch (row.kind) {
+    case "user":
+    case "assistant":
+    case "divider":
+      return row.text;
+    case "work":
+      return [
+        row.summary,
+        ...row.items.map((it) => {
+          const d = describeItem(it, cwd);
+          // The same words once each (a command is often its own target).
+          const parts = [d.verb, d.target, it.payload.command, it.type === "reasoning" ? "" : it.payload.text];
+          return [...new Set(parts.filter((x): x is string => !!x))].join(" ");
+        }),
+      ].join("\n");
+    case "plan":
+      return String(row.request?.payload.plan ?? row.item.payload.text ?? "");
+    case "todo":
+      return (row.item.payload.steps ?? []).map((t) => t.text).join("\n");
+    case "notice":
+      return row.item.payload.text ?? "";
+    case "files":
+      return row.files.map((f) => f.path).join("\n");
+    case "external":
+      return row.text ?? "";
+    case "earlier":
+      return row.summary;
+    default:
+      return "";
+  }
+}
+
+/** Where `query` occurs in the rows (case-insensitive): one entry per occurrence, in reading order. */
+export function findInRows(rows: ReadonlyArray<TimelineRow>, query: string, cwd?: string): Array<{ row: number; nth: number }> {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const out: Array<{ row: number; nth: number }> = [];
+  rows.forEach((r, row) => {
+    const text = rowSearchText(r, cwd).toLowerCase();
+    let at = text.indexOf(q);
+    let nth = 0;
+    while (at >= 0) {
+      out.push({ row, nth: nth++ });
+      at = text.indexOf(q, at + q.length);
+    }
+  });
+  return out;
+}
