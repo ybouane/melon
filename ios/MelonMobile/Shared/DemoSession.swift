@@ -82,6 +82,23 @@ nonisolated final class DemoSession: RemoteSession, @unchecked Sendable {
             return .object(r)
         case "agents.fork":
             return ["commandId": params["commandId"] ?? "", "seq": 80, "threadId": "r-fork", "outcome": "forked"]
+        case "agents.searchSessions":
+            // Earlier sessions on the start screen: one to pick, one held by Terminal, one whose folder is gone.
+            let now = Date().timeIntervalSince1970 * 1000
+            let all: [JSON] = [
+                ["provider": "claude", "sessionId": "e1", "cwd": "/Users/me/melon", "title": "Speed up the sidebar drag", "startedAt": .number(now - 7_200_000),
+                 "updatedAt": .number(now - 3_600_000), "messageCount": 24, "sourceLabel": "Claude Code", "inSpace": true],
+                ["provider": "claude", "sessionId": "e2", "cwd": "/Users/me/melon", "title": "Review the vault sync spec", "startedAt": .number(now - 90_000_000),
+                 "updatedAt": .number(now - 300_000), "messageCount": 8, "sourceLabel": "Claude Code", "inSpace": true,
+                 "availability": ["state": "running_external", "label": "Claude Code · Terminal"]],
+                ["provider": "codex", "sessionId": "e3", "cwd": "/Users/me/old-melon", "title": "Port the PDF viewer", "startedAt": .number(now - 900_000_000),
+                 "updatedAt": .number(now - 800_000_000), "messageCount": 41, "sourceLabel": "Codex app", "inSpace": false, "folder": "~/old-melon", "missing": true],
+            ]
+            let q = (params["query"]?.string ?? "").lowercased()
+            return ["sessions": .array(q.isEmpty ? all : all.filter { ($0["title"]?.string ?? "").lowercased().contains(q) }),
+                    "hasMore": false, "matched": .number(Double(all.count)), "complete": true]
+        case "agents.importSession":
+            return ["runId": "r-t1"]
         case "agents.list":
             return [["id": "r-t1", "spaceId": "melon", "adapter": "claude", "cwd": "/", "state": "waiting", "title": "Fix the tab strip"]]
         case "agents.events":

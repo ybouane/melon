@@ -2,7 +2,8 @@ import SwiftUI
 import MelonKit
 
 /// The agent run as a conversation: bubbles, collapsible tool work, approvals, a composer and Stop. A tab without a run
-/// (or after New Session) starts one here: model, reasoning effort, extended thinking and attachments, as on the desktop.
+/// (or after New Session) starts one here (model, reasoning effort, extended thinking and attachments) or carries on an
+/// existing one (this Space's recent sessions, or a Claude Code / Codex session started outside Melon), as on the desktop.
 struct AgentToolView: View {
     let ctx: ToolContext
     @State private var runId: String?
@@ -153,6 +154,12 @@ private struct NewAgentSessionView: View {
                 if let e = error ?? catalog.error {
                     Label(e, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
                 }
+                // Or carry on a session: this Space's recent ones, or one started outside Melon (as on the desktop).
+                AgentResumeSections(ctx: ctx, open: started) { anything in
+                    // The keyboard would cover the sessions to carry on: it comes up by itself only when there are none.
+                    if !anything { focused = true }
+                }
+                .padding(.top, 6)
             }
             .padding(16)
         }
@@ -161,7 +168,6 @@ private struct NewAgentSessionView: View {
             AgentComposerBar(text: $prompt, attachments: $attachments, error: $error, placeholder: "Ask the agent to…",
                              busy: false, sending: starting, focused: $focused, send: start, stop: nil)
         }
-        .onAppear { focused = true }
         .onChange(of: prompt) { _, t in
             if t.isEmpty { UserDefaults.standard.removeObject(forKey: Self.promptKey(ctx.tab.id)) }
             else { UserDefaults.standard.set(t, forKey: Self.promptKey(ctx.tab.id)) }
